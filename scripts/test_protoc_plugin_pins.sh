@@ -1,46 +1,44 @@
 #!/usr/bin/env bash
 #
 # test_protoc_plugin_pins.sh: bumping PROTOC_GEN_GO_VERSION or
-# PROTOC_GEN_GO_GRPC_VERSION reinstalls that plugin (issue #2927).
+# PROTOC_GEN_GO_GRPC_VERSION reinstalls that plugin.
 #
-# The defect. `$(PROTOC_GEN_GO)` and `$(PROTOC_GEN_GO_GRPC)` --
-# worker/.bin/protoc-gen-go and worker/.bin/protoc-gen-go-grpc -- were bare file
-# targets on fixed, unversioned paths: make only asked whether the path existed,
-# never which version it held. `proto-gen` depends on both, so bumping either
-# pin had no effect on any checkout that already had the plugin.
+# make asks of a file target only whether the path exists, never which version it
+# holds. So with `$(PROTOC_GEN_GO)` and `$(PROTOC_GEN_GO_GRPC)` --
+# worker/.bin/protoc-gen-go and worker/.bin/protoc-gen-go-grpc -- as bare file
+# targets on unversioned paths, bumping either pin would have no effect on a
+# checkout that already has the plugin.
 #
-# Unlike the golangci-lint instance of the same defect (#2903) this one is not
-# silent: the generated stubs carry the plugin version in their header, so a
-# stale plugin surfaces as a `proto-check` drift failure. It is merely
-# confusing -- the failure reads as "the committed stubs are stale", its
-# direction depends on whether whoever regenerated last had the new plugin or
-# the old one, and a regeneration with a stale plugin walks the version header
-# backwards past a gate that accepts it.
+# The generated stubs carry the plugin version in their header, so a stale plugin
+# surfaces as a `proto-check` drift failure, but a confusing one: it reads as "the
+# committed stubs are stale", its direction depends on whether whoever
+# regenerated last had the new plugin or the old one, and a regeneration with a
+# stale plugin walks the version header backwards past a gate that accepts it.
 #
-# The fix is the one #2903 established for golangci-lint: a version-named stamp
-# file as a prerequisite, so a bump renames the prerequisite out of existence
-# and forces the reinstall, with the plugin's own path left fixed so every
-# hard-coded reference to it keeps working.
+# Each plugin therefore has a version-named stamp file as a prerequisite, so a
+# bump renames the prerequisite out of existence and forces the reinstall, with
+# the plugin's own path left fixed so every hard-coded reference to it keeps
+# working.
 #
 # What is asserted, for each plugin:
 #
 #   1. The stamp name carries the pin -- the stamp variable resolves to a name
-#      that embeds whatever the version variable says. That derivation *is* the
-#      fix: a stamp whose name stops varying with the version is a fixed name
-#      again, which is the defect restored. The probe uses a version that
+#      that embeds whatever the version variable says. A stamp whose name stops
+#      varying with the version is a fixed name again, and a bump then changes
+#      nothing. The probe uses a version that
 #      appears nowhere in the Makefile, so a name that hardcoded today's pin
 #      instead of deriving it from the variable fails here too.
 #   2. A version bump reinstalls -- with the plugin present and the *previous*
 #      version's stamp beside it, asking for the plugin at a version that has
 #      never been installed here produces a `go install` of *that* version.
-#      This is the half that regressed: on a bare file target make answers "is
-#      up to date" and installs nothing.
+#      On a bare file target make would answer "is up to date" and install
+#      nothing.
 #   3. A first run installs -- with no plugin at all, the install still runs
 #      (the fresh-worktree `make proto-gen` path).
 #   4. Steady state does nothing -- plugin present and its stamp current, no
 #      install. Without this, "always reinstall" would pass 2 and 3 while paying
 #      a `go install` on every `proto-gen`.
-#   5. The stamp cleanup is per tool -- worker/.bin now holds stamps for three
+#   5. The stamp cleanup is per tool -- worker/.bin holds stamps for three
 #      tools, and `protoc-gen-go` is a *prefix* of `protoc-gen-go-grpc`, so a
 #      cleanup glob copied over as a bare `<tool>-*.stamp` would sweep the
 #      sibling's stamp away too, dragging a reinstall of that sibling along with
@@ -49,12 +47,11 @@
 #      else.
 #   6. The stamp sits beside the plugin -- the stamp variable and the plugin
 #      variable resolve to the same directory, which is what makes the stamp
-#      swept with the plugin it describes (#2947). A stamp anywhere else
-#      survives the `rm -rf worker/.bin` (or the fresh worktree) that drops the
-#      plugin, and then claims a version that is no longer installed -- the
-#      #2903 defect reached from the other side. Assertions 1-5 cannot see it:
-#      assertion 1 looks only at the stamp's name, and 2-5 relocate every path
-#      they touch into a temp directory.
+#      swept with the plugin it describes. A stamp anywhere else survives the
+#      `rm -rf worker/.bin` (or the fresh worktree) that drops the plugin, and
+#      then claims a version that is no longer installed. Assertions 1-5 cannot
+#      see it: assertion 1 looks only at the stamp's name, and 2-5 relocate every
+#      path they touch into a temp directory.
 #
 # Hermetic by construction. Assertions 1 and 6 only expand Makefile variables
 # through the shared `mk` probe and compare the answers as strings; assertions
@@ -113,7 +110,6 @@ assert_plugin() {
 
 	echo "--- $label ---"
 
-	# -----------------------------------------------------------------------
 	# 1. The stamp name carries the pinned version.
 	stamp="$(mk "$stamp_var" "$version_var=v0.0.0-test")"
 	case "$stamp" in
@@ -123,7 +119,6 @@ assert_plugin() {
 			fail_test "$label: the stamp name does not carry the pinned version ($stamp_var resolved to: $stamp)" ;;
 	esac
 
-	# -----------------------------------------------------------------------
 	# 2. A version bump forces the reinstall: the previous version's stamp does
 	#    not satisfy the current pin.
 	dir="$tmp/$label-bumped"
@@ -145,7 +140,6 @@ assert_plugin() {
 			fail_test "$label: a bumped version did not reinstall (make said: $(echo "$recipe" | tr '\n' ' '))" ;;
 	esac
 
-	# -----------------------------------------------------------------------
 	# 3. A first run installs (fresh worktree / `make proto-gen`).
 	dir="$tmp/$label-absent"
 	mkdir -p "$dir"
@@ -160,7 +154,6 @@ assert_plugin() {
 			fail_test "$label: a missing plugin was not installed (make said: $(echo "$recipe" | tr '\n' ' '))" ;;
 	esac
 
-	# -----------------------------------------------------------------------
 	# 4. Plugin present at the pinned version: nothing to do.
 	dir="$tmp/$label-current"
 	mkdir -p "$dir"
@@ -178,7 +171,6 @@ assert_plugin() {
 			ok "$label: an up-to-date plugin is left alone" ;;
 	esac
 
-	# -----------------------------------------------------------------------
 	# 5. The stamp cleanup removes only this tool's superseded stamps.
 	dir="$tmp/$label-cleanup"
 	mkdir -p "$dir"
@@ -206,7 +198,6 @@ assert_plugin() {
 		ok "$label: the stamp cleanup removes only this tool's stamps"
 	fi
 
-	# -----------------------------------------------------------------------
 	# 6. The stamp lives beside the plugin it describes, so whatever sweeps
 	#    worker/.bin sweeps both. Probed with no overrides at all -- assertion 1
 	#    looks only at the stamp's name and 2-5 relocate every path they touch
@@ -225,7 +216,6 @@ assert_plugin protoc-gen-go-grpc \
 	PROTOC_GEN_GO_GRPC PROTOC_GEN_GO_GRPC_STAMP PROTOC_GEN_GO_GRPC_VERSION \
 	"protoc-gen-go-grpc@"
 
-# ---------------------------------------------------------------------------
 echo
 echo "Results: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
