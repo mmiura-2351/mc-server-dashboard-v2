@@ -30,10 +30,10 @@ import {
 } from "./serverCreateErrorPresentation.ts";
 import { handleTabKeyDown, panelId, tabId, useTabHash } from "./urlState.ts";
 
-// Server create wizard (WEBUI_SPEC.md 6.3). Two steps for a fresh server
-// (type & version → config & EULA), an "Import ZIP" tab that uploads a prior
-// export, or a server folder or world from elsewhere given its type and version
-// (issue #4988), and a "Modpack" tab that creates one from a Modrinth modpack
+// Server create wizard (WEBUI_SPEC.md 6.3). Two steps for a fresh server (type
+// & version → config & EULA), an "Import ZIP" tab that uploads a prior export,
+// or a server folder or world from elsewhere given its type and version, and a
+// "Modpack" tab that creates one from a Modrinth modpack
 // (ServerCreateModpack.tsx). The whole page is gated on `server:create`; the
 // server stays authoritative (any 403/422/409 is surfaced honestly).
 
@@ -56,16 +56,16 @@ const TYPE_SUB: Record<string, TranslationKey> = {
   neoforge: "serverCreate.typeSub.neoforge",
 };
 
-// Per-server memory limit / CPU allocation in the create wizard (issue #715),
-// mirroring the Settings tab (ServerDetailPage.tsx). Both ride the `config` blob
-// as reserved keys and are optional: blank = driver default / auto.
+// Per-server memory limit / CPU allocation in the create wizard, mirroring the
+// Settings tab (ServerDetailPage.tsx). Both ride the `config` blob as reserved
+// keys and are optional: a blank one is omitted.
 const MEMORY_LIMIT_KEY = "memory_limit_mb";
 const CPU_ALLOCATION_KEY = "cpu_millis";
 const CPU_ALLOCATION_FLOOR_MILLIS = 100;
 const CPU_ALLOCATION_CEILING_MILLIS = 128_000;
 
 // A non-blank input is valid only as a whole number within range; blank is
-// always allowed (the key is omitted, so the server gets auto).
+// always allowed (the key is omitted, so the server gets the default share).
 function cpuAllocationValid(value: string): boolean {
   if (value.trim() === "") {
     return true;
@@ -78,7 +78,7 @@ function cpuAllocationValid(value: string): boolean {
   );
 }
 
-// DNS-label regex for slug inline validation — mirrors the API rule (issue #981).
+// DNS-label regex for slug inline validation — mirrors the API rule.
 const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 // A slug input is valid when it matches the DNS-label regex; blank is also
@@ -88,10 +88,10 @@ function slugCreateValid(value: string): boolean {
 }
 
 export function ServerCreatePage() {
-  // Create in the community named by the URL `:cid` (#784), not the active one:
-  // the two can disagree on a stale bookmark or a community the user has left,
-  // and creating in the active community while the URL says another is wrong.
-  // The active-community list is the caller's membership; the URL cid must be in
+  // Create in the community named by the URL `:cid`, not the active one: the
+  // two can disagree on a stale bookmark or a community the user has left, and
+  // creating in the active community while the URL says another is wrong. The
+  // active-community list is the caller's membership; the URL cid must be in
   // it. `useUrlCommunitySync` (AppShell) adopts an in-membership cid as the
   // active community, so the `server:create` capability resolves for this cid.
   const { cid } = useParams();
@@ -140,11 +140,11 @@ function Chrome({ children }: { children: React.ReactNode }) {
   );
 }
 
-// The three modes live in the URL hash (#540, following the #514/#528 tab
-// convention): the new-server wizard is the default and keeps a clean URL,
-// while #import and #modpack deep-link to their tabs and Back walks the tab
-// history. The wizard's internal steps stay in component state — they hold
-// form input, so per-step history would make Back discard half-filled fields.
+// The three modes live in the URL hash: the new-server wizard is the default
+// and keeps a clean URL, while #import and #modpack deep-link to their tabs and
+// Back walks the tab history. The wizard's internal steps stay in component
+// state — they hold form input, so per-step history would make Back discard
+// half-filled fields.
 const TABS = ["new", "import", "modpack"] as const;
 
 function Wizard({ communityId }: { communityId: string }) {
@@ -221,15 +221,11 @@ function Wizard({ communityId }: { communityId: string }) {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Server type and version (shared by the wizard and the Import tab)
-// ---------------------------------------------------------------------------
-
 // The type and version a server is created as, or an archive from elsewhere is
-// imported as (issue #4988): the catalog's types and the chosen type's versions,
-// with the latest preselected unless `detectable`. Its state lives in the form
-// that calls it, so the wizard keeps the choice while step 2 unmounts the
-// picker. `enabled` holds the catalog read back until the picker is shown. With
+// imported as: the catalog's types and the chosen type's versions, with the
+// latest preselected unless `detectable`. Its state lives in the form that
+// calls it, so the wizard keeps the choice while step 2 unmounts the picker.
+// `enabled` holds the catalog read back until the picker is shown. With
 // `detectable`, no type (`null`) and no version (`""`) stand for "detect it
 // from the archive", and are where the choice starts.
 function useTypeVersionChoice(enabled = true, detectable = false) {
@@ -302,7 +298,7 @@ function TypeVersionPicker({
   ) : /* Error only when there is nothing to show (initial load
        failed). A failed background refetch retains `data`, so
        the cached types keep rendering through transient API
-       blips (#1805). */
+       blips. */
   typesState.kind === "error" ? (
     <p className="field-error">{t("serverCreate.typeLoadError")}</p>
   ) : (
@@ -348,8 +344,7 @@ function TypeVersionPicker({
           ) : /* Error only when there is nothing to show
                (initial load failed). A failed background
                refetch retains `data`, so the cached versions
-               keep rendering through transient blips
-               (#1805). */
+               keep rendering through transient blips. */
           versionsState.kind === "error" ? (
             <p className="field-error">{t("serverCreate.versionLoadError")}</p>
           ) : (
@@ -374,10 +369,6 @@ function TypeVersionPicker({
   );
 }
 
-// ---------------------------------------------------------------------------
-// New-server wizard (2 steps)
-// ---------------------------------------------------------------------------
-
 interface PropOverride {
   key: string;
   value: string;
@@ -394,11 +385,11 @@ function NewServerWizard({ communityId }: { communityId: string }) {
   // Once the user edits the port, the auto-suggest must never overwrite it.
   const [portTouched, setPortTouched] = useState(false);
   const [name, setName] = useState("");
-  // Optional join address name (slug, issue #981). Blank = auto-generate.
+  // Optional join address name (slug). Blank = auto-generate.
   const [slug, setSlug] = useState("");
   const [props, setProps] = useState<PropOverride[]>([]);
-  // Empty string ↔ unset (driver default / auto); a number ↔ the value (MiB /
-  // millicores). Mirrors the Settings tab's optional resource fields (#715).
+  // An empty string is unset (the key is omitted); a number is the value in MiB
+  // / millicores.
   const memoryLimit = useMemoryLimit();
   const [cpuAllocation, setCpuAllocation] = useState("");
   const [acceptEula, setAcceptEula] = useState(false);
@@ -407,16 +398,16 @@ function NewServerWizard({ communityId }: { communityId: string }) {
   const [slugError, setSlugError] = useState<string | undefined>();
   const [portError, setPortError] = useState<string | undefined>();
 
-  // In relay mode the game port is hidden and API-managed: players join port-less
-  // via the slug hostname, so the create form surfaces no port control (#1002).
-  // In direct mode the port stays user-editable (a port-forward is needed).
+  // In relay mode the game port is hidden and API-managed: players join
+  // port-less via the slug hostname, so the create form surfaces no port
+  // control. In direct mode the port stays user-editable.
   const metaQuery = useQuery({
     queryKey: ["meta"],
     queryFn: ({ signal }) => api.get("/api/meta", { signal }),
   });
   // While loading or on error, default to showing the port control (treat as
   // direct-mode): hiding port controls on error is more disruptive than briefly
-  // showing them, and direct-mode is the majority case (#1061).
+  // showing them.
   const relayEnabled =
     metaQuery.isLoading || metaQuery.isError
       ? false
@@ -464,8 +455,9 @@ function NewServerWizard({ communityId }: { communityId: string }) {
         config[key.trim()] = value;
       }
     }
-    // Layer the resource fields: a number when set, omitted when blank so the
-    // server falls back to the driver default / auto share (#715).
+    // Layer the resource fields: a number when set, omitted when blank. The API
+    // then applies the operator's default memory limit, if one is set, and the
+    // server runs with the default CPU share.
     if (memoryLimit.value.trim() !== "") {
       config[MEMORY_LIMIT_KEY] = Number(memoryLimit.value);
     }
@@ -485,12 +477,12 @@ function NewServerWizard({ communityId }: { communityId: string }) {
             server_type: type,
             config,
             accept_eula: acceptEula,
-            // In relay mode the port is hidden and API-allocated, so omit it; in
-            // direct mode send the chosen port (null = auto-assign) (#1002).
+            // In relay mode the port is hidden and API-allocated, so omit it;
+            // in direct mode send the chosen port (null = auto-assign).
             ...(relayEnabled
               ? {}
               : { game_port: port === "" ? null : Number(port) }),
-            // Blank slug = omit so the API auto-generates a random one (issue #981).
+            // Blank slug = omit so the API auto-generates a random one.
             ...(slug.trim() !== "" ? { slug: slug.trim() } : {}),
           }),
         },
@@ -720,7 +712,7 @@ function PropsEditor({
       {props.map((row, i) => {
         const setValue = (value: string) =>
           onChange(props.map((p, j) => (j === i ? { ...p, value } : p)));
-        // The `motd` row edits its value in the MOTD editor (issue #1655).
+        // The `motd` row edits its value in the MOTD editor.
         const motd = row.key.trim() === MOTD_KEY;
         return (
           // The list is positional and user-built; the index is a stable enough key.
@@ -785,10 +777,6 @@ function PropsEditor({
   );
 }
 
-// ---------------------------------------------------------------------------
-// Port availability check (GET /ports/check/{port} on blur)
-// ---------------------------------------------------------------------------
-
 type PortState =
   | { kind: "idle" }
   | { kind: "checking" }
@@ -801,7 +789,7 @@ function usePortCheck(port: string) {
   const [state, setState] = useState<PortState>({ kind: "idle" });
   // Only the latest issued check may apply its result: blurs on different ports
   // can resolve out of order and a stale response must not clobber the current
-  // verdict (#1592).
+  // verdict.
   const latestRequest = useRef(0);
 
   async function check() {
@@ -860,13 +848,9 @@ function PortFeedback({ state }: { state: PortState }) {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Import tab (POST .../servers/import, multipart)
-// ---------------------------------------------------------------------------
-
-// Where an imported archive comes from (issue #4988): an export of this system
-// names its own type and version, and an archive from elsewhere is given them,
-// or has them detected from it.
+// Where an imported archive comes from: an export of this system names its own
+// type and version, and an archive from elsewhere is given them, or has them
+// detected from it.
 type ImportSource = "export" | "elsewhere";
 
 function ImportForm({ communityId }: { communityId: string }) {
@@ -1023,12 +1007,9 @@ function ImportForm({ communityId }: { communityId: string }) {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Shared error surfacing
-// ---------------------------------------------------------------------------
-
-// Surface a create failure where the presentation contract places it
-// (serverCreateErrorPresentation.ts): inline on the name or slug field, or as a
+// Surface a create failure: a structural validation error inline on the name or
+// port field, anything else where the presentation contract places it
+// (serverCreateErrorPresentation.ts), inline on the name or slug field, or as a
 // toast.
 function handleCreateError(
   err: unknown,

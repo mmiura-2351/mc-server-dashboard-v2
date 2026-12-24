@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 #
 # pg_cluster_lib.sh: the PostgreSQL major-version facts the deploy scripts share.
-# Not executable -- `source` it (issue #2304).
+# Not executable -- `source` it.
 #
 # Two scripts need exactly the same three facts about a deployment's Postgres
 # state, and they must derive them identically or the guard and the fix would
 # disagree about what "an upgrade is pending" means:
 #
 #   scripts/deploy_preflight.sh  refuses a deploy whose db-data volume predates
-#                                the major the incoming revision runs (#2133).
+#                                the major the incoming revision runs.
 #   scripts/pg_major_upgrade.sh  performs the dump/restore that clears it.
 #
 # Which revision those facts come from is the CALLER's, because the two callers
@@ -42,8 +42,8 @@
 #
 #   pg_docker docker compose exec -T db psql -U "$pg_db_user" -c "$sql"
 #
-# Takes the argument VECTOR, never a command string (issue #2308). `sg` has only
-# a `-c <string>` interface, so ONE shell re-parse between here and the daemon is
+# Takes the argument VECTOR, never a command string. `sg` has only a
+# `-c <string>` interface, so ONE shell re-parse between here and the daemon is
 # unavoidable; this function is the only place that builds that string, and it
 # quotes every argument on the way in. Values that reach it from the operator's
 # .env -- volume names, image refs, POSTGRES_USER, POSTGRES_DB -- are therefore
@@ -87,7 +87,7 @@ pg_compose_db_facts() {
 
 	# The tag is what follows the LAST colon of the final path segment, with any
 	# @sha256 digest removed first: a registry host carries a :port that a
-	# leftmost search would mistake for a major, and 5000 < 18 would refuse every
+	# leftmost search would mistake for a major, and 18 < 5000 would refuse every
 	# deploy. A leading integer in the tag is the major (18, 18.4, 17.6-alpine);
 	# `latest` and a bare digest pin have none and must be reported, not guessed.
 	printf '%s' "$compose_json" | python3 -c '
@@ -130,9 +130,8 @@ pg_resolve_compose_facts() {
 	pg_db_user=""
 	pg_db_name=""
 
-	# The compose config is JSON; python3 is the only parser this repo already
-	# depends on (scripts/check_docs.py et al.), but the deploy host does not
-	# otherwise need it, so its absence is a real possibility and must be loud.
+	# The compose config is JSON, parsed with python3. A deploy host may not have
+	# it, so its absence must be loud.
 	if ! command -v python3 > /dev/null 2>&1; then
 		pg_reason="python3 is not installed (needed to read the compose config)."
 		return 1
@@ -178,7 +177,7 @@ pg_probe_cluster_major() {
 	pg_cluster_major=""
 
 	# `docker volume inspect` exits non-zero for "no such volume" AND for "the
-	# daemon did not answer", and the two must not share an outcome (#2301): a
+	# daemon did not answer", and the two must not share an outcome: a
 	# fresh host's absent volume is a completed answer, while an unanswerable
 	# question is a failure the caller has to hear about -- a guard that quietly
 	# disappears is worse than no guard. Listing instead splits them on the call's
@@ -192,9 +191,9 @@ pg_probe_cluster_major() {
 	fi
 	# A here-string rather than a pipe, so the membership test has no writer to
 	# kill: a quiet grep stops at its first match, and on a host whose volume
-	# list does not end there `printf` takes SIGPIPE and `pipefail` turns the
-	# hit into a 141 -- read below as "no such volume", which is the one answer
-	# #2301 exists to keep distinct (#2447). The match stays exact.
+	# list does not end there `printf` would take SIGPIPE and `pipefail` turn the
+	# hit into a 141 -- read below as "no such volume", the answer the split above
+	# keeps distinct. The match is exact.
 	if ! grep -qxF -- "$volume" <<< "$volumes"; then
 		return 2
 	fi

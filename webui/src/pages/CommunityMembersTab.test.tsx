@@ -62,8 +62,6 @@ function role(over: Record<string, unknown> = {}) {
   };
 }
 
-// Route `api.get` by path: the page reads the community, the Members tab reads
-// the member list and (when the picker is shown) the role list.
 function routeGet(opts: { members?: unknown[]; roles?: unknown[] }) {
   mockApi.get.mockImplementation((path: string) => {
     if (path === `/api/communities/${CID}/members`) {
@@ -72,7 +70,6 @@ function routeGet(opts: { members?: unknown[]; roles?: unknown[] }) {
     if (path === `/api/communities/${CID}/roles`) {
       return Promise.resolve(opts.roles ?? []);
     }
-    // Bare community fetch.
     return Promise.resolve(community());
   });
 }
@@ -98,7 +95,6 @@ function renderPage() {
   return { ...result, queryClient };
 }
 
-// The Members tab is the default tab, so the page lands on it directly.
 async function awaitMembers() {
   await screen.findAllByText("Sakura");
 }
@@ -115,7 +111,6 @@ function unassignButton(roleName: string) {
   });
 }
 
-// Toggle the named roles in the row's picker, then apply.
 async function pickRoles(...names: string[]) {
   fireEvent.click(assignButton());
   for (const name of names) {
@@ -128,7 +123,6 @@ async function pickRoles(...names: string[]) {
   );
 }
 
-// Every request the page has sent, reads included.
 function requestCount() {
   return Object.values(mockApi).reduce((n, m) => n + m.mock.calls.length, 0);
 }
@@ -314,7 +308,7 @@ describe("CommunityMembersTab", () => {
     });
   });
 
-  // #4097: a swap was a POST and a DELETE, each with a list read behind it.
+  // A swap is one PUT, with no list read behind it.
   it("swaps roles with one request, shown before it is answered", async () => {
     routeGet({
       members: [member({ roles: [{ id: "r1", name: "Moderator" }] })],
@@ -393,7 +387,6 @@ describe("CommunityMembersTab", () => {
         name: t("communitySettings.members.remove"),
       }),
     );
-    // The confirm explains role/grant revocation.
     expect(
       screen.getByText(t("communitySettings.members.removeDialogBody")),
     ).toBeInTheDocument();

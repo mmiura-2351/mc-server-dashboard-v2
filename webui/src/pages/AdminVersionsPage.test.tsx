@@ -5,11 +5,6 @@ import { clearAccessToken } from "../auth/tokenStore.ts";
 import { type Language, setLanguage, t } from "../i18n/index.ts";
 import { renderApp } from "../test/render.tsx";
 
-// Admin Versions page (#478). Driven through the real router + providers via
-// renderApp; a fetch mock dispatches on URL + method so a single case can stand
-// up bootstrap (/users/me, /communities, permissions) plus the version catalog,
-// per-type listings, JAR-pool stats, refresh and GC.
-
 function jsonResponse(body: unknown): Response {
   return new Response(JSON.stringify(body), {
     status: 200,
@@ -55,7 +50,6 @@ const GC_RESULT: components["schemas"]["JarPoolGcResponse"] = {
 const STORE_NOT_OWNED_DETAIL =
   "jar-pool GC refused: the store owner marker mcsd-owner.json names installation a, but this database is installation b: the store belongs to another database (STORAGE.md Section 4.3)";
 
-// Capture the requests the page issues so the tests can assert refresh/GC shapes.
 let calls: { url: string; method: string }[] = [];
 
 interface MockOverrides {
@@ -149,7 +143,7 @@ describe("admin versions catalog", () => {
 
     const vanillaRow = (await screen.findByText("vanilla")).closest("tr");
     if (vanillaRow === null) throw new Error("no vanilla row");
-    // The per-type version lists load after the type list, so wait for the count.
+    // The per-type version lists load after the type list.
     expect(await within(vanillaRow).findByText("3")).toBeInTheDocument();
     expect(within(vanillaRow).getByText("1.21.4")).toBeInTheDocument();
 
@@ -246,7 +240,7 @@ describe("admin versions JAR pool", () => {
     });
     const poolCard = poolHeading.closest<HTMLElement>(".jar-pool");
     if (poolCard === null) throw new Error("no jar-pool card");
-    // Stats load after the heading renders; wait for the count.
+    // Stats load after the heading renders.
     expect(await within(poolCard).findByText("14")).toBeInTheDocument();
     expect(within(poolCard).getByText("1.9 GiB")).toBeInTheDocument();
   });
@@ -274,7 +268,6 @@ describe("admin versions JAR pool", () => {
         ),
       ).toBe(true);
     });
-    // freed_bytes 432013312 → "412.0 MiB"; deleted 3.
     expect(
       await screen.findByText(
         t("admin.versions.gcDone", { bytes: "412.0 MiB", count: 3 }),
@@ -303,7 +296,7 @@ describe("admin versions JAR pool", () => {
   });
 
   // A refused GC deleted nothing, and the generic message would hide why and
-  // what settles it (issue #3887). The API's detail says which refusal it was.
+  // what settles it. The API's detail says which refusal it was.
   it.each<Language>(["en", "ja"])(
     "explains a GC refused as store_not_owned (%s)",
     async (language) => {
@@ -337,9 +330,9 @@ describe("admin versions JAR pool", () => {
     },
   );
 
-  // A pass that skipped JARs whose delete failed is not a plain success
-  // (issue #3887). The toast tone for a partial success is an error's, as on
-  // the Files tab's bulk actions.
+  // A pass that skipped JARs whose delete failed is not a plain success. The
+  // toast tone for a partial success is an error's, as on the Files tab's bulk
+  // actions.
   it.each<Language>(["en", "ja"])(
     "warns with the count of JARs a GC could not delete (%s)",
     async (language) => {
@@ -376,7 +369,7 @@ describe("admin versions JAR pool", () => {
 
     renderApp({ path: "/admin/versions" });
 
-    // The pool card renders its own load error independent of the catalog.
+    // The pool card renders its own load error, apart from the catalog.
     const poolHeading = await screen.findByRole("heading", {
       name: t("admin.versions.jarPool"),
     });

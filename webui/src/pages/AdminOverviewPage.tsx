@@ -12,16 +12,14 @@ import { type TranslationKey, t } from "../i18n/index.ts";
 import { classifyQueryResult, type QueryResultState } from "../queryState.ts";
 
 // Platform admin Overview (WEBUI_SPEC.md 6.12): worker count by status, the
-// servers observed running (#4805), global backup stats, jar-pool stats, and
-// the store's free space (#4151). All read from the platform-admin `[A]`
-// endpoints; the worker tallies are derived client-side from the fleet list
-// (the API gives the list, not the counts) (#474).
+// servers observed running, global backup stats, jar-pool stats, and the
+// store's free space. The worker tallies are derived here from the fleet list,
+// as the API gives no counts.
 
 type WorkerResponse = components["schemas"]["WorkerResponse"];
 type StoreCapacityResponse = components["schemas"]["StoreCapacityResponse"];
 
-// Matches AdminWorkersPage's interval so heartbeat ages and load stay fresh
-// without a separate polling policy (#791).
+// Matches AdminWorkersPage's interval.
 const REFRESH_INTERVAL_MS = 12_000;
 
 export function AdminOverviewPage() {
@@ -75,11 +73,10 @@ export function AdminOverviewPage() {
         <p className="sub" role="status">
           {t("admin.overview.loading")}
         </p>
-      ) : /* Error only when there is nothing to show (an initial load
-           failed). A failed background refetch (including polling blips)
-           retains `data`, so the cached overview keeps rendering through
-           transient API outages (#1805). The Storage tile is left out of
-           both: it shows its own loading and error state (#4151). */
+      ) : /* Error only when there is nothing to show: a failed background
+           refetch keeps `data`, so the cached overview keeps rendering. The
+           Storage tile is left out of both: it shows its own loading and
+           error state. */
       workersState.kind === "error" ||
         backupsState.kind === "error" ||
         jarPoolState.kind === "error" ||
@@ -196,8 +193,8 @@ function Loaded({
   );
 }
 
-// The store's free space (#4151). Its request is not in the page's gates, so
-// a failed one leaves the rest of the Overview in place.
+// The store's free space. Its request is not in the page's gates, so a failed
+// one leaves the rest of the Overview in place.
 function StorageTile({
   state,
 }: {
@@ -285,8 +282,8 @@ function StorageReading({ capacity }: { capacity: StoreCapacityResponse }) {
   );
 }
 
-// Each level's pill, in the existing pill colours. Keyed by the API's level
-// enum, so a new level fails typecheck until it has a pill.
+// Keyed by the API's level enum, so a new level fails typecheck until it has a
+// pill.
 const STORAGE_LEVELS: Record<
   components["schemas"]["CapacityLevel"],
   { pill: string; label: TranslationKey }

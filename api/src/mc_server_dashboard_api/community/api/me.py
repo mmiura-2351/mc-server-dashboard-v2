@@ -59,7 +59,7 @@ class GrantPermissionsResponse(BaseModel):
 
 
 class EffectivePermissionsResponse(BaseModel):
-    """The caller's community-wide codes and per-resource grants (issue #354)."""
+    """The caller's community-wide codes and per-resource grants."""
 
     permissions: list[str]
     grants: list[GrantPermissionsResponse]
