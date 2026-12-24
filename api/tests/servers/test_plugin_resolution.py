@@ -25,6 +25,9 @@ from mc_server_dashboard_api.servers.application.plugin_resolution import (
     resolve_dependencies,
     resolve_imports_from_catalog,
 )
+from mc_server_dashboard_api.servers.application.plugin_validation import (
+    validate_plugin_set,
+)
 from mc_server_dashboard_api.servers.application.version_range import MAX_RANGE_CHARS
 from mc_server_dashboard_api.servers.domain.catalog_provider import (
     CatalogDependency,
@@ -650,6 +653,44 @@ class TestResolvePluginDependencies:
         statuses = {e.dep_identifier: e.status for e in plan.entries}
         assert statuses["mod-a"] == "already_satisfied"
         assert statuses["mod-b"] == "already_satisfied"
+
+    @pytest.mark.parametrize(
+        ("break_range", "conflicts"), [("<2.0.0", False), ("<4.0.0", True)]
+    )
+    async def test_a_ranged_break_blocks_only_an_import_in_its_range(
+        self, break_range: str, conflicts: bool
+    ) -> None:
+        # mod-a needs libx, of which the catalog has 3.0.0, and breaks a range of
+        # it. The plan judges the import as the checklist judges the same version
+        # once it is installed.
+        server = _server()
+        mod_a = _plugin(
+            server_id=server.id,
+            dependencies=[
+                _dep("libx", version_range=">=2.0.0"),
+                _dep("libx", required=False, conflict=True, version_range=break_range),
+            ],
+        )
+        uow = FakeUnitOfWork()
+        _seed(uow, server, mod_a)
+        catalog = FakeCatalogProvider()
+        catalog.seed_project(
+            _project(project_id="LIBX", slug="libx", title="LibX"),
+            versions=[_version(version_number="3.0.0")],
+        )
+        installed = _plugin(server_id=server.id, mod_identifier="libx", version="3.0.0")
+
+        plan = await ResolvePluginDependencies(uow, catalog)(
+            community_id=_COMMUNITY, server_id=server.id
+        )
+        checklist = validate_plugin_set(
+            server_type="fabric", mc_version="1.20.4", plugins=[mod_a, installed]
+        )
+
+        [entry] = plan.entries
+        assert entry.status == "needs_import"
+        assert (entry.blocked, entry.conflicting) == (conflicts, conflicts)
+        assert bool(checklist.conflicts) is conflicts
 
     async def test_transitive_conflict_blocks_the_import(self) -> None:
         # mod-a -> fabric-api (Modrinth); installed "rival" declares a conflict
