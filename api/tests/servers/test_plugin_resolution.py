@@ -1573,6 +1573,260 @@ class TestResolveCatalogDeps:
             for e in plan.entries
         ] == [("needs_server_side", ("Client lib",), ())]
 
+    @pytest.mark.parametrize("order", [1, -1], ids=["old-first", "new-first"])
+    @pytest.mark.parametrize(
+        ("offered", "entries"),
+        [
+            ("3.0.0", [("needs_other_version", ">=2.0.0 & >=3.0.0")]),
+            (
+                "2.0.0",
+                [("needs_server_side", ">=2.0.0"), ("unresolvable", ">=3.0.0")],
+            ),
+        ],
+        ids=["a-version-meets-both", "none-meets-one"],
+    )
+    async def test_a_dependency_is_judged_by_the_ranges_of_all_its_requirers(
+        self, order: int, offered: str, entries: list[tuple[str, str]]
+    ) -> None:
+        # The copy on the client meets the first requirer alone. Moving it to the
+        # server is no fix where one version meets both, whichever is listed first.
+        server = _server()
+        requirers = [
+            _plugin(
+                server_id=server.id,
+                mod_identifier=mod_id,
+                dependencies=[_dep("lib", version_range=version_range)],
+            )
+            for mod_id, version_range in (("old", ">=2.0.0"), ("new", ">=3.0.0"))
+        ]
+        on_server = _plugin(server_id=server.id, mod_identifier="lib")
+        on_client = replace(
+            _plugin(server_id=server.id, mod_identifier="lib", version="2.0.0"),
+            side="client",
+        )
+        catalog = FakeCatalogProvider()
+        catalog.seed_project(
+            _project(project_id="LIB", slug="lib"),
+            versions=[_version(version_number=offered)],
+        )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=[*requirers[::order], on_server, on_client],
+            catalog=catalog,
+        )
+
+        assert [(e.status, e.required_range) for e in plan.entries] == entries
+
+    @pytest.mark.parametrize("order", [1, -1], ids=["broken-first", "broken-last"])
+    async def test_a_range_no_version_meets_does_not_hold_back_the_other_requirers(
+        self, order: int
+    ) -> None:
+        # No version of Fabric API is below 0.1.0. Another mod needs it in a range the
+        # catalog has, and a third by its project.
+        server = _server()
+        broken = _plugin(
+            server_id=server.id,
+            mod_identifier="broken",
+            dependencies=[_dep("fabric-api", version_range="<0.1.0")],
+        )
+        mod_a = _plugin(
+            server_id=server.id,
+            mod_identifier="mod-a",
+            dependencies=[_dep("fabric-api", version_range=">=0.90.0")],
+        )
+        chunky = _plugin(
+            server_id=server.id,
+            mod_identifier="chunky",
+            source=PluginSource.MODRINTH,
+            source_project_id="CHUNKY",
+            catalog_dependencies=[_catalog_dep("P7dR8mSH")],
+        )
+        uow = FakeUnitOfWork()
+        plugins = [broken, mod_a, chunky][::order]
+        _seed(uow, server, *plugins)
+        catalog = FakeCatalogProvider()
+        jar = _fabric_jar(mod_id="fabric-api")
+        version = _version(file_content=jar)
+        catalog.seed_project(_project(project_id="P7dR8mSH"), versions=[version])
+        _seed_downloadable(catalog, version, jar)
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=plugins,
+            catalog=catalog,
+        )
+        _, installed, failed = await ApplyPluginResolution(
+            uow,
+            catalog,
+            _install_uc(uow, catalog, FakeFileStore(), FakePluginCacheStore()),
+        )(community_id=_COMMUNITY, server_id=server.id, applied_by=uuid.uuid4())
+
+        assert [
+            (e.dep_identifier, e.status, e.required_range) for e in plan.entries
+        ] == [
+            ("fabric-api", "needs_import", ">=0.90.0"),
+            ("fabric-api", "unresolvable", "<0.1.0"),
+            ("P7dR8mSH", "needs_import", ""),
+        ]
+        assert ([p.mod_identifier for p in installed], failed) == (["fabric-api"], [])
+
+    @pytest.mark.parametrize("on_modrinth", [True, False])
+    async def test_a_range_nothing_meets_does_not_hold_back_a_move(
+        self, on_modrinth: bool
+    ) -> None:
+        server = _server()
+        srv = _plugin(
+            server_id=server.id,
+            mod_identifier="srv",
+            dependencies=[_dep("lib", version_range=">=3.0.0")],
+        )
+        cli = replace(
+            _plugin(
+                server_id=server.id,
+                mod_identifier="cli",
+                dependencies=[_dep("lib", version_range="<2.0.0")],
+            ),
+            side="client",
+        )
+        lib = replace(
+            _plugin(server_id=server.id, mod_identifier="lib", version="3.0.0"),
+            side="client",
+        )
+        catalog = FakeCatalogProvider()
+        if on_modrinth:
+            catalog.seed_project(
+                _project(project_id="LIB", slug="lib"),
+                versions=[_version(version_number="3.0.0")],
+            )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=[srv, cli, lib],
+            catalog=catalog,
+        )
+
+        assert [
+            (e.status, e.required_range, e.client_providers) for e in plan.entries
+        ] == [
+            ("needs_server_side", ">=3.0.0", ("lib",)),
+            ("unresolvable", "<2.0.0", ()),
+        ]
+
+    async def test_a_disabled_provider_does_not_hide_the_range_a_copy_is_outside(
+        self,
+    ) -> None:
+        server = _server()
+        app = _plugin(
+            server_id=server.id,
+            mod_identifier="app",
+            dependencies=[_dep("lib", version_range="<3.0.0")],
+        )
+        lib = _plugin(server_id=server.id, mod_identifier="lib", version="3.0.0")
+        bundle = _plugin(
+            server_id=server.id,
+            mod_identifier="bundle",
+            version="3.5.0",
+            provides=["lib"],
+            enabled=False,
+        )
+        catalog = FakeCatalogProvider()
+        catalog.seed_project(
+            _project(project_id="LIB", slug="lib"),
+            versions=[_version(version_number="2.0.0")],
+        )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=[app, lib, bundle],
+            catalog=catalog,
+        )
+
+        assert [
+            (e.status, e.required_range, e.out_of_range_providers) for e in plan.entries
+        ] == [("needs_other_version", "<3.0.0", ("lib",))]
+
+    async def test_an_import_meets_a_requirer_that_has_only_an_out_of_range_provider(
+        self,
+    ) -> None:
+        # Only a client plugin provides lib: out of range for cli, absent for srv.
+        server = _server()
+        bundle = replace(
+            _plugin(
+                server_id=server.id,
+                mod_identifier="bundle",
+                version="2.5.0",
+                provides=["lib"],
+            ),
+            side="client",
+        )
+        cli = replace(
+            _plugin(
+                server_id=server.id,
+                mod_identifier="cli",
+                dependencies=[_dep("lib", version_range="<2.0.0")],
+            ),
+            side="client",
+        )
+        srv = _plugin(
+            server_id=server.id, mod_identifier="srv", dependencies=[_dep("lib")]
+        )
+        catalog = FakeCatalogProvider()
+        catalog.seed_project(
+            _project(project_id="LIB", slug="lib"),
+            versions=[
+                _version(version_id=f"LIB-{number}", version_number=number)
+                for number in ("1.0.0", "3.0.0")
+            ],
+        )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=[bundle, cli, srv],
+            catalog=catalog,
+        )
+
+        [entry] = plan.entries
+        assert entry.will_import is not None
+        assert entry.will_import.version_number == "1.0.0"
+
+    async def test_a_dependency_that_names_its_project_is_judged_by_version_too(
+        self,
+    ) -> None:
+        server = _server()
+        app = _plugin(
+            server_id=server.id,
+            mod_identifier="app",
+            dependencies=[_dep("lib", version_range=">=2.0.0", project_id="LIB")],
+        )
+        lib = _plugin(
+            server_id=server.id,
+            mod_identifier="lib",
+            source=PluginSource.MODRINTH,
+            source_project_id="LIB",
+        )
+        catalog = FakeCatalogProvider()
+        catalog.seed_project(
+            _project(project_id="LIB", slug="lib"),
+            versions=[_version(version_number="2.0.0")],
+        )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=[app, lib],
+            catalog=catalog,
+        )
+
+        assert [(e.status, e.out_of_range_providers) for e in plan.entries] == [
+            ("needs_other_version", ("lib",))
+        ]
+
     async def test_a_client_plugin_that_nests_a_dependency_does_not_stop_its_import(
         self,
     ) -> None:
@@ -1813,11 +2067,11 @@ class TestApplyPluginResolution:
     @pytest.mark.parametrize(
         ("break_range", "installs"), [("<2.0.0", []), (">=2.0.0", ["1.5.0"])]
     )
-    async def test_a_project_planned_at_two_versions_is_judged_at_the_one_installed(
+    async def test_a_project_two_deps_need_is_planned_at_one_version(
         self, break_range: str, installs: list[str]
     ) -> None:
-        # mod-a needs libx below 2.0.0 and mod-b its project, at any version: the
-        # plan holds 1.5.0 and 3.0.0. Apply installs the first and refuses the other.
+        # mod-a needs libx below 2.0.0 and mod-b its project, at any version: 1.5.0
+        # meets both, and 3.0.0 does not.
         server = _server()
         mod_a = _plugin(
             server_id=server.id,
@@ -1857,12 +2111,13 @@ class TestApplyPluginResolution:
         for version in versions:
             _seed_downloadable(catalog, version, jars[version.version_number])
 
-        plan, installed, _failed = await ApplyPluginResolution(
+        plan, installed, failed = await ApplyPluginResolution(
             uow,
             catalog,
             _install_uc(uow, catalog, FakeFileStore(), FakePluginCacheStore()),
         )(community_id=_COMMUNITY, server_id=server.id, applied_by=uuid.uuid4())
 
+        assert failed == []
         assert [p.version_number for p in installed] == installs
         assert plan.validation.conflicts == []
 
@@ -2085,11 +2340,11 @@ class TestApplyPluginResolution:
         assert installed == []
         assert failed == []
 
-    async def test_apply_installs_two_versions_of_the_same_project(self) -> None:
-        # Two deps that resolve to the same project but DIFFERENT versions: the first
-        # install succeeds, the second is rejected by the per-server source_project_id
-        # uniqueness guard. Two versions of the same mod crash or produce undefined
-        # behavior at MC runtime.
+    async def test_two_deps_no_version_of_their_project_meets_install_nothing(
+        self,
+    ) -> None:
+        # Two deps on one project that need DIFFERENT versions of it. Apply would refuse
+        # the second one, and two versions of a mod crash or misbehave at MC runtime.
         server = _server()
         uow = FakeUnitOfWork()
         a = _plugin(
@@ -2126,17 +2381,16 @@ class TestApplyPluginResolution:
         cache = FakePluginCacheStore()
         install = _install_uc(uow, catalog, file_store, cache)
 
-        _new_plan, installed, failed = await ApplyPluginResolution(
-            uow, catalog, install
-        )(
+        plan, installed, failed = await ApplyPluginResolution(uow, catalog, install)(
             community_id=_COMMUNITY,
             server_id=server.id,
             applied_by=uuid.uuid4(),
         )
-        # First version installs; second is blocked (duplicate project).
-        assert len(installed) == 1
-        assert installed[0].source_project_id == "LIB"
-        assert len(failed) == 1
+        assert (installed, failed) == ([], [])
+        assert [(e.dep_identifier, e.status) for e in plan.entries] == [
+            ("lib-old", "unresolvable"),
+            ("lib-new", "unresolvable"),
+        ]
 
 
 class TestBlockedModDepNoise:
