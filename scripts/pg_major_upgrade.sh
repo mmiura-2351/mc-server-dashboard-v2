@@ -493,7 +493,7 @@ pg_docker docker compose up -d --wait db || die_recoverable "the PostgreSQL ${pg
 # which is `pg_isready` over the container's UNIX SOCKET -- and the official
 # image's entrypoint starts a TEMPORARY server on that same socket to run its init
 # scripts before shutting it down and starting the real one. On the fresh volume
-# step 7 just created, `--wait` can therefore return while the cluster is still
+# that `up` just created, `--wait` can therefore return while the cluster is still
 # bootstrapping, and the restore would die a few statements in with "FATAL: the
 # database system is shutting down".
 #
