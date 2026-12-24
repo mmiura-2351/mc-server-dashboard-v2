@@ -1152,7 +1152,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   log's path says `forge` for both. The files API
   serves a server only at rest or running (REQUIREMENTS.md Section 6.9), and a server that crashed
   under a running intent is neither, so until it is stopped the viewer says to
-  stop it first (409 `server_unsettled`); a log that was never written (404)
+  stop it first (409 `server_unsettled`). While the stop holds the server
+  (6.6), it says that the log can be read once the server is released, and it
+  reads the log then (#5507). A log that was never written (404)
   and one past the read cap (413) get their own line too. A refetch that fails
   once the log is shown keeps that log on screen, where the operator scrolled
   it, under a line giving the failure and saying the log is the copy loaded
