@@ -393,6 +393,30 @@ versionRange = "[1.0,2.0)"
             "conflict": True,
         }
 
+    @pytest.mark.parametrize(
+        ("filename", "needed"),
+        [
+            ("META-INF/mods.toml", "mandatory = true"),
+            ("META-INF/neoforge.mods.toml", 'type = "required"'),
+        ],
+    )
+    def test_a_client_side_dependency_is_not_required(
+        self, filename: str, needed: str
+    ) -> None:
+        toml = '[[mods]]\nmodId = "m"\nversion = "1.0.0"\n' + "".join(
+            f'[[dependencies.m]]\nmodId = "{side.lower()}lib"\n{needed}\n'
+            f'versionRange = "[1.0,)"\nside = "{side}"\n'
+            for side in ("CLIENT", "SERVER", "BOTH")
+        )
+
+        meta = parse_manifest(_make_jar({filename: toml}), server_type="forge")
+
+        assert {d["mod_identifier"]: d["required"] for d in meta.dependencies} == {
+            "clientlib": False,
+            "serverlib": True,
+            "bothlib": True,
+        }
+
     def test_optional_dependency_is_not_conflict(self) -> None:
         toml = """
 [[mods]]
