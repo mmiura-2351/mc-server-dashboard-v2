@@ -1573,6 +1573,80 @@ class TestResolveCatalogDeps:
             for e in plan.entries
         ] == [("needs_server_side", ("Client lib",), ())]
 
+    @pytest.mark.parametrize("order", [1, -1], ids=["old-first", "new-first"])
+    @pytest.mark.parametrize(
+        ("offered", "status"),
+        [("3.0.0", "needs_other_version"), ("2.0.0", "unresolvable")],
+        ids=["a-version-meets-both", "none-does"],
+    )
+    async def test_a_dependency_is_judged_by_the_ranges_of_all_its_requirers(
+        self, order: int, offered: str, status: str
+    ) -> None:
+        # The copy on the client meets the first requirer alone, so moving it to the
+        # server is no fix, whichever is listed first.
+        server = _server()
+        requirers = [
+            _plugin(
+                server_id=server.id,
+                mod_identifier=mod_id,
+                dependencies=[_dep("lib", version_range=version_range)],
+            )
+            for mod_id, version_range in (("old", ">=2.0.0"), ("new", ">=3.0.0"))
+        ]
+        on_server = _plugin(server_id=server.id, mod_identifier="lib")
+        on_client = replace(
+            _plugin(server_id=server.id, mod_identifier="lib", version="2.0.0"),
+            side="client",
+        )
+        catalog = FakeCatalogProvider()
+        catalog.seed_project(
+            _project(project_id="LIB", slug="lib"),
+            versions=[_version(version_number=offered)],
+        )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=[*requirers[::order], on_server, on_client],
+            catalog=catalog,
+        )
+
+        assert [(e.status, e.required_range) for e in plan.entries] == [
+            (status, ">=2.0.0 & >=3.0.0")
+        ]
+
+    async def test_a_dependency_that_names_its_project_is_judged_by_version_too(
+        self,
+    ) -> None:
+        server = _server()
+        app = _plugin(
+            server_id=server.id,
+            mod_identifier="app",
+            dependencies=[_dep("lib", version_range=">=2.0.0", project_id="LIB")],
+        )
+        lib = _plugin(
+            server_id=server.id,
+            mod_identifier="lib",
+            source=PluginSource.MODRINTH,
+            source_project_id="LIB",
+        )
+        catalog = FakeCatalogProvider()
+        catalog.seed_project(
+            _project(project_id="LIB", slug="lib"),
+            versions=[_version(version_number="2.0.0")],
+        )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=[app, lib],
+            catalog=catalog,
+        )
+
+        assert [(e.status, e.out_of_range_providers) for e in plan.entries] == [
+            ("needs_other_version", ("lib",))
+        ]
+
     async def test_a_client_plugin_that_nests_a_dependency_does_not_stop_its_import(
         self,
     ) -> None:
@@ -1813,11 +1887,11 @@ class TestApplyPluginResolution:
     @pytest.mark.parametrize(
         ("break_range", "installs"), [("<2.0.0", []), (">=2.0.0", ["1.5.0"])]
     )
-    async def test_a_project_planned_at_two_versions_is_judged_at_the_one_installed(
+    async def test_a_project_two_deps_need_is_planned_at_one_version(
         self, break_range: str, installs: list[str]
     ) -> None:
-        # mod-a needs libx below 2.0.0 and mod-b its project, at any version: the
-        # plan holds 1.5.0 and 3.0.0. Apply installs the first and refuses the other.
+        # mod-a needs libx below 2.0.0 and mod-b its project, at any version: 1.5.0
+        # meets both, and 3.0.0 does not.
         server = _server()
         mod_a = _plugin(
             server_id=server.id,
@@ -1857,12 +1931,13 @@ class TestApplyPluginResolution:
         for version in versions:
             _seed_downloadable(catalog, version, jars[version.version_number])
 
-        plan, installed, _failed = await ApplyPluginResolution(
+        plan, installed, failed = await ApplyPluginResolution(
             uow,
             catalog,
             _install_uc(uow, catalog, FakeFileStore(), FakePluginCacheStore()),
         )(community_id=_COMMUNITY, server_id=server.id, applied_by=uuid.uuid4())
 
+        assert failed == []
         assert [p.version_number for p in installed] == installs
         assert plan.validation.conflicts == []
 
@@ -2085,11 +2160,11 @@ class TestApplyPluginResolution:
         assert installed == []
         assert failed == []
 
-    async def test_apply_installs_two_versions_of_the_same_project(self) -> None:
-        # Two deps that resolve to the same project but DIFFERENT versions: the first
-        # install succeeds, the second is rejected by the per-server source_project_id
-        # uniqueness guard. Two versions of the same mod crash or produce undefined
-        # behavior at MC runtime.
+    async def test_two_deps_no_version_of_their_project_meets_install_nothing(
+        self,
+    ) -> None:
+        # Two deps on one project that need DIFFERENT versions of it. Apply would refuse
+        # the second one, and two versions of a mod crash or misbehave at MC runtime.
         server = _server()
         uow = FakeUnitOfWork()
         a = _plugin(
@@ -2126,17 +2201,16 @@ class TestApplyPluginResolution:
         cache = FakePluginCacheStore()
         install = _install_uc(uow, catalog, file_store, cache)
 
-        _new_plan, installed, failed = await ApplyPluginResolution(
-            uow, catalog, install
-        )(
+        plan, installed, failed = await ApplyPluginResolution(uow, catalog, install)(
             community_id=_COMMUNITY,
             server_id=server.id,
             applied_by=uuid.uuid4(),
         )
-        # First version installs; second is blocked (duplicate project).
-        assert len(installed) == 1
-        assert installed[0].source_project_id == "LIB"
-        assert len(failed) == 1
+        assert (installed, failed) == ([], [])
+        assert [(e.dep_identifier, e.status) for e in plan.entries] == [
+            ("lib-old", "unresolvable"),
+            ("lib-new", "unresolvable"),
+        ]
 
 
 class TestBlockedModDepNoise:
