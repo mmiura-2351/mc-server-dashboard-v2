@@ -163,6 +163,21 @@ describe("AppShell community switcher", () => {
     expect(permissionReads()).toEqual(["/api/communities/beta/me/permissions"]);
   });
 
+  // The second path's rest decodes to a line break.
+  it.each(["/communities/%62eta", "/communities/beta/servers/%0A"])(
+    "a deep link selects the community of %s, as the routes do (#5512)",
+    async (path) => {
+      signedInWith([ALPHA, BETA]);
+
+      renderAt(path);
+
+      const switcher = await screen.findByRole("combobox", {
+        name: t("shell.switchCommunity"),
+      });
+      expect(switcher).toHaveValue("beta");
+    },
+  );
+
   it("a deep link to a non-member community renders not-found, not another community (#784)", async () => {
     signedInWith([ALPHA, BETA]);
 
