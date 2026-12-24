@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client.ts";
@@ -816,6 +822,106 @@ describe("CommunityGroupsTab", () => {
       ).not.toBeInTheDocument();
     },
   );
+
+  // A member without group:manage has no picker to explain a missing name.
+  it.each([
+    {
+      state: "loading",
+      servers: () => new Promise<never>(() => {}),
+      message: "communitySettings.groups.serversLoading",
+    },
+    {
+      state: "failed",
+      servers: () => Promise.reject(new ApiError(500, {})),
+      message: "communitySettings.groups.serverNameLoadError",
+    },
+    {
+      state: "loaded without it",
+      servers: () => Promise.resolve([]),
+      message: "communitySettings.groups.unknownServer",
+    },
+  ] as const)(
+    "labels an attached server when the server list is $state (#5447)",
+    async ({ servers, message }) => {
+      mockCan = (code: string) =>
+        code === "group:read" || code === "server:read";
+      routeGet({ groups: [group()], groupServers: ["s1"], servers });
+      const { queryClient } = renderPage();
+      await openGroupsTab();
+
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: t("communitySettings.groups.expand"),
+        }),
+      );
+      // The card shows the loading text until the attached list's answer has
+      // rendered, which a timer after the answer waits out.
+      await waitFor(() =>
+        expect(
+          queryClient.getQueryData(attachmentsKeys.forGroup(CID, "g1")),
+        ).toEqual(["s1"]),
+      );
+      await act(() => new Promise((resolve) => setTimeout(resolve)));
+      expect(await screen.findByText(t(message))).toBeInTheDocument();
+      if (message !== "communitySettings.groups.unknownServer") {
+        expect(
+          screen.queryByText(t("communitySettings.groups.unknownServer")),
+        ).not.toBeInTheDocument();
+      }
+    },
+  );
+
+  it("calls an attached server unknown without server:read, though the dashboard's read of the list failed (#5447)", async () => {
+    mockCan = (code: string) => code === "group:read";
+    routeGet({ groups: [group()], groupServers: ["s1"] });
+    const { queryClient } = renderPage();
+    // The dashboard reads the same query for every member.
+    await queryClient.prefetchQuery({
+      queryKey: ["communities", CID, "servers"],
+      queryFn: () => Promise.reject(new ApiError(403, {})),
+    });
+    await openGroupsTab();
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: t("communitySettings.groups.expand"),
+      }),
+    );
+    expect(
+      await screen.findByText(t("communitySettings.groups.unknownServer")),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the attached rows and the focus while a failed list is read again (#5447)", async () => {
+    const servers = vi.fn(() => Promise.reject(new ApiError(500, {})));
+    routeGet({ groups: [group()], groupServers: ["s1"], servers });
+    const { queryClient } = renderPage();
+    await openGroupsTab();
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: t("communitySettings.groups.expand"),
+      }),
+    );
+    const failed = await screen.findByText(
+      t("communitySettings.groups.serverNameLoadError"),
+    );
+    const detach = screen.getByRole("button", {
+      name: t("communitySettings.groups.detach"),
+    });
+    detach.focus();
+
+    servers.mockImplementation(() => new Promise<never>(() => {}));
+    act(() => {
+      queryClient.invalidateQueries({
+        queryKey: ["communities", CID, "servers"],
+      });
+    });
+    // The picker says that the list is being read again.
+    await screen.findByText(t("communitySettings.groups.serversLoading"));
+    expect(failed).toBeInTheDocument();
+    expect(detach).toHaveFocus();
+  });
 
   it("names the attached servers with server:read but without group:manage", async () => {
     mockCan = (code: string) => code === "group:read" || code === "server:read";

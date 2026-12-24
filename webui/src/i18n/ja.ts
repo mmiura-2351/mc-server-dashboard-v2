@@ -1041,6 +1041,8 @@ export const ja: Record<TranslationKey, string> = {
   "files.bulk.move": "選択項目を移動",
   "files.bulk.move.dialogTitle": "選択項目の移動",
   "files.bulk.move.destLabel": "移動先ディレクトリ",
+  "files.bulk.move.destHint":
+    "サーバーの最上位フォルダーへ移動するには / と入力します。",
   "files.bulk.move.confirm": "移動",
   "files.bulk.move.progress": "移動中 {done}/{total}…",
   "files.bulk.move.done": "{done} 件を移動しました。",
@@ -1744,6 +1746,8 @@ export const ja: Record<TranslationKey, string> = {
     "すべてのコミュニティサーバーに適用済みです。",
   "communitySettings.groups.attach": "適用",
   "communitySettings.groups.attached": "サーバーに適用しました。",
+  "communitySettings.groups.serverNameLoadError":
+    "（サーバー名を読み込めませんでした）",
   "communitySettings.groups.unknownServer": "（不明なサーバー）",
 
   "admin.denied.title": "プラットフォーム管理者専用",

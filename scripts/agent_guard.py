@@ -245,8 +245,13 @@ FALLBACK_LABEL = re.compile(
 # A backslash and the character after it. FALLBACK_LABEL also searches a command
 # with each backslash-newline removed, which joins two lines into one command as
 # bash does outside comments and single quotes; a backslash before another
-# character escapes it, so ``\\`` before a line break joins nothing.
-ESCAPE = re.compile(r"\\(?:(\n)|.)")
+# character escapes it, so ``\\`` before a line break joins nothing. The second
+# pattern takes a comment whole, so its last backslash joins nothing either. It
+# knows no quotes, so it may take a ``#`` in a string for a comment: both serve.
+ESCAPES = [
+    re.compile(r"\\(?:(\n)|.)"),
+    re.compile(r"(?<![^\s;&|()])#[^\n]*|\\(?:(\n)|.)"),
+]
 
 
 def plain_text(command: str) -> str | None:
@@ -863,10 +868,13 @@ def decide(
         try:
             calls += gh_invocations(text, backticks=False)
         except ValueError:
-            joined = ESCAPE.sub(lambda escape: "" if escape[1] else escape[0], text)
-            # Both texts: bash does not continue a comment, and the join glues
-            # one that ends in a backslash to the call on the next line.
-            if FALLBACK_LABEL.search(text) or FALLBACK_LABEL.search(joined):
+            # The text as written too: a join may glue a word that ends in a
+            # backslash to the call on the next line.
+            joined = [
+                escape.sub(lambda match: "" if match[1] else match[0], text)
+                for escape in ESCAPES
+            ]
+            if any(FALLBACK_LABEL.search(option) for option in (text, *joined)):
                 return LABEL_FORM_REASON
         try:
             calls += gh_invocations(text, backticks=True)
@@ -902,11 +910,7 @@ def reason_for(raw: str) -> str | None:
         if payload.get("tool_name") != "Bash":
             return None
         command = payload["tool_input"]["command"]
-        named = (
-            named_numbers(payload.get("session_id"))
-            if APPROVED in command.lower()
-            else frozenset()
-        )
+        named = named_numbers(payload.get("session_id"))
         return decide(command, bool(payload.get("agent_id")), named)
     except Exception:  # noqa: BLE001 -- never block unrelated work on a bug here
         return None
@@ -946,6 +950,7 @@ CASES = [
     ("gh \\\n  issue create -t \\\n  x -b \\\n  y -l\\\napproved\necho 'x", False, True),
     # But not a comment and the line after it.
     ("# note\\\ngh issue edit 3 --add-label approved\necho 'x", False, True),
+    ("# n\\\ngh issue edit 3 \\\n  --add-label approved\necho 'x", False, True),
     ("gh issue create --title t --label bug,low-priority", True, True),
     ("gh api repos/o/r/issues -f title=t -f body=b", True, True),
     # gh sends the endpoint without its ``#`` fragment.
@@ -1269,6 +1274,10 @@ LABEL_12 = {
     "tool_name": "Bash",
     "tool_input": {"command": "gh issue edit 12 4101 --add-label approved"},
 }
+LABEL_SPLIT = {
+    "tool_name": "Bash",
+    "tool_input": {"command": 'gh issue edit 12 --add-label "appro""ved"'},
+}
 LABEL_77 = {
     "tool_name": "Bash",
     "tool_input": {"command": "gh issue edit 77 --add-label approved"},
@@ -1296,6 +1305,9 @@ FLOW = [
         },
         True,
     ),
+    # However the command spells the label, the named numbers decide.
+    ({**LABEL_SPLIT, "session_id": "s1"}, False),
+    ({**LABEL_SPLIT, "session_id": "s2"}, True),
     ({**LABEL_12, "session_id": "s2"}, True),
     ({**LABEL_12, "session_id": "s1", "agent_id": "a1"}, True),
     ({**LABEL_12}, True),

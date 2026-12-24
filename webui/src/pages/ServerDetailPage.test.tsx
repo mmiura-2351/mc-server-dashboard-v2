@@ -11,7 +11,7 @@ import {
   within,
 } from "@testing-library/react";
 import { Fragment, type ReactNode, useSyncExternalStore } from "react";
-import { MemoryRouter, Route, Routes, useNavigate } from "react-router";
+import { Route, Routes, useNavigate } from "react-router";
 import {
   afterEach,
   beforeEach,
@@ -36,6 +36,7 @@ import {
 import type { Can } from "../permissions/useCan.ts";
 import { meta } from "../test/meta.ts";
 import { installMockWebSocket, MockWebSocket } from "../test/mockWebSocket.ts";
+import { MemoryDataRouter } from "../test/routers.tsx";
 import {
   ServerDetailPage,
   serverKey,
@@ -174,7 +175,7 @@ function renderPage(path = `/communities/${CID}/servers/${SID}`) {
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   const result = render(
-    <MemoryRouter initialEntries={[path]}>
+    <MemoryDataRouter initialEntries={[path]}>
       <QueryClientProvider client={queryClient}>
         <LanguageKeyed>
           <ToastProvider>
@@ -187,7 +188,7 @@ function renderPage(path = `/communities/${CID}/servers/${SID}`) {
           </ToastProvider>
         </LanguageKeyed>
       </QueryClientProvider>
-    </MemoryRouter>,
+    </MemoryDataRouter>,
   );
   return { ...result, queryClient };
 }
@@ -5748,7 +5749,10 @@ describe("ServerDetailPage a direct jump to another server (#4302)", () => {
     );
     queryClient.setQueryData(contentKey(S2), s2File);
     render(
-      <MemoryRouter initialEntries={[entry(S2), entry(SID)]} initialIndex={1}>
+      <MemoryDataRouter
+        initialEntries={[entry(S2), entry(SID)]}
+        initialIndex={1}
+      >
         <QueryClientProvider client={queryClient}>
           <ToastProvider>
             <Routes>
@@ -5760,7 +5764,7 @@ describe("ServerDetailPage a direct jump to another server (#4302)", () => {
             <BackProbe />
           </ToastProvider>
         </QueryClientProvider>
-      </MemoryRouter>,
+      </MemoryDataRouter>,
     );
     return queryClient;
   }
@@ -5777,6 +5781,10 @@ describe("ServerDetailPage a direct jump to another server (#4302)", () => {
 
   async function jumpToS2() {
     fireEvent.click(screen.getByRole("button", { name: "router-back" }));
+    // s1's draft is held, so the jump asks first.
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("files.unsaved.discard") }),
+    );
     await screen.findByRole("heading", { level: 1, name: "creative" });
   }
 

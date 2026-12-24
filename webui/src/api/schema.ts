@@ -963,7 +963,8 @@ export interface paths {
          *     ``name_too_long``, ``path_too_long`` or ``invalid_filename`` for a path the
          *     working set cannot hold; 502 ``catalog_upstream_failed`` when Modrinth or a
          *     download fails or the fetch passes 45 minutes; 503 ``storage_unavailable``
-         *     when the plugin cache fails; and the import's 409 ``port_taken`` /
+         *     when the plugin cache fails; 507 ``insufficient_storage`` when the API's
+         *     temporary directory fills; and the import's 409 ``port_taken`` /
          *     ``slug_taken`` and 503 ``port_range_exhausted`` / ``slug_exhausted``. A
          *     failure after the row is created is 503 ``seed_failed``, as for an import.
          */

@@ -39,6 +39,7 @@ import tempfile
 import time
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any, BinaryIO
 
@@ -56,6 +57,7 @@ from mc_server_dashboard_api.servers.application.export_import import (
     add_plugin_rows,
     publish_working_set,
     refuse_file_and_directory,
+    refuse_full_temp_dir,
     refuse_unpublishable_path,
 )
 from mc_server_dashboard_api.servers.application.files import (
@@ -162,6 +164,9 @@ _PACK_SUFFIX = ".mrpack"
 _STORED_DEPENDENCY_TYPES = ("required", "incompatible")
 _HASH_CHUNK_BYTES = 1024 * 1024
 
+# What a WARNING about a full temporary directory calls this creation.
+_CREATION = "creation from a modpack"
+
 
 @dataclass(frozen=True)
 class ModpackCreation:
@@ -236,6 +241,9 @@ class CreateServerFromModpack:
        once the server's first start has written its seed over it, must stay
        at most 4 MiB, as the import's must, or it is :class:`FileTooLargeError`.
 
+    A download or an unpacking that fills the temporary directory is
+    :class:`InsufficientStorageError`, as the import's is.
+
     Then :class:`CreateServer` creates the row, with ``new_server_defaults``,
     publishes the working set in ``populate`` and adds the plugin rows in
     ``after_creation``, as the import does. The pack's ``server.properties``
@@ -307,16 +315,7 @@ class CreateServerFromModpack:
         config = await self._checked_config(community_id, name, memory_limit_mb)
         file = await self._pack_file(project_id, version_id)
         url = download_url((file.url,))
-        with tempfile.TemporaryFile() as content:
-            try:
-                await self.catalog.download_file_to(
-                    url, content, max_bytes=self.max_upload_bytes
-                )
-            except CatalogProjectNotFoundError as exc:
-                # The CDN answered 404: the catalog names a file it does not hold.
-                raise CatalogUpstreamFailedError(str(exc)) from exc
-            if await hexdigest_off_loop(content, "sha512") != file.sha512:
-                raise CatalogChecksumMismatchError(file.filename)
+        with await self._downloaded_pack(file, url) as content:
             return await self._create_from_pack(
                 community_id=community_id,
                 name=name,
@@ -325,6 +324,30 @@ class CreateServerFromModpack:
                 accept_eula=accept_eula,
                 installed_by=installed_by,
             )
+
+    async def _downloaded_pack(self, file: CatalogFile, url: str) -> BinaryIO:
+        """``file``, downloaded from ``url`` to a temporary file and checked."""
+
+        content = tempfile.TemporaryFile()
+        try:
+            with refuse_full_temp_dir(_CREATION, "downloading the pack"):
+                try:
+                    await self.catalog.download_file_to(
+                        url, content, max_bytes=self.max_upload_bytes
+                    )
+                except CatalogProjectNotFoundError as exc:
+                    # The CDN answered 404: the catalog names a file it does not hold.
+                    raise CatalogUpstreamFailedError(str(exc)) from exc
+                digest = await hexdigest_off_loop(content, "sha512")
+            if digest != file.sha512:
+                raise CatalogChecksumMismatchError(file.filename)
+        except BaseException:
+            # The close flushes what is still buffered, and on a full disk fails as
+            # the write did.
+            with suppress(OSError):
+                content.close()
+            raise
+        return content
 
     async def _checked_config(
         self, community_id: CommunityId, name: str, memory_limit_mb: int | None
@@ -392,13 +415,14 @@ class CreateServerFromModpack:
         )
         urls = {file.path: download_url(file.urls) for file in index.files}
         with ArchiveSpill() as spill:
-            await run_archive_validation(
-                spill.fill,
-                "modpack.zip",  # route to the zip branch
-                content,
-                max_bytes=self.max_unpacked_bytes,
-                max_entries=self.max_entries,
-            )
+            with refuse_full_temp_dir(_CREATION, "spilling the archive's members"):
+                await run_archive_validation(
+                    spill.fill,
+                    "modpack.zip",  # route to the zip branch
+                    content,
+                    max_bytes=self.max_unpacked_bytes,
+                    max_entries=self.max_entries,
+                )
             return await self._create_from(
                 community_id=community_id,
                 name=name,
@@ -663,9 +687,10 @@ class CreateServerFromModpack:
             elif file.path == _PROPERTIES and len(content) > MAX_EDIT_BYTES:
                 raise FileTooLargeError(str(len(content)))
             else:
-                written[file.path] = await asyncio.to_thread(
-                    spill.add, file.path, content
-                )
+                with refuse_full_temp_dir(_CREATION, "spilling a downloaded file"):
+                    written[file.path] = await asyncio.to_thread(
+                        spill.add, file.path, content
+                    )
         for jar in jars.values():
             if jar.member is None:
                 continue
