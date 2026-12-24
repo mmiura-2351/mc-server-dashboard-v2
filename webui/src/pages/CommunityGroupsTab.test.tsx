@@ -60,7 +60,7 @@ function server(over: Record<string, unknown> = {}) {
 
 function routeGet(opts: {
   groups?: unknown[];
-  servers?: unknown[];
+  servers?: unknown[] | (() => Promise<unknown>);
   groupServers?: string[];
   lookup?: () => Promise<unknown>;
 }) {
@@ -72,7 +72,9 @@ function routeGet(opts: {
       return Promise.resolve(opts.groups ?? []);
     }
     if (path === `/api/communities/${CID}/servers`) {
-      return Promise.resolve(opts.servers ?? []);
+      return typeof opts.servers === "function"
+        ? opts.servers()
+        : Promise.resolve(opts.servers ?? []);
     }
     if (/\/groups\/[^/]+\/servers$/.test(path)) {
       return Promise.resolve(opts.groupServers ?? []);
@@ -779,6 +781,41 @@ describe("CommunityGroupsTab", () => {
       }),
     ).not.toBeInTheDocument();
   });
+
+  it.each([
+    {
+      why: "the member may not read it",
+      can: (code: string) => code !== "server:read",
+      message: "communitySettings.groups.attachNoRead",
+    },
+    {
+      why: "the request fails",
+      can: () => true,
+      message: "communitySettings.groups.serversLoadError",
+    },
+  ] as const)(
+    "does not say every server has the group when $why (#5434)",
+    async ({ can, message }) => {
+      mockCan = can;
+      routeGet({
+        groups: [group()],
+        servers: () =>
+          Promise.reject(new ApiError(403, { permission: "server:read" })),
+      });
+      renderPage();
+      await openGroupsTab();
+
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: t("communitySettings.groups.expand"),
+        }),
+      );
+      expect(await screen.findByText(t(message))).toBeInTheDocument();
+      expect(
+        screen.queryByText(t("communitySettings.groups.attachEmpty")),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it("names the attached servers with server:read but without group:manage", async () => {
     mockCan = (code: string) => code === "group:read" || code === "server:read";
