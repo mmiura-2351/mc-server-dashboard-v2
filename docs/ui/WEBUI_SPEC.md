@@ -1503,6 +1503,12 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   Files operation the API refuses with `409 server_unsettled` toasts the same
   words, a Save in a transitional state included; opening a file shows its
   own message in the viewer instead (#4183).
+- The API reads the stored copy of a server at rest and the Worker's live copy
+  of a running one, and refuses a read in any other state (`409
+  server_unsettled`). The tab reads the listing and the open file again when
+  the server starts to run, and when it is at rest with no Worker assigned.
+  Until a stop's release the stored copy is the one from before the run, so
+  this read waits for the release. An unsaved draft stays in the editor (#5461).
 - While a server at rest still has a Worker assigned (6.4), the tab shows the
   release reason in place of that notice, and every write is held: the
   editor's Save and the rollback confirm show disabled with the reason, the
@@ -1518,6 +1524,16 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   move, and the bulk delete and move. A change to another file leaves the
   open file and its draft alone (#4490, #4492). What each of them took also
   leaves the selection, so the toolbar stops counting it (#5308).
+- When an upload, a drop, a paste or "Extract here" replaces the open file, the
+  viewer drops the text it held and reads the file again. An extract counts as
+  replacing every file in its folder and below it. A draft stays while the
+  file is read, and if its content changed the tab asks whether to discard the
+  draft: Discard shows the new content, Cancel keeps the draft in the editor,
+  also when the new content is not text, and a Save then writes it over the new
+  content (#5460).
+- "Move to…" and the bulk move take the destination as a path from the
+  server's top-level folder, with or without a leading `/`. A `/` alone is that
+  folder, and both dialogs say so under the field (#5462).
 - Every dialog acts on what it was opened for. A delete, rename or move holds
   its paths from the click or key that opened it, the selection's included,
   and New folder and an upload's overwrite prompt hold their folder, so a
