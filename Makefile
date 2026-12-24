@@ -379,7 +379,7 @@ bootstrap: $(GOLANGCI)
 hooks-install:
 	git config core.hooksPath .githooks
 	@if [ -d .git ]; then \
-		for h in post-checkout pre-commit pre-push; do \
+		for h in post-checkout pre-commit pre-push pre-rebase; do \
 			ln -sf "../../.githooks/$$h" ".git/hooks/$$h"; \
 		done; \
 	fi
