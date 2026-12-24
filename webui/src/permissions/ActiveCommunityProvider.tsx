@@ -1,9 +1,10 @@
 /**
  * Active community state (WEBUI_SPEC.md 7.3).
  *
- * A context holding the "current community id" plus a setter, which the top-bar
- * switcher and the URL sync drive. It defaults to the first community from
- * `GET /api/communities` once signed in.
+ * A context holding the "current community id". On a URL that names one of the
+ * caller's communities it is that community, and on any other URL the last one
+ * so named. It defaults to the first community from `GET /api/communities` once
+ * signed in.
  *
  * A user with no communities resolves to `null`, which downstream hooks treat
  * as "no active community" (no permissions fetched).
@@ -19,6 +20,7 @@ import {
   useMemo,
   useState,
 } from "react";
+import { matchPath, useLocation } from "react-router";
 import { api } from "../api/client.ts";
 import type { components } from "../api/schema";
 import { useSession } from "../auth/SessionProvider.tsx";
@@ -71,6 +73,20 @@ export function ActiveCommunityProvider({ children }: { children: ReactNode }) {
   const setCommunityId = useCallback((id: string | null) => {
     setSelected(id);
   }, []);
+
+  // Select the community the URL names, if the caller belongs to it, while
+  // rendering: the community and the page then change in the same commit, and
+  // no request goes out for the one left.
+  const { pathname } = useLocation();
+  const urlId = matchPath("/communities/:cid/*", pathname)?.params.cid;
+  if (
+    signedIn &&
+    urlId !== undefined &&
+    urlId !== selected &&
+    communities?.some((c) => c.id === urlId)
+  ) {
+    setSelected(urlId);
+  }
 
   // Derive the effective community id at render time. When the user has
   // explicitly selected a community, verify it still exists in the list; if it
