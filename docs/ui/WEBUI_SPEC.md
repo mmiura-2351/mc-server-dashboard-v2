@@ -1537,7 +1537,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   content (#5460).
 - "Move to…" and the bulk move take the destination as a path from the
   server's top-level folder, with or without a leading `/`. A `/` alone is that
-  folder, and both dialogs say so under the field (#5462).
+  folder, and both dialogs say so under the field (#5462). An item already in
+  the destination stays there and is not reported as moved, and the open file
+  stays open (#5484).
 - Every dialog acts on what it was opened for. A delete, rename or move holds
   its paths from the click or key that opened it, the selection's included,
   and New folder and an upload's overwrite prompt hold their folder, so a
