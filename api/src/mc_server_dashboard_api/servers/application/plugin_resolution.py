@@ -52,7 +52,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cmp_to_key
 from typing import Literal
 
@@ -576,34 +576,40 @@ def _catalog_frontier(
 
 @dataclass(frozen=True)
 class _Need:
-    """What one kind of requirer accepts as meeting a dep."""
+    """What a requirer accepts as meeting a dep."""
 
     enabled: bool
     """Whether only an enabled provider counts: the requirer is enabled."""
     on_server: bool
     """Whether a ``client`` provider does not count: the requirer is not ``client``."""
+    version_range: str = ""
 
 
-#: An import is enabled once installed, and is planned for the server.
+#: An import is enabled once installed, and is planned for the server. Its deps are
+#: catalog ones, which carry no range.
 _IMPORT_NEED = _Need(enabled=True, on_server=True)
 
 
 def _needs(
     plugins: list[ServerPlugin],
-) -> dict[tuple[DependencyKind, str], set[_Need]]:
-    """The needs of the installed requirers of each dep, in both namespaces.
+) -> dict[tuple[DependencyKind, str], list[_Need]]:
+    """The needs of the installed requirers of each dep, the enabled ones first.
 
     Manifest deps by mod id, catalog deps by project id, each with its kind:
     the keys the walk classifies them by.
     """
 
-    needs: dict[tuple[DependencyKind, str], set[_Need]] = {}
-    for plugin in plugins:
-        need = _Need(enabled=plugin.enabled, on_server=plugin.side != "client")
+    needs: dict[tuple[DependencyKind, str], list[_Need]] = {}
+    for plugin in sorted(plugins, key=lambda p: not p.enabled):
+        on_server = plugin.side != "client"
         for edge in _frontier_from_plugin(plugin, depth=0, required_by=None):
-            needs.setdefault(edge.key, set()).add(need)
+            needs.setdefault(edge.key, []).append(
+                _Need(plugin.enabled, on_server, edge.version_range)
+            )
         for dep in required_catalog_deps(plugin):
-            needs.setdefault(("catalog", dep.project_id), set()).add(need)
+            needs.setdefault(("catalog", dep.project_id), []).append(
+                _Need(plugin.enabled, on_server)
+            )
     return needs
 
 
@@ -634,59 +640,76 @@ def _has_dep(
     )
 
 
-def _installed_entry(
+def _unmet_needs(
     dep: _FrontierDep,
-    needs: set[_Need],
+    needs: list[_Need],
     *,
     installed: ProvidedSet,
     on_server: ProvidedSet,
     range_loader: str,
     found: WillImport | None = None,
-) -> ResolutionEntry | None:
-    """The entry for a dep the installed plugins provide, else ``None``.
+) -> list[_Need]:
+    """The ``needs`` that no installed plugin meets, not even once it is enabled.
 
-    Each need is judged on its own, as the checklist judges each requirer.
-    ``needs_enable`` when each unmet one lacks only an enabled provider.
+    A need no copy is there for is unmet. When there is a copy for each, a range is
+    read only where the copies are enabled for every enabled requirer, and only the
+    range of an enabled requirer, if there is one: a plugin that is not loaded does
+    not decide the version of one that is.
     """
 
-    unmet: list[ProvidedSet] = []
-    for need in needs:
+    def has(need: _Need, *, enabled: bool) -> bool:
         provided = on_server if need.on_server else installed
-        if need.enabled and not _has_dep(provided, dep, found, enabled=True):
-            if not _has_dep(provided, dep, found, enabled=False):
-                return None
-            unmet.append(provided)
-        elif not (
-            _has_dep(provided, dep, found, enabled=False)
-            and (
-                dep.is_catalog_edge
-                or provided.satisfies(dep.identifier, dep.version_range, range_loader)
-            )
-        ):
-            return None
+        return _has_dep(provided, dep, found, enabled=enabled)
+
+    absent = [need for need in needs if not has(need, enabled=False)]
+    if absent or dep.is_catalog_edge:
+        return absent
+    deciding = [need for need in needs if need.enabled]
+    if not all(has(need, enabled=True) for need in deciding):
+        return []
+    return [
+        need
+        for need in deciding or needs
+        if not (on_server if need.on_server else installed).satisfies(
+            dep.identifier, need.version_range, range_loader
+        )
+    ]
+
+
+def _installed_entry(
+    dep: _FrontierDep,
+    needs: list[_Need],
+    *,
+    installed: ProvidedSet,
+    on_server: ProvidedSet,
+    found: WillImport | None = None,
+) -> ResolutionEntry:
+    """The entry for a dep with no :func:`_unmet_needs`.
+
+    ``needs_enable`` when an enabled requirer has only disabled copies.
+    """
+
     disabled_providers: tuple[str, ...] = ()
-    if unmet:
-        # A plugin on the server meets every need, a ``client`` one does not.
-        provided = on_server if on_server in unmet else installed
+    # The plugins on the server first: one of them meets every need.
+    for provided, server in ((on_server, True), (installed, False)):
+        if disabled_providers or not any(
+            need.enabled
+            and need.on_server is server
+            and not _has_dep(provided, dep, found, enabled=True)
+            for need in needs
+        ):
+            continue
         if not dep.is_catalog_edge:
             disabled_providers = provided.disabled_by_id[dep.identifier]
-        else:
-            disabled_providers = provided.disabled_providers(dep.identifier, dep.slugs)
-            if found is not None:
-                disabled_providers = tuple(
-                    dict.fromkeys(
-                        (
-                            *disabled_providers,
-                            *provided.disabled_providers(
-                                found.project_id, (found.slug,)
-                            ),
-                        )
-                    )
-                )
+            continue
+        names = provided.disabled_providers(dep.identifier, dep.slugs)
+        if found is not None:
+            names += provided.disabled_providers(found.project_id, (found.slug,))
+        disabled_providers = tuple(dict.fromkeys(names))
     return ResolutionEntry(
         dep.identifier,
         dep.version_range,
-        "needs_enable" if unmet else "already_satisfied",
+        "needs_enable" if disabled_providers else "already_satisfied",
         kind=dep.kind,
         depth=dep.depth,
         required_by=dep.required_by,
@@ -817,19 +840,24 @@ async def resolve_closure(
                 continue
             visited.add(dep.key)
 
-            dep_needs = needs.get(dep.key, set())
+            dep_needs = list(needs.get(dep.key, ()))
             if dep.depth > 0:
-                dep_needs = dep_needs | {_IMPORT_NEED}
-            entry = _installed_entry(
+                dep_needs.append(_IMPORT_NEED)
+            unmet = _unmet_needs(
                 dep,
                 dep_needs,
                 installed=installed,
                 on_server=on_server,
                 range_loader=range_loader,
             )
-            if entry is not None:
-                entries.append(entry)
+            if not unmet:
+                entries.append(
+                    _installed_entry(
+                        dep, dep_needs, installed=installed, on_server=on_server
+                    )
+                )
                 continue
+            dep = replace(dep, version_range=unmet[0].version_range)
 
             if dep.depth >= MAX_RESOLUTION_DEPTH:
                 entries.append(
@@ -854,7 +882,7 @@ async def resolve_closure(
                 mc_version=mc_version,
             )
             if will_import is not None and dep.is_catalog_edge:
-                entry = _installed_entry(
+                unmet = _unmet_needs(
                     dep,
                     dep_needs,
                     installed=installed,
@@ -862,10 +890,18 @@ async def resolve_closure(
                     range_loader=range_loader,
                     found=will_import,
                 )
-                if entry is not None:
-                    entries.append(entry)
+                if not unmet:
+                    entries.append(
+                        _installed_entry(
+                            dep,
+                            dep_needs,
+                            installed=installed,
+                            on_server=on_server,
+                            found=will_import,
+                        )
+                    )
                     continue
-            if any(need.on_server for need in dep_needs) and (
+            if any(need.on_server for need in unmet) and (
                 client_providers := _client_providers(
                     client_plugins, dep, will_import, range_loader
                 )

@@ -1305,6 +1305,76 @@ class TestResolveCatalogDeps:
                 for dep in ("fabric-api", "P7dR8mSH")
             }
 
+    @pytest.mark.parametrize("order", [1, -1], ids=["old-first", "app-first"])
+    async def test_a_disabled_requirers_range_does_not_replace_a_copy_to_enable(
+        self, order: int
+    ) -> None:
+        # app needs the disabled lib 2.0.0 enabled. old, disabled, needs an older one,
+        # which the catalog has and apply would refuse beside it.
+        server = _server()
+        old = _plugin(
+            server_id=server.id,
+            mod_identifier="old",
+            dependencies=[_dep("lib", version_range="<2.0.0")],
+            enabled=False,
+        )
+        app = _plugin(
+            server_id=server.id, mod_identifier="app", dependencies=[_dep("lib")]
+        )
+        lib = _plugin(
+            server_id=server.id, mod_identifier="lib", version="2.0.0", enabled=False
+        )
+        catalog = FakeCatalogProvider()
+        catalog.seed_project(
+            _project(project_id="LIB", slug="lib"),
+            versions=[_version(version_number="1.0.0")],
+        )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=[*[old, app][::order], lib],
+            catalog=catalog,
+        )
+
+        assert [
+            (e.dep_identifier, e.status, e.disabled_providers) for e in plan.entries
+        ] == [("lib", "needs_enable", ("lib",))]
+
+    @pytest.mark.parametrize("order", [1, -1], ids=["hud-first", "srv-first"])
+    async def test_each_enabled_requirer_is_judged_by_its_own_range(
+        self, order: int
+    ) -> None:
+        # hud, on the client, has the older y it needs, and srv the newer one it does.
+        server = _server()
+        hud = replace(
+            _plugin(
+                server_id=server.id,
+                mod_identifier="hud",
+                provides=["y"],
+                dependencies=[_dep("y", version_range="<2.0.0")],
+            ),
+            side="client",
+        )
+        srv = _plugin(
+            server_id=server.id,
+            mod_identifier="srv",
+            version="2.0.0",
+            provides=["y"],
+            dependencies=[_dep("y", version_range=">=2.0.0")],
+        )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=[hud, srv][::order],
+            catalog=FakeCatalogProvider(),
+        )
+
+        assert [(e.dep_identifier, e.status) for e in plan.entries] == [
+            ("y", "already_satisfied")
+        ]
+
     async def test_a_client_plugin_that_nests_a_dependency_does_not_stop_its_import(
         self,
     ) -> None:
