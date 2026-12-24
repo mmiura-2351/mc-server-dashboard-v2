@@ -21,8 +21,8 @@ Three range dialects, selected by the depending plugin's **loader**:
 * **Forge / NeoForge** -- Maven version-interval notation. ``[`` / ``]`` are
   inclusive bounds, ``(`` / ``)`` exclusive, an empty side is unbounded:
   ``[1.0,2.0)``, ``[1.0,)``, ``(,2.0]``, ``[1.5]`` (an exact pin). A bare version
-  with no brackets is treated as exact. Comma-separated intervals are ORed
-  (Maven's union semantics).
+  with no brackets is a recommendation, which any version meets. Comma-separated
+  intervals are ORed (Maven's union semantics).
 
 * **Paper** -- a Bukkit ``api-version`` minimum floor compared at
   major.minor granularity: ``1.21`` is satisfied by any ``1.21.x`` or newer
@@ -362,8 +362,8 @@ def _maven_interval(version: str, token: str) -> bool:
             # An unbalanced bracket (``[broken``) is unparseable -> any.
             raise ValueError(f"unbalanced maven interval: {token!r}")
     else:
-        # A bare version with no brackets is an exact match.
-        return _compare(version, token) == 0
+        # A bare version is Maven's recommendation: any version is accepted.
+        return True
 
     lower_inclusive = token[0] == "["
     upper_inclusive = token[-1] == "]"
