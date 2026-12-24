@@ -1,15 +1,13 @@
 """Adapter implementing the identity :class:`CommunityOwnership` Port over community.
 
-The edge where an account deletion asks "does this user own any community?"
-(FR-COMM-4). Only the *adapter* crosses contexts — the identity domain stays
-unaware of how communities model ownership — and the question is answered by
-community's own :func:`user_owns_any_community`, so what an Owner is and the
-tables it is read from stay with the community context.
+Only the *adapter* crosses contexts, and the question is answered by community's
+own :func:`user_owns_any_community`, so what an Owner is and the tables it is read
+from stay with the community context.
 
 It runs on the identity unit of work's session, inside the delete transaction,
-under the user's account write lock (``core/adapters/account_write_lock.py``,
-#3217). A deletion reads this while it holds every active admin's ``user`` row,
-so the answer is one statement, however many memberships the user has.
+under the user's account write lock (``core/adapters/account_write_lock.py``). A
+deletion reads this while it holds every active admin's ``user`` row, so the
+answer is one statement, however many memberships the user has.
 """
 
 from __future__ import annotations

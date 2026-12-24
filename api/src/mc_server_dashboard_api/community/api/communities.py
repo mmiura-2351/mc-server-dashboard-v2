@@ -1,31 +1,24 @@
-"""HTTP edge for community provisioning and management (Section 6.2, 6.4).
+"""HTTP edge for community provisioning and management (REQUIREMENTS.md 6.2, 6.4).
 
-The router is thin: it resolves use cases via dependency injection, runs them,
-and serialises the result. Authorization is enforced by the shared dependencies,
-not here:
+Authorization is enforced by the shared dependencies, not here:
 
-- ``POST /communities`` requires the platform-admin axis (``require_platform_admin``
-  / ``community:provision``, FR-COMM-2/FR-AUTHZ-5). The admin axis governs
-  *provisioning only*, not community internals.
+- ``POST /communities`` requires the platform-admin axis (``require_platform_admin``,
+  FR-COMM-2/FR-AUTHZ-5).
 - ``GET/PATCH /communities/{community_id}`` go through ``require_permission``,
   which applies the two-layer check (non-member -> 404 with no existence signal,
-  member-without-permission -> 403; FR-COMM-3, Section 6.4). A platform admin who
-  is not a member therefore gets 404 on these too — the admin axis does not pierce
-  community isolation.
+  member-without-permission -> 403; FR-COMM-3). A platform admin who
+  is not a member therefore gets 404 on these too.
 - ``DELETE /communities/{community_id}`` is the exception here: it passes
   ``allow_platform_admin=True``, so a platform admin can delete *any* community
   (member or not) to clean up an orphan, while a non-admin still goes through the
-  two-layer check (issue #489; WEBUI_SPEC.md Section 3). Whoever asks, a
-  community that still holds a server is not deleted: 409
-  ``community_has_servers``, the servers are deleted first (issue #3218). A
+  two-layer check. Whoever asks, a community that still holds a server is not
+  deleted: 409 ``community_has_servers``, the servers are deleted first. A
   platform admin who is not a member stops and deletes them through the admin
-  server routes (``servers/api/servers.py``, issue #3275), the second exception
+  server routes (``servers/api/servers.py``), the second exception
   (docs/app/SECURITY.md Section 7).
 - ``GET /communities`` lists only the requesting user's communities (FR-MEM-4);
   the platform-admin all-communities listing is ``GET /admin/communities``
   (``admin_communities.py``).
-
-Domain errors are translated to HTTP codes here.
 """
 
 from __future__ import annotations
@@ -92,7 +85,7 @@ class RenameCommunityRequest(BaseModel):
 
 
 class CommunityResponse(BaseModel):
-    """Public view of a community (DATABASE.md Section 5; quotas unused in M1)."""
+    """Public view of a community (DATABASE.md Section 5)."""
 
     id: str
     name: str
@@ -232,11 +225,9 @@ async def delete_community(
 
 
 async def _record_provision_failure(recorder: AuditRecorder, user: User) -> None:
-    """Record a refused community provisioning attempt (issue #131; FR-AUD-1).
+    """Record a refused community provisioning attempt (FR-AUD-1).
 
-    A platform-admin action that was rejected (unknown owner, name taken, invalid
-    name) — security-relevant, so the trail shows the attempt. No community was
-    created, so there is no target id; the row is attributed to the admin actor.
+    No community was created, so there is no target id.
     """
 
     await recorder.record(
@@ -258,6 +249,6 @@ def _parse_user_id(raw: str) -> UserId:
 
 
 def _not_found() -> ProblemException:
-    # A member with the permission whose community vanished concurrently: keep the
-    # no-existence-signal posture (Section 6.4).
+    # A community that vanished after the gate admitted the caller: keep the
+    # no-existence-signal posture (REQUIREMENTS.md Section 6.4).
     return problem(status.HTTP_404_NOT_FOUND, "not_found")

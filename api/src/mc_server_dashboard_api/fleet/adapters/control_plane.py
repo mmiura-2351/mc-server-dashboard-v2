@@ -14,8 +14,8 @@ use):
   resolves the future when the matching ``CommandResult`` arrives on the inbound
   stream, unblocking :meth:`GrpcControlPlane.dispatch`.
 
-Only this adapter and the servicer touch grpcio / the generated stubs; the
-domain Port stays transport-free (ARCHITECTURE.md Section 2.1).
+This adapter maps the generated stubs to the domain's own types, so the domain Port
+stays transport-free (ARCHITECTURE.md Section 2.1).
 """
 
 from __future__ import annotations
@@ -74,14 +74,14 @@ from mcsd.controlplane.v1 import control_plane_pb2 as pb
 _LOG = logging.getLogger(__name__)
 
 # A Worker's answer to a command, with the instant the servicer read it off the
-# stream (issue #4117).
+# stream.
 _Answer = tuple[pb.CommandResult, dt.datetime]
 
 # A final snapshot's record: the Worker it was dispatched to, its server, and the
-# hold it settles (``SnapshotCommand.hold``, issue #4081).
+# hold it settles (``SnapshotCommand.hold``).
 _SnapshotRecord = tuple[WorkerId, str, dt.datetime | None]
 
-# A stop's record: the Worker it was dispatched to, and its server (issue #3736).
+# A stop's record: the Worker it was dispatched to, and its server.
 _StopRecord = tuple[WorkerId, str]
 
 # The largest encoded control-plane message either side sends or accepts,
@@ -110,7 +110,7 @@ _FILE_COMMANDS = frozenset({"read_file", "edit_file", "list_files"})
 class StaleSessionError(RuntimeError):
     """Raised when ``open_session`` receives a token older than the latest opened.
 
-    Defense-in-depth against the reconnect race (issue #1694): a stale session
+    Defense-in-depth against the reconnect race: a stale session
     that resumes its DB awaits after a newer session already opened must not
     overwrite the current outbound queue.
     """
@@ -124,23 +124,20 @@ class StaleSessionError(RuntimeError):
         self.session = session
 
 
-# Map the domain driver kind to the wire enum at the transport edge (the servers
-# context's underscore spelling is mapped to ``DriverKind`` upstream; here we go
-# from ``DriverKind`` to the proto enum).
+# Map the domain driver kind to the wire enum.
 _DRIVER_TO_PROTO: dict[DriverKind, "pb.ExecutionDriverKind.ValueType"] = {
     DriverKind.CONTAINER: pb.EXECUTION_DRIVER_KIND_CONTAINER,
 }
 
-# Map the domain launch mode to the wire enum (issue #307). FORGE_ARGSFILE and
-# NEOFORGE_ARGSFILE drive the Worker's supervised-installer-then-args-file launch
-# (issues #305/#306, #4986).
+# Map the domain launch mode to the wire enum. FORGE_ARGSFILE and
+# NEOFORGE_ARGSFILE drive the Worker's supervised-installer-then-args-file launch.
 _LAUNCH_MODE_TO_PROTO: dict[LaunchMode, "pb.LaunchMode.ValueType"] = {
     LaunchMode.JAR: pb.LAUNCH_MODE_JAR,
     LaunchMode.FORGE_ARGSFILE: pb.LAUNCH_MODE_FORGE_ARGSFILE,
     LaunchMode.NEOFORGE_ARGSFILE: pb.LAUNCH_MODE_NEOFORGE_ARGSFILE,
 }
 
-# Map the wire failure code onto the domain result code (CONTROL_PLANE.md 7).
+# Map the wire failure code onto the domain result code (CONTROL_PLANE.md Section 7).
 _CODE_FROM_PROTO: dict[int, CommandResultCode] = {
     pb.COMMAND_ERROR_CODE_SERVER_NOT_FOUND: CommandResultCode.SERVER_NOT_FOUND,
     pb.COMMAND_ERROR_CODE_INVALID_STATE: CommandResultCode.INVALID_STATE,
@@ -160,7 +157,7 @@ _CODE_FROM_PROTO: dict[int, CommandResultCode] = {
     pb.COMMAND_ERROR_CODE_WORKING_SET_TORN: CommandResultCode.WORKING_SET_TORN,
 }
 
-# Map the wire file-access reason onto the domain reason (issue #548). An
+# Map the wire file-access reason onto the domain reason. An
 # unrecognized value (an UNSPECIFIED, or a future reason an older API does not
 # know) falls back to UNSPECIFIED, the generic path denial.
 _FILE_ACCESS_REASON_FROM_PROTO: dict[int, FileAccessReason] = {
@@ -170,7 +167,7 @@ _FILE_ACCESS_REASON_FROM_PROTO: dict[int, FileAccessReason] = {
     pb.FILE_ACCESS_REASON_PAYLOAD_TOO_LARGE: FileAccessReason.PAYLOAD_TOO_LARGE,
 }
 
-# Map the wire transfer-failure reason onto the domain reason (issue #3976). An
+# Map the wire transfer-failure reason onto the domain reason. An
 # unrecognized value falls back to UNSPECIFIED, a failure the Worker did not name.
 _TRANSFER_FAILURE_REASON_FROM_PROTO: dict[int, TransferFailureReason] = {
     pb.TRANSFER_FAILURE_REASON_MEMBER_NAME_REFUSED: (
@@ -181,7 +178,7 @@ _TRANSFER_FAILURE_REASON_FROM_PROTO: dict[int, TransferFailureReason] = {
     ),
 }
 
-# Map the wire entry kind onto the domain kind (issue #3359). An unrecognized
+# Map the wire entry kind onto the domain kind. An unrecognized
 # value (UNSPECIFIED, or a kind this API does not know) is OTHER, which nothing
 # offers to open.
 _FILE_ENTRY_KIND_FROM_PROTO: dict[int, FileEntryKind] = {
@@ -200,13 +197,13 @@ class ControlPlaneState:
     asyncio event loop, so no lock is needed under cooperative scheduling.
 
     ``late_snapshot_sink`` is the optional write-back for a final-snapshot result
-    that arrives after its dispatch timed out or was cancelled and discarded the
-    pending future (#891/#901): the held assignment is released immediately rather
-    than waiting out the reconciler grace. Left ``None`` in tests that only
+    that arrives after its dispatch timed out or was cancelled and discarded the pending
+    future: the sink can release the held assignment immediately rather than waiting out
+    the reconciler grace. Left ``None`` in tests that only
     exercise dispatch.
 
     ``late_stop_sink`` is the optional write-back for an ``EXPIRED`` answer to a
-    stop that arrives after its dispatch timed out or was cancelled (issue #3736):
+    stop that arrives after its dispatch timed out or was cancelled:
     the stop counts as refused, so the reconciler replays it after the short
     refused-stop grace. Only the server's latest stop dispatch is credited: a stop
     or final-snapshot dispatch of the server drops every older stop's record.
@@ -228,7 +225,7 @@ class ControlPlaneState:
         # tracked so a disconnect can fail exactly that worker's in-flight commands
         # fast, instead of letting them wait out the full command timeout. The
         # deadline is the event-loop time the caller stops waiting at, from which
-        # the command's expiry is stamped when it is sent (issue #3305); None for a
+        # the command's expiry is stamped when it is sent; None for a
         # command that never expires: a fire-and-forget one, which nothing waits
         # for, and a final snapshot, which must run however late.
         self._pending: dict[
@@ -236,45 +233,45 @@ class ControlPlaneState:
             tuple[WorkerId, asyncio.Future[_Answer], float | None],
         ] = {}
         # command_id -> (dispatched worker, server id, hold) for an IN-FLIGHT
-        # snapshot command (issue #891). Held only while the future is pending so a
+        # snapshot command. Held only while the future is pending so a
         # timeout or cancellation can promote the entry to ``_late_snapshots``; a
         # normal resolution drops it.
         self._snapshot_servers: dict[str, _SnapshotRecord] = {}
         # command_id -> (dispatched worker, server id, hold) for a SNAPSHOT whose
-        # pending future was discarded on a dispatch timeout or cancellation
-        # (#891/#901). A late CommandResult for it arrives unmatched (the future is
-        # gone); this record lets :meth:`resolve` recognise it as a held
-        # final-snapshot result and release the assignment via
-        # ``late_snapshot_sink`` instead of dropping it. Bounded: only
+        # pending future was discarded on a dispatch timeout or cancellation.
+        # A late CommandResult for it arrives unmatched (the future is
+        # gone); this record lets :meth:`resolve` recognise it as a held final-snapshot
+        # result and hand it to ``late_snapshot_sink``, which can release the
+        # assignment, instead of dropping it. Bounded: only
         # timed-out/cancelled snapshots land here, and each entry is popped when its
         # late result arrives (a fresh uuid4 command_id never collides).
         self._late_snapshots: dict[str, _SnapshotRecord] = {}
         # command_id -> (dispatched worker, server id, hold) for a late
-        # final-snapshot result whose release is being written (issue #4023). The
+        # final-snapshot result whose release is being written. The
         # record moves here from ``_late_snapshots`` as the result arrives, so it no
         # longer counts as outstanding, and stays until the write commits: a write
-        # that fails because the database is down is retried with the same result
-        # (issue #3614), and the retry must still find the record. The servicer
+        # that fails because the database is down is retried with the same result,
+        # and the retry must still find the record. The servicer
         # drops it with a result it gives up on (:meth:`forget_late_result`).
         self._clearing_snapshots: dict[str, _SnapshotRecord] = {}
         self._late_snapshot_sink = late_snapshot_sink
         # command_id -> (dispatched worker, server id) for an IN-FLIGHT stop, and
         # for a stop whose pending future was discarded on a dispatch timeout or
-        # cancellation (issue #3736). They mirror ``_snapshot_servers`` and
+        # cancellation. They mirror ``_snapshot_servers`` and
         # ``_late_snapshots``, so a late ``EXPIRED`` answer to the stop reaches
         # ``late_stop_sink``. A stop or final-snapshot dispatch of the server drops
         # the late records of its older stops.
         self._stop_servers: dict[str, _StopRecord] = {}
         self._late_stops: dict[str, _StopRecord] = {}
         self._late_stop_sink = late_stop_sink
-        # Monotonic high-water mark of the latest session token opened per worker
-        # (issue #1694). A stale session that resumes its awaits after a newer one
+        # Monotonic high-water mark of the latest session token opened per worker.
+        # A stale session that resumes its awaits after a newer one
         # already called open_session is refused, preventing it from overwriting the
         # current outbound queue.
         self._latest_opened: dict[WorkerId, SessionToken] = {}
 
     def set_late_snapshot_sink(self, sink: LateSnapshotResultSink) -> None:
-        """Bind the late-snapshot sink after construction (issue #891).
+        """Bind the late-snapshot sink after construction.
 
         The wiring builds this state first (the GrpcControlPlane adapter and the
         servers-backed sink both depend on it transitively), so the sink is injected
@@ -294,12 +291,12 @@ class ControlPlaneState:
         :meth:`fail_worker_pending` can ignore a stale session's teardown.
 
         Every command a PRIOR session of the worker still tracks is retired here,
-        exactly as that session's disconnect would (issue #891, issue #3491): a new
+        exactly as that session's disconnect would: a new
         session supersedes the old one, and ``fail_worker_pending`` is
         session-guarded, so the old session's delayed teardown skips it on a fast
         reconnect. Its commands' results can no longer arrive — the old stream is
         gone and its Worker-side transfers died with its ctx, though the data plane
-        may still commit a body it already holds (issue #4004) — so their waiting
+        may still commit a body it already holds — so their waiting
         callers fail now with :class:`WorkerNotConnectedError`, and their snapshot
         records go with them: an in-flight one can then never be promoted to a
         late-snapshot record nothing would consume, which would hold the server's
@@ -354,20 +351,20 @@ class ControlPlaneState:
 
         ``snapshot_server_id`` is set only for a snapshot command and names the
         target server; it is retained on a timeout or cancellation so a late
-        result can be matched to the held assignment (#891/#901). ``hold`` is
+        result can be matched to the held assignment. ``hold`` is
         retained with it, and goes with a late result to the sink, which tells
-        the hold the snapshot settles from a newer one (issue #4081).
+        the hold the snapshot settles from a newer one.
 
         ``stop_server_id`` is set only for a stop command and names the target
         server; it is retained on a timeout or cancellation so a late ``EXPIRED``
-        answer can be credited to the stop (issue #3736). A stop or a final
+        answer can be credited to the stop. A stop or a final
         snapshot of a server is its newest attempt, so registering one drops the
         late records of the server's older stops: their answers no longer say that
         nothing is in flight.
 
         ``budget`` is how long, from now, the caller waits for the result. It is
         kept as a deadline so :meth:`stamp_expiry` can tell the Worker how long it
-        may still hold the command (issue #3305). ``None`` means the command never
+        may still hold the command. ``None`` means the command never
         expires: nothing waits for it (a fire-and-forget command), or it must run
         however late (a final snapshot).
         """
@@ -391,14 +388,15 @@ class ControlPlaneState:
     def discard_pending(self, command_id: str) -> None:
         """Stop tracking ``command_id`` (on timeout or cancellation).
 
-        For a SNAPSHOT command (issue #891), retain a (worker, server) record so a
+        For a SNAPSHOT command, retain a (worker, server) record so a
         late ``CommandResult`` — a failure, canonically a ``TRANSFER_FAILED`` once
         the worker's transfer bound aborts a final-snapshot upload after the API
-        abandoned the future (#874/#890) but potentially any failure, or a late
-        SUCCESS — is recognised in :meth:`resolve` and used to release the held
-        assignment immediately. A STOP command keeps a (worker, server) record the
-        same way, so a late ``EXPIRED`` answer is credited to it (issue #3736).
-        Other commands carry no such state, so they are simply forgotten.
+        abandoned the future, but potentially any failure, or a late
+        SUCCESS — is recognised in :meth:`resolve` and handed to the late-snapshot sink,
+        which decides whether to release the held assignment. A STOP command keeps a
+        (worker, server) record the
+        same way, so a late ``EXPIRED`` answer is credited to it. Other commands are
+        simply forgotten.
         """
 
         self._pending.pop(command_id, None)
@@ -421,33 +419,33 @@ class ControlPlaneState:
         """Resolve the future waiting on ``command_id`` with ``result``.
 
         ``received_at`` is the instant the servicer read ``result`` off the
-        stream (issue #4117); the future carries it with the result, and so does
+        stream; the future carries it with the result, and so does
         a late final-snapshot result on its way to the sink.
 
         A result for an unknown/already-resolved command is ignored, so a late
         or duplicate ``CommandResult`` never crashes the inbound loop — except a
-        late final-snapshot result, which :meth:`_clear_on_late_snapshot` uses to
-        release the held assignment immediately (issue #891), and a late
+        late final-snapshot result, which :meth:`_clear_on_late_snapshot` hands to the
+        sink that can release the held assignment, and a late
         ``EXPIRED`` answer to a stop, which :meth:`_credit_late_stop` records as
-        the stop's refusal (issue #3736). Async only for that
+        the stop's refusal. Async only for that
         late-snapshot seam (the sink write is awaited like the status sink); the
         common match path stays synchronous, non-blocking dict work.
 
         ``worker_id`` is the worker that reported the result. A result from a
         worker that does not own the command is dropped with a warning and the
         command is left in flight to time out normally, mirroring the status
-        sink's non-owning-worker guard (defense-in-depth, issue #789). A fresh
+        sink's non-owning-worker guard (defense-in-depth). A fresh
         uuid4 ``command_id`` is never shared across workers, so this only fires
         on a forged report; the owning worker's later result still resolves.
 
         ``retry`` marks the servicer's retry of a result whose earlier attempt
-        failed; it reaches the late-snapshot sink (issue #4062).
+        failed; it reaches the late-snapshot sink.
         """
 
         entry = self._pending.get(command_id)
         if entry is None:
             # No pending future: either an already-resolved/forged command, or a
-            # late result of a final snapshot (#891/#901) or a stop (#3736) whose
+            # late result of a final snapshot or a stop whose
             # dispatch timed out or was cancelled.
             self._credit_late_stop(command_id, worker_id, result, received_at)
             await self._clear_on_late_snapshot(
@@ -472,9 +470,9 @@ class ControlPlaneState:
             future.set_result((result, received_at))
             return
         # The future was cancelled by asyncio.wait_for between the cancellation
-        # and discard_pending running (issue #1996). Promote the snapshot record
+        # and discard_pending running. Promote the snapshot record
         # so the late-snapshot sink can release the held assignment, and the stop
-        # record so a late EXPIRED is credited (issue #3736).
+        # record so a late EXPIRED is credited.
         if future.cancelled() and stop is not None:
             self._late_stops[command_id] = stop
             self._credit_late_stop(command_id, worker_id, result, received_at)
@@ -491,14 +489,14 @@ class ControlPlaneState:
         result: pb.CommandResult,
         received_at: dt.datetime,
     ) -> None:
-        """Record a late ``EXPIRED`` answer to a stop as its refusal (issue #3736).
+        """Record a late ``EXPIRED`` answer to a stop as its refusal.
 
         Acts only when ``command_id`` is a stop whose dispatch timed out or was
         cancelled and that is still the server's latest stop dispatch (its record
         survives in ``_late_stops``). A report from any worker other than the one
-        the stop was dispatched to leaves the record and is ignored (the #789
-        ownership guard). Any other answer consumes the record and is dropped, as
-        before: only ``EXPIRED`` proves that the stop was never applied.
+        the stop was dispatched to leaves the record and is ignored. Any other answer
+        consumes the record and is dropped: only ``EXPIRED`` proves that the stop was
+        never applied.
         """
 
         stop = self._late_stops.get(command_id)
@@ -533,39 +531,36 @@ class ControlPlaneState:
         received_at: dt.datetime,
         retry: bool,
     ) -> None:
-        """Release a held assignment on a late final-snapshot result (#891).
+        """Release a held assignment on a late final-snapshot result.
 
         Acts only when ``command_id`` is a snapshot whose dispatch timed out or
         was cancelled (its record survives in ``_late_snapshots``, or in
         ``_clearing_snapshots`` for a held retry); any other unmatched result is
-        dropped, as before. The #789 ownership guard: the
-        reporting worker must be the worker the snapshot was dispatched to — a
-        report from any other worker
-        leaves the record in place and is ignored, so a forged late result cannot
-        clear the assignment. The guarded clear at the servers seam re-checks
+        dropped. The reporting worker must be the worker the snapshot was dispatched to:
+        a report from any other worker leaves the record in place and is ignored, so a
+        forged late result cannot clear the assignment. The guarded clear at the servers
+        seam re-checks
         ``assigned_worker_id == worker_id``, so a row a racing start re-placed is
-        left untouched (defense-in-depth). On a SUCCESS publication is confirmed, so
-        the upload is done and there is no late publish for the #847 guard to fight.
-        On a failure, canonically a ``TRANSFER_FAILED`` once the worker's transfer
-        bound aborts the upload (#874/#890) but potentially any failure, the worker
-        command is terminal, but whether the API already published the snapshot is
-        unconfirmed.
+        left untouched (defense-in-depth). On a SUCCESS publication is confirmed, so the
+        upload is done.
+        On a failure the worker command is terminal, but whether the API published the
+        snapshot, or still commits its upload, is unconfirmed: the servers seam releases
+        nothing while such an upload is in flight.
 
-        The Worker's failure detail rides along with the outcome (issue #2766): it
-        is the only text that names why the snapshot failed, and this is the seam
-        where it would otherwise be dropped, leaving the consumer to guess a cause.
+        The Worker's failure detail rides along with the outcome: it
+        is the only text that names why the snapshot failed.
         So does the result's code: a late ``BUSY`` or ``UNAVAILABLE`` keeps the
-        held assignment rather than releasing it (issue #3697). And its transfer
+        held assignment rather than releasing it. And its transfer
         failure reason: a late ``WORKING_SET_CORRUPT`` marks the released server
-        held on the Worker (issue #3204).
+        held on the Worker.
 
-        The record is kept, no longer outstanding, until the release is written
-        (issue #4023). A write that fails because the database is down leaves it
+        The record is kept, no longer outstanding, until the release is written.
+        A write that fails because the database is down leaves it
         for the servicer's held retry of this result, which applies the release as
         this attempt would have, and announces it even if this attempt's commit
-        landed unanswered (``retry``, issue #4062). The record's hold goes with
+        landed unanswered (``retry``). The record's hold goes with
         it, so the retry leaves a newer hold of the server on the same Worker
-        alone (issue #4081). Any other failure drops it, with the result. So does
+        alone. Any other failure drops it, with the result. So does
         the servicer when it drops the result itself (:meth:`forget_late_result`).
         """
 
@@ -610,7 +605,7 @@ class ControlPlaneState:
         self._clearing_snapshots.pop(command_id, None)
 
     def forget_late_result(self, command_id: str) -> None:
-        """Drop the record a dropped late final-snapshot result kept (issue #4039).
+        """Drop the record a dropped late final-snapshot result kept.
 
         :meth:`_clear_on_late_snapshot` keeps the record when the release's write
         fails because the database is down, for the servicer's held retry of the
@@ -629,7 +624,7 @@ class ControlPlaneState:
         Invoked when the worker's session ends: its outbound stream is gone, so a
         pending command can never be answered. Failing fast (rather than waiting
         out the command timeout) unblocks awaiters with a typed
-        :class:`WorkerNotConnectedError` immediately (CONTROL_PLANE.md 4.4).
+        :class:`WorkerNotConnectedError` immediately (CONTROL_PLANE.md Section 4.4).
 
         Guarded by ``session`` like :meth:`close_session`: a delayed teardown of a
         stale session that no longer owns ``worker_id``'s outbound stream is
@@ -650,9 +645,9 @@ class ControlPlaneState:
             cid for cid, (wid, _, _) in self._pending.items() if wid == worker_id
         ]:
             _, future, _ = self._pending.pop(command_id)
-            # The worker's session is gone, so a snapshot it was running died with
-            # its ctx (no late result will arrive, issue #847 DISCONNECT) — drop the
-            # in-flight record so it is not promoted to a stale late-snapshot entry.
+            # The worker's session is gone, so no late result of its snapshot will
+            # arrive — drop the in-flight record so it is not promoted to a stale
+            # late-snapshot entry.
             # A stop queued for it was discarded with the stream, so it goes too.
             self._snapshot_servers.pop(command_id, None)
             self._stop_servers.pop(command_id, None)
@@ -660,24 +655,24 @@ class ControlPlaneState:
                 future.set_exception(error)
         # Drop any already-promoted late-snapshot records for this worker too: its
         # session ended, so no late result will arrive to consume them. Clearing
-        # them keeps the map from accreting one entry per disconnect-after-timeout
-        # (issue #891), and a leftover would hold the server's stop convergence in
-        # flight for good (issue #3491). A record kept for a held retry goes too:
-        # the hold ends with the session (issue #4023).
+        # them keeps the map from accreting one entry per disconnect-after-timeout,
+        # and a leftover would hold the server's stop convergence in
+        # flight for good. A record kept for a held retry goes too:
+        # the hold ends with the session.
         for records in (self._late_snapshots, self._clearing_snapshots):
             for command_id in [
                 cid for cid, (wid, _, _) in records.items() if wid == worker_id
             ]:
                 del records[command_id]
         # A timed-out stop still queued in the server's lane is discarded with the
-        # session, so no late answer will come for it either (issue #3736).
+        # session, so no late answer will come for it either.
         for command_id in [
             cid for cid, (wid, _) in self._late_stops.items() if wid == worker_id
         ]:
             del self._late_stops[command_id]
 
     def discard_if_stale(self, command_id: str) -> bool:
-        """Return True when ``command_id``'s dispatch was abandoned (issue #1697).
+        """Return True when ``command_id``'s dispatch was abandoned.
 
         A command whose ``correlation_id`` has no entry in ``_pending`` was
         abandoned (timeout or cancellation). The Session generator calls this
@@ -701,18 +696,17 @@ class ControlPlaneState:
         The Session generator calls this for a dequeued command that
         :meth:`discard_if_stale` kept. The stamp is the budget the caller has left
         minus :data:`EXPIRY_MARGIN_SECONDS`, so the Worker answers EXPIRED rather
-        than run a command it reaches only after the API has stopped waiting
-        (issue #3305). A command whose remaining budget is no more than the margin
+        than run a command it reaches only after the API has stopped waiting.
+        A command whose remaining budget is no more than the margin
         could not be answered in time, so it is dropped unsent like a stale one,
         and its pending entry goes with it. So is one whose remainder is under a
         nanosecond: it would encode as the zero Duration that means no expiry.
         A stop dropped here loses its record too, which the caller's timeout would
-        otherwise keep for an answer that cannot come (issue #3736).
+        otherwise keep for an answer that cannot come.
         A command with no deadline (a fire-and-forget one, or a final snapshot)
         is sent as it is, so a final snapshot's record is never dropped here,
         where nothing could answer it any more and the record would hold the
-        server's stop convergence in flight for as long as the session lives
-        (issue #3491).
+        server's stop convergence in flight for as long as the session lives.
         """
 
         command_id = msg.correlation_id
@@ -741,11 +735,11 @@ class ControlPlaneState:
         (``_late_snapshots``). Both maps drop an entry exactly when no result can
         follow any more: the result arrived, the Worker's session ended or was
         superseded, or the command was dropped unsent as stale. A server's stop
-        convergence counts as in flight while this holds (issue #3491), so one
+        convergence counts as in flight while this holds, so one
         flow's release cannot land under another flow's unsettled upload. A late
         result's record waits in ``_clearing_snapshots`` while its release is
         written, and this does not read it: that snapshot has settled, and the
-        release would otherwise refuse itself (issue #4023).
+        release would otherwise refuse itself.
         """
 
         return any(
@@ -842,7 +836,7 @@ def _refuse_over_limit(msg: pb.ApiMessage) -> CommandResult | None:
 
     A message over :data:`MAX_MESSAGE_BYTES` must never reach the stream: gRPC
     refuses it on either side's limit by ending the whole ``Session``, taking
-    every server on that Worker with it (issue #3360). The command fails alone
+    every server on that Worker with it. The command fails alone
     instead — a file command as the oversized-payload refusal the file cap itself
     produces (413 ``file_too_large`` at the edge), anything else as ``INTERNAL``.
     The WARN names the command and its server, never the payload.
@@ -871,9 +865,10 @@ def _refuse_over_limit(msg: pb.ApiMessage) -> CommandResult | None:
     return CommandResult(code=CommandResultCode.INTERNAL, message=message)
 
 
-# How much of a Worker's error message a log line carries (issue #3363): the
+# How much of a Worker's error message a log line carries: the
 # message can quote caller-controlled text and be as large as a control-plane
-# message. The cap and marker are the ones the Worker's own WARN uses.
+# message. The Worker's own WARN uses the same number, counted in bytes, and the same
+# marker.
 _MAX_LOGGED_ERROR_MESSAGE_CHARS = 1024
 
 
@@ -892,7 +887,7 @@ def _to_result(message: pb.CommandResult) -> CommandResult:
         listing = None
         if message.WhichOneof("result") == "file_listing":
             listing = _to_listing(message.file_listing)
-        # held_generation is read by PRESENCE, not value (issue #2481): the field
+        # held_generation is read by PRESENCE, not value: the field
         # is proto3-optional precisely because generation 0 already means "held at
         # an unknown generation", so reading the scalar default would turn "the
         # Worker declared nothing" into "the Worker holds generation 0".
@@ -910,7 +905,7 @@ def _to_result(message: pb.CommandResult) -> CommandResult:
     reason = _FILE_ACCESS_REASON_FROM_PROTO.get(
         message.error.file_access_reason, FileAccessReason.UNSPECIFIED
     )
-    # By PRESENCE, as held_generation is (issue #4041): a proto3 bool reads False
+    # By PRESENCE, as held_generation is: a proto3 bool reads False
     # when unset, and an older Worker never sets it, so the default would say its
     # hydrate left the working set as it was.
     swap_began = (
@@ -933,7 +928,7 @@ def _failure_detail(message: pb.CommandResult) -> str | None:
     The Worker's text when it sent any, else the error code — the same
     ``message or status.value`` fallback every other failed-command log in the API
     renders (``command_dispatch.py``, the final- and periodic-snapshot paths), so a
-    failure always names something even from a Worker that sent no text (#2766).
+    failure always names something even from a Worker that sent no text.
     """
 
     if message.success:
@@ -986,29 +981,26 @@ class GrpcControlPlane(ControlPlane):
             raise WorkerNotConnectedError(worker_id.value)
         command_id = str(uuid.uuid4())
         api_command = _to_api_command(command_id, server_id, command)
-        # A longer per-command budget (the start's hydrate phase, issue #822)
+        # A longer per-command budget (the start's hydrate phase)
         # overrides the default command deadline for this one dispatch.
         timeout = self._timeout if timeout_override is None else timeout_override
         # A FINAL snapshot's server is recorded with the pending future so a timeout
         # or cancellation that discards the future still lets a late result — a
         # failure, canonically a TRANSFER_FAILED once the worker's transfer bound
-        # aborts the upload (#874/#890) but potentially any failure, or a SUCCESS —
-        # be matched to the held assignment (#891/#901). Only the stop-flow final
-        # snapshot (``final``) is tracked: it is the sole command whose stop
-        # wedges the row at (stopped, stopped, assigned) for the held-snapshot
-        # window. Periodic and on-demand snapshots share the command type but take
-        # no worker reservation (running-id snapshots are reservation-free), so a
-        # stale late result of theirs must NOT clear a subsequent final-snapshot
-        # hold — they are untracked.
+        # aborts the upload but potentially any failure, or a SUCCESS —
+        # be matched to the held assignment. Only the stop-flow final snapshot
+        # (``final``) is tracked: it is the only one a stopped server's assignment is
+        # held for. A stale late result of a periodic or on-demand snapshot must NOT
+        # clear a subsequent final-snapshot hold, so they are untracked.
         snapshot_server_id = (
             server_id
             if isinstance(command, SnapshotCommand) and command.final
             else None
         )
         # Every other command is sent with what is left of this budget as its
-        # expiry (issue #3305, ``stamp_expiry``). A final snapshot never expires:
-        # it is the stop's last capture and nothing retries it once it settles, so
-        # it runs however late, and its late result releases the hold. The stamp
+        # expiry (``stamp_expiry``). A final snapshot never expires:
+        # it is the stop's last capture and nothing retries it once it settles, so it
+        # runs however late, and its late result can release the hold. The stamp
         # is not known yet, so the size gate counts the widest one the budget
         # allows, which ``stamp_expiry`` overwrites.
         expiry_budget = None if snapshot_server_id is not None else timeout
@@ -1020,7 +1012,7 @@ class GrpcControlPlane(ControlPlane):
         if refusal is not None:
             return refusal
         # A stop's server is recorded the same way, so a late EXPIRED answer to
-        # the stop is credited as its refusal (issue #3736).
+        # the stop is credited as its refusal.
         future = self._state.register_pending(
             command_id,
             worker_id,
@@ -1040,20 +1032,19 @@ class GrpcControlPlane(ControlPlane):
         except WorkerNotConnectedError as exc:
             # The session ended with this command queued for it (a teardown or a
             # reconnect retired it): it may have reached the Worker and run, unlike
-            # one dispatched to a Worker with no session (issue #3781).
+            # one dispatched to a Worker with no session.
             raise SessionEndedError(worker_id.value) from exc
         except asyncio.CancelledError:
             # A cancelled dispatch (the awaiting task was cancelled at this
             # await, e.g. the reconciler's at API shutdown during a stop's final
             # snapshot) abandons the future exactly like a timeout: the worker
             # keeps working and may report late. Discard the pending entry so a
-            # final snapshot's record is promoted and its late result clears the
-            # held assignment (issue #901) instead of being dropped on the
-            # matched path — and so a cancelled future never lingers in _pending.
+            # final snapshot's record is promoted and its late result can clear the held
+            # assignment, and so a cancelled future never lingers in _pending.
             # A client disconnect does not cancel an HTTP request's task here: on
             # the shipped uvicorn (h11) and Starlette ``BaseHTTPMiddleware``
             # stack, a disconnect reaches only a handler that reads the request
-            # body (issue #3950).
+            # body.
             self._state.discard_pending(command_id)
             raise
         return dataclasses.replace(_to_result(result), answered_at=received_at)
@@ -1061,17 +1052,17 @@ class GrpcControlPlane(ControlPlane):
     async def dispatch_fire_and_forget(
         self, *, worker_id: WorkerId, server_id: str, command: Command
     ) -> None:
-        """Send ``command`` without awaiting its ``CommandResult`` (RELAY.md 4).
+        """Send ``command`` without awaiting its ``CommandResult``.
 
-        The relay's TUNNEL decision dispatches a ``TunnelDial`` as a side effect:
-        the Worker's real "result" is the dial-back arriving at the relay, so the
-        ResolveJoin response must return immediately rather than blocking on the
-        ``CommandResult``. The result is still correlated and logged for
+        Nothing waits for these commands' results. A ``TunnelDial``'s real "result", for
+        one, is the dial-back arriving at the relay, so the ResolveJoin response must
+        return immediately (RELAY.md Section 4). The result is still correlated and
+        logged for
         diagnostics by a detached task, which also discards the pending entry on
-        timeout or cancellation (#1791) so the correlation map stays bounded.
+        timeout or cancellation so the correlation map stays bounded.
 
         Raises :class:`WorkerNotConnectedError` synchronously when the Worker has
-        no live session — the caller maps that to a STOPPED decision.
+        no live session — the relay's ResolveJoin maps that to a STOPPED decision.
         """
 
         queue = self._state.outbound_for(worker_id)
@@ -1103,8 +1094,9 @@ class GrpcControlPlane(ControlPlane):
         try:
             result, _ = await asyncio.wait_for(future, timeout=self._timeout)
         except (TimeoutError, WorkerNotConnectedError):
-            # The dial-back never arriving is a relay-side timeout (RELAY.md
-            # Section 10), recovered there; the API only notes the missing result.
+            # For a TunnelDial, a dial-back that never arrives is a relay-side timeout
+            # (RELAY.md Section 10), handled there; the API only notes the missing
+            # result.
             self._state.discard_pending(command_id)
             _LOG.info(
                 "no CommandResult for fire-and-forget command",
@@ -1114,7 +1106,7 @@ class GrpcControlPlane(ControlPlane):
         except asyncio.CancelledError:
             # The logger task was cancelled at this await (process shutdown, or
             # GC of an abandoned task). Discard the entry so the correlation map
-            # stays bounded, mirroring dispatch's cancellation arm (issue #1791).
+            # stays bounded, mirroring dispatch's cancellation arm.
             self._state.discard_pending(command_id)
             raise
         if result.success:

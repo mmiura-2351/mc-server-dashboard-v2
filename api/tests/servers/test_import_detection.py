@@ -1,4 +1,4 @@
-"""Detection of an archive's server type and version on import (issue #4988).
+"""Detection of an archive's server type and version on import.
 
 An archive this system did not export, imported without ``server_type`` or
 ``mc_version``, gets the missing one from the archive: the type from the names
@@ -56,8 +56,6 @@ _LEVEL_DAT_1_20_4 = (
     Path(__file__).parent / "import_fixtures" / "level-1.20.4.dat"
 ).read_bytes()
 
-# --- NBT, written here for the files the fixture is not ----------------------
-
 
 def _named(kind: int, name: bytes, payload: bytes) -> bytes:
     return bytes([kind]) + struct.pack(">H", len(name)) + name + payload
@@ -99,8 +97,6 @@ _TOO_DEEP = (
     _named(10, b"a", b"".join(_named(10, b"a", b"") for _ in range(MAX_NBT_DEPTH - 1)))
     + b"\x00" * MAX_NBT_DEPTH
 )
-
-# --- the server type, from the names below R --------------------------------
 
 # Each layout as its installer or first start leaves it, less what no rule reads.
 # Paper 1.20.6 to 1.21.11 unpack these beside NeoForge's own libraries
@@ -218,9 +214,6 @@ def test_the_type_of_a_server_folder_is_read_from_its_names(
     paths: list[str], expected: ServerType | None
 ) -> None:
     assert detected_server_type(set(paths)) is expected
-
-
-# --- the import -------------------------------------------------------------
 
 
 async def _import(

@@ -1,16 +1,11 @@
 """In-memory fakes for the audit Ports used by the audit tests.
 
-Keeps the recorder, query use case, and route tests against fakes (no database),
-per TESTING.md Section 4.
+Keeps the recorder, query use case, and route tests off the database
+(TESTING.md Section 4).
 
-The entity-copy rule the servers/identity/community fakes follow (#2516, #2549)
-does not reach here: these doubles are recording spies that capture what was
-passed (``RecordingAuditWriter``, ``RecordingAuditRecorder``) and a query stub
-that returns a caller-supplied list (``CapturingAuditQuery``), and every audit
-entity -- ``AuditEvent`` and ``AuditRecord`` -- is ``frozen=True`` with no
-mutable field. No in-memory edit can cross a boundary in either direction, so
-there is nothing for a copy to protect (the ``FakeGameSessionRepository``
-reasoning of PR #2548, applied to a whole context).
+These doubles copy nothing, unlike the fakes that store entities: every audit
+entity is ``frozen=True`` with no mutable field, so no in-memory edit can cross
+the boundary.
 """
 
 from __future__ import annotations
@@ -73,7 +68,7 @@ class FakeNameResolver(NameResolver):
     """Resolves ids from in-memory maps; ids absent from a map are 'deleted'.
 
     Records the id lists it was asked for so a test can assert the lookup is
-    batched (distinct ids, one call per kind) rather than per-row N+1.
+    batched (distinct ids, one call per kind).
     """
 
     def __init__(

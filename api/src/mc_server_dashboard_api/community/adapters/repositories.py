@@ -139,10 +139,8 @@ class SqlAlchemyCommunityRepository(CommunityRepository):
     async def list_summaries_page(
         self, *, limit: int, offset: int
     ) -> list[CommunitySummary]:
-        # The page of communities (newest first), then the per-community counts.
-        # Two grouped aggregates keyed by the page's community ids — no N+1: one
-        # query for memberships, one for servers (the server table lives in the
-        # servers context, the same cross-context reach the unit of work uses).
+        # The counts are two grouped aggregates over the page's ids, not one query
+        # per community.
         rows = (
             (
                 await self._session.execute(
@@ -223,17 +221,13 @@ class SqlAlchemyCommunityRepository(CommunityRepository):
         except IntegrityError as exc:
             # A rename UPDATE violates uq_community_name at execute time, inside
             # the transaction (unlike a staged INSERT, which flushes at commit),
-            # so the translation must run here for the racer that slipped past
-            # RenameCommunity's get_by_name pre-check to surface typed (409)
-            # rather than as a raw 500. The enclosing UnitOfWork rolls back.
+            # so a racer that slipped past RenameCommunity's get_by_name pre-check
+            # is translated here. The enclosing UnitOfWork rolls back.
             translate_integrity_error(exc)
             raise
-        # The row is gone if nothing matched: a DeleteCommunity racer committed
-        # between RenameCommunity's pre-read and this write. The UPDATE raises
-        # nothing on a zero-row match, so without this the caller was told the
-        # rename succeeded (issue #2613). The rowcount is the only place this
-        # write's target can be re-asserted, so the not-found the pre-read would
-        # have raised is raised here instead (404).
+        # Nothing matched: a DeleteCommunity racer committed between
+        # RenameCommunity's pre-read and this write. The UPDATE raises nothing on
+        # a zero-row match, so the not-found is raised here.
         if cast("CursorResult[Any]", result).rowcount == 0:
             raise CommunityNotFoundError(str(community.id.value))
 
@@ -243,11 +237,10 @@ class SqlAlchemyCommunityRepository(CommunityRepository):
             await self._session.execute(stmt)
         except IntegrityError as exc:
             # fk_server_community_id_community is ON DELETE RESTRICT: PostgreSQL
-            # refuses this statement while a server references the community
-            # (issue #3218). DeleteCommunity refuses that before this statement,
-            # under the community lock (#4033), so this is the backstop. The
-            # enclosing UnitOfWork rolls back, so nothing the statement cascaded
-            # to is lost.
+            # refuses this statement while a server references the community.
+            # DeleteCommunity refuses that before this statement, under the
+            # community lock, so this is the backstop. The enclosing UnitOfWork
+            # rolls back, so nothing the statement cascaded to is lost.
             translate_integrity_error(exc)
             raise
 
@@ -387,7 +380,7 @@ class SqlAlchemyMembershipRepository(MembershipRepository):
         self, community_id: CommunityId, role_id: RoleId
     ) -> list[MembershipId]:
         # Lock the matched membership_role rows FOR UPDATE so concurrent
-        # last-owner guards serialize on them (#1959): the second transaction
+        # last-owner guards serialize on them: the second transaction
         # blocks until the first commits, then re-reads the decremented set.
         stmt = (
             select(MembershipRoleModel.membership_id)
@@ -412,7 +405,7 @@ async def user_owns_any_community(session: AsyncSession, user_id: UserId) -> boo
     The definition the last-Owner guard uses: a membership holding its own
     community's preset ``Owner`` role. One statement on the caller's session,
     taking no lock: identity's account deletion runs it under the account write
-    lock, while it holds every active admin's ``user`` row (issue #3217).
+    lock, while it holds every active admin's ``user`` row.
     """
 
     stmt = select(
@@ -461,7 +454,7 @@ class SqlAlchemyRoleRepository(RoleRepository):
         return [_to_role(row) for row in rows]
 
     async def list_for_community(self, community_id: CommunityId) -> list[Role]:
-        # Creation order, so an edit does not move a role (issue #4755).
+        # Creation order, so an edit does not move a role.
         stmt = (
             select(RoleModel)
             .where(RoleModel.community_id == community_id.value)
@@ -534,7 +527,7 @@ class SqlAlchemyRoleRepository(RoleRepository):
         if permissions is not None:
             values["permissions"] = sorted(perm.value for perm in permissions)
         # RETURNING hands back the row as written, so the caller sees columns
-        # committed concurrently instead of its stale read (#3215).
+        # committed concurrently instead of its stale read.
         # populate_existing makes it overwrite any identity-map copy an earlier
         # read in this transaction left alive.
         stmt = (
@@ -550,18 +543,13 @@ class SqlAlchemyRoleRepository(RoleRepository):
             # A rename UPDATE violates uq_role_community_name at execute time,
             # inside the transaction (unlike a staged INSERT, which flushes at
             # commit), so the translation must run here. UpdateRole has no
-            # name-clash pre-check, so this is not a race but the ordinary user
-            # action: without this the rename was a deterministic 500 and the
-            # route's RoleAlreadyExistsError handler could never fire (#2611).
-            # The enclosing UnitOfWork rolls back.
+            # name-clash pre-check, so this is the ordinary user action, not a
+            # race. The enclosing UnitOfWork rolls back.
             translate_integrity_error(exc)
             raise
-        # The row is gone if nothing matched: a DeleteRole racer committed between
-        # UpdateRole's pre-read and this write. The UPDATE raises nothing on a
-        # zero-row match, so without this the caller was told the edit succeeded
-        # (issue #2613). This is the only place this write's target can be
-        # re-asserted, so the not-found the pre-read would have raised is raised
-        # here instead (404).
+        # Nothing matched: a DeleteRole racer committed between UpdateRole's
+        # pre-read and this write. The UPDATE raises nothing on a zero-row match,
+        # so the not-found is raised here.
         if row is None:
             raise RoleNotFoundError(str(role_id.value))
         return _to_role(row)

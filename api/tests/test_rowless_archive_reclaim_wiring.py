@@ -1,5 +1,5 @@
 """The app runs the row-less backup archive reclaim at startup and on the sweep
-loop (issue #4106).
+loop.
 
 The reclaim reads the backup rows, which the adapter's sweep cannot, so the app
 builds it as a servers use case. It runs once at startup, after the startup

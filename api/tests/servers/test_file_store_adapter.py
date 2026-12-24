@@ -1,13 +1,12 @@
 """Integration tests for the servers FileStore seam over real fs Storage.
 
-Binds :class:`StorageFileStoreAdapter` to a real :class:`FsStorage` (no fakes on
-the Storage side) and verifies the at-rest path the file use cases drive: a
-versioned edit round-trip (write -> history -> rollback) and the error
-translation (missing path -> ServerFileNotFoundError, traversal ->
-InvalidFilePathError, FR-FILE-4). The search use case is driven over the real
-seam here too, for the one property a fake store cannot express: its per-file
-memory cap gates on a LISTED size, so only a real symlink can show whether the
-listed size still bounds what a read yields (issue #2418 review).
+Binds :class:`StorageFileStoreAdapter` to a real :class:`FsStorage` (no fakes on the
+Storage side) and verifies the at-rest path the file use cases drive: a versioned edit
+round-trip (write -> history -> rollback) and the error translation (missing path ->
+ServerFileNotFoundError, traversal -> InvalidFilePathError, FR-FILE-4). The search use
+case is driven over the real seam here too, for the one property a fake store cannot
+express: its per-file memory cap gates on a LISTED size, so only a real symlink can show
+whether the listed size bounds what a read yields.
 """
 
 from __future__ import annotations
@@ -144,12 +143,12 @@ async def test_open_file_stream_missing_translates_to_file_not_found(
         await anext(stream)
 
 
-# 11 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 11 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(11 * 10 + 30)
 async def test_open_file_stream_delete_racing_the_open_translates(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A DELETE landing in the stream's check->open window still translates (#2391).
+    """A DELETE landing in the stream's check->open window still translates.
 
     The seam translates :class:`NotFoundError` only, so a bare
     ``FileNotFoundError`` from the fs backend escapes it and reaches the edge as
@@ -178,7 +177,7 @@ async def test_open_file_stream_delete_racing_the_open_translates(
         await anext(stream)
 
 
-# 24 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 24 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(24 * 10 + 30)
 async def test_edit_history_rollback_round_trip(tmp_path: Path) -> None:
     storage = FsStorage(tmp_path)
@@ -187,7 +186,6 @@ async def test_edit_history_rollback_round_trip(tmp_path: Path) -> None:
     adapter = StorageFileStoreAdapter(storage=storage)
     cid, sid = CommunityId(community), ServerId(server)
 
-    # Two edits, each retaining the prior version.
     await adapter.write_file(
         community_id=cid,
         server_id=sid,
@@ -209,10 +207,10 @@ async def test_edit_history_rollback_round_trip(tmp_path: Path) -> None:
     versions = await adapter.list_versions(
         community_id=cid, server_id=sid, rel_path="server.properties"
     )
-    # original + v1 retained before each overwrite (newest-first).
+    # The original and v1, each retained before its overwrite, newest first.
     assert len(versions) == 2
 
-    # Roll back to the oldest retained version (the original content).
+    # The oldest retained version is the original content.
     await adapter.rollback(
         community_id=cid,
         server_id=sid,
@@ -225,7 +223,7 @@ async def test_edit_history_rollback_round_trip(tmp_path: Path) -> None:
     assert rolled == b"motd=original"
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 async def test_read_version_returns_retained_bytes(tmp_path: Path) -> None:
     """read_version serves a retained version's exact bytes (preview pre-rollback)."""
@@ -300,8 +298,8 @@ async def test_read_version_malformed_version_id_is_invalid_version_id(
     """A malformed version_id is a mapped InvalidVersionIdError, not a bare ValueError.
 
     ``VersionId('bad.id')`` raises a plain ``ValueError`` (a char outside
-    ``[a-zA-Z0-9_-]``); the seam translates it so the preview route returns 422
-    rather than an unhandled 500 (issue #1527).
+    ``[a-zA-Z0-9_-]``); the seam translates it so the preview route returns 422 rather
+    than an unhandled 500.
     """
 
     storage = FsStorage(tmp_path)
@@ -325,7 +323,7 @@ async def test_rollback_malformed_version_id_is_invalid_version_id(
 
     Same seam translation as the preview read: the rollback route carries the raw
     ``version_id`` to the seam, so a bad id must surface as the mapped domain error
-    (422), never an unhandled ValueError (500, issue #1527).
+    (422), never an unhandled ValueError (500).
     """
 
     storage = FsStorage(tmp_path)
@@ -342,16 +340,10 @@ async def test_rollback_malformed_version_id_is_invalid_version_id(
         )
 
 
-# 16 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 16 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(16 * 10 + 30)
 async def test_edit_round_trips_against_populated_snapshot(tmp_path: Path) -> None:
-    """An at-rest edit on a populated snapshot persists and reads back (issue #542).
-
-    Live verification found that an at-rest write against a real populated
-    snapshot store crashed; this exercises the same path end-to-end (write the
-    edited bytes, read them back unchanged) so a regression to the IsADirectoryError
-    crash is caught.
-    """
+    """An at-rest edit on a populated snapshot persists and reads back."""
 
     storage = FsStorage(tmp_path)
     community, server = _scope()
@@ -383,10 +375,9 @@ async def test_edit_round_trips_against_populated_snapshot(tmp_path: Path) -> No
 async def test_write_to_root_is_invalid_path(tmp_path: Path) -> None:
     """Writing the working-set root (``path="."``) is a clean InvalidFilePathError.
 
-    The file route's ``path`` defaults to ``"."`` (the working-set root, a
-    directory). An at-rest write there used to reach the atomic rename and raise an
-    unhandled IsADirectoryError (the bare-500, issue #542); the seam now surfaces a
-    mapped InvalidFilePathError (422 invalid_path) and leaves the snapshot intact.
+    The file route's ``path`` defaults to ``"."`` (the working-set root, a directory).
+    An at-rest write there is a mapped InvalidFilePathError (422 invalid_path), not a
+    bare 500, and leaves the snapshot intact.
     """
 
     storage = FsStorage(tmp_path)
@@ -410,7 +401,7 @@ async def test_write_to_root_is_invalid_path(tmp_path: Path) -> None:
 
 
 async def test_write_on_never_snapshotted_server_succeeds(tmp_path: Path) -> None:
-    """An at-rest edit before any snapshot initializes the first version (issue #205).
+    """An at-rest edit before any snapshot initializes the first version.
 
     A server that crashed before its first snapshot has no published working set;
     the EULA-repair edit must succeed end-to-end (no unmapped NotFoundError → 500),
@@ -430,7 +421,7 @@ async def test_write_on_never_snapshotted_server_succeeds(tmp_path: Path) -> Non
 
 
 async def test_list_dir_on_never_snapshotted_server_is_empty(tmp_path: Path) -> None:
-    """An at-rest listing before any snapshot is empty, not an error (issue #205)."""
+    """An at-rest listing before any snapshot is empty, not an error."""
 
     storage = FsStorage(tmp_path)
     community, server = _scope()
@@ -465,11 +456,11 @@ async def test_list_dir_browses_root(tmp_path: Path) -> None:
 async def test_download_dir_skips_a_member_it_cannot_read(tmp_path: Path) -> None:
     """One unreadable member is dropped, not allowed to abort the whole zip.
 
-    A listing describes every dirent, including ones no read will serve: a
-    dangling symlink is listed (issue #2418) but its read is refused (issue #2432),
-    and a member deleted between the listing and its read is the miss. Aborting the
-    stream would make one broken link cost the operator the entire directory
-    download, so the member is skipped either way and the zip stays valid.
+    A listing describes every dirent, including ones no read will serve: a dangling
+    symlink is listed but its read is refused, and a member deleted between the listing
+    and its read is the miss. Aborting the stream would make one broken link cost the
+    operator the entire directory download, so the member is skipped either way and the
+    zip stays valid.
     """
 
     storage = FsStorage(tmp_path)
@@ -503,9 +494,9 @@ async def test_download_dir_skips_a_name_that_is_not_utf8(
 ) -> None:
     """A member whose name, or a directory name above it, is not UTF-8 is skipped.
 
-    A zip names a member in UTF-8 only, so such a name raised
-    ``UnicodeEncodeError`` mid-stream and tore the download (issue #4586). It is
-    skipped and logged as a refused member is, and the rest is zipped.
+    A zip names a member in UTF-8 only, so such a name would raise
+    ``UnicodeEncodeError`` mid-stream and tear the download. It is skipped and logged as
+    a refused member is, and the rest is zipped.
     """
 
     storage = FsStorage(tmp_path)
@@ -541,9 +532,9 @@ async def test_download_dir_skips_a_directory_whose_name_has_a_control_character
 ) -> None:
     """A directory no ``RelPath`` can spell is skipped with all below it.
 
-    A running server can create such a name, and the snapshot carries it. The
-    walk's listing of it raised ``InvalidFilePathError`` mid-stream and tore the
-    download (issue #4991). It is skipped and logged as a refused directory is.
+    A running server can create such a name, and the snapshot carries it. The walk's
+    listing of it raises ``InvalidFilePathError``, which would tear the download
+    mid-stream. It is skipped and logged as a refused directory is.
     """
 
     storage = FsStorage(tmp_path)
@@ -580,11 +571,10 @@ async def test_download_dir_skips_a_subdirectory_that_vanishes_mid_walk(
 ) -> None:
     """A subdirectory deleted mid-walk is skipped, not allowed to abort the zip.
 
-    The reader lease pins the snapshot as a whole, not the subtrees inside it, so
-    a delete of a listed directory races the walk's descent into it and surfaces
-    as the modelled miss (issue #2394). Aborting there would tear the download
-    mid-stream over one directory that went away, so the walk skips it and the
-    rest of the subtree is still zipped.
+    The reader lease pins the snapshot as a whole, not the subtrees inside it, so a
+    delete of a listed directory races the walk's descent into it and surfaces as the
+    modelled miss. Aborting there would tear the download mid-stream over one directory
+    that went away, so the walk skips it and the rest of the subtree is still zipped.
     """
 
     storage = FsStorage(tmp_path)
@@ -624,11 +614,10 @@ async def test_download_dir_does_not_descend_into_a_symlinked_directory(
 ) -> None:
     """A link to a directory is a listed FILE, so the walk neither recurses nor zips it.
 
-    The other side of describing the link rather than its target (issue #2418):
-    the walk branches on ``is_dir``, so a directory link stops being recursed —
-    which is what makes an unbounded walk of a cyclic link impossible — and its
-    own read is refused (issue #2432), so it is skipped like any other unreadable
-    member. The target's files are still in the zip under their real path.
+    The listing describes the link rather than its target, and the walk descends only
+    into directories, so a cyclic link cannot make it unbounded. The link's own read is
+    refused, so it is skipped like any other unreadable member. The target's files are
+    still in the zip under their real path.
     """
 
     storage = FsStorage(tmp_path)
@@ -679,11 +668,10 @@ async def test_download_dir_skips_a_member_whose_link_escapes_the_root(
 ) -> None:
     """An escaping link among the children must not tear the zip mid-stream.
 
-    Reading such an entry is the traversal refusal, not the miss the vanished
-    member skip catches, so it aborted the whole download *after* the response
-    headers were on the wire — the client got a truncated archive (issue #2427).
-    The member is skipped like any other unreadable one: it is unreadable through
-    the Port under any design, so the archive omits nothing that was ever
+    Reading such an entry is the traversal refusal, not the miss the vanished member
+    skip catches. Aborting on it would leave the client a truncated archive, the
+    response headers being on the wire already. The member is skipped like any other
+    unreadable one: no read through the Port serves it, so the archive omits nothing
     servable.
     """
 
@@ -726,7 +714,7 @@ async def test_download_dir_skips_a_member_whose_link_escapes_the_root(
 async def test_export_dir_skips_a_member_whose_link_escapes_the_root(
     tmp_path: Path,
 ) -> None:
-    """The export zip shares the walk, so it must not tear on one either (#2427)."""
+    """The export zip shares the walk, so it must not tear on one either."""
 
     storage = FsStorage(tmp_path)
     community, server = _scope()
@@ -763,11 +751,11 @@ async def test_export_dir_skips_a_member_whose_link_escapes_the_root(
 async def test_download_dir_skips_a_subdirectory_replaced_by_an_escaping_link(
     tmp_path: Path,
 ) -> None:
-    """The walk's own listing is refused the same way a member's read is (#2427).
+    """The walk's own listing is refused the same way a member's read is.
 
-    A listed directory can become an escaping link before the walk descends into
-    it — the lease pins the snapshot as a whole, not the subtrees inside it. That
-    refusal tore the zip exactly like the member one, so it is skipped too.
+    A listed directory can become an escaping link before the walk descends into it —
+    the lease pins the snapshot as a whole, not the subtrees inside it. That refusal is
+    skipped as a member's is.
     """
 
     storage = FsStorage(tmp_path)
@@ -810,7 +798,7 @@ async def test_download_dir_skips_a_subdirectory_replaced_by_an_escaping_link(
 async def test_download_dir_refuses_a_requested_root_that_escapes(
     tmp_path: Path,
 ) -> None:
-    """The per-member skip must not soften the REQUESTED root's refusal (#2427).
+    """The per-member skip must not soften the REQUESTED root's refusal.
 
     An escaping path asked for by the client is a traversal attempt, not an
     unreadable child found while walking: it is refused before the stream starts,
@@ -846,7 +834,7 @@ async def test_download_dir_refuses_a_requested_root_that_escapes(
 async def test_search_skips_a_member_whose_link_escapes_the_root(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """An escaping link among the children must not 500 the whole search (#2427).
+    """An escaping link among the children must not 500 the whole search.
 
     Same refusal, same treatment as the zip walk: the entry matches nothing and
     every other match is still reported.
@@ -894,16 +882,12 @@ async def test_download_of_a_directory_link_answers_what_the_listing_showed(
     """One request path must not answer "is this a directory?" twice, differently.
 
     The download endpoint picks the single-file or the directory-zip branch from
-    ``DownloadFile.is_dir``, which probes ``list_dir`` on the entry's own path.
-    That probe used to follow the link and succeed, so a download zipped the
-    target's subtree for an entry the file browser draws as a FILE (issue #2426).
-
-    The probe now agrees with the listing: the entry is not a directory, and the
-    probe's own listing refuses a symlink dirent (issues #2418, #2432), so the
-    download is that refusal -- a 422 ``symlink_refused`` at the edge, decided
-    before any byte is streamed. Visible in the browser, not downloadable: the
-    same answer a link to a FILE already gives, and the same reason the Worker
-    gives for a running server.
+    ``DownloadFile.is_dir``, which probes ``list_dir`` on the entry's own path. The
+    probe agrees with the parent's listing, which shows the entry as a FILE: the probe's
+    own listing refuses a symlink dirent, so the download is that refusal -- a 422
+    ``symlink_refused`` at the edge, decided before any byte is streamed. Visible in the
+    browser, not downloadable: the same answer a link to a FILE gives, and the same
+    reason the Worker gives for a running server.
     """
 
     storage = FsStorage(tmp_path)
@@ -941,15 +925,12 @@ async def test_download_of_a_directory_link_answers_what_the_listing_showed(
 async def test_at_rest_reads_through_a_link_carry_the_worker_s_reason(
     tmp_path: Path,
 ) -> None:
-    """The at-rest branch mints the reason the running branch already returns.
+    """The at-rest branch mints the reason the running branch returns.
 
-    This is the whole point of issue #2432 at the seam: ``?path=alias/inner.txt``
-    used to return the real bytes at rest and 422 ``symlink_refused`` while running,
-    so one browser click answered two different things depending on server state.
-    Storage now refuses the same path, and the seam labels it with the very reason
-    the Worker's ``FileAccessReasonSymlinkRefused`` maps to -- so the browser shows
-    one sentence (``files.error.symlinkRefused``) in either state, with no new i18n
-    key.
+    Storage refuses ``?path=alias/inner.txt``, and the seam labels the refusal with the
+    very reason the Worker's ``FileAccessReasonSymlinkRefused`` maps to -- so the
+    browser shows one sentence (``files.error.symlinkRefused``) whatever the server's
+    state.
     """
 
     storage = FsStorage(tmp_path)
@@ -992,27 +973,21 @@ async def test_at_rest_reads_through_a_link_carry_the_worker_s_reason(
     assert escape_refusal.value.reason == "invalid_path"
 
 
-# --- what the file ops do with a symlink DESTINATION / TARGET (issue #2426) --
+# The file ops pick their branch for a symlink from the same listing. These pin the
+# rename-DESTINATION branch (the never-clobber 409); what a mutation acts on when the
+# leaf is a link (delete unlinks the dirent, every other mutation refuses) is pinned in
+# tests/storage/test_files_and_traversal.py.
 #
-# Refusing to follow a symlink leaf on every read moves the branch the file ops
-# pick for such an entry, because they pick it from the same listing. These pin
-# the rename-DESTINATION branch (the never-clobber 409); what a mutation acts on
-# when the leaf is a link is settled in #2429 (delete unlinks the dirent, every
-# other mutation refuses) and pinned in test_files_and_traversal.py.
-#
-# The rename destination is the one that must not be answered from a read at all:
-# "is something already here?" is a question about the DIRENT, so it is answered
-# from the parent listing, which describes dirents (``lstat``, issue #2418). A
-# link is something, whatever it points at.
+# The rename destination is the one that must not be answered from a read at all: "is
+# something already here?" is a question about the DIRENT, so it is answered by an
+# lstat. A link is something, whatever it points at.
 
 
 async def test_rename_onto_a_directory_link_is_refused(tmp_path: Path) -> None:
     """A name the browser shows as taken is taken, so the rename is the 409.
 
-    ``rename_file`` resolves its destination with a realpath, so proceeding here
-    would rename onto the link's TARGET DIRECTORY and raise a bare
-    ``IsADirectoryError`` -- an untranslated 500 for a path the never-clobber
-    pre-check is supposed to have refused.
+    ``rename_file`` itself refuses only a SOURCE that is a link, so the never-clobber
+    pre-check is what refuses this name.
     """
 
     storage = FsStorage(tmp_path)
@@ -1045,13 +1020,11 @@ async def test_rename_onto_a_directory_link_is_refused(tmp_path: Path) -> None:
 async def test_rename_onto_a_file_link_does_not_overwrite_its_target(
     tmp_path: Path,
 ) -> None:
-    """The same rule closes the silent variant: the link's TARGET was clobbered.
+    """The same rule for a link to a FILE: the link's TARGET keeps its bytes.
 
-    Reading a symlink dirent became a miss in #2418, which is what made the
-    existence pre-check answer "nothing here" for a link to a FILE -- and the
-    rename then landed on the realpath, overwriting the target's bytes while the
-    link kept pointing at them. Answering from the listing refuses the name
-    instead, which is the same answer the directory-link case gets.
+    Reading a symlink dirent is refused, so a pre-check that asked for a read would
+    answer nothing about the name. Asking whether the name is taken refuses it, as in
+    the directory-link case.
     """
 
     storage = FsStorage(tmp_path)
@@ -1085,12 +1058,9 @@ async def test_rename_onto_a_name_under_a_directory_link_is_refused(
 ) -> None:
     """A destination under a link parent is refused rather than clobber-checked.
 
-    While an intermediate link resolved, ``alias/inner.txt`` was a real file every
-    read streamed, so the name was TAKEN and the rename had to be the 409 — the one
-    shape no parent listing could see. Refusing a symlink at every component (issue
-    #2432) removes the hazard instead of pre-checking it: nothing can reach that
-    name any more, so the destination resolve refuses it outright with the same
-    422 ``symlink_refused`` the Worker's running path answers with.
+    The destination resolve refuses a symlink at every component, so nothing can reach
+    that name: the rename is the same 422 ``symlink_refused`` the Worker's running path
+    answers with.
     """
 
     storage = FsStorage(tmp_path)
@@ -1126,10 +1096,8 @@ async def test_rename_onto_a_directory_under_a_directory_link_is_refused(
 ) -> None:
     """The same shape whose destination is a DIRECTORY: a 4xx, never a crash.
 
-    Following the link would rename onto a directory and raise a bare
-    ``IsADirectoryError`` that no route maps — a 500 for a destination that must be
-    refused. It was refused as the never-clobber 409; since issue #2432 the
-    destination resolve refuses the link component itself, one step earlier.
+    The destination resolve refuses the link component itself, so the rename never
+    reaches the directory.
     """
 
     storage = FsStorage(tmp_path)
@@ -1159,19 +1127,18 @@ async def test_rename_onto_a_directory_under_a_directory_link_is_refused(
     assert (live / "real" / "sub" / "f.txt").read_bytes() == b"F"
 
 
-# 10 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 10 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(10 * 10 + 30)
 async def test_delete_of_a_directory_link_removes_the_link_not_its_target(
     tmp_path: Path,
 ) -> None:
     """DELETE end-to-end on a directory link removes the dirent, not the target.
 
-    ``DeleteFile`` picks file-vs-directory from the same probe the download uses,
-    and that probe refuses a symlink dirent (issue #2432). The DELETE route treats
-    that refusal as "not a directory" and dispatches to ``delete_file`` (issue
-    #2429), which unlinks the LINK itself under lstat semantics. So the operator
-    can remove a link the browser shows, the real subtree survives, and the old
-    behaviour -- ``delete_dir`` rmtree-ing the link's TARGET -- is gone.
+    ``DeleteFile`` picks file-vs-directory from the same probe the download uses, and
+    that probe refuses a symlink dirent. The DELETE treats that refusal as "not a
+    directory" and dispatches to ``delete_file``, which unlinks the LINK itself under
+    lstat semantics. So the operator can remove a link the browser shows, and the real
+    subtree survives.
     """
 
     storage = FsStorage(tmp_path)
@@ -1199,7 +1166,7 @@ async def test_delete_of_a_directory_link_removes_the_link_not_its_target(
     assert (live / "real" / "inner.txt").read_bytes() == b"INNER"
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 async def test_delete_file_removes_and_retains_version(tmp_path: Path) -> None:
     storage = FsStorage(tmp_path)
@@ -1231,9 +1198,9 @@ async def test_delete_file_removes_and_retains_version(tmp_path: Path) -> None:
 async def test_retain_if_changed_dedups_repeated_identical_snapshots(
     tmp_path: Path,
 ) -> None:
-    # The running-edit authoritative snapshot (#351): repeated retain_if_changed
-    # calls on an UNCHANGED current/ file retain exactly one version, not one per
-    # call, so the bounded ring is not churned with identical copies.
+    # The running-edit authoritative snapshot: repeated retain_if_changed calls on an
+    # UNCHANGED current/ file retain exactly one version, not one per call, so the
+    # bounded ring is not churned with identical copies.
     storage = FsStorage(tmp_path)
     community, server = _scope()
     await _seed(storage, community, server)
@@ -1258,13 +1225,13 @@ async def test_retain_if_changed_dedups_repeated_identical_snapshots(
     )
 
 
-# 16 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 16 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(16 * 10 + 30)
 async def test_retain_if_changed_retains_again_when_authoritative_changes(
     tmp_path: Path,
 ) -> None:
-    # A genuinely changed authoritative copy retains a NEW version (the dedup is
-    # only against the newest retained version, #351).
+    # A changed authoritative copy retains a NEW version: the dedup is only against the
+    # newest retained version.
     storage = FsStorage(tmp_path)
     community, server = _scope()
     await _seed(storage, community, server)
@@ -1303,7 +1270,7 @@ async def test_retain_if_changed_retains_again_when_authoritative_changes(
 
 async def test_retain_if_changed_missing_file_is_noop(tmp_path: Path) -> None:
     # A file created while running has no authoritative copy yet, so retaining is a
-    # no-op (no error, no version) — the edit proceeds unversioned (#351/#344).
+    # no-op (no error, no version) — the edit proceeds unversioned.
     storage = FsStorage(tmp_path)
     community, server = _scope()
     await _seed(storage, community, server)
@@ -1347,7 +1314,7 @@ async def test_delete_missing_file_is_file_not_found(tmp_path: Path) -> None:
         )
 
 
-# 13 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 13 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(13 * 10 + 30)
 async def test_delete_dir_removes_subtree(tmp_path: Path) -> None:
     storage = FsStorage(tmp_path)
@@ -1429,9 +1396,8 @@ async def test_read_traversal_is_invalid_path(tmp_path: Path) -> None:
 
 
 def test_validate_rel_path_rejects_traversal(tmp_path: Path) -> None:
-    # The running branch pre-rejects through the seam (no Storage I/O); the
-    # adapter applies the storage string-level rule, keeping RelPath behind the
-    # seam (issue #122).
+    # The running branch pre-rejects through the seam (no Storage I/O); the adapter
+    # applies the storage string-level rule, keeping RelPath behind the seam.
     adapter = StorageFileStoreAdapter(storage=FsStorage(tmp_path))
 
     for bad in ("../escape", "/etc/passwd", "a/../../escape"):
@@ -1439,10 +1405,10 @@ def test_validate_rel_path_rejects_traversal(tmp_path: Path) -> None:
             adapter.validate_rel_path(bad)
 
 
-# 11 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 11 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(11 * 10 + 30)
 async def test_rename_file_moves_without_version_capture(tmp_path: Path) -> None:
-    """rename_file moves a file atomically without version retention (#1164)."""
+    """rename_file moves a file atomically without version retention."""
     storage = FsStorage(tmp_path)
     community, server = _scope()
     await publish(
@@ -1461,17 +1427,14 @@ async def test_rename_file_moves_without_version_capture(tmp_path: Path) -> None
         to_path="mods/test.jar.disabled",
     )
 
-    # The file is at the new path.
     out = await adapter.read_file(
         community_id=cid, server_id=sid, rel_path="mods/test.jar.disabled"
     )
     assert out == b"jar-bytes"
-    # The old path is gone.
     with pytest.raises(ServerFileNotFoundError):
         await adapter.read_file(
             community_id=cid, server_id=sid, rel_path="mods/test.jar"
         )
-    # No version was captured on either path.
     versions_old = await adapter.list_versions(
         community_id=cid, server_id=sid, rel_path="mods/test.jar"
     )
@@ -1518,16 +1481,13 @@ def test_validate_rel_path_accepts_clean_path(tmp_path: Path) -> None:
     adapter.validate_rel_path("world/level.dat")
 
 
-# 16 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 16 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(16 * 10 + 30)
 async def test_download_dir_pins_snapshot_across_concurrent_publish(
     tmp_path: Path,
 ) -> None:
-    """Regression #1966: a concurrent publish mid-stream must not tear the zip.
-
-    Seed a tree, start draining download_dir, publish a completely different tree
-    mid-stream, finish draining, and assert the zip contains the ORIGINAL tree.
-    """
+    """A concurrent publish mid-stream must not tear the zip: it holds the ORIGINAL
+    tree."""
 
     storage = FsStorage(tmp_path)
     community, server = _scope()
@@ -1574,13 +1534,11 @@ async def test_search_per_file_cap_is_not_bypassed_by_a_symlink(
 ) -> None:
     """The listed size must bound what reading the entry can pull into memory.
 
-    The content search gates on the entry's LISTED size before reading, so the
-    cap is only real if a listing never under-states what the read yields. A
-    symlink broke exactly that: the link lists at 7 bytes (its target string) and
-    slips under any cap, while following it read the whole target. Reading a
-    symlink dirent is refused, so the oversized bytes are never pulled in — and
-    the needle they contain is never reported through the link (issues #2418,
-    #2432).
+    The content search gates on the entry's LISTED size before reading, so the cap is
+    only real if a listing never under-states what the read yields. A symlink lists at
+    the size of its target string, 7 bytes here, and slips under any cap. Reading a
+    symlink dirent is refused, so the oversized bytes are never pulled in — and the
+    needle they contain is never reported through the link.
     """
 
     storage = FsStorage(tmp_path)
@@ -1612,8 +1570,6 @@ async def test_search_per_file_cap_is_not_bypassed_by_a_symlink(
     assert set(result.paths) == {"small.txt"}
 
 
-# --- a mutation's raw fs errno becomes an edge outcome at the seam (issue #2433) ---
-#
 # The fs adapter models the raw errnos (over-long name, a file blocking a needed
 # parent); these pin that the seam then maps them onto the edge vocabulary so none
 # reaches the edge as a bare 500. Over-long DESTINATION -> 422 InvalidFilePathError

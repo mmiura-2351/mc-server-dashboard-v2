@@ -1,24 +1,22 @@
-"""SSRF guard for the versions catalog fetchers (issue #1598).
+"""SSRF guard for outbound catalog fetches.
 
-Mirrors the private-address guard the Modrinth download path enforces
-(``servers/adapters/modrinth_catalog.py``) so every outbound catalog fetch
-shares one policy. Applied to the shared JAR/JSON fetchers, a fetch is refused
-unless the URL uses HTTPS and its host resolves only to global (public)
-addresses — blocking a compromised or future user-influenced catalog URL from
-reaching a private/loopback/link-local target.
+A fetch is refused unless the URL uses HTTPS and its host resolves only to global
+(public) addresses, so a compromised or user-influenced catalog URL cannot reach a
+private/loopback/link-local target. The versions JSON and JAR fetchers apply it, and so
+do the servers context's Modrinth and GeyserMC downloads and its Mojang player lookup.
 
-DNS-rebinding is defeated by pinning the resolved IP into the request URL so
-the subsequent HTTP client connection goes to the already-validated address
-rather than re-resolving the hostname (issue #1989).
+DNS-rebinding is defeated by pinning the resolved IP into the request URL so the
+subsequent HTTP client connection goes to the already-validated address rather than
+re-resolving the hostname.
 
-No host allowlist: the upstream bases (Mojang / PaperMC / Fabric / Forge) and
-their download CDNs are public but not a closed, enumerable set, so an allowlist
-would break version installs. Scheme + private-IP is the whole policy.
+The guard has no host allowlist: the version sources (Mojang / PaperMC / Fabric / Forge)
+and their download CDNs are public but not a closed, enumerable set, so an allowlist
+would break version installs. Modrinth and GeyserMC downloads add one on top
+(``servers/adapters/catalog_ssrf.py``).
 
-These fetchers do not follow redirects (httpx2 defaults ``follow_redirects`` to
-``False`` and neither fetcher overrides it), so validating the single requested
-URL is sufficient — there are no redirect hops to re-validate the way the
-Modrinth download path does.
+The versions fetchers do not follow redirects (httpx2 defaults ``follow_redirects`` to
+``False`` and neither fetcher overrides it), so validating the single requested URL is
+sufficient: there are no redirect hops to re-validate.
 """
 
 from __future__ import annotations
@@ -32,7 +30,11 @@ from urllib.parse import urlparse, urlunparse
 
 
 class BlockedHostError(Exception):
-    """A URL was refused by the SSRF guard (non-HTTPS or a private/reserved IP)."""
+    """A URL was refused by the SSRF guard.
+
+    It is not HTTPS, its host is missing, invalid or unresolvable, or an address of the
+    host is private/reserved.
+    """
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -72,7 +74,7 @@ async def assert_url_allowed(
 
     The returned :class:`PinnedRequest` replaces the hostname with the resolved
     IP so callers connect to the validated address, closing the DNS-rebinding
-    TOCTOU window (issue #1989).
+    TOCTOU window.
     """
     parsed = urlparse(url)
     if parsed.scheme != "https":

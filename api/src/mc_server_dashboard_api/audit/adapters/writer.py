@@ -1,10 +1,8 @@
 """Async-SQLAlchemy adapter for the :class:`AuditWriter` Port (FR-AUD-2).
 
 Each :meth:`write` opens its own short transaction from the session factory and
-commits -- the trail is appended *after* and *independently of* the business
-``UnitOfWork`` (fire-after-commit). It stamps a fresh id and the event time here.
-A persistence failure is allowed to raise; the edge ``AuditRecorder`` catches it
-so the broken trail never rolls back or fails the operation (must-not-raise).
+commits, independently of the business ``UnitOfWork``. It stamps a fresh id and
+the event time. A persistence failure raises; ``LoggingAuditRecorder`` catches it.
 """
 
 from __future__ import annotations

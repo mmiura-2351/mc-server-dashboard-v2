@@ -1,22 +1,20 @@
 """A teardown's failed mark-unknown is made at the Worker's next registration.
 
-Issue #3745: when a session ends, its teardown marks the Worker's servers
-``unknown``. If that write failed, nothing made it again before the Worker came
-back, and the resync reports only the servers the Worker still holds. A server
-the Worker had forgotten meanwhile kept reading its last report, for example
-``running``, which no reconciler arm selects. The registration now repeats the
-write before its ack, stamped with the previous session's end.
+When a session ends, its teardown marks the Worker's servers ``unknown``. If that write
+fails, the resync does not make up for it: it reports only the servers the Worker still
+holds. A server the Worker had forgotten meanwhile would keep reading its last report,
+for example ``running``, which no reconciler arm selects. So the registration repeats
+the write before its ack, stamped with the previous session's end.
 
-Issue #4463: a registration that supersedes a session still open had no write
-to repeat, and the superseded session's teardown, stale by then, writes
-nothing. That session now ends at the registration's instant, so the
-registration makes the write, stamped with that instant.
+A registration that supersedes a session still open finds no session end to stamp the
+write with, and the superseded session's teardown, stale by then, writes nothing. So
+that session ends at the registration's instant, and the registration makes the write,
+stamped with that instant.
 
-Runs only when ``MCD_TEST_DATABASE_URL`` is set; skipped otherwise (TESTING.md
-Section 5). Everything comes over the real control-plane stream into the real
-database; only the teardown's write is made to fail, in the #3745 test. The
-servicer, the registry and the sink share the world's clock, as they share the
-wall clock in production.
+Runs only when ``MCD_TEST_DATABASE_URL`` is set; skipped otherwise (TESTING.md Section
+5). Everything comes over the real control-plane stream into the real database; only the
+teardown's write is made to fail, in the first test. The servicer, the registry and the
+sink share the world's clock, as they share the wall clock in production.
 """
 
 from __future__ import annotations
@@ -162,10 +160,10 @@ async def test_a_failed_teardown_write_is_made_at_the_next_registration(
 async def test_a_registration_that_supersedes_an_open_session_makes_its_write(
     world: _World,  # noqa: F811
 ) -> None:
-    # Issue #4463: the Worker redials while the API still holds its old stream
-    # open, so no teardown has run, and the old session's own teardown, stale
-    # once superseded, writes nothing. A and B run; C crashed before. The
-    # Worker forgets B meanwhile, so the resync reports only A.
+    # The Worker redials while the API still holds its old stream open, so no teardown
+    # has run, and the old session's own teardown, stale once superseded, writes
+    # nothing. A and B run; C crashed before. The Worker forgets B meanwhile, so the
+    # resync reports only A.
     a = await world.server("a", worker=_WORKER)
     b = await world.server("b", worker=_WORKER)
     c = await world.server("c", worker=_WORKER, reported="crashed")

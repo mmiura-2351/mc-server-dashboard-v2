@@ -1,4 +1,4 @@
-"""Commit-based per-worker resource accounting for placement (#710).
+"""Commit-based per-worker resource accounting for placement.
 
 Sums the per-server resources servers *declare* (``cpu_millis`` on the config
 blob) grouped by their assigned Worker. This is the "committed" side of
@@ -6,18 +6,17 @@ resource-aware placement: what a host has promised to the servers already on it,
 NOT what those servers are observed to consume. Placement
 (``fleet.domain.placement``) uses the CPU sum as a soft tie-break; the memory
 gate is maintained registry-side (``fleet.adapters.registry``) where it is read
-synchronously with the placement decision (#843), so ``CommittedResources`` no
-longer carries a ``memory_mb`` field (#862).
+synchronously with the placement decision, so it is not summed here.
 
 Pure and standard-library only — the summing is deterministic and unit-testable
 in isolation (TESTING.md Section 4). The accounting lives at the
 application/adapter boundary (the caller passes the loaded servers in); the
 pure ``place`` function stays free of I/O.
 
-**Unset resources contribute 0** (documented in ``placement``): a server with no
-declared allocation has an unknown footprint, so it adds nothing to the sum
-rather than a guessed placeholder. Reuses the shipped config validators so the
-read of each value matches the data model exactly.
+**Unset resources contribute 0** (as in ``fleet.domain.placement``): a server with no
+declared allocation has an unknown footprint, so it adds nothing to the sum rather than
+a guessed placeholder. The config validator reads the value, so it is read as the write
+path checked it.
 """
 
 from __future__ import annotations

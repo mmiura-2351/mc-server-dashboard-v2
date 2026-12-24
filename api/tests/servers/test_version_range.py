@@ -1,8 +1,8 @@
-"""Unit tests for the version-range satisfaction predicate (issue #1293).
+"""Unit tests for the version-range satisfaction predicate.
 
-Exhaustive over both dialects: Fabric/Quilt semver predicates (comparisons,
-tilde, caret, x-ranges, AND/OR combinations), Forge/NeoForge Maven intervals,
-and the tolerant any/empty/unparseable fallback.
+Both dialects: Fabric/Quilt semver predicates (comparisons, tilde, caret, x-ranges,
+AND/OR combinations) and Forge/NeoForge Maven intervals, plus the tolerant
+any/empty/unparseable fallback.
 """
 
 from __future__ import annotations
@@ -67,7 +67,7 @@ class TestSemver:
             pytest.param("1.2.0", "1.2.*", True, id="star-range-boundary"),
             pytest.param("1.5.0", "1.x", True, id="x-range-major"),
             pytest.param("2.0.0", "1.x", False, id="x-range-next-major"),
-            # Semver ``+build`` metadata must not affect precedence (issue #1293).
+            # Semver ``+build`` metadata does not affect precedence.
             pytest.param(
                 "1.0.0+build", ">=1.0.0", True, id="build-metadata-comparison"
             ),
@@ -86,7 +86,7 @@ class TestSemver:
             pytest.param(
                 "0.91.0+x", ">=0.92.0", False, id="build-metadata-out-of-range"
             ),
-            # A semver pre-release ranks below its release (issue #4892).
+            # A semver pre-release ranks below its release.
             pytest.param(
                 "1.0.5", ">=1.0.5-264", True, id="release-above-its-prerelease"
             ),
@@ -104,7 +104,7 @@ class TestSemver:
                 "1.0.5-264", ">=1.0.5-", True, id="empty-prerelease-ranks-lowest"
             ),
             # ``~`` and ``^`` keep a pre-release of the next minor or major out,
-            # and read a pre-release bound as that version (issue #4998).
+            # and read a pre-release bound as that version.
             pytest.param(
                 "1.3.0-beta", "~1.2.3", False, id="tilde-next-minor-prerelease"
             ),
@@ -113,7 +113,7 @@ class TestSemver:
             ),
             pytest.param("1.0.5", "~1.1-0", False, id="tilde-prerelease-bound"),
             # ``^`` keeps the major, 0 included, and ``~1`` reads as ``~1.0``,
-            # as in Fabric Loader (issue #4999).
+            # as in Fabric Loader.
             pytest.param(
                 "0.92.2+1.20.1", "^0.90.0", True, id="caret-zero-major-later-minor"
             ),
@@ -171,7 +171,7 @@ class TestMavenIntervals:
             ("2.1", "(,2]", False),
             ("1.5", "[1.5]", True),
             ("1.6", "[1.5]", False),
-            # Maven ranks ``-264`` after its release, unlike semver (#4892).
+            # Maven ranks ``-264`` after its release, unlike semver.
             ("1.0.5", "[1.0.5-264,)", False),
         ],
     )
@@ -194,15 +194,12 @@ class TestMavenIntervals:
 
     def test_malformed_token_in_union_does_not_widen_range(self) -> None:
         # A garbage token should be ignored, not widen the range to "any".
-        # 2.5 is NOT in [1,2), and [garbage is unparseable -> False.
         assert version_satisfies("2.5", "[1,2),[garbage", "forge") is False
 
     def test_valid_token_matches_despite_malformed_sibling(self) -> None:
-        # 1.5 IS in [1,2); the garbage token is ignored.
         assert version_satisfies("1.5", "[1,2),[garbage", "forge") is True
 
     def test_all_tokens_malformed_falls_back_to_any(self) -> None:
-        # Every token is unparseable -> tolerant fallback returns True.
         assert version_satisfies("1.0", "[garbage", "forge") is True
 
     def test_normal_maven_range_still_works(self) -> None:

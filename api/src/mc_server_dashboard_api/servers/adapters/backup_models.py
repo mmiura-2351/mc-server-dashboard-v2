@@ -57,12 +57,11 @@ class BackupModel(Base):
     storage_ref: Mapped[str] = mapped_column(String, nullable=False)
     size_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     source: Mapped[str] = mapped_column(String, nullable=False)
-    # Health of the archive and its contents (issue #742): 'healthy' when written
-    # through the integrity-gated create path, 'unknown' for legacy and uploaded
-    # rows until the sweep (#744) classifies them, 'quarantined' if found
-    # structurally corrupt, 'unreadable' if the archive could not be read back at
-    # all (#2374). Defaulted at the column so an INSERT that omits it lands
-    # 'unknown'.
+    # Health of the archive and its contents: 'healthy' when written through the
+    # integrity-gated create path, 'unknown' for legacy and uploaded rows until the
+    # sweep classifies them, 'quarantined' if found structurally corrupt, 'unreadable'
+    # if the archive is missing or could not be read back at all. Defaulted at the
+    # column so an INSERT that omits it lands 'unknown'.
     health: Mapped[str] = mapped_column(
         String, nullable=False, server_default="unknown"
     )
@@ -73,16 +72,16 @@ class BackupModel(Base):
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
-    # The store generation a scheduled backup read before it wrote its archive
-    # (issue #4083); NULL for every other source and for older rows.
+    # The store generation a scheduled backup read before it wrote its archive; NULL for
+    # every other source and for older rows.
     generation: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
 
 class RowlessBackupArchiveModel(Base):
     """Row of the ``rowless_backup_archive`` table (DATABASE.md Section 8).
 
-    When the row-less archive reclaim first saw an archive of a live server that
-    no backup row names (issue #4171). Rows go with their server.
+    When the row-less archive reclaim first saw an archive of a live server that no
+    backup row names. Rows go with their server.
     """
 
     __tablename__ = "rowless_backup_archive"

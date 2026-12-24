@@ -1,4 +1,4 @@
-"""The catalog adapters send the project URL as their contact (issue #5132).
+"""The catalog adapters send the project URL as their contact.
 
 Each case drives one request path of an adapter and records the ``User-Agent``
 the transport receives. No socket is opened; the transport's send is replaced

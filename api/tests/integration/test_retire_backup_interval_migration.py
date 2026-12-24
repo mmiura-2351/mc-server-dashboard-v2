@@ -1,13 +1,12 @@
-"""Data-migration round-trip for the FR-BAK-3 backup-cadence cutover (#1840).
+"""Data-migration round-trip for the FR-BAK-3 backup-cadence cutover.
 
-Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
-skipped otherwise (TESTING.md Section 5). Proves 0031 converts each server's
-``backup_interval_hours`` config key into an equivalent enabled ``backup``
-schedule (setting ``next_run_at`` within roughly an hour so the runner picks it
-up), strips the key, is collision-safe against a schedule the operator already
-named ``"Scheduled backup"``, strips a historically-invalid value (zero /
-non-integer — the legacy CREATE path never validated the key) WITHOUT creating
-a schedule, and reverses cleanly on downgrade.
+Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service); skipped
+otherwise (TESTING.md Section 5). Proves 0031 converts each server's
+``backup_interval_hours`` config key into an equivalent enabled ``backup`` schedule
+(setting ``next_run_at`` within roughly an hour so the runner picks it up), strips the
+key, is collision-safe against a schedule the operator already named ``"Scheduled
+backup"``, strips an invalid value (zero / non-integer) WITHOUT creating a schedule, and
+reverses cleanly on downgrade.
 """
 
 from __future__ import annotations
@@ -82,14 +81,13 @@ async def test_upgrade_converts_key_into_schedule_then_downgrade_restores() -> N
 
     engine = create_async_engine(_DB_URL)
     try:
-        # Server A carries the retired key with no pre-existing schedule.
-        # Server B carries it AND already has a schedule named "Scheduled backup"
-        # (a non-backup one, so downgrade leaves it alone) — the collision case.
-        # Server C carries an ordinary override and must be untouched.
-        # Servers D and E carry historically-invalid values the legacy CREATE
-        # path never validated (a zero and a non-integer): the migration must
-        # strip the key WITHOUT creating a schedule (a converted invalid value
-        # would fail domain hydration on every runner tick).
+        # Server A carries the retired key with no pre-existing schedule. Server B
+        # carries it AND already has a schedule named "Scheduled backup" (a non-backup
+        # one, so downgrade leaves it alone) — the collision case. Server C carries an
+        # ordinary override and must be untouched. Servers D and E carry invalid values,
+        # which the CREATE path of the schema before 0031 did not validate (a zero and a
+        # non-integer): the migration must strip the key WITHOUT creating a schedule (a
+        # converted invalid value would fail domain hydration on every runner tick).
         async with engine.begin() as conn:
             server_a = await _seed_server(
                 conn, name="alpha", config='{"backup_interval_hours": 6}'
@@ -181,9 +179,8 @@ async def test_upgrade_converts_key_into_schedule_then_downgrade_restores() -> N
             ).scalar_one()
             assert count_c == 0
 
-            # Servers D and E: the historically-invalid values (0 / non-integer)
-            # are stripped WITHOUT creating a schedule; the rest of the config
-            # survives.
+            # Servers D and E: the invalid values (0 / non-integer) are stripped WITHOUT
+            # creating a schedule; the rest of the config survives.
             for server_id, rest in (
                 (server_d, {"motd": "x"}),
                 (server_e, {"motd": "y"}),

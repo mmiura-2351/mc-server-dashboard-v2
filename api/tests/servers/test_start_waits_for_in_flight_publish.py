@@ -1,4 +1,4 @@
-"""A start's generation read waits for a publish already past its fence (#3552).
+"""A start's generation read waits for a publish already past its fence.
 
 The race these tests pin runs through the real lifecycle. Worker A's final
 snapshot stalls in the API's commit until the Worker's transfer deadline, so A
@@ -16,11 +16,10 @@ Each start test holds A's commit just past the fence, waits until the start is
 waiting for the publish lock A holds, and only then lets A publish. A start that
 finishes without waiting for that lock fails the test.
 
-Since issue #4004 the failed result releases A's hold only once the data plane
-counts no upload of the server from A, so the start tests release A through a
-reader that sees none, as for an upload that names no Worker. The last test pins
-that wait: with A's upload counted, the stop holds the server until A's commit
-has published.
+The failed result releases A's hold only once the data plane counts no upload of the
+server from A, so the start tests release A through a reader that sees none, as for an
+upload that names no Worker. The last test pins that wait: with A's upload counted, the
+stop holds the server until A's commit has published.
 """
 
 from __future__ import annotations
@@ -183,8 +182,8 @@ async def _release_a_with_its_publish_past_the_fence(
     await storage.commit_snapshot(first, publisher=str(_WORKER_B.value))
     # A's final snapshot has finished uploading; its commit is still to come.
     late = await _stage(storage, server, b"a-run")
-    # The failed final snapshot releases A's hold (lifecycle.py, _final_snapshot):
-    # the reader sees no upload of A's in flight.
+    # The failed final snapshot releases A's hold: the reader sees no upload of A's in
+    # flight.
     await StopServer(
         store_generation=FakeStoreGenerationReader(),
         uow=uow,
@@ -222,7 +221,7 @@ async def _release_a_with_its_publish_past_the_fence(
         )
     )
     # A bound, not a delay: the commit fsyncs its staged tree before the fence,
-    # and fsyncs can stall on a loaded host (issue #3624).
+    # and fsyncs can stall on a loaded host.
     await asyncio.wait_for(passed.wait(), 120)
     return held
 
@@ -256,7 +255,7 @@ def _setup(
     return storage, uow, cp, server
 
 
-# 14 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 14 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(14 * 10 + 30)
 @_BACKENDS
 async def test_start_hydrates_over_a_publish_past_its_fence(
@@ -278,7 +277,7 @@ async def test_start_hydrates_over_a_publish_past_its_fence(
     ]
 
 
-# 14 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 14 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(14 * 10 + 30)
 @_BACKENDS
 async def test_redispatch_start_hydrates_over_a_publish_past_its_fence(
@@ -337,16 +336,16 @@ class _SpyReader(StoreGenerationReader):
         )
 
 
-# 18 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 18 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(18 * 10 + 30)
 @_BACKENDS
 async def test_a_failed_final_snapshot_holds_the_server_until_its_upload_commits(
     tmp_path: Path, make_storage: Callable[[Path], Storage]
 ) -> None:
-    # Issue #4004: A answers its final snapshot TRANSFER_FAILED while the data
-    # plane still commits the upload. Released then, the server is open to an
-    # at-rest edit, which advances the store, and A's commit then loses to it
-    # (StaleGenerationError) with the world since the last periodic snapshot.
+    # A answers its final snapshot TRANSFER_FAILED while the data plane still commits
+    # the upload. Released then, the server would be open to an at-rest edit, which
+    # advances the store, and A's commit would lose to it (StaleGenerationError) with
+    # the world since the last periodic snapshot.
     storage, uow, cp, server = _setup(make_storage, tmp_path)
     scope = (
         StorageCommunityId(server.community_id.value),

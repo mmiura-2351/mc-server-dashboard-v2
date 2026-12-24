@@ -1,10 +1,10 @@
-"""Unit tests for the per-run scratch-database helpers (issue #379).
+"""Unit tests for the per-run scratch-database helpers.
 
-The URL-derivation tests do not touch a real database; they pin the pure logic
-that makes the integration fixture concurrency-safe. The create/drop round-trip
-against a live Postgres is exercised implicitly by every DB-gated integration
-test under this package; the one property of the created database pinned here is
-that its sessions do not wait for the WAL flush on commit (issue #3257).
+The URL-derivation tests do not touch a real database; they pin the pure logic that
+makes the integration fixture concurrency-safe. The create/drop round-trip against a
+live Postgres is exercised implicitly by every DB-gated integration test under this
+package; the one property of the created database pinned here is that its sessions do
+not wait for the WAL flush on commit.
 """
 
 from __future__ import annotations

@@ -658,23 +658,29 @@ export function ServerFilesTab({
     refresh?.();
   };
 
-  // Close the open file when a delete or rename took it away: when it is one
-  // of `paths`, or lies inside one of them. Through guardedClose, so an
-  // unsaved draft asks first; a change to another file leaves it open (#4490).
+  // What a delete, rename or move took since the last search, left out of its
+  // hits: such a hit would only open a missing file.
+  const [deletedHits, setDeletedHits] = useState<string[]>([]);
+
+  // A delete, rename or move took `paths` away. What is one of them, or lies
+  // inside one, leaves the search hits until the next search and the
+  // selection, and the open file closes. Through guardedClose, so an unsaved
+  // draft asks first; a change to another file leaves it open (#4490).
   // A change finishes renders after it began, and the user may have opened
   // another file, typed a draft or entered another folder meanwhile. Its
   // caller holds the closure of the render it began in, so this reads the
   // latest render's state through a ref (#4492).
-  const closeIfTakenRef = useRef((_paths: string[]) => {});
-  closeIfTakenRef.current = (paths: string[]) => {
-    if (
-      openFile !== null &&
-      paths.some((path) => openFile === path || openFile.startsWith(`${path}/`))
-    ) {
+  const onTakenRef = useRef((_paths: string[]) => {});
+  onTakenRef.current = (paths: string[]) => {
+    setDeletedHits((hits) => [...hits, ...paths]);
+    const taken = (p: string) =>
+      paths.some((path) => p === path || p.startsWith(`${path}/`));
+    setSelected((current) => new Set([...current].filter((p) => !taken(p))));
+    if (openFile !== null && taken(openFile)) {
       guardedClose();
     }
   };
-  const closeIfTaken = (paths: string[]) => closeIfTakenRef.current(paths);
+  const onTaken = (paths: string[]) => onTakenRef.current(paths);
 
   const serverId = server.id;
 
@@ -692,8 +698,10 @@ export function ServerFilesTab({
     }) => void;
   } | null>(null);
 
+  // `dir` is the folder the file was chosen in, held through the overwrite
+  // prompt, so a Back or Forward while it is open does not move the upload.
   const upload = useMutation({
-    mutationFn: (file: File) => {
+    mutationFn: ({ file, dir }: { file: File; dir: string }) => {
       const form = new FormData();
       form.append("file", file);
       const signal = progress.start(file.size);
@@ -761,7 +769,7 @@ export function ServerFilesTab({
       refetchList();
       setSelected(new Set());
     }
-    closeIfTaken(taken);
+    onTaken(taken);
   };
 
   // Stable refs for callbacks used in onDrop to avoid re-creating the handler
@@ -1131,28 +1139,38 @@ export function ServerFilesTab({
 
   // Keyboard-triggered delete/rename (issue #1465). These are separate from
   // the inline button flows in Listing so the parent can drive them from
-  // keydown without refactoring Listing's internal state.
-  const [kbDeleteOpen, setKbDeleteOpen] = useState(false);
-  const [kbRenameEntry, setKbRenameEntry] = useState<DirEntry | null>(null);
+  // keydown without refactoring Listing's internal state. Each holds the
+  // paths it acts on from the key press, so a Back or Forward while its
+  // dialog is open, which clears the selection, does not change them.
+  const [kbDeleting, setKbDeleting] = useState<string[] | null>(null);
+  const [kbRenaming, setKbRenaming] = useState<string | null>(null);
 
+  // Each path is taken as its delete lands, so one that fails part way takes
+  // the paths before it and leaves the rest, the failed one and those never
+  // sent. A failure that may have landed takes the failed path with the
+  // refresh.
   const kbDelete = useMutation({
     mutationFn: async (paths: string[]) => {
       for (const path of paths) {
-        await api.delete(
-          `${filesBase(communityId, serverId)}?path=${encodeURIComponent(path)}` as never,
-        );
+        try {
+          await api.delete(
+            `${filesBase(communityId, serverId)}?path=${encodeURIComponent(path)}` as never,
+          );
+        } catch (error) {
+          onChangeError(error, () => onTaken([path]));
+          throw error;
+        }
+        onTaken([path]);
       }
     },
-    onSuccess: (_data, paths) => {
+    onSuccess: () => {
       showToast(t("files.deleted"), "success");
-      setKbDeleteOpen(false);
+      setKbDeleting(null);
       setSelected(new Set());
       refetchList();
-      closeIfTaken(paths);
     },
-    onError: (error, paths) => {
-      setKbDeleteOpen(false);
-      onChangeError(error, () => closeIfTaken(paths));
+    onError: () => {
+      setKbDeleting(null);
       refetchList();
     },
   });
@@ -1162,9 +1180,6 @@ export function ServerFilesTab({
   // is held from the click, so a Back or Forward while the confirm is open
   // does not change what it deletes.
   const [viewerDeleting, setViewerDeleting] = useState<string | null>(null);
-  // What the viewer deleted since the last search, left out of its hits: a
-  // hit the viewer opened and deleted would only open a missing file.
-  const [deletedHits, setDeletedHits] = useState<string[]>([]);
   const viewerDelete = useMutation({
     mutationFn: (path: string) =>
       api.delete(
@@ -1173,13 +1188,12 @@ export function ServerFilesTab({
     onSuccess: (_data, path) => {
       showToast(t("files.deleted"), "success");
       setViewerDeleting(null);
-      setDeletedHits((paths) => [...paths, path]);
       refetchList();
-      closeIfTaken([path]);
+      onTaken([path]);
     },
     onError: (error, path) => {
       setViewerDeleting(null);
-      onChangeError(error, () => closeIfTaken([path]));
+      onChangeError(error, () => onTaken([path]));
     },
   });
 
@@ -1287,7 +1301,7 @@ export function ServerFilesTab({
       if (e.key === "Delete" || e.key === "Backspace") {
         if (selected.size > 0 && canEdit && !notAtRest && !held) {
           e.preventDefault();
-          setKbDeleteOpen(true);
+          setKbDeleting(Array.from(selected));
         }
         return;
       }
@@ -1305,7 +1319,7 @@ export function ServerFilesTab({
           const name = selectedPath.split("/").at(-1) ?? selectedPath;
           const entry = listing.data.entries.find((en) => en.name === name);
           if (entry) {
-            setKbRenameEntry(entry);
+            setKbRenaming(selectedPath);
           }
         }
         return;
@@ -1451,7 +1465,7 @@ export function ServerFilesTab({
         held={held}
         heldReason={heldReason}
         onChanged={refetchList}
-        onTaken={closeIfTaken}
+        onTaken={onTaken}
         onError={onError}
         onChangeError={onChangeError}
         selected={selected}
@@ -1547,7 +1561,7 @@ export function ServerFilesTab({
               openFile={openFile}
               onEnter={enter}
               onChanged={refetchList}
-              onTaken={closeIfTaken}
+              onTaken={onTaken}
               onError={onError}
               onChangeError={onChangeError}
               selected={selected}
@@ -1647,35 +1661,30 @@ export function ServerFilesTab({
         onClose={() => setViewerDeleting(null)}
       />
       <SimpleConfirmDialog
-        open={kbDeleteOpen}
+        open={kbDeleting !== null}
         title={t("files.delete.dialogTitle")}
         body={
-          selected.size > 1
-            ? t("files.bulk.delete.dialogBody", { count: selected.size })
+          kbDeleting !== null && kbDeleting.length > 1
+            ? t("files.bulk.delete.dialogBody", { count: kbDeleting.length })
             : t("files.delete.dialogBody")
         }
         confirmLabel={t("files.delete.confirm")}
         busy={kbDelete.isPending}
-        onConfirm={() => kbDelete.mutate(Array.from(selected))}
-        onClose={() => setKbDeleteOpen(false)}
+        onConfirm={() => kbDeleting !== null && kbDelete.mutate(kbDeleting)}
+        onClose={() => setKbDeleting(null)}
       />
-      {kbRenameEntry !== null && (
+      {kbRenaming !== null && (
         <RenameDialog
-          entry={kbRenameEntry}
-          dir={dir}
+          path={kbRenaming}
           communityId={communityId}
           serverId={serverId}
-          onClose={() => setKbRenameEntry(null)}
-          onRenamed={() => {
-            setKbRenameEntry(null);
+          onClose={() => setKbRenaming(null)}
+          onRenamed={(taken) => {
+            setKbRenaming(null);
             refetchList();
-            closeIfTaken([joinPath(dir, kbRenameEntry.name)]);
+            onTaken(taken);
           }}
-          onError={(error) =>
-            onChangeError(error, () =>
-              closeIfTaken([joinPath(dir, kbRenameEntry.name)]),
-            )
-          }
+          onError={(error, taken) => onChangeError(error, () => onTaken(taken))}
         />
       )}
       <SimpleConfirmDialog
@@ -1816,8 +1825,8 @@ function SearchBox({
 }: {
   communityId: string;
   serverId: string;
-  /** Paths the viewer's Delete removed since the last search, left out of the
-   * hits. A delete from the listing does not add to them. */
+  /** Paths a delete, rename or move took since the last search: the hits
+   * they are, or hold, are left out. */
   deleted: string[];
   /** A new search starts: its hits are read afresh. */
   onSearch: () => void;
@@ -1842,7 +1851,10 @@ function SearchBox({
   });
 
   const results = search.data;
-  const hits = (results?.paths ?? []).filter((path) => !deleted.includes(path));
+  const hits = (results?.paths ?? []).filter(
+    (path) =>
+      !deleted.some((gone) => path === gone || path.startsWith(`${gone}/`)),
+  );
 
   return (
     <div className="files-search">
@@ -1957,7 +1969,8 @@ function Listing({
   openFile: string | null;
   onEnter: (entry: DirEntry) => void;
   onChanged: () => void;
-  /** These paths were deleted or renamed: close the open file if among them. */
+  /** These paths were deleted or renamed: they leave the selection, and the
+   * open file closes if among them. */
   onTaken: (paths: string[]) => void;
   onError: (error: unknown) => void;
   /** A failed delete or rename: it may have landed (#3317). */
@@ -1967,7 +1980,7 @@ function Listing({
   lastClickedIdx: React.MutableRefObject<number | null>;
   dropEnabled: boolean;
   onMoveTo: (paths: string[], destDir: string) => Promise<void>;
-  onUpload: { mutate: (file: File) => void };
+  onUpload: { mutate: (upload: { file: File; dir: string }) => void };
   hasClipboard: boolean;
   onCopy: (paths: string[]) => void;
   onPaste: () => void;
@@ -1977,31 +1990,41 @@ function Listing({
   const { showToast } = useToast();
   // The context menu offers no edit while the server is held; its reads stay.
   const menuCanEdit = canEdit && !held;
-  const [renaming, setRenaming] = useState<DirEntry | null>(null);
-  const [deleting, setDeleting] = useState<DirEntry | null>(null);
-  const [mkdirOpen, setMkdirOpen] = useState(false);
-  const [moveEntry, setMoveEntry] = useState<DirEntry | null>(null);
+  // Each dialog holds the path it acts on, or the folder it creates in, from
+  // the click that opened it, so a Back or Forward while it is open does not
+  // change its target.
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [mkdirIn, setMkdirIn] = useState<string | null>(null);
+  const [moving, setMoving] = useState<string | null>(null);
   const uploadRef = useRef<HTMLInputElement>(null);
   const [contextMenu, setContextMenu] = useState<{
     entry: DirEntry | null;
     x: number;
     y: number;
   } | null>(null);
+  // A Back or Forward closes the menu: its items act on the folder shown, and
+  // the row it was opened on is not in the next one.
+  const [menuDir, setMenuDir] = useState(dir);
+  if (menuDir !== dir) {
+    setMenuDir(dir);
+    setContextMenu(null);
+  }
 
   const remove = useMutation({
-    mutationFn: (entry: DirEntry) =>
+    mutationFn: (path: string) =>
       api.delete(
-        `${filesBase(communityId, serverId)}?path=${encodeURIComponent(joinPath(dir, entry.name))}` as never,
+        `${filesBase(communityId, serverId)}?path=${encodeURIComponent(path)}` as never,
       ),
-    onSuccess: (_data, entry) => {
+    onSuccess: (_data, path) => {
       showToast(t("files.deleted"), "success");
       setDeleting(null);
       onChanged();
-      onTaken([joinPath(dir, entry.name)]);
+      onTaken([path]);
     },
-    onError: (error, entry) => {
+    onError: (error, path) => {
       setDeleting(null);
-      onChangeError(error, () => onTaken([joinPath(dir, entry.name)]));
+      onChangeError(error, () => onTaken([path]));
     },
   });
 
@@ -2098,7 +2121,7 @@ function Listing({
               showToast(t("files.error.tooLarge"), "error");
             } else {
               void onBeforeUpload(file.name).then((proceed) => {
-                if (proceed) onUpload.mutate(file);
+                if (proceed) onUpload.mutate({ file, dir });
               });
             }
           }
@@ -2239,19 +2262,16 @@ function Listing({
       </ul>
       {renaming !== null && (
         <RenameDialog
-          entry={renaming}
-          dir={dir}
+          path={renaming}
           communityId={communityId}
           serverId={serverId}
           onClose={() => setRenaming(null)}
-          onRenamed={() => {
+          onRenamed={(taken) => {
             setRenaming(null);
             onChanged();
-            onTaken([joinPath(dir, renaming.name)]);
+            onTaken(taken);
           }}
-          onError={(error) =>
-            onChangeError(error, () => onTaken([joinPath(dir, renaming.name)]))
-          }
+          onError={(error, taken) => onChangeError(error, () => onTaken(taken))}
         />
       )}
       <SimpleConfirmDialog
@@ -2263,26 +2283,26 @@ function Listing({
         onConfirm={() => deleting !== null && remove.mutate(deleting)}
         onClose={() => setDeleting(null)}
       />
-      {mkdirOpen && (
+      {mkdirIn !== null && (
         <MkdirDialog
-          dir={dir}
+          dir={mkdirIn}
           communityId={communityId}
           serverId={serverId}
-          onClose={() => setMkdirOpen(false)}
+          onClose={() => setMkdirIn(null)}
           onCreated={() => {
-            setMkdirOpen(false);
+            setMkdirIn(null);
             onChanged();
           }}
           onError={onError}
         />
       )}
-      {moveEntry !== null && (
+      {moving !== null && (
         <MoveEntryDialog
-          dir={dir}
-          onClose={() => setMoveEntry(null)}
+          dir={parentDir(moving)}
+          onClose={() => setMoving(null)}
           onMove={(dest) => {
-            setMoveEntry(null);
-            void onMoveTo([joinPath(dir, moveEntry.name)], dest);
+            setMoving(null);
+            void onMoveTo([moving], dest);
           }}
         />
       )}
@@ -2321,7 +2341,7 @@ function Listing({
                 ctxEntry
                   ? () => {
                       setContextMenu(null);
-                      setRenaming(ctxEntry);
+                      setRenaming(joinPath(dir, ctxEntry.name));
                     }
                   : undefined
               }
@@ -2329,7 +2349,7 @@ function Listing({
                 ctxEntry
                   ? () => {
                       setContextMenu(null);
-                      setDeleting(ctxEntry);
+                      setDeleting(joinPath(dir, ctxEntry.name));
                     }
                   : undefined
               }
@@ -2345,7 +2365,7 @@ function Listing({
                 ctxEntry
                   ? () => {
                       setContextMenu(null);
-                      setMoveEntry(ctxEntry);
+                      setMoving(joinPath(dir, ctxEntry.name));
                     }
                   : undefined
               }
@@ -2355,7 +2375,7 @@ function Listing({
               }}
               onNewFolder={() => {
                 setContextMenu(null);
-                setMkdirOpen(true);
+                setMkdirIn(dir);
               }}
               onPaste={
                 hasClipboard
@@ -2747,10 +2767,29 @@ function Viewer({
   // Error when there is nothing to show (initial load failed) or the file is
   // gone. Any other failed background refetch retains `data`, so the cached
   // content keeps rendering through transient API blips (#1805).
+  // The head keeps the path and the close, so a pane opened on a file that is
+  // not there, from a stale search hit say, still says which file and closes.
   if (!contentTooLarge && (contentState.kind === "error" || contentGone)) {
     const presentation = fileReadErrorPresentation(content.error, running);
     return (
-      <p className="field-error">{t(presentation.key, presentation.params)}</p>
+      <>
+        <div className="file-viewer-head">
+          <span className="path">/{path}</span>
+          <span className="file-viewer-actions">
+            <button
+              type="button"
+              className="btn sm ghost"
+              onClick={onClose}
+              aria-label={t("files.closeViewer")}
+            >
+              {"✕"}
+            </button>
+          </span>
+        </div>
+        <p className="field-error">
+          {t(presentation.key, presentation.params)}
+        </p>
+      </>
     );
   }
 
@@ -3502,7 +3541,8 @@ function Toolbar({
   /** Why it is held, the held bulk edits' tooltip. */
   heldReason: TranslationKey;
   onChanged: () => void;
-  /** These paths were deleted or moved: close the open file if among them. */
+  /** These paths were deleted or moved: they leave the selection, and the
+   * open file closes if among them. */
   onTaken: (paths: string[]) => void;
   onError: (error: unknown) => void;
   /** A failed bulk delete or move: it may have landed (#3317). */
@@ -3517,15 +3557,17 @@ function Toolbar({
 }) {
   const { showToast } = useToast();
   const nextDownloadSignal = useDownloadSignal();
-  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
-  const [bulkMoveOpen, setBulkMoveOpen] = useState(false);
+  // The selection a bulk delete or move acts on, held from the click that
+  // opened its dialog: a Back or Forward while it is open clears the
+  // selection, and does not change what the dialog acts on.
+  const [bulkDeleting, setBulkDeleting] = useState<string[] | null>(null);
+  const [bulkMoving, setBulkMoving] = useState<string[] | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkProgress, setBulkProgress] = useState<string | null>(null);
 
-  const bulkDelete = async () => {
-    const paths = Array.from(selected);
+  const bulkDelete = async (paths: string[]) => {
     const total = paths.length;
-    setBulkDeleteOpen(false);
+    setBulkDeleting(null);
     setBulkBusy(true);
     let done = 0;
     let failed = 0;
@@ -3737,10 +3779,9 @@ function Toolbar({
     }
   };
 
-  const bulkMove = async (dest: string) => {
-    const paths = Array.from(selected);
+  const bulkMove = async (paths: string[], dest: string) => {
     const total = paths.length;
-    setBulkMoveOpen(false);
+    setBulkMoving(null);
     setBulkBusy(true);
     let done = 0;
     let failed = 0;
@@ -3837,7 +3878,7 @@ function Toolbar({
               className="btn sm danger"
               disabled={running || held || bulkBusy}
               title={editTooltip}
-              onClick={() => setBulkDeleteOpen(true)}
+              onClick={() => setBulkDeleting(Array.from(selected))}
             >
               {t("files.bulk.delete")}
             </button>
@@ -3855,7 +3896,7 @@ function Toolbar({
               className="btn sm"
               disabled={running || held || bulkBusy}
               title={editTooltip}
-              onClick={() => setBulkMoveOpen(true)}
+              onClick={() => setBulkMoving(Array.from(selected))}
             >
               {t("files.bulk.move")}
             </button>
@@ -3869,17 +3910,19 @@ function Toolbar({
         <p className="files-bulk-note">{t("files.bulk.download.folderNote")}</p>
       )}
       <SimpleConfirmDialog
-        open={bulkDeleteOpen}
+        open={bulkDeleting !== null}
         title={t("files.bulk.delete.dialogTitle")}
-        body={t("files.bulk.delete.dialogBody", { count: selected.size })}
+        body={t("files.bulk.delete.dialogBody", {
+          count: bulkDeleting?.length ?? 0,
+        })}
         confirmLabel={t("files.bulk.delete.confirm")}
-        onConfirm={() => void bulkDelete()}
-        onClose={() => setBulkDeleteOpen(false)}
+        onConfirm={() => bulkDeleting !== null && void bulkDelete(bulkDeleting)}
+        onClose={() => setBulkDeleting(null)}
       />
-      {bulkMoveOpen && (
+      {bulkMoving !== null && (
         <BulkMoveDialog
-          onClose={() => setBulkMoveOpen(false)}
-          onMove={(dest) => void bulkMove(dest)}
+          onClose={() => setBulkMoving(null)}
+          onMove={(dest) => void bulkMove(bulkMoving, dest)}
         />
       )}
     </>
@@ -3989,46 +4032,46 @@ function MkdirDialog({
 }
 
 function RenameDialog({
-  entry,
-  dir,
+  path,
   communityId,
   serverId,
   onClose,
   onRenamed,
   onError,
 }: {
-  entry: DirEntry;
-  dir: string;
+  /** The entry to rename, a path from the working-set root. */
+  path: string;
   communityId: string;
   serverId: string;
   onClose: () => void;
-  onRenamed: () => void;
-  onError: (error: unknown) => void;
+  /** `taken`: the renamed path, or none for a name left as it was. */
+  onRenamed: (taken: string[]) => void;
+  /** `taken`: what the rename takes if it landed, as for `onRenamed`. */
+  onError: (error: unknown, taken: string[]) => void;
 }) {
   const { showToast } = useToast();
-  const [name, setName] = useState(entry.name);
+  const [name, setName] = useState(path.split("/").at(-1) ?? path);
 
+  // A name left as it was renames the path onto itself: the API answers 204
+  // and nothing is taken.
+  const taken = ({ from, to }: { from: string; to: string }) =>
+    from === to ? [] : [from];
   const rename = useMutation({
-    mutationFn: () =>
+    mutationFn: (move: { from: string; to: string }) =>
       api.post(
         apiPath(
           "/api/communities/{community_id}/servers/{server_id}/files/rename",
           { community_id: communityId, server_id: serverId },
         ),
-        {
-          body: JSON.stringify({
-            from: joinPath(dir, entry.name),
-            to: joinPath(dir, name.trim()),
-          }),
-        },
+        { body: JSON.stringify(move) },
       ),
-    onSuccess: () => {
+    onSuccess: (_data, move) => {
       showToast(t("files.renamed"), "success");
-      onRenamed();
+      onRenamed(taken(move));
     },
-    onError: (error) => {
+    onError: (error, move) => {
       onClose();
-      onError(error);
+      onError(error, taken(move));
     },
   });
 
@@ -4040,7 +4083,12 @@ function RenameDialog({
       onChange={setName}
       confirmLabel={t("files.rename")}
       busy={rename.isPending}
-      onConfirm={() => rename.mutate()}
+      onConfirm={() =>
+        rename.mutate({
+          from: path,
+          to: joinPath(parentDir(path), name.trim()),
+        })
+      }
       onClose={onClose}
     />
   );

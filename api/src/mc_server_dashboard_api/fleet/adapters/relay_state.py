@@ -1,4 +1,4 @@
-"""In-memory relay state: registration + join-token minting (issue #956).
+"""In-memory relay state: registration + join-token minting.
 
 All pieces are process-local, mirroring the rest of the control plane's
 in-memory adapters (ControlPlaneState, InMemoryWorkerRegistry): a single API
@@ -8,12 +8,12 @@ process owns the relay's gRPC calls at this scale (NFR-SCALE-1).
   PEM from its last ``Register`` call (last-writer-wins, one relay per
   deployment — RELAY.md Section 6). The API reads it to fill ``TunnelDial``.
 - :class:`JoinTokenTable` mints single-use 128-bit tokens (RELAY.md Sections 4,
-  5). Single-use and TTL enforcement live *relay-side* (the tunnel listener
-  validates the token in tokens.go); the API only needs to mint a fresh,
+  5). Single-use and TTL enforcement live *relay-side* (the tunnel listener validates
+  the token, relay/internal/tunnel/tokens.go); the API only needs to mint a fresh,
   unguessable value to carry into the ``TunnelDial`` command — it never consumes
   or validates the token back, so no API-side table is kept.
 - :class:`BedrockTunnelTable` mints and, unlike ``JoinTokenTable``, *keeps*
-  the current Bedrock tunnel credential per server (issue #1544). The Bedrock
+  the current Bedrock tunnel credential per server. The Bedrock
   tunnel is opened API-initiated at server-running time rather than in
   response to a relay-initiated call, so the relay has no prior waiter to
   match a Worker's QUIC dial-out against and instead asks the API to confirm
@@ -86,14 +86,14 @@ class JoinTokenTable:
 
 @dataclass(frozen=True)
 class _OpenBedrockTunnel:
-    """One server's currently-open Bedrock tunnel credential (issue #1544)."""
+    """One server's currently-open Bedrock tunnel credential."""
 
     bedrock_port: int
     token: str
 
 
 class BedrockTunnelTable:
-    """Tracks the current Bedrock tunnel credential per server (issue #1544).
+    """Tracks the current Bedrock tunnel credential per server.
 
     Unlike :class:`JoinTokenTable`, this table is stateful on the API side: the
     Bedrock tunnel is opened API-initiated (dispatched when a server reaches
@@ -117,17 +117,11 @@ class BedrockTunnelTable:
         (ResyncStatus), so a benign API<->Worker blip drives a repeat ``open``
         for an already-open tunnel. Minting a fresh token each time would
         silently rotate a live tunnel's credential and break the whole-lifetime
-        validity the Worker's QUIC redial (#1546) relies on. So a repeat open
-        for the SAME port re-sends the SAME token; the credential rotates only
-        through :meth:`close` (stop / crash) or a genuine port change.
-
-        The ``bedrock_port`` guard matters: a lost terminal report can leave the
-        server at observed=unknown (which counts as at-rest), so a Geyser
-        uninstall+reinstall may re-allocate a DIFFERENT ``bedrock_port`` without
-        an intervening :meth:`close`. Returning the stale token would then pin
-        the old port while dispatch carries the new one, and every
-        ``ValidateBedrockTunnel`` would fail. A changed port therefore mints a
-        fresh token bound to the new pair.
+        validity the Worker's QUIC redial relies on. So a repeat open
+        for the SAME port re-sends the SAME token; the credential rotates only through
+        :meth:`close` or a port change: a changed port mints a fresh token bound to the
+        new pair, since a token kept with the old port would fail every
+        ``ValidateBedrockTunnel`` for the new one.
         """
 
         current = self._by_server.get(server_id)

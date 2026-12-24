@@ -1,11 +1,11 @@
-"""The rule for a plugin's or a resource pack's display name (issues #3922, #3957).
+"""The rule for a plugin's or a resource pack's display name.
 
 The resource-pack upload and the plugin upload ask it of their ``display_name``
 form field. The parser decodes the field with whatever ``charset`` the request
 declares, so a client can put in it any character, a lone surrogate included.
 
 A display name the user did not type, such as a catalog project's title, is made
-to fit the rule instead of refused (issue #3988).
+to fit the rule instead of refused.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ def checked_display_name(display_name: str) -> str | None:
     ``None`` when the stripped name cannot name the upload. The name is shown in
     a list, and a resource pack's is typed to confirm a delete. Stripped, it must
     have a character that shows, one outside the format characters (Unicode
-    ``Cf``) and the spaces and separators (``Zs``, ``Zl``, ``Zp``, issue #4002),
+    ``Cf``) and the spaces and separators (``Zs``, ``Zl``, ``Zp``),
     must fit :data:`MAX_DISPLAY_NAME_LENGTH`, and must carry no control character
     (``Cc``) and no line or paragraph separator, which would break the line it is
     shown on or drive a terminal, and no lone surrogate, which has no UTF-8
@@ -46,7 +46,7 @@ def checked_display_name(display_name: str) -> str | None:
 
 
 def fitted_display_name(display_name: str, *, filename: str) -> str:
-    """``display_name`` made to pass :func:`checked_display_name` (issue #3988).
+    """``display_name`` made to pass :func:`checked_display_name`.
 
     For a display name the user did not type: a catalog project's title, an
     imported plugin's, or a restored jar's. The name is fitted as
@@ -68,7 +68,7 @@ def fitted_label(label: str) -> str | None:
 
     The label is stripped, each character the rule refuses is replaced with
     ``_``, and it is cut to :data:`MAX_DISPLAY_NAME_LENGTH`. ``None`` when nothing
-    of it shows (issue #4002). On its own, for a label with no file to fall back
+    of it shows. On its own, for a label with no file to fall back
     to: a catalog dependency's title.
     """
 

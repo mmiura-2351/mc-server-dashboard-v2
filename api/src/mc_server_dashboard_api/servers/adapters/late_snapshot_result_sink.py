@@ -1,18 +1,16 @@
 """Servers-backed adapter for the fleet :class:`LateSnapshotResultSink` Port.
 
 The control-plane result path (the gRPC servicer, a fleet adapter) recognises a
-final-snapshot ``CommandResult`` that arrives after its dispatch timed out and
-abandoned the pending future (issue #891) — a failure, canonically a
-``TRANSFER_FAILED`` once the worker's transfer bound aborts the upload
-(#874/#890) but potentially any failure, or a late SUCCESS. Rather than drop it
-and wait out the reconciler grace, it hands the (server, worker, outcome, failure
-detail) to this Port so the held (stopped, stopped, assigned) row is released
-immediately and the Worker's own account of the failure reaches the release log
-(#2766). The result's code crosses too, so a late refusal that keeps the Worker
-(``BUSY`` or ``UNAVAILABLE``) holds the row instead (issue #3697), and so does a
-late failure while the data plane still commits the snapshot's upload (issue
-#4004). Its transfer failure reason crosses as well, so a late refusal over a
-torn set marks the row it releases (issue #3204).
+final-snapshot ``CommandResult`` that arrives after its dispatch timed out and abandoned
+the pending future — a failure, canonically a ``TRANSFER_FAILED`` once the worker's
+transfer bound aborts the upload but potentially any failure, or a late SUCCESS. Rather
+than drop it and wait out the reconciler grace, it hands the (server, worker, outcome,
+failure detail) to this Port so the held row is released without that wait and the
+Worker's own account of the failure reaches the release log. The result's code crosses
+too, so a late refusal that keeps the Worker (``BUSY`` or ``UNAVAILABLE``) holds the row
+instead, and so does a late failure while the data plane still commits the snapshot's
+upload. Its transfer failure reason crosses as well, so a late refusal over a torn set
+marks the row it releases.
 
 The servicer depends on the fleet-domain Port; this adapter fulfils it against the
 ``StopServer`` use case's guarded clear, building a fresh use case per call from
@@ -68,10 +66,10 @@ _LOG = logging.getLogger(__name__)
 def _parse_id(value: str, *, kind: str) -> uuid.UUID | None:
     """Parse an id the seam guarantees is a UUID, logging loudly on failure.
 
-    Worker ids are enforced to be UUIDs at registration (issue #99) and server
-    ids are DB-issued UUIDs, so a value that fails to parse here is an invariant
-    violation at the control-plane seam. It is logged at ERROR (not silently
-    skipped) so the broken bridging surfaces instead of dropping the clear.
+    Worker ids are enforced to be UUIDs at registration and server ids are DB-issued
+    UUIDs, so a value that fails to parse here is an invariant violation at the
+    control-plane seam. It is logged at ERROR (not silently skipped) so the broken
+    bridging surfaces instead of dropping the clear.
     """
 
     try:
@@ -109,23 +107,20 @@ class ServersLateSnapshotResultSink(LateSnapshotResultSink):
         self._session_factory = session_factory
         self._control_plane = control_plane
         self._clock = clock
-        # Where a late failure finds whether the data plane still commits an
-        # upload of the server from the reporting Worker (issue #4004): it then
-        # releases nothing.
+        # Where a late failure finds whether the data plane still commits an upload of
+        # the server from the reporting Worker: it then releases nothing.
         self._store_generation = store_generation
-        # Handed to the StopServer's unit of work like every other one built for
-        # that use case (issue #3212), so the release this sink runs is
-        # published (issue #3818).
+        # Handed to the StopServer's unit of work like every other one built for that
+        # use case, so the release this sink runs is published.
         self._real_time_events = real_time_events
-        # The process-wide stop-convergence exclusion (issue #3491): a late result
-        # must not release while another flow's snapshot of the server is in flight.
+        # The process-wide stop-convergence exclusion: a late result must not release
+        # while another flow's snapshot of the server is in flight.
         self._stop_convergence = stop_convergence
-        # The process-wide record of finished stops whose write failed (issue
-        # #3441): a release this sink fails to write is the reconciler's to finish,
-        # on the short grace.
+        # The process-wide record of finished stops whose write failed: a release this
+        # sink fails to write is the reconciler's to finish, on the short grace.
         self._unrecorded_stops = unrecorded_stops
-        # The stops' process-wide record of a refusal written unannounced (issue
-        # #4152): a late refusal announces it, and a late release forgets it.
+        # The stops' process-wide record of a refusal written unannounced: a late
+        # refusal announces it, and a late release forgets it.
         self._unannounced_refusals = unannounced_refusals
 
     async def clear_held_assignment_on_late_snapshot(

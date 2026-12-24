@@ -1,4 +1,4 @@
-"""HTTP middleware: correlation-ID (NFR-OBS-1) and security headers (issue #635).
+"""HTTP middleware: correlation-ID (NFR-OBS-1) and security headers.
 
 Honors an inbound ``X-Correlation-ID`` (so a request can be traced across the
 reverse proxy and the Worker control plane) and otherwise mints one. The value
@@ -10,10 +10,10 @@ The security-headers middleware stamps defence-in-depth headers (CSP,
 X-Frame-Options, nosniff, Referrer-Policy, Permissions-Policy) on every response,
 and HSTS when the request arrived over HTTPS. ``Cache-Control: no-store`` is not
 among them: it is declared by the routes that need it, so it is method-granular
-and a rename carries it along (issues #2491, #2587).
+and a rename carries it along.
 
 The forwarded-scheme middleware sets the request scheme from a trusted proxy's
-``X-Forwarded-Proto`` before routing, under ``auth.proxy.*`` (issue #4909).
+``X-Forwarded-Proto`` before routing, under ``auth.proxy.*``.
 """
 
 from __future__ import annotations
@@ -40,17 +40,17 @@ class CorrelationIdMiddleware:
 
     The outermost of the app's own middleware, and pure ASGI: uvicorn writes the
     access line inside the ``send`` of the response start, which leaves through
-    this middleware while the ID is bound (issue #4766). A ``BaseHTTPMiddleware``
+    this middleware while the ID is bound. A ``BaseHTTPMiddleware``
     unbinds it before the response is sent.
 
     Every other ``send`` and every ``receive`` reaches uvicorn with the ID
     unbound: finishing a response or resuming the read there schedules the
     connection's next request, which would inherit this request's ID otherwise.
 
-    An exception that leaves the app is logged under the ID too (issue #4907).
+    An exception that leaves the app is logged under the ID too.
     Before the response starts, this middleware answers it with the app's
     catch-all handler, and its answer leaves like any other response. Any other
-    exception, a response already started or a client disconnect (issue #2161),
+    exception, a response already started or a client disconnect,
     leaves with the ID still bound, so the server logs it under the ID. The
     server then closes the connection, and its own 500 says ``Connection:
     close``, so no later request on it can inherit the ID.
@@ -99,9 +99,9 @@ class CorrelationIdMiddleware:
 
 
 class ForwardedSchemeMiddleware:
-    """Take the request scheme from a trusted proxy (issue #4909).
+    """Take the request scheme from a trusted proxy.
 
-    uvicorn reads no proxy header (issue #4767), so behind a TLS proxy the scheme
+    uvicorn reads no proxy header, so behind a TLS proxy the scheme
     is the proxy's ``http`` unless the app takes it from ``X-Forwarded-Proto``.
     The trust is the client IP's (``auth.proxy.*``, SECURITY.md Section 4), and
     the scheme is set in the scope before routing, so a redirect and
@@ -134,7 +134,7 @@ class ForwardedSchemeMiddleware:
 async def strip_no_content_body_headers_middleware(
     request: Request, call_next: Callable[[Request], Awaitable[Response]]
 ) -> Response:
-    """Drop the entity-body headers from ``204 No Content`` responses (issue #633).
+    """Drop the entity-body headers from ``204 No Content`` responses.
 
     A handler that declares ``status_code=204`` and returns ``None`` is rendered
     by the default ``JSONResponse``, which still stamps ``Content-Type:
@@ -151,8 +151,6 @@ async def strip_no_content_body_headers_middleware(
     return response
 
 
-# -- Security headers (issue #635) --
-
 _CSP = (
     "default-src 'self'; "
     "script-src 'self'; "
@@ -161,10 +159,10 @@ _CSP = (
     "frame-ancestors 'none'"
 )
 
-# Docs pages (issue #1990): the self-hosted swagger-ui init HTML emitted by
+# Docs pages: the self-hosted swagger-ui init HTML emitted by
 # ``get_swagger_ui_html`` contains a fixed inline ``<script>`` block, which the
 # strict ``script-src 'self'`` blocks. A path-scoped relaxation allows exactly
-# that one script via its SHA-256 hash source (issue #2154) — narrower than
+# that one script via its SHA-256 hash source — narrower than
 # ``'unsafe-inline'`` — only on the two docs pages; every other path keeps the
 # strict policy. ``img-src`` drops the docs-irrelevant cdn.modrinth.com entry;
 # the ``data:`` source permits the inline-SVG favicon.
@@ -184,7 +182,7 @@ _PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=()"
 async def security_headers_middleware(
     request: Request, call_next: Callable[[Request], Awaitable[Response]]
 ) -> Response:
-    """Stamp defence-in-depth security headers on every response (issue #635)."""
+    """Stamp defence-in-depth security headers on every response."""
 
     response = await call_next(request)
 

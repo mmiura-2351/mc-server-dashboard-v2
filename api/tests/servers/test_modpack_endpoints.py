@@ -1,5 +1,5 @@
-"""Endpoint tests for creating a server from a ``.mrpack`` (#4987), uploaded
-or picked from Modrinth.
+"""Endpoint tests for creating a server from a ``.mrpack``, uploaded or picked from
+Modrinth.
 
 Each request runs the real :class:`CreateServerFromModpack` over in-memory
 fakes: the catalog, the CDN, the plugin cache, the file store and the unit of
@@ -298,9 +298,6 @@ def _sha256(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
 
 
-# --- Done when 1, 15: the server and the answer ----------------------------
-
-
 def test_a_fabric_pack_creates_a_fabric_server_of_the_index_version() -> None:
     env = _env()
 
@@ -347,9 +344,6 @@ def test_the_answer_names_the_pack_and_counts_what_was_done() -> None:
         "files": 2,
         "skipped": 1,
     }
-
-
-# --- Done when 2, 14: what the working set holds ---------------------------
 
 
 def test_the_working_set_holds_the_overrides_at_their_stripped_paths() -> None:
@@ -403,9 +397,6 @@ def test_the_packs_properties_get_the_servers_keys_and_its_eula_is_left_out(
         assert env.file_store.files["eula.txt"] == b"eula=true\n"
     else:
         assert "eula.txt" not in env.file_store.files
-
-
-# --- Done when 3 to 6: rows and files --------------------------------------
 
 
 def test_a_known_jar_is_a_modrinth_row_with_its_bytes_at_its_path() -> None:
@@ -508,9 +499,6 @@ def test_a_file_outside_mods_is_a_plain_file_and_a_client_only_one_is_not_fetche
     assert _rows(env) == {}
     assert "shaderpacks/s.zip" not in env.file_store.files
     assert _url("shaderpacks/s.zip", b"shader") not in env.catalog.downloads
-
-
-# --- Done when 7 to 13: refusals that leave no server ----------------------
 
 
 @pytest.mark.parametrize("path", ["mods/a.jar", "config/a.json"])
@@ -836,9 +824,6 @@ def test_a_path_the_working_set_cannot_hold_is_422_and_creates_nothing(
     assert env.uow.servers.by_id == {}
 
 
-# --- Done when 16 to 20: the door ------------------------------------------
-
-
 def test_with_no_plugin_cache_the_route_is_503(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -945,11 +930,11 @@ def _properties_with_keys(size: int) -> bytes:
 def test_a_root_server_properties_that_would_pass_4_mib_is_413_and_creates_nothing(
     source: str, properties: bytes, created: bool
 ) -> None:
-    # The Worker reads at most 4 MiB of server.properties at start. The pack's
-    # file is refused before the row when it is past that, or when the keys
-    # the creation writes would take it past, or the first start, which writes
-    # the port and RCON lines both before and after the file's other lines,
-    # so a file holding them grows by 109 bytes (issues #4769, #5050, #5125).
+    # The Worker reads at most 4 MiB of server.properties at start. The pack's file is
+    # refused before the row when it is past that, or when the keys the creation writes
+    # would take it past, or the first start, which writes the port and RCON lines both
+    # before and after the file's other lines, so a file holding them grows by 109
+    # bytes.
     env = _env()
     if source == "override":
         pack = _mrpack(_index(), {"overrides/server.properties": properties})
@@ -968,9 +953,6 @@ def test_a_root_server_properties_that_would_pass_4_mib_is_413_and_creates_nothi
         assert resp.json()["reason"] == "file_too_large"
         assert env.uow.servers.by_id == {}
         assert env.file_store.files == {}
-
-
-# --- Done when 21: the plugin-cache GC's hour ------------------------------
 
 
 @pytest.mark.parametrize("named_by_a_row", [False, True])
@@ -1016,8 +998,6 @@ def test_a_jar_already_in_the_cache_is_written_to_it_again(
         [] if named_by_a_row else [_url("mods/cached.jar", jar)]
     )
 
-
-# --- Picking a pack from Modrinth (PR 3): the three catalog routes ----------
 
 _CATALOG_URL = f"/api/communities/{_COMMUNITY}/servers/modpack/catalog"
 _SEARCH_URL = f"/api/communities/{_COMMUNITY}/modpacks/search"

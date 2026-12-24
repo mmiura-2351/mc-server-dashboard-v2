@@ -1,4 +1,4 @@
-"""Persistence Port for player groups + their server attachments (issue #276).
+"""Persistence Port for player groups + their server attachments.
 
 The ``GroupRepository`` interface (ARCHITECTURE.md Section 5.1) the group use
 cases depend on; a concrete async-SQLAlchemy adapter implements it. Groups are
@@ -32,11 +32,11 @@ class GroupRepository(abc.ABC):
         row here, so that row's constraints are enforced inside this call rather
         than at the unit of work's commit. A concurrent create of the same
         ``(community_id, kind, name)`` raises :class:`GroupNameAlreadyExistsError`
-        (``uq_player_group_community_kind_name``, issue #2000). The same flush
+        (``uq_player_group_community_kind_name``). The same flush
         enforces ``fk_player_group_community_id_community``: a community deleted
         between the request's authorization gate and this INSERT raises
         :class:`CommunityNotFoundError`, the same not-found that gate answers for
-        a community that is gone (issue #2924).
+        a community that is gone.
         """
 
     @abc.abstractmethod
@@ -62,7 +62,7 @@ class GroupRepository(abc.ABC):
 
         Never an insert: a group a concurrent delete removed since the caller's
         pre-read raises :class:`GroupNotFoundError` rather than writing nothing
-        and reporting success (issue #2613).
+        and reporting success.
 
         Nothing is left for the unit of work's commit: the adapter executes the
         player-row DELETE and flushes the replacement rows itself, so the
@@ -70,9 +70,9 @@ class GroupRepository(abc.ABC):
         name UPDATE, so a racer that took the target
         ``(community_id, kind, name)`` first raises
         :class:`GroupNameAlreadyExistsError`
-        (``uq_player_group_community_kind_name``, issue #2000).
+        (``uq_player_group_community_kind_name``).
 
-        **Lock order (issue #2965).** The re-read locks the group's row (FOR NO
+        **Lock order.** The re-read locks the group's row (FOR NO
         KEY UPDATE) before any ``group_player`` row is touched -- the order a group
         delete takes them in: the row (:meth:`lock_against_attach`), then the
         player rows its cascade removes. A save and a delete of one group therefore
@@ -84,20 +84,6 @@ class GroupRepository(abc.ABC):
         is why an edit reads the group under :meth:`lock_against_attach` before it
         saves. The re-read's own lock lets an attach's FK check through; it is
         the edit's :meth:`lock_against_attach` that holds attaches off.
-
-        That lock closes three later sites that used to answer a racer. A
-        concurrent group delete too late for the not-found above to catch left the
-        replacement rows' INSERTs violating
-        ``fk_group_player_group_id_player_group`` (issue #2583) or, for a rename,
-        left the pending name UPDATE matching zero rows (issue #2937). An
-        interleaved second edit of the same group violated
-        ``uq_group_player_group_uuid``: under READ COMMITTED the wholesale DELETE
-        could not see a player the winner committed after it ran, so the loser
-        re-inserted a pair that then existed (issue #2613). Each of those racers
-        now waits on the lock instead. The FK's translation, to
-        :class:`GroupNotFoundError`, stays in the adapters' map; the
-        ``StaleDataError`` clause and the ``uq_group_player_group_uuid`` 409 were
-        removed as unreachable (issue #4027).
         """
 
     @abc.abstractmethod
@@ -109,8 +95,7 @@ class GroupRepository(abc.ABC):
         """Attach ``group_id`` to ``server_id``; the INSERT runs inside this call.
 
         Idempotent: an already-attached pair conflicts on ``pk_server_group``,
-        which the adapter's ``ON CONFLICT DO NOTHING`` turns into a silent no-op
-        (issue #2612).
+        which the adapter's ``ON CONFLICT DO NOTHING`` turns into a silent no-op.
 
         Not a staged write: the row's two foreign keys are enforced here rather
         than at the unit of work's commit, so a group or server deleted since the
@@ -136,11 +121,11 @@ class GroupRepository(abc.ABC):
 
         A change that lists the group's servers in order to mark them
         (:meth:`mark_sync_pending`) takes this first, so the list cannot go stale
-        under it (issue #3223): an attach that committed earlier is in the list,
+        under it: an attach that committed earlier is in the list,
         and a later one waits for the change — then sees it, or finds the group
         deleted.
 
-        Every edit and delete takes it before it reads the group (issue #2965).
+        Every edit and delete takes it before it reads the group.
         :meth:`save` writes back the whole group it is given -- its name and its
         full player set -- so an edit that read the group before another edit
         committed would write back what it read and undo that edit with no error;
@@ -168,14 +153,14 @@ class GroupRepository(abc.ABC):
 
         The sync step merges these into the regenerated ops.json / whitelist.json;
         a stable order keeps :func:`merge_players`' first-wins tie-break
-        deterministic (issue #276).
+        deterministic.
         """
 
     @abc.abstractmethod
     async def mark_sync_pending(
         self, server_ids: list[ServerId], kind: GroupKind
     ) -> None:
-        """Record that each server's ``kind`` file is owed a regeneration (#3223).
+        """Record that each server's ``kind`` file is owed a regeneration.
 
         One mark per ``(server, kind)``; marking again keeps the single mark and
         gives it a fresh token, so :meth:`clear_sync_pending` called with a token
@@ -188,8 +173,7 @@ class GroupRepository(abc.ABC):
         of a unique column such as the slug. A plain update of the other columns,
         such as a ``desired_state`` or assignment change, is not held off. A
         server delete locks the row before it cascades to the server's
-        attachments, so a change that removes attachments marks first (issue
-        #4027).
+        attachments, so a change that removes attachments marks first.
         """
 
     @abc.abstractmethod

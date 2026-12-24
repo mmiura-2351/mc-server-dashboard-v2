@@ -1,21 +1,20 @@
-"""A stale user write must not undo a concurrently committed one (#3214).
+"""A stale user write must not undo a concurrently committed one.
 
 Each test pauses one use case right after it reads the target user, commits a
 different use case on a second connection, then resumes the paused one. Every
 user write is operation-specific, so the resumed writer persists only the columns
 it owns: a profile edit cannot restore ``active``, ``is_platform_admin`` or the
 password hash it read before an administrator action committed, and a grant
-cannot reactivate an account deactivated after it read it. (A deactivation reads
-its target under lock, #3239, so a grant cannot commit between its read and its
-write.) The password change additionally
-compares the hash it verified against, so a stale change cannot replace a password
-that changed since, and an account deletion does the same, so a stale deletion
-cannot remove an account whose password changed since (#3861). A grant or
-reactivation whose target is deleted after its read matches no row and reports
-the user missing instead of success (#3247).
+cannot reactivate an account deactivated after it read it. (A deactivation reads its
+target under lock, so a grant cannot commit between its read and its write.) The
+password change additionally compares the hash it verified against, so a stale change
+cannot replace a password that changed since, and an account deletion does the same, so
+a stale deletion cannot remove an account whose password changed since. A grant or
+reactivation whose target is deleted after its read matches no row and reports the user
+missing instead of success.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (a real PostgreSQL); skipped
-otherwise (TESTING.md Section 5), mirroring ``test_identity_repositories.py``.
+otherwise (TESTING.md Section 5).
 """
 
 from __future__ import annotations
@@ -246,8 +245,7 @@ async def test_stale_profile_edit_preserves_password_change(
 async def test_stale_grant_preserves_concurrent_deactivation(
     engine: AsyncEngine,
 ) -> None:
-    # Security operations must not overwrite each other's columns either: a
-    # grant that read the target before a deactivation committed leaves the
+    # A grant that read the target before a deactivation committed leaves the
     # deactivation in place.
     factory = create_session_factory(engine)
     actor = make_user(
@@ -305,7 +303,7 @@ async def test_stale_account_deletion_is_refused_after_a_password_change(
     engine: AsyncEngine,
 ) -> None:
     # The deletion verifies the password against the hash it read before it
-    # locks the account (#3861); a change committed in between makes that verify
+    # locks the account; a change committed in between makes that verify
     # stale, so the account must survive with its new password.
     factory = create_session_factory(engine)
     target = make_user(username="target", email="target@example.com", password=_CURRENT)

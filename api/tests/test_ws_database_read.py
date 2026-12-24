@@ -1,4 +1,4 @@
-"""Unit tests for the abandoned reads of :func:`ws_database_read` (#3426).
+"""Unit tests for the abandoned reads of :func:`ws_database_read`.
 
 A read abandoned at the bound, or when its caller is cancelled, is cancelled
 but not awaited: against a frozen database its cleanup outlives the caller.
@@ -85,8 +85,8 @@ async def test_a_late_error_of_an_abandoned_read_is_consumed() -> None:
         read.thawed.set()
         await _settle()
         assert dependencies._abandoned_reads == set()
-        # The task is now unreferenced: collecting it would report an
-        # exception nobody retrieved.
+        # Collecting the now unreferenced task would report an exception nobody
+        # retrieved.
         gc.collect()
         await _settle()
     finally:

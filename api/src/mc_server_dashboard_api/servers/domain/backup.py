@@ -8,8 +8,8 @@ DATABASE.md Section 8's ``backup`` table.
 
 Backups live inside the servers context: they share the ``Server`` aggregate, the
 ``(community_id, server_id)`` scope, the control-plane seam (save-all + on-demand
-snapshot for the running path, Section 6.9) and the at-rest state policy, so a
-separate context would only re-import all of that across a boundary.
+snapshot for the running path, REQUIREMENTS.md Section 6.9) and the at-rest state
+policy, so a separate context would only re-import all of that across a boundary.
 """
 
 from __future__ import annotations
@@ -40,10 +40,9 @@ class BackupSource(enum.Enum):
 
     ``MANUAL`` is an operator-requested backup (``backup:create``); ``SCHEDULED``
     is one produced by the per-server schedule (FR-BAK-3) — the listing of
-    scheduled rows by ``created_at`` *is* the execution history. ``EVENT`` is
-    reserved for event-driven backups (the doc's third value). ``UPLOADED`` is a
-    backup brought in from an off-host archive via the upload endpoint (issue
-    #281); M1 produces manual, scheduled, and uploaded.
+    scheduled rows by ``created_at`` *is* the execution history. ``EVENT`` is reserved
+    for event-driven backups; nothing produces it. ``UPLOADED`` is a backup brought in
+    from an off-host archive via the upload endpoint.
     """
 
     MANUAL = "manual"
@@ -53,25 +52,25 @@ class BackupSource(enum.Enum):
 
 
 class BackupHealth(enum.Enum):
-    """Health of a backup's archive and its contents (issue #742, #703, #2374).
+    """Health of a backup's archive and its contents.
 
     ``HEALTHY`` means the working set was structurally sound when the archive was
     written. A backup created through the normal create path is healthy *by
-    construction*: the create-direction integrity gate (issue #749) refuses to
+    construction*: the create-direction integrity gate refuses to
     archive a corrupt working set, so this records that fact rather than
     re-validating. ``QUARANTINED`` marks a backup whose contents a later check
     found structurally corrupt — the bytes are all there, the world inside them is
-    bad, and the operator override (#703) can still restore it. ``UNREADABLE``
+    bad, and the operator override can still restore it. ``UNREADABLE``
     marks a backup whose archive a later check could not read back at all — the
     store cannot produce its bytes, or holds none — so it cannot be restored, with
     or without the override, and points at storage damage rather than at the
-    world. ``UNKNOWN`` is the honest default for rows that predate any check —
-    legacy backups and uploaded archives (which bypass the create gate) — until the
-    sweep classifies them.
+    world. ``UNKNOWN`` is the default for rows no check has read — backups older than
+    the check and uploaded archives (which bypass the create gate) — until the sweep
+    classifies them.
 
-    No verdict but ``HEALTHY``-by-construction is final: the integrity sweep
-    re-reads every row whatever its current health, so a later successful read
-    moves a ``QUARANTINED`` or ``UNREADABLE`` row back to ``HEALTHY``.
+    No verdict is final: the integrity sweep re-reads every row whatever its current
+    health, so it can mark a ``HEALTHY`` row and move a ``QUARANTINED`` or
+    ``UNREADABLE`` one back to ``HEALTHY``.
     """
 
     HEALTHY = "healthy"
@@ -90,7 +89,7 @@ class Backup:
     row survives the user's deletion and so a scheduled backup, which has no
     actor, records ``None``). ``generation`` is the store generation a scheduled
     backup read before it wrote its archive, so the archive holds at least that
-    generation (issue #4083); ``None`` for every other source and for older rows.
+    generation; ``None`` for every other source and for older rows.
 
     There is **no** ``community_id`` column (DATABASE.md Section 8 lists none): a
     backup is owned by its ``server`` (FK cascade), and community scoping is
@@ -115,11 +114,9 @@ class BackupStatistics:
 
     ``count`` is the number of backups; ``total_bytes`` sums the *known* sizes
     (rows whose ``size_bytes`` is recorded); ``unknown_size_count`` is how many
-    rows carry a NULL ``size_bytes`` (legacy rows created before the size was
-    recorded, issue #281) and are therefore excluded from ``total_bytes`` — an
-    honest "we don't know these" rather than a wrong total. ``newest`` / ``oldest``
-    are the extreme ``created_at`` timestamps, or ``None`` when there are no
-    backups.
+    rows carry a NULL ``size_bytes`` (rows recorded before creates recorded the size)
+    and are therefore excluded from ``total_bytes``. ``newest`` / ``oldest`` are the
+    extreme ``created_at`` timestamps, or ``None`` when there are no backups.
     """
 
     count: int

@@ -1,4 +1,4 @@
-"""Archives whose bytes the upload caps did not see (issue #3810).
+"""Archives whose bytes an upload cap can miss.
 
 Both tar.gz upload doors, the file extract and the backup upload, are tested
 against each shape. Each one is a ``tar.gz`` that decompresses past :data:`CAP`
@@ -95,8 +95,8 @@ def sparse_maps_past_stored_data() -> bytes:
     """A 4 MiB member, then 1000 old-GNU sparse members that store nothing.
 
     Each maps 512 bytes of data, so reading it reads on into the next header,
-    which ``tarfile`` then seeks back to. ``EndCheckedReader`` refuses that seek
-    (issue #3798), and ``GzipReader`` beneath it cannot seek back at all.
+    which ``tarfile`` then seeks back to. ``EndCheckedReader`` refuses that seek,
+    and ``GzipReader`` beneath it cannot seek back at all.
     """
 
     big = tarfile.TarInfo(name="big.bin")
@@ -186,7 +186,7 @@ def sparse_regions_held_by_many_members() -> bytes:
     """101 GNU sparse format 1.0 members of 10,000 empty regions each.
 
     Each has as many regions as a member may have; together they have more than
-    the 1,000,000 the walk allows (issue #3869). The map opens each member's
+    the 1,000,000 the walk allows. The map opens each member's
     data, a block of its own.
     """
 
@@ -276,7 +276,7 @@ _COMMENT = 15 * 1024
 def commented_directories(count: int, character: str = "c") -> bytes:
     """``count`` directory members, each with a PAX ``comment`` of 15 Ki
     ``character``, then one file, built once: ``tarfile`` would hold the
-    comment a member, were it to keep every member it reads (issue #3931), 15
+    comment a member, were it to keep every member it reads, 15
     KiB of ``c``s or 60 KiB of a character outside the BMP, which Python holds
     in four bytes. A directory has no data, so a walk of it writes next to
     nothing."""
@@ -340,7 +340,7 @@ OVER_WHAT_MEMBERS_HOLD = [
 def backup_detail(detail: str) -> str:
     """The backup upload's detail for a shape the files upload refuses with
     ``detail``: it holds a backup to the limits restore does, which allow 16 Ki
-    characters a member more (issue #3932)."""
+    characters a member more."""
 
     return f"{detail}, plus 16384 a member" if detail == _HELD_TOO_MUCH else detail
 

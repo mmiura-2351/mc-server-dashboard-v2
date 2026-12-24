@@ -1,9 +1,9 @@
-"""Tests for :class:`RoutingCatalog` (issue #1905, #1961).
+"""Tests for :class:`RoutingCatalog`.
 
-The router must keep every non-Floodgate project on the default (Modrinth)
-catalog, route ``geysermc-floodgate`` metadata and GeyserMC-host downloads to
-the GeyserMC adapter, and merge the Floodgate search hit ahead of the default
-hits. The bare ``floodgate`` slug must fall through to Modrinth (#1961).
+The router must keep every non-Floodgate project on the default (Modrinth) catalog,
+route ``geysermc-floodgate`` metadata and GeyserMC-host downloads to the GeyserMC
+adapter, and merge the Floodgate search hit ahead of the default hits. The bare
+``floodgate`` slug must fall through to Modrinth.
 """
 
 from __future__ import annotations
@@ -281,7 +281,7 @@ async def test_get_project_synthetic_id_routes_to_geyser() -> None:
 
 
 async def test_get_project_bare_floodgate_slug_routes_to_default() -> None:
-    """The bare ``floodgate`` slug must reach Modrinth, not GeyserMC (#1961)."""
+    """The bare ``floodgate`` slug must reach Modrinth, not GeyserMC."""
     router, default = _router()
     await router.get_project("floodgate")
     assert default.project_calls == ["floodgate"]
@@ -294,8 +294,8 @@ async def test_get_project_other_routes_to_default() -> None:
 
 
 async def test_bulk_lookups_route_to_default() -> None:
-    """Both bulk lookups are the default catalog's: GeyserMC publishes no
-    SHA-512, and the ids come from the default catalog's answers (#4987)."""
+    """Both bulk lookups are the default catalog's: GeyserMC publishes no SHA-512, and
+    the ids come from the default catalog's answers."""
     router, default = _router()
     sha512 = "a" * 128
 
@@ -318,7 +318,7 @@ async def test_list_versions_synthetic_id_routes_to_geyser() -> None:
 
 
 async def test_list_versions_bare_floodgate_slug_routes_to_default() -> None:
-    """The bare ``floodgate`` slug must reach Modrinth, not GeyserMC (#1961)."""
+    """The bare ``floodgate`` slug must reach Modrinth, not GeyserMC."""
     router, default = _router()
     await router.list_versions("floodgate", loader="fabric")
     assert default.version_calls == ["floodgate"]

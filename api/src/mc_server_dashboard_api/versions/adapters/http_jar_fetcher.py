@@ -1,15 +1,15 @@
 """httpx2-backed :class:`JarFetcher` (FR-VER-3).
 
-Confined to httpx2 at the transport edge alongside :class:`HttpxJsonFetcher`. The
-body is **streamed** (``aiter_bytes``) rather than read whole via
-``response.content`` so a runaway or hostile response cannot buffer unboundedly
-before verification: the download is aborted the moment it crosses
-:data:`MAX_JAR_BYTES`. The capped bytes are then returned for the ensure-on-start
-verify-then-store path, which hashes them against the source's published digest
-(SHA-1 for vanilla, SHA-256 for Paper) before a single byte reaches the store. A
-non-2xx response or a transport error becomes :class:`JarDownloadError`, and an
-over-cap body becomes :class:`JarTooLargeError`, so the start fails cleanly (the
-edge maps both to the ``jar_unavailable`` 503 surface) before placement.
+The body is **streamed** (``aiter_bytes``) rather than read whole via
+``response.content``, so a runaway or hostile response is aborted the moment it crosses
+:data:`MAX_JAR_BYTES` instead of being buffered whole. The ensure-on-start use case
+hashes the returned bytes against the source's published digest, when there is one,
+before it stores them.
+
+A non-2xx response or a transport error becomes :class:`JarDownloadError`, and an
+over-cap body becomes :class:`JarTooLargeError`. The start then reuses the server's
+pooled JAR if it has one, and otherwise fails before placement with a 503
+``jar_unavailable``.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from mc_server_dashboard_api.versions.domain.errors import (
 )
 from mc_server_dashboard_api.versions.domain.jar_fetcher import JarFetcher
 
-# JAR downloads are larger than manifest JSON; a generous read timeout.
+# JAR downloads are larger than manifest JSON, so the timeouts are longer.
 _TIMEOUT = httpx2.Timeout(60.0)
 
 # Hard ceiling on a single JAR download. 512 MiB is generous for any Minecraft

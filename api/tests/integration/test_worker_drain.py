@@ -1,11 +1,11 @@
-"""Drain intent survives an API restart (issue #3535, FR-WRK-5).
+"""Drain intent survives an API restart (FR-WRK-5).
 
-Drain used to live only in the in-memory registry, so a Worker drained before an
-API restart re-registered ONLINE and placeable. These drive the real app against
-a real database: each ``create_app`` lifespan is one API process, so leaving one
-and entering a fresh one over the same database is the restart. The Worker's
-registration is fed straight into the app's registry, which is what the gRPC
-session does on Register.
+A drain held only in the in-memory registry would be lost with the process: a Worker
+drained before an API restart would re-register ONLINE and placeable. These drive the
+real app against a real database: each ``create_app`` lifespan is one API process, so
+leaving one and entering a fresh one over the same database is the restart. One test
+registers its Worker over a real control stream; the others feed the registration
+straight into the app's registry, which is what the gRPC session does on Register.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
 skipped otherwise (TESTING.md Section 5).
@@ -208,11 +208,10 @@ async def _server_row(server_id: uuid.UUID) -> tuple[str, uuid.UUID | None]:
 def test_drain_of_a_non_canonical_worker_id_survives_a_restart(
     grpc_ports: list[int],
 ) -> None:
-    # Issue #3535 x #3542: a Worker configured with an uppercase UUID registers,
-    # is drained through that spelling, and after an API restart reconnects with
-    # the lowercase spelling. The drain row, the restored set, the registry, and
-    # the server assignment all key on the canonical id, so it is one Worker and
-    # it comes back draining.
+    # A Worker configured with an uppercase UUID registers, is drained through that
+    # spelling, and after an API restart reconnects with the lowercase spelling. The
+    # drain row, the restored set, the registry, and the server assignment all key on
+    # the canonical id, so it is one Worker and it comes back draining.
     canonical = str(uuid.uuid4())
     upper = canonical.upper()
     server_id = asyncio.run(_seed_running_server(uuid.UUID(canonical)))

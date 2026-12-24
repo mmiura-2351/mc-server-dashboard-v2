@@ -153,7 +153,7 @@ async def test_resolve_raises_when_url_or_sha256_is_not_a_string(
     field: str, value: object
 ) -> None:
     """A url or hash that is not a non-empty string is a malformed answer: it is
-    refused, not turned into the string ``None`` (#4992)."""
+    refused, not turned into the string ``None``."""
     build = {
         "downloads": {
             "server:default": {
@@ -172,7 +172,7 @@ async def test_resolve_raises_when_url_or_sha256_is_not_a_string(
 @pytest.mark.asyncio
 async def test_resolve_unknown_version_raises_on_upstream_404() -> None:
     """An upstream 404 for a nonexistent version is UnknownVersionError, not
-    CatalogUnavailableError (#1539)."""
+    CatalogUnavailableError."""
 
     not_found_url = f"{_BASE}/versions/9.9.9/builds/latest"
     fetcher = FakeJsonFetcher({}, not_found_urls={not_found_url})
@@ -184,7 +184,7 @@ async def test_resolve_unknown_version_raises_on_upstream_404() -> None:
 @pytest.mark.asyncio
 async def test_list_raises_when_all_entries_malformed() -> None:
     """A non-empty versions array where no entry is parseable raises rather than
-    returning an empty 200 — avoids silently hiding a format change (#1538)."""
+    returning an empty 200 — avoids silently hiding a format change."""
     payload = {"versions": [42, "not-a-dict", {"no_version_key": True}]}
     fetcher = FakeJsonFetcher({f"{_BASE}/versions": payload})
     catalog = PaperCatalog(fetcher=fetcher)
@@ -194,7 +194,7 @@ async def test_list_raises_when_all_entries_malformed() -> None:
 
 @pytest.mark.asyncio
 async def test_list_raises_when_versions_array_empty() -> None:
-    """No source ever lists nothing, so an empty versions array is refused (#4392)."""
+    """No source ever lists nothing, so an empty versions array is refused."""
     payload: dict[str, list[object]] = {"versions": []}
     fetcher = FakeJsonFetcher({f"{_BASE}/versions": payload})
     catalog = PaperCatalog(fetcher=fetcher)

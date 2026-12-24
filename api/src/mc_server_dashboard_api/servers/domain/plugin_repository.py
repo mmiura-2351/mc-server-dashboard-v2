@@ -52,7 +52,7 @@ class PluginRepository(abc.ABC):
     ) -> set[ServerId]:
         """Return the subset of ``server_ids`` with at least one enabled Geyser copy.
 
-        The batched counterpart to ``list_for_server`` (issue #1555): a caller that
+        The batched counterpart to ``list_for_server``: a caller that
         must classify many servers' Bedrock-joinable state at once (the servers list
         response gate) uses this instead of one ``list_for_server`` call per server,
         so listing a community's servers stays a fixed number of queries regardless
@@ -71,8 +71,8 @@ class PluginRepository(abc.ABC):
         """Return the plugin occupying ``rel_path`` scoped to ``server_id``.
 
         Returns ``None`` when the slot is empty. A trailing ``.disabled`` suffix, in
-        any case (issue #4566), is normalized on both the query and the stored path
-        (issue #1316), so a clean path and its disabled variant share one
+        any case, is normalized on both the query and the stored path,
+        so a clean path and its disabled variant share one
         per-server slot: a disabled plugin still blocks a same-named install.
         """
 
@@ -83,7 +83,7 @@ class PluginRepository(abc.ABC):
         Not a staged write: ``uq_server_plugin_server_rel`` is enforced here
         rather than at the unit of work's commit, so a racer that took the
         target ``rel_path`` between the caller's collision pre-check and this
-        write raises :class:`PluginAlreadyExistsError` (issue #2612).
+        write raises :class:`PluginAlreadyExistsError`.
         """
 
     @abc.abstractmethod
@@ -92,7 +92,7 @@ class PluginRepository(abc.ABC):
 
         Catalog-sourced means MODRINTH or GEYSER (see ``CATALOG_SOURCES``): both
         resolve their latest version through the catalog seam, so both are
-        update-checkable (issue #1916). LOCAL uploads are excluded.
+        update-checkable. LOCAL uploads are excluded.
         """
 
     @abc.abstractmethod
@@ -102,15 +102,15 @@ class PluginRepository(abc.ABC):
         """Return the plugin with ``source_project_id`` scoped to ``server_id``.
 
         Returns ``None`` when no plugin on the server originates from the given
-        catalog project. Used to prevent installing two versions of the same
-        Modrinth project on one server (issue #1332).
+        catalog project. Used to prevent installing two versions of the same catalog
+        project on one server.
         """
 
     @abc.abstractmethod
     async def all_sha256s(self) -> set[str]:
         """Return every distinct non-null ``sha256`` across all servers.
 
-        The plugin-cache GC's reference set (issue #1332): a cached blob
+        The plugin-cache GC's reference set: a cached blob
         whose sha256 is in this set is still referenced by at least one
         installed plugin and must not be reclaimed.
         """
@@ -124,14 +124,13 @@ class PluginRepository(abc.ABC):
         Returns a :class:`CatalogProvenance` when a catalog-sourced plugin with
         a matching checksum exists, or ``None`` when no match is found.
 
-        The provenance-recovery lookup behind ghost re-ingestion (issue #2059):
+        The provenance-recovery lookup behind ghost re-ingestion:
         a jar re-ingested after a backup restore carries no DB row of its own, so
         its origin is matched against the checksum of any catalog-sourced plugin
         (``source`` in ``CATALOG_SOURCES``, non-null ``source_project_id``)
         installed anywhere, using the ``ix_server_plugin_checksum_sha512`` index.
         ``source_version_id`` and ``version_number`` are recovered alongside
-        (issue #2068) so that the update check does not report a spurious update.
-        Returns ``None`` when no catalog install shares the checksum, so the
+        so that the update check does not report a spurious update. On ``None`` the
         caller marks the row provenance-unknown instead of asserting ``local``.
         """
 
@@ -139,7 +138,7 @@ class PluginRepository(abc.ABC):
     async def find_sha256_by_sha512(self, checksum_sha512: str) -> str | None:
         """Return a cached SHA-256 content address for a known SHA-512, or ``None``.
 
-        The download-cache lookup (issue #1306): a Modrinth version's published
+        The download-cache lookup: a Modrinth version's published
         SHA-512 maps to the SHA-256 of an already-cached jar, so the same version
         is served from the cache instead of being re-downloaded per server.
         """

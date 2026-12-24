@@ -1,12 +1,7 @@
-"""Endpoint tests for the resource pack library (issues #1176, #1177).
+"""Endpoint tests for the resource pack library.
 
-The HTTP boundary is exercised in-process via FastAPI's TestClient with the use
-cases faked (NFR-TEST-1, no database). Verifies:
-
-- upload 201, list 200, delete 204, download 200, public download 200;
-- authorization gate (upload requires server:update in any community);
-- error mapping (not found -> 404, permission denied -> 403, in use -> 409);
-- public endpoint validates filename match (404 otherwise).
+The HTTP boundary is exercised in-process via FastAPI's TestClient, most of it with
+the use cases faked (NFR-TEST-1, no database).
 """
 
 from __future__ import annotations
@@ -132,14 +127,14 @@ class _FakeUseCase:
 class _FakeDownloadUseCase:
     """Fake that returns a (stream, pack, size) tuple like DownloadResourcePack.
 
-    Carries the real use case's exact call signature (#2522).
+    Carries the real use case's exact call signature.
 
     ``error`` fails the call itself, modelling the size probe's outcome — the pack
     row or its blob already gone when the length is read. ``stream_error`` fails
     after the first chunk, once the headers are committed.
 
     ``open_error`` fails the stream on its FIRST iteration, yielding nothing, and
-    is the shape the real store has (issue #2455): ``open`` performs no I/O, so a
+    is the shape the real store has: ``open`` performs no I/O, so a
     blob deleted after the size probe is missed there rather than at this call.
     """
 
@@ -187,7 +182,7 @@ def _orphaned_row_download(pack: ResourcePack) -> DownloadResourcePack:
     """The real use case over a pack row whose blob is absent from the store.
 
     Unlike :class:`_FakeDownloadUseCase`, this drives the store seam, which is
-    where the missing blob is detected (issue #2321).
+    where the missing blob is detected.
     """
 
     uow = FakeUnitOfWork()
@@ -219,8 +214,6 @@ def _app(
     app.dependency_overrides.clear()
     user = make_user(is_platform_admin=is_admin)
     app.dependency_overrides[get_current_user] = lambda: user
-    # The upload gate: if require_upload_perm is True, return the user (passes).
-    # If False, raise 403 to simulate "no server:update in any community".
     if require_upload_perm:
         app.dependency_overrides[require_server_update_in_any_community] = lambda: user
     else:
@@ -271,7 +264,6 @@ class TestUploadEndpoint:
         assert body["id"] == str(p.id.value)
         assert body["filename"] == "my-pack.zip"
         assert body["display_name"] == "My Pack"
-        # Audit recorded
         assert len(recorder.events) == 1
         assert recorder.events[0].operation == ops.RESOURCE_PACK_UPLOAD
         assert recorder.events[0].outcome == Outcome.SUCCESS
@@ -306,7 +298,7 @@ class TestUploadEndpoint:
 
     def test_upload_storage_outage_is_503(self) -> None:
         # The blob goes to the store before the row is inserted, so an outage there
-        # creates no pack and the upload is safe to send again (issue #2458):
+        # creates no pack and the upload is safe to send again:
         # 503 ``storage_unavailable``, not a generic 500 -- and nothing audited,
         # because no pack was created.
         uc = _FakeUseCase(error=ResourcePackStorageUnavailableError("down"))
@@ -331,7 +323,7 @@ class TestUploadEndpoint:
     def test_upload_while_every_plugin_and_pack_slot_is_held_is_503(self) -> None:
         # The resource-pack and plugin uploads read their zips on the
         # archive-validation pool, so they admit only a few at a time between
-        # them and refuse the rest at once (issue #3917).
+        # them and refuse the rest at once.
         uc = _FakeUseCase(result=_pack())
         admission = ArchiveUploadAdmission(limit=1)
         app = _app(upload=uc)
@@ -383,9 +375,7 @@ def _pack_with_a_header_before_its_start() -> bytes:
 
 
 class TestUploadCorruptZip:
-    """A pack the zip reader cannot read is refused as a file that is no zip is,
-    where it was a 500 (issue #4289).
-    """
+    """A pack the zip reader cannot read is refused as a file that is no zip is."""
 
     @pytest.mark.parametrize(
         "pack",
@@ -424,7 +414,7 @@ def _pack_with_mcmeta(mcmeta: str) -> bytes:
 
 class TestUploadUnparsablePackMcmeta:
     """A pack.mcmeta the JSON parser refuses with an error other than a decode
-    error is refused as invalid JSON is, where it was a 500 (issue #4336).
+    error is refused as invalid JSON is.
     """
 
     @pytest.mark.parametrize(
@@ -480,9 +470,7 @@ def _wrapped_pack_with_a_long_cp437_name() -> bytes:
 
 
 class TestUploadLongMemberName:
-    """A folder-wrapped pack with a member name too long to repack is refused,
-    where it was a 500 (issue #4341).
-    """
+    """A folder-wrapped pack with a member name too long to repack is refused."""
 
     def test_is_422(self) -> None:
         store = FakeResourcePackStore()
@@ -510,7 +498,7 @@ class TestUploadLongMemberName:
 
 class TestUploadFilename:
     """The upload filename ends up in the object key, the public download URL and
-    the GC's log lines, so the upload refuses one they cannot carry (issue #3907).
+    the GC's log lines, so the upload refuses one they cannot carry.
     """
 
     @pytest.mark.parametrize(("filename", "charset"), refused_filenames(".zip"))
@@ -548,7 +536,7 @@ class TestUploadFilename:
 
 class TestUploadDisplayName:
     """The display name is shown in the library and typed to confirm a delete, so
-    it carries no control character and has a bound (issue #3922).
+    it carries no control character and has a bound.
     """
 
     @pytest.mark.parametrize(("display_name", "charset"), refused_display_names())
@@ -587,7 +575,7 @@ class TestUploadDisplayName:
 
 
 def _legacy_pack(filename: str) -> tuple[FakeUnitOfWork, FakeResourcePackStore]:
-    """A pack stored before the upload refused its filename (issue #3907)."""
+    """A pack stored before the upload refused its filename."""
 
     pack = _pack(filename=filename)
     uow = FakeUnitOfWork()
@@ -598,10 +586,9 @@ def _legacy_pack(filename: str) -> tuple[FakeUnitOfWork, FakeResourcePackStore]:
 
 
 class TestLegacyFilename:
-    """A pack whose name the upload now refuses still lists and downloads.
+    """A pack whose name the upload refuses still lists and downloads.
 
-    The check is the upload's alone (issue #3907): rows stored before it keep their
-    names, and every read path serves them as before.
+    The check is the upload's alone: a row stored before it keeps its name.
     """
 
     @pytest.mark.parametrize("filename", ["a\nb.zip", "a\x1bb.zip", "a/b.zip"])
@@ -624,8 +611,8 @@ class TestLegacyFilename:
         [
             "a\nb.zip",
             "a\x1bb.zip",
-            # A name with a ``/`` is served too (issue #3922): its URL is the one
-            # written to server.properties, so a 404 there breaks the server's pack.
+            # A name with a ``/`` is served too: its URL is the one written to
+            # server.properties, so a 404 there breaks the server's pack.
             "a/b.zip",
             "/a.zip",
             "../../x.zip",
@@ -713,7 +700,7 @@ class TestDeleteEndpoint:
     def test_delete_whose_blob_cleanup_hit_a_storage_outage_is_204_then_404(
         self,
     ) -> None:
-        # The real use case over a store that is down (issue #2458). The row is
+        # The real use case over a store that is down. The row is
         # deleted and committed before the blob is touched, so the outage cannot
         # fail the delete: 204, and a repeat is the plain 404 of a pack that is
         # gone. Answering 503 instead would promise a retry that can only 404.
@@ -754,8 +741,8 @@ class TestDownloadEndpoint:
         assert recorder.events[0].operation == ops.RESOURCE_PACK_DOWNLOAD
 
     def test_download_declares_no_store(self) -> None:
-        # Pinned at the route, not at a transport, so a future auth change cannot
-        # silently drop the header (issue #2491). Bearer is the only credential
+        # Pinned at the route, so an auth change cannot silently
+        # drop the header. Bearer is the only credential
         # this route accepts (``get_current_user``), so one is full coverage.
         p = _pack()
         uc = _FakeDownloadUseCase(pack=p, data=b"zipbytes")
@@ -766,9 +753,8 @@ class TestDownloadEndpoint:
         assert resp.headers["cache-control"] == "no-store"
 
     def test_download_declares_content_length_matching_streamed_bytes(self) -> None:
-        # The load-bearing invariant (issue #2317): a declared length that
-        # disagrees with the streamed byte count corrupts or hangs the response
-        # over HTTP/2.
+        # A declared length that disagrees with the streamed byte count corrupts or
+        # hangs the response over HTTP/2.
         p = _pack()
         chunks = [b"first-chunk", b"second-chunk", b"third"]
         uc = _FakeDownloadUseCase(pack=p, chunks=chunks)
@@ -780,11 +766,11 @@ class TestDownloadEndpoint:
         assert int(resp.headers["content-length"]) == len(resp.content)
 
     def test_download_aborts_when_stream_ends_short_of_declared_length(self) -> None:
-        # A delete or a prune racing an in-flight download can remove the blob
-        # between size() and the first chunk (issue #2337), leaving the body short
-        # of the declared Content-Length. A real server (uvicorn + h11) already
-        # rejects that at the wire; counting the bytes names the mismatch here
-        # instead, so the invariant holds without depending on the ASGI server.
+        # A delete racing an in-flight download can remove the blob between size() and
+        # the first chunk, leaving the body short of the declared Content-Length. A
+        # real server (uvicorn + h11) rejects that at the wire; counting the bytes
+        # names the mismatch here, so the invariant holds without depending on the
+        # ASGI server.
         p = _pack()
         uc = _FakeDownloadUseCase(pack=p, chunks=[b"first-chunk"], declared=1024)
         app = _app(download=uc)
@@ -793,11 +779,10 @@ class TestDownloadEndpoint:
                 client.get(f"/api/resource-packs/{p.id.value}/download")
 
     def test_download_aborts_when_the_blob_disappears_mid_stream(self) -> None:
-        # The other half of the same race (issue #2337): the read fails once the
-        # stream is open and the store seam translates it to
-        # ResourcePackNotFoundError (issue #2321). The headers are already on the
-        # wire, so there is no 404 to send — the response must abort rather than
-        # end quietly short.
+        # The other half of the same race: the read fails once the stream is open and
+        # the store seam translates it to ResourcePackNotFoundError. The headers are
+        # already on the wire, so there is no 404 to send: the response must abort
+        # rather than end quietly short.
         p = _pack()
         uc = _FakeDownloadUseCase(
             pack=p,
@@ -819,7 +804,7 @@ class TestDownloadEndpoint:
 
     def test_download_of_a_row_whose_blob_is_missing_404(self) -> None:
         # An orphaned row is not retrievable, so it reports 404 rather than the
-        # 500 a storage error crossing the store seam would produce (issue #2321),
+        # 500 a storage error crossing the store seam would produce,
         # and no download is audited as a success.
         p = _pack()
         recorder = RecordingAuditRecorder()
@@ -830,13 +815,11 @@ class TestDownloadEndpoint:
         assert recorder.events == []
 
     def test_download_of_a_blob_deleted_before_the_first_read_is_404(self) -> None:
-        # The same race one step later, and the shape the real store has (issue
-        # #2455): ``open`` does no I/O, so a delete landing after the size probe is
-        # missed on the stream's FIRST iteration. Starlette writes the status and
-        # Content-Length before it touches the body iterator, so that miss used to
-        # arrive as a 200 declaring a length the body could never deliver. The
-        # route begins the stream first, which puts it back where a status can
-        # still be chosen.
+        # The same race one step later, and the shape the real store has: ``open`` does
+        # no I/O, so a delete landing after the size probe is missed on the stream's
+        # FIRST iteration. Starlette writes the status and Content-Length before it
+        # touches the body iterator, so the route begins the stream first, where a
+        # status can still be chosen.
         p = _pack()
         recorder = RecordingAuditRecorder()
         uc = _FakeDownloadUseCase(
@@ -846,16 +829,15 @@ class TestDownloadEndpoint:
         with TestClient(app) as client:  # type: ignore[arg-type]
             resp = client.get(f"/api/resource-packs/{p.id.value}/download")
         assert resp.status_code == 404
-        # It is the miss, not a truncated pack: nothing describes a representation...
+        # Nothing describes a representation...
         assert resp.headers["content-type"] != "application/zip"
         assert "content-disposition" not in resp.headers
-        # ... and nothing was audited, exactly as for the 404 above.
+        # ... and nothing was audited.
         assert recorder.events == []
 
     def test_download_storage_outage_at_the_open_is_503(self) -> None:
-        # The open reaches the store too, and now runs before any byte is on the
-        # wire (issue #2455), so an outage that begins after the size probe can
-        # still choose a retryable status rather than a generic 500.
+        # The open runs before any byte is on the wire, so an outage that begins after
+        # the size probe can still choose a retryable status.
         p = _pack()
         uc = _FakeDownloadUseCase(
             pack=p, open_error=ResourcePackStorageUnavailableError("down")
@@ -867,8 +849,8 @@ class TestDownloadEndpoint:
         assert resp.json()["reason"] == "storage_unavailable"
 
     def test_download_storage_outage_at_the_size_probe_is_503(self) -> None:
-        # The probe sits in the same window and answers the same route, so one
-        # outage must not be a 503 or a 500 depending on which call lost the race.
+        # The probe answers the same route as the open, so one outage must not be a 503
+        # or a 500 depending on which call met it.
         uc = _FakeDownloadUseCase(error=ResourcePackStorageUnavailableError("down"))
         app = _app(download=uc)
         with TestClient(app) as client:  # type: ignore[arg-type]
@@ -879,12 +861,11 @@ class TestDownloadEndpoint:
 
 class TestDownloadHeadProbe:
     # A resumable-download client asks HEAD first, to learn the size before
-    # committing to a transfer (issue #2560). The route registered GET-only, so
-    # that probe used to get a 405. Bearer is the only credential this route
+    # committing to a transfer. Bearer is the only credential this route
     # accepts (``get_current_user``), so one is full coverage.
 
-    # Present on the GET; accept-ranges / etag are absent — this route declares a
-    # length but offers no resumption.
+    # Present on the GET; accept-ranges / etag are absent: this route declares a length
+    # but offers no resumption.
     _HEADERS_PRESENT = (
         "content-type",
         "content-length",
@@ -901,23 +882,19 @@ class TestDownloadHeadProbe:
             served = client.get(f"/api/resource-packs/{p.id.value}/download")
             probed = client.head(f"/api/resource-packs/{p.id.value}/download")
         assert probed.status_code == served.status_code == 200
-        # A HEAD carries the GET's headers and none of its bytes.
         assert probed.content == b""
         for name in self._HEADERS_PRESENT:
             assert probed.headers[name] == served.headers[name], name
-        # The non-vacuous parity form (issue #2560): the header is absent on both
-        # sides, not two ``.get()`` calls that both return None.
+        # Absent on both sides, not two ``.get()`` calls that both return None.
         for name in self._HEADERS_ABSENT:
             assert name not in probed.headers, name
             assert name not in served.headers, name
 
     def test_head_neither_opens_the_blob_nor_records_a_download(self) -> None:
-        # The load-bearing half of the probe (issue #2560): the size is answered
-        # from the store's HEAD already done in the use case, and the probe returns
-        # before ``started()`` performs the body GET. ``open_error`` fires on the
-        # stream's FIRST iteration, so a probe that never opens it stays 200; move
-        # the probe past ``started()`` and this reddens to 404. A probe is not a
-        # download either, so it records nothing.
+        # The size comes from the store's HEAD, done in the use case, and the probe
+        # returns before ``started()`` performs the body GET. ``open_error`` fires on
+        # the stream's FIRST iteration, so a probe that never opens it stays 200. A
+        # probe is not a download either, so it records nothing.
         p = _pack()
         recorder = RecordingAuditRecorder()
         uc = _FakeDownloadUseCase(
@@ -963,7 +940,7 @@ class TestPublicDownloadEndpoint:
 
     def test_public_download_declares_content_length(self) -> None:
         # The Minecraft client fetches the pack from this route, so it needs the
-        # declared size too (issue #2317).
+        # declared size too.
         p = _pack(filename="my-pack.zip")
         chunks = [b"pack-head", b"pack-tail"]
         uc = _FakeDownloadUseCase(pack=p, chunks=chunks)
@@ -975,12 +952,11 @@ class TestPublicDownloadEndpoint:
         assert int(resp.headers["content-length"]) == len(resp.content)
 
     def test_public_download_declares_a_cacheable_directive(self) -> None:
-        # The origin states its own policy rather than leaving the URL's ``.zip``
-        # suffix to decide it (issue #2562): undeclared, Cloudflare's extension
-        # heuristic caches this route and injects a ``max-age=14400`` the origin
-        # never sent. A pack is immutable — create and delete, no update — and the
-        # game client verifies the body against ``resource-pack-sha1``, so the
-        # max-age bounds only how long a deleted pack stays fetchable from an edge.
+        # Without a directive of its own, Cloudflare's extension heuristic caches this
+        # route by the URL's ``.zip`` suffix, with a ``max-age=14400`` the origin never
+        # sent. A pack is immutable (create and delete, no update) and the game client
+        # verifies the body against ``resource-pack-sha1``, so the max-age bounds only
+        # how long a deleted pack stays fetchable from an edge.
         p = _pack(filename="my-pack.zip")
         uc = _FakeDownloadUseCase(pack=p, data=b"publiczip")
         app = _app(download=uc)
@@ -992,9 +968,7 @@ class TestPublicDownloadEndpoint:
     def test_public_download_aborts_when_stream_ends_short_of_declared_length(
         self,
     ) -> None:
-        # The same race on the route every joining Minecraft client hits (issue
-        # #2337): a body short of its declared Content-Length must fail rather
-        # than pass for a complete pack.
+        # The same race on the route every joining Minecraft client hits.
         p = _pack(filename="my-pack.zip")
         uc = _FakeDownloadUseCase(pack=p, chunks=[b"pack-head"], declared=1024)
         app = _app(download=uc)
@@ -1004,7 +978,7 @@ class TestPublicDownloadEndpoint:
 
     def test_public_download_wrong_filename_touches_no_store(self) -> None:
         # This route is unauthenticated, so an unknown caller can hammer it with
-        # wrong filenames; each one must cost zero storage requests (issue #2322).
+        # wrong filenames; each one must cost zero storage requests.
         # It also stays indistinguishable from an unknown pack id — same 404 body,
         # so the endpoint leaks no existence signal.
         p = _pack(filename="my-pack.zip")
@@ -1019,9 +993,8 @@ class TestPublicDownloadEndpoint:
                 f"/api/public/resource-packs/{uuid.uuid4()}/wrong-name.zip"
             )
             wrong_filename_calls = list(store.calls)
-            # The seed is genuinely reachable under its own filename, so the 404s
-            # above are the wrong filename's doing and not an unstored pack — the
-            # premise this test rests on, checked rather than assumed.
+            # The seed is reachable under its own filename, so the 404s above are the
+            # wrong filename's doing and not an unstored pack.
             stored = client.get(f"/api/public/resource-packs/{p.id.value}/my-pack.zip")
         assert resp.status_code == 404
         assert wrong_filename_calls == []
@@ -1041,9 +1014,9 @@ class TestPublicDownloadEndpoint:
     def test_public_download_of_a_path_that_is_not_the_name_touches_no_store(
         self, path: str
     ) -> None:
-        # The segment may now hold a ``/`` (issue #3922), but it is only ever
-        # compared with the stored name: the key is built from the row, so a path
-        # shaped like a traversal names nothing and costs no storage request.
+        # The segment may hold a ``/``, but it is only ever compared with the stored
+        # name: the key is built from the row, so a path shaped like a traversal names
+        # nothing and costs no storage request.
         uow, store = _legacy_pack("my-pack.zip")
         app = _app(download=DownloadResourcePack(uow=uow, store=store))
         with TestClient(app) as client:  # type: ignore[arg-type]
@@ -1060,10 +1033,9 @@ class TestPublicDownloadEndpoint:
         assert resp.status_code == 404
 
     def test_public_download_404_declares_no_store(self) -> None:
-        # The 404 gets its own directive, not the 200's (issue #2562). A pack's id
-        # and filename are both fixed at creation, so a URL that 404s can never
-        # later become a 200 — there is nothing to gain by storing it, and leaving
-        # it undeclared is what let the edge answer it for four hours.
+        # The 404 gets its own directive, not the 200's: left undeclared, an edge may
+        # store it by the URL's suffix. A pack's id and filename are both fixed at
+        # creation, so a URL whose pack was deleted never becomes a 200 again.
         uc = _FakeDownloadUseCase(error=ResourcePackNotFoundError("nope"))
         app = _app(download=uc)
         with TestClient(app) as client:  # type: ignore[arg-type]
@@ -1073,7 +1045,7 @@ class TestPublicDownloadEndpoint:
 
     def test_public_download_of_a_row_whose_blob_is_missing_404(self) -> None:
         # The route every joining Minecraft client hits: an orphaned row reports
-        # 404, not 500 (issue #2321).
+        # 404, not 500.
         p = _pack(filename="my-pack.zip")
         app = _app(download=_orphaned_row_download(p))
         with TestClient(app) as client:  # type: ignore[arg-type]
@@ -1083,9 +1055,8 @@ class TestPublicDownloadEndpoint:
     def test_public_download_of_a_blob_deleted_before_the_first_read_is_404(
         self,
     ) -> None:
-        # The same window on the route every joining Minecraft client hits (issue
-        # #2455): the miss lands on the stream's first iteration, and must be the
-        # 404 it is rather than a 200 declaring a length nothing will deliver.
+        # On this route too the miss lands on the stream's first iteration, and must be
+        # a 404 rather than a 200 declaring a length nothing will deliver.
         p = _pack(filename="my-pack.zip")
         uc = _FakeDownloadUseCase(
             pack=p, open_error=ResourcePackNotFoundError("gone"), declared=1024
@@ -1099,7 +1070,7 @@ class TestPublicDownloadEndpoint:
 
     def test_public_download_storage_outage_at_the_open_is_503(self) -> None:
         # A game client told "not found" would stop asking; 503 says the pack is
-        # there and the fetch is worth retrying (issue #2455).
+        # there and the fetch is worth retrying.
         p = _pack(filename="my-pack.zip")
         uc = _FakeDownloadUseCase(
             pack=p, open_error=ResourcePackStorageUnavailableError("down")
@@ -1119,11 +1090,8 @@ class TestPublicDownloadEndpoint:
         assert resp.json()["reason"] == "storage_unavailable"
 
     def test_public_download_503_declares_no_store(self) -> None:
-        # A 503 is a transient storage outage, so it must never be edge-cached
-        # (issues #2562 / #2588 / #2589): this URL usually ends in ``.zip`` and is
-        # the one URL a shared cache demonstrably stores, so a cached 503 would
-        # amplify a brief outage into a multi-hour one for every joining player.
-        # Mirrors the 404's ``no-store`` raise above.
+        # This URL usually ends in ``.zip``, which an edge may store by suffix: a cached
+        # 503 would outlast a brief outage for every joining player.
         uc = _FakeDownloadUseCase(error=ResourcePackStorageUnavailableError("down"))
         app = _app(download=uc)
         with TestClient(app) as client:  # type: ignore[arg-type]
@@ -1133,7 +1101,7 @@ class TestPublicDownloadEndpoint:
 
 
 # A pack stored before the upload refused such names: its object key ends in
-# it, and every store error names the key (issue #3922).
+# it, and every store error names the key.
 _LEGACY_NAME = "a\nINFO forged\x1b[2J.zip"
 _PROBLEM_MEMBERS = {"type", "title", "status", "reason"}
 
@@ -1157,8 +1125,7 @@ def _object_store_download(*, blob: bool, abort_read: bool) -> DownloadResourceP
 
 class TestProblemBodyNamesNoKey:
     """A store error names its object key, which ends in the pack's filename. A
-    problem body is built from its reason alone, so no key reaches a response
-    (issue #3922).
+    problem body is built from its reason alone, so no key reaches a response.
     """
 
     @pytest.mark.parametrize(
@@ -1224,14 +1191,13 @@ class TestProblemBodyNamesNoKey:
 
 
 class TestPublicDownloadHeadProbe:
-    # The unauthenticated URL a Minecraft client fetches at join time (issue
-    # #2632). It declares a ``Content-Length``, so a resumable-download client has
-    # a real reason to probe it with HEAD first; the route registered GET-only, so
-    # that probe used to get a 405. No credential gates this route, so status
+    # The unauthenticated URL a Minecraft client fetches at join time. It declares a
+    # ``Content-Length``, so a resumable-download client has a reason to probe it
+    # with HEAD first. No credential gates this route, so status
     # coverage is by the use case's outcome, not by a caller identity.
 
-    # Present on the GET; accept-ranges / etag are absent — this route declares a
-    # length but offers no resumption.
+    # Present on the GET; accept-ranges / etag are absent: this route declares a length
+    # but offers no resumption.
     _HEADERS_PRESENT = (
         "content-type",
         "content-length",
@@ -1248,26 +1214,19 @@ class TestPublicDownloadHeadProbe:
             served = client.get(url)
             probed = client.head(url)
         assert probed.status_code == served.status_code == 200
-        # A HEAD carries the GET's headers and none of its bytes.
         assert probed.content == b""
         for name in self._HEADERS_PRESENT:
             assert probed.headers[name] == served.headers[name], name
-        # The 200 carries the edge-cacheable directive the GET declares, so a
-        # shared cache (issues #2588 / #2589) does not store the probe differently
-        # from the download.
         assert probed.headers["cache-control"] == "public, max-age=3600, immutable"
-        # The non-vacuous parity form (issue #2632): the header is absent on both
-        # sides, not two ``.get()`` calls that both return None.
+        # Absent on both sides, not two ``.get()`` calls that both return None.
         for name in self._HEADERS_ABSENT:
             assert name not in probed.headers, name
             assert name not in served.headers, name
 
     def test_head_does_not_open_the_blob(self) -> None:
-        # The load-bearing half of the probe (issue #2632): the size is answered
-        # from the store's HEAD already done in the use case, and the probe returns
-        # before ``started()`` performs the body GET. ``open_error`` fires on the
-        # stream's FIRST iteration, so a probe that never opens it stays 200; move
-        # the probe past ``started()`` and this reddens to 404.
+        # The size comes from the store's HEAD, done in the use case, and the probe
+        # returns before ``started()`` performs the body GET. ``open_error`` fires on
+        # the stream's FIRST iteration, so a probe that never opens it stays 200.
         p = _pack(filename="my-pack.zip")
         uc = _FakeDownloadUseCase(
             pack=p, open_error=ResourcePackNotFoundError("gone"), declared=1024
@@ -1280,9 +1239,7 @@ class TestPublicDownloadHeadProbe:
         assert int(resp.headers["content-length"]) == 1024
 
     def test_head_404_carries_the_gets_no_store(self) -> None:
-        # The size-probe 404 declares its own directive, not the 200's (issue
-        # #2562); the probe must not be cached differently from the download it
-        # probes, so its 404 carries the same ``no-store`` (issue #2632).
+        # The probe must not be cached differently from the download it probes.
         uc = _FakeDownloadUseCase(error=ResourcePackNotFoundError("nope"))
         app = _app(download=uc)
         with TestClient(app) as client:  # type: ignore[arg-type]
@@ -1294,9 +1251,7 @@ class TestPublicDownloadHeadProbe:
         assert probed.headers["cache-control"] == "no-store"
 
     def test_head_503_carries_the_gets_no_store(self) -> None:
-        # A transient 503 must not be edge-cached (issues #2562 / #2588 / #2589),
-        # and the probe must not be cached differently from the download it probes,
-        # so its 503 carries the same ``no-store`` as the GET.
+        # The probe must not be cached differently from the download it probes.
         uc = _FakeDownloadUseCase(error=ResourcePackStorageUnavailableError("down"))
         app = _app(download=uc)
         with TestClient(app) as client:  # type: ignore[arg-type]
@@ -1327,10 +1282,6 @@ class TestPublicDownloadHeadProbe:
             served = c.get(url)
         assert probed.status_code == served.status_code == expected
 
-
-# ---------------------------------------------------------------------------
-# Assignment endpoint tests (issue #1177)
-# ---------------------------------------------------------------------------
 
 _COMMUNITY_ID = uuid.UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
 _SERVER_ID = uuid.UUID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
@@ -1388,8 +1339,6 @@ def _assignment_app(
     if recorder is not None:
         app.dependency_overrides[get_audit_recorder] = lambda: recorder
 
-    # Bypass the two-layer permission check by overriding the visibility and
-    # checker ports with always-allow fakes.
     class _AlwaysMember(MembershipVisibility):
         async def is_member(self, *, user_id: object, community_id: object) -> bool:
             return True
@@ -1469,9 +1418,8 @@ class TestAssignEndpoint:
         assert resp.status_code == 409
 
     def test_assign_properties_write_failure_is_503(self) -> None:
-        # The server.properties write failed after the assignment committed (issue
-        # #4496): the 503 the other working-set writes answer, not a generic 500
-        # (issue #2458), and audited, as the assignment stands.
+        # The server.properties write failed after the assignment committed: the 503 the
+        # other working-set writes answer, and audited, as the assignment stands.
         uc = _FakeUseCase(error=WorkingSetSeedFailedError("nope"))
         recorder = RecordingAuditRecorder()
         app = _assignment_app(assign=uc, recorder=recorder)
@@ -1487,8 +1435,8 @@ class TestAssignEndpoint:
         ]
 
     def test_assign_properties_read_outage_is_503(self) -> None:
-        # The server.properties READ hit a store outage (issue #3233). It runs
-        # before the assignment is upserted, so nothing changed.
+        # The server.properties READ hit a store outage. It runs before the assignment
+        # is upserted, so nothing changed.
         uc = _FakeUseCase(error=ServerFileStorageUnavailableError("nope"))
         recorder = RecordingAuditRecorder()
         app = _assignment_app(assign=uc, recorder=recorder)
@@ -1504,7 +1452,7 @@ class TestAssignEndpoint:
 
 class TestUnassignEndpoint:
     def test_unassign_store_outage_is_503(self) -> None:
-        # Reading or clearing server.properties hit a store outage (issue #3233).
+        # Reading or clearing server.properties hit a store outage.
         # Both precede the row's delete, so the assignment stands and unassigning
         # again is all the caller has to do.
         uc = _FakeUseCase(error=ServerFileStorageUnavailableError("nope"))
@@ -1560,9 +1508,9 @@ def test_a_server_that_is_not_quiescent_is_409_and_denied(
     route: str, operation: str, error: type[Exception], reason: str
 ) -> None:
     # Not at rest; at rest, but the stop still holds its Worker for the final
-    # snapshot, which would publish over the server.properties rewrite (issue
-    # #3998); or its delete got past its prune (issue #4813). Each refusal is
-    # audited DENIED against the server (issue #5031).
+    # snapshot, which would publish over the server.properties rewrite;
+    # or its delete got past its prune. Each refusal is
+    # audited DENIED against the server.
     uc = _FakeUseCase(error=error("nope"))
     recorder = RecordingAuditRecorder()
     if route == "assign":
@@ -1586,7 +1534,7 @@ def test_a_server_that_is_not_quiescent_is_409_and_denied(
 @pytest.mark.parametrize("route", ["assign", "unassign"])
 def test_a_server_properties_the_change_takes_past_4_mib_is_413(route: str) -> None:
     # The server.properties the change writes would be past 4 MiB, as written
-    # or after the server's next start (issue #5125): the reason a file edit
+    # or after the server's next start: the reason a file edit
     # and an import answer for that file, not the pack upload's too_large.
     uc = _FakeUseCase(error=FileTooLargeError("server-id"))
     recorder = RecordingAuditRecorder()
@@ -1611,7 +1559,7 @@ def test_a_server_properties_java_7_or_8_reads_another_pack_in_is_422(
     route: str,
 ) -> None:
     # A Java the server may run on would read the pack keys otherwise than the
-    # change writes them (issue #5120): the reason and key the files API
+    # change writes them: the reason and key the files API
     # answers for that file. Nothing changed, so nothing is audited.
     uc = _FakeUseCase(error=PlatformManagedKeyError("resource-pack"))
     recorder = RecordingAuditRecorder()
@@ -1646,7 +1594,7 @@ class TestGetAssignmentEndpoint:
 
     def test_get_unassigned_200_null(self) -> None:
         # "No pack assigned" is a normal state of a valid server, not a missing
-        # resource: return 200 with a null body, not 404 (issue #2238).
+        # resource: 200 with a null body, not 404.
         uc = _FakeUseCase(result=None)
         app = _assignment_app(get_assignment=uc)
         with TestClient(app) as client:  # type: ignore[arg-type]
@@ -1662,13 +1610,10 @@ class TestGetAssignmentEndpoint:
         assert resp.status_code == 404
 
 
-# --- the upload reads the pack as a stream (issue #3365) --------------------
-#
 # The upload reads the part where the request spooled it, a chunk at a time, to
 # validate it, repack it when its pack.mcmeta is not at the root, hash it and
-# store it. It used to read the whole part into memory first, then each entry
-# whole, then the repacked pack whole. The pack wraps everything in a folder, so
-# it is repacked, and stores random bytes, so it is as large as what it holds.
+# store it. The pack wraps everything in a folder, so it is repacked, and stores random
+# bytes, so it is as large as what it holds.
 
 _STREAMED_BYTES = 48 * 1024 * 1024
 # The most the upload may hold at once: a few of its 1 MiB reads, the zip

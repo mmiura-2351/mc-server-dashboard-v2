@@ -74,7 +74,7 @@ class TestWorkingSetPresent:
 
 
 class TestSanitizePluginFilename:
-    """Filenames are reduced to a safe basename to prevent zip-slip (#1400)."""
+    """Filenames are reduced to a safe basename to prevent zip-slip."""
 
     def test_normal_filename_unchanged(self) -> None:
         assert sanitize_plugin_filename("my-plugin-1.0.jar") == "my-plugin-1.0.jar"
@@ -89,7 +89,7 @@ class TestSanitizePluginFilename:
         assert sanitize_plugin_filename("a/b\\c.jar") == "c.jar"
 
     # A catalog's file name never went through the upload rule, so the sanitizer
-    # replaces each character that rule refuses (issue #3957).
+    # replaces each character that rule refuses.
     @pytest.mark.parametrize(
         "filename",
         [
@@ -128,7 +128,7 @@ class TestSanitizePluginFilename:
 
 
 class TestIsGeyserPlugin:
-    """Geyser detection drives the bedrock_port lifecycle (issue #1541)."""
+    """Geyser detection drives the bedrock_port lifecycle."""
 
     @staticmethod
     def _plugin(
@@ -167,13 +167,13 @@ class TestIsGeyserPlugin:
         assert is_geyser_plugin(self._plugin(mod_identifier="geyser-spigot"))
 
     def test_fabric_manifest_id_matches(self) -> None:
-        # Geyser-Fabric's fabric.mod.json ``id`` (issue #1910): a locally-uploaded
-        # Geyser-Fabric jar is detected symmetrically with the catalog route.
+        # Geyser-Fabric's fabric.mod.json ``id``: a locally-uploaded Geyser-Fabric jar
+        # is detected symmetrically with the catalog route.
         assert is_geyser_plugin(self._plugin(mod_identifier="geyser-fabric"))
 
     def test_neoforge_manifest_id_matches(self) -> None:
-        # Geyser-NeoForge's neoforge.mods.toml ``modId`` (issue #1910); also the id
-        # a Forge-family server detects, whose parser reads the NeoForge descriptor.
+        # Geyser-NeoForge's neoforge.mods.toml ``modId``; also the id a Forge-family
+        # server detects, whose parser reads the NeoForge descriptor.
         assert is_geyser_plugin(self._plugin(mod_identifier="geyser_neoforge"))
 
     def test_modrinth_project_id_matches(self) -> None:
@@ -183,9 +183,8 @@ class TestIsGeyserPlugin:
         assert is_geyser_plugin(self._plugin(source_project_id="geyser"))
 
     def test_modrinth_signal_is_loader_agnostic(self) -> None:
-        # Detection is loader-independent by design (issue #1589): the one
-        # Modrinth Geyser project serves every loader, so a mod-loader install
-        # is still detected. Guards against a future "scope to Paper" regression.
+        # Detection is loader-independent by design: the one Modrinth Geyser project
+        # serves every loader, so a mod-loader install is still detected.
         assert is_geyser_plugin(
             self._plugin(source_project_id="geyser", loader_type=LoaderType.MOD)
         )
@@ -196,8 +195,7 @@ class TestIsGeyserPlugin:
         )
 
     def test_unrelated_fabric_mod_does_not_match(self) -> None:
-        # A genuine, unrelated Fabric/Forge mod id must not trip Geyser detection
-        # now that mod-loader manifest ids are recognized (issue #1910).
+        # A genuine, unrelated Fabric/Forge mod id must not trip Geyser detection.
         assert not is_geyser_plugin(self._plugin(mod_identifier="fabric-api"))
 
     def test_floodgate_is_not_the_detection_key(self) -> None:
@@ -209,7 +207,7 @@ class TestIsGeyserPlugin:
 
 
 class TestHasEnabledGeyser:
-    """The shared tunnel-dispatch / response-gate predicate (issues #1544, #1555)."""
+    """The shared tunnel-dispatch / response-gate predicate."""
 
     @staticmethod
     def _plugin(
@@ -270,11 +268,11 @@ class TestHasEnabledGeyser:
         assert has_enabled_geyser(plugins) is False
 
     def test_true_when_enabled_geyser_fabric(self) -> None:
-        # A locally-uploaded Geyser-Fabric jar drives the predicate too (#1910).
+        # A locally-uploaded Geyser-Fabric jar drives the predicate too.
         plugins = [self._plugin(mod_identifier="geyser-fabric", enabled=True)]
         assert has_enabled_geyser(plugins) is True
 
     def test_true_when_enabled_geyser_neoforge(self) -> None:
-        # ...as does a Geyser-NeoForge jar (issue #1910).
+        # ...as does a Geyser-NeoForge jar.
         plugins = [self._plugin(mod_identifier="geyser_neoforge", enabled=True)]
         assert has_enabled_geyser(plugins) is True

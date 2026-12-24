@@ -1,8 +1,7 @@
-"""Plugin-cache GC lifespan gating (issue #1403).
+"""Plugin-cache GC lifespan gating.
 
 The GC task must start whenever a plugin cache store exists, regardless of
-``control.enabled``.  Before the fix it was nested under the control-plane
-block, so ``control.enabled=false`` silently skipped it — leaking blobs.
+``control.enabled``.
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""Upload filenames, sent the way an attacker can send them (issues #3907, #3922).
+"""Upload filenames, sent the way an attacker can send them.
 
 Every multipart upload that keeps the part's ``filename`` (the resource-pack
 upload, the plugin upload and the file upload) is tested against the same
@@ -93,10 +93,10 @@ def refused_filenames(ext: str, *, max_bytes: int = 255) -> list[object]:
             id=f"{over}-utf8-bytes",
         ),
         # The line and paragraph separators (Unicode ``Zl`` and ``Zp``) break the
-        # line the name is shown on, as a control character does (issue #3988).
+        # line the name is shown on, as a control character does.
         pytest.param(_quoted(f"a\u2028b{ext}"), None, id="u+2028"),
         pytest.param(_quoted(f"a\u2029b{ext}"), None, id="u+2029"),
-        # The Unicode noncharacters (issue #3922): XML 1.0 cannot carry U+FFFE or
+        # The Unicode noncharacters: XML 1.0 cannot carry U+FFFE or
         # U+FFFF, and the object store lists its keys in XML.
         pytest.param(_quoted(f"a\ufffeb{ext}"), None, id="u+fffe"),
         pytest.param(_quoted(f"a\uffffb{ext}"), None, id="u+ffff"),
@@ -127,7 +127,7 @@ def accepted_filenames(ext: str, *, max_bytes: int = 255) -> list[object]:
             "あ" * ((max_bytes - len(ext)) // 3) + ext, id="utf8-under-the-limit"
         ),
         # Beside the noncharacter ranges, and an unassigned code point: of category
-        # Cn, only the noncharacters are refused (issue #3922).
+        # Cn, only the noncharacters are refused.
         pytest.param(f"a\ufdcfb\ufdf0c\ufffdd{ext}", id="beside-noncharacters"),
         pytest.param(f"a\u0378b{ext}", id="unassigned"),
     ]

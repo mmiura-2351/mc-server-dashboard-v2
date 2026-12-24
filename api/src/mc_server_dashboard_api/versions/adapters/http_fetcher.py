@@ -1,13 +1,11 @@
 """httpx2-backed :class:`JsonFetcher` (FR-VER-2).
 
-The single module touching httpx2 at the transport edge (the grpcio/aioboto3
-precedent: the network library is confined to one adapter). A non-2xx response or
-a transport error becomes a :class:`FetchError` so the retry/cache wrapper can
-decide between a retry, a cached fallback, or surfacing catalog-unavailable.
+A non-2xx response or a transport error becomes a :class:`FetchError` so the retry/cache
+wrapper can decide between a retry, a cached fallback, or surfacing catalog-unavailable.
 
-The body is **streamed** and capped at :data:`MAX_MANIFEST_BYTES` of decoded
-bytes, the same pattern as :class:`HttpxJarFetcher`, so a runaway, hostile, or
-highly compressed response is aborted mid-stream instead of buffered whole.
+The body is **streamed** and capped at :data:`MAX_MANIFEST_BYTES` of decoded bytes, the
+same pattern as :class:`HttpxJarFetcher`, so a runaway, hostile, or highly compressed
+response is aborted mid-stream instead of buffered whole.
 """
 
 from __future__ import annotations
@@ -27,14 +25,13 @@ from mc_server_dashboard_api.versions.domain.fetcher import (
     JsonFetcher,
 )
 
-# A bounded per-request timeout so a hung source cannot stall a request thread.
+# Bounds each connect, read and write, so a source that goes silent fails the fetch.
 _TIMEOUT = httpx2.Timeout(10.0)
 
 # Hard ceiling on a single manifest/catalog document, counted on decoded bytes.
-# The largest document the catalogs fetch is Fabric's per-game loader list
-# (``meta.fabricmc.net/v2/versions/loader/<game>``, ~0.6 MB in late 2026; the
-# vanilla manifest is ~0.3 MB and Forge's maven-metadata.xml ~0.2 MB). 10 MiB
-# leaves over 15x headroom for growth and matches the Modrinth adapter's JSON cap.
+# The largest document the catalogs fetch is Fabric's per-game loader list (~0.6 MB in
+# late 2026). 10 MiB leaves over 15x headroom for growth and matches the Modrinth
+# adapter's JSON cap.
 MAX_MANIFEST_BYTES = 10 * 1024 * 1024
 
 

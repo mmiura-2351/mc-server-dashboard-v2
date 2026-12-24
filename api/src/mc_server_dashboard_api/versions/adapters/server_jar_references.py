@@ -1,16 +1,13 @@
 """Bind the versions :class:`LiveJarReferences` seam to the servers repository.
 
-An adapter-layer composition across bounded contexts (mirroring the versions
-``JarPool`` -> storage ``JarStore`` binding): the versions *domain*/*application*
-never import the servers context, so this adapter — bound only in the wiring — reads
-the resolved-JAR content key off every server row's ``config`` blob
+The versions *domain*/*application* may not import the servers context, so this adapter
+reads the resolved-JAR content key off every server row's ``config`` blob
 (``resolved_jar_sha256``, the field ``StartServer`` records) and returns the set of
-distinct keys. That set is the JAR-pool GC's live reference set (#293).
+distinct keys. That set is the JAR-pool GC's live reference set.
 
-A bounded scan of all server rows. The GC runs daily (or on a platform-admin
-trigger), so loading the aggregates through the servers ``UnitOfWork`` — the same
-read path the data-plane resolved-JAR lookup uses — is acceptable and keeps the
-servers-side query logic in the one place that owns it.
+Each call loads every server row through the servers ``UnitOfWork``. A GC pass makes one
+call, and one more before each delete. That is acceptable for a pass that runs daily by
+default, or on a platform-admin trigger.
 """
 
 from __future__ import annotations

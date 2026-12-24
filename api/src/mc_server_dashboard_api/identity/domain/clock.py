@@ -1,9 +1,7 @@
 """The ``Clock`` Port: the source of the current time for the domain.
 
-A Port so use cases never read the wall clock directly, keeping them
-deterministic and testable (TESTING.md Section 4). The interface lives in the
-identity context as its first consumer (tokens, FR-AUTH-2); a later context that
-needs time can promote it to a shared location without changing its shape.
+Use cases never read the wall clock directly, so tests can fix the time
+(TESTING.md Section 4).
 """
 
 from __future__ import annotations
