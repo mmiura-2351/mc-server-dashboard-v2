@@ -483,6 +483,35 @@ describe("App route guards", () => {
       ).not.toBeInTheDocument();
     });
 
+    it("never shows the community as not found on the way out of a delete (#5514)", async () => {
+      const alpha = { id: "alpha", name: "Alpha" };
+      const release = ownerDeleting(
+        [alpha, { id: "beta", name: "Beta" }],
+        [alpha],
+      );
+      renderAt("/communities/beta/settings#general");
+      await screen.findByRole("button", {
+        name: t("communitySettings.general.deleteButton"),
+      });
+      // Every node the page adds, also one gone again before a query runs.
+      const added: string[] = [];
+      const observer = new MutationObserver((records) => {
+        for (const { addedNodes } of records) {
+          for (const node of addedNodes) added.push(node.textContent ?? "");
+        }
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+
+      await deleteCommunity("Beta");
+      await screen.findByRole("heading", { name: t("page.dashboard") });
+      release();
+      observer.disconnect();
+
+      const shown = added.join(" ");
+      expect(shown).toContain(t("communitySettings.general.deleted"));
+      expect(shown).not.toContain(t("community.notFound.title"));
+    });
+
     it("shows a deleted community's settings as gone on Back (#5514)", async () => {
       const alpha = { id: "alpha", name: "Alpha" };
       const release = ownerDeleting(
