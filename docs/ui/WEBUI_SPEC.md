@@ -2411,13 +2411,14 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   `command_expired` says the host was busy with other work and did not get to
   the action in time, so it was not applied and the operator tries again
   (Section 2, "A command the host did not get to"). It is the same message on
-  every verb, because what it reports holds on each: the host never ran that
-  command, so nothing was half-done and retrying is safe. A restart leaves
-  nothing pending, so the restart message below would be wrong. A start
-  stays pending on its Worker for the reconciler, whether its start command or
-  its hydrate expired, since the answer does not rule out an instance there
-  ([`CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 5), so a retry
-  answers `invalid_transition`. Start therefore has its own message: the start
+  every verb except start, because what it reports holds on each: the host
+  never ran that command, so nothing was half-done and retrying is safe. A
+  restart leaves nothing pending, so the restart message below would be wrong.
+  Start has its own message, since a start stays pending on its Worker for the
+  reconciler, whether its start command or its hydrate expired: the answer does
+  not rule out an instance there
+  ([`CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 5), and a retry
+  answers `invalid_transition`. That message says the start
   stays pending, the system retries it on that host, and stopping the server
   cancels it (#3923). The controls offer Stop there, whether the server reads
   `unknown` or `stopped` (Section 6, the controls). A stop
@@ -2509,9 +2510,11 @@ backend support; the tab body also self-guards with an "unsupported" notice).
 - **A Worker the API names `not_connected`** (the `worker_state` member of a
   lifecycle 503, [`AUTH_API.md`](../app/AUTH_API.md) Section 2) gets its own
   stop and restart messages. The unconfirmed ones fit a Worker that is
-  connected and may still finish the command. A Worker that is not connected
-  gets no automatic recovery: the reconciler skips its servers until it
-  returns, and nothing moves them on its own
+  connected and may still finish the command. A server that should be running
+  gets no automatic recovery while its Worker is not connected: the reconciler
+  skips it until the Worker returns, and nothing moves it on its own. A server
+  under a stop intent is released from that Worker, without a final snapshot,
+  once `reconciler.grace_seconds` lapses
   ([CONFIGURATION.md](../app/CONFIGURATION.md#56-divergence-reconciler)
   Section 5.6, "A Worker that never reconnects"). The stop message says the
   host is not reachable and the stop still stands: the system resumes the

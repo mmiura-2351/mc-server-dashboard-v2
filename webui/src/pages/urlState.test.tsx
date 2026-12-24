@@ -1,7 +1,8 @@
 /**
- * Unit tests for the URL-driven view-state hooks (#514): the active tab lives in
- * the hash, the page offset in `?offset=N`, both drive history so Back restores
- * the prior view. History is simulated with MemoryRouter + a navigate(-1) probe.
+ * Unit tests for the URL-driven view-state hooks: the active tab lives in the
+ * hash, the page offset in `?offset=N`, and both drive history so Back restores
+ * the prior view. History is simulated with MemoryRouter and a navigate(-1)
+ * probe.
  */
 
 import { fireEvent, render, screen } from "@testing-library/react";
@@ -386,8 +387,6 @@ describe("useFilterParams", () => {
   });
 });
 
-// ── File browser params (#1484) ───────────────────────────────────────────────
-
 function FileBrowserProbe() {
   const [{ dir, file }, setParams] = useFileBrowserParams();
   const loc = useLocation();
@@ -518,7 +517,6 @@ describe("useFileBrowserParams", () => {
     fireEvent.click(screen.getByText("go-world"));
     expect(screen.getByTestId("dir").textContent).toBe("world");
 
-    // Replace the current entry instead of pushing a new one.
     fireEvent.click(screen.getByText("replace-config"));
     expect(screen.getByTestId("dir").textContent).toBe("config");
 
@@ -542,8 +540,6 @@ describe("useFileBrowserParams", () => {
     expect(screen.getByTestId("dir").textContent).toBe("");
   });
 });
-
-// ── WAI-ARIA tab helpers (issue #1216) ────────────────────────────────────────
 
 describe("tabId / panelId", () => {
   it("produces deterministic ids for tabs and panels", () => {

@@ -66,8 +66,8 @@ export type AtRestWriteRefusal = "not_at_rest" | "server_assigned";
  * where it accepts one: the one rule the at-rest write controls gate on (the
  * Files, Plugins and Backups restore tabs, the resource pack and the Settings
  * save), and the export, a manual backup and the Settings delete, which the
- * API holds the same way (issues #4146, #3876). It is the API's `Server.is_quiescent()` gate, in the order
- * `not_quiescent_error` names it (issue #3998).
+ * API holds the same way. It is the API's `Server.is_quiescent()` gate, in the
+ * order `not_quiescent_error` names it.
  *
  * - `not_at_rest`: running, transitional or under a running intent
  *   ({@link atRest}). Each surface names its own remedy, stopping the server.
@@ -76,8 +76,8 @@ export type AtRestWriteRefusal = "not_at_rest" | "server_assigned";
  * - `server_assigned`: at rest, but a Worker is still `assigned`. The stop
  *   holds it until the final snapshot settles, and that snapshot would publish
  *   over the write (409 `server_assigned`). The controls show held, with the
- *   reason, until the release frame frees them (issue #4003).
- * - `null`: at rest and released. The write may be made.
+ *   reason, until the release frame frees them.
+ * - `null`: at rest and released.
  */
 export function atRestWriteRefusal(
   state: ObservedState,
@@ -89,15 +89,15 @@ export function atRestWriteRefusal(
   return null;
 }
 
-/** Why the Worker a stop still holds refused its final snapshot (#4054). */
+/** Why the Worker a stop still holds refused its final snapshot. */
 export type FinalSnapshotRefusal = "busy" | "unavailable";
 
 /**
  * The server's `final_snapshot_refusal`, or `null` for none. The API records
- * one only while a stop holds its Worker and clears it with the release
- * (#4054), so a refusal means the server is held for that snapshot, with no
- * bound, until a retry of it succeeds or someone releases the server without
- * it (#4056). A value this client does not know reads as none.
+ * one only while a stop holds its Worker and clears it with the release, so a
+ * refusal means the server is held for that snapshot, with no bound, until a
+ * retry of it succeeds or someone releases the server without it. A value this
+ * client does not know reads as none.
  */
 export function finalSnapshotRefusal(
   value: string | null | undefined,
@@ -107,14 +107,14 @@ export function finalSnapshotRefusal(
 
 /**
  * Whether the API releases the server without its final snapshot
- * (`…/release-without-snapshot`, #4055): at rest under a stopped intent, still
+ * (`…/release-without-snapshot`): at rest under a stopped intent, still
  * assigned, and held by a refusal or by final snapshots that keep meeting the
- * end of the host's session (`final_snapshot_failure` is `session_ended`,
- * #4007). It is that route's precondition, so the release is offered where the
- * API accepts it, but for one window: after a database outage failed the write
- * of a refused stop's refusal for a server awaiting its hydrate, the API accepts
- * the release on its memory of that write, which the read does not carry, until
- * the next stop sent to the server writes the refusal (#4643).
+ * end of the host's session (`final_snapshot_failure` is `session_ended`).
+ *
+ * The API accepts one release this does not offer: when a database outage
+ * failed the write of a refused stop's refusal, for a server awaiting its
+ * hydrate, the API holds the refusal in memory and the server read does not
+ * carry it.
  */
 export function releaseWithoutSnapshotApplies(
   state: ObservedState,
@@ -130,9 +130,9 @@ export function releaseWithoutSnapshotApplies(
 
 /**
  * The reason beside a control a stop's Worker still holds (409
- * `server_assigned`, #4003): worded by the refusal when the Worker refused the
- * final snapshot, since then the wait has no bound (#4057), and the neutral
- * reason while that snapshot has yet to settle.
+ * `server_assigned`): worded by the refusal when the Worker refused the final
+ * snapshot, since then the wait has no bound, and the neutral reason while that
+ * snapshot has yet to settle.
  */
 export function serverAssignedKey(
   refusal: FinalSnapshotRefusal | null,
@@ -142,20 +142,20 @@ export function serverAssignedKey(
     : `common.serverHeld.${refusal}`;
 }
 
-/** The server detail's held notice for a refusal (#4057). */
+/** The server detail's held notice for a refusal. */
 export function heldNoticeKey(refusal: FinalSnapshotRefusal): TranslationKey {
   return `serverDetail.held.${refusal}`;
 }
 
 /**
  * Whether the server has yet to converge on its intent — the "applying…" hint
- * (WEBUI_SPEC.md 6.4). A running intent is reached only by `running`. A
- * stopped intent is reached by any at-rest state — a server that crashed under
- * it is as settled as a stopped one (#3285) — once no Worker is `assigned`:
- * while one is, the stop is still finishing (its final snapshot and the
- * release, or for an `unknown` server the stop itself) and the API refuses a
- * start. The live status frames carry every release, so the assignment is as
- * fresh as the states (#3818).
+ * (WEBUI_SPEC.md 6.4). A running intent is reached only by `running`. A stopped
+ * intent is reached by any at-rest state — a server that crashed under it is as
+ * settled as a stopped one — once no Worker is `assigned`: while one is, the
+ * stop is still finishing (its final snapshot and the release, or for an
+ * `unknown` server the stop itself) and the API refuses a start. The live
+ * status frames carry every release, so the assignment is as fresh as the
+ * states.
  */
 export function converging(
   state: ObservedState,
@@ -170,10 +170,10 @@ export function converging(
 
 /**
  * The crash reasons the reconciler does not restart, as the next attempt fails
- * the same way (CONFIGURATION.md Section 5.6, issue #3281). The API reports
- * its rule as `crash_not_restarted`; a crashed status frame carries only the
- * reason, so the live hooks derive the flag from this set. It mirrors the
- * API's `NOT_RESTARTED_CRASH_REASONS` (`value_objects.py`), which is not in the
+ * the same way (CONFIGURATION.md Section 5.6). The API reports its rule as
+ * `crash_not_restarted`; a crashed status frame carries only the reason, so the
+ * live hooks derive the flag from this set. It mirrors the API's
+ * `NOT_RESTARTED_CRASH_REASONS` (`value_objects.py`), which is not in the
  * OpenAPI document; `api/tests/servers/test_entities.py` pins the two together.
  */
 export const NOT_RESTARTED_CRASH_REASONS: ReadonlySet<string> = new Set([
@@ -182,11 +182,11 @@ export const NOT_RESTARTED_CRASH_REASONS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Whether the server is down on a crash the reconciler leaves alone (issue
- * #3281): crashed under a running intent, with `crash_not_restarted` set.
- * Nothing converges it until the operator stops and starts it, so neither the
- * detail header nor a dashboard row marks it as applying, and the crash banner
- * says it is not restarted automatically.
+ * Whether the server is down on a crash the reconciler leaves alone: crashed
+ * under a running intent, with `crash_not_restarted` set. The operator's stop
+ * and start is the way out, so neither the detail header nor a dashboard row
+ * marks it as applying, and the crash banner says it is not restarted
+ * automatically.
  */
 export function crashNotRestarted(
   state: ObservedState,
@@ -198,7 +198,7 @@ export function crashNotRestarted(
 
 /**
  * The four semantic buckets the dashboard state filter groups the raw states
- * into (#2239). `other` folds together the transitional states and `unknown`.
+ * into.
  */
 export type StateBucket = "running" | "stopped" | "crashed" | "other";
 
@@ -273,26 +273,26 @@ export type StartRefusal =
   "creation_incomplete" | "invalid_transition" | "transition_conflict";
 
 /**
- * Why the API would refuse a start, or `null` where it accepts one, by its
- * StartServer entry guard (`servers/application/lifecycle.py`). The guard reads
- * whether the creation has finished, the intent and the assignment, never the
- * observed state, and so does this: the one rule the detail header and the
- * dashboard rows gate Start on (issue #3860).
+ * Why the API would refuse a start for the server's creation, intent or
+ * assignment, or `null` where none of them refuses it: the one rule the detail
+ * header and the dashboard rows gate Start on. The API's guard
+ * (`servers/application/lifecycle.py`) never reads the observed state, and
+ * neither does this. It also refuses a server whose delete did not finish and
+ * one whose working set a Worker holds torn, which this does not read.
  *
  * - `creation_incomplete`: the server's create seed or import has not
- *   finished (issue #4068). The guard checks it first. Start shows disabled,
- *   with the incomplete-creation notice as its reason.
+ *   finished. The guard checks it first. Start shows disabled, with the
+ *   incomplete-creation notice as its reason.
  * - `invalid_transition`: a running intent. Start is not offered.
  * - `transition_conflict`: a stopped intent whose Worker is still assigned.
  *   The stop has not finished: a drain's grace window, a stop left half-done,
- *   or the final snapshot before the release (issue #3818). Start shows
- *   disabled, with that reason.
+ *   or the final snapshot before the release. Start shows disabled, with that
+ *   reason.
  * - `null`: a stopped intent with no Worker assigned. Start is offered whatever
  *   the server reads. A `starting`, `running`, `stopping` or `restarting` there
  *   is one no Worker reports on any more and nothing else converges, so Start
  *   is the way out. If the server is in fact still live on a Worker the row no
- *   longer names, the start can place a second instance on another Worker
- *   (issue #3740).
+ *   longer names, the start can place a second instance on another Worker.
  *
  * `startGuard.json` lists the API's answer for every (desired, observed,
  * assigned) row of a server whose creation has finished; this function and
@@ -317,25 +317,22 @@ export function startRefusal(
  * Under a running intent, stop also applies to a crashed or unknown server, and
  * restart to an unknown one. Restart does not apply to a crashed one: the
  * Worker holds no live instance, so the API refuses it (409
- * `server_not_running`) and the reconciler restarts the server on its own
- * (issue #3419). With no Worker `assigned` (a start the reconciler has yet to
- * place) stop applies to a stopped, crashed or unknown server: the API
- * withdraws the intent, with no Worker to tell (issue #3815). Not to a running
- * one: the stopped intent would keep reading running, with no Worker to report
+ * `server_not_running`). With no Worker `assigned` (a start the reconciler has
+ * yet to place) stop applies to a stopped, crashed or unknown server: the API
+ * withdraws the intent, with no Worker to tell. Not to a running one: the
+ * stopped intent would keep reading running, with no Worker to report
  * otherwise, and nothing converges that. With a Worker `assigned` stop also
  * applies to a stopped server: a start that Worker kept without launching it
  * reads stopped there, Start is refused, and the stop is how the operator gives
- * the start up. The API stops it on the Worker and releases the server
- * (issue #3923).
+ * the start up. The API stops it on the Worker and releases the server.
  *
  * Under a stopped intent, stop applies exactly while a Worker is still
  * `assigned`: the API then runs the convergence the reconciler would (a drain
- * still running, or a stop left half-done), and refuses it with no Worker
- * (issue #3491). Restart never applies there: the API restarts only under a
- * running intent and refuses a stopped one (409 `invalid_transition`), even
- * while the process still runs, as in a drain's grace window. It refuses a
- * restart with no Worker assigned the same way, under either intent
- * (issue #3502).
+ * still running, or a stop left half-done), and refuses it with no Worker.
+ * Restart never applies there: the API restarts only under a running intent and
+ * refuses a stopped one (409 `invalid_transition`), even while the process
+ * still runs, as in a drain's grace window. It refuses a restart with no Worker
+ * assigned the same way, under either intent.
  */
 export function actionApplies(
   action: "stop" | "restart",
@@ -355,7 +352,6 @@ export function actionApplies(
   if (action === "restart" && (desired === "stopped" || assigned === false)) {
     return false;
   }
-  // stop / restart
   if (desired === "running" && state === "unknown") {
     return true;
   }
