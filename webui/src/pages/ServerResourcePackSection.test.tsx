@@ -37,7 +37,7 @@ vi.mock("../api/client.ts", async () => {
 });
 
 // Only `downloadFile` is stubbed; the rest of the module stays real so the
-// exports the detail page reaches for (`saveUrlAs`) survive the mock (#2359).
+// export the detail page reaches for (`saveUrlAs`) survives the mock.
 const mockDownload = vi.hoisted(() => ({ downloadFile: vi.fn() }));
 vi.mock("../api/download.ts", async () => {
   const actual =
@@ -117,7 +117,7 @@ function routeGet(
       if (opts.assignmentError !== undefined) {
         return Promise.reject(opts.assignmentError);
       }
-      // "No pack assigned" is a 200 with a null body, not a 404 (issue #2238).
+      // "No pack assigned" is a 200 with a null body, not a 404.
       return Promise.resolve(assignment);
     }
     if (path === "/api/resource-packs") {
@@ -187,7 +187,6 @@ afterEach(() => {
 
 describe("ServerResourcePackSection — assignment load error", () => {
   it("shows the load error and suppresses assignment controls", async () => {
-    // Simulate a 500 error (non-404) on the assignment endpoint.
     routeGet({ assignmentError: new ApiError(500, {}) });
     await openSettings();
 
@@ -337,26 +336,21 @@ describe("ServerResourcePackSection — assign flow", () => {
     mockApi.post.mockResolvedValue(ASSIGNMENT);
     await openSettings();
 
-    // Only the section button exists before the dialog opens.
     fireEvent.click(
       await screen.findByRole("button", {
         name: t("serverDetail.resourcePack.assign"),
       }),
     );
 
-    // The dialog shows pack list in a select
     const select = await screen.findByRole("combobox");
     expect(select).toBeInTheDocument();
 
-    // Submit is disabled until a pack is selected
     const submit = dialogSubmit();
     expect(submit).toBeDisabled();
 
-    // Select a pack
     fireEvent.change(select, { target: { value: PACK.id } });
     expect(submit).not.toBeDisabled();
 
-    // Submit
     fireEvent.click(submit);
 
     await waitFor(() =>
@@ -387,10 +381,9 @@ describe("ServerResourcePackSection — assign flow", () => {
     const select = await screen.findByRole("combobox");
     fireEvent.change(select, { target: { value: PACK.id } });
 
-    // Check require
     fireEvent.click(screen.getByRole("checkbox"));
 
-    // Set prompt — find the text input inside the dialog, not the settings form
+    // The text input inside the dialog, not one of the settings form's.
     const dialog = screen.getByRole("dialog");
     const promptInput = dialog.querySelector(
       'input[type="text"]',
@@ -445,12 +438,10 @@ describe("ServerResourcePackSection — unassign flow", () => {
       }),
     );
 
-    // Confirmation dialog appears
     expect(
       screen.getByText(t("serverDetail.resourcePack.removeDialog.body")),
     ).toBeInTheDocument();
 
-    // Confirm
     fireEvent.click(removeConfirm());
 
     await waitFor(() =>
@@ -472,7 +463,6 @@ describe("ServerResourcePackSection — unassign flow", () => {
 
     fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
 
-    // Dialog closed, no API call
     expect(
       screen.queryByText(t("serverDetail.resourcePack.removeDialog.body")),
     ).not.toBeInTheDocument();
@@ -525,8 +515,8 @@ describe("ServerResourcePackSection — unsettled mutation errors", () => {
 });
 
 describe("ServerResourcePackSection — server.properties past 4 MiB", () => {
-  // The change would take server.properties past 4 MiB, as written or after
-  // the next start, and the API refused it before anything changed (#5125).
+  // The change would take server.properties past 4 MiB, as written or after the
+  // next start, and the API refused it before anything changed.
   it.each([
     ["assign", null],
     ["unassign", ASSIGNMENT],
@@ -570,9 +560,9 @@ describe("ServerResourcePackSection — server.properties past 4 MiB", () => {
 });
 
 describe("ServerResourcePackSection — a pack an older Java would misread", () => {
-  // After the change, an older Java would read a pack or another
-  // platform-managed key in server.properties otherwise, and the API refused
-  // it before anything changed (#5120, #5128).
+  // After the change, a Java the server may run on would misread a pack or
+  // another platform-managed key in server.properties, and the API refused it
+  // before anything changed.
   it.each([
     ["assign", null],
     ["unassign", ASSIGNMENT],
@@ -619,9 +609,9 @@ describe("ServerResourcePackSection — a pack an older Java would misread", () 
 });
 
 describe("ServerResourcePackSection — storage failure", () => {
-  // Writing or reading server.properties failed, and the same action is safe
-  // to retry (#3278): the assign's write answers 503 seed_failed, the reads and
-  // the unassign's write 503 storage_unavailable.
+  // Writing or reading server.properties failed, and the same action is safe to
+  // retry: the assign's write answers 503 seed_failed, the reads and the
+  // unassign's write 503 storage_unavailable.
   it.each([
     ["seed_failed", "assign", null],
     ["storage_unavailable", "unassign", ASSIGNMENT],
@@ -666,7 +656,7 @@ describe("ServerResourcePackSection — storage failure", () => {
   );
 
   it("shows the assignment an assign's 503 seed_failed committed", async () => {
-    // The assignment commits before the server.properties write (#4496).
+    // The assignment commits before the server.properties write.
     routeGet({ assignment: null });
     mockApi.post.mockImplementation(async () => {
       routeGet({ assignment: ASSIGNMENT });
@@ -689,8 +679,8 @@ describe("ServerResourcePackSection — storage failure", () => {
 
 describe("ServerResourcePackSection — a server the stop still holds", () => {
   // A stop holds its Worker until the final snapshot settles, and the API
-  // refuses an assign or unassign until the release (409 server_assigned,
-  // #3998): the actions are held, with the reason (#4003).
+  // refuses an assign or unassign until the release (409 server_assigned): the
+  // actions are held, with the reason.
   const held = { assigned_worker_id: "worker-a" };
 
   function packCard() {
@@ -728,7 +718,7 @@ describe("ServerResourcePackSection — a server the stop still holds", () => {
     },
   );
 
-  // A refusal hold has no bound, so the hint names the refusal (#4057).
+  // A refusal hold has no bound, so the hint names the refusal.
   it("names the refusal a held server is held for", async () => {
     routeGet({
       srv: { ...held, final_snapshot_refusal: "busy" },
@@ -774,8 +764,8 @@ describe("ServerResourcePackSection — a server the stop still holds", () => {
     ).not.toBeInTheDocument();
   });
 
-  // The cache showed the server released when the API found it assigned
-  // (#3998): the toast names the release, not stopping the server (#4003).
+  // The cache showed the server released when the API found it assigned: the
+  // toast names the release, not stopping the server.
   it.each([
     ["assign", null],
     ["unassign", ASSIGNMENT],
@@ -827,11 +817,9 @@ describe("ServerResourcePackSection — version < 1.17 option wiring", () => {
       }),
     );
 
-    // The pack select should still be present
     const select = await screen.findByRole("combobox");
     expect(select).toBeInTheDocument();
 
-    // Checkbox and text input should NOT be present
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
     const dialog = screen.getByRole("dialog");
     expect(dialog.querySelector('input[type="text"]')).not.toBeInTheDocument();
@@ -849,7 +837,6 @@ describe("ServerResourcePackSection — version < 1.17 option wiring", () => {
     mockApi.post.mockResolvedValue(ASSIGNMENT);
     await openSettings();
 
-    // Open the assign (change) dialog
     fireEvent.click(
       await screen.findByRole("button", {
         name: t("serverDetail.resourcePack.change"),

@@ -3,10 +3,10 @@ import type { UploadProgress } from "../api/client.ts";
 
 /**
  * Tracks bytes-uploaded / total and elapsed time for a single upload, shared by
- * every upload site (issue #1207). `start(total)` arms it with the file size
- * and records the start time; `onProgress` is the {@link UploadProgress}
- * callback handed to `postFormWithProgress`; `reset` returns it to idle. The
- * derived `percent` and `elapsedMs` drive the shared `UploadProgress` bar.
+ * every upload site. `start(total)` arms it with the file size and records the
+ * start time; `onProgress` is the {@link UploadProgress} callback handed to
+ * `postFormWithProgress`; `reset` returns it to idle. The derived `percent` and
+ * `elapsedMs` drive the shared `UploadProgress` bar.
  *
  * State is held at module scope so it survives component unmount/remount cycles
  * (e.g. tab switches). React is kept in sync via `useSyncExternalStore`.
@@ -27,13 +27,12 @@ export interface UploadProgressState {
   onProgress: UploadProgress;
   reset: () => void;
   /**
-   * Abort the in-flight upload and reset the progress state (issue #1780).
-   * `undefined` once `loaded` reaches `total`, so no surface that shows the bar
-   * offers Cancel then (#4996): once the whole body is sent the API runs the
-   * request to its end, so an abort would only hide its outcome (#4827,
-   * #5009). A batch of requests reports its bytes so that `total` is reached
-   * only by its last request's body, and its Cancel leaves a request whose
-   * body is sent to its answer (#5022).
+   * Abort the in-flight upload and reset the progress state. `undefined` once
+   * `loaded` reaches `total`, so no surface that shows the bar offers Cancel
+   * then: once the whole body is sent the API runs the request to its end, so
+   * an abort would only hide its outcome. A batch of requests reports its bytes
+   * so that `total` is reached only by its last request's body, and its Cancel
+   * leaves a request whose body is sent to its answer.
    */
   cancel: (() => void) | undefined;
 }
@@ -102,7 +101,7 @@ function resetUpload() {
   emitChange();
 }
 
-/** Abort the in-flight XHR and reset progress (issue #1780). */
+/** Abort the in-flight XHR and reset progress. */
 function cancelUpload() {
   abortController.abort();
   resetUpload();

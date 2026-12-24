@@ -29,7 +29,6 @@ function apiConstants(): [string, string][] {
 
 describe("operationLabel", () => {
   it("maps a known operation code to its human-readable label", () => {
-    // The mapped label is dictionary copy, not the raw code.
     expect(operationLabel("server:start")).toBe(
       t("communitySettings.audit.op.server:start"),
     );
@@ -65,8 +64,8 @@ describe("operationLabel", () => {
     );
   });
 
-  // The release of a held server without its final snapshot is recorded
-  // apart from a stop (#4055), so the audit list names it (#4057).
+  // The release of a held server without its final snapshot is recorded apart
+  // from a stop, so the audit list names it.
   it("maps the release without the final snapshot", () => {
     expect(operationLabel("server:release_without_snapshot")).toBe(
       t("communitySettings.audit.op.server:release_without_snapshot"),
@@ -85,7 +84,7 @@ describe("operationLabel", () => {
   });
 
   // Every code the API records has a label in both languages, so a new code
-  // cannot reach the audit table as its raw value (#4154).
+  // cannot reach the audit table as its raw value.
   it("labels every operation code the API records, in en and ja", () => {
     const codes = apiConstants()
       .filter(([name]) => !name.startsWith("TARGET_"))
@@ -124,7 +123,7 @@ describe("targetTypeLabel", () => {
   });
 
   // Every target type the API records has a label in both languages, like the
-  // operation codes above (#4290).
+  // operation codes above.
   it("labels every target type the API records, in en and ja", () => {
     const types = apiConstants()
       .filter(([name]) => name.startsWith("TARGET_"))
@@ -152,7 +151,6 @@ describe("applyAuditParams", () => {
     });
     expect(params.has("since")).toBe(true);
     expect(params.has("until")).toBe(true);
-    // Must be valid ISO 8601 (parseable without throwing).
     expect(() =>
       new Date(params.get("since") ?? "").toISOString(),
     ).not.toThrow();

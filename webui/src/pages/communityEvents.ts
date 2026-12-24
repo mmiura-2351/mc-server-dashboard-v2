@@ -3,17 +3,17 @@
  *
  * A thin wrapper over the shared {@link EventsSocketClient} core
  * (`eventsSocket.ts`) for the dashboard's one community-scoped events stream
- * (`WS /communities/{cid}/events`, STATUS only). The core owns the socket
- * lifecycle (connect, backoff reconnect, reconnect-on-rotate, teardown); this
- * module supplies the community URL and parses the API's status frames, its
- * server-set frames (a server created or deleted, #3308), the status snapshot
- * it sends on subscribe and after every gap that dropped status or the server
- * set, and the GAP marker
- * (the client fell behind and frames were dropped).
+ * (`WS /communities/{cid}/events`). The core owns the socket lifecycle
+ * (connect, backoff reconnect, reconnect-on-rotate, teardown); this module
+ * supplies the community URL and parses the API's frames: status, operator
+ * notices, server-set changes (a server created or deleted), the status
+ * snapshot it sends on subscribe and after every gap that dropped status or the
+ * server set, and the GAP marker (the client fell behind and frames were
+ * dropped).
  *
  * This module carries no React or TanStack Query: the caller supplies callbacks
- * for status frames and the degraded transitions, so the dashboard hook can
- * patch the query cache without entangling this client.
+ * for the frames and the degraded transitions, so the dashboard hook can patch
+ * the query cache without entangling this client.
  */
 
 import type { components } from "../api/schema";
@@ -33,25 +33,23 @@ import {
   retentionOf,
 } from "./serverEvents.ts";
 
-// Re-exported for the existing tests / callers that import it from here.
+// Re-exported for the tests.
 export { backoffDelayMs };
 
 type ScheduleAction = components["schemas"]["ScheduleAction"];
 
 /**
- * A STATUS frame from the community stream (`_community_frame` in events.py).
- * It sets the server state fields it carries: an observed transition carries
- * `state`, a change of the server's intent carries `desiredState` (#3428), a
- * placement or release carries `assignedWorkerId`, `null` once released
- * (#3818), a refusal of the stop's final snapshot carries
- * `finalSnapshotRefusal`, which a release clears to `null` (#4054), and a
- * write of the backup retention policy carries `backupRetention`, `null` once
- * cleared (#4169), the end of the server's creation carries
- * `creationIncomplete: false` (#4068), and a write of one of its backup
- * schedules carries `hasEnabledBackupSchedule` (#4167). A `crashed` transition
- * also carries the
- * crash reason the Worker classified, `""` when none, which decides whether
- * the reconciler leaves the crash alone (#3281).
+ * A STATUS frame from the community stream (`_community_frame` in the API's
+ * fleet/api/events.py). It sets the server state fields it carries: an observed
+ * transition carries `state`, a change of the server's intent carries
+ * `desiredState`, a placement or release carries `assignedWorkerId`, `null`
+ * once released, a refusal of the stop's final snapshot carries
+ * `finalSnapshotRefusal`, which a release clears to `null`, a write of the
+ * backup retention policy carries `backupRetention`, `null` once cleared, the
+ * end of the server's creation carries `creationIncomplete: false`, and a write
+ * of one of its backup schedules carries `hasEnabledBackupSchedule`. A
+ * `crashed` transition also carries the crash reason the Worker classified,
+ * `""` when none, which decides whether the reconciler leaves the crash alone.
  */
 export interface StatusEvent {
   serverId: string;
@@ -67,10 +65,10 @@ export interface StatusEvent {
 
 /**
  * One server of the status snapshot: its observed state and, when the API
- * reports them, its desired state (#3428), assigned Worker (#3818), whether
- * the reconciler leaves its crash alone (#3281), the final-snapshot refusal
- * (#4054), the backup retention policy (#4169), whether its creation has
- * yet to finish (#4068) and whether it has an enabled backup schedule (#4167).
+ * reports them, its desired state, assigned Worker, whether the reconciler
+ * leaves its crash alone, the final-snapshot refusal, the backup retention
+ * policy, whether its creation has yet to finish and whether it has an enabled
+ * backup schedule.
  */
 export interface SnapshotEntry {
   serverId: string;
@@ -85,14 +83,13 @@ export interface SnapshotEntry {
 }
 
 /**
- * A NOTIFICATION frame from the community stream (`EventStream.NOTIFICATION`,
- * issue #1836): an operator notice about a scheduled action (#1838), as the
- * fields a UI words it from (#3909); `server_id` rides the community frame
- * (null for a server-agnostic notice). A `schedule_failed` notice carries how
- * the action ended, `failure`, or `unknown` when it may have run (#3660); a
- * `schedule_recovered` one ends a run of them (#2269). A `schedule_skipped`
- * one is a backup skipped because the store is low (#4151). `detail` is the
- * API's own English text, `""` when it has none.
+ * A NOTIFICATION frame from the community stream (`EventStream.NOTIFICATION`):
+ * an operator notice about a scheduled action, as the fields a UI words it
+ * from; `server_id` rides the community frame (null for a server-agnostic
+ * notice). A `schedule_failed` notice carries how the action ended, `failure`,
+ * or `unknown` when it may have run; a `schedule_recovered` one ends a run of
+ * them. A `schedule_skipped` one is a backup skipped because the store is low.
+ * `detail` is the API's own English text, `""` when it has none.
  */
 export type NotificationEvent = {
   serverId: string | null;
@@ -117,9 +114,8 @@ function isScheduleAction(value: unknown): value is ScheduleAction {
 }
 
 /**
- * A SERVERS frame from the community stream (#3308): a server of the
- * community was created or deleted. The server rides the community frame's
- * `server_id`.
+ * A SERVERS frame from the community stream: a server of the community was
+ * created or deleted. The server rides the community frame's `server_id`.
  */
 export interface ServerSetEvent {
   serverId: string;
@@ -127,10 +123,9 @@ export interface ServerSetEvent {
 }
 
 /**
- * A parsed community-stream frame: a routable STATUS, a NOTIFICATION, a
- * SERVERS change, the status SNAPSHOT (every server's observed and desired
- * state, sent on subscribe and after every gap that dropped status, #1795), or
- * the GAP marker.
+ * A parsed community-stream frame: a STATUS, a NOTIFICATION, a SERVERS change,
+ * the status SNAPSHOT (every server's state fields, sent on subscribe and after
+ * every gap that dropped status or the server set), or the GAP marker.
  */
 export type CommunityFrame =
   | ({ kind: "status" } & StatusEvent)
@@ -140,7 +135,7 @@ export type CommunityFrame =
   | { kind: "gap" };
 
 export interface CommunityEventsCallbacks {
-  /** A parsed STATUS frame for a known server in this community. */
+  /** A parsed STATUS frame. */
   onStatus: (event: StatusEvent) => void;
   /** The status snapshot: the states of every server in the community. */
   onSnapshot: (servers: SnapshotEntry[]) => void;
@@ -164,11 +159,10 @@ function eventsUrl(communityId: string): string {
 }
 
 /**
- * Parse a wire frame into a {@link CommunityFrame}, or null when it is neither
- * a routable STATUS/NOTIFICATION frame nor the GAP marker (an unknown stream or
- * a malformed body). The GAP marker is server-agnostic (`server_id` is null): it
- * means frames were dropped for an unknown set of servers, so the caller must
- * reconcile the whole list.
+ * Parse a wire frame into a {@link CommunityFrame}, or null for an unknown
+ * stream or a malformed body. The GAP marker is server-agnostic (`server_id` is
+ * null): it means frames were dropped for an unknown set of servers, so the
+ * caller must reconcile the whole list.
  */
 export function parseCommunityFrame(raw: string): CommunityFrame | null {
   let frame: unknown;
@@ -305,12 +299,10 @@ function parseServerSet(
 }
 
 /**
- * Parse a SNAPSHOT frame's `{servers: [{server_id, state, desired_state,
- * assigned_worker_id, crash_not_restarted, final_snapshot_refusal,
- * backup_retention, creation_incomplete, has_enabled_backup_schedule}]}`
- * payload. A malformed entry
- * rejects the whole frame: a partial snapshot would misreport the community's
- * server set.
+ * Parse a SNAPSHOT frame's payload, a `{servers: [...]}` whose entries carry
+ * the {@link SnapshotEntry} fields in the API's snake_case names. A malformed
+ * entry rejects the whole frame: a partial snapshot would misreport the
+ * community's server set.
  */
 function parseSnapshot(payload: unknown): CommunityFrame | null {
   if (typeof payload !== "object" || payload === null) {

@@ -1,11 +1,10 @@
 /**
- * Server detail — Plugins tab (issue #1153).
+ * Server detail — Plugins tab.
  *
- * Installed plugins list with enable/disable, remove, update actions. Local
- * jar upload for plugin installation. Modrinth catalog search and install with
- * version selector. Dependency viewer per plugin. Server state awareness
- * (read-only when running, mutations require stopped server). Full permission
- * gating (plugin:read, plugin:manage).
+ * Installed plugins list with enable/disable, remove, update and side actions.
+ * Local jar upload. Modrinth catalog search and install with version selector.
+ * Dependency viewer per plugin. Every change needs the server at rest and
+ * released, and plugin:manage; reading needs plugin:read.
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -67,8 +66,10 @@ function supportsPlugins(serverType: string): boolean {
   return serverType !== "vanilla";
 }
 
-// Geyser detection mirrors the backend is_geyser_plugin (issue #1541): the
-// case-insensitive manifest identifier, OR the Modrinth Geyser project id/slug.
+// The backend's is_geyser_plugin (servers/domain/plugin.py), narrowed to the
+// Paper build: the case-insensitive manifest identifier, OR the Modrinth Geyser
+// project id/slug. The backend also knows the Fabric and NeoForge builds'
+// identifiers; the hint this decides shows on a Paper server only.
 const GEYSER_MOD_IDENTIFIERS = new Set(["geyser-spigot"]);
 const GEYSER_MODRINTH_PROJECT_IDS = new Set(["wKkoqHrH", "geyser"]);
 
@@ -80,7 +81,7 @@ function isGeyserPlugin(p: PluginResponse): boolean {
   );
 }
 
-/** The loader-aware content noun in its three grammatical forms (#1320). */
+/** The loader-aware content noun in its three grammatical forms. */
 interface ContentNoun {
   plural: string;
   singular: string;
@@ -110,19 +111,19 @@ function nameOfPlugin(plugins: PluginResponse[], modId: string): string {
   return match?.display_name ?? modId;
 }
 
-/** Human label for a plugin side (issue #1308). */
+/** Human label for a plugin side. */
 function sideLabel(side: string): string {
   if (side === "server") return t("plugins.side.server");
   if (side === "client") return t("plugins.side.client");
   return t("plugins.side.both");
 }
 
-/** Human label for a plugin's provenance (issue #1934). */
+/** Human label for a plugin's provenance. */
 function sourceLabel(source: string): string {
   if (source === "modrinth") return t("plugins.source.modrinth");
   if (source === "geyser") return t("plugins.source.geyser");
-  // Provenance lost in a backup restore (issue #2059): labelled distinctly so it
-  // never reads as a manual Local upload it is not.
+  // Provenance lost in a backup restore: labelled distinctly so it never reads
+  // as a manual Local upload it is not.
   if (source === "unknown") return t("plugins.source.unknown");
   return t("plugins.source.local");
 }
@@ -137,7 +138,7 @@ export function ServerPluginsTab({
   can: Can;
 }) {
   const serverId = server.id;
-  // Loader-aware content noun (Plugins vs Mods) for this server (#1320).
+  // Loader-aware content noun (Plugins vs Mods) for this server.
   const noun = contentNoun(server.server_type);
   const tn = (key: TranslationKey) => applyNoun(t(key), noun);
   const { showToast } = useToast();
@@ -154,8 +155,8 @@ export function ServerPluginsTab({
 
   const state = normalizeState(server.observed_state);
   const desired = normalizeState(server.desired_state);
-  // Every change needs the server at rest and released: a stop holds its
-  // Worker until the final snapshot settles (409 server_assigned, #3998).
+  // Every change needs the server at rest and released: a stop holds its Worker
+  // until the final snapshot settles (409 server_assigned).
   const writeRefusal = atRestWriteRefusal(
     state,
     desired,
@@ -165,9 +166,9 @@ export function ServerPluginsTab({
 
   const showError = (error: unknown, operation: PluginJarOperation) => {
     if (onForbidden(error)) return;
-    // An enable / disable / side change is committed before the jar miss
-    // (#3437): refetch so the row shows the state that stands. A plugin the
-    // API no longer has leaves the list the same way (#4530).
+    // An enable / disable / side change is committed before the jar miss:
+    // refetch so the row shows the state that stands. A plugin the API no
+    // longer has leaves the list the same way.
     if (
       error instanceof ApiError &&
       (error.reason === "plugin_jar_missing" || error.reason === "not_found")
@@ -191,14 +192,12 @@ export function ServerPluginsTab({
     queryClient.invalidateQueries({
       queryKey: pluginValidationKey(communityId, serverId),
     });
-    // The server read's Bedrock address follows the enabled Geyser copies
-    // (#4775), and the page header renders it.
+    // The server read's Bedrock address follows the enabled Geyser copies, and
+    // the page header renders it.
     queryClient.invalidateQueries({
       queryKey: serverKey(communityId, serverId),
     });
   };
-
-  // -- Queries --
 
   const listQuery = useQuery({
     queryKey: pluginsKey(communityId, serverId),
@@ -213,8 +212,8 @@ export function ServerPluginsTab({
       ),
   });
 
-  // Deployment's Bedrock discovery flag (issue #1543). The meta query is
-  // shared with the create/detail pages via react-query's cache.
+  // The deployment's Bedrock discovery flag. The meta query is shared with the
+  // create/detail pages via react-query's cache.
   const metaQuery = useQuery({
     queryKey: ["meta"],
     queryFn: ({ signal }) => api.get("/api/meta", { signal }),
@@ -245,8 +244,6 @@ export function ServerPluginsTab({
         { signal },
       ),
   });
-
-  // -- Mutations --
 
   const enableMutation = useMutation({
     mutationFn: (plugin: PluginResponse) =>
@@ -352,8 +349,8 @@ export function ServerPluginsTab({
   });
 
   // The ZIP is built incrementally with no Content-Length, so an oversize mod
-  // set trips the download cap mid-stream. That is not an ApiError, so it
-  // needs its own size-bearing message (#2355).
+  // set trips the download cap mid-stream. That is not an ApiError, so it needs
+  // its own size-bearing message.
   const onModpackError = (error: unknown) => {
     if (error instanceof DownloadTooLargeError) {
       showToast(
@@ -379,7 +376,7 @@ export function ServerPluginsTab({
     onError: onModpackError,
   });
 
-  // The same mods as a Modrinth modpack (#4990), streamed the same way.
+  // The same mods as a Modrinth modpack, streamed the same way.
   const downloadMrpackMutation = useMutation({
     mutationFn: () =>
       downloadFile(
@@ -420,8 +417,6 @@ export function ServerPluginsTab({
     },
   });
 
-  // -- Guards --
-
   if (!supportsPlugins(server.server_type)) {
     return <p className="sub">{t("plugins.unsupported")}</p>;
   }
@@ -434,7 +429,7 @@ export function ServerPluginsTab({
   }
   // Error only when there is nothing to show (initial load failed). A failed
   // background refetch retains `data`, so the cached list keeps rendering
-  // through transient API blips (#1805).
+  // through transient API blips.
   if (listState.kind === "error") {
     return <p className="field-error">{tn("plugins.loadError")}</p>;
   }
@@ -455,11 +450,10 @@ export function ServerPluginsTab({
   const hasClientMods = plugins.some(
     (p) => p.enabled && (p.side === "client" || p.side === "both"),
   );
-  // Side column + client modpack download are mod-loader features (issue #1342).
+  // Side column + client modpack download are mod-loader features.
   const showSide = isModLoader(server.server_type);
-  // The `.mrpack` route names a loader for these types only
-  // (`LOADER_SERVER_TYPES` in servers/application/mrpack.py) and answers 422
-  // for any other, NeoForge included (#4990).
+  // The `.mrpack` route names a loader for these types only (`LOADER_IDS` in
+  // servers/application/mrpack.py) and answers 422 for any other.
   const showMrpack =
     hasClientMods &&
     (server.server_type === "fabric" || server.server_type === "forge");
@@ -684,8 +678,8 @@ export function ServerPluginsTab({
             refresh();
           }}
           onClose={() => setResolveOpen(false)}
-          // An apply that stopped partway keeps the deps it installed (#3317):
-          // refetch so they show.
+          // An apply that stopped partway keeps the deps it installed: refetch
+          // so they show.
           onError={(error) => {
             onError(error);
             refresh();
@@ -695,8 +689,6 @@ export function ServerPluginsTab({
     </section>
   );
 }
-
-// ── Plugin row with inline actions + dependency expander ──────────────────
 
 function PluginRow({
   plugin,
@@ -788,7 +780,7 @@ function PluginRow({
             </button>
             {/* The Update button only renders when an update is available. Render
                 an inert, hidden placeholder of the same width otherwise so the
-                following actions stay column-aligned across rows (#1320). */}
+                following actions stay column-aligned across rows. */}
             {hasUpdate && updateVersion !== null ? (
               <button
                 type="button"
@@ -813,7 +805,7 @@ function PluginRow({
             </button>
             {/* The Dependencies button only applies to Modrinth plugins. Render
                 an inert, hidden placeholder of the same width otherwise so the
-                Disable/Remove buttons stay column-aligned across rows (#1320). */}
+                Disable/Remove buttons stay column-aligned across rows. */}
             {plugin.source === "modrinth" ? (
               <button
                 type="button"
@@ -844,8 +836,6 @@ function PluginRow({
     </>
   );
 }
-
-// ── Dependencies view ─────────────────────────────────────────────────────
 
 function DependenciesView({
   communityId,
@@ -879,7 +869,7 @@ function DependenciesView({
   }
   // Error only when there is nothing to show (initial load failed). A failed
   // background refetch retains `data`, so the cached list keeps rendering
-  // through transient API blips (#1805).
+  // through transient API blips.
   if (queryState.kind === "error") {
     return <p className="field-error">{t("plugins.error.generic")}</p>;
   }
@@ -909,8 +899,6 @@ function DependenciesView({
     </ul>
   );
 }
-
-// ── Dependency / compatibility validation checklist (issue #1307) ─────────
 
 function PluginValidationChecklist({
   validation,
@@ -1007,12 +995,10 @@ function PluginValidationChecklist({
   );
 }
 
-// ── Dependency auto-resolution modal (issue #1309) ────────────────────────
-
 /**
  * A plan row's dependency label. A manifest and a catalog dependency can share
- * an id (#5019): where the plan holds both, each row for that id, in whichever
- * section, says which kind it is.
+ * an id: where the plan holds both, each row for that id, in whichever section,
+ * says which kind it is.
  */
 function dependencyLabel(
   sharedIds: Set<string>,
@@ -1063,7 +1049,6 @@ function PluginResolveModal({
     onError,
   });
 
-  // Compute the plan once when the modal opens.
   const runPlan = planMutation.mutate;
   useEffect(() => {
     runPlan();
@@ -1090,7 +1075,7 @@ function PluginResolveModal({
 
   const plan = planMutation.data;
   const entries = plan?.entries ?? [];
-  // The ids the plan holds both a manifest and a catalog entry for (#5019).
+  // The ids the plan holds both a manifest and a catalog entry for.
   const catalogIds = new Set(
     entries.filter((e) => e.kind === "catalog").map((e) => e.dep_identifier),
   );
@@ -1102,8 +1087,8 @@ function PluginResolveModal({
   const imports = entries.filter(
     (e) => e.status === "needs_import" && !e.blocked && e.will_import !== null,
   );
-  // An entry blocked only because blocked imports require it (#1304) shows in
-  // no list: only a conflict of its own lists a blocked entry (#5028).
+  // An entry blocked only because blocked imports require it shows in no list:
+  // only a conflict of its own lists a blocked entry.
   const satisfied = entries.filter(
     (e) => e.status === "already_satisfied" && !e.blocked,
   );
@@ -1111,8 +1096,8 @@ function PluginResolveModal({
   const unresolvable = entries.filter(
     (e) => e.status === "unresolvable" && !e.blocked,
   );
-  // Installed, but only on disabled plugins (issue #4744): each line names a
-  // disabled plugin to enable, once, however many deps it provides.
+  // Installed, but only on disabled plugins: each line names a disabled plugin
+  // to enable, once, however many deps it provides.
   const toEnable = [
     ...new Set(
       entries
@@ -1128,8 +1113,8 @@ function PluginResolveModal({
         <p className="sub">{t("plugins.resolve.loading")}</p>
       ) : (
         <div className="plugins-resolve">
-          {/* A plan request that failed left no plan (#4780): say so, and keep
-              the all-clear for a plan that found nothing to do. */}
+          {/* A plan request that failed left no plan: say so, and keep the
+              all-clear for a plan that found nothing to do. */}
           {planMutation.isError && (
             <p className="field-error">{t("plugins.error.generic")}</p>
           )}
@@ -1266,8 +1251,6 @@ function PluginResolveModal({
   );
 }
 
-// ── Modrinth catalog browser modal ────────────────────────────────────────
-
 function ModrinthBrowser({
   communityId,
   serverId,
@@ -1295,7 +1278,6 @@ function ModrinthBrowser({
   const [query, setQuery] = useState("");
   const [selectedProject, setSelectedProject] = useState<string | null>(null);
 
-  // Debounce: only search after user stops typing for 400ms.
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const handleSearchChange = (value: string) => {
     setSearchInput(value);
@@ -1382,7 +1364,7 @@ function SearchResults({
   }
   // Error only when there is nothing to show (initial load failed). A failed
   // background refetch retains `data`, so the cached list keeps rendering
-  // through transient API blips (#1805).
+  // through transient API blips.
   if (searchState.kind === "error") {
     return <p className="field-error">{t("plugins.error.generic")}</p>;
   }
@@ -1421,8 +1403,6 @@ function SearchResults({
     </div>
   );
 }
-
-// ── Project detail + version picker ───────────────────────────────────────
 
 function ProjectDetailModal({
   communityId,
@@ -1494,7 +1474,6 @@ function ProjectDetailModal({
     },
   });
 
-  // Determine whether this project is already installed and which version.
   const projectId = detailQuery.data?.project.project_id ?? null;
   const installedPlugin =
     projectId !== null
@@ -1551,7 +1530,7 @@ function ProjectDetailModal({
                         }
                         // The catalog install refuses a second version of an
                         // installed project, so the row's update moves it to
-                        // this one (#4783).
+                        // this one.
                         onClick={() =>
                           installedPlugin !== undefined
                             ? onUpdate(installedPlugin, version.version_id)

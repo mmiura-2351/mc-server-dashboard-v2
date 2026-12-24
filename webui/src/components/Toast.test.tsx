@@ -477,7 +477,7 @@ describe("Toast", () => {
   });
 
   // The clock is frozen here, and a fixed Math.random makes an id built from
-  // the time and a random number the same for both toasts (#4365).
+  // the time and a random number the same for both toasts.
   it("dismisses each of two toasts raised in the same millisecond on its own", () => {
     vi.spyOn(Math, "random").mockReturnValue(0.5);
     renderToasts();
@@ -512,7 +512,7 @@ describe("Toast", () => {
     }
   });
 
-  // An Escape that cancels an IME conversion is the IME's (#3993).
+  // An Escape that cancels an IME conversion is the IME's.
   it.each([{ isComposing: true }, { keyCode: 229 }])(
     "leaves the toast up and passes on an Escape the IME is composing with (%o)",
     (composing) => {
@@ -574,7 +574,7 @@ describe("Toast", () => {
     expect(screen.getByText("Failed 4")).toBeInTheDocument();
   });
 
-  // An error the cap drops leaves a marker, so it does not go unseen (#3915).
+  // An error the cap drops leaves a marker, so it does not go unseen.
   it("marks the errors the cap drops until the last error is dismissed", () => {
     renderToasts();
     for (const n of [1, 2, 3, 4, 5]) show(`Failed ${n}`, "error");
@@ -663,8 +663,8 @@ describe("Toast", () => {
     expect(screen.getAllByRole("alert")).toHaveLength(1);
   });
 
-  // A scope names what an error is about, such as a server, so the same
-  // message about two of them stays two toasts (#3862).
+  // A scope names what an error is about, such as a server, so the same message
+  // about two of them stays two toasts.
   it("keeps the same error in different scopes apart", () => {
     renderToasts();
     show("Failed", "error", "s1");
@@ -992,7 +992,7 @@ describe("Toasts over an open modal", () => {
     );
     show("Failed", "error");
 
-    // Focus that got behind the modal (#3883), then into the stack.
+    // Focus that got behind the modal, then into the stack.
     act(() => screen.getByRole("button", { name: "Behind" }).focus());
     act(() => dismissButton("Failed").focus());
     fireEvent.click(dismissButton("Failed"));

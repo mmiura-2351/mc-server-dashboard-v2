@@ -22,9 +22,8 @@ import {
 const EMPTY: EffectivePermissions = { permissions: [], grants: [] };
 
 /**
- * The active community's effective permission set, fetched once per community
- * and cached for the session. Returns the empty set until it loads or when no
- * community is active.
+ * The active community's effective permission set. Returns the empty set until
+ * it loads or when no community is active.
  */
 function useCapabilities(): EffectivePermissions {
   const { status } = useSession();

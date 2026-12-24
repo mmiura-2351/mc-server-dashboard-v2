@@ -1,7 +1,7 @@
 /**
  * 403 mutation glue (WEBUI_SPEC.md 7.3 / 7.4).
  *
- * Later phases pass any caught error through `onForbidden(error)` in their
+ * Callers pass any caught error through `onForbidden(error)` in their
  * mutation/error handlers. On a 403 `ApiError` it:
  *   1. toasts the missing permission (named when the body carries the
  *      `permission` extension member, generic otherwise), and
