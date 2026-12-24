@@ -23,8 +23,9 @@ commondir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
 # post-checkout does nothing in a linked worktree.
 [ "$gitdir" = "$commondir" ] || exit 0
 
+# Only the short name keeps HEAD on the branch: refs/heads/main detaches it.
 branch="${2:-main}"
-if [ "${branch#refs/heads/}" != "main" ]; then
+if [ "$branch" != "main" ]; then
 	# Colour helpers (only when stderr is a terminal).
 	if [ -t 2 ]; then
 		red=$'\033[1;31m'

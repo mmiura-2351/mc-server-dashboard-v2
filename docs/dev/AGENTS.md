@@ -41,7 +41,9 @@ rebuild ships.
   branch. `MCSD_ALLOW_PRIMARY_BRANCH=1` allows it. When git has already
   autostashed uncommitted changes, a refusal would leave them where
   `git rebase --abort` does not put them back, so the rebase goes ahead. Both
-  cases print a notice: run `git checkout main` once the rebase ends.
+  cases print a notice: run `git checkout main` once the rebase ends. For a
+  branch that is already up to date git runs no `pre-rebase`: `post-checkout`
+  restores `main` instead, as for a plain checkout.
   `--no-verify` skips this hook.
 - A deploy of a release (`make update REF=vX.Y.Z`) moves the root's local
   `main` to the release's commit with `git checkout -B main <commit>`, so it

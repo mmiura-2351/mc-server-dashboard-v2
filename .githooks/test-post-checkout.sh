@@ -271,6 +271,7 @@ done
 	feature_sha="$(git -C "$repo" rev-parse HEAD)"
 	# Simulate a rebase in progress by creating the rebase-merge marker dir.
 	mkdir -p "$repo/.git/rebase-merge"
+	touch "$repo/.git/rebase-merge/head-name"
 	out="$(run_hook_stderr "$repo" "$main_sha" "$feature_sha" "1")"
 	hook_exit=0
 	(
@@ -438,6 +439,38 @@ for backend in --merge --apply; do
 		fi
 		rm -rf "$repo"
 	done
+done
+
+# git takes only the short name for the branch: this would detach HEAD.
+{
+	repo="$(make_rebase_repo)"
+	exit_code=0
+	out="$(git -C "$repo" rebase up refs/heads/main 2>&1)" || exit_code=$?
+	if [ "$exit_code" -ne 0 ] && [ "$(head_of "$repo")" = "main" ] && grep -q "REFUSED" <<< "$out"; then
+		ok "git rebase up refs/heads/main: refused, still on main"
+	else
+		fail_test "git rebase up refs/heads/main: exit=$exit_code head=$(head_of "$repo") output: $out"
+	fi
+	rm -rf "$repo"
+}
+
+# A branch that is already up to date: git runs no pre-rebase, and its autostash
+# goes back on main.
+for how in "--merge topic" "--apply topic" "--apply refs/heads/topic"; do
+	read -r backend name <<< "$how"
+	repo="$(make_rebase_repo)"
+	git -C "$repo" branch topic main
+	echo "uncommitted" >> "$repo/file.txt"
+	exit_code=0
+	out="$(git -C "$repo" rebase "$backend" --autostash main~1 "$name" 2>&1)" || exit_code=$?
+	state="$(head_of "$repo"):$(git -C "$repo" status --porcelain)"
+	if [ "$exit_code" -eq 0 ] && [ "$state" = "main: M file.txt" ] \
+	   && [ -z "$(find "$repo/.git" -maxdepth 1 -name 'rebase-*')" ] && grep -q "AUTO-RESTORE" <<< "$out"; then
+		ok "git rebase $backend --autostash of an up-to-date $name: auto-restored to main"
+	else
+		fail_test "git rebase $backend --autostash of an up-to-date $name: exit=$exit_code state='$state' output: $out"
+	fi
+	rm -rf "$repo"
 done
 
 # The refusal is for the primary checkout only.
