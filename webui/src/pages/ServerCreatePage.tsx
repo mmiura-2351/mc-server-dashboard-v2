@@ -28,6 +28,7 @@ import {
   serverImportErrorPresentation,
   surfaceFieldValidationError,
 } from "./serverCreateErrorPresentation.ts";
+import { watchBody } from "./unanswered.ts";
 import { handleTabKeyDown, panelId, tabId, useTabHash } from "./urlState.ts";
 import { useCreateOutcome } from "./useCreateOutcome.ts";
 
@@ -905,6 +906,7 @@ function ImportForm({ communityId }: { communityId: string }) {
         form.append("mc_version", choice.version);
       }
     }
+    const archiveBody = watchBody(file.size);
     try {
       const server = await trackUpload(file, (onProgress, signal) =>
         postFormWithProgress(
@@ -912,7 +914,7 @@ function ImportForm({ communityId }: { communityId: string }) {
             community_id: communityId,
           }),
           form,
-          onProgress,
+          archiveBody.watch(onProgress),
           signal,
         ),
       );
@@ -926,7 +928,12 @@ function ImportForm({ communityId }: { communityId: string }) {
         setSubmitting(false);
         return;
       }
-      handleImportError(err, showToast, fieldError(setNameError));
+      handleImportError(
+        err,
+        showToast,
+        fieldError(setNameError),
+        archiveBody.sent,
+      );
       const created = incompleteServerId(err);
       if (created !== undefined) {
         openServer(created);
@@ -1054,6 +1061,7 @@ function handleImportError(
   err: unknown,
   showToast: (m: string, k: "error") => void,
   setNameError: (m: string) => void,
+  bodySent: boolean,
 ): void {
   if (surfaceFieldValidationError(err, setNameError)) {
     return;
@@ -1063,6 +1071,7 @@ function handleImportError(
     problem?.status,
     problem?.reason,
     problem?.body,
+    bodySent,
   );
   if (target === "name") {
     setNameError(t(key));

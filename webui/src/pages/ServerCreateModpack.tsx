@@ -23,6 +23,7 @@ import {
   serverModpackErrorPresentation,
   surfaceFieldValidationError,
 } from "./serverCreateErrorPresentation.ts";
+import { watchBody } from "./unanswered.ts";
 import { useCreateOutcome } from "./useCreateOutcome.ts";
 
 // The Modpack tab of the server create wizard (WEBUI_SPEC.md 6.3): create a
@@ -138,12 +139,7 @@ export function ModpackForm({ communityId }: { communityId: string }) {
     }
     setSubmitting(true);
     setNameError(undefined);
-    // Whether the whole body went out: only a whole body can start a
-    // creation. The catalog door's body is a few bytes of JSON, so it counts
-    // as sent; an upload counts once a progress event reports every byte,
-    // counted as the progress bar counts them.
-    let bodySent = pick.source === "search";
-    let total = pick.source === "upload" ? pick.file.size : 0;
+    const packBody = watchBody(pick.source === "upload" ? pick.file.size : 0);
     const upload =
       pick.source === "upload"
         ? startUpload(pick.file.name, pick.file.size)
@@ -151,11 +147,7 @@ export function ModpackForm({ communityId }: { communityId: string }) {
     try {
       const created = await send(
         pick,
-        (sent, size) => {
-          total = size > 0 ? size : total;
-          bodySent = sent >= total;
-          upload?.onProgress(sent, size);
-        },
+        packBody.watch((sent, size) => upload?.onProgress(sent, size)),
         upload?.signal,
       ).finally(() => upload?.end());
       showToast(
@@ -184,7 +176,8 @@ export function ModpackForm({ communityId }: { communityId: string }) {
           problem?.status,
           problem?.reason,
           problem?.body,
-          bodySent,
+          // The catalog door's body is a few bytes of JSON, so it counts as sent.
+          pick.source === "search" || packBody.sent,
         );
         if (target === "name") {
           showNameError(t(key, params));

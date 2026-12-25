@@ -1012,6 +1012,11 @@ export const en = {
   "backups.error.memberNameRefused":
     "Backup not taken: the server's files have a folder nested deeper than 128 folders or a path longer than 847 bytes, which the server host cannot save. The whole backup failed, so nothing was saved. The server made that folder while it ran, and while it is there, the host's other saves of these files fail too: its automatic saves, and the save when the server stops. The Files tab cannot remove that folder: it deletes only while the server is stopped, and a stopped server's files in the tab do not include it.",
   "backups.error.generic": "Something went wrong. Please try again.",
+  // The request ended with no answer from the API, which runs it to its end.
+  "backups.error.saveNoAnswer":
+    "No answer came back, so the backup may still be being saved: a large one can take several minutes. Reload the page and check the list before you try again.",
+  "backups.error.restoreNoAnswer":
+    "No answer came back, so the backup may still be being restored: a large one can take several minutes. Check the server's files before you try again.",
   // A row action the API answers 404 not_found: the list is read again.
   "backups.error.gone": "This backup no longer exists.",
 
@@ -1699,6 +1704,8 @@ export const en = {
     "The server was created, but it was deleted before the import finished, so nothing is left. Import it again.",
   // A server folder or world from elsewhere has its jars read whole, so each is
   // held to the plugin cap.
+  "serverCreate.import.error.noAnswer":
+    "No answer came back, so the import may still be running: a large archive can take several minutes. Check the server list before you try again.",
   "serverCreate.import.tooLarge":
     "That archive is too large to import. An import takes a server whose files, with the archive's export_metadata.json, total at most 8 GiB and number fewer than 10,000, and whose server.properties stays at most 4 MiB with the new server's port and RCON settings written to it. A server folder or world from elsewhere may also hold no jar over 512 MiB in its mods/ or plugins/ folder.",
   // Modpack tab. The server takes the pack's type and version; the loader build

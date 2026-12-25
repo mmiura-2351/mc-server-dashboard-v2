@@ -151,6 +151,17 @@ describe("backupErrorDetail", () => {
   });
 });
 
+describe("a restore no answer came back for (#5751)", () => {
+  it.each([[undefined], [0], [524]])(
+    "says a status %s restore may still be running",
+    (status) => {
+      expect(backupRestoreErrorPresentation(status, undefined)).toBe(
+        "backups.error.restoreNoAnswer",
+      );
+    },
+  );
+});
+
 describe("backupRestoreErrorPresentation", () => {
   // The server moved out of stopped mid-flight: the restore message names
   // restoring, not the generic stopped-only operation.
