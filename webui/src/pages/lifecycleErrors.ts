@@ -227,6 +227,16 @@ const VERB_SPECIFIC_409_MESSAGE: Record<
   },
 };
 
+// `no_eligible_worker` is a start no Worker can take: nothing was placed or
+// dispatched, and the server stays stopped. The `worker_state` member says why.
+// Its `not_connected` keeps the plain message below, the one that says to wait;
+// waiting clears none of these.
+const NO_WORKER_503_MESSAGE: Record<string, TranslationKey> = {
+  draining: "dashboard.lifecycle.noWorkerDraining",
+  at_server_cap: "dashboard.lifecycle.noWorkerAtServerCap",
+  insufficient_memory: "dashboard.lifecycle.noWorkerInsufficientMemory",
+};
+
 // 503 reasons, which the API puts in the RFC 9457 `reason` extension member.
 const SPECIFIC_503_MESSAGE: Record<string, TranslationKey> = {
   no_eligible_worker: "dashboard.lifecycle.noEligibleWorker",
@@ -423,6 +433,13 @@ export function lifecycleErrorMessage(
     return "dashboard.stateChanged";
   }
   if (error instanceof ApiError && error.status === 503) {
+    if (
+      error.reason === "no_eligible_worker" &&
+      error.workerState !== undefined &&
+      error.workerState in NO_WORKER_503_MESSAGE
+    ) {
+      return NO_WORKER_503_MESSAGE[error.workerState];
+    }
     if (error.reason !== undefined) {
       const held =
         refusal != null || error.detail !== undefined

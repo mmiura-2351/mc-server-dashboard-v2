@@ -394,6 +394,13 @@ export const en = {
   // 503 reasons.
   "dashboard.lifecycle.noEligibleWorker":
     "No server host is available right now. If the system just restarted, wait a moment and try again.",
+  // 503 no_eligible_worker, for the worker_states that waiting does not clear.
+  "dashboard.lifecycle.noWorkerDraining":
+    "Could not start: the connected server hosts are being drained, so they take no servers. The server was not started. Ask a platform administrator to end a drain.",
+  "dashboard.lifecycle.noWorkerAtServerCap":
+    "Could not start: every available server host already runs as many servers as it takes. The server was not started. Stop another server, or ask a platform administrator to add a host.",
+  "dashboard.lifecycle.noWorkerInsufficientMemory":
+    "Could not start: no server host has enough free memory for this server's memory limit. The server was not started. Lower the memory limit in its settings, stop another server, or ask a platform administrator to add a host.",
   "dashboard.lifecycle.workerUnavailable":
     "Could not reach the server host. Please wait a moment and try again.",
   "dashboard.lifecycle.jarUnavailable":

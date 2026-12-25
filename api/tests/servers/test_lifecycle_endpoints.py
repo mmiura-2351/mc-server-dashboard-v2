@@ -78,6 +78,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandOutcome,
     CommandStatus,
     FileAccessReason,
+    NoWorkerState,
     PinnedWorkerState,
     TransferFailureReason,
     UnavailableWorkerState,
@@ -89,7 +90,6 @@ from mc_server_dashboard_api.servers.domain.errors import (
     EulaNotAcceptedError,
     InvalidLifecycleTransitionError,
     LifecycleTransitionConflictError,
-    NoEligibleWorkerError,
     ServerBusyError,
     ServerFileStorageUnavailableError,
     ServerNotFoundError,
@@ -335,14 +335,33 @@ def test_start_with_its_workers_upload_in_flight_is_409_upload_in_flight() -> No
     assert resp.json()["reason"] == "upload_in_flight"
 
 
-def test_start_no_eligible_worker_is_503() -> None:
-    app = _app(
-        member=True, allow=True, start=_FakeUseCase(error=NoEligibleWorkerError("x"))
+def test_start_no_eligible_worker_is_503_naming_the_worker_state() -> None:
+    community = uuid.uuid4()
+    server = dataclasses.replace(
+        _server(community),
+        desired_state=DesiredState.STOPPED,
+        observed_state=ObservedState.STOPPED,
     )
-    client = _client(app)
-    resp = client.post(_url(uuid.uuid4(), uuid.uuid4(), "start"))
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    cp = FakeControlPlane(place_to=None)
+    cp.no_worker_state = NoWorkerState.INSUFFICIENT_MEMORY
+    use_case = StartServer(
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        jar_provisioner=FakeJarProvisioner(),
+        store_generation=FakeStoreGenerationReader(),
+        file_store=FakeFileStore(seed_eula=True),
+    )
+    app = _app(member=True, allow=True)
+    _shared_app.dependency_overrides[get_start_server] = lambda: use_case
+
+    resp = _client(app).post(_url(community, server.id.value, "start"))
+
     assert resp.status_code == 503
     assert resp.json()["reason"] == "no_eligible_worker"
+    assert resp.json()["worker_state"] == "insufficient_memory"
 
 
 def test_a_start_its_pinned_worker_refuses_is_409_naming_the_worker_state() -> None:
