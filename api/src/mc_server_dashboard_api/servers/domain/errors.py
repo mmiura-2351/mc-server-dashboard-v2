@@ -642,8 +642,9 @@ class InsufficientStorageError(ServerError):
     or a creation from a modpack wrote the archive's members there, or the pack's
     downloads, or while a resource-pack upload wrote a nested or repacked pack.
 
-    The disk or its quota is full (``ENOSPC`` or ``EDQUOT``), before anything is
-    stored, so nothing is left behind. An operator frees space, and the
+    The disk or its quota is full (``ENOSPC`` or ``EDQUOT``), before a server, a server
+    file or a resource pack is stored. A jar that a modpack creation had already
+    downloaded stays in the plugin cache, for its GC. An operator frees space, and the
     same request then succeeds. The use case logs a WARNING naming the errno and
     the directory; the edge maps this to 507 ``insufficient_storage``.
     """

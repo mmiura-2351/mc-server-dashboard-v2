@@ -1181,9 +1181,11 @@ add up.
   upload's part is spooled, on any upload route, while a server import or a
   files upload's extract decompresses its members, while a resource-pack upload
   writes a nested or repacked pack, or while a creation from a modpack downloads
-  or unpacks the pack, the request answers 507 `insufficient_storage` (nothing is
-  created or written), and the API logs a WARNING naming the errno and the
-  directory (issues #5056, #5459, #5659). Free space and send it again.
+  or unpacks the pack, the request answers 507 `insufficient_storage`, and the
+  API logs a WARNING naming the errno and the directory (issues #5056, #5459,
+  #5659). No server, server file or resource pack is created or changed. A jar
+  that a modpack creation had already downloaded stays in the plugin cache until
+  its garbage collection. Free space and send the request again.
 - A creation from a modpack (Section 13) holds its `.mrpack` there, as an
   upload's part or, for a pack picked on Modrinth, as the API downloaded it:
   up to 512 MiB. Beside it, until the request ends, are the pack's members,

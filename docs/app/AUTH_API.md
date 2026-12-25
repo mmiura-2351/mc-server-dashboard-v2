@@ -253,8 +253,9 @@ branches on exactly one contract:
   server import or a files upload's extract decompressed its archive's members
   there, while a resource-pack upload wrote a nested or repacked pack there, or
   while a creation from a modpack wrote its pack and the files it downloads
-  there, in each case before anything is created or stored (issues #5056, #5459,
-  #5659). It carries no other member. The API logs one WARNING
+  there (issues #5056, #5459, #5659). No server, server file or resource pack is
+  created or changed. A jar that a modpack creation had already downloaded stays
+  in the plugin cache until its garbage collection. It carries no other member. The API logs one WARNING
   line naming the errno and the directory. Freeing space is the remedy; the
   same request then succeeds. A full store is not answered so: it keeps the
   answers its routes give ([`STORAGE.md`](STORAGE.md) Section 3). Any other
