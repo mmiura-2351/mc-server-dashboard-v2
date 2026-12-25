@@ -1406,7 +1406,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 - Full log stream (stdout/stderr color-keyed), follow-mode toggle, text
   filter, clear.
 - RCON input (`POST …/command`) with local history (↑/↓); command + `output`
-  echoed into the stream view, distinct styling. A command past 1,446 UTF-8
+  echoed into the stream view, distinct styling. One command runs at a time:
+  until its answer, the input keeps the focus and takes the next line, and
+  Enter and Send do nothing (#5654). A command past 1,446 UTF-8
   bytes disables Send and shows the limit beside the input (Section 2.3,
   "Console lines").
 - Disabled with hint when server not running.
@@ -1580,7 +1582,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   upload may run at once: each question is asked in turn, and its answer counts
   only for the one that asked (#5574). An overwrite question waits while any
   other dialog of the tab is open, the question about a draft included, and
-  opens once the user has closed it (#5627, #5644). Each shows a progress bar of its
+  opens once the user has closed it (#5627, #5644). A double-click on that
+  dialog's button does not answer the question that opens under it, nor the
+  question about a draft that opens in the same way (#5649). Each
+  shows a progress bar of its
   own with the file's name, and its Cancel stops that upload alone (#5625). The
   files of a drop share one bar, and a paste shows one for each file in turn;
   Cancel there also stops the files not yet sent. Every page that uploads shows
@@ -1738,6 +1743,11 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   A changed name over 100 characters shows an inline error and holds Save,
   counted as the create wizard counts it (6.3). An unchanged name is not
   sent, so a server stored with a longer name still saves (#3915).
+  A field whose value changes on the server is loaded again, over what is typed
+  in it, so a save never writes over a change made elsewhere (#1212). The other
+  fields keep what is typed. A change of only the `config` keys that a start
+  writes and the form does not show loads nothing, and what is typed while a
+  Save runs stays when it answers (#5655).
   While a server at rest still has a Worker assigned (6.4), Save and the
   resource pack's Assign / Change / Remove show disabled with the release
   reason. Save is not held while the server runs: a safe-keys-only edit
@@ -2455,8 +2465,8 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   An error may show a line under its message: an API
   `detail`, the API's own English text, shown as it is, marked as English and
   never translated. Only the Files and Backups `invalid_archive` toasts, the
-  JAR GC's `store_not_owned` toast and the dashboard's schedule notices carry
-  one (6.6, 6.7, 6.12, 6.13). An error
+  Backups `backup_unreadable` toast, the JAR GC's `store_not_owned` toast and
+  the dashboard's schedule notices carry one (6.6, 6.7, 6.12, 6.13). An error
   counts as raised again only with the same line. A
   toast is at most 32rem wide, never wider than the screen less 2rem, and its
   message wraps anywhere; the stack is at most the
