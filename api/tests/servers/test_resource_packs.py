@@ -913,7 +913,7 @@ class TestAssignResourcePack:
         assert f"resource-pack={_BASE_URL}/api/public/resource-packs/" in props
         assert "resource-pack-sha1=abc123" in props
         assert "require-resource-pack=true" in props
-        assert "resource-pack-prompt=Install this" in props
+        assert 'resource-pack-prompt="Install this"' in props
         assert "motd=hi" in props
 
         # The write falls strictly between acquire and release on the shared timeline.
@@ -964,7 +964,7 @@ class TestAssignResourcePack:
         )
         assert "resource-pack-sha1=abc123" in props
         assert "require-resource-pack=false" in props
-        assert "resource-pack-prompt=Install this" in props
+        assert 'resource-pack-prompt="Install this"' in props
 
     async def test_assign_absent_file_omits_untracked_port(self) -> None:
         # A legacy row with no tracked game_port owns no port value, so the seeded
@@ -1443,7 +1443,7 @@ async def test_a_resource_pack_door_refuses_a_server_properties_past_4_mib(
     pack_lines = (
         f"resource-pack={_BASE_URL}/api/public/resource-packs/{pack.id.value}/"
         f"{pack.filename}\nresource-pack-sha1={pack.sha1_hash}\n"
-        "require-resource-pack=true\nresource-pack-prompt=Hi\n"
+        'require-resource-pack=true\nresource-pack-prompt="Hi"\n'
     ).encode()
     props = _properties_of(
         43,
