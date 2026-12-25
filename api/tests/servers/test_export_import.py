@@ -2383,6 +2383,59 @@ async def test_import_stores_the_jars_of_an_export_in_the_plugin_cache() -> None
     assert cache.blobs == {plugin.sha256: b"\x00jar"}
 
 
+@pytest.mark.parametrize("jar", [b"other bytes", None])
+@pytest.mark.parametrize("cached", [True, False])
+async def test_an_import_keeps_no_hash_the_archive_claims(
+    jar: bytes | None, cached: bool
+) -> None:
+    # The catalog install finds a cached jar by any community's row, so a row's
+    # hashes are those of the jar stored, and none without one.
+    community, src_id = uuid.uuid4(), uuid.uuid4()
+    src_uow, src_store = FakeUnitOfWork(), FakeFileStore()
+    src_uow.servers.seed(
+        _server(community_id=community, server_id=src_id, server_type=ServerType.FABRIC)
+    )
+    src_uow.plugins.seed(
+        dataclasses.replace(
+            _plugin(server_id=src_id),
+            checksum_sha512=hashlib.sha512(b"published").hexdigest(),
+            sha256=hashlib.sha256(b"uploaded elsewhere").hexdigest(),
+        )
+    )
+    src_store.files["server.properties"] = b"motd=hi"
+    if jar is not None:
+        src_store.files["mods/fabric-api.jar"] = jar
+    export = ExportServer(uow=src_uow, clock=FakeClock(_NOW), file_store=src_store)
+    archive = await _drain(
+        (
+            await export(
+                community_id=CommunityId(community), server_id=ServerId(src_id)
+            )
+        ).stream
+    )
+
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    imp = ImportServer(
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
+        cache=FakePluginCacheStore() if cached else None,
+    )
+    server = await imp(
+        community_id=CommunityId(community),
+        name="imported",
+        content=io.BytesIO(archive),
+    )
+
+    [plugin] = await dst_uow.plugins.list_for_server(server.id)
+    assert plugin.checksum_sha512 == (
+        None if jar is None else hashlib.sha512(jar).hexdigest()
+    )
+    assert plugin.sha256 == (
+        None if jar is None or not cached else hashlib.sha256(jar).hexdigest()
+    )
+
+
 async def test_a_client_only_mod_keeps_its_jar_through_an_export() -> None:
     # The jar is no file of the source's working set, nor of the copy's: a server
     # would load it from there.

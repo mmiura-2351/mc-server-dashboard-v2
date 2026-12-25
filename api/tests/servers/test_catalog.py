@@ -2845,11 +2845,14 @@ async def test_install_from_catalog_cache_hit_skips_download_when_url_dead() -> 
     assert catalog.downloads == []
 
 
-async def test_cache_hit_verifies_sha512_rejects_corrupted_blob() -> None:
-    """A cache hit re-hashes the blob and rejects it when SHA-512 no longer matches.
+@pytest.mark.parametrize("corrupted", [True, False])
+async def test_a_cached_blob_with_another_sha512_is_a_cache_miss(
+    corrupted: bool,
+) -> None:
+    """A blob that is not the published file never decides the install.
 
-    If the cached blob is corrupted or tampered with in object storage, the cache-hit
-    path must detect the mismatch instead of silently serving bad data.
+    Either the blob was corrupted in object storage, or a row, of any community,
+    names a blob its SHA-512 is not the digest of.
     """
     uow = FakeUnitOfWork()
     server = _server()
@@ -2859,18 +2862,17 @@ async def test_cache_hit_verifies_sha512_rejects_corrupted_blob() -> None:
     version, content = _version()
     catalog = FakeCatalogProvider()
     catalog.seed_project(project, [version])
-    # Do NOT seed the file URL: if the cache hit falls through, the test fails
-    # for the wrong reason (download error instead of checksum mismatch).
+    catalog.seed_file(version.files[0].url, content)
 
     sha256 = hashlib.sha256(content).hexdigest()
     cache = FakePluginCacheStore()
-    # Seed the cache with CORRUPTED bytes under the correct sha256 key.
-    cache.blobs[sha256] = b"corrupted-blob-bytes"
+    named = sha256 if corrupted else hashlib.sha256(b"other-bytes").hexdigest()
+    cache.blobs[named] = b"other-bytes"
     # Seed the download-cache index so the cache-hit path is taken.
     prior = _plugin(
         server_id=ServerId.new(),
         checksum_sha512=version.files[0].sha512,
-        sha256=sha256,
+        sha256=named,
     )
     uow.plugins.seed(prior)
 
@@ -2881,13 +2883,16 @@ async def test_cache_hit_verifies_sha512_rejects_corrupted_blob() -> None:
         cache=cache,
         clock=FakeClock(_NOW),
     )
-    with pytest.raises(CatalogChecksumMismatchError):
-        await uc(
-            community_id=_COMMUNITY,
-            server_id=server.id,
-            project_id="proj-1",
-            version_id="ver-1",
-        )
+    plugin = await uc(
+        community_id=_COMMUNITY,
+        server_id=server.id,
+        project_id="proj-1",
+        version_id="ver-1",
+    )
+
+    assert plugin.sha256 == sha256
+    assert cache.blobs[sha256] == content
+    assert catalog.downloads == [version.files[0].url]
 
 
 async def test_cache_hit_does_not_reupload_blob() -> None:

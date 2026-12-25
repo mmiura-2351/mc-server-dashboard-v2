@@ -270,8 +270,11 @@ async def _resolve_sha512_content(
     """Resolve a file whose published integrity hash is SHA-512 (Modrinth).
 
     If a prior install recorded this version's published SHA-512 against a cached
-    SHA-256 whose blob still exists, the bytes are served from the cache and the
-    HTTP download is skipped. With ``rewrite`` the blob is written either way,
+    SHA-256 whose blob still exists and has that SHA-512, the bytes are served from
+    the cache and the HTTP download is skipped. A blob with another SHA-512 is a
+    cache miss: the row may be any community's, and the blob may have been corrupted
+    in object storage since it was cached. The download is then written over any
+    blob cached under its key. With ``rewrite`` the blob is written either way,
     which restarts its store time.
     """
 
@@ -283,16 +286,12 @@ async def _resolve_sha512_content(
     if cached_sha256 is not None:
         cached = await _read_cached(cache, cached_sha256)
         if cached is not None:
-            # The blob may have been corrupted or tampered with in object storage
-            # since it was cached.
             cached_hash = (await asyncio.to_thread(hashlib.sha512, cached)).hexdigest()
-            if cached_hash != file.sha512:
-                raise CatalogChecksumMismatchError(
-                    f"cached blob {cached_sha256} failed SHA-512 re-verification"
-                )
-            if rewrite:
-                await ingest_into_cache(cache, cached, rewrite=True)
-            return cached, cached_sha256
+            if cached_hash == file.sha512:
+                if rewrite:
+                    await ingest_into_cache(cache, cached, rewrite=True)
+                return cached, cached_sha256
+            rewrite = True
 
     content = await catalog.download_file(file.url)
     computed_hash = (await asyncio.to_thread(hashlib.sha512, content)).hexdigest()

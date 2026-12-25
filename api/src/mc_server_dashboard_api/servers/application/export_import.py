@@ -94,7 +94,10 @@ from mc_server_dashboard_api.servers.application.plugins import (
     allocate_bedrock_port_if_geyser,
 )
 from mc_server_dashboard_api.servers.application.schedules import new_schedule
-from mc_server_dashboard_api.servers.application.spooled_upload import size_of
+from mc_server_dashboard_api.servers.application.spooled_upload import (
+    hexdigest_off_loop,
+    size_of,
+)
 from mc_server_dashboard_api.servers.application.zip_entries import (
     directory_bytes,
     file_faults_kept_apart,
@@ -1591,10 +1594,12 @@ class ImportServer:
         finds: only a delete that took a lost lock removes it, and the import's server
         is then gone.
 
-        Each jar the archive holds for a row, by its path in ``jars``, is stored in the
-        plugin cache first, a client-only mod's from :data:`_CLIENT_JARS_DIR`, and
-        the row names the blob stored: the one it names in the archive is the source's,
-        which this deployment's cache may not hold. A blob already cached is written
+        Each jar the archive holds for a row, by its path in ``jars``, is hashed and
+        stored in the plugin cache first, a client-only mod's from
+        :data:`_CLIENT_JARS_DIR`, and the row takes the hashes of that jar. The hashes
+        in the archive are never used: a catalog install finds a cached jar by any
+        community's row, so a row names no jar this import did not read. A row whose
+        jar the archive lacks has no hash. A blob already cached is written
         again, so that the cache's garbage collection does not take it for an old one
         before the rows commit. A jar the cache cannot store leaves its row with no
         ``sha256``, as a restore does. The next restore stores it, but for a
@@ -1607,25 +1612,28 @@ class ImportServer:
             _deserialize_plugin(raw, server_id=server.id, now=now)
             for raw in plugin_dicts
         ]
-        if self.cache is not None:
-            for plugin in plugins:
-                member = jars.get(plugin.rel_path)
-                if plugin.side == "client":
-                    member = jars.get(_client_jar_member(plugin.rel_path), member)
-                if member is None:
-                    continue
-                try:
-                    plugin.sha256 = await ingest_into_cache(
-                        self.cache, spill.open(member), rewrite=True
-                    )
-                except PluginCacheStorageUnavailableError:
-                    _logger.warning(
-                        "the import could not store %s in the plugin cache; its row "
-                        "names no cached jar",
-                        plugin.rel_path,
-                        extra={"server_id": str(server.id.value)},
-                    )
-                    plugin.sha256 = None
+        for plugin in plugins:
+            member = jars.get(plugin.rel_path)
+            if plugin.side == "client":
+                member = jars.get(_client_jar_member(plugin.rel_path), member)
+            if member is None:
+                continue
+            plugin.checksum_sha512 = await hexdigest_off_loop(
+                spill.open(member), "sha512"
+            )
+            if self.cache is None:
+                continue
+            try:
+                plugin.sha256 = await ingest_into_cache(
+                    self.cache, spill.open(member), rewrite=True
+                )
+            except PluginCacheStorageUnavailableError:
+                _logger.warning(
+                    "the import could not store %s in the plugin cache; its row "
+                    "names no cached jar",
+                    plugin.rel_path,
+                    extra={"server_id": str(server.id.value)},
+                )
         return await add_plugin_rows(
             self.create_server.uow,
             server=server,
@@ -2306,7 +2314,8 @@ def _deserialize_plugin(
     ``provided_versions``, ``dependencies`` or ``mc_versions``, as
     :meth:`ParsedManifest.empty` has them. Its other fields, ``side`` and the catalog's
     among them, are kept as exported, so the export of a server whose row holds such an
-    id still imports.
+    id still imports. The row has neither hash: :meth:`ImportServer._import_plugins`
+    takes them from the jar.
     """
 
     filename = str(raw["filename"])
@@ -2333,8 +2342,8 @@ def _deserialize_plugin(
         source_project_id=raw.get("source_project_id"),  # type: ignore[arg-type]
         source_version_id=raw.get("source_version_id"),  # type: ignore[arg-type]
         version_number=raw.get("version_number"),  # type: ignore[arg-type]
-        checksum_sha512=raw.get("checksum_sha512"),  # type: ignore[arg-type]
-        sha256=raw.get("sha256"),  # type: ignore[arg-type]
+        checksum_sha512=None,
+        sha256=None,
         size_bytes=raw.get("size_bytes"),  # type: ignore[arg-type]
         enabled=bool(raw.get("enabled", True)),
         installed_by=None,

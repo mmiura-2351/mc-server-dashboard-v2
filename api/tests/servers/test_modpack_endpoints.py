@@ -1004,17 +1004,19 @@ def test_a_root_server_properties_that_would_pass_4_mib_is_413_and_creates_nothi
         assert env.file_store.files == {}
 
 
-@pytest.mark.parametrize("named_by_a_row", [False, True])
+@pytest.mark.parametrize("named_by_a_row", [None, b"cached jar", b"other jar"])
 def test_a_jar_already_in_the_cache_is_written_to_it_again(
-    named_by_a_row: bool,
+    named_by_a_row: bytes | None,
 ) -> None:
     env = _env()
     jar = b"cached jar"
     sha256 = _sha256(jar)
     env.cache.blobs[sha256] = jar
     env.cache.modified_at[sha256] = _NOW - dt.timedelta(minutes=59)
-    if named_by_a_row:
-        # The download cache serves a jar another server's row names.
+    if named_by_a_row is not None:
+        # The download cache serves the jar another server's row names, if it is the
+        # file the pack asks for.
+        env.cache.blobs[_sha256(named_by_a_row)] = named_by_a_row
         env.uow.plugins.seed(
             ServerPlugin(
                 id=PluginId.new(),
@@ -1029,7 +1031,7 @@ def test_a_jar_already_in_the_cache_is_written_to_it_again(
                 source_version_id=None,
                 version_number=None,
                 checksum_sha512=hashlib.sha512(jar).hexdigest(),
-                sha256=sha256,
+                sha256=_sha256(named_by_a_row),
                 size_bytes=len(jar),
                 enabled=True,
                 installed_by=None,
@@ -1044,7 +1046,7 @@ def test_a_jar_already_in_the_cache_is_written_to_it_again(
     assert resp.status_code == 201, resp.text
     assert env.cache.modified_at[sha256] == _NOW
     assert env.catalog.downloads == (
-        [] if named_by_a_row else [_url("mods/cached.jar", jar)]
+        [] if named_by_a_row == jar else [_url("mods/cached.jar", jar)]
     )
 
 
