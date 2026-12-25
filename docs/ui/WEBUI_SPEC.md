@@ -1735,6 +1735,11 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   A changed name over 100 characters shows an inline error and holds Save,
   counted as the create wizard counts it (6.3). An unchanged name is not
   sent, so a server stored with a longer name still saves (#3915).
+  A field whose value changes on the server is loaded again, over what is typed
+  in it, so a save never writes over a change made elsewhere (#1212). The other
+  fields keep what is typed. A change of only the `config` keys that a start
+  writes and the form does not show loads nothing, and what is typed while a
+  Save runs stays when it answers (#5655).
   While a server at rest still has a Worker assigned (6.4), Save and the
   resource pack's Assign / Change / Remove show disabled with the release
   reason. Save is not held while the server runs: a safe-keys-only edit
