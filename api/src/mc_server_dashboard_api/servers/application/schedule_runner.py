@@ -104,6 +104,13 @@ backup out of a keep-last retention (one of a server at rest whose store has not
 is skipped ``unchanged``). An owed retry does not run again: its occurrence had
 advanced.
 
+After a restart the API marks every running server ``unknown`` until its Worker reports
+it, which can take longer than the first tick does. So an action other than a start, on
+a server under a running intent that has not been reported since the API started, is
+deferred like a held backup, and stays so while the server is then ``starting``. The
+same bound ends it, with the skip its precondition gives, and a non-``backup``
+occurrence ends sooner, once it is stale.
+
 A run keeps the id it was given when it finished, and its row is inserted once per id.
 So when a COMMIT applied although it raised, the record retried after it writes no
 second row. A retry's skip past the bound keeps its id while its deferral stands, for
@@ -301,6 +308,22 @@ def _precondition_skip(
     return None if _is_running(server) else "server not running"
 
 
+def _unreported_since(server: Server, reset_at: dt.datetime | None) -> bool:
+    """Whether ``server`` reads ``unknown`` under a running intent only because no
+    Worker has reported it since the startup reset at ``reset_at``.
+
+    One a Worker reports ``unknown``, as after a failed stop, carries a later stamp.
+    """
+
+    return (
+        reset_at is not None
+        and server.desired_state is DesiredState.RUNNING
+        and server.observed_state is ObservedState.UNKNOWN
+        and server.assigned_worker_id is not None
+        and (server.observed_at is None or server.observed_at <= reset_at)
+    )
+
+
 def _skip_detail(exc: ServerError) -> str:
     """Sanitized skip reason for a precondition exception raced at dispatch."""
 
@@ -394,15 +417,22 @@ class ActionResult:
 class Deferred:
     """An action :class:`ExecuteScheduleAction` did not attempt, owed at the next tick.
 
-    A backup of a server at rest that a stop still holds for its final snapshot. Not an
-    outcome: the runner records no run row and does not advance, until the deferral
-    outlasts its bound (module docstring).
+    A backup of a server at rest that a stop still holds for its final snapshot, or an
+    action on a server no Worker has reported since the API started. Not an outcome: the
+    runner records no run row and does not advance, until the deferral outlasts its
+    bound (module docstring).
+
+    ``detail`` is what the skip recorded past the bound says. ``unreported`` tells the
+    second kind.
     """
 
+    detail: str = "server_assigned"
+    unreported: bool = False
 
-# What a backup deferred past the bound is recorded as, named as CreateBackup refused
-# it. No community: a skip is not audited.
-_SKIPPED_ASSIGNED = ActionResult(ScheduleRunOutcome.SKIPPED, "server_assigned", None)
+    def skipped(self) -> ActionResult:
+        """The skip past the bound. No community: a skip is not audited."""
+
+        return ActionResult(ScheduleRunOutcome.SKIPPED, self.detail, None)
 
 
 @dataclass(frozen=True)
@@ -438,6 +468,9 @@ class ExecuteScheduleAction:
     stop_server: StopServer
     restart_server: RestartServer
     create_backup: CreateBackup
+    # When the startup reset ran (:class:`ResetUnverifiableObservedStates`), or ``None``
+    # until it has.
+    startup_reset_at: Callable[[], dt.datetime | None] = lambda: None
 
     async def __call__(
         self,
@@ -446,7 +479,11 @@ class ExecuteScheduleAction:
         action: ScheduleAction,
         command: str | None,
         only_when_running: bool | None,
+        unreported: bool = False,
     ) -> ActionResult | Deferred:
+        """``unreported`` says that the action is deferred since its server had not been
+        reported after a restart of the API, so a start of it is waited out too."""
+
         async with self.uow:
             server = await self.uow.servers.get_by_id(server_id)
         if server is None:
@@ -456,6 +493,11 @@ class ExecuteScheduleAction:
         community_id = server.community_id
         reason = _precondition_skip(server, action, only_when_running=only_when_running)
         if reason is not None:
+            if action is not ScheduleAction.START and (
+                _unreported_since(server, self.startup_reset_at())
+                or (unreported and server.observed_state is ObservedState.STARTING)
+            ):
+                return Deferred(reason, unreported=True)
             return ActionResult(ScheduleRunOutcome.SKIPPED, reason, community_id)
         try:
             await self._dispatch(server, action, command)
@@ -604,8 +646,9 @@ class RunScheduleTick:
     audit: AuditRecorder
     notifier: ServerNotifier
     clock: Clock
-    # How long a backup waits on a server a stop still holds before it is recorded as
-    # skipped: the wiring passes reconciler.grace_seconds.
+    # How long an action waits on a server a stop still holds, or that no Worker has
+    # reported since the API started, before it is recorded as skipped: the wiring
+    # passes reconciler.grace_seconds.
     deferral_bound: dt.timedelta
     history_cap: int = _HISTORY_CAP
     backup_retry_delay: dt.timedelta = _BACKUP_RETRY_DELAY
@@ -627,11 +670,11 @@ class RunScheduleTick:
     _taken_retry: dict[
         ScheduleId, tuple[tuple[dt.datetime, ScheduleRunId | None], ScheduleRunId]
     ] = field(default_factory=dict)
-    # Per schedule, the backup a hold defers and when it was first deferred: the
-    # occurrence's due instant or the retry's armed one. A deferral of another instant
-    # starts over. Dropped once the deferral ends in a run or a recorded skip, or the
-    # schedule is gone.
-    _deferred: dict[ScheduleId, tuple[dt.datetime, dt.datetime]] = field(
+    # Per schedule, the action that is deferred, when it was first deferred, and why:
+    # the first is the occurrence's due instant or the retry's armed one. A deferral of
+    # another instant starts over. Dropped once the deferral ends in a run or a recorded
+    # skip, or the schedule is gone.
+    _deferred: dict[ScheduleId, tuple[dt.datetime, dt.datetime, Deferred]] = field(
         default_factory=dict
     )
     # Per schedule, the occurrence or backup retry that ran but whose record raised, and
@@ -761,6 +804,7 @@ class RunScheduleTick:
                 schedule.next_run_at,
                 lateness,
             )
+            self._deferred.pop(schedule.id, None)
             stale_result = ActionResult(
                 ScheduleRunOutcome.SKIPPED, "occurrence too stale", None
             )
@@ -791,22 +835,24 @@ class RunScheduleTick:
         # A warning step still unsent now will not fire, as the warning pass lists only
         # occurrences still ahead: its window fell between two coarse ticks, a restart
         # lost the sent-state, or the step was held while its server stayed
-        # mid-transition. Name each such step before the action runs.
+        # mid-transition. Name each such step before the action runs, once for an
+        # occurrence that is deferred.
         occurrence = schedule.next_run_at
-        if occurrence is not None:
+        if occurrence is not None and self._waiting(schedule.id, occurrence) is None:
             for step in schedule.warning_steps:
                 if (schedule.id, occurrence, step.offset_minutes) not in self._warned:
                     self._log_missed_step(schedule, step)
-        result, started_at, finished_at = await self._execute(schedule)
+        result, started_at, finished_at = await self._execute(schedule, occurrence)
         gave_up = False
         if isinstance(result, Deferred):
             assert occurrence is not None  # list_due predicate guarantees non-None
             if not self._deferral_outlived(
-                schedule, occurrence, finished_at, "occurrence"
+                schedule, occurrence, finished_at, "occurrence", result
             ):
                 return
             gave_up = True
-            result = _SKIPPED_ASSIGNED
+            why = result
+            result = why.skipped()
         else:
             # The hold, if there was one, has ended.
             self._deferred.pop(schedule.id, None)
@@ -834,7 +880,7 @@ class RunScheduleTick:
                 self._taken_retry[schedule.id] = (taken, ran.run_id)
             raise
         if gave_up:
-            self._end_deferral(schedule, "occurrence", recorded=recorded)
+            self._end_deferral(schedule, "occurrence", why, recorded=recorded)
 
     async def _settle_taken_retry(self, schedule_id: ScheduleId) -> None:
         """Put back a due retry a skip took, unless the skip's row stands for it.
@@ -986,17 +1032,20 @@ class RunScheduleTick:
         # _execute raises only before the dispatch, canonically when its first server
         # read meets a database that is down, so the retry stays armed for the next
         # tick.
-        result, started_at, finished_at = await self._execute(schedule)
+        result, started_at, finished_at = await self._execute(schedule, retry_at)
         gave_up = False
         if isinstance(result, Deferred):
-            if not self._deferral_outlived(schedule, retry_at, finished_at, "retry"):
+            if not self._deferral_outlived(
+                schedule, retry_at, finished_at, "retry", result
+            ):
                 # Not spent: nothing was attempted. A deferral within its bound has
                 # decided no skip, so the id of one decided before it started over is
                 # dropped.
                 self._backup_retry[schedule_id] = (retry_at, None)
                 return
             gave_up = True
-            result = _SKIPPED_ASSIGNED
+            why = result
+            result = why.skipped()
             # Armed until the skipped run is recorded: a record that fails leaves it to
             # the next tick, still past the bound. The skip keeps the id it got first
             # while its deferral stands, so a record whose COMMIT applied although it
@@ -1022,50 +1071,63 @@ class RunScheduleTick:
             raise
         if gave_up:
             self._backup_retry.pop(schedule_id, None)
-            self._end_deferral(schedule, "retry", recorded=recorded)
+            self._end_deferral(schedule, "retry", why, recorded=recorded)
 
     def _deferral_outlived(
-        self, schedule: Schedule, owed: dt.datetime, now: dt.datetime, what: str
+        self,
+        schedule: Schedule,
+        owed: dt.datetime,
+        now: dt.datetime,
+        what: str,
+        why: Deferred,
     ) -> bool:
-        """Note a deferred backup; whether it has been deferred past the bound.
+        """Note a deferred action; whether it has been deferred past the bound.
 
-        ``owed`` is the instant the deferred backup was due. Its first deferral is
+        ``owed`` is the instant the deferred action was due. Its first deferral is
         logged at INFO, and each later tick only checks the bound. Past it the caller
-        records the backup as skipped, then ends the deferral with
+        records the action as skipped, then ends the deferral with
         :meth:`_end_deferral`; a record that fails leaves it to the next tick, still
         past the bound.
         """
 
         deferred = self._deferred.get(schedule.id)
         if deferred is None or deferred[0] != owed:
-            self._deferred[schedule.id] = (owed, now)
+            self._deferred[schedule.id] = (owed, now, why)
             _LOG.info(
-                "schedule %s: server %s is at rest but still assigned to a "
-                "Worker; backup %s deferred until it is released, for at most %s",
+                "schedule %s: server %s %s; %s %s deferred until it is %s, "
+                "for at most %s",
                 schedule.id.value,
                 schedule.server_id.value,
+                "has not been reported since the API started"
+                if why.unreported
+                else "is at rest but still assigned to a Worker",
+                schedule.action.value,
                 what,
+                "running" if why.unreported else "released",
                 self.deferral_bound,
             )
             return False
         return now - deferred[1] > self.deferral_bound
 
-    def _end_deferral(self, schedule: Schedule, what: str, *, recorded: bool) -> None:
+    def _end_deferral(
+        self, schedule: Schedule, what: str, why: Deferred, *, recorded: bool
+    ) -> None:
         """Forget a deferral given up past the bound.
 
         ``recorded`` is :meth:`_record`'s answer: ``False`` when the schedule
-        was deleted, so no skipped run stands for the backup.
+        was deleted, so no skipped run stands for the action.
         """
 
         self._deferred.pop(schedule.id, None)
         _LOG.warning(
-            "schedule %s: server %s is still assigned to a Worker after %s; "
-            "backup %s %s",
+            "schedule %s: server %s is still %s after %s; %s %s %s",
             schedule.id.value,
             schedule.server_id.value,
+            "not running" if why.unreported else "assigned to a Worker",
             self.deferral_bound,
+            schedule.action.value,
             what,
-            "recorded as skipped (server_assigned)"
+            f"recorded as skipped ({why.detail})"
             if recorded
             else "given up; the schedule was deleted, so no run was recorded",
         )
@@ -1218,9 +1280,18 @@ class RunScheduleTick:
             step.offset_minutes,
         )
 
+    def _waiting(
+        self, schedule_id: ScheduleId, owed: dt.datetime | None
+    ) -> Deferred | None:
+        """Why the action due at owed is deferred, or None when it is not."""
+
+        deferred = self._deferred.get(schedule_id)
+        return deferred[2] if deferred is not None and deferred[0] == owed else None
+
     async def _execute(
-        self, schedule: Schedule
+        self, schedule: Schedule, owed: dt.datetime | None
     ) -> tuple[ActionResult | Deferred, dt.datetime, dt.datetime]:
+        waiting = self._waiting(schedule.id, owed)
         started_at = self.clock.now()
         execute = self.make_execute()
         result = await execute(
@@ -1228,6 +1299,7 @@ class RunScheduleTick:
             action=schedule.action,
             command=schedule.command,
             only_when_running=schedule.only_when_running,
+            unreported=waiting is not None and waiting.unreported,
         )
         finished_at = self.clock.now()
         return result, started_at, finished_at

@@ -842,6 +842,73 @@ async def test_a_backup_retry_of_a_server_a_worker_still_holds_waits_too(
     assert env.runner._deferred == {}
 
 
+def _started_at_now(env: _Env) -> None:
+    """The API started at ``_NOW``: the startup reset ran then."""
+
+    base_factory = env.runner.make_execute
+    env.runner.make_execute = lambda: replace(
+        base_factory(), startup_reset_at=lambda: _NOW
+    )
+
+
+@pytest.mark.parametrize("action", [ScheduleAction.BACKUP, ScheduleAction.COMMAND])
+@pytest.mark.parametrize("starting", [False, True])
+async def test_an_action_waits_for_a_server_not_reported_since_the_api_started(
+    action: ScheduleAction, starting: bool
+) -> None:
+    # The Worker is back 25 s after the API, past the runner's first tick. Where the
+    # Worker restarted too, the server starts again first.
+    env = _env()
+    _started_at_now(env)
+    server = _server(
+        desired=DesiredState.RUNNING, observed=ObservedState.UNKNOWN, worker=_WORKER
+    )
+    server.observed_at = _NOW
+    due = _NOW - dt.timedelta(seconds=10)
+    schedule = _schedule(
+        server,
+        action=action,
+        command="say hi" if action is ScheduleAction.COMMAND else None,
+        next_run_at=due,
+    )
+    env.uow.servers.seed(server)
+    env.uow.schedules.seed(schedule)
+
+    async def tick_reading(at: dt.timedelta, observed: ObservedState | None) -> None:
+        if observed is not None:
+            stored = env.uow.servers.by_id[server.id]
+            stored.observe(observed, _NOW + at)
+        env.clock.set(_NOW + at)
+        await env.runner.tick()
+
+    await tick_reading(dt.timedelta(seconds=20), None)
+    if starting:
+        await tick_reading(dt.timedelta(seconds=40), ObservedState.STARTING)
+    assert _runs(env, schedule) == []
+    assert env.uow.schedules.by_id[schedule.id].next_run_at == due
+
+    await tick_reading(dt.timedelta(seconds=60), ObservedState.RUNNING)
+    assert _runs(env, schedule) == [ScheduleRunOutcome.SUCCESS]
+    assert env.runner._deferred == {}
+
+
+async def test_a_server_its_worker_reports_unknown_is_not_waited_for() -> None:
+    env = _env()
+    _started_at_now(env)
+    server = _server(
+        desired=DesiredState.RUNNING, observed=ObservedState.UNKNOWN, worker=_WORKER
+    )
+    server.observed_at = _NOW + dt.timedelta(seconds=5)
+    schedule = _schedule(server, action=ScheduleAction.BACKUP, next_run_at=_NOW)
+    env.uow.servers.seed(server)
+    env.uow.schedules.seed(schedule)
+    env.clock.set(_NOW + dt.timedelta(seconds=20))
+
+    await env.runner.tick()
+
+    assert _runs(env, schedule) == [ScheduleRunOutcome.SKIPPED]
+
+
 # The row can stay held for as long as the Worker refuses the snapshot. So the
 # deferral is bounded: logged once when it begins, and past the
 # bound the backup is recorded as skipped ``server_assigned``. Hourly cron
@@ -2525,6 +2592,7 @@ async def test_advance_does_not_resurrect_a_concurrently_disabled_schedule() -> 
             action: ScheduleAction,
             command: str | None,
             only_when_running: bool | None,
+            unreported: bool = False,
         ) -> ActionResult | Deferred:
             env.uow.schedules.by_id[schedule.id] = replace(
                 env.uow.schedules.by_id[schedule.id],
@@ -2684,6 +2752,7 @@ async def test_two_due_schedules_on_different_servers_run_concurrently() -> None
                 action: ScheduleAction,
                 command: str | None,
                 only_when_running: bool | None,
+                unreported: bool = False,
             ) -> ActionResult | Deferred:
                 nonlocal max_concurrent
                 in_flight.add(server_id)
@@ -2752,6 +2821,7 @@ async def test_same_server_schedules_run_serially() -> None:
                 action: ScheduleAction,
                 command: str | None,
                 only_when_running: bool | None,
+                unreported: bool = False,
             ) -> ActionResult | Deferred:
                 key = ScheduleId(uuid.uuid4())  # unique per call
                 in_flight.add(key)
@@ -2821,6 +2891,7 @@ async def test_concurrent_cap_limits_parallel_executions() -> None:
                 action: ScheduleAction,
                 command: str | None,
                 only_when_running: bool | None,
+                unreported: bool = False,
             ) -> ActionResult | Deferred:
                 nonlocal max_concurrent, in_flight
                 in_flight += 1
@@ -4368,6 +4439,7 @@ class _UnknownExecute(ExecuteScheduleAction):
         action: ScheduleAction,
         command: str | None,
         only_when_running: bool | None,
+        unreported: bool = False,
     ) -> ActionResult:
         return ActionResult(ScheduleRunOutcome.UNKNOWN, "worker timed out", None)
 
@@ -4444,6 +4516,7 @@ class _BoomExecute(ExecuteScheduleAction):
         action: ScheduleAction,
         command: str | None,
         only_when_running: bool | None,
+        unreported: bool = False,
     ) -> ActionResult | Deferred:
         if action is ScheduleAction.STOP:
             raise RuntimeError("boom")

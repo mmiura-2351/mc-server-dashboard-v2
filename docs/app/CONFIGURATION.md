@@ -1078,6 +1078,19 @@ due stays armed and runs at its own time. When the skip could not be recorded,
 the next tick gives the retry back unless the skip's row exists. The window is
 kept in memory, so an API restart starts it over.
 
+**An action on a server not reported yet after an API restart** (issue #5810).
+A start of the API marks every assigned running server `unknown` until its Worker
+reports it, which can take longer than the runner's first tick does. So a due
+`backup`, `command`, `stop` or `restart` of a server that is meant to run, and
+that no Worker has reported since the API started, is deferred like a held
+backup, under the same bound: no run row, and `next_run_at` stays. It stays
+deferred while the server is then `starting`, as after a restart of the Worker,
+and runs once the server is `running`. Past the bound it is recorded as a
+`skipped` run with the detail `server transitional` for a backup and
+`server not running` for the others. An action other than a backup ends sooner,
+as a stale one: 300 s after its due instant. A server its Worker reports
+`unknown`, as after a failed stop, is not deferred.
+
 **An API shutdown during a scheduled run** (issue #4109). The shutdown first
 stops the runner taking ticks, then waits up to `schedule.shutdown_drain_seconds`
 for the tick in flight, while the database, the storage and the Worker sessions

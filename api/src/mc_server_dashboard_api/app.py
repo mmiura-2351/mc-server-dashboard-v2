@@ -1294,8 +1294,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 restart_timeout_seconds=settings.control.restart_timeout_seconds,
             )
 
+            # Invalidate the stale observed-state cache before the reconciler's
+            # first tick, run from inside the loop as its first
+            # action. A full-stack restart kills the API before it
+            # can observe a worker's heartbeat lapse, so an assigned, in-flight
+            # row can persist as observed=running with no live instance — which
+            # the reconciler reads as converged. Marking such rows
+            # observed=unknown (assignment kept) lets the reconciler converge
+            # truthfully once workers re-report. The loop gates ticking on this
+            # reset succeeding and retries it on failure, so a DB that is briefly
+            # unreachable at startup does not crash the boot.
+            # The schedule runner reads when it ran.
+            reconciler_reset = ResetUnverifiableObservedStates(
+                uow=ServersUnitOfWork(create_session_factory(engine), real_time_events),
+                clock=ServersSystemClock(),
+            )
+
             def _make_schedule_execute() -> ExecuteScheduleAction:
                 return ExecuteScheduleAction(
+                    startup_reset_at=lambda: reconciler_reset.reset_at,
                     uow=ServersUnitOfWork(create_session_factory(engine)),
                     send_command=SendServerCommand(
                         uow=ServersUnitOfWork(create_session_factory(engine)),
@@ -1403,9 +1420,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 ),
                 notifier=RealTimeEventsNotifier(real_time_events),
                 clock=ServersSystemClock(),
-                # A backup on a server a stop still holds waits at most the
-                # reconciler's grace, which outlasts the stop's own final
-                # snapshot, then is recorded as skipped.
+                # A backup on a server a stop still holds, or an action on one no
+                # Worker has reported yet, waits at most the reconciler's grace,
+                # which outlasts the stop's own final snapshot, then is recorded as
+                # skipped.
                 deferral_bound=dt.timedelta(seconds=settings.reconciler.grace_seconds),
                 # A due warning stays sendable for at least one full tick, so a
                 # coarse loop cannot let a whole send window fall between wakes.
@@ -1529,20 +1547,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 backoff_base_seconds=settings.reconciler.backoff_base_seconds,
                 backoff_max_seconds=settings.reconciler.backoff_max_seconds,
                 listener_started_at=listener_started_at,
-            )
-            # Invalidate the stale observed-state cache before the reconciler's
-            # first tick, run from inside the loop as its first
-            # action. A full-stack restart kills the API before it
-            # can observe a worker's heartbeat lapse, so an assigned, in-flight
-            # row can persist as observed=running with no live instance — which
-            # the reconciler reads as converged. Marking such rows
-            # observed=unknown (assignment kept) lets the reconciler converge
-            # truthfully once workers re-report. The loop gates ticking on this
-            # reset succeeding and retries it on failure, so a DB that is briefly
-            # unreachable at startup does not crash the boot.
-            reconciler_reset = ResetUnverifiableObservedStates(
-                uow=ServersUnitOfWork(create_session_factory(engine), real_time_events),
-                clock=ServersSystemClock(),
             )
             # Surface NULL-game_port rows on startup: such
             # rows predate port tracking and are invisible to port
