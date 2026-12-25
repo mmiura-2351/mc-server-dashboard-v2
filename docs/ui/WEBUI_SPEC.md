@@ -2172,7 +2172,8 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   to the caller so the user can retry. Logout and sign-in each start a new
   session epoch: a refresh or bootstrap result that crosses that boundary is
   discarded wherever it would take effect — it stores no token, sets no session
-  status, and a rejection does not log out the newer session — a 401 retry
+  status, and neither a rejection nor the late answer of a logout (#5631) logs
+  out the newer session — a 401 retry
   (REST, upload, download) happens only while the session the request was sent
   under is still current, and the single-flight mutex is scoped to one epoch.
   This is what the webui's JS guarantees: a stale response's access token is
@@ -2186,7 +2187,9 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   control; the API makes it harmless instead: logout revokes the session's whole
   rotation chain, so a successor delivered after logout is already dead and the
   newer session is at worst signed out, never authenticated as the previous user
-  (AUTH_API.md Section 4). When a session ends, by a logout or an expiry,
+  (AUTH_API.md Section 4). A session that expires while the user's own logout
+  is on its way ends as that logout (#5631). When a session ends, by a logout or
+  an expiry,
   nothing of it shows or acts any more (#5586): the query cache and the toasts
   are emptied, every upload still being sent is cancelled, and the answer of a
   request still in flight is dropped, a failure included, so it shows no toast,

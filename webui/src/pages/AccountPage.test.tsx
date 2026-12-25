@@ -476,6 +476,17 @@ describe("AccountPage deletion", () => {
 });
 
 describe("AccountPage logout", () => {
+  it("sends one logout for a double click (#5631)", async () => {
+    mockLogout.mockReturnValue(new Promise(() => {}));
+    renderPage();
+    await waitForLoaded();
+
+    const button = screen.getByRole("button", { name: t("account.signOut") });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(mockLogout).toHaveBeenCalledTimes(1);
+  });
+
   it("logs out via the session layer", async () => {
     renderPage();
     await waitForLoaded();
