@@ -2000,6 +2000,11 @@ without first putting TLS on the listener:
    the host it dials, so the certificate's subject alternative names must hold
    both `api`, for the stack's own two, and the name or address in the remote
    worker's `MCD_WORKER_API_GRPC_ENDPOINT`.
+
+   A worker verifies its data-plane transfers against its bundle too, in place
+   of the system roots. So when `MCD_API_SERVER__DATA_PLANE_BASE_URL` is an
+   `https://` URL, every worker's bundle must also hold the CA that issued that
+   URL's certificate.
 2. Only then publish or route the gRPC port to the remote worker by adding a
    `50051` entry to the `api` service's `ports` in `compose.yaml` (the single-host
    stack deliberately omits it). With TLS in place this exposes an authenticated,
