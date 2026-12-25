@@ -53,7 +53,7 @@ from collections.abc import AsyncGenerator, AsyncIterator, Iterable, Iterator
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
-from typing import IO, BinaryIO, Final, cast
+from typing import IO, BinaryIO, Final, Literal, cast
 
 from mc_server_dashboard_api.archive_member import (
     UPLOAD_HEADER_LIMITS,
@@ -2510,12 +2510,24 @@ class RenameFile:
                 )
 
 
+# What ended a search before it covered the tree: its result cap, its cap on files
+# scanned, or its time limit.
+SearchLimit = Literal["results", "files", "time"]
+
+
 @dataclass(frozen=True)
 class SearchResult:
-    """A bounded list of matching paths plus whether the result was truncated."""
+    """A bounded list of matching paths plus the limit that ended the search, if any.
+
+    Only a narrower query gets past ``results``; it stops at the other two as well.
+    """
 
     paths: list[str]
-    truncated: bool
+    stopped_by: SearchLimit | None
+
+    @property
+    def truncated(self) -> bool:
+        return self.stopped_by is not None
 
 
 @dataclass(frozen=True)
@@ -2531,7 +2543,7 @@ class SearchFiles:
     search is for text configs). Results are bounded to ``max_results`` (capped at
     :data:`MAX_SEARCH_RESULTS`) and the whole walk is bounded to
     :data:`MAX_SEARCH_SCANNED` files and :data:`MAX_SEARCH_SECONDS`; hitting any bound
-    sets ``truncated`` rather than erroring (a partial result is still useful).
+    names it in ``stopped_by`` rather than erroring (a partial result is still useful).
 
     A name hit is a dirent the listing shows too, including one that names nothing
     fetchable: it is returned rather than filtered out, so the search and the file
@@ -2570,7 +2582,7 @@ class SearchFiles:
                     community_id=community_id, server_id=server_id
                 ) as view,
             ):
-                truncated = await self._search(
+                stopped_by = await self._search(
                     view,
                     server_id,
                     query,
@@ -2581,8 +2593,8 @@ class SearchFiles:
         except TimeoutError:
             if not limit.expired():
                 raise
-            truncated = True
-        return SearchResult(paths=paths, truncated=truncated)
+            stopped_by = "time"
+        return SearchResult(paths=paths, stopped_by=stopped_by)
 
     async def _search(
         self,
@@ -2592,8 +2604,8 @@ class SearchFiles:
         by: str,
         limit: int,
         paths: list[str],
-    ) -> bool:
-        """Add the matching paths to ``paths``; whether a cap ended the search."""
+    ) -> SearchLimit | None:
+        """Add the matches to ``paths``; the cap that ended the search, if any."""
 
         name_needle = query.lower()
         content_needle = query.encode("utf-8")
@@ -2602,7 +2614,7 @@ class SearchFiles:
             if scanned >= self.max_scanned:
                 # The aggregate scan budget is spent: stop the walk and report a
                 # partial result rather than reading the whole tree.
-                return True
+                return "files"
             scanned += 1
             if by == "name":
                 # A hit even when the read seam would refuse it, as it refuses a
@@ -2615,9 +2627,9 @@ class SearchFiles:
             if not matched:
                 continue
             if len(paths) >= limit:
-                return True
+                return "results"
             paths.append(rel_path)
-        return False
+        return None
 
     async def _walk(
         self, view: FileSearchView, server_id: ServerId

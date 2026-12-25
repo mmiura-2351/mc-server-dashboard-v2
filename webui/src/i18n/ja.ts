@@ -934,6 +934,8 @@ export const ja: Record<TranslationKey, string> = {
   "files.search.empty": "一致するファイルはありませんでした。",
   "files.search.emptyTruncated":
     "検索した範囲に一致するファイルはありませんでした。すべてのファイルを調べる前に検索を打ち切りました。",
+  "files.search.partial":
+    "検索を打ち切るまでに見つかった結果を表示しています。すべてのファイルは調べていません。",
   "files.search.truncated":
     "最初の結果を表示しています — さらに見るには検索を絞り込んでください。",
   "files.search.error": "検索に失敗しました。もう一度お試しください。",

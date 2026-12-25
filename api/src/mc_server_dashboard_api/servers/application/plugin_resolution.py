@@ -63,6 +63,7 @@ Transitive closure (:func:`resolve_closure`):
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import uuid
@@ -72,6 +73,7 @@ from functools import cmp_to_key
 from typing import Literal
 
 from mc_server_dashboard_api.servers.application.catalog import (
+    _CATALOG_CONCURRENCY,
     InstallFromCatalog,
     side_from_modrinth,
 )
@@ -472,6 +474,56 @@ async def _find_project(
         return None
     versions = [version for version in versions if version.files]
     return _Found(project, versions) if versions else None
+
+
+async def _find_projects(
+    deps: Iterable[_FrontierDep],
+    versions: dict[str, list[CatalogVersion]],
+    *,
+    catalog: CatalogProvider,
+    loader: str,
+    mc_version: str,
+) -> dict[tuple[DependencyKind, str], _Found]:
+    """What :func:`_find_project` finds for each of ``deps``, by the dep's key.
+
+    At most :data:`_CATALOG_CONCURRENCY` requests run at once. ``versions`` holds what
+    this plan has fetched, by project, so that no project's are fetched again.
+    """
+
+    sem = asyncio.Semaphore(_CATALOG_CONCURRENCY)
+
+    async def locate(dep: _FrontierDep) -> tuple[_FrontierDep, CatalogProject | None]:
+        async with sem:
+            try:
+                project = await _locate_project(
+                    catalog,
+                    dep_identifier=dep.identifier,
+                    project_id=dep.project_id,
+                    loader=loader,
+                    mc_version=mc_version,
+                )
+            except _CATALOG_ERRORS:
+                project = None
+        return dep, project
+
+    async def fetch(project_id: str) -> None:
+        async with sem:
+            try:
+                listed = await catalog.list_versions(
+                    project_id, loader=loader, game_versions=[mc_version]
+                )
+            except _CATALOG_ERRORS:
+                return
+        versions[project_id] = [version for version in listed if version.files]
+
+    located = await asyncio.gather(*(locate(dep) for dep in deps))
+    project_ids = dict.fromkeys(p.project_id for _, p in located if p is not None)
+    await asyncio.gather(*(fetch(pid) for pid in project_ids if pid not in versions))
+    return {
+        dep.key: _Found(project, versions[project.project_id])
+        for dep, project in located
+        if project is not None and versions.get(project.project_id)
+    }
 
 
 async def resolve_imports_from_catalog(
@@ -1324,6 +1376,9 @@ async def resolve_closure(
     # and those are all at depth 0, so a later level adds none.
     project_ranges: dict[str, set[str]] = {}
 
+    # Per project, the versions the catalog listed for this plan.
+    versions: dict[str, list[CatalogVersion]] = {}
+
     # The manifest deps whose requirers no one copy meets.
     exclusive: list[_Missing] = []
 
@@ -1342,15 +1397,28 @@ async def resolve_closure(
             for dep in frontier
             if dep.depth > 0
         }
+        new: list[tuple[_FrontierDep, list[_Need], list[_Need]]] = []
         for dep in frontier:
             requirers.setdefault(dep.key, set()).add(dep.required_by)
             if dep.key in visited:
                 continue
             visited.add(dep.key)
-
             dep_needs = list(needs.get(dep.key, ()))
             dep_needs += [need for key, need in import_needs if key == dep.key]
             unmet = _unmet_needs(dep, dep_needs, installed, range_loader)
+            new.append((dep, dep_needs, unmet))
+        located = await _find_projects(
+            [
+                dep
+                for dep, _, unmet in new
+                if unmet and dep.depth < MAX_RESOLUTION_DEPTH
+            ],
+            versions,
+            catalog=catalog,
+            loader=loader,
+            mc_version=mc_version,
+        )
+        for dep, dep_needs, unmet in new:
             if not unmet:
                 level.append(
                     _installed_entry(dep, dep_needs, installed, plugins, range_loader)
@@ -1361,13 +1429,7 @@ async def resolve_closure(
                 level.append(dep.entry("depth_exceeded"))
                 continue
 
-            found = await _find_project(
-                catalog,
-                dep_identifier=dep.identifier,
-                project_id=dep.project_id,
-                loader=loader,
-                mc_version=mc_version,
-            )
+            found = located.get(dep.key)
             copies: list[ServerPlugin] = []
             if found is not None:
                 unmet = _unmet_needs(
@@ -1496,11 +1558,9 @@ async def resolve_closure(
                     dep = replace(item.dep, version_range=_joined(item.left_out))
                     entries.append(dep.entry("unresolvable"))
             if entry.will_import is not None:
-                child_frontier, child_incompatible = await _frontier_from_will_import(
+                child_frontier, child_incompatible = _frontier_from_will_import(
                     entry.will_import,
-                    catalog=catalog,
-                    loader=loader,
-                    mc_version=mc_version,
+                    versions[entry.will_import.project_id],
                     depth=entry.depth + 1,
                     on_player=entry.will_import.side != "server"
                     or any(need.on_player for need in item.needs),
@@ -1531,34 +1591,23 @@ async def resolve_closure(
     return ResolutionPlan(entries=entries, validation=validation)
 
 
-async def _frontier_from_will_import(
+def _frontier_from_will_import(
     will: WillImport,
+    versions: list[CatalogVersion],
     *,
-    catalog: CatalogProvider,
-    loader: str,
-    mc_version: str,
     depth: int,
     on_player: bool,
 ) -> tuple[list[_FrontierDep], list[tuple[str, str]]]:
     """A ``will_import`` version's required deps (as frontier) and incompatible edges.
 
-    The selected version's catalog dependency edges are read from a re-list of the
-    project's versions. Each required edge carries the depended-on ``project_id``,
-    which the next level resolves by a direct lookup. Each ``incompatible`` edge is
+    ``versions`` are the project's, the selected one among them. Each required edge
+    carries the depended-on ``project_id``, which the next level resolves by a direct
+    lookup. Each ``incompatible`` edge is
     returned as an ``(import_project_id, target_project_id)`` pair for conflict
-    detection. A catalog failure yields no expansion; the rest of the closure still
-    resolves.
+    detection.
     """
 
-    try:
-        versions = await catalog.list_versions(
-            will.project_id, loader=loader, game_versions=[mc_version]
-        )
-    except _CATALOG_ERRORS:
-        return [], []
-    version = next((v for v in versions if v.version_id == will.version_id), None)
-    if version is None:
-        return [], []
+    version = next(v for v in versions if v.version_id == will.version_id)
     frontier: list[_FrontierDep] = []
     incompatible: list[tuple[str, str]] = []
     for cdep in version.dependencies:
