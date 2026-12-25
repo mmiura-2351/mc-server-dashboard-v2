@@ -3242,6 +3242,53 @@ class TestBlockedModDepNoise:
             ("DEEPLIB", "needs_import", True, False),
         ]
 
+    async def test_deps_of_a_blocked_import_that_need_each_other_are_blocked(
+        self,
+    ) -> None:
+        # brk blocks top, which alone brings in c1 and c2.
+        server = _server()
+        catalog = FakeCatalogProvider()
+        for slug, dep in (("top", "C1"), ("c1", "C2"), ("c2", "C1")):
+            catalog.seed_project(
+                _project(project_id=slug.upper(), slug=slug),
+                versions=[
+                    _version(
+                        version_id=slug,
+                        dependencies=[
+                            CatalogDependency(
+                                version_id=None,
+                                project_id=dep,
+                                dependency_type="required",
+                            )
+                        ],
+                    )
+                ],
+            )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=[
+                _plugin(
+                    server_id=server.id,
+                    mod_identifier="brk",
+                    dependencies=[_dep("top", conflict=True)],
+                ),
+                _plugin(
+                    server_id=server.id,
+                    mod_identifier="m1",
+                    dependencies=[_dep("top")],
+                ),
+            ],
+            catalog=catalog,
+        )
+
+        assert [(e.dep_identifier, e.blocked, e.conflicting) for e in plan.entries] == [
+            ("top", True, True),
+            ("C1", True, False),
+            ("C2", True, False),
+        ]
+
     @pytest.mark.parametrize("child_conflicts", [False, True])
     async def test_only_an_entry_with_its_own_conflict_is_conflicting(
         self, child_conflicts: bool
