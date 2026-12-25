@@ -5241,6 +5241,33 @@ async def test_schedule_edited_after_the_poll_is_not_dispatched(
     ]
 
 
+async def test_a_command_edited_after_the_poll_runs_as_edited() -> None:
+    env = _env()
+    server = _running_server()
+    schedule = _schedule(
+        server,
+        action=ScheduleAction.COMMAND,
+        command="say old",
+        next_run_at=_NOW - dt.timedelta(seconds=10),
+    )
+    env.uow.servers.seed(server)
+    env.uow.schedules.seed(schedule)
+    poll = env.uow.schedules.list_due
+
+    async def list_then_edit(now: dt.datetime) -> list[Schedule]:
+        due = await poll(now)
+        stored = env.uow.schedules.by_id[schedule.id]
+        env.uow.schedules.by_id[schedule.id] = replace(stored, command="say new")
+        return due
+
+    env.uow.schedules.list_due = list_then_edit  # type: ignore[method-assign]
+
+    await env.runner.tick()
+
+    assert [line for _server_id, line in env.control_plane.commands] == ["say new"]
+    assert _runs(env, schedule) == [ScheduleRunOutcome.SUCCESS]
+
+
 # The lifespan shutdown stops the schedule loop taking ticks and gives the tick
 # in flight up to the drain to finish. A backup that finishes in time is
 # recorded as usual. One the drain cancels leaves no row at any point, since its
