@@ -722,6 +722,36 @@ describe("Step 2 — resource allocation (#715)", () => {
     ).toBeInTheDocument();
   });
 
+  it("names the operator maximum in the range error when a default is also set", async () => {
+    // With both a default and a max, the range error must name the max (the
+    // ceiling the value is checked against), not the hardcoded 1 TiB text.
+    mockApi.get.mockImplementation((path: string) => {
+      if (path === "/api/meta") {
+        return Promise.resolve(
+          meta({ default_memory_limit_mb: 2048, max_memory_limit_mb: 4096 }),
+        );
+      }
+      return defaultGet(path);
+    });
+    renderPage();
+    await reachConfigStep();
+    fireEvent.change(
+      screen.getByLabelText(t("serverCreate.memoryLimitLabel")),
+      { target: { value: "8192" } },
+    );
+    expect(
+      await screen.findByText(
+        t("serverDetail.settings.memoryLimitRangeMax", { max: 4096 }),
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(t("serverCreate.memoryLimitRange")),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: t("serverCreate.create") }),
+    ).toBeDisabled();
+  });
+
   // A blank field takes the operator default at create when one is set, else
   // runs under the operator max, else with no limit. The placeholder and hint
   // say which.
