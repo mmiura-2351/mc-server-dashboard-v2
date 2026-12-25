@@ -105,11 +105,14 @@ is skipped ``unchanged``). An owed retry does not run again: its occurrence had
 advanced.
 
 After a restart the API marks every running server ``unknown`` until its Worker reports
-it, which can take longer than the first tick does. So an action other than a start, on
-a server under a running intent that has not been reported since the API started, is
-deferred like a held backup, and stays so while the server is then ``starting``. The
-same bound ends it, with the skip its precondition gives, and a non-``backup``
-occurrence ends sooner, once it is stale.
+it, which can take longer than the first tick does. A Worker that restarted too then
+reports the server ``stopped``, and the reconciler starts it again after its grace. So
+an action other than a start, on a server under a running intent that has not been seen
+``running`` since the API started, is deferred like a held backup. The same bound ends
+it, with the skip its precondition gives, and a non-``backup`` occurrence ends sooner,
+once it is stale. Two such servers are not waited for: one its Worker reports
+``unknown``, as after a failed stop, and one whose crash the reconciler does not restart
+(:meth:`Server.crash_not_restarted`).
 
 A run keeps the id it was given when it finished, and its row is inserted once per id.
 So when a COMMIT applied although it raised, the record retried after it writes no
@@ -308,20 +311,22 @@ def _precondition_skip(
     return None if _is_running(server) else "server not running"
 
 
-def _unreported_since(server: Server, reset_at: dt.datetime | None) -> bool:
-    """Whether ``server`` reads ``unknown`` under a running intent only because no
-    Worker has reported it since the startup reset at ``reset_at``.
+def _coming_back(
+    server: Server, reset_at: dt.datetime | None, *, seen_running: bool
+) -> bool:
+    """Whether ``server`` is meant to run and is still to come back from a restart of
+    the API: it has not been ``seen_running`` since the startup reset at ``reset_at``.
 
-    One a Worker reports ``unknown``, as after a failed stop, carries a later stamp.
+    One a Worker reports ``unknown``, as after a failed stop, carries a later stamp than
+    the reset's own ``unknown``, and does not count. Neither does one that nothing
+    starts again.
     """
 
-    return (
-        reset_at is not None
-        and server.desired_state is DesiredState.RUNNING
-        and server.observed_state is ObservedState.UNKNOWN
-        and server.assigned_worker_id is not None
-        and (server.observed_at is None or server.observed_at <= reset_at)
-    )
+    if reset_at is None or server.desired_state is not DesiredState.RUNNING:
+        return False
+    if server.observed_state is ObservedState.UNKNOWN:
+        return server.observed_at is None or server.observed_at <= reset_at
+    return not seen_running and not server.crash_not_restarted()
 
 
 def _skip_detail(exc: ServerError) -> str:
@@ -418,16 +423,16 @@ class Deferred:
     """An action :class:`ExecuteScheduleAction` did not attempt, owed at the next tick.
 
     A backup of a server at rest that a stop still holds for its final snapshot, or an
-    action on a server no Worker has reported since the API started. Not an outcome: the
-    runner records no run row and does not advance, until the deferral outlasts its
-    bound (module docstring).
+    action on a server that is still to come back from a restart of the API. Not an
+    outcome: the runner records no run row and does not advance, until the deferral
+    outlasts its bound (module docstring).
 
-    ``detail`` is what the skip recorded past the bound says. ``unreported`` tells the
+    ``detail`` is what the skip recorded past the bound says. ``coming_back`` tells the
     second kind.
     """
 
     detail: str = "server_assigned"
-    unreported: bool = False
+    coming_back: bool = False
 
     def skipped(self) -> ActionResult:
         """The skip past the bound. No community: a skip is not audited."""
@@ -471,6 +476,8 @@ class ExecuteScheduleAction:
     # When the startup reset ran (:class:`ResetUnverifiableObservedStates`), or ``None``
     # until it has.
     startup_reset_at: Callable[[], dt.datetime | None] = lambda: None
+    # Whether a server has been observed running since the API started.
+    seen_running: Callable[[ServerId], bool] = lambda _server_id: False
 
     async def __call__(
         self,
@@ -479,11 +486,7 @@ class ExecuteScheduleAction:
         action: ScheduleAction,
         command: str | None,
         only_when_running: bool | None,
-        unreported: bool = False,
     ) -> ActionResult | Deferred:
-        """``unreported`` says that the action is deferred since its server had not been
-        reported after a restart of the API, so a start of it is waited out too."""
-
         async with self.uow:
             server = await self.uow.servers.get_by_id(server_id)
         if server is None:
@@ -493,11 +496,12 @@ class ExecuteScheduleAction:
         community_id = server.community_id
         reason = _precondition_skip(server, action, only_when_running=only_when_running)
         if reason is not None:
-            if action is not ScheduleAction.START and (
-                _unreported_since(server, self.startup_reset_at())
-                or (unreported and server.observed_state is ObservedState.STARTING)
+            if action is not ScheduleAction.START and _coming_back(
+                server,
+                self.startup_reset_at(),
+                seen_running=self.seen_running(server_id),
             ):
-                return Deferred(reason, unreported=True)
+                return Deferred(reason, coming_back=True)
             return ActionResult(ScheduleRunOutcome.SKIPPED, reason, community_id)
         try:
             await self._dispatch(server, action, command)
@@ -646,9 +650,9 @@ class RunScheduleTick:
     audit: AuditRecorder
     notifier: ServerNotifier
     clock: Clock
-    # How long an action waits on a server a stop still holds, or that no Worker has
-    # reported since the API started, before it is recorded as skipped: the wiring
-    # passes reconciler.grace_seconds.
+    # How long an action waits on a server a stop still holds, or that has not run since
+    # the API started, before it is recorded as skipped: the wiring passes
+    # reconciler.grace_seconds.
     deferral_bound: dt.timedelta
     history_cap: int = _HISTORY_CAP
     backup_retry_delay: dt.timedelta = _BACKUP_RETRY_DELAY
@@ -670,11 +674,11 @@ class RunScheduleTick:
     _taken_retry: dict[
         ScheduleId, tuple[tuple[dt.datetime, ScheduleRunId | None], ScheduleRunId]
     ] = field(default_factory=dict)
-    # Per schedule, the action that is deferred, when it was first deferred, and why:
-    # the first is the occurrence's due instant or the retry's armed one. A deferral of
-    # another instant starts over. Dropped once the deferral ends in a run or a recorded
-    # skip, or the schedule is gone.
-    _deferred: dict[ScheduleId, tuple[dt.datetime, dt.datetime, Deferred]] = field(
+    # Per schedule, the action that is deferred and when it was first deferred: the
+    # occurrence's due instant or the retry's armed one. A deferral of another instant
+    # starts over. Dropped once the deferral ends in a run or a recorded skip, or the
+    # schedule is gone.
+    _deferred: dict[ScheduleId, tuple[dt.datetime, dt.datetime]] = field(
         default_factory=dict
     )
     # Per schedule, the occurrence or backup retry that ran but whose record raised, and
@@ -838,11 +842,11 @@ class RunScheduleTick:
         # mid-transition. Name each such step before the action runs, once for an
         # occurrence that is deferred.
         occurrence = schedule.next_run_at
-        if occurrence is not None and self._waiting(schedule.id, occurrence) is None:
+        if occurrence is not None and not self._waiting(schedule.id, occurrence):
             for step in schedule.warning_steps:
                 if (schedule.id, occurrence, step.offset_minutes) not in self._warned:
                     self._log_missed_step(schedule, step)
-        result, started_at, finished_at = await self._execute(schedule, occurrence)
+        result, started_at, finished_at = await self._execute(schedule)
         gave_up = False
         if isinstance(result, Deferred):
             assert occurrence is not None  # list_due predicate guarantees non-None
@@ -1032,7 +1036,7 @@ class RunScheduleTick:
         # _execute raises only before the dispatch, canonically when its first server
         # read meets a database that is down, so the retry stays armed for the next
         # tick.
-        result, started_at, finished_at = await self._execute(schedule, retry_at)
+        result, started_at, finished_at = await self._execute(schedule)
         gave_up = False
         if isinstance(result, Deferred):
             if not self._deferral_outlived(
@@ -1092,18 +1096,18 @@ class RunScheduleTick:
 
         deferred = self._deferred.get(schedule.id)
         if deferred is None or deferred[0] != owed:
-            self._deferred[schedule.id] = (owed, now, why)
+            self._deferred[schedule.id] = (owed, now)
             _LOG.info(
                 "schedule %s: server %s %s; %s %s deferred until it is %s, "
                 "for at most %s",
                 schedule.id.value,
                 schedule.server_id.value,
-                "has not been reported since the API started"
-                if why.unreported
+                "has not run since the API started"
+                if why.coming_back
                 else "is at rest but still assigned to a Worker",
                 schedule.action.value,
                 what,
-                "running" if why.unreported else "released",
+                "running" if why.coming_back else "released",
                 self.deferral_bound,
             )
             return False
@@ -1123,7 +1127,7 @@ class RunScheduleTick:
             "schedule %s: server %s is still %s after %s; %s %s %s",
             schedule.id.value,
             schedule.server_id.value,
-            "not running" if why.unreported else "assigned to a Worker",
+            "not running" if why.coming_back else "assigned to a Worker",
             self.deferral_bound,
             schedule.action.value,
             what,
@@ -1280,18 +1284,15 @@ class RunScheduleTick:
             step.offset_minutes,
         )
 
-    def _waiting(
-        self, schedule_id: ScheduleId, owed: dt.datetime | None
-    ) -> Deferred | None:
-        """Why the action due at owed is deferred, or None when it is not."""
+    def _waiting(self, schedule_id: ScheduleId, owed: dt.datetime) -> bool:
+        """Whether the action due at ``owed`` is deferred."""
 
         deferred = self._deferred.get(schedule_id)
-        return deferred[2] if deferred is not None and deferred[0] == owed else None
+        return deferred is not None and deferred[0] == owed
 
     async def _execute(
-        self, schedule: Schedule, owed: dt.datetime | None
+        self, schedule: Schedule
     ) -> tuple[ActionResult | Deferred, dt.datetime, dt.datetime]:
-        waiting = self._waiting(schedule.id, owed)
         started_at = self.clock.now()
         execute = self.make_execute()
         result = await execute(
@@ -1299,7 +1300,6 @@ class RunScheduleTick:
             action=schedule.action,
             command=schedule.command,
             only_when_running=schedule.only_when_running,
-            unreported=waiting is not None and waiting.unreported,
         )
         finished_at = self.clock.now()
         return result, started_at, finished_at

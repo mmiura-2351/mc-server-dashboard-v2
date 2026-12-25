@@ -1313,6 +1313,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             def _make_schedule_execute() -> ExecuteScheduleAction:
                 return ExecuteScheduleAction(
                     startup_reset_at=lambda: reconciler_reset.reset_at,
+                    seen_running=lambda server_id: real_time_events.has_run(
+                        str(server_id.value)
+                    ),
                     uow=ServersUnitOfWork(create_session_factory(engine)),
                     send_command=SendServerCommand(
                         uow=ServersUnitOfWork(create_session_factory(engine)),
@@ -1420,10 +1423,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 ),
                 notifier=RealTimeEventsNotifier(real_time_events),
                 clock=ServersSystemClock(),
-                # A backup on a server a stop still holds, or an action on one no
-                # Worker has reported yet, waits at most the reconciler's grace,
-                # which outlasts the stop's own final snapshot, then is recorded as
-                # skipped.
+                # A backup on a server a stop still holds, or an action on one that
+                # has not run since the API started, waits at most the reconciler's
+                # grace, which outlasts the stop's own final snapshot, then is
+                # recorded as skipped.
                 deferral_bound=dt.timedelta(seconds=settings.reconciler.grace_seconds),
                 # A due warning stays sendable for at least one full tick, so a
                 # coarse loop cannot let a whole send window fall between wakes.

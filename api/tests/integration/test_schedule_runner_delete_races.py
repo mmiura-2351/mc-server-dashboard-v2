@@ -171,7 +171,6 @@ class _Execute:
         action: ScheduleAction,
         command: str | None,
         only_when_running: bool | None,
-        unreported: bool = False,
     ) -> ActionResult:
         self.dispatched.append(command)
         if self.on_dispatch is not None:
