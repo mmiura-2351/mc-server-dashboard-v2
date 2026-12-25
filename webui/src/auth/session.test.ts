@@ -361,6 +361,17 @@ describe("logout", () => {
     expect(onLogout).toHaveBeenCalledTimes(1);
   });
 
+  it("names the tab's own user, whatever cookie the browser holds (#5633)", async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+    setAccessToken(`h.${btoa(JSON.stringify({ sub: "user-a" }))}.s`);
+
+    await logout();
+
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      user_id: "user-a",
+    });
+  });
+
   it("still resets local state when the logout call fails", async () => {
     fetchMock.mockRejectedValue(new Error("offline"));
     const onLogout = vi.fn();

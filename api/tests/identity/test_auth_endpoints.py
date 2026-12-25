@@ -508,7 +508,9 @@ def test_logout_returns_204() -> None:
     client = _client(logout=fake)
     resp = client.post("/api/auth/logout", json={"refresh_token": "ref"})
     assert resp.status_code == 204
-    assert fake.calls == [{"refresh_token": "ref", "superseded_token": None}]
+    assert fake.calls == [
+        {"refresh_token": "ref", "superseded_token": None, "user_id": None}
+    ]
 
 
 @_EMPTY_BODIES
@@ -520,7 +522,9 @@ def test_logout_reads_token_from_cookie_and_clears_it(
     client.cookies.set("mcd_refresh", "ref")
     resp = client.post("/api/auth/logout", json=body)
     assert resp.status_code == 204
-    assert fake.calls == [{"refresh_token": "ref", "superseded_token": None}]
+    assert fake.calls == [
+        {"refresh_token": "ref", "superseded_token": None, "user_id": None}
+    ]
     cookie = _set_cookie_header(resp, "mcd_refresh")
     # Cleared: empty value plus an immediate expiry.
     assert 'mcd_refresh=""' in cookie or "mcd_refresh=;" in cookie
@@ -536,7 +540,11 @@ def test_logout_both_transports_forwards_superseded_cookie_token() -> None:
     resp = client.post("/api/auth/logout", json={"refresh_token": "body-token"})
     assert resp.status_code == 204
     assert fake.calls == [
-        {"refresh_token": "body-token", "superseded_token": "cookie-token"}
+        {
+            "refresh_token": "body-token",
+            "superseded_token": "cookie-token",
+            "user_id": None,
+        }
     ]
 
 
@@ -547,7 +555,27 @@ def test_logout_body_only_emits_no_clearing_set_cookie() -> None:
     client = _client(logout=fake)
     resp = client.post("/api/auth/logout", json={"refresh_token": "ref"})
     assert resp.status_code == 204
-    assert fake.calls == [{"refresh_token": "ref", "superseded_token": None}]
+    assert fake.calls == [
+        {"refresh_token": "ref", "superseded_token": None, "user_id": None}
+    ]
+    _assert_no_set_cookie(resp, "mcd_refresh")
+
+
+def test_logout_keeps_the_cookie_of_another_users_session() -> None:
+    # The use case left the session alone, so the browser keeps its cookie (#5633).
+    fake = _Fake(result=True)
+    client = _client(logout=fake)
+    client.cookies.set("mcd_refresh", "theirs")
+    user_id = uuid.uuid4()
+    resp = client.post("/api/auth/logout", json={"user_id": str(user_id)})
+    assert resp.status_code == 204
+    assert fake.calls == [
+        {
+            "refresh_token": "theirs",
+            "superseded_token": None,
+            "user_id": UserId(user_id),
+        }
+    ]
     _assert_no_set_cookie(resp, "mcd_refresh")
 
 

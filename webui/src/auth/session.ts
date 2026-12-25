@@ -170,9 +170,14 @@ async function doRefresh(): Promise<RefreshResult> {
 
 /** Whether `token` is of another user than the token held. */
 function isAnotherUsers(token: string): boolean {
-  const held = getAccessToken();
-  const user = held === null ? undefined : accessTokenClaims(held).sub;
+  const user = userOfTab();
   return user !== undefined && accessTokenClaims(token).sub !== user;
+}
+
+/** The id of the user whose token is held. */
+function userOfTab(): string | undefined {
+  const held = getAccessToken();
+  return held === null ? undefined : accessTokenClaims(held).sub;
 }
 
 /**
@@ -288,6 +293,9 @@ export async function refreshForRetry(requestEpoch: number): Promise<boolean> {
  * Hard logout (WEBUI_SPEC.md 7.1): tell the API to revoke + clear the cookie
  * (idempotent 204), drop the in-memory token, and reset the React session
  * state. The server call is best-effort — local state is reset regardless.
+ *
+ * It names this tab's user: the cookie, which every tab shares, may be of
+ * another one, who has signed in in another tab since and stays signed in.
  */
 export async function logout(): Promise<void> {
   const epoch = getAuthEpoch();
@@ -297,7 +305,7 @@ export async function logout(): Promise<void> {
       method: "POST",
       credentials: "same-origin",
       headers: { "content-type": "application/json" },
-      body: "{}",
+      body: JSON.stringify({ user_id: userOfTab() }),
     });
   } catch {
     // Best-effort: a failed/blocked logout call still ends the local session.

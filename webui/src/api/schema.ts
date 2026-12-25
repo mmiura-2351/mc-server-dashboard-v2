@@ -4679,6 +4679,8 @@ export interface components {
         LogoutRequest: {
             /** Refresh Token */
             refresh_token?: string | null;
+            /** User Id */
+            user_id?: string | null;
         };
         /** McMismatchResponse */
         McMismatchResponse: {
