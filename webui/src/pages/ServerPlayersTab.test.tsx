@@ -225,6 +225,25 @@ describe("ServerPlayersTab", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("shows a load error, not the no-groups picker message, when the community's groups cannot be read (#5713)", async () => {
+    routeGet({ attached: [] });
+    const other = mockApi.get.getMockImplementation() as (
+      path: string,
+    ) => Promise<unknown>;
+    mockApi.get.mockImplementation((path: string) =>
+      path === `/api/communities/${CID}/groups`
+        ? Promise.reject(new ApiError(500, {}))
+        : other(path),
+    );
+    renderTab();
+    await openPlayers();
+
+    expect(await screen.findByText(t("players.loadError"))).toBeInTheDocument();
+    expect(
+      screen.queryByText(t("players.attachNoGroups")),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows the all-attached picker message when groups exist but all are attached", async () => {
     routeGet({
       attached: [group({ id: "g1", name: "Admins" })],
@@ -375,6 +394,30 @@ describe("ServerPlayersTab", () => {
     ).toBeInTheDocument();
   });
 
+  it("says that a deleted group is gone and stops offering it (#5714)", async () => {
+    routeGet({
+      attached: [],
+      community: [group({ id: "g2", name: "Builders" })],
+    });
+    mockApi.put.mockImplementation(() => {
+      routeGet({ attached: [], community: [] });
+      return Promise.reject(new ApiError(404, { reason: "not_found" }));
+    });
+    renderTab();
+    await openPlayers();
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("players.attach") }),
+    );
+
+    expect(
+      await screen.findByText(t("communitySettings.groups.attachmentGone")),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText(t("players.attachNoGroups")),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Builders")).not.toBeInTheDocument();
+  });
+
   it("routes a 403 on detach through onForbidden (named-permission toast)", async () => {
     routeGet({
       attached: [group({ id: "g1", name: "Admins" })],
@@ -466,12 +509,79 @@ describe("ServerPlayersTab Sessions view (issue #961)", () => {
     expect(screen.queryByText(t("sessions.heading"))).not.toBeInTheDocument();
   });
 
+  it("shows the sessions and names the missing permission without group:read (#5709)", async () => {
+    mockCan = (code: string) => !code.startsWith("group:");
+    routeGet({
+      sessions: [session()],
+      attachedError: new ApiError(403, {
+        reason: "forbidden",
+        permission: "group:read",
+      }),
+    });
+    renderTab();
+    await openPlayers();
+
+    expect(await screen.findByText("Alice")).toBeInTheDocument();
+    expect(screen.getByText(t("players.noRead"))).toBeInTheDocument();
+    expect(screen.queryByText(t("players.loadError"))).not.toBeInTheDocument();
+    expect(mockApi.get).not.toHaveBeenCalledWith(
+      `/api/communities/${CID}/servers/${SID}/groups`,
+      expect.anything(),
+    );
+  });
+
+  it("shows the sessions when the groups cannot be loaded (#5709)", async () => {
+    routeGet({
+      sessions: [session()],
+      attachedError: new ApiError(500, {}),
+    });
+    renderTab();
+    await openPlayers();
+
+    expect(await screen.findByText("Alice")).toBeInTheDocument();
+    expect(screen.getByText(t("players.loadError"))).toBeInTheDocument();
+  });
+
   it("shows the empty state when there are no sessions", async () => {
     routeGet({ sessions: [] });
     renderTab();
     await openPlayers();
 
     expect(await screen.findByText(t("sessions.empty"))).toBeInTheDocument();
+  });
+
+  it("keeps Previous on an empty later page and does not say that no sessions are recorded (#5708)", async () => {
+    const full = Array.from({ length: 20 }, (_, i) =>
+      session({ id: `sess-${i}`, username: `Player${i}` }),
+    );
+    routeGet({});
+    const other = mockApi.get.getMockImplementation() as (
+      path: string,
+    ) => Promise<unknown>;
+    mockApi.get.mockImplementation((path: string) =>
+      path.includes("/sessions")
+        ? Promise.resolve({ sessions: path.includes("offset=0") ? full : [] })
+        : other(path),
+    );
+    renderTab();
+    await openPlayers();
+    await screen.findByText("Player0");
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: t("sessions.next") }),
+      ).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: t("sessions.next") }));
+
+    expect(await screen.findByText(t("sessions.noMore"))).toBeInTheDocument();
+    expect(screen.queryByText(t("sessions.empty"))).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: t("sessions.next") }),
+    ).toBeDisabled();
+    const previous = screen.getByRole("button", { name: t("sessions.prev") });
+    await waitFor(() => expect(previous).toBeEnabled());
+    fireEvent.click(previous);
+    expect(await screen.findByText("Player0")).toBeInTheDocument();
   });
 
   it("shows active for a session without an end time", async () => {

@@ -18,6 +18,7 @@ import { type TranslationKey, t } from "../i18n/index.ts";
 import { MOTD_KEY } from "../motd.ts";
 import { useActiveCommunity } from "../permissions/ActiveCommunityProvider.tsx";
 import { useCanCode } from "../permissions/useCan.ts";
+import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
 import { MemoryLimitField, useMemoryLimit } from "./CreateMemoryLimitField.tsx";
 import { ModpackForm } from "./ServerCreateModpack.tsx";
@@ -383,6 +384,7 @@ interface PropOverride {
 function NewServerWizard({ communityId }: { communityId: string }) {
   const { openServer, openCreated, fieldError } = useCreateOutcome(communityId);
   const { showToast } = useToast();
+  const onForbidden = useOnForbidden();
 
   const [step, setStep] = useState(1);
   const choice = useTypeVersionChoice();
@@ -498,6 +500,10 @@ function NewServerWizard({ communityId }: { communityId: string }) {
       );
       openCreated(server.id, name);
     } catch (err) {
+      if (onForbidden(err)) {
+        setSubmitting(false);
+        return;
+      }
       handleCreateError(
         err,
         showToast,
@@ -868,6 +874,7 @@ type ImportSource = "export" | "elsewhere";
 function ImportForm({ communityId }: { communityId: string }) {
   const { openServer, openCreated, fieldError } = useCreateOutcome(communityId);
   const { showToast } = useToast();
+  const onForbidden = useOnForbidden();
   const [name, setName] = useState("");
   const [source, setSource] = useState<ImportSource>("export");
   const choice = useTypeVersionChoice(source === "elsewhere", true);
@@ -912,6 +919,10 @@ function ImportForm({ communityId }: { communityId: string }) {
       openCreated(server.id, name);
     } catch (err) {
       if (isUploadAbortError(err)) {
+        setSubmitting(false);
+        return;
+      }
+      if (onForbidden(err)) {
         setSubmitting(false);
         return;
       }

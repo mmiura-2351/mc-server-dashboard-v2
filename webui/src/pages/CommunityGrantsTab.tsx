@@ -20,6 +20,7 @@ import {
   useOnForbiddenRead,
 } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
+import { useOnItemGone } from "./useOnItemGone.ts";
 
 type GrantResponse = components["schemas"]["GrantResponse"];
 type MemberResponse = components["schemas"]["MemberResponse"];
@@ -87,6 +88,14 @@ export function CommunityGrantsTab({
       [],
     ),
   });
+  // A member who has left has no option in the filter, so it would show "All
+  // members" over the list of their grants.
+  if (
+    filterUserId !== "" &&
+    members.data?.some((m) => m.user_id === filterUserId) === false
+  ) {
+    setFilterUserId("");
+  }
   const servers = useQuery({
     // A key of its own, so a 403→[] fallback does not land in the shared
     // ["communities", cid, "servers"] key that DashboardPage and
@@ -123,6 +132,7 @@ export function CommunityGrantsTab({
 
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
+  const onItemGone = useOnItemGone(communityId);
   const queryClient = useQueryClient();
 
   const revoke = useMutation({
@@ -142,7 +152,12 @@ export function CommunityGrantsTab({
     },
     onError: (error) => {
       setRevoking(null);
-      if (onForbidden(error)) {
+      if (
+        onForbidden(error) ||
+        onItemGone(error, "communitySettings.grants.gone", [
+          ["communities", communityId, "grants"],
+        ])
+      ) {
         return;
       }
       showToast(t("communitySettings.grants.revokeError"), "error");

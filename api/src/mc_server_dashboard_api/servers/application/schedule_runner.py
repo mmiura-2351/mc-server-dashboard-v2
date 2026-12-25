@@ -152,6 +152,9 @@ from mc_server_dashboard_api.servers.application.lifecycle import (
     StartServer,
     StopServer,
 )
+from mc_server_dashboard_api.servers.application.lifecycle_refusals import (
+    LIFECYCLE_REFUSALS,
+)
 from mc_server_dashboard_api.servers.application.storage_backend_errors import (
     is_storage_backend_error,
 )
@@ -175,11 +178,8 @@ from mc_server_dashboard_api.servers.domain.errors import (
     NoEligibleWorkerError,
     PinnedWorkerUnavailableError,
     ServerAssignedError,
-    ServerCreationIncompleteError,
     ServerError,
     ServerNotRunningError,
-    SnapshotUploadInFlightError,
-    WorkingSetTornError,
 )
 from mc_server_dashboard_api.servers.domain.next_run_calculator import NextRunCalculator
 from mc_server_dashboard_api.servers.domain.notifier import ServerNotifier
@@ -344,23 +344,20 @@ def _failure_detail(exc: ServerError) -> str:
         return "backup too large"
     if isinstance(exc, BackupStorageUnavailableError):
         return "storage unavailable"
-    if isinstance(exc, SnapshotUploadInFlightError):
-        # A start whose wait for the Worker's uploads used the hydrate budget, named
-        # as the HTTP start answers it.
-        return "upload_in_flight"
-    if isinstance(exc, WorkingSetTornError):
-        # A Worker holds the server's working set torn, named as the HTTP start and
-        # the Worker's own refusal answer it.
-        return "working_set_torn"
-    if isinstance(exc, ServerCreationIncompleteError):
-        # The server's create seed or import did not finish, named as the HTTP start
-        # answers it.
-        return "creation_incomplete"
-    return "action failed"
+    return _refusal_reason(exc) or "action failed"
 
 
-def _unexpected_detail(exc: BaseException) -> str:
+def _refusal_reason(exc: Exception) -> str | None:
+    """The reason the HTTP routes answer for a lifecycle refusal, if ``exc`` is one."""
+
+    refusal = LIFECYCLE_REFUSALS.get(type(exc))
+    return None if refusal is None else refusal[1]
+
+
+def _unexpected_detail(exc: Exception) -> str:
     """Sanitized category for a non-``ServerError`` raised mid-execution.
+
+    Names a start without its JAR as the HTTP start does.
 
     Tells a storage timeout from a storage-backend error for a botocore error that
     reached here untranslated, and falls back to the exception's class name. Never the
@@ -371,7 +368,7 @@ def _unexpected_detail(exc: BaseException) -> str:
     if is_storage_backend_error(exc):
         name = type(exc).__name__
         return "storage timeout" if "Timeout" in name else "storage error"
-    return type(exc).__name__
+    return _refusal_reason(exc) or type(exc).__name__
 
 
 @dataclass(frozen=True)

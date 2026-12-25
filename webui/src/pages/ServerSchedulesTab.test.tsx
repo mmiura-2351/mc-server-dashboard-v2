@@ -825,6 +825,58 @@ describe("ServerSchedulesTab create/edit dialog", () => {
 });
 
 describe("ServerSchedulesTab toggle/delete/history", () => {
+  it.each([
+    {
+      what: "name",
+      stored: { cron: "00 4 * * 0", interval_seconds: null },
+      change: () =>
+        fireEvent.change(
+          screen.getByLabelText(t("schedules.dialog.nameLabel")),
+          { target: { value: "new name" } },
+        ),
+      sent: { name: "new name" },
+    },
+    {
+      what: "cadence",
+      stored: { cron: null, interval_seconds: 3600 },
+      change: () => {
+        fireEvent.change(
+          screen.getByLabelText(t("schedules.dialog.cadenceLabel")),
+          { target: { value: "cron" } },
+        );
+        fireEvent.change(
+          screen.getByLabelText(t("schedules.dialog.cronLabel")),
+          { target: { value: "*/5 * * * *" } },
+        );
+      },
+      sent: { cron: "*/5 * * * *", interval_seconds: null },
+    },
+  ])(
+    "sends only the $what when an edit changes nothing else (#5710)",
+    async ({ stored, change, sent }) => {
+      const row = schedule({
+        action: "restart",
+        warning_steps: [{ offset_minutes: 5, message: "restarting" }],
+        only_when_running: null,
+        ...stored,
+      });
+      routeGet({ schedules: [row] });
+      routePost();
+      mockApi.patch.mockResolvedValue(row);
+      renderTab(canFor(ALL_CODES));
+      fireEvent.click(
+        await screen.findByRole("button", { name: t("schedules.edit") }),
+      );
+      change();
+      fireEvent.click(
+        screen.getByRole("button", { name: t("schedules.dialog.save") }),
+      );
+
+      await waitFor(() => expect(mockApi.patch).toHaveBeenCalledTimes(1));
+      expect(JSON.parse(mockApi.patch.mock.calls[0][1].body)).toEqual(sent);
+    },
+  );
+
   it("toggles a schedule's enabled flag via PATCH", async () => {
     routeGet();
     mockApi.patch.mockResolvedValue(schedule({ enabled: false }));

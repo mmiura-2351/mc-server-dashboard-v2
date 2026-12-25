@@ -12,6 +12,7 @@ import { type TranslationKey, t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
+import { serverKey } from "./serverKey.ts";
 
 type GroupResponse = components["schemas"]["GroupResponse"];
 type GameSessionResponse = components["schemas"]["GameSessionResponse"];
@@ -54,15 +55,33 @@ function playerErrorMessage(error: unknown): TranslationKey {
   return "players.error.generic";
 }
 
+interface PlayersTabProps {
+  communityId: string;
+  serverId: string;
+  can: Can;
+}
+
+// The groups and the sessions each follow their own read permission.
 export function ServerPlayersTab({
   communityId,
   serverId,
   can,
-}: {
-  communityId: string;
-  serverId: string;
-  can: Can;
-}) {
+}: PlayersTabProps) {
+  return (
+    <section className="players">
+      {can("group:read") ? (
+        <GroupsView communityId={communityId} serverId={serverId} can={can} />
+      ) : (
+        <p className="sub">{t("players.noRead")}</p>
+      )}
+      {can("session:read") && (
+        <SessionsView communityId={communityId} serverId={serverId} />
+      )}
+    </section>
+  );
+}
+
+function GroupsView({ communityId, serverId, can }: PlayersTabProps) {
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
   const queryClient = useQueryClient();
@@ -116,6 +135,19 @@ export function ServerPlayersTab({
     );
   const onError = (error: unknown) => {
     if (onForbidden(error)) {
+      return;
+    }
+    // Another member may have deleted the group, removed it from the server, or
+    // deleted the server. The page's own read tells of the last one; the
+    // attachments are read again whatever the answer.
+    if (error instanceof ApiError && error.reason === "not_found") {
+      showToast(t("communitySettings.groups.attachmentGone"), "error");
+      void queryClient.invalidateQueries({
+        queryKey: groupsKeys.list(communityId),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: serverKey(communityId, serverId),
+      });
       return;
     }
     showToast(t(playerErrorMessage(error)), "error");
@@ -174,12 +206,13 @@ export function ServerPlayersTab({
 
   const attachedGroups = attachedState.data;
   const attachedIds = new Set(attachedGroups.map((g) => g.id));
+  const communityState = classifyQueryResult(community);
   const communityGroups = community.data ?? [];
   const candidates = communityGroups.filter((g) => !attachedIds.has(g.id));
   const busy = attach.isPending || detach.isPending;
 
   return (
-    <section className="players">
+    <>
       <div className="card">
         <h2>{t("players.heading")}</h2>
         {attachedGroups.length === 0 ? (
@@ -211,10 +244,12 @@ export function ServerPlayersTab({
       {canManage && (
         <div className="card">
           <h2>{t("players.attachHeading")}</h2>
-          {community.isPending ? (
+          {communityState.kind === "pending" ? (
             // Until the community's groups resolve, the empty-state copy below
             // would misreport "no groups".
             <p className="sub">{t("players.loading")}</p>
+          ) : communityState.kind === "error" ? (
+            <p className="field-error">{t("players.loadError")}</p>
           ) : candidates.length === 0 ? (
             <p className="sub">
               {communityGroups.length === 0
@@ -250,11 +285,7 @@ export function ServerPlayersTab({
           {t("players.manageLink")}
         </Link>
       </p>
-
-      {can("session:read") && (
-        <SessionsView communityId={communityId} serverId={serverId} />
-      )}
-    </section>
+    </>
   );
 }
 
@@ -319,6 +350,7 @@ function SessionsView({
 
   const sessions: GameSessionResponse[] = query.data?.sessions ?? [];
   const hasPrev = offset > 0;
+  // The answer carries no total, so the page after a full last one is empty.
   const hasNext = sessions.length === SESSIONS_PAGE_SIZE;
 
   return (
@@ -330,42 +362,46 @@ function SessionsView({
            refetch keeps `data`, so the cached list keeps rendering. */
       queryState.kind === "error" ? (
         <p className="field-error">{t("sessions.loadError")}</p>
-      ) : sessions.length === 0 ? (
-        <p className="sub">{t("sessions.empty")}</p>
       ) : (
         <>
-          <table className="sessions-table">
-            <thead>
-              <tr>
-                <th>{t("sessions.col.source")}</th>
-                <th>{t("sessions.col.hostname")}</th>
-                <th>{t("sessions.col.playerIp")}</th>
-                <th>{t("sessions.col.username")}</th>
-                <th>{t("sessions.col.start")}</th>
-                <th>{t("sessions.col.end")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sessions.map((s) => (
-                <tr key={s.id}>
-                  <td>{sourceCell(s.source)}</td>
-                  <td>{s.hostname ?? t("sessions.valueUnknown")}</td>
-                  <td>{s.player_ip ?? t("sessions.valueUnknown")}</td>
-                  <td>{s.username ?? t("sessions.valueUnknown")}</td>
-                  <td>
-                    {s.started_at !== null
-                      ? formatDateTime(s.started_at)
-                      : t("sessions.valueUnknown")}
-                  </td>
-                  <td>
-                    {s.ended_at !== null
-                      ? formatDateTime(s.ended_at)
-                      : t("sessions.active")}
-                  </td>
+          {sessions.length === 0 ? (
+            <p className="sub">
+              {t(hasPrev ? "sessions.noMore" : "sessions.empty")}
+            </p>
+          ) : (
+            <table className="sessions-table">
+              <thead>
+                <tr>
+                  <th>{t("sessions.col.source")}</th>
+                  <th>{t("sessions.col.hostname")}</th>
+                  <th>{t("sessions.col.playerIp")}</th>
+                  <th>{t("sessions.col.username")}</th>
+                  <th>{t("sessions.col.start")}</th>
+                  <th>{t("sessions.col.end")}</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {sessions.map((s) => (
+                  <tr key={s.id}>
+                    <td>{sourceCell(s.source)}</td>
+                    <td>{s.hostname ?? t("sessions.valueUnknown")}</td>
+                    <td>{s.player_ip ?? t("sessions.valueUnknown")}</td>
+                    <td>{s.username ?? t("sessions.valueUnknown")}</td>
+                    <td>
+                      {s.started_at !== null
+                        ? formatDateTime(s.started_at)
+                        : t("sessions.valueUnknown")}
+                    </td>
+                    <td>
+                      {s.ended_at !== null
+                        ? formatDateTime(s.ended_at)
+                        : t("sessions.active")}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
           {(hasPrev || hasNext) && (
             <div className="pagination">
               <button

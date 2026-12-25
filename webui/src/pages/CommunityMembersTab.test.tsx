@@ -467,6 +467,58 @@ describe("CommunityMembersTab", () => {
     );
   });
 
+  it("says that a member someone else removed is gone, and drops the row (#5670)", async () => {
+    routeGet({ members: [member({ username: "alice" })], roles: [] });
+    mockApi.delete.mockRejectedValue(
+      new ApiError(404, { reason: "not_found" }),
+    );
+    renderPage();
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: t("communitySettings.members.remove"),
+      }),
+    );
+    routeGet({ members: [], roles: [] });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("communitySettings.members.removeConfirm"),
+      }),
+    );
+
+    expect(
+      await screen.findByText(t("communitySettings.members.gone")),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("alice")).toBeNull());
+  });
+
+  it("reads members and roles again when a role change finds either gone (#5670)", async () => {
+    routeGet({
+      members: [member({ roles: [] })],
+      roles: [role({ id: "r1", name: "Moderator" })],
+    });
+    mockApi.put.mockRejectedValue(new ApiError(404, { reason: "not_found" }));
+    renderPage();
+    await screen.findByText("alice");
+    fireEvent.click(assignButton());
+    fireEvent.click(
+      await screen.findByRole("menuitemcheckbox", { name: "Moderator" }),
+    );
+    routeGet({ members: [member({ roles: [] })], roles: [] });
+    fireEvent.click(
+      screen.getByRole("menuitem", {
+        name: t("communitySettings.members.applyRoles"),
+      }),
+    );
+
+    expect(
+      await screen.findByText(t("communitySettings.members.roleChangeGone")),
+    ).toBeInTheDocument();
+    fireEvent.click(assignButton());
+    await waitFor(() =>
+      expect(screen.queryByRole("menuitemcheckbox")).toBeNull(),
+    );
+  });
+
   it("surfaces a removal failure with the remove-specific copy", async () => {
     routeGet({ members: [member({ username: "alice" })], roles: [] });
     mockApi.delete.mockRejectedValue(new ApiError(500, {}));

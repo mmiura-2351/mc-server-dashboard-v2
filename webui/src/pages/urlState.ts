@@ -10,7 +10,7 @@
  * is no URL→state→URL echo loop.
  */
 
-import { type KeyboardEvent, useCallback } from "react";
+import { type KeyboardEvent, useCallback, useEffect } from "react";
 import { useLocation, useNavigate } from "react-router";
 
 /**
@@ -48,16 +48,20 @@ export function useTabHash<T extends string>(
 /**
  * Drive a page offset from the `?offset=N` query param. Offset 0 (the first
  * page) keeps the param out of the URL. Setting the offset pushes a history
- * entry so Back restores the prior page. Other query params are preserved.
+ * entry so Back restores the prior page, unless `replace` says that the current
+ * page is not one to go back to. Other query params are preserved.
  */
-export function useOffsetParam(): [number, (offset: number) => void] {
+export function useOffsetParam(): [
+  number,
+  (offset: number, options?: { replace: boolean }) => void,
+] {
   const location = useLocation();
   const navigate = useNavigate();
   const raw = Number(new URLSearchParams(location.search).get("offset"));
   const offset = Number.isInteger(raw) && raw > 0 ? raw : 0;
 
   const setOffset = useCallback(
-    (next: number) => {
+    (next: number, options?: { replace: boolean }) => {
       // The current offset again would push a duplicate history entry, which
       // makes Back a double press.
       const target = next > 0 ? next : 0;
@@ -73,12 +77,34 @@ export function useOffsetParam(): [number, (offset: number) => void] {
       // hash-driven tab) and push a history entry so Back restores the page.
       navigate(
         `${location.pathname}${search ? `?${search}` : ""}${location.hash}`,
+        options,
       );
     },
     [navigate, location.pathname, location.search, location.hash, offset],
   );
 
   return [offset, setOffset];
+}
+
+/**
+ * Leave a page past the end of the list, as when its last row was deleted, for
+ * the last page that has rows. `query` reads the current page; while it runs,
+ * its data is another page's or an older read's, whose total says nothing about
+ * this page now.
+ */
+export function useLastPageWithRows(
+  query: { isFetching: boolean; data: { total: number } | undefined },
+  pageSize: number,
+  [offset, setOffset]: ReturnType<typeof useOffsetParam>,
+): void {
+  const total = query.isFetching ? undefined : query.data?.total;
+  useEffect(() => {
+    if (total !== undefined && offset > 0 && offset >= total) {
+      setOffset(Math.floor(Math.max(0, total - 1) / pageSize) * pageSize, {
+        replace: true,
+      });
+    }
+  }, [total, pageSize, offset, setOffset]);
 }
 
 /**

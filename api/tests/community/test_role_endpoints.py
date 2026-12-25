@@ -27,6 +27,7 @@ from mc_server_dashboard_api.community.domain.errors import (
     PresetRoleNotEditableError,
     RoleAlreadyExistsError,
     RoleNotFoundError,
+    RolePermissionsChangedError,
     UnknownPermissionError,
 )
 from mc_server_dashboard_api.community.domain.permission_checker import (
@@ -299,7 +300,9 @@ def test_conferral_whose_gate_was_revoked_meanwhile_gets_the_gate_403(
     # role:manage was revoked after the gate admitted the caller: the
     # answer is the one the gate now gives.
     url = f"/api/communities/{uuid.uuid4()}/{path}"
-    body = {"name": "Editor", "permissions": ["server:read"]}
+    body: dict[str, object] = {"name": "Editor", "permissions": ["server:read"]}
+    if method == "PATCH":
+        body["expected_permissions"] = []
     gate = _client(
         _app(
             member=True, allow=False, create_uc=_FakeUseCase(), update_uc=_FakeUseCase()
@@ -376,6 +379,31 @@ def test_update_role_preset_returns_409() -> None:
     assert resp.json()["reason"] == "preset_role"
 
 
+def test_update_role_from_an_obsolete_set_returns_409() -> None:
+    update = _FakeUseCase(error=RolePermissionsChangedError("x"))
+    app = _app(member=True, allow=True, update_uc=update)
+    resp = _client(app).patch(
+        f"/api/communities/{uuid.uuid4()}/roles/{uuid.uuid4()}",
+        json={"permissions": [], "expected_permissions": ["server:read"]},
+    )
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "permissions_changed"
+    assert update.calls[0]["expected_permissions"] == {Permission("server:read")}
+
+
+@pytest.mark.parametrize("alone", ["permissions", "expected_permissions"])
+def test_update_role_takes_a_set_only_with_the_set_expected(alone: str) -> None:
+    update = _FakeUseCase()
+    app = _app(member=True, allow=True, update_uc=update)
+    resp = _client(app).patch(
+        f"/api/communities/{uuid.uuid4()}/roles/{uuid.uuid4()}",
+        json={"name": "X", alone: ["server:read"]},
+    )
+    assert resp.status_code == 422
+    assert resp.json()["reason"] == "validation_error"
+    assert update.calls == []
+
+
 def test_update_role_duplicate_name_returns_409() -> None:
     app = _app(
         member=True,
@@ -405,7 +433,7 @@ def test_update_role_cross_community_gets_404() -> None:
 
 def test_update_role_in_a_concurrently_deleted_community_gets_the_gate_404() -> None:
     url = f"/api/communities/{uuid.uuid4()}/roles/{uuid.uuid4()}"
-    body = {"permissions": ["server:read"]}
+    body = {"permissions": ["server:read"], "expected_permissions": []}
     gate = _client(_app(member=False, allow=True, update_uc=_FakeUseCase())).patch(
         url, json=body
     )
@@ -428,7 +456,7 @@ def test_update_role_ceiling_exceeded_returns_403() -> None:
     client = _client(app)
     resp = client.patch(
         f"/api/communities/{uuid.uuid4()}/roles/{uuid.uuid4()}",
-        json={"permissions": ["server:read"]},
+        json={"permissions": ["server:read"], "expected_permissions": []},
     )
     assert resp.status_code == 403
     body = resp.json()

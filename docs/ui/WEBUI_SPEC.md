@@ -93,7 +93,7 @@ needs only membership.
 | DELETE | `/communities/{cid}/members/{uid}` | Remove member (revokes roles & grants). |
 | PUT | `/communities/{cid}/members/{uid}/roles` | Replace the member's roles with `role_ids`, all or nothing (`role:manage`), `204`. `expected_role_ids` are the roles the caller last read: when the member holds other roles by now, `409 roles_changed` and nothing changes (#4097), so a concurrent change of the same member is never undone unseen. A member who already holds `role_ids` answers `204` whatever was expected, so a request can be sent again. Refused like each role on its own: `404` for a role or member the community does not have, `403 permission_ceiling` when a role it assigns carries a permission the caller lacks (a role the member keeps or loses is not checked), `409 last_owner` when it takes the preset Owner role from its only holder. Audited as one `role:assign` or `role:unassign` row per role changed. |
 | GET / POST | `/communities/{cid}/roles` | List / create custom role (name + permission codes). |
-| GET / PATCH / DELETE | `/communities/{cid}/roles/{rid}` | Read / update / delete. Preset `Owner` role is `is_preset`. A role's name, on create and update, follows the community-name rule (`422 invalid_name`, #3988); a role stored with such a name before the rule keeps it, and the Roles tab sends the name on an edit only when it changed, so its permissions can still be edited. |
+| GET / PATCH / DELETE | `/communities/{cid}/roles/{rid}` | Read / update / delete. Preset `Owner` role is `is_preset`. A role's name, on create and update, follows the community-name rule (`422 invalid_name`, #3988); a role stored with such a name before the rule keeps it, and the Roles tab sends the name on an edit only when it changed, so its permissions can still be edited. An update replaces the whole permission set with `permissions`, which needs `expected_permissions`, the set the caller last read (one without the other is a `422`): when the role holds another set by now, `409 permissions_changed` and nothing changes (#5667), so a permission removed in between is never given back unseen. A role that already holds `permissions` answers `200` whatever was expected. |
 | GET / POST | `/communities/{cid}/grants` | List (`?user_id=` filter) / create per-resource grant. `resource_type` = `server` only; permission families `server:*`, `file:*`, `backup:*`, `plugin:*`, `schedule:*`. |
 | DELETE | `/communities/{cid}/grants/{gid}` | Revoke. |
 
@@ -987,10 +987,17 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 - Login: username + password → keep the access token in memory, the refresh
   token in its httpOnly cookie (7.1); on 401 show inline error
   (brute-force lockout surfaces as a generic failure — do not leak detail).
-- Register: username / email / password + client-side strength hints
-  mirroring FR-AUTH-4 (min length, no username/email inside password);
-  server remains authoritative. An empty username or email, or one the API
-  trims to nothing, is an inline error before anything is sent (#4517).
+- Register: username / email / password. The client refuses a password that
+  holds the username or email (FR-AUTH-4); the server remains authoritative.
+  The minimum length depends on the configured policy, which no route reports,
+  so the page does not check it: the API's `too_short` does (#5706). The hint,
+  like the Account page's and the Create user dialog's, says that 16
+  characters is long enough, which holds for every preset
+  ([SECURITY.md](../app/SECURITY.md) Section 1). An empty field, or a username
+  or email the API trims to nothing, is an inline error before anything is
+  sent (#4517).
+  A closed registration (403) and the per-address cap (429) each have a message
+  of their own, since trying again at once cannot help (#5707).
 
 ### 6.2 Dashboard (community home)
 - Grid of server cards: name, type/version badge, observed state pill
@@ -1736,6 +1743,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 ### 6.8 Server detail — Players
 - Attached groups (`GET …/{sid}/groups`) with kind badges; attach/detach
   pickers from community groups; inline link to the community Groups tab.
+  Without `group:read` the tab says so in their place.
+- Sessions (`GET …/{sid}/sessions`), for holders of `session:read`, whether or
+  not the groups can be read ([RELAY.md](../app/RELAY.md) Section 15).
 
 ### 6.9 Server detail — Settings
 - Rename, game-port edit (with availability check), `config` key/value
@@ -1847,7 +1857,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   grouped by family (server/file/backup/schedule/member/role/grant/group/
   community/plugin/audit/session) with select-all per family. A name it sends over 100
   characters is an inline error before anything is sent (#4521); an unchanged
-  name is not sent. The list is in creation order, so an edit moves no role
+  name is not sent. Nor are unchanged permissions, so a rename never touches
+  them; an edit refused with `409 permissions_changed` says that someone else
+  changed the role, and the list is read again (#5667). The list is in creation
+  order, so an edit moves no role
   (#4755).
 - **Grants**: per-user list (user filter); create = pick member → pick server
   → pick permissions (restricted to the per-server resource families:
@@ -1870,6 +1883,12 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   `502 player_lookup_failed` shows "Mojang could not be reached". Either way
   the fields stay as typed. A lookup whose name was changed before the answer
   fills nothing and shows no 404 or 502 message.
+- An action on a role, member, grant or group that another member has already
+  removed (404 `not_found`) says that it no longer exists, closes the dialog of
+  that item, and reads the list again (#5670), as in the Schedules tab (6.13).
+  The API answers the same 404 to a caller who is out of the community, so the
+  page reads `GET /communities` before it says so. When the community is no
+  longer in that list, the page says "not found" instead (#5703).
 - **Audit**: filterable table (operation, actor, since/until, paging).
 - **General**: rename (a name over 100 characters shows an inline error and
   holds Save, #4521); delete (typed confirm; admin/owner only). A delete
@@ -1954,8 +1973,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   ([`RELEASING.md`](../dev/RELEASING.md) Section 4.1). While the API's version
   loads, or when its first load fails, the line is absent and nothing is
   marked; a failed refresh keeps the last version.
-- **Versions**: per-type catalog freshness, refresh button (all or one type);
-  JAR pool stats + GC trigger showing reclaimed bytes. A pass that could not
+- **Versions**: each type's version count and latest version, refresh button
+  (all or one type); JAR pool stats + GC trigger showing reclaimed bytes. A pass that could not
   delete some JARs names their count in an error toast; a `409
   store_not_owned` says nothing was deleted and gives the steps of
   [`STORAGE.md`](../app/STORAGE.md) Section 4.3 under their preconditions, with
@@ -1988,9 +2007,10 @@ numbers): the UI for the general scheduler.
   empty name, or one the API trims to nothing (#4517), and a warning step
   with an empty message or an offset that is not a whole number from 1 to
   120 (#4781, #4853).
-  An edit sends
-  the name only when it changed, so a schedule stored with a longer name can
-  still have its other fields edited.
+  An edit sends only the fields the user changed, so it does not write an old
+  value back over a change made since the dialog opened, such as another
+  member's disabling of the schedule (#5710). A schedule stored with a longer
+  name can likewise still have its other fields edited.
 - Retention step (create only, #4084): a `backup` action on a server with no
   retention policy adds a retention select, keep-last-N prefilled with 7
   (editable; a whole number from 1 to 10,000, checked before anything is sent)

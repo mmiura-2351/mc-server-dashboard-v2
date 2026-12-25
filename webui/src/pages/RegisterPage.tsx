@@ -16,12 +16,11 @@ import { LANDING_PATH } from "../routes.ts";
 // If that auto-login step fails, it falls back to the
 // route-to-login-with-notice path so the user can sign in manually with no
 // scary error. The server is authoritative on password strength; the client
-// only mirrors the FR-AUTH-4 hints to catch the obvious cases before a
-// round-trip. The 409 and 422 reason codes surface inline against the relevant
+// only refuses a password that holds the username or email, which every policy
+// refuses. The minimum length is the configured policy's, so the server says
+// what is too short. The 409 and 422 reason codes surface inline against the relevant
 // field; other failures (registration closed / throttled / unexpected) go to a
 // toast.
-
-const MIN_PASSWORD_LENGTH = 12;
 
 interface FieldErrors {
   username?: string;
@@ -33,6 +32,7 @@ interface FieldErrors {
 // register endpoint emits are enumerated in users.py (register_user).
 const REASON_KEY: Record<string, TranslationKey> = {
   too_short: "register.reason.too_short",
+  too_long: "register.reason.too_long_for_bcrypt",
   too_long_for_bcrypt: "register.reason.too_long_for_bcrypt",
   insufficient_complexity: "register.reason.insufficient_complexity",
   common_password: "register.reason.common_password",
@@ -42,6 +42,12 @@ const REASON_KEY: Record<string, TranslationKey> = {
   email_taken: "register.reason.email_taken",
   invalid_username: "register.reason.invalid_username",
   invalid_email: "register.reason.invalid_email",
+};
+
+// The refusals that no field can mend, shown in a toast.
+const FORM_REASON_KEY: Record<string, TranslationKey> = {
+  registration_disabled: "register.registrationDisabled",
+  registration_throttled: "register.registrationThrottled",
 };
 
 function fieldForReason(reason: string): keyof FieldErrors {
@@ -60,8 +66,8 @@ function fieldForReason(reason: string): keyof FieldErrors {
 // off them.
 const VALIDATION_FIELDS = ["username", "email", "password"] as const;
 
-// Client-side mirror of the required fields and the FR-AUTH-4 hints; the server
-// remains authoritative. A username or email the API trims to nothing is empty.
+// Client-side check of the required fields and the password's user-info rule; the
+// server remains authoritative. A username or email the API trims to nothing is empty.
 function localValidate(
   username: string,
   email: string,
@@ -75,8 +81,8 @@ function localValidate(
   if (trimAsApi(email) === "") {
     errors.email = t("common.fieldError.required");
   }
-  if (password.length < MIN_PASSWORD_LENGTH) {
-    errors.password = t("register.reason.too_short");
+  if (password === "") {
+    errors.password = t("common.fieldError.required");
   } else if (
     (username !== "" &&
       password.toLowerCase().includes(username.toLowerCase())) ||
@@ -153,8 +159,11 @@ export function RegisterPage() {
           }
         }
       }
-      // Registration closed / throttled / anything unmapped: generic toast.
-      showToast(t("register.genericError"), "error");
+      const formKey =
+        err instanceof ApiError && err.reason !== undefined
+          ? FORM_REASON_KEY[err.reason]
+          : undefined;
+      showToast(t(formKey ?? "register.genericError"), "error");
       setSubmitting(false);
     }
   }
@@ -212,7 +221,6 @@ export function RegisterPage() {
             id="register-password"
             name="new-password"
             autoComplete="new-password"
-            placeholder={t("register.passwordPlaceholder")}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required

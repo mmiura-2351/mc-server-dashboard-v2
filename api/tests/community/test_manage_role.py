@@ -24,6 +24,7 @@ from mc_server_dashboard_api.community.domain.errors import (
     CommunityNotFoundError,
     PresetRoleNotEditableError,
     RoleNotFoundError,
+    RolePermissionsChangedError,
     UnknownPermissionError,
 )
 from mc_server_dashboard_api.community.domain.permissions import (
@@ -157,9 +158,48 @@ async def test_update_role_replaces_name_and_permissions() -> None:
         actor_id=actor,
         name="Operator",
         permissions={Permission("server:stop")},
+        expected_permissions={Permission("server:read")},
     )
     assert role.name == RoleName("Operator")
     assert role.permissions == {Permission("server:stop")}
+
+
+async def test_update_role_refuses_an_edit_made_from_an_obsolete_set() -> None:
+    # The caller read {start, delete}; another edit has removed delete since.
+    start, delete = Permission("server:start"), Permission("server:delete")
+    uow = FakeAuthzUnitOfWork()
+    community = CommunityId.new()
+    actor = UserId(uuid.uuid4())
+    uow.add_role(actor, community, {Permission("role:manage"), start, delete})
+    role_id = _seed_custom_role(uow, community, permissions={start})
+    with pytest.raises(RolePermissionsChangedError):
+        await UpdateRole(uow=uow, clock=_FakeClock())(
+            community_id=community,
+            role_id=role_id,
+            actor_id=actor,
+            name="Helpers",
+            permissions={start, delete, Permission("server:stop")},
+            expected_permissions={start, delete},
+        )
+    assert uow.roles.by_id[role_id].permissions == {start}
+    assert uow.roles.by_id[role_id].name == RoleName("Editor")
+    assert uow.commits == 0
+
+
+async def test_update_role_sent_again_passes_whatever_was_expected() -> None:
+    uow = FakeAuthzUnitOfWork()
+    community = CommunityId.new()
+    actor = UserId(uuid.uuid4())
+    uow.add_role(actor, community, {Permission("role:manage")})
+    role_id = _seed_custom_role(uow, community)
+    role = await UpdateRole(uow=uow, clock=_FakeClock())(
+        community_id=community,
+        role_id=role_id,
+        actor_id=actor,
+        permissions={Permission("server:read")},
+        expected_permissions={Permission("server:start")},
+    )
+    assert role.permissions == {Permission("server:read")}
 
 
 class _RevokeOnReadRoleRepository(FakeRoleRepository):

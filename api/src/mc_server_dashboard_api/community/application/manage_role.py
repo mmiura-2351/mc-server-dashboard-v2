@@ -29,6 +29,7 @@ from mc_server_dashboard_api.community.domain.entities import Role
 from mc_server_dashboard_api.community.domain.errors import (
     PresetRoleNotEditableError,
     RoleNotFoundError,
+    RolePermissionsChangedError,
 )
 from mc_server_dashboard_api.community.domain.permissions import (
     require_community_permission,
@@ -131,6 +132,13 @@ class UpdateRole:
     full community-scoped catalog, so any edit raises
     :class:`PresetRoleNotEditableError`. A role outside this community is reported
     as not-found (cross-community safety, FR-AUTHZ-4).
+
+    ``expected_permissions``, required with ``permissions``, is the set the
+    caller's edit started from. When the role holds another set by now, replacing
+    it would undo, unseen, the edit that made it so:
+    :class:`RolePermissionsChangedError`. A role that already holds
+    ``permissions`` passes whatever was expected, so a request sent again after
+    its answer was lost succeeds.
     """
 
     uow: UnitOfWork
@@ -144,6 +152,7 @@ class UpdateRole:
         actor_id: UserId,
         name: str | None = None,
         permissions: set[Permission] | None = None,
+        expected_permissions: set[Permission] | None = None,
     ) -> Role:
         async with self.uow:
             # The community first, the ceiling's lock order, by a rename
@@ -182,6 +191,8 @@ class UpdateRole:
             if permissions is not None:
                 validated = _validate_permissions(permissions)
                 check_gate(ceiling, _ROLE_MANAGE)
+                if role.permissions not in (validated, expected_permissions):
+                    raise RolePermissionsChangedError(str(role_id.value))
                 check_permission_ceiling(ceiling, validated - role.permissions)
             # Write only the supplied columns, so an edit cannot restore
             # a column it read before a concurrent edit of it committed.

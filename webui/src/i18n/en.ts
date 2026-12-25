@@ -84,14 +84,16 @@ export const en = {
   "login.sessionExpired": "Your session expired. Please sign in again.",
   "register.usernamePlaceholder": "username",
   "register.emailPlaceholder": "you@example.com",
-  "register.passwordPlaceholder": "min. 12 characters",
   "register.confirmPassword": "Confirm password",
   "register.passwordHint":
-    "At least 12 characters. Must not contain your username or email. Common passwords are rejected.",
+    "16 characters is always long enough. Must not contain your username or email. Common passwords are rejected.",
   "register.submit": "Create account",
   "register.submitting": "Creating account…",
   "register.success": "Account created. Please sign in.",
   "register.genericError": "Could not create your account. Please try again.",
+  "register.registrationDisabled": "Registration is closed.",
+  "register.registrationThrottled":
+    "Too many registration attempts. Try again later.",
   "register.errPasswordMismatch": "Passwords do not match.",
   // Server-authoritative reason codes (AUTH_API.md 2; users.py register).
   "register.reason.too_short": "Password is too short.",
@@ -188,7 +190,7 @@ export const en = {
   "account.password.changed": "Password changed.",
   "account.password.mismatch": "The new passwords do not match.",
   "account.password.hint":
-    "At least 12 characters. Avoid your username, email, or simple patterns.",
+    "16 characters is always long enough. Avoid your username, email, or simple patterns.",
 
   "account.memberships.heading": "Memberships",
   "account.memberships.community": "Community",
@@ -803,7 +805,7 @@ export const en = {
   "serverDetail.error.retiredConfigKey":
     "backup_interval_hours is no longer supported — configure scheduled backups under Schedules.",
   "serverDetail.error.invalidMemoryLimit":
-    "The memory limit must be a whole number between 512 and 1048576 MiB.",
+    "The memory limit must be a whole number of at least 512 MiB, and no more than the maximum that this deployment allows.",
   "serverDetail.error.invalidCpuAllocation":
     "The CPU allocation must be a whole number between 100 and 128000 millicores.",
   // The API's config-blob guard, and its refusal of an unpaired surrogate
@@ -1423,6 +1425,7 @@ export const en = {
 
   // Players tab — attached op/whitelist groups (WEBUI_SPEC.md 6.8).
   "players.heading": "Applied groups",
+  "players.noRead": "You do not have permission to view groups.",
   "players.loading": "Loading groups…",
   "players.loadError": "Could not load groups. Try refreshing.",
   "players.empty": "No groups are applied to this server yet.",
@@ -1458,6 +1461,7 @@ export const en = {
   "sessions.loading": "Loading sessions…",
   "sessions.loadError": "Could not load sessions. Try refreshing.",
   "sessions.empty": "No sessions recorded yet.",
+  "sessions.noMore": "No more sessions.",
   "sessions.col.source": "Source",
   "sessions.col.hostname": "Hostname",
   "sessions.col.playerIp": "IP (claimed)",
@@ -1528,7 +1532,7 @@ export const en = {
   "serverCreate.memoryLimitHint":
     "Maximum memory for this server, in MiB. Leave blank to use the default.",
   "serverCreate.memoryLimitRange":
-    "Enter a whole number between 512 and 1048576 MiB, or leave blank for the default.",
+    "Enter a whole number between 512 and {max} MiB, or leave blank for the default.",
   "serverCreate.cpuAllocationLabel": "CPU allocation (millicores)",
   "serverCreate.cpuAllocationDefault": "Auto",
   "serverCreate.cpuAllocationHint":
@@ -1561,7 +1565,7 @@ export const en = {
   "serverCreate.error.unknown_version":
     "That version is not available for this type.",
   "serverCreate.error.invalid_memory_limit":
-    "The memory limit must be a whole number between 512 and 1048576 MiB.",
+    "The memory limit must be a whole number of at least 512 MiB, and no more than the maximum that this deployment allows.",
   "serverCreate.error.invalid_cpu_allocation":
     "The CPU allocation must be a whole number between 100 and 128000 millicores.",
   "serverCreate.error.invalid_slug":
@@ -1593,6 +1597,9 @@ export const en = {
     "backup_interval_hours is no longer supported. Remove that override, and set up scheduled backups under Schedules once the server exists.",
   "serverCreate.error.catalog_unavailable":
     "The version catalog cannot be reached, so the version could not be checked. Please try again later.",
+  // 507: the API's temporary directory is full.
+  "serverCreate.error.insufficient_storage":
+    "The platform has no temporary disk space left for this, so no server was created. Ask a platform administrator to free some space.",
   "serverCreate.error.invalid_snapshot_interval":
     "snapshot_interval_seconds cannot be set from this form. Remove that override, and set it in the server's Settings once the server exists.",
   "serverCreate.genericError": "Could not create the server. Please try again.",
@@ -1819,6 +1826,10 @@ export const en = {
     "Could not remove the member. Please try again.",
   "communitySettings.members.roleError":
     "Could not update roles. Please try again.",
+  "communitySettings.members.gone":
+    "That user is no longer a member of the community.",
+  "communitySettings.members.roleChangeGone":
+    "The member has left the community, or the role no longer exists.",
   "communitySettings.members.errLastOwner":
     "A community needs at least one Owner. Give the Owner role to another member first.",
 
@@ -1981,10 +1992,13 @@ export const en = {
   "communitySettings.roles.errNameTaken": "That name is already taken.",
   "communitySettings.roles.errInvalidName": "That name is not allowed.",
   "communitySettings.roles.errPreset": "Preset roles cannot be changed.",
+  "communitySettings.roles.errChanged":
+    "Someone else has changed this role's permissions. Cancel, then edit the role again.",
   "communitySettings.roles.errGeneric":
     "Could not save the role. Please try again.",
   "communitySettings.roles.deleteError":
     "Could not delete the role. Please try again.",
+  "communitySettings.roles.gone": "That role no longer exists.",
   "communitySettings.roles.deleteDialogTitle": "Delete role",
   "communitySettings.roles.deleteDialogBody":
     "Deleting this role removes it from every member who holds it. This cannot be undone.",
@@ -2052,6 +2066,7 @@ export const en = {
   "communitySettings.grants.revoked": "Grant revoked.",
   "communitySettings.grants.revokeError":
     "Could not revoke the grant. Please try again.",
+  "communitySettings.grants.gone": "That grant no longer exists.",
   "communitySettings.grants.revokeDialogTitle": "Revoke grant",
   "communitySettings.grants.revokeDialogBody":
     "This removes the member's per-server permissions on this server. This cannot be undone.",
@@ -2112,6 +2127,9 @@ export const en = {
   "communitySettings.groups.rename": "Rename…",
   "communitySettings.groups.delete": "Delete",
   "communitySettings.groups.error": "Something went wrong. Please try again.",
+  "communitySettings.groups.gone": "That group no longer exists.",
+  "communitySettings.groups.attachmentGone":
+    "The group or the server no longer exists, or the group is no longer applied to that server.",
   "communitySettings.groups.createDialogTitle": "New group",
   "communitySettings.groups.nameLabel": "Group name",
   "communitySettings.groups.namePlaceholder": "group name",
@@ -2120,6 +2138,7 @@ export const en = {
   "communitySettings.groups.nameEmpty": "Enter a group name.",
   "communitySettings.groups.errNameTaken":
     "A group with this name already exists.",
+  "communitySettings.groups.errInvalidName": "That name is not allowed.",
   "communitySettings.groups.created": "Group created.",
   "communitySettings.groups.renameDialogTitle": "Rename group",
   "communitySettings.groups.renameSubmit": "Save name",
@@ -2428,13 +2447,14 @@ export const en = {
   "admin.users.emailLabel": "Email",
   "admin.users.passwordLabel": "Password",
   "admin.users.passwordHint":
-    "At least 12 characters, mixing cases, digits, and symbols.",
+    "16 characters is always long enough. A shorter password may need mixed cases, digits, or symbols.",
 
   // Admin global Audit page (WEBUI_SPEC.md 6.12). The filter row, table and
   // paging strings are shared with the community Audit tab
   // (communitySettings.audit.*).
   "admin.audit.filterCommunity": "Community",
   "admin.audit.filterCommunityAll": "All communities",
+  "admin.audit.filterCommunityUnlisted": "Not in the list: {id}",
   "admin.audit.colCommunity": "Community",
   // Truncation hint composed around the loaded/total counts, e.g. "Showing the
   // first 100 of 150 communities." The picker requests the API max page (100);

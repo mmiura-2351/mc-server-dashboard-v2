@@ -21,6 +21,7 @@ import {
   useOnForbiddenRead,
 } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
+import { useOnItemGone } from "./useOnItemGone.ts";
 
 type RoleResponse = components["schemas"]["RoleResponse"];
 
@@ -39,6 +40,7 @@ export function CommunityRolesTab({
   const canManage = can("role:manage");
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
+  const onItemGone = useOnItemGone(communityId);
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState<RoleResponse | "new" | null>(null);
   const [deleting, setDeleting] = useState<RoleResponse | null>(null);
@@ -79,7 +81,13 @@ export function CommunityRolesTab({
     },
     onError: (error) => {
       setDeleting(null);
-      if (onForbidden(error)) {
+      if (
+        onForbidden(error) ||
+        onItemGone(error, "communitySettings.roles.gone", [
+          rolesKeys.list(communityId),
+          membersKeys.list(communityId),
+        ])
+      ) {
         return;
       }
       showToast(t("communitySettings.roles.deleteError"), "error");
@@ -193,6 +201,9 @@ function saveErrorMessage(error: unknown): TranslationKey {
     if (error.reason === "preset_role") {
       return "communitySettings.roles.errPreset";
     }
+    if (error.reason === "permissions_changed") {
+      return "communitySettings.roles.errChanged";
+    }
   }
   return "communitySettings.roles.errGeneric";
 }
@@ -208,6 +219,7 @@ function RoleEditor({
 }) {
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
+  const onItemGone = useOnItemGone(communityId);
   const queryClient = useQueryClient();
   const [name, setName] = useState(role?.name ?? "");
   const [selected, setSelected] = useState<Set<string>>(
@@ -216,7 +228,11 @@ function RoleEditor({
   const [error, setError] = useState<string | null>(null);
 
   const save = useMutation({
-    mutationFn: (body: { name?: string; permissions: string[] }) =>
+    mutationFn: (body: {
+      name?: string;
+      permissions?: string[];
+      expected_permissions?: string[];
+    }) =>
       role === null
         ? api.post(
             apiPath("/api/communities/{community_id}/roles", {
@@ -254,6 +270,23 @@ function RoleEditor({
         }
         return;
       }
+      // The role being edited is gone, so no Save can succeed.
+      if (
+        role !== null &&
+        onItemGone(err, "communitySettings.roles.gone", [
+          rolesKeys.list(communityId),
+          membersKeys.list(communityId),
+        ])
+      ) {
+        onClose();
+        return;
+      }
+      if (err instanceof ApiError && err.reason === "permissions_changed") {
+        // Edit then opens on the role's permissions as they are now.
+        queryClient.invalidateQueries({
+          queryKey: rolesKeys.list(communityId),
+        });
+      }
       setError(t(saveErrorMessage(err)));
     },
   });
@@ -290,17 +323,30 @@ function RoleEditor({
       setError(t("communitySettings.roles.nameEmpty"));
       return;
     }
-    // An edit sends the name only when it changed, so a role stored with a name
-    // the rule refuses can still have its permissions edited.
+    // An edit sends only what it changed. A role stored with a name the rule
+    // refuses can so still have its permissions edited, and a rename leaves the
+    // permissions as they are by now, whatever this editor opened with.
     const sendName = role === null || trimmed !== role.name;
+    const sendPermissions =
+      role === null ||
+      selected.size !== role.permissions.length ||
+      role.permissions.some((code) => !selected.has(code));
     if (sendName && !nameFits(trimmed)) {
       setError(t("common.nameTooLong", { max: MAX_NAME_LENGTH }));
+      return;
+    }
+    if (!sendName && !sendPermissions) {
+      onClose();
       return;
     }
     setError(null);
     save.mutate({
       ...(sendName ? { name: trimmed } : {}),
-      permissions: [...selected],
+      ...(sendPermissions ? { permissions: [...selected] } : {}),
+      // The API refuses the edit when the role no longer holds this set.
+      ...(sendPermissions && role !== null
+        ? { expected_permissions: role.permissions }
+        : {}),
     });
   };
 
