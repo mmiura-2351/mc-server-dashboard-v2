@@ -150,19 +150,21 @@ class ProvidedSet:
     disabled_by_project: dict[str, tuple[str, ...]]
     """The same, for each id in ``project_ids`` a disabled plugin has."""
 
-    def satisfies(self, mod_id: str, version_range: str, loader: str) -> bool:
-        """Whether some copy of ``mod_id`` the set provides is in ``version_range``.
+    def satisfies(self, mod_id: str, ranges: Iterable[str], loader: str) -> bool:
+        """Whether one copy of ``mod_id`` the set provides is in all of ``ranges``.
 
         ``loader`` is the range dialect (:func:`version_satisfies`). Fabric Loader
-        loads one copy of an id, any one the requirements on it accept. An unknown
-        version satisfies any range: what cannot be evaluated is not a finding.
+        loads one copy of an id, any one that all the requirements on it accept. An
+        unknown version satisfies any range: what cannot be evaluated is not a finding.
         """
 
         if mod_id not in self.versions:
             return False
         versions = self.versions[mod_id]
+        required = tuple(ranges)
         return versions is None or any(
-            version_satisfies(version, version_range, loader) for version in versions
+            all(version_satisfies(version, text, loader) for text in required)
+            for version in versions
         )
 
     def breaks(self, mod_id: str, break_range: str, loader: str) -> bool:

@@ -53,7 +53,6 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidFilePathError,
     PluginAlreadyExistsError,
     PluginCacheBlobNotFoundError,
-    PluginClientOnlyError,
     PluginNotFoundError,
     ServerFileNotFoundError,
     ServerFilesUnsettledError,
@@ -438,12 +437,10 @@ class InstallFromCatalog:
             side: PluginSide = "server"
         else:
             side = side_from_modrinth(project.client_side, project.server_side)
-        # Guard, for Resolve's apply only: a dependency of a plugin on the server
-        # has to be on the server too. A loader skips a jar that says it is for
-        # clients only, so that one is refused.
+        # For Resolve's apply only: a dependency of a plugin on the server has to be
+        # on the server too. So has a jar whose manifest says it is for clients only:
+        # Fabric Loader does not load it there, but does not start without it either.
         if on_server and side == "client":
-            if manifest.side == "client":
-                raise PluginClientOnlyError(project.project_id)
             side = "both"
 
         catalog_dependencies = await capture_catalog_dependencies(self.catalog, version)
