@@ -1292,6 +1292,8 @@ export const en = {
   "files.error.notFound": "File or directory not found.",
   "files.error.fileTooLarge":
     "The file exceeds the maximum allowed size (512 MiB for uploads, 4 MiB for edits). Whether edited, uploaded, renamed or rolled back, server.properties must also stay within 4 MiB once the server's next start writes its port and RCON settings to it.",
+  "files.error.archiveTooLarge":
+    "The archive is too large to extract. It may hold at most 10,000 entries, folders included, and unpack to at most 512 MiB. Nothing was extracted.",
   "files.error.invalidPath": "The file path is invalid.",
   "files.error.isDirectory": "Cannot open a directory as a file.",
   "files.error.notDirectory": "The path is a file, not a directory.",
