@@ -697,7 +697,9 @@ export const ja: Record<TranslationKey, string> = {
   "backups.error.restoreCorrupt":
     "復元されませんでした: このバックアップのデータは破損しています。このバックアップは「破損」として記録されました。それでも復元する場合は、復元ダイアログでリスクを了承してください。",
   "backups.error.unsettled":
-    "サーバーが起動／停止の途中です。完全に停止または稼働してから再度お試しください。",
+    "バックアップを作成するには、サーバーが完全に停止しているか、通常どおり稼働している必要があります。先にサーバーを停止するか、起動／停止が終わってから再度お試しください。",
+  "backups.error.crashed":
+    "サーバーがクラッシュしています。先にサーバーを停止してから、バックアップを作成してください。",
   "backups.error.invalidArchive":
     "そのファイルは有効なバックアップアーカイブではありません。",
   "backups.error.platformManagedPath":
@@ -2119,8 +2121,6 @@ export const ja: Record<TranslationKey, string> = {
     "同じ名前またはプロジェクトの{noun}がすでにインストールされています。",
   "plugins.error.notStopped":
     "{nouns}を管理するにはサーバーを停止してください。",
-  "plugins.error.unsettled":
-    "サーバーの準備ができていません。現在の操作が完了するまでお待ちください。",
   "plugins.error.busy": "別の操作が進行中です。しばらくお待ちください。",
   "plugins.error.invalidPath":
     "無効なファイルです。{nouns}としてアップロードできるのは .jar ファイルのみです。",

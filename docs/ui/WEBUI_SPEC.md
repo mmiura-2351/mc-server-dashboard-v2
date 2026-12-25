@@ -1706,7 +1706,11 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   again (#4530).
 - Create backup button (works on running servers — on-demand snapshot path;
   held with the release reason while a server at rest still has a Worker
-  assigned, 6.4); upload backup (file picker). A create answering 409 `working_set_too_large`
+  assigned, 6.4); upload backup (file picker). A create answering 409
+  `server_unsettled` says that a backup needs the server fully stopped or
+  running normally, and to stop it first or wait for a start or stop to
+  finish; for a server that reads crashed, it says so and to stop it first
+  (#5768). A create answering 409 `working_set_too_large`
   (the server's files would make an archive past the 8 GiB backup cap, #3859,
   or of more than 1,000,000 files and folders, #3932) wrote nothing; its
   message names both limits and asks the user to make the server's files
@@ -2203,7 +2207,7 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   While not at rest, or at rest with a Worker still assigned, a notice names
   which, and all install / enable / disable / update / remove / side /
   resolve controls are disabled; a server-busy API reason (e.g.
-  `server_not_stopped`) surfaces as an error toast.
+  `server_unsettled`) surfaces as an error toast.
 - Permission gating (7.3): the tab body needs `plugin:read` (a member without it
   sees a short notice); every mutation control — install, enable / disable,
   update, remove, side, and Resolve — needs `plugin:manage`, and the per-row
