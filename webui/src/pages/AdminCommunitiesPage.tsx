@@ -31,7 +31,7 @@ import {
   normalizeState,
   statePill,
 } from "./serverState.ts";
-import { useOffsetParam } from "./urlState.ts";
+import { useLastPageWithRows, useOffsetParam } from "./urlState.ts";
 import { transitionalState } from "./useLifecycleMutation.ts";
 
 // Platform admin Communities page (WEBUI_SPEC.md 6.12): list ALL communities,
@@ -74,6 +74,11 @@ export function AdminCommunitiesPage() {
     queryFn: ({ signal }) => api.get(communitiesUrl(offset), { signal }),
     placeholderData: keepPreviousData,
   });
+  useLastPageWithRows(
+    communities.isPlaceholderData ? undefined : communities.data?.total,
+    PAGE_SIZE,
+    [offset, setOffset],
+  );
   const communitiesState = classifyQueryResult(communities);
 
   const invalidate = () => {

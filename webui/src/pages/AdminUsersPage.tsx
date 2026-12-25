@@ -18,7 +18,7 @@ import { ResizableTable } from "../components/ResizableColumns.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import { classifyQueryResult } from "../queryState.ts";
-import { useOffsetParam } from "./urlState.ts";
+import { useLastPageWithRows, useOffsetParam } from "./urlState.ts";
 
 // Platform admin Users page (WEBUI_SPEC.md 6.12 / 2.1): a paginated user table
 // with the account lifecycle.
@@ -120,6 +120,11 @@ export function AdminUsersPage() {
     queryFn: ({ signal }) => api.get(usersUrl(offset), { signal }),
     placeholderData: keepPreviousData,
   });
+  useLastPageWithRows(
+    usersQuery.isPlaceholderData ? undefined : usersQuery.data?.total,
+    PAGE_SIZE,
+    [offset, setOffset],
+  );
   const usersState = classifyQueryResult(usersQuery);
 
   const invalidate = () => {
