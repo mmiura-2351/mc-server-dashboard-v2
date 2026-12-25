@@ -1,5 +1,6 @@
 /**
- * Requests that end with no answer from the API (WEBUI_SPEC.md 6.3, 6.7).
+ * Requests that end with no answer from the API, or that a proxy refuses before
+ * they reach it (WEBUI_SPEC.md 6.3, 6.7).
  *
  * The API runs a long request, such as an import, a backup or a restore, to its
  * end when the connection is lost, so its caller must not say that it failed.
@@ -21,6 +22,17 @@ export function gotNoAnswer(
     status === 0 ||
     (reason === undefined && status >= 500)
   );
+}
+
+/**
+ * Whether a proxy, such as the tunnel, refused the upload as too large: a 413
+ * with no problem body. The API's own 413 carries a reason.
+ */
+export function refusedByProxy(
+  status: number | undefined,
+  reason: string | undefined,
+): boolean {
+  return status === 413 && reason === undefined;
 }
 
 /** What an upload's progress events say of its body ({@link watchBody}). */

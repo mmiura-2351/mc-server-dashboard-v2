@@ -20,7 +20,7 @@ import {
   refusesConfigLoneSurrogate,
 } from "../api/validationErrors.ts";
 import type { TranslationKey } from "../i18n/index.ts";
-import { gotNoAnswer } from "./unanswered.ts";
+import { gotNoAnswer, refusedByProxy } from "./unanswered.ts";
 
 export interface CreateErrorPresentation {
   target: "name" | "slug" | "toast";
@@ -224,6 +224,9 @@ export function serverImportErrorPresentation(
         : "serverCreate.genericError",
     };
   }
+  if (refusedByProxy(status, reason)) {
+    return { target: "toast", key: "common.uploadRefusedByProxy" };
+  }
   if (status === 413) {
     return { target: "toast", key: "serverCreate.import.tooLarge" };
   }
@@ -279,9 +282,8 @@ export function serverModpackErrorPresentation(
         : "serverCreate.modpack.error.uploadFailed",
     };
   }
-  // A 413 with no problem body is a proxy's cap on the upload, which the
-  // catalog door does not meet.
-  if (status === 413 && reason === undefined) {
+  // The catalog door does not meet a proxy's cap on the upload.
+  if (refusedByProxy(status, reason)) {
     return {
       target: "toast",
       key: "serverCreate.modpack.error.uploadTooLarge",

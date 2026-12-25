@@ -12,7 +12,7 @@
 import { CREDENTIAL_REQUIRED_FOR_BODY } from "../api/client.ts";
 import type { TranslationKey } from "../i18n/index.ts";
 import { type FinalSnapshotRefusal, serverAssignedKey } from "./serverState.ts";
-import { gotNoAnswer } from "./unanswered.ts";
+import { gotNoAnswer, refusedByProxy } from "./unanswered.ts";
 
 /**
  * Select the Backups-tab message for a failed operation or load. `fallback` is
@@ -109,7 +109,9 @@ export function backupErrorPresentation(
 
   switch (status) {
     case 413:
-      return "backups.error.tooLarge";
+      return refusedByProxy(status, reason)
+        ? "common.uploadRefusedByProxy"
+        : "backups.error.tooLarge";
     case 503:
       return "backups.error.workerUnavailable";
   }
