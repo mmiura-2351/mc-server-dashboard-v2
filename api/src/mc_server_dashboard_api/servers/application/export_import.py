@@ -1352,7 +1352,11 @@ class ImportServer:
                 raise InvalidExportMetadataError(f"plugin {key} has the wrong shape")
         aliases = raw.get("aliases")
         if aliases is not None and not (
-            isinstance(aliases, list) and all(isinstance(pid, str) for pid in aliases)
+            isinstance(aliases, dict)
+            and all(
+                isinstance(ids, list) and all(isinstance(pid, str) for pid in ids)
+                for ids in aliases.values()
+            )
         ):
             raise InvalidExportMetadataError("plugin aliases has the wrong shape")
         versions = raw.get("provided_versions", {})

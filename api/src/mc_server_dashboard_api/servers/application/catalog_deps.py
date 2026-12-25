@@ -33,7 +33,11 @@ from mc_server_dashboard_api.servers.application.version_range import (
     MAX_RANGE_CHARS,
     version_satisfies,
 )
-from mc_server_dashboard_api.servers.domain.plugin import PluginSource, ServerPlugin
+from mc_server_dashboard_api.servers.domain.plugin import (
+    PluginId,
+    PluginSource,
+    ServerPlugin,
+)
 
 
 @dataclass(frozen=True)
@@ -145,11 +149,10 @@ class ProvidedSet:
     A plugin provides its own ``mod_identifier`` and each id in its ``provides``
     list, at the versions its ``provided_versions`` entry lists.
     An id several copies provide, a library nested in several jars say, keeps
-    every copy's version. One that an enabled plugin's jar declares as an alias
-    (``aliases``) has that jar's version alone: Fabric Loader always loads the jar, and
-    no separate copy in its place. It maps to ``None`` when its version is
-    unknown (:func:`add_copy`). A plugin with no parsed ``mod_identifier`` (no
-    recognized manifest) provides nothing."""
+    every copy's version. One that a mod of an enabled plugin holds has the versions of
+    that mod alone (:func:`_held_ids`). It maps to ``None`` when its version is unknown
+    (:func:`add_copy`). A plugin with no parsed ``mod_identifier`` (no recognized
+    manifest) provides nothing."""
     project_ids: frozenset[str]
     """Every catalog ``source_project_id`` in the installed set."""
     enabled_versions: dict[str, tuple[str, ...] | None]
@@ -159,6 +162,8 @@ class ProvidedSet:
     load, so an id only disabled plugins provide is installed but not loaded."""
     enabled_project_ids: frozenset[str]
     """The ids in ``project_ids`` that an enabled plugin has."""
+    held_by: dict[str, frozenset[PluginId]]
+    """The enabled plugins that hold each held id (:func:`_held_ids`)."""
     disabled_by_id: dict[str, dict[str, tuple[str, ...] | None]]
     """For each id in ``versions`` a disabled plugin provides, the display names
     of the disabled plugins that provide it, the ones to enable, each with the
@@ -312,10 +317,43 @@ def loaded_together(
     return server_side(enabled), player_side(enabled)
 
 
+def _held_ids(
+    enabled: list[ServerPlugin],
+) -> dict[str, list[tuple[ServerPlugin, str]]]:
+    """The mod ids of which the loader loads no separate copy, among ``enabled``.
+
+    Fabric Loader loads one copy of each top-level mod, the jar itself or one nested in
+    another jar, and beside it no other copy of an id that it declares (``aliases``). So
+    an id is held when every copy of a top-level mod declares it, and it is there at the
+    versions of those copies: each plugin that has one, with the id of the mod. When it
+    is not known what one of them declares, or another mod could stand in for the
+    top-level one, nothing is held.
+    """
+
+    owners = {plugin.mod_identifier for plugin in enabled if plugin.aliases} - {None}
+    copies: dict[str, list[ServerPlugin]] = {}
+    for plugin in enabled:
+        for pid in {plugin.mod_identifier, *plugin.provides} & owners:
+            if pid is not None:
+                copies.setdefault(pid, []).append(plugin)
+    held: dict[str, list[tuple[ServerPlugin, str]]] = {}
+    for mod_id, plugins in copies.items():
+        declared: list[set[str]] = []
+        for plugin in plugins:
+            aliases = plugin.aliases or {}
+            stands_in = any(
+                mod_id in ids for other, ids in aliases.items() if other != mod_id
+            )
+            declared.append(set() if stands_in else set(aliases.get(mod_id, ())))
+        for pid in set.intersection(*declared):
+            held.setdefault(pid, []).extend((plugin, mod_id) for plugin in plugins)
+    return held
+
+
 def provided_set(plugins: list[ServerPlugin]) -> ProvidedSet:
     """The ids and project ids ``plugins`` provide (see :class:`ProvidedSet`)."""
 
-    held = {pid for plugin in plugins if plugin.enabled for pid in plugin.aliases or ()}
+    held = _held_ids([plugin for plugin in plugins if plugin.enabled])
     versions: dict[str, dict[str, None] | None] = {}
     enabled_versions: dict[str, dict[str, None] | None] = {}
     disabled_by_id: dict[str, dict[str, dict[str, None] | None]] = {}
@@ -328,17 +366,20 @@ def provided_set(plugins: list[ServerPlugin]) -> ProvidedSet:
         if not plugin.mod_identifier:
             continue
         for pid in (plugin.mod_identifier, *plugin.provides):
-            copy = plugin.provided_versions.get(pid)
             if pid in held:
-                if not plugin.enabled or pid not in (plugin.aliases or ()):
-                    continue
-                copy = plugin.provided_versions.get(plugin.mod_identifier)
+                continue
+            copy = plugin.provided_versions.get(pid)
             add_copy(versions, pid, copy)
             if plugin.enabled:
                 add_copy(enabled_versions, pid, copy)
             else:
                 by_name = disabled_by_id.setdefault(pid, {})
                 add_copy(by_name, plugin.display_name, copy)
+    for pid, holders in held.items():
+        for plugin, mod_id in holders:
+            copy = plugin.provided_versions.get(mod_id)
+            add_copy(versions, pid, copy)
+            add_copy(enabled_versions, pid, copy)
     return ProvidedSet(
         versions=_as_tuples(versions),
         project_ids=frozenset(
@@ -350,6 +391,14 @@ def provided_set(plugins: list[ServerPlugin]) -> ProvidedSet:
             for p in plugins
             if p.source_project_id is not None and p.enabled
         ),
+        held_by={
+            pid: frozenset(
+                plugin.id
+                for plugin, mod_id in holders
+                if plugin.mod_identifier == mod_id
+            )
+            for pid, holders in held.items()
+        },
         disabled_by_id={
             key: _as_tuples(by_name) for key, by_name in disabled_by_id.items()
         },
