@@ -48,6 +48,10 @@ class ServerPluginModel(Base):
             "side IN ('server', 'client', 'both')",
             name="ck_server_plugin_side",
         ),
+        CheckConstraint(
+            "jar_side IN ('server', 'client', 'both')",
+            name="ck_server_plugin_jar_side",
+        ),
         UniqueConstraint("server_id", "rel_path", name="uq_server_plugin_server_rel"),
         Index("ix_server_plugin_server_id", "server_id"),
         # Download-cache lookup: a Modrinth version's published sha512 -> cached sha256
@@ -113,6 +117,9 @@ class ServerPluginModel(Base):
     # manually overridable; governs working-set presence. NOT NULL with a 'both' server
     # default.
     side: Mapped[str] = mapped_column(String, nullable=False, server_default="both")
+    # The side the jar's own descriptor names, whatever side is set to. Nullable: the
+    # repository maps NULL, a row written before the column, to 'both'.
+    jar_side: Mapped[str | None] = mapped_column(String, nullable=True)
     # Required and incompatible Modrinth catalog dependencies, keyed by project_id:
     # [{"project_id", "required" | "incompatible", "slug", "title"}]. Captured at ingest
     # from the selected version's catalog deps; evaluated (by project_id) alongside the

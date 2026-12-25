@@ -26,8 +26,8 @@ Only a Modrinth-sourced plugin's catalog deps are evaluated.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, replace
 
 from mc_server_dashboard_api.servers.application.version_range import (
     MAX_RANGE_CHARS,
@@ -293,15 +293,66 @@ class ProvidedSet:
 
 
 def server_side(plugins: list[ServerPlugin]) -> list[ServerPlugin]:
-    """The plugins whose side is not ``client``: those with a file on the server."""
+    """The plugins whose side is not ``client``: those with a file on the server.
 
-    return [plugin for plugin in plugins if plugin.side != "client"]
+    Each as it meets a dependency there (:func:`_as_matched`).
+    """
+
+    return _as_matched([p for p in plugins if p.side != "client"], loads_on_server)
 
 
 def player_side(plugins: list[ServerPlugin]) -> list[ServerPlugin]:
-    """The plugins whose side is not ``server``: those the client modpack carries."""
+    """The plugins whose side is not ``server``: those the client modpack carries.
 
-    return [plugin for plugin in plugins if plugin.side != "server"]
+    Each as it meets a dependency there (:func:`_as_matched`).
+    """
+
+    return _as_matched([p for p in plugins if p.side != "server"], loads_for_players)
+
+
+def loads_on_server(plugin: ServerPlugin) -> bool:
+    """Whether the loader loads the plugin on the server, once it is enabled.
+
+    It skips a jar whose own ``environment`` (``jar_side``) is another one.
+    """
+
+    return "client" not in (plugin.side, plugin.jar_side)
+
+
+def loads_for_players(plugin: ServerPlugin) -> bool:
+    """The same as :func:`loads_on_server`, for a player's machine."""
+
+    return "server" not in (plugin.side, plugin.jar_side)
+
+
+def _as_matched(
+    plugins: list[ServerPlugin], loads: Callable[[ServerPlugin], bool]
+) -> list[ServerPlugin]:
+    """``plugins`` in one place, where the loader skips those that do not ``loads``.
+
+    It does not read the jars nested in a skipped one. A dependency still matches such a
+    jar by its own mod id and version, unless a jar that is loaded has that id.
+    """
+
+    loaded = {
+        pid
+        for plugin in plugins
+        if plugin.enabled and loads(plugin)
+        for pid in (plugin.mod_identifier, *plugin.provides)
+    }
+    return [
+        plugin
+        if loads(plugin)
+        else replace(
+            plugin,
+            mod_identifier=None
+            if plugin.mod_identifier in loaded
+            else plugin.mod_identifier,
+            provides=[],
+            aliases={},
+        )
+        for plugin in plugins
+    ]
 
 
 def loaded_together(
@@ -311,10 +362,14 @@ def loaded_together(
 
     Two plugins conflict only where both load. A disabled plugin loads on neither, a
     ``client`` plugin not on the server, and a ``server`` plugin on no player's machine.
+    Nor does a jar load where its own ``environment`` excludes it.
     """
 
     enabled = [plugin for plugin in plugins if plugin.enabled]
-    return server_side(enabled), player_side(enabled)
+    return (
+        [plugin for plugin in enabled if loads_on_server(plugin)],
+        [plugin for plugin in enabled if loads_for_players(plugin)],
+    )
 
 
 def _held_ids(

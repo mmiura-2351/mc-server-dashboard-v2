@@ -13,8 +13,8 @@ Some of what these pin, tests over ``FakePluginRepository`` cannot catch:
   its suffix sibling.
 * a full round-trip of the columns, the manifest and catalog ones included (``sha256``,
   ``mod_identifier``, ``provides``, ``aliases``, ``provided_versions``,
-  ``dependencies``, ``mc_versions``, ``side``, ``catalog_dependencies``), so the SQL
-  adapter cannot drift from the fake without a test catching it.
+  ``dependencies``, ``mc_versions``, ``side``, ``jar_side``, ``catalog_dependencies``),
+  so the SQL adapter cannot drift from the fake without a test catching it.
 """
 
 from __future__ import annotations
@@ -278,6 +278,7 @@ async def test_round_trip_persists_all_columns(engine: AsyncEngine) -> None:
         ],
         mc_versions=["1.21", "1.21.1"],
         side="server",
+        jar_side="client",
         catalog_dependencies=[
             {
                 "project_id": "AANobbMI",
@@ -437,6 +438,7 @@ async def test_update_rewrites_columns(engine: AsyncEngine) -> None:
         dependencies=[{"mod_identifier": "bar", "required": False, "conflict": True}],
         mc_versions=["1.21.1"],
         side="both",
+        jar_side="server",
         catalog_dependencies=[
             {"project_id": "X", "required": True, "slug": None, "title": None}
         ],

@@ -304,6 +304,7 @@ _PLUGIN_ENUM_FIELDS: dict[str, tuple[str, ...]] = {
     "loader_type": tuple(member.value for member in LoaderType),
     "source": tuple(member.value for member in PluginSource),
     "side": get_args(PluginSide),
+    "jar_side": get_args(PluginSide),
 }
 
 # The fields of an exported plugin entry a row stores as text or ``NULL``, as the entry
@@ -2175,6 +2176,7 @@ def _serialize_plugin(plugin: ServerPlugin) -> dict[str, object]:
         "dependencies": plugin.dependencies,
         "mc_versions": plugin.mc_versions,
         "side": plugin.side,
+        "jar_side": plugin.jar_side,
         "catalog_dependencies": plugin.catalog_dependencies,
     }
 
@@ -2347,5 +2349,6 @@ def _deserialize_plugin(
         dependencies=manifest.dependencies,
         mc_versions=manifest.mc_versions,
         side=raw.get("side", "both"),  # type: ignore[arg-type]
+        jar_side=raw.get("jar_side", "both"),  # type: ignore[arg-type]
         catalog_dependencies=raw.get("catalog_dependencies", []),  # type: ignore[arg-type]
     )

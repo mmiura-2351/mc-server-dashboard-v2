@@ -755,6 +755,7 @@ class InstallPlugin:
                     dependencies=manifest.dependencies,
                     mc_versions=manifest.mc_versions,
                     side=side,
+                    jar_side=manifest.side,
                 )
                 bedrock_port = server.bedrock_port
                 await self.uow.plugins.add(plugin)

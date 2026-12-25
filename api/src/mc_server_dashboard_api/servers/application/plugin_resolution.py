@@ -82,6 +82,8 @@ from mc_server_dashboard_api.servers.application.catalog_deps import (
     has_catalog_project,
     incompatible_catalog_deps,
     loaded_together,
+    loads_for_players,
+    loads_on_server,
     player_side,
     provided_set,
     provides_dependency,
@@ -703,9 +705,9 @@ class _Need:
     enabled: bool
     """Whether only an enabled provider counts: the requirer is enabled."""
     on_server: bool
-    """Whether the requirer loads on the server: it is not ``client``."""
+    """Whether the requirer loads on the server (:func:`loads_on_server`)."""
     on_player: bool
-    """Whether the requirer loads on a player's machine: it is not ``server``."""
+    """Whether it loads on a player's machine (:func:`loads_for_players`)."""
     version_range: str = ""
 
 
@@ -714,8 +716,8 @@ def _need_of(plugin: ServerPlugin, version_range: str = "") -> _Need:
 
     return _Need(
         plugin.enabled,
-        on_server=plugin.side != "client",
-        on_player=plugin.side != "server",
+        on_server=loads_on_server(plugin),
+        on_player=loads_for_players(plugin),
         version_range=version_range,
     )
 
@@ -1381,11 +1383,12 @@ async def resolve_closure(
             holders = _holders(plugins, dep, unmet, installed, range_loader)
             if found is not None and holders:
                 # A new version of a holder meets every requirer that loads beside it.
+                held_on_server, held_on_player = loaded_together(holders)
                 beside = [
                     need
                     for need in dep_needs
-                    if (need.on_server and server_side(holders))
-                    or (need.on_player and player_side(holders))
+                    if (need.on_server and held_on_server)
+                    or (need.on_player and held_on_player)
                 ]
                 ranges = sorted({*ranges, *_ranges(beside)})
             if found is not None:

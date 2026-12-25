@@ -165,6 +165,10 @@ class ServerPlugin:
     ``both``} deploys to the running server (see :func:`working_set_present`); a
     ``client``-only jar is tracked and cached but never placed in the working set.
 
+    ``jar_side`` is the side that a Fabric jar's own ``environment`` names. ``side`` can
+    differ from it: Modrinth or a user sets it. The loader skips a jar outside its
+    environment, with what it nests.
+
     ``catalog_dependencies`` are the **required** and **incompatible** Modrinth
     catalog dependencies of a Modrinth-sourced plugin, captured at ingest from the
     selected version's ``dependencies``. Keyed by ``project_id`` (a different
@@ -202,6 +206,7 @@ class ServerPlugin:
     dependencies: list[dict[str, object]] = field(default_factory=list)
     mc_versions: list[str] = field(default_factory=list)
     side: PluginSide = "both"
+    jar_side: PluginSide = "both"
     catalog_dependencies: list[dict[str, object]] = field(default_factory=list)
 
 
