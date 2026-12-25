@@ -760,7 +760,7 @@ describe("ServerPluginsTab .mrpack download (#4990)", () => {
       await screen.findByText(t("plugins.error.catalogUnavailable")),
     ).toBeInTheDocument();
     expect(
-      screen.queryByText(t("plugins.error.workerUnavailable")),
+      screen.queryByText(t("plugins.error.generic")),
     ).not.toBeInTheDocument();
   });
 });

@@ -479,6 +479,7 @@ export const en = {
   // Server detail page (WEBUI_SPEC.md 6.4 / 6.9).
   "serverDetail.loading": "Loading server…",
   "serverDetail.loadError": "Could not load this server. Try refreshing.",
+  "serverDetail.noRead": "You do not have permission to view this server.",
   "serverDetail.notFound.title": "Server not found",
   "serverDetail.notFound.body":
     "This server does not exist or you are not a member of its community.",
@@ -2602,8 +2603,8 @@ export const en = {
   // or side change is already saved when this is answered.
   "plugins.error.jarMissing":
     "A {noun}'s stored file is missing. Remove the {noun} and install it again.",
-  "plugins.error.workerUnavailable":
-    "The server agent is disconnected. Please try again later.",
+  "plugins.error.noCacheStore":
+    "This dashboard's storage has no cache for {noun} files, so {nouns} cannot be installed, changed or downloaded. Ask a platform administrator.",
   "plugins.error.storageUnavailable":
     "Storage is unavailable right now, so the request could not be completed. Please try again shortly.",
   "plugins.error.uploadBusy":
