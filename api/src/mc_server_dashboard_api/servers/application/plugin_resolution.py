@@ -1733,7 +1733,13 @@ def _clashing_imports(
 
     provided = provided_set(loaded)
     present, unread_ids = _present_set(entries, provided, absent, mc_version)
-    met = met_breaks(loaded, present, range_loader)
+    imported = frozenset(
+        mod_id
+        for idx, entry in enumerate(entries)
+        if idx not in absent and (added_id := _entry_added_id(entry)) is not None
+        for mod_id in (added_id, entry.dep_identifier)
+    )
+    met = met_breaks(loaded, present, range_loader, imported)
     conflict_ids = {
         mod_id
         for decl, target, break_range in _conflict_edges(loaded)

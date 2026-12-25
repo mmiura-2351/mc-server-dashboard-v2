@@ -41,7 +41,7 @@ Five finding kinds:
 * ``conflicts`` -- a dependency entry marked as a break/conflict whose target id
   is present where the plugin loads, the server or a player's machine
   (:func:`loaded_together`), with no copy that meets the requirements on it and is
-  outside the breaks (:func:`met_breaks`). The
+  outside the breaks (:func:`met_breaks`), unless the loader can leave it out. The
   manifest parser stores a declared ``breaks``/incompatible relation as a
   dependency dict with a ``conflict`` flag. A Modrinth catalog ``incompatible``
   edge, keyed by ``project_id``, is also flagged when a plugin loaded there has
@@ -375,13 +375,59 @@ def _missing_catalog_deps(
     return findings
 
 
+def _names_that_load(
+    loaded: list[ServerPlugin], ranges: dict[str, list[str]], loader: str
+) -> set[str]:
+    """Every name of the mods that the requirements, ``ranges`` by id, load.
+
+    A mod goes by its own id and those that it declares (``aliases``), so a requirement
+    on one name loads the others: those that each copy it accepts has.
+    """
+
+    found: set[str] = set()
+    for required, texts in ranges.items():
+        copies: list[set[str]] = []
+        for plugin in loaded:
+            if required not in (plugin.mod_identifier, *plugin.provides):
+                continue
+            aliases = plugin.aliases or {}
+            known = plugin.provided_versions
+            mods = {
+                mod_id: set(known.get(mod_id, ()))
+                for mod_id, ids in aliases.items()
+                if required in ids
+            }
+            # The versions of ``required`` that no such mod explains are those of a
+            # separate copy in the jar.
+            own = set(known.get(required, ())).difference(*mods.values())
+            if own or required in aliases or not mods:
+                mods[required] = own or set(known.get(required, ()))
+            copies += [
+                {mod_id, *aliases.get(mod_id, ())}
+                for mod_id, versions in mods.items()
+                if not versions
+                or any(
+                    all(version_satisfies(version, text, loader) for text in texts)
+                    for version in versions
+                )
+            ]
+        if copies:
+            found |= set.intersection(*copies)
+    return found
+
+
 def met_breaks(
-    loaded: list[ServerPlugin], provided: ProvidedSet, loader: str
+    loaded: list[ServerPlugin],
+    provided: ProvidedSet,
+    loader: str,
+    imported: frozenset[str] = frozenset(),
 ) -> set[tuple[str, str]]:
     """The ``(mod id, break range)`` of each ``breaks`` among ``loaded`` that conflicts.
 
     ``loaded`` load in one place, where ``provided`` is there
-    (:meth:`ProvidedSet.met_breaks`).
+    (:meth:`ProvidedSet.met_breaks`), with the mod ids ``imported``. A mod that is only
+    nested in jars, and that no plugin requires by any of its names, causes no conflict:
+    Fabric Loader leaves it out when a ``breaks`` names it.
     """
 
     ranges: dict[str, list[str]] = {}
@@ -396,16 +442,19 @@ def met_breaks(
                 raw_range = dep.get("version_range")
                 break_range = raw_range if isinstance(raw_range, str) else ""
                 break_ranges.setdefault(broken, {})[break_range] = None
-    jars = {plugin.mod_identifier for plugin in loaded}
+    must_load = {plugin.mod_identifier for plugin in loaded}.union(
+        ranges,
+        _names_that_load(loaded, ranges, loader),
+        imported,
+        provided.held_by,
+        *(plugin.provides for plugin in loaded if plugin.aliases is None),
+    )
     return {
         (target, break_range)
         for target, texts in break_ranges.items()
+        if target in must_load
         for break_range in provided.met_breaks(
-            target,
-            texts,
-            ranges.get(target, ()),
-            loader,
-            is_loaded=target in ranges or target in jars,
+            target, texts, ranges.get(target, ()), loader
         )
     }
 
