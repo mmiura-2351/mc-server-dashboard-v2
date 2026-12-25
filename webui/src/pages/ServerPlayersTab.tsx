@@ -96,11 +96,24 @@ export function ServerPlayersTab({
 
   // Attach/detach changes the relation from both ends, so invalidate the whole
   // attachment prefix: this server's group list here and the group's server
-  // list in CommunityGroupsTab.
-  const invalidate = () =>
-    queryClient.invalidateQueries({
+  // list in CommunityGroupsTab. Not returned: the buttons are free at the
+  // answer.
+  const invalidate = () => {
+    void queryClient.invalidateQueries({
       queryKey: attachmentsKeys.all(communityId),
     });
+  };
+  // This list without the group, and with it when it is attached. In the API's
+  // order, so that no row moves when the list is read again.
+  const showAttached = (group: GroupResponse, isAttached: boolean) =>
+    queryClient.setQueryData<GroupResponse[]>(
+      attachmentsKeys.forServer(communityId, serverId),
+      (groups) =>
+        groups
+          ?.filter((g) => g.id !== group.id)
+          .concat(isAttached ? group : [])
+          .sort((a, b) => (a.id < b.id ? -1 : 1)),
+    );
   const onError = (error: unknown) => {
     if (onForbidden(error)) {
       return;
@@ -109,35 +122,41 @@ export function ServerPlayersTab({
   };
 
   const attach = useMutation({
-    mutationFn: (groupId: string) =>
+    mutationFn: (group: GroupResponse) =>
       api.put(
         apiPath(
           "/api/communities/{community_id}/groups/{group_id}/servers/{server_id}",
           {
             community_id: communityId,
-            group_id: groupId,
+            group_id: group.id,
             server_id: serverId,
           },
         ),
       ),
-    onSuccess: () => showToast(t("players.attached"), "success"),
+    onSuccess: (_data, group) => {
+      showAttached(group, true);
+      showToast(t("players.attached"), "success");
+    },
     onSettled: invalidate,
     onError,
   });
 
   const detach = useMutation({
-    mutationFn: (groupId: string) =>
+    mutationFn: (group: GroupResponse) =>
       api.delete(
         apiPath(
           "/api/communities/{community_id}/groups/{group_id}/servers/{server_id}",
           {
             community_id: communityId,
-            group_id: groupId,
+            group_id: group.id,
             server_id: serverId,
           },
         ),
       ),
-    onSuccess: () => showToast(t("players.detached"), "success"),
+    onSuccess: (_data, group) => {
+      showAttached(group, false);
+      showToast(t("players.detached"), "success");
+    },
     onSettled: invalidate,
     onError,
   });
@@ -177,7 +196,7 @@ export function ServerPlayersTab({
                       type="button"
                       className="btn sm danger"
                       disabled={busy}
-                      onClick={() => detach.mutate(group.id)}
+                      onClick={() => detach.mutate(group)}
                     >
                       {t("players.detach")}
                     </button>
@@ -213,7 +232,7 @@ export function ServerPlayersTab({
                       type="button"
                       className="btn sm"
                       disabled={busy}
-                      onClick={() => attach.mutate(group.id)}
+                      onClick={() => attach.mutate(group)}
                     >
                       {t("players.attach")}
                     </button>

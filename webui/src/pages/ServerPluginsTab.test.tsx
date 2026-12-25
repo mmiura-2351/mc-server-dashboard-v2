@@ -1620,6 +1620,66 @@ describe("ServerPluginsTab a stopped server its Worker still holds", () => {
   });
 });
 
+describe("ServerPluginsTab after a change was answered (#5614)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  /** From now on no read answers. Returns the ends of the paths of the reads sent,
+   * sorted. */
+  function holdReads(): () => string[] {
+    const sent: string[] = [];
+    mockApi.get.mockImplementation((url: string) => {
+      sent.push(url.split("/").at(-1) ?? "");
+      return new Promise(() => {});
+    });
+    return () => [...sent].sort();
+  }
+
+  it.each([
+    { action: "plugins.enable", enabled: true, after: "plugins.disable" },
+    { action: "plugins.disable", enabled: false, after: "plugins.enable" },
+  ] as const)(
+    "shows the answer to $action at once, and reads the list and the validation once",
+    async ({ action, enabled, after }) => {
+      const before = plugin({ enabled: !enabled });
+      const other = plugin({ id: "p2", display_name: "Lithium", enabled });
+      mockGets({ plugins: [before, other], validation: EMPTY_VALIDATION });
+      mockApi.post.mockResolvedValue({ ...before, enabled });
+      renderTab();
+      await screen.findByText(t("plugins.validation.ok"));
+      const sent = holdReads();
+      fireEvent.click(screen.getByRole("button", { name: t(action) }));
+
+      await waitFor(() => {
+        const buttons = screen.getAllByRole("button", { name: t(after) });
+        expect(buttons).toHaveLength(2);
+        for (const button of buttons) {
+          expect(button).toBeEnabled();
+        }
+      });
+      expect(sent()).toEqual(["plugins", "validate"]);
+    },
+  );
+
+  it("sends each read once after a remove", async () => {
+    mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
+    mockApi.delete.mockResolvedValue(undefined);
+    renderTab();
+    await screen.findByText(t("plugins.validation.ok"));
+    const sent = holdReads();
+    fireEvent.click(screen.getByRole("button", { name: t("plugins.remove") }));
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: t("plugins.removeDialog.confirm"),
+      }),
+    );
+
+    await screen.findByText(t("plugins.removed").replaceAll("{Noun}", "Mod"));
+    expect(sent()).toEqual(["plugins", "updates", "validate"]);
+  });
+});
+
 describe("ServerPluginsTab missing jar over a committed change (#3437)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
