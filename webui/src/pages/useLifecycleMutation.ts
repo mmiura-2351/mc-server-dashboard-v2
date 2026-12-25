@@ -8,6 +8,8 @@
  *
  * - on request, its `observed_state` becomes the transition the verb asks for,
  *   so the pill moves before the API answers;
+ * - until the API answers, a write of the state the click found, by a read or a
+ *   live snapshot, is not news, so the transition stays; any other state is;
  * - on failure, only that server's `observed_state` is rolled back, and only
  *   while the cache still holds the transitional value written here: a WS
  *   status frame that landed mid-flight is newer than the captured state and
@@ -21,6 +23,7 @@
  */
 
 import {
+  hashKey,
   type QueryKey,
   useMutation,
   useQueryClient,
@@ -107,9 +110,37 @@ export function useLifecycleMutation({
           observed_state: optimistic,
         })),
       );
-      return { previousState, optimistic };
+      const release = queryClient.getQueryCache().subscribe((event) => {
+        if (
+          event.type !== "updated" ||
+          event.action.type !== "success" ||
+          event.query.queryHash !== hashKey(cacheKey)
+        ) {
+          return;
+        }
+        const state = findServer(
+          event.query.state.data,
+          serverId,
+        )?.observed_state;
+        if (state === optimistic) {
+          return;
+        }
+        if (state === undefined || state !== previousState) {
+          release();
+          return;
+        }
+        queryClient.setQueryData<ServerCache>(cacheKey, (old) =>
+          updateServer(old, serverId, (s) => ({
+            ...s,
+            observed_state: optimistic,
+          })),
+        );
+      });
+      return { previousState, optimistic, release };
     },
+    onSuccess: (_data, _request, context) => context.release(),
     onError: (error, { action }, context) => {
+      context?.release();
       if (context?.previousState !== undefined) {
         const prev = context.previousState;
         queryClient.setQueryData<ServerCache>(cacheKey, (old) =>
