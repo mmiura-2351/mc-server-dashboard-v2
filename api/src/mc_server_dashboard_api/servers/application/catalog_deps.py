@@ -213,17 +213,14 @@ class ProvidedSet:
         break_ranges: Iterable[str],
         ranges: Iterable[str],
         loader: str,
-        *,
-        is_loaded: bool,
     ) -> list[str]:
         """Those of the ``breaks`` on ``mod_id``, over ``break_ranges``, that conflict.
 
         Fabric Loader loads one copy of ``mod_id``: one in all of ``ranges``, which the
         requirements on it accept, and in no ``breaks``. A ``breaks`` conflicts when all
         the copies that the requirements accept are in its range. When each is in one,
-        but no ``breaks`` has them all, those that have any conflict, if ``is_loaded``:
-        the loader leaves out a mod it need not load. Where no copy is in all of
-        ``ranges``, every copy counts.
+        but no ``breaks`` has them all, those that have any conflict. Where no copy is
+        in all of ``ranges``, every copy counts.
 
         An unknown version cannot be placed inside a range, nor any version inside a
         range longer than ``MAX_RANGE_CHARS``, which :func:`version_satisfies` reads as
@@ -249,7 +246,7 @@ class ProvidedSet:
             if len(text) <= MAX_RANGE_CHARS or text in on_all
         }
         met = [text for text, copies in inside.items() if copies == usable]
-        if not met and is_loaded and set().union(*inside.values()) == usable:
+        if not met and set().union(*inside.values()) == usable:
             return [text for text, copies in inside.items() if copies]
         return met
 
