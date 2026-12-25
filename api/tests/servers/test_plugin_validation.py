@@ -584,6 +584,41 @@ class TestCopiesOfOneId:
         assert [(c.mod_id, c.conflicts_with) for c in result.conflicts] == conflicts
 
     @pytest.mark.parametrize(
+        ("required", "broken", "conflicts"),
+        [
+            # What Fabric Loader 0.16.9 does with these sets.
+            pytest.param([">=2.0.0"], [">=2.0.0"], ["p0"], id="the-usable-copy"),
+            pytest.param([], [">=2.0.0"], [], id="the-copy-nobody-needs"),
+            pytest.param([], [">=2.0.0", "<2.0.0"], ["p0", "p1"], id="one-copy-each"),
+        ],
+    )
+    def test_a_break_is_judged_by_the_copies_the_requirements_accept(
+        self, required: list[str], broken: list[str], conflicts: list[str]
+    ) -> None:
+        result = validate_plugin_set(
+            server_type="fabric",
+            mc_version="1.21",
+            plugins=[
+                *(
+                    _plugin(mod_identifier="srv", dependencies=[_needs("lib", text)])
+                    for text in required
+                ),
+                *(
+                    _plugin(mod_identifier=f"p{i}", dependencies=[_breaks("lib", text)])
+                    for i, text in enumerate(broken)
+                ),
+                _plugin(mod_identifier="lib", version="1.0.0"),
+                _plugin(mod_identifier="lib", version="2.0.0"),
+            ],
+        )
+
+        assert result == PluginValidation(
+            conflicts=[
+                Conflict(mod_id=name, conflicts_with="lib") for name in conflicts
+            ]
+        )
+
+    @pytest.mark.parametrize(
         "version",
         [
             pytest.param("1." + "9" * 5000, id="5000-digits"),
