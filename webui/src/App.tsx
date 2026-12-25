@@ -237,19 +237,17 @@ function RoutesOrNotFound({ children }: { children: ReactNode }) {
 // outside the shell chrome; everything else nests under AppShell behind the
 // session guard.
 //
-// The routes remount when the language switches: `t()` reads a module-level
-// dictionary, so a `key` on the active language makes every `t()` call
-// re-evaluate — without a full page reload, which would tear down an in-flight
-// session-refresh rotation and could sign the user out. The session/query
-// providers sit above that boundary, so the switch does not re-bootstrap the
-// session or drop cached queries. So do the toasts: a create or a delete that
-// ends after the switch still says how.
+// `t()` reads a module-level dictionary, so `App` subscribes to the language: a
+// switch renders it again, and with it every route element, which it builds in
+// its own render. Nothing remounts, so the page keeps what is typed, open or
+// still running. A component under `memo` that calls `t()` would keep the old
+// text.
 export function App() {
-  const language = useSyncExternalStore(subscribeLanguage, getLanguage);
+  useSyncExternalStore(subscribeLanguage, getLanguage);
   return (
     <ErrorBoundary>
       <ToastProvider>
-        <RoutesOrNotFound key={language}>
+        <RoutesOrNotFound>
           <Route
             path="/login"
             element={

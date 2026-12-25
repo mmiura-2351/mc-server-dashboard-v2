@@ -10,7 +10,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { Fragment, type ReactNode, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { Route, Routes, useNavigate } from "react-router";
 import {
   afterEach,
@@ -163,11 +163,18 @@ function routeGet(
   });
 }
 
-// The app's language boundary (App.tsx): a language switch remounts what is
-// below it, while the query cache above it stays.
-function LanguageKeyed({ children }: { children: ReactNode }) {
-  const language = useSyncExternalStore(subscribeLanguage, getLanguage);
-  return <Fragment key={language}>{children}</Fragment>;
+// Builds the routes anew at a language switch, as `App` does, so the page renders
+// again and stays mounted.
+function LanguageRoutes() {
+  useSyncExternalStore(subscribeLanguage, getLanguage);
+  return (
+    <Routes>
+      <Route
+        path="/communities/:cid/servers/:sid"
+        element={<ServerDetailPage />}
+      />
+    </Routes>
+  );
 }
 
 function renderPage(
@@ -179,16 +186,9 @@ function renderPage(
   const result = render(
     <MemoryDataRouter initialEntries={[path]}>
       <QueryClientProvider client={queryClient}>
-        <LanguageKeyed>
-          <ToastProvider>
-            <Routes>
-              <Route
-                path="/communities/:cid/servers/:sid"
-                element={<ServerDetailPage />}
-              />
-            </Routes>
-          </ToastProvider>
-        </LanguageKeyed>
+        <ToastProvider>
+          <LanguageRoutes />
+        </ToastProvider>
       </QueryClientProvider>
     </MemoryDataRouter>,
   );

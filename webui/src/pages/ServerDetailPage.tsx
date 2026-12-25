@@ -1462,11 +1462,13 @@ export function sparklinePoints(
 }
 
 // A single log row, memoized so that an appended entry renders only its own
-// row: existing rows keep the same entry objects.
-const LogRow = memo(function LogRow({ entry }: { entry: LogEntry }) {
-  if (entry.kind === "gap") {
-    return <div className="log-gap">{t("serverDetail.missedEvents")}</div>;
-  }
+// row: existing rows keep the same entry objects. The text of a gap follows the
+// language, so LogView renders that one itself.
+const LogRow = memo(function LogRow({
+  entry,
+}: {
+  entry: Exclude<LogEntry, { kind: "gap" }>;
+}) {
   return (
     <div
       className={`log-line ${entry.kind === "line" ? entry.stream : entry.kind}`}
@@ -1498,9 +1500,15 @@ function LogView({
   }, [follow, entries]);
   return (
     <div className="log-view" ref={ref}>
-      {entries.map((entry) => (
-        <LogRow key={entry.id} entry={entry} />
-      ))}
+      {entries.map((entry) =>
+        entry.kind === "gap" ? (
+          <div key={entry.id} className="log-gap">
+            {t("serverDetail.missedEvents")}
+          </div>
+        ) : (
+          <LogRow key={entry.id} entry={entry} />
+        ),
+      )}
     </div>
   );
 }

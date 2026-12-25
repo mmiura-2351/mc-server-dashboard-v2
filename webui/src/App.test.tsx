@@ -700,8 +700,12 @@ describe("App route guards", () => {
       expect(seen.at(-1)).toEqual({ id: "gamma", len: 2 });
     });
 
-    it("says how a delete ended after a language switch, in the new language (#5630)", async () => {
-      ownerDeleting([{ id: "beta", name: "Beta" }], []);
+    it("ends a delete as it would have after a language switch, in the new language (#5630)", async () => {
+      const alpha = { id: "alpha", name: "Alpha" };
+      const release = ownerDeleting(
+        [alpha, { id: "beta", name: "Beta" }],
+        [alpha],
+      );
       const answer = fetchMock.getMockImplementation();
       let endDelete = () => {};
       const deleteEnds = new Promise<void>((resolve) => {
@@ -723,6 +727,12 @@ describe("App route guards", () => {
         expect(
           await screen.findByText(ja["communitySettings.general.deleted"]),
         ).toBeInTheDocument();
+        release();
+        await waitFor(() =>
+          expect(screen.getByTestId("url").textContent).toBe(
+            "/communities/alpha",
+          ),
+        );
       } finally {
         act(() => setLanguage("en"));
       }

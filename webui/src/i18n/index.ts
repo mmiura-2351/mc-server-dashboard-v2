@@ -20,7 +20,7 @@ const STORAGE_KEY = "mcsd.lang";
 // language is kept in a module-level variable rather than threaded through
 // React context. A language switch persists the choice, updates this variable,
 // and notifies subscribers so the app re-renders against the new dictionary —
-// `App` remounts its routes (see subscribeLanguage / App.tsx) so
+// `App` renders its routes again (see subscribeLanguage / App.tsx) so
 // every `t()` call re-evaluates.
 //
 // It does not call `location.reload()`: a reload tears down any in-flight
@@ -29,8 +29,8 @@ const STORAGE_KEY = "mcsd.lang";
 // jar.
 let currentLanguage: Language = "en";
 
-// Subscribers notified when the active language changes (`App`, which remounts
-// its routes so `t()` re-evaluates). A plain Set keeps this free of React;
+// Subscribers notified when the active language changes (`App`, which renders
+// its routes again so `t()` re-evaluates). A plain Set keeps this free of React;
 // `useSyncExternalStore` in App.tsx adapts it.
 const languageSubscribers = new Set<() => void>();
 
