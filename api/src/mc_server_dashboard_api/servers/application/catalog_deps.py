@@ -124,6 +124,17 @@ def add_copy(
     versions[mod_id] = known if len(known) <= MAX_VERSIONS_PER_ID else None
 
 
+def _one_is_in(
+    versions: tuple[str, ...] | None, ranges: tuple[str, ...], loader: str
+) -> bool:
+    """Whether one of ``versions`` is in all of ``ranges``; an unknown one is."""
+
+    return versions is None or any(
+        all(version_satisfies(version, text, loader) for text in ranges)
+        for version in versions
+    )
+
+
 @dataclass(frozen=True)
 class ProvidedSet:
     """What a server's installed plugins provide, in both dependency namespaces."""
@@ -139,35 +150,58 @@ class ProvidedSet:
     recognized manifest) provides nothing."""
     project_ids: frozenset[str]
     """Every catalog ``source_project_id`` in the installed set."""
-    enabled_ids: frozenset[str]
-    """The ids in ``versions`` that an enabled plugin provides.
+    enabled_versions: dict[str, tuple[str, ...] | None]
+    """The same for the enabled plugins alone.
 
     A disabled plugin's jar is ``<name>.jar.disabled``, which the loader does not
     load, so an id only disabled plugins provide is installed but not loaded."""
     enabled_project_ids: frozenset[str]
     """The ids in ``project_ids`` that an enabled plugin has."""
-    disabled_by_id: dict[str, tuple[str, ...]]
+    disabled_by_id: dict[str, dict[str, tuple[str, ...] | None]]
     """For each id in ``versions`` a disabled plugin provides, the display names
-    of the disabled plugins that provide it: the ones to enable."""
+    of the disabled plugins that provide it, the ones to enable, each with the
+    versions it provides, as ``versions`` has them."""
     disabled_by_project: dict[str, tuple[str, ...]]
     """The same, for each id in ``project_ids`` a disabled plugin has."""
 
-    def satisfies(self, mod_id: str, ranges: Iterable[str], loader: str) -> bool:
+    def satisfies(
+        self,
+        mod_id: str,
+        ranges: Iterable[str],
+        loader: str,
+        *,
+        enabled: bool = False,
+    ) -> bool:
         """Whether one copy of ``mod_id`` the set provides is in all of ``ranges``.
+
+        With ``enabled``, only an enabled plugin's copy counts.
 
         ``loader`` is the range dialect (:func:`version_satisfies`). Fabric Loader
         loads one copy of an id, any one that all the requirements on it accept. An
         unknown version satisfies any range: what cannot be evaluated is not a finding.
         """
 
-        if mod_id not in self.versions:
+        provided = self.enabled_versions if enabled else self.versions
+        if mod_id not in provided:
             return False
-        versions = self.versions[mod_id]
+        return _one_is_in(provided[mod_id], tuple(ranges), loader)
+
+    def disabled_in(
+        self, mod_id: str, ranges: Iterable[str], loader: str
+    ) -> tuple[str, ...]:
+        """The display names of the disabled plugins to enable for ``mod_id``.
+
+        Those with a copy in all of ``ranges``, or every one that provides it when
+        none has.
+        """
+
         required = tuple(ranges)
-        return versions is None or any(
-            all(version_satisfies(version, text, loader) for text in required)
-            for version in versions
-        )
+        disabled = self.disabled_by_id.get(mod_id, {})
+        return tuple(
+            name
+            for name, versions in disabled.items()
+            if _one_is_in(versions, required, loader)
+        ) or tuple(disabled)
 
     def breaks(self, mod_id: str, break_range: str, loader: str) -> bool:
         """Whether a ``breaks`` on ``mod_id`` over ``break_range`` is a conflict.
@@ -203,7 +237,7 @@ class ProvidedSet:
 
         if enabled:
             return project_id in self.enabled_project_ids or (
-                slug is not None and slug in self.enabled_ids
+                slug is not None and slug in self.enabled_versions
             )
         return project_id in self.project_ids or (
             slug is not None and slug in self.versions
@@ -255,8 +289,8 @@ def provided_set(plugins: list[ServerPlugin]) -> ProvidedSet:
     """The ids and project ids ``plugins`` provide (see :class:`ProvidedSet`)."""
 
     versions: dict[str, dict[str, None] | None] = {}
-    enabled_ids: set[str] = set()
-    disabled_by_id: dict[str, dict[str, None]] = {}
+    enabled_versions: dict[str, dict[str, None] | None] = {}
+    disabled_by_id: dict[str, dict[str, dict[str, None] | None]] = {}
     disabled_by_project: dict[str, dict[str, None]] = {}
     for plugin in plugins:
         if not plugin.enabled and plugin.source_project_id is not None:
@@ -266,30 +300,41 @@ def provided_set(plugins: list[ServerPlugin]) -> ProvidedSet:
         if not plugin.mod_identifier:
             continue
         for pid in (plugin.mod_identifier, *plugin.provides):
-            add_copy(versions, pid, plugin.provided_versions.get(pid))
+            copy = plugin.provided_versions.get(pid)
+            add_copy(versions, pid, copy)
             if plugin.enabled:
-                enabled_ids.add(pid)
+                add_copy(enabled_versions, pid, copy)
             else:
-                disabled_by_id.setdefault(pid, {})[plugin.display_name] = None
+                by_name = disabled_by_id.setdefault(pid, {})
+                add_copy(by_name, plugin.display_name, copy)
     return ProvidedSet(
-        versions={
-            pid: None if known is None else tuple(known)
-            for pid, known in versions.items()
-        },
+        versions=_as_tuples(versions),
         project_ids=frozenset(
             p.source_project_id for p in plugins if p.source_project_id is not None
         ),
-        enabled_ids=frozenset(enabled_ids),
+        enabled_versions=_as_tuples(enabled_versions),
         enabled_project_ids=frozenset(
             p.source_project_id
             for p in plugins
             if p.source_project_id is not None and p.enabled
         ),
-        disabled_by_id={key: tuple(names) for key, names in disabled_by_id.items()},
+        disabled_by_id={
+            key: _as_tuples(by_name) for key, by_name in disabled_by_id.items()
+        },
         disabled_by_project={
             key: tuple(names) for key, names in disabled_by_project.items()
         },
     )
+
+
+def _as_tuples(
+    versions: dict[str, dict[str, None] | None],
+) -> dict[str, tuple[str, ...] | None]:
+    """What :func:`add_copy` collected, with each id's versions as a tuple."""
+
+    return {
+        key: None if known is None else tuple(known) for key, known in versions.items()
+    }
 
 
 def catalog_dep_slugs(plugins: list[ServerPlugin]) -> dict[str, tuple[str, ...]]:
@@ -332,5 +377,5 @@ def provides_dependency(
     With ``enabled``, only an enabled plugin counts.
     """
 
-    ids = provided.enabled_ids if enabled else provided.versions
+    ids = provided.enabled_versions if enabled else provided.versions
     return key in ids or has_catalog_project(provided, key, slugs, enabled=enabled)

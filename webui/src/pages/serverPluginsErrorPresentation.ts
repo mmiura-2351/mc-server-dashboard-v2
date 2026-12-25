@@ -16,10 +16,10 @@ import type { TranslationKey } from "../i18n/index.ts";
 // reason-specific message would be identical, while each remaining reason
 // changes the presentation. A 503 maps by its reason here first:
 // `lifecycle_lock_lost` and `database_unavailable` to their shared messages,
-// `storage_unavailable` to the jar store's, and `upload_busy` and
-// `catalog_unavailable` to their own. Any other 503, `worker_unavailable`
-// included, takes the Worker fallback below; no plugin or catalog route sends
-// that reason.
+// `storage_unavailable` to the jar store's, and
+// `plugin_cache_store_unavailable`, `upload_busy` and `catalog_unavailable` to
+// their own. No plugin or catalog route waits on the server's Worker, so any
+// other 503 takes the generic message.
 const PLUGIN_REASON_PRESENTATION: Record<string, TranslationKey> = {
   plugin_already_exists: "plugins.error.alreadyExists",
   server_not_stopped: "plugins.error.notStopped",
@@ -43,6 +43,8 @@ const PLUGIN_REASON_PRESENTATION: Record<string, TranslationKey> = {
   bedrock_port_taken: "plugins.error.bedrockPortTaken",
   // Also a 503, but the jar store rather than the server's Worker.
   storage_unavailable: "plugins.error.storageUnavailable",
+  // The storage backend has no jar cache at all: no retry can help.
+  plugin_cache_store_unavailable: "plugins.error.noCacheStore",
   // Too many plugin and resource-pack uploads at once, not the Worker.
   upload_busy: "plugins.error.uploadBusy",
   // The `.mrpack` download could not resolve the server's loader version.
@@ -117,8 +119,6 @@ export function pluginErrorPresentation(
   switch (error.status) {
     case 413:
       return "plugins.error.tooLarge";
-    case 503:
-      return "plugins.error.workerUnavailable";
     default:
       return "plugins.error.generic";
   }

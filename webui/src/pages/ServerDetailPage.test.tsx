@@ -330,6 +330,31 @@ describe("ServerDetailPage scaffold + header", () => {
     },
   );
 
+  it("says that the server may not be viewed on a 403, over a cached copy too (#5733)", async () => {
+    const refused = new ApiError(403, {
+      reason: "forbidden",
+      permission: "server:read",
+    });
+    mockApi.get.mockRejectedValue(refused);
+    const { queryClient, unmount } = renderPage();
+    expect(
+      await screen.findByText(t("serverDetail.noRead")),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(t("serverDetail.loadError"))).toBeNull();
+
+    unmount();
+    queryClient.clear();
+    routeGet({});
+    renderPage(undefined, queryClient);
+    await screen.findByText("survival");
+    mockApi.get.mockRejectedValue(refused);
+    await act(() => queryClient.invalidateQueries());
+    expect(
+      await screen.findByText(t("serverDetail.noRead")),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("survival")).toBeNull();
+  });
+
   it("surfaces a load error", async () => {
     mockApi.get.mockRejectedValue(new ApiError(500, {}));
     renderPage();
