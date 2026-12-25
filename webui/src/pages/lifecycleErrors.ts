@@ -258,7 +258,8 @@ const SPECIFIC_503_MESSAGE: Record<string, TranslationKey> = {
   // the server's files unavailable.
   storage_unavailable: "dashboard.lifecycle.storageUnavailable",
   // The start could not write a player-group change the server was owed into
-  // its ops.json or whitelist.json. Not the create wizard's `seed_failed`
+  // its ops.json or whitelist.json, or finish the steps an interrupted backup
+  // restore had left. Not the create wizard's `seed_failed`
   // message: here the server is intact, so no delete is owed.
   seed_failed: "dashboard.lifecycle.seedFailed",
 };

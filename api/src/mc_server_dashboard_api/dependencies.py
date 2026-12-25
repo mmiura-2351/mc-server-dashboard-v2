@@ -2322,6 +2322,7 @@ def get_start_server(
     ensure_jar: Annotated[EnsureJar, Depends(get_ensure_jar)],
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
+    restore_backup: Annotated[RestoreBackup, Depends(get_restore_backup)],
 ) -> StartServer:
     """Assemble the :class:`StartServer` use case (server:start).
 
@@ -2348,6 +2349,7 @@ def get_start_server(
         nothing_held=request.app.state.nothing_held,
         audit=recorder,
         max_memory_limit_mb=get_settings(request).memory_limit.max_mb,
+        finish_restore=restore_backup.finish,
     )
 
 

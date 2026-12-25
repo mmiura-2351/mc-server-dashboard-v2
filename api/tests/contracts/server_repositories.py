@@ -437,6 +437,24 @@ class ServerRepositoryContract:
         assert ended.creation_incomplete is False
         assert replace(ended, creation_incomplete=True) == stored
 
+    async def test_the_restore_mark_is_written_apart_from_the_rest_of_the_row(
+        self,
+        server_repository_harness: RepositoryHarness[ServerRepository],
+        contract_community_id: CommunityId,
+    ) -> None:
+        item = server(contract_community_id)
+        async with server_repository_harness.open() as tx:
+            await tx.repository.add(item)
+            await tx.commit()
+        for incomplete in (True, False):
+            async with server_repository_harness.open() as tx:
+                await tx.repository.set_restore_incomplete(item.id, incomplete)
+                await tx.commit()
+            async with server_repository_harness.open() as tx:
+                stored = await tx.repository.get_by_id(item.id)
+            assert stored is not None
+            assert stored.restore_incomplete is incomplete
+
     async def test_ending_one_creation_leaves_another_unfinished(
         self,
         server_repository_harness: RepositoryHarness[ServerRepository],

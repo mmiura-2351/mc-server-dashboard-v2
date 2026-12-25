@@ -1603,6 +1603,9 @@ tracked port, not the archive's. A restore whose backup carries no
 `server.properties` at all gets one holding just those keys, the same platform
 keys a create seeds; if that rewrite fails, the restore answers 503
 `seed_failed` (the world data is restored, the seed is not — retry the restore).
+An API killed after the publish finishes this rewrite and the plugin list at its
+next start, or when the server starts, whichever comes first (issue #5811): see
+`restore_incomplete` in [`../app/DATABASE.md`](../app/DATABASE.md) Section 7.
 Every start writes the tracked port and the RCON settings again, with a fresh
 RCON password, so a password an archive or a backup carried stops working at the
 server's first start.
