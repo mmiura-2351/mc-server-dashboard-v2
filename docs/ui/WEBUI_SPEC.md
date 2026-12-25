@@ -1813,7 +1813,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   username (`POST …/members {username}` — no-match is a 422
   `user_not_found` rejection, same as an unknown `user_id`, already-member is
   409 `already_member`); role chips editable inline; remove with confirm
-  (explains grant/role revocation). A chip's × removes that role. The `+` opens
+  (explains grant/role revocation). A user who removes themselves then sees the
+  community as not found, and the switcher drops it (#5628). A chip's × removes that role. The `+` opens
   a menu that checks the roles the member holds; toggling them changes nothing
   until **Apply**, and `+` again closes it without one. Either way a change is
   one `PUT …/members/{uid}/roles`, a swap of two roles included (#4097). The row
