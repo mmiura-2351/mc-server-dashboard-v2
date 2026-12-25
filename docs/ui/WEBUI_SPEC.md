@@ -2755,7 +2755,12 @@ backend support; the tab body also self-guards with an "unsupported" notice).
 
 ### 7.5 i18n & theming
 - All strings through a `t('key')` dictionary; English and Japanese are
-  provided (#502), each a dictionary with the same keys.
+  provided (#502), each a dictionary with the same keys. A switch turns the
+  page on screen into the new language and keeps its state: what is typed or
+  open stays, and a create or a delete still running ends as it would have
+  without the switch (#5630). A toast already showing keeps the language it was
+  raised in, and so does an error already shown in a form, until the next
+  submit.
   Dark theme via CSS custom properties (a light theme later is a
   token swap, not a rewrite).
 
