@@ -1376,6 +1376,9 @@ export const en = {
     "This file is larger than the 4 MiB the editor can open. Download it instead.",
   "files.error.readTooLargeRunning":
     "This file is larger than the 4 MiB the editor can open. Stop the server, then download it instead.",
+  // An extract no answer came back for: the API runs it to its end.
+  "files.error.extractNoAnswer":
+    "No answer came back, so the files may still be being extracted: a large archive can take several minutes. Reload the page and check this folder before you try again.",
   "files.error.generic": "Something went wrong. Please try again.",
   "files.dropZone": "Drop files here to upload",
   "files.selectAll": "Select all",
