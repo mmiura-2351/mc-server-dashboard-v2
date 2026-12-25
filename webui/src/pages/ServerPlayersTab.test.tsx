@@ -225,6 +225,25 @@ describe("ServerPlayersTab", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("shows a load error, not the no-groups picker message, when the community's groups cannot be read (#5713)", async () => {
+    routeGet({ attached: [] });
+    const other = mockApi.get.getMockImplementation() as (
+      path: string,
+    ) => Promise<unknown>;
+    mockApi.get.mockImplementation((path: string) =>
+      path === `/api/communities/${CID}/groups`
+        ? Promise.reject(new ApiError(500, {}))
+        : other(path),
+    );
+    renderTab();
+    await openPlayers();
+
+    expect(await screen.findByText(t("players.loadError"))).toBeInTheDocument();
+    expect(
+      screen.queryByText(t("players.attachNoGroups")),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows the all-attached picker message when groups exist but all are attached", async () => {
     routeGet({
       attached: [group({ id: "g1", name: "Admins" })],
