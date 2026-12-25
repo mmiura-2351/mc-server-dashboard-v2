@@ -65,6 +65,7 @@ def _to_plugin(row: ServerPluginModel) -> ServerPlugin:
         side=cast(PluginSide, row.side),
         mod_sides=cast(dict[str, PluginSide] | None, row.mod_sides),
         catalog_dependencies=row.catalog_dependencies or [],
+        previous=row.previous,
     )
 
 
@@ -104,6 +105,7 @@ class SqlAlchemyPluginRepository(PluginRepository):
                 side=plugin.side,
                 mod_sides=plugin.mod_sides,
                 catalog_dependencies=plugin.catalog_dependencies,
+                previous=plugin.previous,
             )
         )
 
@@ -205,6 +207,7 @@ class SqlAlchemyPluginRepository(PluginRepository):
                 side=plugin.side,
                 mod_sides=plugin.mod_sides,
                 catalog_dependencies=plugin.catalog_dependencies,
+                previous=plugin.previous,
             )
         )
         # The UPDATE executes -- and violates uq_server_plugin_server_rel --
@@ -247,8 +250,16 @@ class SqlAlchemyPluginRepository(PluginRepository):
             ServerPluginModel.sha256.is_not(None)
         )
         rows = (await self._session.execute(stmt)).scalars().all()
-        # The WHERE clause guarantees no None values; the cast satisfies mypy.
-        return {r for r in rows if r is not None}
+        # A change that is taken back needs the jar of the row before it.
+        before = ServerPluginModel.previous["row"]["sha256"].astext
+        owed = await self._session.execute(select(before).where(before.is_not(None)))
+        # The WHERE clauses guarantee no None values; the filter satisfies mypy.
+        return {r for r in (*rows, *owed.scalars()) if r is not None}
+
+    async def servers_with_owed_changes(self) -> set[ServerId]:
+        owed = ServerPluginModel.previous.is_not(None)
+        stmt = select(ServerPluginModel.server_id).where(owed).distinct()
+        return {ServerId(r) for r in (await self._session.execute(stmt)).scalars()}
 
     async def find_catalog_provenance_by_sha512(
         self, checksum_sha512: str

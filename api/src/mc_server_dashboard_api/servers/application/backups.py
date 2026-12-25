@@ -118,6 +118,7 @@ from mc_server_dashboard_api.servers.application.plugin_manifest import (
 from mc_server_dashboard_api.servers.application.plugins import (
     allocate_bedrock_port_if_geyser,
     release_bedrock_port_if_no_geyser,
+    settle_owed_changes,
 )
 from mc_server_dashboard_api.servers.application.snapshot_scheduler import (
     SnapshotServer,
@@ -875,16 +876,21 @@ class RestoreBackup:
         )
 
     async def finish(self, community_id: CommunityId, server_id: ServerId) -> None:
-        """Run the steps a restore of the server left, if it left any.
+        """Run the steps a killed process left on the server, if it left any.
 
-        Nothing for a server that is not marked, or not quiescent. A step that fails
-        raises, and the server stays marked.
+        Those are a restore's, or else those of the plugin changes that still owe their
+        file (:func:`~.plugins.settle_owed_changes`), which a restore's steps end too.
+        Nothing for a server that is not quiescent. A step that fails raises, and what
+        is owed stays so.
         """
 
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
                 server = await _load(self.uow, community_id, server_id)
-            if not server.restore_incomplete or not server.is_quiescent():
+            if not server.is_quiescent():
+                return
+            if not server.restore_incomplete:
+                await self._settle_plugins(lock, community_id, server)
                 return
             await self._run_steps(
                 lock,
@@ -897,6 +903,22 @@ class RestoreBackup:
             "finished the steps an interrupted backup restore had left",
             extra={"server_id": str(server_id.value)},
         )
+
+    async def _settle_plugins(
+        self, lock: HeldLifecycleLock, community_id: CommunityId, server: Server
+    ) -> None:
+        if self.file_store is None:
+            return
+        clock = self.clock
+        async with self.uow:
+            await settle_owed_changes(
+                lock,
+                uow=self.uow,
+                file_store=self.file_store,
+                now=clock.now() if clock else dt.datetime.now(dt.timezone.utc),
+                community_id=community_id,
+                server=server,
+            )
 
     async def _owe_steps(self, server_id: ServerId) -> None:
         # The restored player files are the backup's, and a launch since may have
@@ -928,8 +950,10 @@ class RestoreBackup:
         await self._reapply_platform_properties(
             community_id=community_id, server_id=server_id, server=server, keys=keys
         )
-        # Reconcile plugin rows against the restored filesystem.
+        # Reconcile plugin rows against the restored filesystem. A plugin change that a
+        # killed process left is ended first, by what the restored files hold.
         if self.file_store is not None:
+            await self._settle_plugins(lock, community_id, server)
             await _reconcile_plugins(
                 lock,
                 uow=self.uow,
@@ -1032,7 +1056,8 @@ class RestoreBackup:
 
 @dataclass(frozen=True)
 class FinishInterruptedRestores:
-    """Finish the restores a killed API left (:meth:`RestoreBackup.finish`).
+    """Finish the restores and the plugin changes a killed API left
+    (:meth:`RestoreBackup.finish`).
 
     Run once at the API's start. A server whose steps fail stays marked, and its own
     next start runs them again.
@@ -1045,18 +1070,19 @@ class FinishInterruptedRestores:
         try:
             async with self.uow:
                 servers = await self.uow.servers.list_all()
+                owing = await self.uow.plugins.servers_with_owed_changes()
         except Exception:  # noqa: BLE001 - each server's start finishes its own
-            _LOG.exception("could not look up the servers with an unfinished restore")
+            _LOG.exception("could not look up the servers with unfinished changes")
             return
         for server in servers:
-            if not server.restore_incomplete:
+            if not server.restore_incomplete and server.id not in owing:
                 continue
             try:
                 await self.finish(server.community_id, server.id)
             except Exception:  # noqa: BLE001 - the server's next start tries again
                 _LOG.exception(
-                    "could not finish an interrupted backup restore; the server's "
-                    "next start tries again",
+                    "could not finish an interrupted backup restore or plugin change; "
+                    "the server's next start tries again",
                     extra={"server_id": str(server.id.value)},
                 )
 

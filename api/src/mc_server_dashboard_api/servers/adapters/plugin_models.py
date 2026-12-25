@@ -127,3 +127,8 @@ class ServerPluginModel(Base):
     catalog_dependencies: Mapped[list[dict[str, object]] | None] = mapped_column(
         JSONB, nullable=True
     )
+    # {"row": {field: value} | null}: the row before a change whose file step is not
+    # done yet, the fields that differ; null for an install. NULL when none is owed.
+    previous: Mapped[dict[str, object] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
