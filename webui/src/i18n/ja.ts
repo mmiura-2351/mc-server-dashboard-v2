@@ -1050,6 +1050,8 @@ export const ja: Record<TranslationKey, string> = {
     "このファイルは、エディターで開ける4 MiBを超えています。代わりにダウンロードしてください。",
   "files.error.readTooLargeRunning":
     "このファイルは、エディターで開ける4 MiBを超えています。サーバーを停止してから、ダウンロードしてください。",
+  "files.error.extractNoAnswer":
+    "応答がなかったため、ファイルはまだ展開中の可能性があります。大きなアーカイブでは数分かかることがあります。もう一度試す前に、ページを再読み込みしてこのフォルダーを確認してください。",
   "files.error.generic": "問題が発生しました。もう一度お試しください。",
   "files.dropZone": "ここにファイルをドロップしてアップロード",
   "files.selectAll": "すべて選択",

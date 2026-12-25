@@ -977,27 +977,93 @@ class TestCopiesOfOneId:
         )
 
     @pytest.mark.parametrize(
-        ("with_lib_jar", "conflicts"),
+        ("lib_version", "required", "conflicts"),
         [
             # Fabric Loader refuses the 2.1.0 copy and loads 1.5.0.
-            pytest.param(True, [], id="a-copy-outside-the-range"),
-            pytest.param(False, [("picky", "lib")], id="every-copy-in-the-range"),
+            pytest.param("1.5.0", False, [], id="a-copy-outside-the-range"),
+            pytest.param(
+                "2.5.0", False, [("picky", "lib")], id="every-copy-in-the-range"
+            ),
+            # It leaves out the nested copy, unless a mod needs it.
+            pytest.param(None, False, [], id="nested-and-not-needed"),
+            pytest.param(None, True, [("picky", "lib")], id="nested-and-needed"),
         ],
     )
     def test_a_break_is_a_conflict_only_when_every_copy_is_in_its_range(
-        self, with_lib_jar: bool, conflicts: list[tuple[str, str]]
+        self, lib_version: str | None, required: bool, conflicts: list[tuple[str, str]]
     ) -> None:
-        lib = _fabric_jar("lib", "1.5.0")
         bundle = _fabric_jar("bundle", "1.0.0", _fabric_jar("lib", "2.1.0"))
         picky = _plugin(
             mod_identifier="picky", dependencies=[_breaks("lib", ">=2.0.0")]
         )
-        rows = [_row(lib), _row(bundle)] if with_lib_jar else [_row(bundle)]
+        app = _plugin(mod_identifier="app", dependencies=[_needs("lib", "")])
+        rows = [_row(bundle)]
+        if lib_version is not None:
+            rows.append(_row(_fabric_jar("lib", lib_version)))
+        if required:
+            rows.append(app)
         result = validate_plugin_set(
             server_type="fabric", mc_version="1.21", plugins=[picky, *rows]
         )
 
         assert [(c.mod_id, c.conflicts_with) for c in result.conflicts] == conflicts
+
+    @pytest.mark.parametrize("needed", [True, False])
+    def test_a_nested_mod_in_copies_that_declare_apart_is_left_out(
+        self, needed: bool
+    ) -> None:
+        # Fabric Loader 0.16.9 leaves out both copies of sub, unless app needs one.
+        host = _fabric_jar(
+            "host",
+            "1.0.0",
+            _fabric_jar("sub", "1.0.0", provides=["lib"]),
+            _fabric_jar("sub", "2.0.0", provides=["bundle", "lib"]),
+        )
+        app = _plugin(
+            mod_identifier="app",
+            dependencies=[_needs("bundle", "")] if needed else [],
+        )
+        picky = _plugin(mod_identifier="picky", dependencies=[_breaks("bundle", "*")])
+
+        result = validate_plugin_set(
+            server_type="fabric", mc_version="1.21", plugins=[picky, app, _row(host)]
+        )
+
+        assert [c.conflicts_with for c in result.conflicts] == (
+            ["bundle"] if needed else []
+        )
+
+    @pytest.mark.parametrize(
+        ("needs", "broken", "separate", "conflicts"),
+        [
+            # What Fabric Loader 0.16.9 does with these sets.
+            pytest.param(("lib-api", ""), "lib", False, True, id="by-its-alias"),
+            pytest.param(("lib", ""), "lib-api", False, True, id="by-its-id"),
+            pytest.param(("lib-api", ""), "lib", True, False, id="another-copy-does"),
+            pytest.param(
+                ("lib-api", ">=2.0.0"), "lib", True, True, id="the-other-is-too-old"
+            ),
+        ],
+    )
+    def test_a_nested_mod_is_needed_by_any_of_its_names(
+        self, needs: tuple[str, str], broken: str, separate: bool, conflicts: bool
+    ) -> None:
+        nested = [_fabric_jar("lib", "2.1.0", provides=["lib-api"])]
+        if separate:
+            nested.append(_fabric_jar("lib-api", "1.0.0"))
+        result = validate_plugin_set(
+            server_type="fabric",
+            mc_version="1.21",
+            plugins=[
+                _plugin(mod_identifier="app", dependencies=[_needs(*needs)]),
+                _plugin(mod_identifier="picky", dependencies=[_breaks(broken, "*")]),
+                _row(_fabric_jar("bundle", "1.0.0", *nested)),
+            ],
+        )
+
+        assert [(c.mod_id, c.conflicts_with) for c in result.conflicts] == (
+            [("picky", broken)] if conflicts else []
+        )
 
     @pytest.mark.parametrize(
         ("required", "broken", "conflicts"),
