@@ -357,6 +357,7 @@ function CreateGrantDialog({
         onItemGone(err, "communitySettings.grants.targetGone", [
           membersKeys.list(communityId),
           ["communities", communityId, "servers"],
+          ["communities", communityId, "grants"],
         ])
       ) {
         close();

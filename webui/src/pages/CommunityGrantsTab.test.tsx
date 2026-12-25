@@ -335,6 +335,14 @@ describe("CommunityGrantsTab", () => {
       await screen.findByText(t("communitySettings.grants.targetGone")),
     ).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).toBeNull();
+    // The grant they already had is gone with them.
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", {
+          name: t("communitySettings.grants.revoke"),
+        }),
+      ).toBeNull(),
+    );
     fireEvent.click(
       screen.getByRole("button", {
         name: t("communitySettings.grants.create"),
