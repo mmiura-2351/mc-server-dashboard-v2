@@ -1586,7 +1586,8 @@ class ImportServer:
         which this deployment's cache may not hold. A blob already cached is written
         again, so that the cache's garbage collection does not take it for an old one
         before the rows commit. A jar the cache cannot store leaves its row with no
-        ``sha256``, as a restore does, and the next restore stores it.
+        ``sha256``, as a restore does. The next restore stores it, but for a
+        client-only mod's, which the working set does not hold.
         """
 
         if not plugin_dicts:
@@ -1609,7 +1610,7 @@ class ImportServer:
                 except PluginCacheStorageUnavailableError:
                     _logger.warning(
                         "the import could not store %s in the plugin cache; its row "
-                        "is left for the next restore",
+                        "names no cached jar",
                         plugin.rel_path,
                         extra={"server_id": str(server.id.value)},
                     )

@@ -3602,10 +3602,12 @@ A whole server moves in and out as a single ZIP archive:
   way (409 `export_too_many_schedules`, issue #4988); deleting some of the
   server's schedules makes it exportable again. A server
   whose archive would pass the import's caps (below) is refused the same way:
-  more than 9,999 files is 409 `export_too_many_files`, and files that with
+  more than 9,999 files, the jars of its client-only mods (below) counted
+  with the working set's, is 409 `export_too_many_files`, and files that with
   the `export_metadata.json` take more than 8 GiB are 409 `export_too_large`
-  (issue #4988). The export and its download grant list the working set to
-  count them, at the sizes the listings give, and read no file. A backup
+  (issue #4988). The export and its download grant list the working set and,
+  for such jars, the plugin cache to count them, at the sizes the listings
+  give, and read no file. A backup
   download keeps a copy of a server of too many files whose files take at most
   8 GiB and number, with its folders, at most 1,000,000, a backup's own caps,
   and the Files tab's folder download of any server; neither is importable. A
@@ -3620,8 +3622,9 @@ A whole server moves in and out as a single ZIP archive:
 
 The import reads an archive whose members decompress to at most 8 GiB in all,
 the size a backup is held to, in at most 10,000 members, directories and
-`export_metadata.json` included. So a server of at most 9,999 files, which
-take at most 8 GiB less its `export_metadata.json` (at most 2 MiB), and whose
+`export_metadata.json` included. So a server of at most 9,999 files, its
+client-only mods' jars counted with them, which take at most 8 GiB less its
+`export_metadata.json` (at most 2 MiB), and whose
 root `server.properties` stays at most 4 MiB once the import and the server's
 first start write the platform keys to it, exports and imports again, and the
 export refuses one of more files or bytes (above). It does not check
@@ -3707,9 +3710,17 @@ A server made by import does not get these from the source server:
   `server.properties`);
 - whether each schedule is enabled, its author and its run history (above);
 - backups;
-- the jar of a client-only mod when the source's plugin cache no longer holds it,
-  for which the export logs a `WARNING` naming the row by its id, or when the
-  importing deployment has no plugin cache (the `fs` storage backend);
+- the jar of a client-only mod, whose row the copy still has, when:
+  - the source's plugin cache no longer holds it. The export logs a `WARNING`
+    naming the row by its id;
+  - the source's row names no cached jar and its working set holds none. The
+    export logs nothing;
+  - the importing deployment has no plugin cache (the `fs` storage backend);
+  - the importing deployment's plugin cache is down during the import. The
+    import answers 201 and logs a `WARNING` naming the jar, and its row names
+    no cached jar. No restore brings the jar back, since the working set never
+    held it, and an export of the copy leaves it out in turn. Delete the copy
+    and import the archive again, or remove the mod and install it again;
 - empty directories: the archive holds files only;
 - a file or directory whose own name carries a C0 control character or DEL, a
   directory with everything below it. The API's reads refuse such a path, so
