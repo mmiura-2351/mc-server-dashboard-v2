@@ -98,6 +98,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     RetiredConfigKeyError,
     ServerAssignedError,
     ServerBusyError,
+    ServerConfigChangedError,
     ServerFileStorageUnavailableError,
     ServerNotFoundError,
     ServerNotStoppedError,
@@ -1030,6 +1031,22 @@ def test_update_of_a_server_a_worker_still_holds_is_409_server_assigned() -> Non
     body = resp.json()
     assert body["reason"] == "server_assigned"
     assert body["detail"] == _SERVER_ASSIGNED_DETAIL
+
+
+def test_update_that_started_from_another_config_is_409_config_changed() -> None:
+    update = _FakeUseCase(error=ServerConfigChangedError("x"))
+    client = _client(_app(member=True, allow=True, update=update))
+    url = f"/api/communities/{uuid.uuid4()}/servers/{uuid.uuid4()}"
+
+    resp = client.patch(
+        url, json={"config": {"cpu_millis": 1500}, "expected_config": {"a": 1}}
+    )
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "config_changed"
+    assert update.calls[0]["expected_config"] == {"a": 1}
+    # What the caller read says nothing of a config it does not send.
+    assert client.patch(url, json={"expected_config": {"a": 1}}).status_code == 422
 
 
 def test_update_snapshot_interval_below_floor_is_422() -> None:

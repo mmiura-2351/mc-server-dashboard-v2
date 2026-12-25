@@ -30,6 +30,7 @@ import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.types import Message
 
 from mc_server_dashboard_api.audit.domain import operations as ops
 from mc_server_dashboard_api.audit.domain.events import Outcome
@@ -2935,6 +2936,52 @@ def test_search_success_records_audit() -> None:
     assert resp.status_code == 200
     assert [e.operation for e in recorder.events] == [ops.FILE_SEARCH]
     assert recorder.events[0].outcome is Outcome.SUCCESS
+
+
+async def test_a_search_ends_quietly_when_its_client_disconnects() -> None:
+    # An exception out of the app is what the server logs as an ERROR.
+    started = asyncio.Event()
+    cancelled = False
+
+    async def search(**_: object) -> SearchResult:
+        nonlocal cancelled
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
+        raise AssertionError
+
+    app = cast(FastAPI, _app(member=True, allow=True))
+    app.dependency_overrides[get_search_files] = lambda: search
+    body = [b'{"query": "x"}']
+
+    async def receive() -> Message:
+        if body:
+            return {"type": "http.request", "body": body.pop(), "more_body": False}
+        await started.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(_: Message) -> None:
+        pass
+
+    path = _url(uuid.uuid4(), uuid.uuid4(), "/search")
+    scope = {
+        "type": "http",
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "headers": [(b"content-type", b"application/json")],
+        "client": ("127.0.0.1", 1),
+        "server": ("testserver", 80),
+    }
+    await asyncio.wait_for(app(scope, receive, send), 10)
+
+    assert cancelled
 
 
 def test_search_refuses_a_lone_surrogate_in_the_query() -> None:

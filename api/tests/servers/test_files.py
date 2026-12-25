@@ -29,6 +29,7 @@ import subprocess
 import tarfile
 import tempfile
 import threading
+import time
 import tracemalloc
 import uuid
 import zipfile
@@ -45,7 +46,7 @@ from collections.abc import (
 from collections.abc import Set as AbstractSet
 from dataclasses import replace
 from pathlib import Path
-from typing import IO, BinaryIO, NoReturn
+from typing import IO, Any, BinaryIO, NoReturn
 
 import pytest
 
@@ -5996,6 +5997,42 @@ async def test_search_content_aggregate_scan_cap_sets_truncated() -> None:
     assert len(store.read_paths) == 3
 
 
+class _HangingReadFileStore(FakeFileStore):
+    """Answers the reads up to ``b.txt``, whose read never ends."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.dirs["."] = [
+            FileEntry(name=name, kind=FileEntryKind.FILE, size=1)
+            for name in ("a.txt", "b.txt")
+        ]
+        self.files["a.txt"] = b"x"
+
+    async def read_file(self, *, rel_path: str, **kwargs: Any) -> bytes:
+        if rel_path == "b.txt":
+            await asyncio.Event().wait()
+        return await super().read_file(rel_path=rel_path, **kwargs)
+
+
+async def test_a_search_past_its_time_returns_what_it_found() -> None:
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    use_case = SearchFiles(
+        uow=_stopped_uow(community, server_id),
+        file_store=_HangingReadFileStore(),
+        max_seconds=0.05,
+    )
+
+    result = await use_case(
+        community_id=CommunityId(community),
+        server_id=ServerId(server_id),
+        query="x",
+        by="content",
+        max_results=100,
+    )
+
+    assert (result.paths, result.truncated) == (["a.txt"], True)
+
+
 def test_max_search_scanned_is_ten_thousand() -> None:
     assert MAX_SEARCH_SCANNED == 10_000
 
@@ -6796,6 +6833,32 @@ async def test_extracts_validating_together_leave_the_default_executor_free(
     assert [store.files["a.txt"] for store in stores] == [
         f"archive {n}".encode() for n in range(IN_FLIGHT)
     ]
+
+
+async def test_judging_deeply_nested_targets_leaves_the_event_loop_free() -> None:
+    # The members' paths are taken apart on the archive pool. On the event loop, 126
+    # levels of 4,000 members took it about half a second. The loop's thread is
+    # measured in CPU time, so a loaded host does not count.
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    store = FakeFileStore()
+    store.files["held.txt"] = b"x"
+    archive = _zip_bytes(
+        {"a/" * 126 + str(i): b"" for i in range(4000)} | {"held.txt/x": b""}
+    )
+    use_case = UploadFile(uow=_stopped_uow(community, server_id), file_store=store)
+
+    started = time.thread_time()
+    with pytest.raises(FileAlreadyExistsError):
+        await use_case(
+            community_id=CommunityId(community),
+            server_id=ServerId(server_id),
+            dir_path=".",
+            filename="deep.zip",
+            content=io.BytesIO(archive),
+            extract=True,
+        )
+    assert time.thread_time() - started < 0.2
+    assert store.writes == []
 
 
 async def test_delete_root_properties_over_the_edit_cap_is_allowed(

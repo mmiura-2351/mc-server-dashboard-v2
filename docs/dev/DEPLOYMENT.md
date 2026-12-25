@@ -1198,6 +1198,8 @@ add up.
 - A snapshot publish holds the world's tar, uncompressed, while it uploads the
   files in it.
 - A restore or a backup health check holds one archive while it runs.
+- An API killed during one of the last three leaves its file behind. The next
+  start of the API removes it (issue #5813).
 - On the fs backend, the integrity sweep (`integrity_sweep_cli`, run in the
   `api` container) extracts the backup a health check reads there: one backup
   at a time for each run, up to the 8 GiB decompressed-size cap. The tree is

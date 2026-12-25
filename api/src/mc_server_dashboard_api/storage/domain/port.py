@@ -90,6 +90,19 @@ class HydrateSource:
             await aclose()
 
 
+class SearchView(abc.ABC):
+    """What a file search reads of a working set (:meth:`FileStore.open_search_view`).
+
+    Each method answers, and raises, as the store's method of its name.
+    """
+
+    @abc.abstractmethod
+    async def list_dir(self, rel_path: RelPath) -> list[DirEntry]: ...
+
+    @abc.abstractmethod
+    async def read_file(self, rel_path: RelPath) -> bytes: ...
+
+
 class WorkingSetView(abc.ABC):
     """Read-only view pinned to one snapshot via an active-reader lease.
 
@@ -1251,6 +1264,18 @@ class FileStore(abc.ABC):
         fine. See STORAGE.md Section 3.4 for the full lifecycle note.
         """
 
+    def open_search_view(
+        self, community_id: CommunityId, server_id: ServerId
+    ) -> contextlib.AbstractAsyncContextManager[SearchView]:
+        """Open a read-only view for a walk that reads thousands of files.
+
+        It answers as this store's own ``list_dir`` and ``read_file`` do, which is what
+        the default does. A store for which each of those calls has a fixed cost pays it
+        once for the whole view instead.
+        """
+
+        return contextlib.nullcontext(_StoreSearchView(self, community_id, server_id))
+
     @abc.abstractmethod
     def open_working_set_view(
         self, community_id: CommunityId, server_id: ServerId
@@ -1266,6 +1291,20 @@ class FileStore(abc.ABC):
         ``list_dir(".")`` returns ``[]`` and file reads raise
         :class:`~.errors.NotFoundError`.
         """
+
+
+class _StoreSearchView(SearchView):
+    def __init__(
+        self, store: FileStore, community_id: CommunityId, server_id: ServerId
+    ) -> None:
+        self._store = store
+        self._scope = (community_id, server_id)
+
+    async def list_dir(self, rel_path: RelPath) -> list[DirEntry]:
+        return await self._store.list_dir(*self._scope, rel_path)
+
+    async def read_file(self, rel_path: RelPath) -> bytes:
+        return await self._store.read_file(*self._scope, rel_path)
 
 
 class FileVersionStore(abc.ABC):

@@ -2141,7 +2141,13 @@ function SearchBox({
       )}
       {results !== undefined &&
         (hits.length === 0 ? (
-          <p className="sub">{t("files.search.empty")}</p>
+          <p className="sub">
+            {t(
+              results.truncated
+                ? "files.search.emptyTruncated"
+                : "files.search.empty",
+            )}
+          </p>
         ) : (
           <>
             {results.truncated && (

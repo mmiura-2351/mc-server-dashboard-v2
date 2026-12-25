@@ -19,6 +19,8 @@ export interface SettingsErrorPresentation {
 }
 
 const SETTINGS_ERROR_KEY: Record<string, TranslationKey> = {
+  // A save that started from a config someone else has changed since.
+  config_changed: "serverDetail.error.configChanged",
   server_not_stopped: "serverDetail.error.notStopped",
   server_unsettled: "serverDetail.error.unsettled",
   // A save or delete that waited out the lifecycle lock's acquire budget behind

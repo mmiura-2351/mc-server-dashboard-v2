@@ -564,6 +564,8 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.error.notStopped":
     "この変更を行う前にサーバーを停止してください。",
   "serverDetail.error.unsettled": "この操作にはサーバーの停止が必要です。",
+  "serverDetail.error.configChanged":
+    "他のユーザーがこのサーバーの設定を変更したため、何も保存されていません。変更後の値をフォームに読み込みます。内容を確認してから、もう一度保存してください。",
   "serverDetail.error.serverBusy":
     "このサーバーでは別の操作が実行中のため、何も変更されていません。しばらくしてからもう一度お試しください。",
   "serverDetail.error.invalidServerName":
@@ -928,6 +930,8 @@ export const ja: Record<TranslationKey, string> = {
   "files.search.byContent": "内容",
   "files.search.submit": "検索",
   "files.search.empty": "一致するファイルはありませんでした。",
+  "files.search.emptyTruncated":
+    "検索した範囲に一致するファイルはありませんでした。すべてのファイルを調べる前に検索を打ち切りました。",
   "files.search.truncated":
     "最初の結果を表示しています — さらに見るには検索を絞り込んでください。",
   "files.search.error": "検索に失敗しました。もう一度お試しください。",

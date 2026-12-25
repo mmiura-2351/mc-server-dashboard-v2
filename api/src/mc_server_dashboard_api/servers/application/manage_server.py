@@ -49,6 +49,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     PortOutOfRangeError,
     RetiredConfigKeyError,
     ServerAssignedError,
+    ServerConfigChangedError,
     ServerDeleteIncompleteError,
     ServerNameAlreadyExistsError,
     ServerNotFoundError,
@@ -205,6 +206,29 @@ def _changed_config_keys(current: dict[str, Any], incoming: dict[str, Any]) -> s
         if (key in current) != (key in incoming)
         or current.get(key) != incoming.get(key)
     }
+
+
+def _same_as_read(stored: Any, read: Any) -> bool:
+    """Whether ``read`` is the JSON value ``stored`` as a client read it.
+
+    Numbers are compared as doubles, which is how a browser reads them: it sends back a
+    64-bit seed stored as a number rounded.
+    """
+
+    if isinstance(stored, dict) and isinstance(read, dict):
+        return stored.keys() == read.keys() and all(
+            _same_as_read(value, read[key]) for key, value in stored.items()
+        )
+    if isinstance(stored, list) and isinstance(read, list):
+        return len(stored) == len(read) and all(map(_same_as_read, stored, read))
+    if isinstance(stored, bool) or isinstance(read, bool):
+        return stored is read
+    if isinstance(stored, int | float) and isinstance(read, int | float):
+        try:
+            return float(stored) == float(read)
+        except OverflowError:
+            return stored == read
+    return bool(stored == read)
 
 
 def properties_overrides(config: dict[str, Any]) -> dict[str, str]:
@@ -789,6 +813,12 @@ class UpdateServer:
     DB commit, so a commit failure, such as a unique-violation race, does not leave the
     file and row out of step.
 
+    ``expected_config`` is the config the caller's ``config`` started from. When the row
+    holds another one by now, and not the one asked for either, the edit is refused
+    (:class:`ServerConfigChangedError`) rather than undo the edit that made it so. The
+    system-written JAR keys are left out of the comparison. ``None``: the config is
+    replaced whatever it holds.
+
     The file is read before the commit too, and an edit whose rewrite would leave it
     past 4 MiB, as written or once the next start has written its seed over it, is
     :class:`FileTooLargeError`, with nothing committed (:meth:`_check_properties`).
@@ -838,6 +868,7 @@ class UpdateServer:
         server_id: ServerId,
         name: str | None = None,
         config: dict[str, Any] | None = None,
+        expected_config: dict[str, Any] | None = None,
         game_port: int | None = None,
         slug: str | None = None,
         authorize: Callable[[str], Awaitable[bool]],
@@ -895,6 +926,12 @@ class UpdateServer:
                     if config is None
                     else _changed_config_keys(server.config, config)
                 )
+                if expected_config is not None and changed_keys:
+                    held, read = dict(server.config), dict(expected_config)
+                    _strip_system_jar_keys(held)
+                    _strip_system_jar_keys(read)
+                    if not _same_as_read(held, read):
+                        raise ServerConfigChangedError(str(server_id.value))
                 # A slug rename is safe while running: routing is consulted only at join
                 # time (RELAY.md Section 4).
                 safe_only = (

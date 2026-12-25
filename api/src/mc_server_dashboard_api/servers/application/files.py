@@ -49,7 +49,7 @@ import threading
 import uuid
 import zipfile
 import zlib
-from collections.abc import AsyncGenerator, AsyncIterator, Iterator
+from collections.abc import AsyncGenerator, AsyncIterator, Iterable, Iterator
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
@@ -118,6 +118,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
 from mc_server_dashboard_api.servers.domain.file_store import (
     FileEntry,
     FileEntryKind,
+    FileSearchView,
     FileStore,
     FileVersion,
     VersionOrigin,
@@ -263,6 +264,13 @@ MAX_SEARCH_FILE_BYTES = 1024 * 1024
 # / datapack tree; exceeding it stops the walk and sets ``truncated``, as the result cap
 # does.
 MAX_SEARCH_SCANNED = 10_000
+
+# How long a search may take. The scanned-files cap does not bound that: what a file
+# costs depends on the store and on its load. Past it the search stops and sets
+# ``truncated``, as at the other caps. It is half of the 125 s after which the
+# Cloudflare tunnel gives up on a response (WEBUI_SPEC.md Section 6.3), so that the
+# user gets what was found, also with the time that the checks before it take.
+MAX_SEARCH_SECONDS = 60.0
 
 
 async def _load(
@@ -1516,65 +1524,75 @@ def _judge_extract_target(
     _refuse_unnamable(target, is_dir=False)
 
 
+# The paths an extract writes, as nested directories: a name maps to what the members
+# write below it, or to ``None`` for a file.
+type _TargetTree = dict[str, _TargetTree | None]
+
+
+def _target_tree(targets: Iterable[str]) -> _TargetTree:
+    """The tree the members at ``targets`` write, refusing one that clashes with a
+    member before it.
+
+    A member onto a directory an earlier one implies answers as onto an existing
+    directory (``invalid_path``), one below an earlier member's file as below an
+    existing file (``destination_exists``). Duplicate members stay admitted (the last
+    one wins). Pure, so the extract runs it on the archive pool.
+    """
+
+    tree: _TargetTree = {}
+    for target in targets:
+        _refuse_root(target)
+        *folders, name = PurePosixPath(target).parts
+        node = tree
+        for folder in folders:
+            if folder not in node:
+                node[folder] = {}
+            below = node[folder]
+            if below is None:
+                raise FileAlreadyExistsError(target)
+            node = below
+        if node.get(name) is not None:
+            raise InvalidFilePathError(target)
+        node[name] = None
+    return tree
+
+
 async def _refuse_unwritable_targets(
     file_store: FileStore,
     community_id: CommunityId,
     server_id: ServerId,
-    targets: list[str],
+    tree: _TargetTree,
 ) -> None:
     """Refuse an extract whose member the store would refuse, before any write.
 
     The store refuses a file written onto the root or an existing directory
     (``invalid_path``), and one below an existing file (``destination_exists``), only
     when the write reaches that member, after the members before it were written. Judged
-    here against the store as it stands, and against what the members before it write,
-    one such member refuses the whole extract with nothing written: a member onto a
-    directory an earlier one implies answers as onto an existing directory, one below an
-    earlier member's file as below an existing file. Duplicate members stay admitted
-    (the last one wins). Each path is probed once, however many members share it.
+    here against the store as it stands, one such member refuses the whole extract with
+    nothing written. Each path of ``tree`` (:func:`_target_tree`) is probed once,
+    however many members share it, and none below a path where nothing is.
     """
 
-    # True for a directory, False for anything else, None when nothing is there.
-    kinds: dict[str, bool | None] = {}
-    # The files the members judged so far write, and the directories they imply.
-    member_files: set[str] = set()
-    member_dirs: set[str] = set()
-
-    async def is_dir(path: str) -> bool | None:
-        if path not in kinds:
+    pending = [("", tree)]
+    while pending:
+        parent, node = pending.pop()
+        for name, below in node.items():
+            path = parent + name
             if not await file_store.path_exists(
                 community_id=community_id, server_id=server_id, rel_path=path
             ):
-                kinds[path] = None
-            else:
-                try:
-                    await file_store.list_dir(
-                        community_id=community_id, server_id=server_id, rel_path=path
-                    )
-                    kinds[path] = True
-                except ServerFileNotFoundError:
-                    kinds[path] = False
-        return kinds[path]
-
-    for target in targets:
-        _refuse_root(target)
-        parts = PurePosixPath(target).parts
-        name = "/".join(parts)
-        ancestors = ["/".join(parts[:depth]) for depth in range(1, len(parts))]
-        if name in member_dirs:
-            raise InvalidFilePathError(target)
-        if any(ancestor in member_files for ancestor in ancestors):
-            raise FileAlreadyExistsError(target)
-        member_files.add(name)
-        member_dirs.update(ancestors)
-        for depth in range(1, len(parts) + 1):
-            found = await is_dir("/".join(parts[:depth]))
-            if found is None:
-                break
-            if depth < len(parts) and not found:
-                raise FileAlreadyExistsError(target)
-            if depth == len(parts) and found:
-                raise InvalidFilePathError(target)
+                continue
+            try:
+                await file_store.list_dir(
+                    community_id=community_id, server_id=server_id, rel_path=path
+                )
+            except ServerFileNotFoundError:
+                if below is not None:
+                    raise FileAlreadyExistsError(path) from None
+                continue
+            if below is None:
+                raise InvalidFilePathError(path)
+            pending.append((path + "/", below))
 
 
 def _check_entry_path(name: str) -> None:
@@ -1746,6 +1764,8 @@ class UploadFile:
         # Another community's server is not found before the lock.
         async with self.uow:
             server_type = (await _load(self.uow, community_id, server_id)).server_type
+        targets: _TargetTree = {}
+        properties: list[SpilledMember] = []
         with ArchiveSpill() if extract else nullcontext(None) as spill:
             if spill is not None:
                 # Both reads of the archive run before the lock. Each can queue on the
@@ -1775,10 +1795,13 @@ class UploadFile:
                 # Guard every extracted entry by its JOINED target before writing, so a
                 # single offending member rejects the whole archive cleanly: the managed
                 # jars, a directory at the root server.properties, the reserved names
-                # and the name rule. The scan runs on the pool too, with the read that
-                # spills the entries: it is per member, and on the event loop it would
-                # block every other request.
-                def judged_entries(spill: ArchiveSpill) -> None:
+                # and the name rule, and a member that clashes with one before it. The
+                # scan runs on the pool too, with the read that spills the entries: it
+                # is per member, and on the event loop it would block every other
+                # request.
+                def judged_entries(
+                    spill: ArchiveSpill,
+                ) -> tuple[_TargetTree, list[SpilledMember]]:
                     spill.fill(
                         filename,
                         content,
@@ -1792,11 +1815,20 @@ class UploadFile:
                             _join(dir_path, member.path),
                             member.size,
                         )
+                    return _target_tree(
+                        _join(dir_path, member.path) for member in spill.members
+                    ), [
+                        member
+                        for member in spill.members
+                        if _is_root_server_properties(_join(dir_path, member.path))
+                    ]
 
                 with refuse_full_temp_dir(
                     "files upload extract", "spilling the archive's members"
                 ):
-                    await run_archive_validation(judged_entries, spill)
+                    targets, properties = await run_archive_validation(
+                        judged_entries, spill
+                    )
             # Hold the per-server lifecycle lock across the at-rest check and the
             # (multi-file) republish so a concurrent start cannot race the upload
             # writing into the authoritative copy.
@@ -1816,36 +1848,31 @@ class UploadFile:
                     # more than MAX_EDIT_BYTES, so no more than that and one byte is
                     # read.
                     properties_baseline: bytes | None = None
-                    for member in spill.members:
-                        target = _join(dir_path, member.path)
-                        if _is_root_server_properties(target):
-                            if properties_baseline is None:
-                                properties_baseline = await _current_properties(
-                                    self.file_store, community_id, server_id
-                                )
-                            incoming = await asyncio.to_thread(
-                                spill.read, member, MAX_EDIT_BYTES + 1
+                    for member in properties:
+                        if properties_baseline is None:
+                            properties_baseline = await _current_properties(
+                                self.file_store, community_id, server_id
                             )
-                            # The server must still be able to start on it.
-                            await _refuse_properties_past_start(
-                                incoming, game_port=server.game_port
-                            )
-                            await _refuse_platform_key_change(
-                                properties_baseline,
-                                incoming,
-                                at_rest=True,
-                                seeded=server.game_port is not None,
-                            )
+                        incoming = await asyncio.to_thread(
+                            spill.read, member, MAX_EDIT_BYTES + 1
+                        )
+                        # The server must still be able to start on it.
+                        await _refuse_properties_past_start(
+                            incoming, game_port=server.game_port
+                        )
+                        await _refuse_platform_key_change(
+                            properties_baseline,
+                            incoming,
+                            at_rest=True,
+                            seeded=server.game_port is not None,
+                        )
                     # A member landing on the root or a directory, or below a file, is
                     # refused by the store only at its own write: judge them all against
                     # the store first. A folder marker is judged at its own path: like a
                     # file there, its make-dir needs the folder to be, or become, a
                     # directory.
                     await _refuse_unwritable_targets(
-                        self.file_store,
-                        community_id,
-                        server_id,
-                        [_join(dir_path, member.path) for member in spill.members],
+                        self.file_store, community_id, server_id, targets
                     )
                     # Duplicate entry names (two members with the same path) are written
                     # in archive order, so the last occurrence wins, as in a sequence of
@@ -2503,8 +2530,8 @@ class SearchFiles:
     so a bulk binary / multi-GiB region file is never pulled into memory (a content
     search is for text configs). Results are bounded to ``max_results`` (capped at
     :data:`MAX_SEARCH_RESULTS`) and the whole walk is bounded to
-    :data:`MAX_SEARCH_SCANNED` files; hitting either bound sets ``truncated`` rather
-    than erroring (a partial result is still useful).
+    :data:`MAX_SEARCH_SCANNED` files and :data:`MAX_SEARCH_SECONDS`; hitting any bound
+    sets ``truncated`` rather than erroring (a partial result is still useful).
 
     A name hit is a dirent the listing shows too, including one that names nothing
     fetchable: it is returned rather than filtered out, so the search and the file
@@ -2521,6 +2548,7 @@ class SearchFiles:
     file_store: FileStore
     max_file_bytes: int = MAX_SEARCH_FILE_BYTES
     max_scanned: int = MAX_SEARCH_SCANNED
+    max_seconds: float = MAX_SEARCH_SECONDS
 
     async def __call__(
         self,
@@ -2534,19 +2562,47 @@ class SearchFiles:
         if by not in ("name", "content"):
             raise InvalidFilePathError(by)
         await self._require_at_rest(community_id, server_id)
-        limit = min(max_results, MAX_SEARCH_RESULTS)
+        paths: list[str] = []
+        try:
+            async with (
+                asyncio.timeout(self.max_seconds) as limit,
+                self.file_store.open_search_view(
+                    community_id=community_id, server_id=server_id
+                ) as view,
+            ):
+                truncated = await self._search(
+                    view,
+                    server_id,
+                    query,
+                    by,
+                    min(max_results, MAX_SEARCH_RESULTS),
+                    paths,
+                )
+        except TimeoutError:
+            if not limit.expired():
+                raise
+            truncated = True
+        return SearchResult(paths=paths, truncated=truncated)
+
+    async def _search(
+        self,
+        view: FileSearchView,
+        server_id: ServerId,
+        query: str,
+        by: str,
+        limit: int,
+        paths: list[str],
+    ) -> bool:
+        """Add the matching paths to ``paths``; whether a cap ended the search."""
+
         name_needle = query.lower()
         content_needle = query.encode("utf-8")
-
-        paths: list[str] = []
-        truncated = False
         scanned = 0
-        async for rel_path, name, size in self._walk(community_id, server_id):
+        async for rel_path, name, size in self._walk(view, server_id):
             if scanned >= self.max_scanned:
                 # The aggregate scan budget is spent: stop the walk and report a
                 # partial result rather than reading the whole tree.
-                truncated = True
-                break
+                return True
             scanned += 1
             if by == "name":
                 # A hit even when the read seam would refuse it, as it refuses a
@@ -2554,18 +2610,17 @@ class SearchFiles:
                 matched = name_needle in name.lower()
             else:
                 matched = await self._content_matches(
-                    community_id, server_id, rel_path, size, content_needle
+                    view, server_id, rel_path, size, content_needle
                 )
             if not matched:
                 continue
             if len(paths) >= limit:
-                truncated = True
-                break
+                return True
             paths.append(rel_path)
-        return SearchResult(paths=paths, truncated=truncated)
+        return False
 
     async def _walk(
-        self, community_id: CommunityId, server_id: ServerId
+        self, view: FileSearchView, server_id: ServerId
     ) -> AsyncIterator[tuple[str, str, int]]:
         """Yield ``(rel_path, basename, size)`` for every file, depth-first."""
 
@@ -2587,9 +2642,7 @@ class SearchFiles:
             # operator has to go remove, and it cannot arrive through any supported
             # write.
             try:
-                entries = await self.file_store.list_dir(
-                    community_id=community_id, server_id=server_id, rel_path=current
-                )
+                entries = await view.list_dir(current)
             except ServerFileNotFoundError:
                 continue
             except InvalidFilePathError as exc:
@@ -2610,7 +2663,7 @@ class SearchFiles:
 
     async def _content_matches(
         self,
-        community_id: CommunityId,
+        view: FileSearchView,
         server_id: ServerId,
         rel_path: str,
         size: int,
@@ -2630,9 +2683,7 @@ class SearchFiles:
         # miss, because it is a standing misconfiguration an operator has to go remove
         # rather than an ordinary race.
         try:
-            data = await self.file_store.read_file(
-                community_id=community_id, server_id=server_id, rel_path=rel_path
-            )
+            data = await view.read_file(rel_path)
         except ServerFileNotFoundError:
             return False
         except InvalidFilePathError as exc:

@@ -8,6 +8,7 @@ describe("serverSettingsErrorPresentation", () => {
   // Each reason names what to change. This editor reads every value as JSON, so
   // all three config-blob rules are reachable from a row.
   it.each([
+    ["config_changed", "serverDetail.error.configChanged"],
     ["server_not_stopped", "serverDetail.error.notStopped"],
     ["server_unsettled", "serverDetail.error.unsettled"],
     // A save or delete that waited out the lifecycle lock behind another
