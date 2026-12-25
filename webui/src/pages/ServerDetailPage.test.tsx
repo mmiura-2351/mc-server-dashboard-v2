@@ -1113,6 +1113,45 @@ describe("ServerDetailPage lifecycle controls", () => {
     });
   });
 
+  it("stops a server that is still starting (#5767)", async () => {
+    mockApi.get.mockResolvedValue(
+      server({ desired_state: "running", observed_state: "starting" }),
+    );
+    let rejectPost!: (err: unknown) => void;
+    mockApi.post.mockReturnValue(
+      new Promise((_resolve, reject) => {
+        rejectPost = reject;
+      }),
+    );
+    renderPage();
+    const statePill = () =>
+      document.querySelector(".detail-title .pill")?.textContent;
+
+    fireEvent.click(await screen.findByRole("button", { name: /Stop/ }));
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: t("serverDetail.stopGraceful") }),
+    );
+
+    await waitFor(() =>
+      expect(mockApi.post).toHaveBeenCalledWith(
+        `/api/communities/${CID}/servers/${SID}/stop`,
+      ),
+    );
+    // Held, and shown stopping, until the stop answers.
+    expect(statePill()).toBe(t("dashboard.state.stopping"));
+    expect(screen.getByRole("button", { name: /Stop/ })).toBeDisabled();
+
+    act(() => rejectPost(new ApiError(409, { reason: "worker_busy" })));
+
+    expect(
+      await screen.findByText(
+        aboutServer("survival", t("dashboard.lifecycle.stopPending")),
+      ),
+    ).toBeInTheDocument();
+    expect(statePill()).toBe(t("dashboard.state.starting"));
+    expect(screen.getByRole("button", { name: /Stop/ })).toBeEnabled();
+  });
+
   it("routes a lifecycle 403 through the permission glue", async () => {
     mockApi.get.mockResolvedValue(server({ observed_state: "running" }));
     mockApi.post.mockRejectedValue(
