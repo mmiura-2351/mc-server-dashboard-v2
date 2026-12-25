@@ -629,12 +629,12 @@ export function ServerFilesTab({
     enabled: canRead && !held,
     queryFn: async ({ signal }) => {
       const files = storedFilesOf(server.id);
-      const ended = [...files].filter(([, e]) => e.batch.ended);
+      const settled = [...files].filter(([, e]) => e.batch.idle);
       const answer = (await api.get(
         `${filesBase(communityId, server.id)}?path=${encodeURIComponent(dir)}&list=true` as never,
         { signal },
       )) as DirListing;
-      for (const [path, entry] of ended) {
+      for (const [path, entry] of settled) {
         if (parentDir(path) === dir && files.get(path) === entry) {
           files.delete(path);
           storedFilesChanged();
@@ -1122,7 +1122,7 @@ export function ServerFilesTab({
         return;
       }
 
-      const stored: StoredBatch = { ended: false };
+      const stored: StoredBatch = { idle: false };
       // The folder on screen is listed already. The ones above `path` are created
       // with it.
       const addStoredFolder = (path: string) => {
@@ -1244,7 +1244,7 @@ export function ServerFilesTab({
           "success",
         );
       }
-      stored.ended = true;
+      stored.idle = true;
       if (uploaded > 0 || hasDirectories) refetchListRef.current();
     },
     [
@@ -1359,13 +1359,16 @@ export function ServerFilesTab({
       return;
     }
     const { entries } = listing.data;
-    const stored: StoredBatch = { ended: false };
+    const stored: StoredBatch = { idle: false };
     const total = clipboard.length;
     let pasted = 0;
     for (const srcPath of clipboard) {
       const name = srcPath.split("/").at(-1) ?? srcPath;
       if (exists(dir, name, "file", entries)) {
+        // No answer comes once the tab is left.
+        stored.idle = true;
         const { action } = await askOverwrite(name);
+        stored.idle = false;
         if (action === "cancel") break; // what is pasted already stays
         if (action === "skip") continue;
       }
@@ -1416,7 +1419,7 @@ export function ServerFilesTab({
         }
       }
     }
-    stored.ended = true;
+    stored.idle = true;
     if (pasted > 0) {
       showToast(
         total === 1

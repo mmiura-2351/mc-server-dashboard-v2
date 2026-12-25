@@ -6977,6 +6977,41 @@ describe("ServerFilesTab overwrite confirmation", () => {
     expect(mockPostFormWithProgress).toHaveBeenCalledTimes(3);
   });
 
+  it("lets go of a paste's stored file when the tab was left at its question (#5626)", async () => {
+    const { queryClient } = await openReadme();
+    const listed = (...names: string[]) =>
+      act(() => {
+        queryClient.setQueryData(
+          ["files", "list", CID, SID, ""],
+          listing(names.map((name) => ({ name, kind: "file" }))),
+        );
+      });
+    // new.txt is copied, then taken away.
+    listed("a.zip", "new.txt", "readme.txt");
+    for (const name of ["new.txt", "a.zip"]) {
+      fireEvent.click(await screen.findByRole("checkbox", { name }));
+    }
+    fireEvent.keyDown(document, { key: "c", ctrlKey: true });
+    await screen.findByText(t("files.copied"));
+    listed("a.zip", "readme.txt");
+    await waitFor(() =>
+      expect(screen.queryByRole("checkbox", { name: "new.txt" })).toBeNull(),
+    );
+    fireEvent.keyDown(document, { key: "v", ctrlKey: true });
+    await screen.findByText(t("files.overwrite.body", { name: "a.zip" }));
+    await screen.findByRole("checkbox", { name: "new.txt" });
+
+    fireEvent.click(
+      screen.getByRole("tab", { name: t("serverDetail.tab.console") }),
+    );
+    await openFiles();
+    await screen.findByRole("checkbox", { name: "a.zip" });
+    // The read of the listing on the return answers without the file.
+    await waitFor(() =>
+      expect(screen.queryByRole("checkbox", { name: "new.txt" })).toBeNull(),
+    );
+  });
+
   it("reads the listing and the open file again after an extract that failed part way (#5573)", async () => {
     const { editor } = await openReadme();
     const stored = mockApi.get.getMockImplementation();

@@ -2,7 +2,9 @@ import { onSessionEnd } from "../auth/sessionEnd.ts";
 
 /** A drop or a paste of files. */
 export interface StoredBatch {
-  ended: boolean;
+  /** It has ended, or waits for an answer: it stores nothing now, so a listing
+   * read sent now holds all that it has stored. */
+  idle: boolean;
 }
 
 /** A file that a batch stored, or a folder that it created. */
@@ -18,7 +20,7 @@ export type StoredFiles = Map<string, StoredEntry>;
 // What the drops and pastes have stored on each server. A batch reads the listing
 // again only when it ends, and a read sent before that may answer without a file
 // stored since. So the Files tab lists these too, and its overwrite checks count
-// them, until a read sent after their batch ended has answered.
+// them, until a read sent while their batch was idle has answered.
 //
 // They are held at module scope because a batch goes on when the user leaves the
 // tab, and is still running when they come back.
