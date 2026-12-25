@@ -3,11 +3,14 @@ package containerdriver
 import (
 	"context"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/application/instancemanager"
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/execution"
 )
 
@@ -117,23 +120,27 @@ type sweepRun struct {
 	watched int
 }
 
-// startSweep runs Sweep on a driver with the production idle window, poll and
-// cap on a fake clock, scans running inline, and a WorldProgress that hands out
-// the world the test registered for each working set.
+// startSweep is startSweepOver with a WorldProgress that hands out the world the
+// test registered for each working set.
 func startSweep(t *testing.T, docker *sweepDocker, worlds map[string]*fakeWorld, logger *slog.Logger) *sweepRun {
 	t.Helper()
-	d := New(docker, images(), nil, Options{
-		WorkerID: "w1",
-		WorldProgress: func(workingDir string) func() (execution.WorldProgress, error) {
-			w, ok := worlds[workingDir]
-			if !ok {
-				t.Errorf("WorldProgress asked for %q, which no orphan mounts", workingDir)
-				return nil
-			}
-			return w.probe
-		},
-		Logger: logger,
-	})
+	return startSweepOver(t, docker, len(worlds), func(workingDir string) func() (execution.WorldProgress, error) {
+		w, ok := worlds[workingDir]
+		if !ok {
+			t.Errorf("WorldProgress asked for %q, which no orphan mounts", workingDir)
+			return nil
+		}
+		return w.probe
+	}, logger)
+}
+
+// startSweepOver runs Sweep on a driver with the production idle window, poll and
+// cap on a fake clock, scans running inline, and the given WorldProgress. watched
+// is how many orphans the run waits on.
+func startSweepOver(t *testing.T, docker *sweepDocker, watched int,
+	progress func(workingDir string) func() (execution.WorldProgress, error), logger *slog.Logger) *sweepRun {
+	t.Helper()
+	d := New(docker, images(), nil, Options{WorkerID: "w1", WorldProgress: progress, Logger: logger})
 	d.now, d.after, d.runScan = docker.clock.Now, docker.clock.After, func(f func()) { f() }
 	if d.stopTimeout != testIdle || d.stopPoll != testPoll || d.stopCap != testCap {
 		t.Fatalf("driver idle/poll/cap = %v/%v/%v, want the production %v/%v/%v",
@@ -141,7 +148,7 @@ func startSweep(t *testing.T, docker *sweepDocker, worlds map[string]*fakeWorld,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	r := &sweepRun{t: t, clock: docker.clock, docker: docker, done: make(chan error, 1), cancel: cancel, watched: len(worlds)}
+	r := &sweepRun{t: t, clock: docker.clock, docker: docker, done: make(chan error, 1), cancel: cancel, watched: watched}
 	go func() {
 		_, err := d.Sweep(ctx)
 		r.done <- err
@@ -221,6 +228,51 @@ func TestSweepWaitsWhileTheOrphansWorldIsWritten(t *testing.T) {
 	}
 	if len(docker.removed) != 1 || docker.removed[0] != "s1" {
 		t.Fatalf("removed = %v, want [s1]", docker.removed)
+	}
+}
+
+// A region file whose mtime is ahead of the clock is always the newest one, and a
+// save that rewrites chunks of another file in place changes neither the count nor
+// the size. The orphan is still seen writing, through the probe the Worker wires,
+// over real files.
+func TestSweepSeesInPlaceWritesBesideARegionFileAheadOfTheClock(t *testing.T) {
+	clock := newStopClock()
+	root := t.TempDir()
+	regions := filepath.Join(root, "world", "region")
+	if err := os.MkdirAll(regions, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name string, at time.Time) {
+		t.Helper()
+		path := filepath.Join(regions, name)
+		if err := os.WriteFile(path, make([]byte, 8192), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := clock.Now()
+	write("r.0.0.mca", start.Add(9*time.Hour))
+	write("r.0.1.mca", start)
+	docker := newSweepDocker(clock, orphan("s1", root))
+	r := startSweepOver(t, docker, 1, instancemanager.WorldProgress, nil)
+
+	if r.awaitParked() {
+		t.Fatalf("Sweep returned before waiting: %v", r.err)
+	}
+	for clock.Now().Sub(start) < 4*testIdle {
+		write("r.0.1.mca", clock.Now().Add(time.Second))
+		if r.step() {
+			t.Fatalf("Sweep returned while the world was still written, at %v: kills %v",
+				clock.Now().Sub(start), docker.killed())
+		}
+	}
+	docker.exit("s1")
+	r.awaitReturn()
+
+	if r.err != nil || len(docker.killed()) != 0 {
+		t.Fatalf("Sweep = %v, kills = %v; want neither: the orphan finished its save and exited", r.err, docker.killed())
 	}
 }
 

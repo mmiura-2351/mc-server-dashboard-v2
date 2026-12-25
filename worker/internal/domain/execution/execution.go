@@ -185,13 +185,18 @@ type InstanceSpec struct {
 }
 
 // WorldProgress is a cheap fingerprint of a world on disk: the count, total size
-// and newest modification time of its region files. Every chunk
-// write moves Newest (and a new chunk also Bytes), so two equal fingerprints mean
-// nothing was written between them. It is built from metadata alone, never file
-// contents.
+// and modification times of its region files. Every chunk write moves its file's
+// time and with it MtimeSum (a new chunk also Bytes), so two equal fingerprints
+// mean nothing was written between them. It is built from metadata alone, never
+// file contents.
 type WorldProgress struct {
-	Files  int
-	Bytes  int64
+	Files int
+	Bytes int64
+	// MtimeSum is the sum of every file's modification time in Unix nanoseconds,
+	// wrapping on overflow: it serves only to be compared. Newest alone would hide
+	// every other file's write while one file's time is ahead of the clock.
+	MtimeSum int64
+	// Newest is the newest of those times: when the world was last written.
 	Newest time.Time
 }
 
