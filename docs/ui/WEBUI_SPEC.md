@@ -423,8 +423,7 @@ already published answers **503 `restore_incomplete`** instead (Section 6.7).
 A create or an import whose server already exists, and an update whose row
 change has committed, answer 503 `seed_failed`, as for their other failures
 after that commit. A create or import that answers it leaves a server that
-cannot start (`creation_incomplete`), unless only an import's plugin rows
-failed, and its 503 names that server in a `server_id` member
+cannot start (`creation_incomplete`), and its 503 names that server in a `server_id` member
 ([AUTH_API.md](../app/AUTH_API.md) Section 2, #4068). Once a create's or
 an import's lock is lost, a delete can take it and remove the server before
 the creation ends. The request then answers the same 503 without a
@@ -642,7 +641,8 @@ transaction rolls back publishes nothing.
 The end of a server's creation publishes a `status` frame
 `{creation_incomplete: false}` too, after the write that ends it commits
 (#4068). A create or import adds its row with `creation_incomplete` set and
-ends, clearing it, once the last write of its working set has returned. The
+ends, clearing it, once the last write of its working set, and the plugin rows
+of an import or a modpack creation, are done. The
 row's `servers` frame (below) comes first, so a client that reads the server
 list on that frame can find the flag set, and this frame clears it. A creation
 that fails or is interrupted publishes nothing and leaves the flag set until
@@ -1098,8 +1098,7 @@ bar, like an org switcher). Admin pages appear only for platform admins.
    create's message says the server was created but cannot be started, and
    that the remedy is to delete it and create it again. The import's says the
    server is incomplete and to delete it and import it again: an import also
-   answers it when only its plugin rows failed, which leaves the server
-   startable. The wizard then opens the server the 503's `server_id` names,
+   answers it when only its plugin rows failed. The wizard then opens the server the 503's `server_id` names,
    where the banner (6.4) shows whether its creation finished and the Settings
    tab offers Delete (#4068). A 503 `seed_failed` without a `server_id` means
    a delete removed the server before its creation finished, so nothing is

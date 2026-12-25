@@ -123,9 +123,9 @@ const IMPORT_ERROR_KEY: Record<string, TranslationKey> = {
   // The API's temporary directory filled before the row was created. Only an
   // administrator can free space there.
   insufficient_storage: "serverCreate.error.insufficient_storage",
-  // The row committed but the import did not finish: its archive's publish
-  // failed, leaving it unable to start, or only its plugin rows did. Its own
-  // string, since the remedy is to import again.
+  // The row committed but the import did not finish: its archive's publish or
+  // its plugin rows failed, leaving it unable to start. Its own string, since
+  // the remedy is to import again.
   seed_failed: "serverCreate.import.error.seed_failed",
 };
 
