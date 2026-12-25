@@ -4,7 +4,8 @@ import { type InitialEntry, useLocation, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { logout, refreshForRetry } from "./auth/session.ts";
 import { clearAccessToken, getAuthEpoch } from "./auth/tokenStore.ts";
-import { t } from "./i18n/index.ts";
+import { setLanguage, t } from "./i18n/index.ts";
+import { ja } from "./i18n/ja.ts";
 import { useActiveCommunity } from "./permissions/ActiveCommunityProvider.tsx";
 import { renderApp } from "./test/render.tsx";
 
@@ -697,6 +698,34 @@ describe("App route guards", () => {
         screen.getByTestId("community-log").textContent ?? "[]",
       );
       expect(seen.at(-1)).toEqual({ id: "gamma", len: 2 });
+    });
+
+    it("says how a delete ended after a language switch, in the new language (#5630)", async () => {
+      ownerDeleting([{ id: "beta", name: "Beta" }], []);
+      const answer = fetchMock.getMockImplementation();
+      let endDelete = () => {};
+      const deleteEnds = new Promise<void>((resolve) => {
+        endDelete = resolve;
+      });
+      fetchMock.mockImplementation(async (input, init) => {
+        if (init?.method === "DELETE") await deleteEnds;
+        return answer?.(input, init);
+      });
+      renderAt("/communities/beta/settings#general");
+      await deleteCommunity("Beta");
+      try {
+        act(() => setLanguage("ja"));
+        await screen.findByRole("tab", {
+          name: ja["communitySettings.tab.general"],
+        });
+
+        endDelete();
+        expect(
+          await screen.findByText(ja["communitySettings.general.deleted"]),
+        ).toBeInTheDocument();
+      } finally {
+        act(() => setLanguage("en"));
+      }
     });
 
     it("leaves the page when the list drops the community before its delete ends (#5587)", async () => {

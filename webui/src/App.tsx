@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useSyncExternalStore } from "react";
 import {
   createRoutesFromChildren,
   Navigate,
@@ -13,7 +13,7 @@ import { useSession } from "./auth/SessionProvider.tsx";
 import { useCurrentUser } from "./auth/useCurrentUser.ts";
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
 import { ToastProvider } from "./components/Toast.tsx";
-import { t } from "./i18n/index.ts";
+import { getLanguage, subscribeLanguage, t } from "./i18n/index.ts";
 import { lazyRetry } from "./lazyRetry.ts";
 import { LoginPage } from "./pages/LoginPage.tsx";
 import { NoCommunityPage } from "./pages/NoCommunityPage.tsx";
@@ -236,11 +236,20 @@ function RoutesOrNotFound({ children }: { children: ReactNode }) {
 // Routing mirroring the screen map (WEBUI_SPEC.md Section 5). Auth pages render
 // outside the shell chrome; everything else nests under AppShell behind the
 // session guard.
+//
+// The routes remount when the language switches: `t()` reads a module-level
+// dictionary, so a `key` on the active language makes every `t()` call
+// re-evaluate — without a full page reload, which would tear down an in-flight
+// session-refresh rotation and could sign the user out. The session/query
+// providers sit above that boundary, so the switch does not re-bootstrap the
+// session or drop cached queries. So do the toasts: a create or a delete that
+// ends after the switch still says how.
 export function App() {
+  const language = useSyncExternalStore(subscribeLanguage, getLanguage);
   return (
     <ErrorBoundary>
       <ToastProvider>
-        <RoutesOrNotFound>
+        <RoutesOrNotFound key={language}>
           <Route
             path="/login"
             element={

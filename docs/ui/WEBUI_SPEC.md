@@ -2750,7 +2750,10 @@ backend support; the tab body also self-guards with an "unsupported" notice).
 
 ### 7.5 i18n & theming
 - All strings through a `t('key')` dictionary; English and Japanese are
-  provided (#502), each a dictionary with the same keys.
+  provided (#502), each a dictionary with the same keys. A switch starts the
+  page on screen afresh, so a create or a delete still running counts as left:
+  its toast says how it ended (#5630). Toasts already showing stay, in the
+  language they were raised in.
   Dark theme via CSS custom properties (a light theme later is a
   token swap, not a rewrite).
 

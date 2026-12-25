@@ -163,7 +163,7 @@ function routeGet(
   });
 }
 
-// The app's language boundary (main.tsx): a language switch remounts what is
+// The app's language boundary (App.tsx): a language switch remounts what is
 // below it, while the query cache above it stays.
 function LanguageKeyed({ children }: { children: ReactNode }) {
   const language = useSyncExternalStore(subscribeLanguage, getLanguage);
