@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 
+from mc_server_dashboard_api.servers.application import plugin_resolution
 from mc_server_dashboard_api.servers.application.catalog import InstallFromCatalog
 from mc_server_dashboard_api.servers.application.plugin_manifest import parse_manifest
 from mc_server_dashboard_api.servers.application.plugin_resolution import (
@@ -1492,6 +1493,48 @@ class TestResolveCatalogDeps:
         assert [(e.status, e.disabled_providers, e.blocked) for e in plan.entries] == [
             ("needs_enable", tuple(named), False)
         ]
+
+    async def test_only_the_disabled_plugins_that_provide_the_dep_are_tried(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Each try reads the whole set, so trying every disabled plugin for each dep
+        # took seconds on a large server, and no other request was served meanwhile.
+        tried: list[str] = []
+        leaves_break = plugin_resolution._leaves_break
+
+        def counted(
+            dep_identifier: str,
+            plugins: list[ServerPlugin],
+            plugin: ServerPlugin,
+            *rest: Any,
+        ) -> bool:
+            tried.append(plugin.display_name)
+            return leaves_break(dep_identifier, plugins, plugin, *rest)
+
+        monkeypatch.setattr(plugin_resolution, "_leaves_break", counted)
+        server = _server()
+        app = _plugin(
+            server_id=server.id, mod_identifier="app", dependencies=[_dep("lib")]
+        )
+        disabled = [
+            _plugin(
+                server_id=server.id,
+                mod_identifier=mod_id,
+                display_name=mod_id,
+                enabled=False,
+            )
+            for mod_id in ("lib", "other-1", "other-2", "other-3")
+        ]
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=[app, *disabled],
+            catalog=FakeCatalogProvider(),
+        )
+
+        assert [e.disabled_providers for e in plan.entries] == [("lib",)]
+        assert set(tried) == {"lib"}
 
     @pytest.mark.parametrize("order", [1, -1], ids=["old-first", "app-first"])
     async def test_a_disabled_requirers_range_does_not_replace_a_copy_to_enable(

@@ -895,7 +895,8 @@ def _installed_entry(
             in_range.append(names)
     # One that would leave a breaks met is named only when there is no other.
     if in_range:
-        fitting = _fitting(dep.identifier, plugins, None, range_loader)
+        candidates = [name for names in in_range for name in names]
+        fitting = _fitting(candidates, dep.identifier, plugins, None, range_loader)
         fit = [tuple(name for name in names if name in fitting) for names in in_range]
         in_range = [names for names in fit if names] or in_range
     # One that is in range in each of those places does for all of them.
@@ -1101,18 +1102,24 @@ def _leaves_break(
 
 
 def _fitting(
+    names: Iterable[str],
     dep_identifier: str,
     plugins: list[ServerPlugin],
     side: PluginSide | None,
     range_loader: str,
 ) -> set[str]:
-    """The names of the plugins that leave no ``breaks`` met once enabled, or, with
-    ``side``, once moved from that side to ``both``."""
+    """Those of ``names`` whose plugin leaves no ``breaks`` met once enabled, or, with
+    ``side``, once moved from that side to ``both``.
 
+    No other plugin is tried: each try reads the dependencies of the whole set.
+    """
+
+    wanted = set(names)
     return {
         plugin.display_name
         for plugin in plugins
-        if (plugin.side == side if side else not plugin.enabled)
+        if plugin.display_name in wanted
+        and (plugin.side == side if side else not plugin.enabled)
         and not _leaves_break(
             dep_identifier,
             plugins,
@@ -1140,7 +1147,7 @@ def _without_breaking_fixes(
         names, side = entry.server_providers, "server"
     if not names:
         return entry
-    fitting = _fitting(entry.dep_identifier, plugins, side, range_loader)
+    fitting = _fitting(names, entry.dep_identifier, plugins, side, range_loader)
     left = tuple(name for name in names if name in fitting)
     if not left:
         return replace(entry, blocked=True, conflicting=True)
