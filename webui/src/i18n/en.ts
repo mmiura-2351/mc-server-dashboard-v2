@@ -405,13 +405,13 @@ export const en = {
     "Could not reach the server host. Please wait a moment and try again.",
   "dashboard.lifecycle.jarUnavailable":
     "Could not prepare the server files. Please wait a moment and try again.",
-  // 503 storage_unavailable / seed_failed on start: the store failed before the
-  // start committed anything, so nothing was started. Not the host's fault; a
+  // 503 storage_unavailable / seed_failed on start: the server's files were
+  // not ready before the start set the server to run, so nothing was started. Not the host's fault; a
   // retry repeats the step.
   "dashboard.lifecycle.storageUnavailable":
     "Could not start: the storage that holds the server's files is unavailable right now, so nothing was started. Try again shortly. If it keeps failing, ask a platform administrator to check the storage.",
   "dashboard.lifecycle.seedFailed":
-    "Could not start: a change to the server's player groups could not be written to its ops.json or whitelist.json, so nothing was started. Try again shortly. If it keeps failing, ask a platform administrator to check the storage.",
+    "Could not start: the server's files could not be brought up to date, so nothing was started. Try again shortly. If it keeps failing, ask a platform administrator to check the storage.",
   // 503 worker_unavailable on stop / restart: the dispatch timed out or its
   // session dropped AFTER the intent was committed, so nothing was undone and
   // the outcome is simply unknown (a graceful stop can outlive the dispatch
