@@ -585,6 +585,49 @@ describe("CommunityGroupsTab", () => {
     ).toBe(false);
   });
 
+  it.each(["delete", "rename", "add player", "remove player"] as const)(
+    "says on %s that a group someone else deleted is gone, and drops its row (#5670)",
+    async (action) => {
+      const players = [{ uuid: JEB_UUID, username: "jeb_" }];
+      routeGet({ groups: [group({ players })] });
+      const gone = new ApiError(404, { reason: "not_found" });
+      mockApi.delete.mockRejectedValue(gone);
+      mockApi.patch.mockRejectedValue(gone);
+      mockApi.post.mockRejectedValue(gone);
+      renderPage();
+      await openGroupsTab();
+      const press = async (key: Parameters<typeof t>[0]) =>
+        fireEvent.click(await screen.findByRole("button", { name: t(key) }));
+      if (action === "delete") {
+        await press("communitySettings.groups.delete");
+        routeGet({ groups: [] });
+        await press("communitySettings.groups.deleteConfirm");
+      } else if (action === "rename") {
+        await press("communitySettings.groups.rename");
+        routeGet({ groups: [] });
+        await press("communitySettings.groups.renameSubmit");
+      } else if (action === "add player") {
+        const form = await openAddPlayerForm();
+        fireEvent.change(form.uuid, { target: { value: JEB_UUID } });
+        fireEvent.change(form.username, { target: { value: "jeb_" } });
+        routeGet({ groups: [] });
+        await press("communitySettings.groups.addPlayer");
+      } else {
+        await press("communitySettings.groups.expand");
+        await press("communitySettings.groups.removePlayer");
+        routeGet({ groups: [] });
+        await press("communitySettings.groups.removePlayerConfirm");
+      }
+
+      expect(
+        await screen.findByText(t("communitySettings.groups.gone")),
+      ).toBeInTheDocument();
+      expect(
+        await screen.findByText(t("communitySettings.groups.empty")),
+      ).toBeInTheDocument();
+    },
+  );
+
   it("removes a player with a DELETE after confirmation dialog", async () => {
     routeGet({
       groups: [group({ players: [{ uuid: "uuid-1", username: "steve" }] })],

@@ -351,6 +351,41 @@ describe("CommunityRolesTab", () => {
     ).toBeInTheDocument();
   });
 
+  it.each([
+    {
+      action: "delete",
+      open: "communitySettings.roles.delete",
+      submit: "communitySettings.roles.deleteConfirm",
+    },
+    {
+      action: "edit",
+      open: "communitySettings.roles.edit",
+      submit: "communitySettings.roles.save",
+    },
+  ] as const)(
+    "says on $action that a role someone else deleted is gone, and drops its row (#5670)",
+    async ({ open, submit }) => {
+      routeGet([role({ id: "r1", name: "Moderator" })]);
+      const gone = new ApiError(404, { reason: "not_found" });
+      mockApi.delete.mockRejectedValue(gone);
+      mockApi.patch.mockRejectedValue(gone);
+      renderPage();
+      await openRolesTab();
+      fireEvent.click(await screen.findByRole("button", { name: t(open) }));
+      if (open === "communitySettings.roles.edit") {
+        fireEvent.click(screen.getByLabelText("server:start"));
+      }
+      routeGet([]);
+      fireEvent.click(screen.getByRole("button", { name: t(submit) }));
+
+      expect(
+        await screen.findByText(t("communitySettings.roles.gone")),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await waitFor(() => expect(screen.queryByText("Moderator")).toBeNull());
+    },
+  );
+
   it("surfaces a 409 name_taken on create as an inline message", async () => {
     await openEditor([]);
     mockApi.post.mockRejectedValue(new ApiError(409, { reason: "name_taken" }));

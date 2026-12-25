@@ -357,6 +357,33 @@ describe("CommunityGrantsTab", () => {
     });
   });
 
+  it("says that a grant someone else revoked is gone, and drops its row (#5670)", async () => {
+    routeGet({ members: [member()], servers: [server()], grants: [grant()] });
+    mockApi.delete.mockRejectedValue(
+      new ApiError(404, { reason: "not_found" }),
+    );
+    renderPage();
+    await openGrants();
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: t("communitySettings.grants.revoke"),
+      }),
+    );
+    routeGet({ members: [member()], servers: [server()], grants: [] });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("communitySettings.grants.revokeConfirm"),
+      }),
+    );
+
+    expect(
+      await screen.findByText(t("communitySettings.grants.gone")),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText(t("communitySettings.grants.empty")),
+    ).toBeInTheDocument();
+  });
+
   it("hides create/revoke controls without grant:manage", async () => {
     mockCan = (code: string) => code !== "grant:manage";
     routeGet({
