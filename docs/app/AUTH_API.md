@@ -81,12 +81,15 @@ Notable contract points, each verifiable in the router:
   here too, as on refresh and restore: it revokes nothing, even when its
   session went on in a successor. The body may name the caller's own user in
   `user_id`, as the web UI does. The browser's tabs share the cookie, so it may be
-  of another user, who has signed in in another tab since; a session of another
-  user than the named one is left alone, and the `204` clears no cookie. The value
-  is taken as given: it can only narrow what the presented token ends. A malformed
-  body (e.g. a present-but-empty
-  `refresh_token`, which violates `min_length=1`) does fail validation with
-  `422`.
+  of another user, who has signed in in another tab since. Each presented token
+  is then judged by itself: a session of another user than the named one is left
+  alone. The `204` clears a cookie that the request carried unless its session was
+  left alone, whatever became of the body token's. A logout is recorded unless
+  every presented token's session was left alone. The value is taken as given: it
+  can only narrow what the presented tokens end. It does tell a caller who holds a
+  token whether that is another user's. A malformed body (e.g. a
+  present-but-empty `refresh_token`, which violates `min_length=1`) does fail
+  validation with `422`.
 
 The `401` responses carry `WWW-Authenticate: Bearer`.
 
@@ -662,7 +665,7 @@ status code returned to the client:
 | refresh success | `auth:refresh` | `SUCCESS` | — |
 | refresh reuse (family revoked) | `auth:refresh_reuse` | `DENIED` | the affected user (target: user) |
 | session restore success | `auth:session_restore` | `SUCCESS` | the session's user (target: user) |
-| logout (token presented, and not left as another user's) | `auth:logout` | `SUCCESS` | — |
+| logout (token presented, and not every one left alone as another user's, Section 1) | `auth:logout` | `SUCCESS` | — |
 | revoke one session (hit) | `auth:session_revoke` | `SUCCESS` | the caller (target: user) |
 | revoke all other sessions | `auth:session_revoke` | `SUCCESS` | the caller (target: user) |
 

@@ -87,18 +87,30 @@ async def test_logout_revokes_the_token() -> None:
     assert uow.commits == 1
 
 
-@pytest.mark.parametrize("own", [True, False], ids=["own", "another-users"])
-async def test_logout_ends_only_a_session_of_the_named_user(own: bool) -> None:
+@pytest.mark.parametrize("own", [{"body"}, {"cookie"}, {"body", "cookie"}, set()])
+async def test_logout_ends_only_the_sessions_of_the_named_user(own: set[str]) -> None:
     # The cookie is the browser's, so it may be of a user who signed in in another
-    # tab since (#5633).
+    # tab since.
     uow = FakeUnitOfWork()
     user_id = UserId.new()
-    token_hash = _seed(uow, secret="cookie", user_id=user_id if own else UserId.new())
+    hashes = {
+        secret: _seed(
+            uow, secret=secret, user_id=user_id if secret in own else UserId.new()
+        )
+        for secret in ("body", "cookie")
+    }
 
-    left = await _logout(uow)(refresh_token="cookie", user_id=user_id)
+    left_alone = await _logout(uow)(
+        refresh_token="body", superseded_token="cookie", user_id=user_id
+    )
 
-    assert left is not own
-    assert (uow.refresh_tokens.by_hash[token_hash].revoked_at is not None) is own
+    assert left_alone == {"body", "cookie"} - own
+    ended = {
+        secret
+        for secret, token_hash in hashes.items()
+        if uow.refresh_tokens.by_hash[token_hash].revoked_at is not None
+    }
+    assert ended == own
 
 
 async def test_logout_unknown_token_is_idempotent() -> None:

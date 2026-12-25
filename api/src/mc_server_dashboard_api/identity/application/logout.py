@@ -45,10 +45,10 @@ class Logout:
         refresh_token: str,
         superseded_token: str | None = None,
         user_id: UserId | None = None,
-    ) -> bool:
+    ) -> frozenset[str]:
         """End the sessions of the presented tokens, ``user_id``'s alone if given.
 
-        Returns whether one was left alone as another user's.
+        Returns the presented tokens left alone as another user's.
         """
 
         now = self.clock.now()
@@ -65,12 +65,12 @@ class Logout:
             locked = await self.uow.refresh_tokens.lock_sessions_by_token_hashes(
                 locked_hashes
             )
-            ended = {
-                hashed: token
+            others = {
+                hashed
                 for hashed, token in locked.items()
-                if user_id is None or token.user_id == user_id
+                if user_id is not None and token.user_id != user_id
             }
-            stored = ended.get(token_hash)
+            stored = locked.get(token_hash) if token_hash not in others else None
             if stored is not None and stored.expires_at > now:
                 await self.uow.refresh_tokens.revoke_chain(
                     stored.chain_id, revoked_at=now, reason=REVOKED_LOGOUT
@@ -82,11 +82,20 @@ class Logout:
             # expired cookie revokes nothing, and a cookie of the body token's own
             # chain finds it already revoked above.
             superseded = (
-                ended.get(superseded_hash) if superseded_hash is not None else None
+                locked.get(superseded_hash)
+                if superseded_hash is not None and superseded_hash not in others
+                else None
             )
             if superseded is not None and superseded.expires_at > now:
                 await self.uow.refresh_tokens.revoke_chain(
                     superseded.chain_id, revoked_at=now, reason=REVOKED_SUPERSEDED
                 )
             await self.uow.commit()
-        return len(ended) < len(locked)
+        return frozenset(
+            token
+            for token, hashed in (
+                (refresh_token, token_hash),
+                (superseded_token, superseded_hash),
+            )
+            if token is not None and hashed in others
+        )

@@ -318,19 +318,20 @@ async def logout(
     # Both transports carried a token: revoke the cookie's session too, so logout
     # does not leave it valid server-side with no client holding it.
     superseded_token = cookie_token if body.refresh_token is not None else None
-    if await use_case(
+    left_alone = await use_case(
         refresh_token=refresh_token,
         superseded_token=superseded_token,
         user_id=UserId(body.user_id) if body.user_id is not None else None,
-    ):
-        # Another user's session: they keep it, and the cookie.
-        return response
-    # Clear the cookie only for clients that carried it.
-    if cookie_token is not None:
-        _clear_refresh_cookie(response, token_cfg)
-    await recorder.record(
-        AuditEvent(operation=ops.AUTH_LOGOUT, outcome=Outcome.SUCCESS)
     )
+    # Clear the cookie only for clients that carried it. Another user whose session
+    # goes on keeps it.
+    if cookie_token is not None and cookie_token not in left_alone:
+        _clear_refresh_cookie(response, token_cfg)
+    # No logout took place when every presented token is another user's.
+    if not {refresh_token, superseded_token or refresh_token} <= left_alone:
+        await recorder.record(
+            AuditEvent(operation=ops.AUTH_LOGOUT, outcome=Outcome.SUCCESS)
+        )
     return response
 
 
