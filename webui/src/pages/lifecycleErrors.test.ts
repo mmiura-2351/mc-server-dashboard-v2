@@ -607,6 +607,16 @@ describe("lifecycleErrorMessage", () => {
     expect(ja[key]).toMatch(/^起動できませんでした: サーバーのファイルを/);
   });
 
+  // A start that had to finish an interrupted restore of Geyser, with every
+  // Bedrock port in use: the storage is not to blame.
+  it("maps a 503 bedrock_port_range_exhausted on start to the port message", () => {
+    const error = new ApiError(503, { reason: "bedrock_port_range_exhausted" });
+    const key = lifecycleErrorMessage(error, "start");
+    expect(key).toBe("dashboard.lifecycle.noBedrockPort");
+    expect(en[key]).toMatch(/^Could not start: .* no Bedrock port is free/);
+    expect(ja[key]).toMatch(/^起動できませんでした: .*Bedrock ポート/);
+  });
+
   it.each(["start", "stop", "restart"] as const)(
     "maps a 503 database_unavailable on %s to the database message (#4010)",
     (action) => {

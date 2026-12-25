@@ -21,6 +21,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     LifecycleTransitionConflictError,
     NoEligibleWorkerError,
     PinnedWorkerUnavailableError,
+    PortRangeExhaustedError,
     ServerBusyError,
     ServerCreationIncompleteError,
     ServerFileStorageUnavailableError,
@@ -87,6 +88,9 @@ LIFECYCLE_REFUSALS: dict[type[Exception], tuple[Outcome, str]] = {
     # Raised before the desired-state flip, so nothing started; a
     # storage failure is transient, and the retry makes the write again.
     WorkingSetSeedFailedError: (Outcome.ERROR, "seed_failed"),
+    # StartServer had an interrupted restore of Geyser to finish, and every port of the
+    # Bedrock window is taken. Nothing started; a start works once a port is free.
+    PortRangeExhaustedError: (Outcome.ERROR, "bedrock_port_range_exhausted"),
     # ...unless a directory is at the file's name: no retry clears
     # that, so the start answers the reason the Worker's refusal of the same write
     # answers, and the user deletes the directory.

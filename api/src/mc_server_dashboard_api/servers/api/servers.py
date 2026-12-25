@@ -2517,6 +2517,7 @@ _SERVICE_UNAVAILABLE_REASONS = {
     "worker_not_yet_reconnected",
     "jar_unavailable",
     "seed_failed",
+    "bedrock_port_range_exhausted",
     "storage_unavailable",
 }
 
