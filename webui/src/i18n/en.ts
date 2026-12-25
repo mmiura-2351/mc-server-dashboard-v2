@@ -2712,7 +2712,7 @@ export const en = {
     "This file name cannot be used for a resource pack. Rename the file so its name has no control characters, / or \\, and is not too long, then upload it again.",
   "resourcePacks.error.notZip": "A resource pack's file name must end in .zip.",
   "resourcePacks.error.invalidPack":
-    "That file is not a valid resource pack. It must be a ZIP file that can be read and has a pack.mcmeta file.",
+    "That file was refused as a resource pack. It must be a ZIP file that can be read, with a valid pack.mcmeta, at most 10,000 files and folders, and at most 512 MiB when unpacked.",
   "resourcePacks.error.invalidDisplayName":
     "This display name cannot be used. Enter a name of up to 200 characters with no control characters.",
   "resourcePacks.error.deleteFailed": "Could not delete the resource pack.",

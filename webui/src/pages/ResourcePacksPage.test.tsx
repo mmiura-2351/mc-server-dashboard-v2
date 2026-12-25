@@ -12,7 +12,9 @@ import {
   _resetForTesting as resetUploadProgress,
   useUploadProgress,
 } from "../components/useUploadProgress.ts";
+import { en } from "../i18n/en.ts";
 import { t } from "../i18n/index.ts";
+import { ja } from "../i18n/ja.ts";
 import {
   installMockXhrUpload,
   reportUploadProgress,
@@ -557,6 +559,19 @@ describe("resource packs library", () => {
       );
 
       expect(await screen.findByText(t(key))).toBeInTheDocument();
+    },
+  );
+
+  // The API refuses all of these with the one reason (#5728).
+  it.each([
+    ["en", en],
+    ["ja", ja],
+  ] as const)(
+    "names each limit an invalid pack can break (%s)",
+    (_language, messages) => {
+      for (const limit of ["ZIP", "pack.mcmeta", "10,000", "512 MiB"]) {
+        expect(messages["resourcePacks.error.invalidPack"]).toContain(limit);
+      }
     },
   );
 

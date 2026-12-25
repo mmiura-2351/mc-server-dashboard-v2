@@ -2249,7 +2249,7 @@ export const ja: Record<TranslationKey, string> = {
   "resourcePacks.error.notZip":
     "リソースパックのファイル名は .zip で終わる必要があります。",
   "resourcePacks.error.invalidPack":
-    "このファイルは有効なリソースパックではありません。読み取り可能で pack.mcmeta を含む ZIP ファイルを選んでください。",
+    "このファイルはリソースパックとして受け付けられませんでした。読み取り可能な ZIP ファイルで、有効な pack.mcmeta を含み、ファイルとフォルダーが合わせて 10,000 個以下、展開後のサイズが 512 MiB 以下である必要があります。",
   "resourcePacks.error.invalidDisplayName":
     "この表示名は使用できません。制御文字を含まない200文字以内の名前を入力してください。",
   "resourcePacks.error.deleteFailed": "リソースパックを削除できませんでした。",
