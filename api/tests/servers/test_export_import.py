@@ -2232,7 +2232,7 @@ def _plugin(
         ],
         mc_versions=["1.21.1"],
         side="both",
-        jar_side="client",
+        mod_sides={"fabric-api": "client"},
         catalog_dependencies=[
             {
                 "project_id": "P7dR8mSH",
@@ -2341,7 +2341,7 @@ async def test_import_recreates_plugin_records_from_metadata() -> None:
         "fabric-api-base": ["1.0.0"],
     }
     assert p.side == "both"
-    assert p.jar_side == "client"
+    assert p.mod_sides == plugin.mod_sides
     assert p.catalog_dependencies == plugin.catalog_dependencies
     assert p.dependencies == plugin.dependencies
     assert p.id != plugin.id
