@@ -203,6 +203,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidServerNameError,
     InvalidSlugError,
     InvalidSnapshotIntervalError,
+    NoEligibleWorkerError,
     PermissionDeniedError,
     PinnedWorkerUnavailableError,
     PlatformManagedKeyError,
@@ -2529,6 +2530,13 @@ def _lifecycle_http_error(
         # Names why the pinned Worker cannot take the server.
         return problem(
             status.HTTP_409_CONFLICT,
+            reason,
+            extensions={"worker_state": exc.worker_state.value},
+        )
+    if isinstance(exc, NoEligibleWorkerError):
+        # Names why no Worker can take the server, since each cause has its own remedy.
+        return problem(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
             reason,
             extensions={"worker_state": exc.worker_state.value},
         )

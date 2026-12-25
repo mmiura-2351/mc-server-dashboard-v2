@@ -2408,7 +2408,8 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   caller lacks in `permissions`. The toast names them, and the role editor and
   the New grant dialog stay open as filled in, so the caller can clear those
   (#5669). A lifecycle 503 `worker_unavailable` may carry a `worker_state`
-  member, and a start's 409 `pinned_worker_unavailable` carries one (below).
+  member, and a start's 503 `no_eligible_worker` and 409
+  `pinned_worker_unavailable` carry one (below).
   The client branches on exactly this shape — one body, one
   machine code, on every endpoint. The auth endpoints' reason codes and the
   `permission` and `worker_state` members are enumerated in
@@ -2820,6 +2821,17 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   and the reason says neither. A `409 export_too_many_schedules` (#4988)
   gets one too: it names the 1,000 schedules an import re-creates, says
   nothing was exported, and to delete some schedules and export again.
+- **A start no Worker can take** (#5787), a `503 no_eligible_worker`, gets one
+  message per `worker_state`, and each names what helps. `not_connected` says
+  that no host is available, and to wait if the system just restarted.
+  `draining` says that the connected hosts are being drained, and names a
+  platform administrator, who can end a drain. `at_server_cap` says that every
+  host runs as many servers as it takes: stop another server, or ask an
+  administrator to add a host. `insufficient_memory` says that no host has
+  enough free memory for the server's memory limit: lower the limit, stop
+  another server, or ask an administrator to add a host. It is also the state
+  when no host could fit the limit even with nothing running, since stopping a
+  server would not help then.
 - **A start refused by the server's pinned Worker** (#4096), a
   `409 pinned_worker_unavailable`, gets one message per `worker_state`
   instead of the state-changed toast: `not_connected`, `draining` or `full`.

@@ -4,8 +4,8 @@ A pure function over candidate snapshots, called by the servers control-plane ad
 The filter keeps only candidates that advertise the required
 :class:`DriverKind` and have free capacity; among those it picks the
 least-loaded, breaking ties by lexicographic worker id so the choice is
-deterministic. An empty result is a typed :class:`NoEligibleWorker` value, not
-an exception used for flow control.
+deterministic. An empty result is a typed :class:`NoEligibleWorker` value, which
+names the filter that left none, not an exception used for flow control.
 
 ``load`` is the count of a Worker's assigned servers whose desired state is
 ``running``, plus its in-flight placement reservations (the registry tracks
@@ -41,7 +41,8 @@ reason about).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import enum
+from dataclasses import dataclass, replace
 
 from mc_server_dashboard_api.fleet.domain.value_objects import DriverKind, WorkerId
 
@@ -92,11 +93,21 @@ class PlacementCandidate:
     ) -> bool:
         if needed <= 0:
             raise ValueError("needed must be positive")
-        if required_driver not in self.drivers:
-            return False
-        if self.capacity != 0 and self.load + needed > self.capacity:
-            return False
-        return self._fits_memory(needed_memory_mb)
+        return (
+            required_driver in self.drivers
+            and self.has_room(needed)
+            and self._fits_memory(needed_memory_mb)
+        )
+
+    def has_room(self, needed: int) -> bool:
+        """Whether the advertised server cap leaves room for ``needed`` more."""
+
+        return self.capacity == 0 or self.load + needed <= self.capacity
+
+    def fits_memory_when_idle(self, needed_memory_mb: int | None) -> bool:
+        """Whether the memory would fit with no server running on the host."""
+
+        return replace(self, committed_memory_mb=0)._fits_memory(needed_memory_mb)
 
     def _fits_memory(self, needed_memory_mb: int | None) -> bool:
         # Memory is the hard gate (OOM-enforced). Skip it when the request does
@@ -108,9 +119,24 @@ class PlacementCandidate:
         return self.committed_memory_mb + needed_memory_mb <= usable_mb
 
 
+class PlacementFilter(enum.Enum):
+    """The filter that left :func:`place` no candidate."""
+
+    # No candidate offers the driver, or there was none at all.
+    DRIVER = "driver"
+    # Every candidate with the driver is at its server cap, and one or more would
+    # have the memory with nothing running.
+    SERVER_CAP = "server_cap"
+    # One or more have a free slot, but none of those the memory. Or none would
+    # have the memory with nothing running, whatever their slots.
+    MEMORY = "memory"
+
+
 @dataclass(frozen=True)
 class NoEligibleWorker:
     """Typed outcome: no candidate passes the driver, capacity and memory filter."""
+
+    refused_by: PlacementFilter
 
 
 def place(
@@ -139,7 +165,14 @@ def place(
         )
     ]
     if not eligible:
-        return NoEligibleWorker()
+        offering = [c for c in candidates if required_driver in c.drivers]
+        if not offering:
+            return NoEligibleWorker(PlacementFilter.DRIVER)
+        if not any(c.has_room(needed) for c in offering) and any(
+            c.fits_memory_when_idle(needed_memory_mb) for c in offering
+        ):
+            return NoEligibleWorker(PlacementFilter.SERVER_CAP)
+        return NoEligibleWorker(PlacementFilter.MEMORY)
     chosen = min(
         eligible,
         key=lambda c: (c.load, c.committed_cpu_millis, c.worker_id.value),

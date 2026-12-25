@@ -182,6 +182,19 @@ branches on exactly one contract:
   dispatched. Each start is refused so until that Worker can take the server
   or a platform admin changes the pin
   ([`CONFIGURATION.md`](CONFIGURATION.md) Section 5.6).
+- A `503` with `reason: "no_eligible_worker"` from a server's `start` adds a
+  `worker_state` member naming why no Worker can take a server that is not
+  pinned (#5787): `"not_connected"` when no Worker has finished registering
+  with the running API or their sessions are gone, `"draining"` when none
+  takes placements and one or more connected ones are drained,
+  `"at_server_cap"` when every one that takes placements is at its advertised
+  server cap, and `"insufficient_memory"` when one or more have a free slot
+  but none of those the memory the server declares, or when none would have
+  that memory even with nothing running, whatever its slots. The server stays
+  stopped and unassigned, and nothing is dispatched. The state is about the
+  Workers registered with the running API so far. Just after an API restart, any
+  of the four can clear by waiting, once a Worker that can take the server
+  registers. Otherwise only `"not_connected"` may.
 - A `503` with `reason: "worker_not_yet_reconnected"` from a server's `stop`
   says the stop would have released the server from a Worker that has not
   registered with the API since it started, while less than
