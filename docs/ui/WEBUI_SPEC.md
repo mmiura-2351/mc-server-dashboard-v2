@@ -987,10 +987,15 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 - Login: username + password → keep the access token in memory, the refresh
   token in its httpOnly cookie (7.1); on 401 show inline error
   (brute-force lockout surfaces as a generic failure — do not leak detail).
-- Register: username / email / password + client-side strength hints
-  mirroring FR-AUTH-4 (min length, no username/email inside password);
-  server remains authoritative. An empty username or email, or one the API
-  trims to nothing, is an inline error before anything is sent (#4517).
+- Register: username / email / password. The client refuses a password that
+  holds the username or email (FR-AUTH-4); the server remains authoritative.
+  The minimum length depends on the configured policy, which no route reports,
+  so the page does not check it: the API's `too_short` does (#5706). The hint,
+  like the Account page's and the Create user dialog's, says that 16
+  characters is long enough, which holds for every preset
+  ([SECURITY.md](../app/SECURITY.md) Section 1). An empty field, or a username
+  or email the API trims to nothing, is an inline error before anything is
+  sent (#4517).
   A closed registration (403) and the per-address cap (429) each have a message
   of their own, since trying again at once cannot help (#5707).
 
@@ -1738,6 +1743,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 ### 6.8 Server detail — Players
 - Attached groups (`GET …/{sid}/groups`) with kind badges; attach/detach
   pickers from community groups; inline link to the community Groups tab.
+  Without `group:read` the tab says so in their place.
+- Sessions (`GET …/{sid}/sessions`), for holders of `session:read`, whether or
+  not the groups can be read ([RELAY.md](../app/RELAY.md) Section 15).
 
 ### 6.9 Server detail — Settings
 - Rename, game-port edit (with availability check), `config` key/value

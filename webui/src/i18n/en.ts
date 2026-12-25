@@ -84,10 +84,9 @@ export const en = {
   "login.sessionExpired": "Your session expired. Please sign in again.",
   "register.usernamePlaceholder": "username",
   "register.emailPlaceholder": "you@example.com",
-  "register.passwordPlaceholder": "min. 12 characters",
   "register.confirmPassword": "Confirm password",
   "register.passwordHint":
-    "At least 12 characters. Must not contain your username or email. Common passwords are rejected.",
+    "16 characters is always long enough. Must not contain your username or email. Common passwords are rejected.",
   "register.submit": "Create account",
   "register.submitting": "Creating account…",
   "register.success": "Account created. Please sign in.",
@@ -191,7 +190,7 @@ export const en = {
   "account.password.changed": "Password changed.",
   "account.password.mismatch": "The new passwords do not match.",
   "account.password.hint":
-    "At least 12 characters. Avoid your username, email, or simple patterns.",
+    "16 characters is always long enough. Avoid your username, email, or simple patterns.",
 
   "account.memberships.heading": "Memberships",
   "account.memberships.community": "Community",
@@ -1426,6 +1425,7 @@ export const en = {
 
   // Players tab — attached op/whitelist groups (WEBUI_SPEC.md 6.8).
   "players.heading": "Applied groups",
+  "players.noRead": "You do not have permission to view groups.",
   "players.loading": "Loading groups…",
   "players.loadError": "Could not load groups. Try refreshing.",
   "players.empty": "No groups are applied to this server yet.",
@@ -2447,7 +2447,7 @@ export const en = {
   "admin.users.emailLabel": "Email",
   "admin.users.passwordLabel": "Password",
   "admin.users.passwordHint":
-    "At least 12 characters, mixing cases, digits, and symbols.",
+    "16 characters is always long enough. A shorter password may need mixed cases, digits, or symbols.",
 
   // Admin global Audit page (WEBUI_SPEC.md 6.12). The filter row, table and
   // paging strings are shared with the community Audit tab
