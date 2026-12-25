@@ -1870,6 +1870,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   `502 player_lookup_failed` shows "Mojang could not be reached". Either way
   the fields stay as typed. A lookup whose name was changed before the answer
   fills nothing and shows no 404 or 502 message.
+- An action on a role, member, grant or group that another member has already
+  removed (404 `not_found`) says that it no longer exists, closes the dialog of
+  that item, and reads the list again (#5670), as in the Schedules tab (6.13).
 - **Audit**: filterable table (operation, actor, since/until, paging).
 - **General**: rename (a name over 100 characters shows an inline error and
   holds Save, #4521); delete (typed confirm; admin/owner only). A delete
