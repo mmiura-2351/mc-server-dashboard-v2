@@ -1456,7 +1456,11 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   the path and close above the message (#5309). An upload is never extracted:
   the context menu of a file whose name ends in `.zip` has an "Extract here"
   item, which extracts it into the current folder
-  (`…/files/upload?extract=true`).
+  (`…/files/upload?extract=true`). One that no answer came back for, as in 6.3's
+  import, says that the files may still be being extracted, and to reload the page
+  and check the folder before trying again: the API runs an extract to its end, and
+  until then refuses other changes to the server. One cut off before the whole
+  archive was sent says to try again (#5823).
 - A file over 4 MiB does not open, running or stopped: both reads are capped
   there (Section 2.3, #5044). The viewer keeps its head, with the path,
   Download, History, Delete and close, and in place of the editor says to
