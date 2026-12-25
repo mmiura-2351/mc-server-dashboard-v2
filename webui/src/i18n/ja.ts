@@ -82,10 +82,9 @@ export const ja: Record<TranslationKey, string> = {
     "セッションの有効期限が切れました。もう一度サインインしてください。",
   "register.usernamePlaceholder": "ユーザー名",
   "register.emailPlaceholder": "you@example.com",
-  "register.passwordPlaceholder": "12文字以上",
   "register.confirmPassword": "パスワードの確認",
   "register.passwordHint":
-    "12文字以上。ユーザー名やメールアドレスを含めることはできません。よくあるパスワードは拒否されます。",
+    "16文字あれば長さは十分です。ユーザー名やメールアドレスを含めることはできません。よくあるパスワードは拒否されます。",
   "register.submit": "アカウントを作成",
   "register.submitting": "アカウントを作成しています…",
   "register.success": "アカウントを作成しました。サインインしてください。",
@@ -164,7 +163,7 @@ export const ja: Record<TranslationKey, string> = {
   "account.password.changed": "パスワードを変更しました。",
   "account.password.mismatch": "新しいパスワードが一致しません。",
   "account.password.hint":
-    "12文字以上。ユーザー名、メールアドレス、単純なパターンは避けてください。",
+    "16文字あれば長さは十分です。ユーザー名、メールアドレス、単純なパターンは避けてください。",
 
   "account.memberships.heading": "メンバーシップ",
   "account.memberships.community": "コミュニティ",
@@ -2007,7 +2006,7 @@ export const ja: Record<TranslationKey, string> = {
   "admin.users.emailLabel": "メールアドレス",
   "admin.users.passwordLabel": "パスワード",
   "admin.users.passwordHint":
-    "12文字以上、大文字小文字・数字・記号を混在させてください。",
+    "16文字あれば長さは十分です。それより短い場合は、大文字小文字・数字・記号の混在が必要になることがあります。",
 
   "admin.audit.filterCommunity": "コミュニティ",
   "admin.audit.filterCommunityAll": "すべてのコミュニティ",

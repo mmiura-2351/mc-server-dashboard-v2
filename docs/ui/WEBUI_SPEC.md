@@ -987,10 +987,15 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 - Login: username + password → keep the access token in memory, the refresh
   token in its httpOnly cookie (7.1); on 401 show inline error
   (brute-force lockout surfaces as a generic failure — do not leak detail).
-- Register: username / email / password + client-side strength hints
-  mirroring FR-AUTH-4 (min length, no username/email inside password);
-  server remains authoritative. An empty username or email, or one the API
-  trims to nothing, is an inline error before anything is sent (#4517).
+- Register: username / email / password. The client refuses a password that
+  holds the username or email (FR-AUTH-4); the server remains authoritative.
+  The minimum length depends on the configured policy, which no route reports,
+  so the page does not check it: the API's `too_short` does (#5706). The hint,
+  like the Account page's and the Create user dialog's, says that 16
+  characters is long enough, which holds for every preset
+  ([SECURITY.md](../app/SECURITY.md) Section 1). An empty field, or a username
+  or email the API trims to nothing, is an inline error before anything is
+  sent (#4517).
 
 ### 6.2 Dashboard (community home)
 - Grid of server cards: name, type/version badge, observed state pill

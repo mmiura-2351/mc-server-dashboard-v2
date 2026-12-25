@@ -16,12 +16,11 @@ import { LANDING_PATH } from "../routes.ts";
 // If that auto-login step fails, it falls back to the
 // route-to-login-with-notice path so the user can sign in manually with no
 // scary error. The server is authoritative on password strength; the client
-// only mirrors the FR-AUTH-4 hints to catch the obvious cases before a
-// round-trip. The 409 and 422 reason codes surface inline against the relevant
+// only refuses a password that holds the username or email, which every policy
+// refuses. The minimum length is the configured policy's, so the server says
+// what is too short. The 409 and 422 reason codes surface inline against the relevant
 // field; other failures (registration closed / throttled / unexpected) go to a
 // toast.
-
-const MIN_PASSWORD_LENGTH = 12;
 
 interface FieldErrors {
   username?: string;
@@ -60,8 +59,8 @@ function fieldForReason(reason: string): keyof FieldErrors {
 // off them.
 const VALIDATION_FIELDS = ["username", "email", "password"] as const;
 
-// Client-side mirror of the required fields and the FR-AUTH-4 hints; the server
-// remains authoritative. A username or email the API trims to nothing is empty.
+// Client-side check of the required fields and the password's user-info rule; the
+// server remains authoritative. A username or email the API trims to nothing is empty.
 function localValidate(
   username: string,
   email: string,
@@ -75,8 +74,8 @@ function localValidate(
   if (trimAsApi(email) === "") {
     errors.email = t("common.fieldError.required");
   }
-  if (password.length < MIN_PASSWORD_LENGTH) {
-    errors.password = t("register.reason.too_short");
+  if (password === "") {
+    errors.password = t("common.fieldError.required");
   } else if (
     (username !== "" &&
       password.toLowerCase().includes(username.toLowerCase())) ||
@@ -212,7 +211,6 @@ export function RegisterPage() {
             id="register-password"
             name="new-password"
             autoComplete="new-password"
-            placeholder={t("register.passwordPlaceholder")}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
