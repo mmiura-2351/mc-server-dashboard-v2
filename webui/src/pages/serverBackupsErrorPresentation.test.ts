@@ -119,8 +119,14 @@ describe("backupErrorPresentation", () => {
     );
   });
 
+  it("names the upload limit for the API's own 413", () => {
+    expect(backupErrorPresentation(413, "file_too_large")).toBe(
+      "backups.error.tooLarge",
+    );
+  });
+
   it.each([
-    [413, "backups.error.tooLarge"],
+    [413, "common.uploadRefusedByProxy"],
     [503, "backups.error.workerUnavailable"],
   ] as const)("maps a reasonless %i by status", (status, key) => {
     expect(backupErrorPresentation(status, undefined)).toBe(key);
@@ -149,6 +155,17 @@ describe("backupErrorDetail", () => {
   ])("shows none for an invalid_archive with %s detail", (_label, detail) => {
     expect(backupErrorDetail("invalid_archive", detail)).toBeUndefined();
   });
+});
+
+describe("a restore no answer came back for (#5751)", () => {
+  it.each([[undefined], [0], [524]])(
+    "says a status %s restore may still be running",
+    (status) => {
+      expect(backupRestoreErrorPresentation(status, undefined)).toBe(
+        "backups.error.restoreNoAnswer",
+      );
+    },
+  );
 });
 
 describe("backupRestoreErrorPresentation", () => {

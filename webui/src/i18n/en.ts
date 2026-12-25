@@ -136,6 +136,9 @@ export const en = {
   "common.fieldError.badFormat": "This is not in the expected format.",
   "common.fieldError.invalid": "This value is not valid.",
   "common.nameTooLong": "A name can be at most {max} characters.",
+  // A 413 with no problem body: a proxy in front of the API refused the body.
+  "common.uploadRefusedByProxy":
+    "The upload was refused as too large before it reached the dashboard. A proxy in front of the dashboard, such as a tunnel, limits the size of uploads.",
   // A 503 `database_unavailable`, which any request can answer while the API's
   // database is down.
   "common.databaseUnavailable":
@@ -1012,6 +1015,11 @@ export const en = {
   "backups.error.memberNameRefused":
     "Backup not taken: the server's files have a folder nested deeper than 128 folders or a path longer than 847 bytes, which the server host cannot save. The whole backup failed, so nothing was saved. The server made that folder while it ran, and while it is there, the host's other saves of these files fail too: its automatic saves, and the save when the server stops. The Files tab cannot remove that folder: it deletes only while the server is stopped, and a stopped server's files in the tab do not include it.",
   "backups.error.generic": "Something went wrong. Please try again.",
+  // The request ended with no answer from the API, which runs it to its end.
+  "backups.error.saveNoAnswer":
+    "No answer came back, so the backup may still be being saved: a large one can take several minutes. Reload the page and check the list before you try again.",
+  "backups.error.restoreNoAnswer":
+    "No answer came back, so the backup may still be being restored: a large one can take several minutes. Check the server's files before you try again.",
   // A row action the API answers 404 not_found: the list is read again.
   "backups.error.gone": "This backup no longer exists.",
 
@@ -1697,6 +1705,8 @@ export const en = {
   // import finished, so there is nothing to open or delete.
   "serverCreate.import.error.seed_failed_deleted":
     "The server was created, but it was deleted before the import finished, so nothing is left. Import it again.",
+  "serverCreate.import.error.noAnswer":
+    "No answer came back, so the import may still be running: a large archive can take several minutes. Check the server list before you try again.",
   // A server folder or world from elsewhere has its jars read whole, so each is
   // held to the plugin cap.
   "serverCreate.import.tooLarge":

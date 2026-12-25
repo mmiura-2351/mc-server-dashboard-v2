@@ -20,6 +20,7 @@ import {
   refusesConfigLoneSurrogate,
 } from "../api/validationErrors.ts";
 import type { TranslationKey } from "../i18n/index.ts";
+import { gotNoAnswer, refusedByProxy } from "./unanswered.ts";
 
 export interface CreateErrorPresentation {
   target: "name" | "slug" | "toast";
@@ -200,18 +201,31 @@ export function serverCreateErrorPresentation(
 }
 
 /**
- * Select where and how the Import ZIP tab shows a failed import. `body` is the
- * problem body.
+ * Select where and how the Import ZIP tab shows a failed import. `status` is
+ * undefined when the request got no HTTP answer at all; `body` is the problem
+ * body; `bodySent` is false for an upload no progress event reported as whole.
  */
 export function serverImportErrorPresentation(
   status: number | undefined,
   reason: string | undefined,
   body: unknown = undefined,
+  bodySent = true,
 ): ImportErrorPresentation {
   // A 413 for a lapsed session the client's one refresh could not mend, not an
   // archive over the cap.
   if (reason === CREDENTIAL_REQUIRED_FOR_BODY) {
     return { target: "toast", key: "login.sessionExpired" };
+  }
+  if (gotNoAnswer(status, reason)) {
+    return {
+      target: "toast",
+      key: bodySent
+        ? "serverCreate.import.error.noAnswer"
+        : "serverCreate.genericError",
+    };
+  }
+  if (refusedByProxy(status, reason)) {
+    return { target: "toast", key: "common.uploadRefusedByProxy" };
   }
   if (status === 413) {
     return { target: "toast", key: "serverCreate.import.tooLarge" };
@@ -257,18 +271,10 @@ export function serverModpackErrorPresentation(
   if (reason === CREDENTIAL_REQUIRED_FOR_BODY) {
     return { target: "toast", key: "login.sessionExpired" };
   }
-  // No answer from the API: the request failed in transit (no status, or 0 for
-  // an upload), or a proxy answered with an error page of its own, such as the
-  // tunnel's 524 once 125 seconds pass. The API runs a creation to its end when
-  // the connection is lost, so the server may still appear. An upload cut short
-  // says so instead, and still points to the server list: the browser re-sends
-  // a request whose reused connection drops, so the API may hold the whole pack
-  // after all.
-  if (
-    status === undefined ||
-    status === 0 ||
-    (reason === undefined && status >= 500)
-  ) {
+  // The server may still appear. An upload cut short says so instead, and still
+  // points to the server list: the browser re-sends a request whose reused
+  // connection drops, so the API may hold the whole pack after all.
+  if (gotNoAnswer(status, reason)) {
     return {
       target: "toast",
       key: bodySent
@@ -276,9 +282,8 @@ export function serverModpackErrorPresentation(
         : "serverCreate.modpack.error.uploadFailed",
     };
   }
-  // A 413 with no problem body is a proxy's cap on the upload, which the
-  // catalog door does not meet.
-  if (status === 413 && reason === undefined) {
+  // The catalog door does not meet a proxy's cap on the upload.
+  if (refusedByProxy(status, reason)) {
     return {
       target: "toast",
       key: "serverCreate.modpack.error.uploadTooLarge",

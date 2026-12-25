@@ -57,6 +57,7 @@ import {
   normalizeState,
   serverAssignedKey,
 } from "./serverState.ts";
+import { gotNoAnswer, type WatchedBody, watchBody } from "./unanswered.ts";
 import {
   backupsGrowUnbounded,
   UnboundedBackupsWarning,
@@ -145,6 +146,16 @@ export function ServerBackupsTab({
     );
   };
 
+  // A create or a whole upload that no answer came back for may still be saved.
+  const onSaveError = (error: unknown) => {
+    const problem = error instanceof ApiError ? error : undefined;
+    if (gotNoAnswer(problem?.status, problem?.reason)) {
+      showToast(t("backups.error.saveNoAnswer"), "error");
+      return;
+    }
+    onError(error);
+  };
+
   const statsQuery = useQuery({
     queryKey: backupStatsKey(communityId, serverId),
     enabled: canRead,
@@ -203,11 +214,11 @@ export function ServerBackupsTab({
       showToast(t("backups.created"), "success");
       refresh();
     },
-    onError,
+    onError: onSaveError,
   });
 
   const upload = useMutation({
-    mutationFn: (file: File) => {
+    mutationFn: ({ file, body }: { file: File; body: WatchedBody }) => {
       const form = new FormData();
       form.append("file", file);
       return trackUpload(file, (onProgress, signal) =>
@@ -217,7 +228,7 @@ export function ServerBackupsTab({
             { community_id: communityId, server_id: serverId },
           ),
           form,
-          onProgress,
+          body.watch(onProgress),
           signal,
         ),
       );
@@ -226,9 +237,9 @@ export function ServerBackupsTab({
       showToast(t("backups.uploaded"), "success");
       refresh();
     },
-    onError: (error) => {
+    onError: (error, { body }) => {
       if (isUploadAbortError(error)) return;
-      onError(error);
+      (body.sent ? onSaveError : onError)(error);
     },
   });
 
@@ -375,7 +386,7 @@ export function ServerBackupsTab({
                   if (file.size > MAX_UPLOAD_BYTES) {
                     showToast(t("backups.error.tooLarge"), "error");
                   } else {
-                    upload.mutate(file);
+                    upload.mutate({ file, body: watchBody(file.size) });
                   }
                 }
                 e.target.value = "";

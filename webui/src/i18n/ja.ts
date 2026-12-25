@@ -128,6 +128,8 @@ export const ja: Record<TranslationKey, string> = {
   "common.fieldError.badFormat": "形式が正しくありません。",
   "common.fieldError.invalid": "値が正しくありません。",
   "common.nameTooLong": "名前は{max}文字までです。",
+  "common.uploadRefusedByProxy":
+    "アップロードが大きすぎるため、ダッシュボードに届く前に拒否されました。トンネルなど、ダッシュボードの手前にあるプロキシがアップロードのサイズを制限しています。",
   "common.databaseUnavailable":
     "現在、ダッシュボードのデータベースを利用できません。しばらくしてから再度お試しください。",
   "common.lifecycleLockLost":
@@ -722,6 +724,10 @@ export const ja: Record<TranslationKey, string> = {
   "backups.error.memberNameRefused":
     "バックアップを取得できませんでした: サーバーのファイルに、128 階層より深いフォルダーか、847 バイトを超えるパスが含まれています。サーバーホストはこのようなファイルを保存できません。バックアップ全体が失敗し、何も保存されていません。このフォルダーはサーバーが稼働中に作成したもので、このフォルダーがある間は、サーバーホストによるこれらのファイルのほかの保存（自動保存と、サーバー停止時の保存）も失敗します。「ファイル」タブではこのフォルダーを削除できません。削除はサーバーの停止中にしかできませんが、停止したサーバーのファイルとしてタブに表示される中には、このフォルダーは含まれません。",
   "backups.error.generic": "問題が発生しました。もう一度お試しください。",
+  "backups.error.saveNoAnswer":
+    "応答がなかったため、バックアップはまだ保存中の可能性があります。大きなバックアップでは数分かかることがあります。もう一度試す前に、ページを再読み込みして一覧を確認してください。",
+  "backups.error.restoreNoAnswer":
+    "応答がなかったため、バックアップはまだ復元中の可能性があります。大きなバックアップでは数分かかることがあります。もう一度試す前に、サーバーのファイルを確認してください。",
   "backups.error.gone": "このバックアップはもう存在しません。",
 
   "schedules.noRead": "スケジュールを表示する権限がありません。",
@@ -1306,6 +1312,8 @@ export const ja: Record<TranslationKey, string> = {
     "サーバーは作成されましたが、インポートが完了しなかったため、サーバーは不完全です。サーバーを削除してから、もう一度インポートしてください。",
   "serverCreate.import.error.seed_failed_deleted":
     "サーバーは作成されましたが、インポートが完了する前に削除されたため、何も残っていません。もう一度インポートしてください。",
+  "serverCreate.import.error.noAnswer":
+    "応答がなかったため、インポートはまだ実行中の可能性があります。大きなアーカイブでは数分かかることがあります。もう一度試す前に、サーバー一覧を確認してください。",
   "serverCreate.import.tooLarge":
     "そのアーカイブはインポートするには大きすぎます。インポートできるのは、ファイルの合計がアーカイブの export_metadata.json を含めて 8 GiB 以下、ファイル数が 10,000 未満、server.properties が新しいサーバーのポートと RCON の設定を書き込んでも 4 MiB 以下のサーバーです。他の場所のサーバーフォルダーやワールドでは、mods/ または plugins/ フォルダーの各JARも 512 MiB 以下である必要があります。",
   "serverCreate.modpack.heading": "Modrinth のモッドパックから作成",

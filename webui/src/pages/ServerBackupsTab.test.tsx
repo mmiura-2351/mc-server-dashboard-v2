@@ -1319,9 +1319,63 @@ describe("ServerBackupsTab permission gating", () => {
     ).toBeInTheDocument();
   });
 
-  it("names the upload limit on a reasonless 413 upload", async () => {
-    // A proxy's body-size refusal carries no problem+json reason, so only the
-    // status can name it.
+  // The API runs a backup to its end when the connection is lost, or once a
+  // proxy such as the tunnel gives up on it.
+  it.each([
+    ["create", "a lost connection", new TypeError("x")],
+    ["create", "a proxy's 524 page", new ApiError(524, undefined)],
+    ["upload", "a lost connection", new ApiError(0, undefined)],
+    ["upload", "a proxy's 524 page", new ApiError(524, undefined)],
+  ])(
+    "says the backup may still be saved when a %s ends in %s (#5751)",
+    async (door, _label, error) => {
+      routeGet();
+      mockApi.post.mockRejectedValue(error);
+      failUploadAfter(100, error);
+      await openBackups();
+      if (door === "create") {
+        fireEvent.click(
+          await screen.findByRole("button", { name: t("backups.create") }),
+        );
+      } else {
+        await uploadArchive();
+      }
+
+      expect(
+        await screen.findByText(t("backups.error.saveNoAnswer")),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it("says to try again when an upload is cut off before its whole body is sent (#5751)", async () => {
+    routeGet();
+    failUploadAfter(10, new ApiError(0, undefined));
+    await openBackups();
+    await uploadArchive();
+
+    expect(
+      await screen.findByText(t("backups.error.generic")),
+    ).toBeInTheDocument();
+  });
+
+  // Report `loaded` of 100 bytes sent, then fail the upload with `error`.
+  function failUploadAfter(loaded: number, error: unknown) {
+    mockPostFormWithProgress.mockImplementation(
+      (_path, _form, onProgress: (loaded: number, total: number) => void) => {
+        onProgress(loaded, 100);
+        return Promise.reject(error);
+      },
+    );
+  }
+
+  async function uploadArchive() {
+    fireEvent.change(await screen.findByLabelText(t("backups.upload")), {
+      target: { files: [new File(["x"], "b.tar.gz")] },
+    });
+  }
+
+  it("says a reasonless 413 upload was refused before it reached the dashboard (#5752)", async () => {
+    // A proxy's body-size refusal carries no problem+json reason.
     routeGet();
     mockPostFormWithProgress.mockRejectedValue(new ApiError(413, undefined));
     await openBackups();
@@ -1333,7 +1387,7 @@ describe("ServerBackupsTab permission gating", () => {
     fireEvent.change(input, { target: { files: [file] } });
 
     expect(
-      await screen.findByText(t("backups.error.tooLarge")),
+      await screen.findByText(t("common.uploadRefusedByProxy")),
     ).toBeInTheDocument();
   });
 

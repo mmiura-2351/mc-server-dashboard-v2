@@ -72,10 +72,31 @@ describe("serverCreateErrorPresentation", () => {
 });
 
 describe("serverImportErrorPresentation", () => {
-  it("names the archive size limit for a 413", () => {
-    expect(serverImportErrorPresentation(413, undefined)).toEqual({
+  // The API runs an import to its end when the connection is lost, so only one
+  // whose whole archive went out may still be running.
+  it.each([
+    [undefined, true, "serverCreate.import.error.noAnswer"],
+    [0, true, "serverCreate.import.error.noAnswer"],
+    [524, true, "serverCreate.import.error.noAnswer"],
+    [0, false, "serverCreate.genericError"],
+    [524, false, "serverCreate.genericError"],
+  ] as const)(
+    "answers a status %s with no reason, the archive sent: %s (#5751)",
+    (status, bodySent, key) => {
+      expect(
+        serverImportErrorPresentation(status, undefined, undefined, bodySent),
+      ).toEqual({ target: "toast", key });
+    },
+  );
+
+  // A 413 with no problem body is a proxy's cap, not the API's.
+  it.each([
+    ["file_too_large", "serverCreate.import.tooLarge"],
+    [undefined, "common.uploadRefusedByProxy"],
+  ] as const)("answers a 413 with reason %s (#5752)", (reason, key) => {
+    expect(serverImportErrorPresentation(413, reason)).toEqual({
       target: "toast",
-      key: "serverCreate.import.tooLarge",
+      key,
     });
   });
 
@@ -161,15 +182,15 @@ describe("serverImportErrorPresentation", () => {
     });
   });
 
-  it.each([
-    ["an unmapped reason", 503, "slug_exhausted"],
-    ["a failure that is not an API problem", undefined, undefined],
-  ])("falls back to the generic toast for %s", (_label, status, reason) => {
-    expect(serverImportErrorPresentation(status, reason)).toEqual({
-      target: "toast",
-      key: "serverCreate.genericError",
-    });
-  });
+  it.each([["an unmapped reason", 503, "slug_exhausted"]])(
+    "falls back to the generic toast for %s",
+    (_label, status, reason) => {
+      expect(serverImportErrorPresentation(status, reason)).toEqual({
+        target: "toast",
+        key: "serverCreate.genericError",
+      });
+    },
+  );
 });
 
 describe("serverModpackErrorPresentation", () => {
