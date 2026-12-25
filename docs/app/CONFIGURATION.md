@@ -1424,7 +1424,7 @@ written**, and escalates to the next step (SIGTERM, then SIGKILL) only when:
 - **360 s** have passed since the stop began escalating (the cap).
 
 The Worker checks for writes every 5 s by comparing the count, total size and
-newest modification time of the working set's `.mca` files. It reads metadata
+modification times of the working set's `.mca` files. It reads metadata
 only, never file contents. A scan that has not answered within one check
 counts as a write, so the cap bounds it. A scan that fails, or is incomplete
 because an entry changed under it, counts as none, and the next complete scan is
