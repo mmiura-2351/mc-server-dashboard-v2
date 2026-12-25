@@ -1841,6 +1841,9 @@ type instance struct {
 	// is not logged again, so a persistent one (a refused server.properties)
 	// costs one line rather than one per metrics tick. Guarded by metricsMu.
 	metricsOpenErr string
+	// vanillaList is set once "minecraft:list" answered for a "list" that a plugin
+	// replaced, so later samples send only that. Guarded by metricsMu.
+	vanillaList bool
 	// metricsClosed latches once the instance terminates and closeMetricsControl has
 	// run, so a late in-flight sample does not redial a connection nobody would
 	// close.
@@ -2613,7 +2616,10 @@ func (i *instance) Sample(ctx context.Context) (execution.MetricsSample, error) 
 }
 
 // queryPlayers reuses a persistent per-instance RCON connection and sends
-// "list" to get the online players. Dialing once and reusing the connection
+// "list" to get the online players. When a plugin replaced that command and its
+// reply has no count parsePlayerList reads, as EssentialsX's does, it sends
+// "minecraft:list", the name a Paper server keeps the vanilla command under. No
+// other server type has that name, and there "list" answers. Dialing once and reusing the connection
 // across samples keeps the vanilla server from logging a "Thread RCON Client
 // started/shutting down" pair on every metrics tick.
 //
@@ -2649,15 +2655,25 @@ func (i *instance) queryPlayers(ctx context.Context) playerList {
 		i.metricsControl = ctrl
 	}
 
-	reply, err := i.metricsControl.Execute(ctx, "list")
-	if err != nil {
-		// The rcon client poisoned this connection; discard it so the next sample
-		// redials rather than reading off a broken stream.
-		_ = i.metricsControl.Close()
-		i.metricsControl = nil
-		return playerList{}
+	lines := []string{"list", "minecraft:list"}
+	if i.vanillaList {
+		lines = lines[1:]
 	}
-	return parsePlayerList(reply)
+	for _, line := range lines {
+		reply, err := i.metricsControl.Execute(ctx, line)
+		if err != nil {
+			// The rcon client poisoned this connection; discard it so the next sample
+			// redials rather than reading off a broken stream.
+			_ = i.metricsControl.Close()
+			i.metricsControl = nil
+			return playerList{}
+		}
+		if players, ok := parsePlayerList(reply); ok {
+			i.vanillaList = line == "minecraft:list"
+			return players
+		}
+	}
+	return playerList{}
 }
 
 // openFailureCause is the key queryPlayers de-duplicates RCON open failures
@@ -2710,16 +2726,16 @@ type playerList struct {
 // "There are N of a max of M players online: A, B" (1.13.2 "of a max M"), 1.3.1
 // to 1.12.2 "There are N/M players online:A, B", and 1.2.5 and
 // earlier "Connected players: A, B" with no count, so the names are counted.
-// The count is 0 when the format is unrecognised. The names are
+// It reports false when the format is unrecognised. The names are
 // those that follow "players online:" or "Connected players:", read by
 // splitPlayerNames.
-func parsePlayerList(reply string) playerList {
+func parsePlayerList(reply string) (playerList, bool) {
 	const prefix = "There are "
 	idx := strings.Index(reply, prefix)
 	if idx < 0 {
 		_, text, ok := strings.Cut(reply, "Connected players:")
 		if !ok {
-			return playerList{}
+			return playerList{}, false
 		}
 		text = strings.TrimSpace(text)
 		var count uint32
@@ -2727,23 +2743,23 @@ func parsePlayerList(reply string) playerList {
 			count = uint32(strings.Count(text, ",") + 1)
 		}
 		names, known := splitPlayerNames(text, count)
-		return playerList{count: count, names: names, namesKnown: known}
+		return playerList{count: count, names: names, namesKnown: known}, true
 	}
 	rest := reply[idx+len(prefix):]
 	end := strings.IndexByte(rest, ' ')
 	if end <= 0 {
-		return playerList{}
+		return playerList{}, false
 	}
 	count, _, _ := strings.Cut(rest[:end], "/")
 	n, err := strconv.ParseUint(count, 10, 32)
 	if err != nil {
-		return playerList{}
+		return playerList{}, false
 	}
 	list := playerList{count: uint32(n)}
 	if _, text, ok := strings.Cut(rest, "players online:"); ok {
 		list.names, list.namesKnown = splitPlayerNames(strings.TrimSpace(text), list.count)
 	}
-	return list
+	return list, true
 }
 
 // splitPlayerNames splits the trimmed names text of a "list" reply on ", ". The
