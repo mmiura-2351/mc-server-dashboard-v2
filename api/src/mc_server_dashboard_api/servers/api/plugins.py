@@ -320,6 +320,7 @@ class VersionUnsatisfiedResponse(BaseModel):
     depends_on: str
     version_range: str
     present_version: str
+    exclusive_ranges: bool
 
 
 class ConflictResponse(BaseModel):
@@ -370,6 +371,7 @@ class PluginValidationResponse(BaseModel):
                     depends_on=f.depends_on,
                     version_range=f.version_range,
                     present_version=f.present_version,
+                    exclusive_ranges=f.exclusive_ranges,
                 )
                 for f in v.version_unsatisfied
             ],

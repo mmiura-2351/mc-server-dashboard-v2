@@ -522,7 +522,7 @@ def _with_nested(
     A nested mod provides its own id and its ``provides``, each at the version
     that mod declares, never at the jar's. The jar and each nested mod are a
     copy of the ids they provide, and every copy's version is kept
-    (:func:`add_copy`): Fabric Loader loads one copy of an id, any one the
+    (:func:`add_copy`): Fabric Loader loads one copy of an id, any one all the
     requirements on it accept. No version is compared here.
     """
 

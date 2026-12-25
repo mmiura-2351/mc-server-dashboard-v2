@@ -50,6 +50,7 @@ dialect keeps the component-wise order, where ``1.0.5-264`` > ``1.0.5``.
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
 # Loaders whose ranges use Maven interval notation; everything else (fabric,
 # quilt, unknown) uses the semver-predicate dialect.
@@ -69,6 +70,8 @@ _COMPARATORS = ("<=", ">=", "<", ">")
 MAX_RANGE_CHARS = 512
 
 
+# The checklist and Resolve ask the same pair more than once.
+@lru_cache(maxsize=4096)
 def version_satisfies(version: str, range_spec: str, loader: str) -> bool:
     """Return whether ``version`` satisfies ``range_spec`` under ``loader``.
 
