@@ -1109,7 +1109,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
    the search for a large pack. A 503 `seed_failed` opens the server, as for
    a create or import.
 5. A create, an import or a modpack creation may end after the user has left
-   its form, for another tab of the wizard too. It then opens nothing: a toast
+   its form, for another tab of the wizard or another community's wizard too,
+   which starts empty (#5632). It then opens nothing: a toast
    says how it ended, a refusal of a field included, and the server list is
    read again (#5587).
 
@@ -1565,15 +1566,18 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   After a Cancel there it asks no more until a read succeeds, which the draft is
   then judged by. While the server serves no copy, a refused read asks nothing,
   then or once a copy is served again. It waits while another dialog of the tab
-  is open, and an overwrite question that comes up while it is open waits for
-  its answer (#5627). Save waits for that answer too (#5528).
+  is open, and Save waits for its answer (#5528).
 - Files dropped anywhere on the listing go to the folder on screen, on a
   folder's row too (#5593). A paste or a drop asks before it replaces a file of
-  that folder.
+  that folder, one that a drop or a paste still running has stored included: it
+  is listed once it is stored, and so is a folder that a drop has created, also
+  when a read of the listing sent before that answers later (#5626).
   While that folder's listing is loading or has failed, what it would replace is
   not known, so it uploads nothing and says so (#5571). A paste, a drop and an
   upload may run at once: each question is asked in turn, and its answer counts
-  only for the one that asked (#5574). Each shows a progress bar of its
+  only for the one that asked (#5574). An overwrite question waits while any
+  other dialog of the tab is open, the question about a draft included, and
+  opens once the user has closed it (#5627, #5644). Each shows a progress bar of its
   own with the file's name, and its Cancel stops that upload alone (#5625). The
   files of a drop share one bar, and a paste shows one for each file in turn;
   Cancel there also stops the files not yet sent. Every page that uploads shows

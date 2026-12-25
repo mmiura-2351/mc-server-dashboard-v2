@@ -48,6 +48,7 @@ import { encodeUtf8Base64 } from "./fileText.ts";
 import { ServerDetailPage } from "./ServerDetailPage.tsx";
 import { ServerFilesTab, versionDate } from "./ServerFilesTab.tsx";
 import { serverKey } from "./serverKey.ts";
+import { clearStoredFiles } from "./storedFiles.ts";
 
 const CID = "c1";
 const SID = "s1";
@@ -289,6 +290,7 @@ function renderFilesTab(
 let restoreWs: () => void;
 beforeEach(() => {
   resetUploadProgress();
+  clearStoredFiles();
   // Vitest's object-URL adapter relies on jsdom Blob internals that changed in
   // jsdom 30.1. These tests inspect ZIP bytes without browser downloads.
   vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:fake");
@@ -6829,6 +6831,187 @@ describe("ServerFilesTab overwrite confirmation", () => {
     expect(screen.queryByText(t("files.overwrite.title"))).toBeNull();
   });
 
+  // Drop new.txt with a second file whose request is held, so new.txt is stored
+  // and the drop still runs.
+  async function dropWithOneStored() {
+    mockPostFormWithProgress
+      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(() => new Promise(() => {}))
+      .mockResolvedValue(undefined);
+    fireEvent.drop(document.querySelector(".file-tree") as HTMLElement, {
+      dataTransfer: {
+        files: [new File(["1"], "new.txt"), new File(["b"], "zz.bin")],
+        types: ["Files"],
+      },
+    });
+    await waitFor(() =>
+      expect(mockPostFormWithProgress).toHaveBeenCalledTimes(2),
+    );
+  }
+
+  it("lists a file a running drop stored, and asks before an upload replaces it, whatever listing lands meanwhile (#5626)", async () => {
+    const { queryClient } = await openReadme();
+    await dropWithOneStored();
+    // A read sent before the file was stored answers without it.
+    await act(() =>
+      queryClient.invalidateQueries({ queryKey: ["files", "list"] }),
+    );
+    expect(
+      await screen.findByRole("button", { name: /new\.txt/ }),
+    ).toBeInTheDocument();
+
+    menuItem("a.zip", "files.contextMenu.upload");
+    fireEvent.change(screen.getByLabelText(t("files.contextMenu.upload")), {
+      target: { files: [new File(["2"], "new.txt")] },
+    });
+    expect(
+      await screen.findByText(t("files.overwrite.body", { name: "new.txt" })),
+    ).toBeInTheDocument();
+    expect(mockPostFormWithProgress).toHaveBeenCalledTimes(2);
+  });
+
+  it("lists what a drop stores after the tab was left and opened again (#5626)", async () => {
+    await openReadme();
+    let stored = () => {};
+    mockPostFormWithProgress
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            stored = resolve;
+          }),
+      )
+      .mockReturnValue(new Promise(() => {}));
+    fireEvent.drop(document.querySelector(".file-tree") as HTMLElement, {
+      dataTransfer: {
+        files: [new File(["1"], "new.txt"), new File(["b"], "zz.bin")],
+        types: ["Files"],
+      },
+    });
+    await waitFor(() => expect(mockPostFormWithProgress).toHaveBeenCalled());
+    fireEvent.click(
+      screen.getByRole("tab", { name: t("serverDetail.tab.console") }),
+    );
+    expect(document.querySelector(".file-tree")).toBeNull();
+    await openFiles();
+    await screen.findByRole("button", { name: /a\.zip/ });
+
+    await act(async () => stored());
+    expect(
+      await screen.findByRole("button", { name: /new\.txt/ }),
+    ).toBeInTheDocument();
+    menuItem("a.zip", "files.contextMenu.upload");
+    fireEvent.change(screen.getByLabelText(t("files.contextMenu.upload")), {
+      target: { files: [new File(["2"], "new.txt")] },
+    });
+    expect(
+      await screen.findByText(t("files.overwrite.body", { name: "new.txt" })),
+    ).toBeInTheDocument();
+  });
+
+  it("asks before a second drop merges into a folder a running drop is filling (#5626)", async () => {
+    await openReadme();
+    mockPostFormWithProgress.mockReturnValue(new Promise(() => {}));
+    const drop = () => {
+      const folder = new MockDataTransfer();
+      let read = false;
+      folder.addFile(new File([], ""), {
+        isFile: false,
+        isDirectory: true,
+        name: "my-folder",
+        createReader: () => ({
+          readEntries: (cb) => {
+            const entry = {
+              isFile: true,
+              isDirectory: false,
+              name: "aa.txt",
+              file: (resolve: (f: File) => void) =>
+                resolve(new File(["a"], "aa.txt")),
+            };
+            const entries = read ? [] : [entry];
+            read = true;
+            cb(entries);
+          },
+        }),
+      });
+      fireEvent.drop(document.querySelector(".file-tree") as HTMLElement, {
+        dataTransfer: folder,
+      });
+    };
+    drop();
+    await waitFor(() => expect(mockPostFormWithProgress).toHaveBeenCalled());
+
+    drop();
+    expect(
+      await screen.findByText(t("files.overwrite.body", { name: "my-folder" })),
+    ).toBeInTheDocument();
+  });
+
+  it("asks before a running paste replaces a file a drop stored meanwhile (#5626)", async () => {
+    const { queryClient } = await openReadme();
+    const listed = (...names: string[]) =>
+      act(() => {
+        queryClient.setQueryData(
+          ["files", "list", CID, SID, ""],
+          listing(names.map((name) => ({ name, kind: "file" }))),
+        );
+      });
+    // new.txt is copied, then taken away.
+    listed("a.zip", "new.txt", "readme.txt");
+    for (const name of ["a.zip", "new.txt"]) {
+      fireEvent.click(await screen.findByRole("checkbox", { name }));
+    }
+    fireEvent.keyDown(document, { key: "c", ctrlKey: true });
+    await screen.findByText(t("files.copied"));
+    listed("a.zip", "readme.txt");
+    await waitFor(() =>
+      expect(screen.queryByRole("checkbox", { name: "new.txt" })).toBeNull(),
+    );
+    fireEvent.keyDown(document, { key: "v", ctrlKey: true });
+    await screen.findByText(t("files.overwrite.body", { name: "a.zip" }));
+    await dropWithOneStored();
+    await overwrite();
+
+    expect(
+      await screen.findByText(t("files.overwrite.body", { name: "new.txt" })),
+    ).toBeInTheDocument();
+    expect(mockPostFormWithProgress).toHaveBeenCalledTimes(3);
+  });
+
+  it("lets go of a paste's stored file when the tab was left at its question (#5626)", async () => {
+    const { queryClient } = await openReadme();
+    const listed = (...names: string[]) =>
+      act(() => {
+        queryClient.setQueryData(
+          ["files", "list", CID, SID, ""],
+          listing(names.map((name) => ({ name, kind: "file" }))),
+        );
+      });
+    // new.txt is copied, then taken away.
+    listed("a.zip", "new.txt", "readme.txt");
+    for (const name of ["new.txt", "a.zip"]) {
+      fireEvent.click(await screen.findByRole("checkbox", { name }));
+    }
+    fireEvent.keyDown(document, { key: "c", ctrlKey: true });
+    await screen.findByText(t("files.copied"));
+    listed("a.zip", "readme.txt");
+    await waitFor(() =>
+      expect(screen.queryByRole("checkbox", { name: "new.txt" })).toBeNull(),
+    );
+    fireEvent.keyDown(document, { key: "v", ctrlKey: true });
+    await screen.findByText(t("files.overwrite.body", { name: "a.zip" }));
+    await screen.findByRole("checkbox", { name: "new.txt" });
+
+    fireEvent.click(
+      screen.getByRole("tab", { name: t("serverDetail.tab.console") }),
+    );
+    await openFiles();
+    await screen.findByRole("checkbox", { name: "a.zip" });
+    // The read of the listing on the return answers without the file.
+    await waitFor(() =>
+      expect(screen.queryByRole("checkbox", { name: "new.txt" })).toBeNull(),
+    );
+  });
+
   it("reads the listing and the open file again after an extract that failed part way (#5573)", async () => {
     const { editor } = await openReadme();
     const stored = mockApi.get.getMockImplementation();
@@ -7090,6 +7273,107 @@ describe("ServerFilesTab overwrite confirmation", () => {
       await screen.findByText(t("files.overwrite.body", { name: "a.zip" })),
     ).toBeInTheDocument();
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  });
+
+  // Start a paste of readme.txt and a.zip, which both exist, and answer for the
+  // first. Returns what ends its upload, after which the paste asks about a.zip.
+  async function pasteUpToTheNextQuestion() {
+    for (const name of ["readme.txt", "a.zip"]) {
+      fireEvent.click(screen.getByRole("checkbox", { name }));
+    }
+    let sendFirst = () => {};
+    mockPostFormWithProgress
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            sendFirst = resolve;
+          }),
+      )
+      .mockImplementationOnce(() => new Promise(() => {}));
+    fireEvent.keyDown(document, { key: "c", ctrlKey: true });
+    await screen.findByText(t("files.copied"));
+    fireEvent.keyDown(document, { key: "v", ctrlKey: true });
+    await overwrite();
+    await waitFor(() =>
+      expect(mockPostFormWithProgress).toHaveBeenCalledTimes(1),
+    );
+    return async () => {
+      sendFirst();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    };
+  }
+
+  it.each<[string, () => unknown]>([
+    ["Delete", () => menuItem("a.zip", "files.contextMenu.delete")],
+    ["Rename", () => menuItem("a.zip", "files.contextMenu.rename")],
+    ["New folder", () => menuItem("a.zip", "files.contextMenu.newFolder")],
+    [
+      "the Version history",
+      () => {
+        const get = mockApi.get.getMockImplementation();
+        mockApi.get.mockImplementation((path: string) =>
+          path.includes("/files/history")
+            ? Promise.resolve({ path: "readme.txt", versions: [] })
+            : get?.(path),
+        );
+        fireEvent.click(
+          screen.getByRole("button", { name: t("files.history") }),
+        );
+      },
+    ],
+  ])(
+    "holds a paste's question back while %s is open (#5644)",
+    async (_name, open) => {
+      await openReadme();
+      const endFirst = await pasteUpToTheNextQuestion();
+      open();
+      const dialog = await screen.findByRole("dialog");
+      await endFirst();
+      expect(screen.getAllByRole("dialog")).toEqual([dialog]);
+
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(
+        await screen.findByText(t("files.overwrite.body", { name: "a.zip" })),
+      ).toBeInTheDocument();
+      expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    },
+  );
+
+  it("keeps a question about the draft that a read made moot while a paste's waits (#5644)", async () => {
+    const { editor, queryClient } = await openReadme();
+    fireEvent.change(editor, { target: { value: "DRAFT" } });
+    const endFirst = await pasteUpToTheNextQuestion();
+    const stored = mockApi.get.getMockImplementation();
+    const read = (answer: () => Promise<unknown>) =>
+      mockApi.get.mockImplementation((path: string) =>
+        path.includes("/files?path=readme.txt") ? answer() : stored?.(path),
+      );
+    read(() => Promise.reject(new ApiError(500, {})));
+    await act(() =>
+      queryClient.invalidateQueries({ queryKey: ["files", "content"] }),
+    );
+    await screen.findByText(t("files.unreadUnderDraft.title"));
+    let readAgain = () => {};
+    const succeeded = new Promise<void>((resolve) => {
+      readAgain = resolve;
+    });
+    read(async () => {
+      await succeeded;
+      return stored?.("/files?path=readme.txt");
+    });
+    await endFirst();
+    readAgain();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
+    expect(screen.queryByText(t("files.overwrite.title"))).toBeNull();
+    expect(
+      screen.getByText(t("files.unreadUnderDraft.title")),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    expect(
+      await screen.findByText(t("files.overwrite.body", { name: "a.zip" })),
+    ).toBeInTheDocument();
+    expect(editor).toHaveValue("DRAFT");
   });
 
   // Opens the Version history of a drafted readme.txt, and its rollback confirm,
