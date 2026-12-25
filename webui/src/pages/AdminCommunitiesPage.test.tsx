@@ -144,6 +144,27 @@ describe("admin communities list", () => {
   });
 });
 
+describe("admin communities paging", () => {
+  it("moves from a page past the last one to the last one (#5680)", async () => {
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/admin/communities"))
+        return Promise.resolve(
+          jsonResponse(
+            url.includes("offset=0")
+              ? { ...ADMIN_COMMUNITIES, total: 50 }
+              : { ...ADMIN_COMMUNITIES, total: 50, communities: [] },
+          ),
+        );
+      return Promise.resolve(baseRoute(url) ?? tokenResponse());
+    });
+
+    renderApp({ path: "/admin/communities?offset=50" });
+
+    expect(await screen.findByText("Dev Playground")).toBeInTheDocument();
+  });
+});
+
 describe("admin communities delete", () => {
   it("deletes a community via DELETE /communities/{cid} after typed confirm and refetches", async () => {
     let deleted: string | undefined;
