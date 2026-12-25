@@ -65,8 +65,8 @@ concurrency and feature fit, not scale. The API is a single instance
 (NFR-SCALE-1), but it serves concurrent requests and a long-lived Worker control
 stream that writes observed state (FR-SRV-4) while user requests mutate desired
 state; SQLite's single-writer lock makes that contention awkward. PostgreSQL also
-gives first-class `timestamptz`, native `uuid`, partial/expression indexes (partial
-ones on the refresh-token and schedule paths, an expression one on
+gives first-class `timestamptz`, native `uuid`, partial/expression indexes (a
+partial one on the schedule path, an expression one on
 `lower(username)`), and `ON DELETE` cascade semantics
 the model relies on. The operational cost is one managed process, acceptable at
 this scale and implied in any case by a server-side deployment. Because
@@ -1005,7 +1005,7 @@ by the `plugin:read` / `plugin:manage` permission codes (Appendix A).
 | `source_project_id` | text nullable | catalog project id, when catalog-sourced; the key catalog dependencies are matched against first. A dependency is also present when its project's id or slug equals a manifest id a row provides (`mod_identifier` or `provides`): a jar uploaded by hand has no project id, and that is how it satisfies one (#4742, #4915). The Plugins checklist makes no catalog request, so it knows a slug only as a row's `catalog_dependencies` stored it ([`../ui/WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 6.14). An install stores the project's canonical id even when the request named its slug, so the one-version-per-project guard sees an install by slug and one by id as the same project (#4738). A row from an install by slug made before that fix holds the slug; the guard also matches the identifier the request sends, so an install that names that slug is refused against it, while one that names the canonical id still passes and adds a second row, as before the fix |
 | `source_version_id` | text nullable | catalog version id, when catalog-sourced |
 | `version_number` | text nullable | the version string as published: the catalog's label for the version, which can differ from the version the jar declares (`v5.4.113-fabric` for `5.4.113`). A dependency's range is not compared with it but with `provided_versions` (#4743). The one exception is Resolve choosing a catalog version to import: it checks the range against this label, because the jar is not downloaded until it is installed |
-| `checksum_sha512` | text nullable | SHA-512 of the jar bytes at install (Modrinth integrity verification). Indexed (`ix_server_plugin_checksum_sha512`): the download cache maps a published SHA-512 to the cached `sha256`, so the same version is not re-downloaded per server |
+| `checksum_sha512` | text nullable | SHA-512 of the jar bytes at install (Modrinth integrity verification). Indexed (`ix_server_plugin_checksum_sha512`): the download cache maps a published SHA-512 to the cached `sha256`, so the same version is not re-downloaded per server. That lookup spans communities, so a cached jar whose bytes do not have the published SHA-512 counts as a miss, and the file is downloaded. An import computes this and `sha256` from the archive's jar, never from the hashes the archive states, and leaves both NULL for a row whose jar the archive lacks (#5775) |
 | `sha256` | text(64) nullable | content address of the jar in the content-addressed cache: identical content shares one cached blob keyed by this hash. A row with no cached blob recorded is NULL and is simply not deduped |
 | `size_bytes` | bigint nullable | jar size |
 | `enabled` | bool | NOT NULL, defaults true. Tracks the `.disabled`-suffix rename convention: a disabled plugin's `rel_path` ends with `.disabled` |
@@ -1419,6 +1419,9 @@ caller. Routes that follow this rule:
   vanished after the pre-commit check (#3448);
 - server create, import, and update answering 503 `seed_failed` (#3483);
 - a resource-pack assign answering 503 `seed_failed` (#4496);
+- a dependency resolution's apply that installed a dependency before it
+  stopped, whatever error it answers (#5776); one that installed nothing
+  records its refusal as below;
 - a file write to a running server answering 503 `storage_unavailable`
   because recording who made it failed after the Worker applied it (#4989).
 

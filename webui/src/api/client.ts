@@ -64,8 +64,8 @@ interface ProblemDetails {
  * Pull a string-valued member out of a problem+json body. The UI branches on
  * `reason` and renders the members some reasons carry — `permission` on a 403
  * denial, `key` on a 422 `platform_managed_key` refusal, `worker_state` on a
- * lifecycle 503 `worker_unavailable` and a start's 409
- * `pinned_worker_unavailable` (AUTH_API.md 2) — branches on whether
+ * lifecycle 503 `worker_unavailable`, a start's 503 `no_eligible_worker` and
+ * its 409 `pinned_worker_unavailable` (AUTH_API.md 2) — branches on whether
  * a held stop's 503 carries a `detail`, and opens the server a create's or an
  * import's 503 `seed_failed` names in `server_id`; anything that is not a
  * problem+json object yields `undefined`.
@@ -115,7 +115,9 @@ export class ApiError extends Error {
   /**
    * The `worker_state` extension member a start, stop or restart adds to a 503
    * `worker_unavailable` — `not_connected` or `no_answer` — and a start adds to
-   * a 409 `pinned_worker_unavailable` — `not_connected`, `draining` or `full`;
+   * a 409 `pinned_worker_unavailable` — `not_connected`, `draining` or `full` —
+   * and to a 503 `no_eligible_worker` — `not_connected`, `draining`,
+   * `at_server_cap` or `insufficient_memory`;
    * undefined when the API cannot tell, and on other responses.
    */
   readonly workerState: string | undefined;

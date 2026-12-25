@@ -893,6 +893,31 @@ class TestCopiesOfOneId:
             else ("already_satisfied", ())
         ]
 
+    async def test_a_disabled_copy_has_its_own_version_for_an_id_it_holds(self) -> None:
+        # Fabric Loader 0.16.9 loads bundle 1.5.0 once it is enabled, and not the lib
+        # nested in it, so it still refuses the set.
+        bundle = _row(
+            _fabric_jar(
+                "bundle", "1.5.0", _fabric_jar("lib", "2.0.0"), provides=["lib"]
+            )
+        )
+        bundle.enabled = False
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.21",
+            plugins=[
+                _row(_fabric_jar("new", "1.0.0", depends={"lib": ">=2.0.0"})),
+                _row(_fabric_jar("bundle", "1.0.0", provides=["lib"])),
+                bundle,
+            ],
+            catalog=FakeCatalogProvider(),
+        )
+
+        assert [(e.status, e.disabled_providers) for e in plan.entries] == [
+            ("unresolvable", ())
+        ]
+
     @pytest.mark.parametrize("lib_enabled", [True, False])
     async def test_a_disabled_copy_that_no_longer_declares_an_id_frees_it(
         self, lib_enabled: bool

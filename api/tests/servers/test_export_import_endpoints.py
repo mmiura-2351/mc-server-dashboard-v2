@@ -575,16 +575,14 @@ def _issue_5025_plugins(case: str) -> list[dict[str, object]]:
         return [entry(0, catalog_dependencies=[dependency] * 50_000)]
     if case == "3,900 rows":
         return [entry(i) for i in range(3_900)]
-    # Named in 200 astral letters each, with the digests an upload stores.
+    # Named in 200 astral letters each.
     return [
         entry(
             i,
             display_name="\U0001d400" * 200,
-            checksum_sha512="a" * 128,
-            sha256="b" * 64,
             size_bytes=1024,
         )
-        for i in range(700)
+        for i in range(800)
     ]
 
 
@@ -594,7 +592,7 @@ def _issue_5025_plugins(case: str) -> list[dict[str, object]]:
         "a 1,000,000 x e-acute description",
         "50,000 catalog dependencies",
         "3,900 rows",
-        "700 rows named in 200 astral letters",
+        "800 rows named in 200 astral letters",
     ],
 )
 @pytest.mark.parametrize("route", ["export", "download-grant"])

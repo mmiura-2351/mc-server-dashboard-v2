@@ -52,6 +52,7 @@ from mc_server_dashboard_api.identity.domain.errors import (
     PasswordVerificationUnavailableError,
     RefreshTokenReuseError,
 )
+from mc_server_dashboard_api.servers.domain.control_plane import NoWorkerState
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
     CommandDispatchError,
@@ -385,7 +386,7 @@ def test_start_server_no_eligible_worker_records_error() -> None:
     recorder = RecordingAuditRecorder()
     app, _ = _base_app(recorder)
     app.dependency_overrides[get_start_server] = lambda: _FakeUseCase(
-        error=NoEligibleWorkerError()
+        error=NoEligibleWorkerError("x", worker_state=NoWorkerState.NOT_CONNECTED)
     )
     client = _client(app)
 

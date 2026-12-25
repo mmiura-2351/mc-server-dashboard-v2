@@ -341,6 +341,15 @@ class S3Client(Protocol):
         """List every object whose key starts with ``prefix`` (a prefix scan)."""
         ...
 
+    async def list_level(self, prefix: str) -> list[S3Object]:
+        """List the objects directly below ``prefix``, which ends in ``/``, and one
+        object from each folder there.
+
+        It costs what the level holds, not what is below it. A folder without a key is
+        left out, as a prefix scan has nothing of it.
+        """
+        ...
+
     async def first_key(
         self, prefix: str, *, start_after: str | None = None
     ) -> str | None:
@@ -2218,7 +2227,7 @@ class ObjectStorage(Storage):
                 client, community_id, server_id
             )
             try:
-                objs = await client.list_objects(_key(snapshot_prefix, dir_suffix))
+                objs = await client.list_level(_key(snapshot_prefix, dir_suffix))
             finally:
                 self._release_lease(snapshot_prefix)
         if not objs and sub:
@@ -2290,7 +2299,7 @@ class ObjectStorage(Storage):
                 key = _key(snapshot_prefix, sub)
                 if await client.head_object(key) is not None:
                     return True
-                return bool(await client.list_objects(key + "/"))
+                return await client.first_key(key + "/") is not None
             finally:
                 self._release_lease(snapshot_prefix)
 
@@ -2340,7 +2349,7 @@ class ObjectStorage(Storage):
                 # ``config`` write where ``config/...`` objects exist would create a
                 # file/prefix collision. The fs backend raises IsADirectoryError here;
                 # match it with the invalid-path refusal.
-                if await client.list_objects(key + "/"):
+                if await client.first_key(key + "/") is not None:
                     raise PathIsADirectoryError(
                         f"rel_path names a directory, not a file: {rel_path.value!r}"
                     )
@@ -2529,7 +2538,7 @@ class ObjectStorage(Storage):
                 # A directory already at the destination is in the way: the copy
                 # would put a file key beside its prefix, where
                 # fs refuses the rename with EISDIR. The same 409 as fs.
-                if await client.list_objects(dst_key + "/"):
+                if await client.first_key(dst_key + "/") is not None:
                     raise PathOccupiedError(
                         f"rel_path {to_path.value!r} is blocked by an existing entry"
                     )
@@ -2580,7 +2589,7 @@ class ObjectStorage(Storage):
                 await _refuse_file_in_the_way(client, snapshot_prefix, to_sub, to_path)
                 # So is a directory at the destination, empty or not:
                 # the copy loop would merge the source into it.
-                if await client.list_objects(dst_dir):
+                if await client.first_key(dst_dir) is not None:
                     raise PathOccupiedError(
                         f"rel_path {to_path.value!r} is blocked by an existing entry"
                     )
@@ -3067,7 +3076,8 @@ def _named(objs: list[S3Object], prefix: str, where: str) -> list[tuple[str, S3O
 def _entries_at_level(
     objs: list[S3Object], snapshot_prefix: str, dir_suffix: str
 ) -> list[DirEntry]:
-    """Collapse a prefix scan into one directory level's entries (Section 3.4).
+    """Collapse a prefix scan, or :meth:`S3Client.list_level`, into one directory
+    level's entries (Section 3.4).
 
     ``dir_suffix`` is a name. Keys directly under its key are files; keys with a
     further ``/`` are a subdirectory, reported once with size 0 (object stores have
@@ -3710,7 +3720,7 @@ class _ObjectWorkingSetView(WorkingSetView):
         sub = self._storage._safe_subkey(rel_path)
         dir_suffix = sub + "/" if sub else ""
         async with shielded_exit(self._storage._client_factory()) as client:
-            objs = await client.list_objects(_key(self._snapshot_prefix, dir_suffix))
+            objs = await client.list_level(_key(self._snapshot_prefix, dir_suffix))
         if not objs and sub:
             raise NotFoundError(f"directory not found: {rel_path.value!r}")
         return _entries_at_level(objs, self._snapshot_prefix, dir_suffix)
