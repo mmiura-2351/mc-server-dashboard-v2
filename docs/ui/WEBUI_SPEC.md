@@ -1565,7 +1565,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   After a Cancel there it asks no more until a read succeeds, which the draft is
   then judged by. While the server serves no copy, a refused read asks nothing,
   then or once a copy is served again. It waits while another dialog of the tab
-  is open, and Save waits for its answer (#5528).
+  is open, and an overwrite question that comes up while it is open waits for
+  its answer (#5627). Save waits for that answer too (#5528).
 - Files dropped anywhere on the listing go to the folder on screen, on a
   folder's row too (#5593). A paste or a drop asks before it replaces a file of
   that folder.
