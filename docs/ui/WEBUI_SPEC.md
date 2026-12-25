@@ -1827,6 +1827,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   (#5547), by the rule of the server page (6.4): until a read succeeds, and with
   the cached copy dropped (#5590). A delete that ends after the user has left
   the page moves nobody, as on the server page (6.4, #5587).
+- The page needs no permission of its own: each tab renders from its own (7.3).
+  A member without `community:read` sees the community under its name in
+  `GET /communities`, and a tab they may not read says that they lack the
+  permission (#5668).
 - **Members**: table (username, roles as chips); add-member dialog by exact
   username (`POST …/members {username}` — no-match is a 422
   `user_not_found` rejection, same as an unknown `user_id`, already-member is
