@@ -1418,11 +1418,12 @@ class TestResolveCatalogDeps:
             }
 
     @pytest.mark.parametrize(
-        ("enabled_side", "disabled", "named"),
+        ("enabled_side", "disabled", "breaks", "named"),
         [
             pytest.param(
                 "both",
                 [("1.5.0", "both"), ("2.0.0", "both")],
+                [],
                 ["lib 2.0.0"],
                 id="on-both",
             ),
@@ -1430,14 +1431,23 @@ class TestResolveCatalogDeps:
             pytest.param(
                 "server",
                 [("1.5.0", "both"), ("3.0.0", "client")],
+                [],
                 ["lib 3.0.0"],
                 id="for-players-only",
             ),
             pytest.param(
                 "both",
                 [("2.0.0", "server"), ("3.0.0", "client")],
+                [],
                 ["lib 2.0.0", "lib 3.0.0"],
                 id="one-for-each-place",
+            ),
+            pytest.param(
+                "both",
+                [("2.0.0", "server"), ("2.1.0", "client"), ("3.0.0", "both")],
+                [_dep("lib", version_range=">=3.0.0", conflict=True)],
+                ["lib 2.0.0", "lib 2.1.0"],
+                id="the-one-for-both-is-broken",
             ),
         ],
     )
@@ -1445,6 +1455,7 @@ class TestResolveCatalogDeps:
         self,
         enabled_side: PluginSide,
         disabled: list[tuple[str, PluginSide]],
+        breaks: list[dict[str, object]],
         named: list[str],
     ) -> None:
         server = _server()
@@ -1452,6 +1463,10 @@ class TestResolveCatalogDeps:
             server_id=server.id,
             mod_identifier="app",
             dependencies=[_dep("lib", version_range=">=2.0.0")],
+        )
+        picky = replace(
+            _plugin(server_id=server.id, mod_identifier="picky", dependencies=breaks),
+            side="client",
         )
         libs = [
             replace(
@@ -1470,12 +1485,12 @@ class TestResolveCatalogDeps:
         plan = await resolve_closure(
             server_type="fabric",
             mc_version="1.20.4",
-            plugins=[app, *libs],
+            plugins=[app, picky, *libs],
             catalog=FakeCatalogProvider(),
         )
 
-        assert [(e.status, e.disabled_providers) for e in plan.entries] == [
-            ("needs_enable", tuple(named))
+        assert [(e.status, e.disabled_providers, e.blocked) for e in plan.entries] == [
+            ("needs_enable", tuple(named), False)
         ]
 
     @pytest.mark.parametrize("order", [1, -1], ids=["old-first", "app-first"])
