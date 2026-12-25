@@ -276,6 +276,10 @@ async def _resolve_sha512_content(
     in object storage since it was cached. The download is then written over any
     blob cached under its key. With ``rewrite`` the blob is written either way,
     which restarts its store time.
+
+    The published SHA-512 must be the catalog's own word. One a user sends is no
+    proof that they may read the jar, which another community may have uploaded:
+    :func:`_download_sha512_content` takes such a file.
     """
 
     if not file.sha512:
@@ -292,6 +296,20 @@ async def _resolve_sha512_content(
                     await ingest_into_cache(cache, cached, rewrite=True)
                 return cached, cached_sha256
             rewrite = True
+
+    return await _download_sha512_content(
+        catalog=catalog, cache=cache, file=file, rewrite=rewrite
+    )
+
+
+async def _download_sha512_content(
+    *,
+    catalog: CatalogProvider,
+    cache: PluginCacheStore,
+    file: CatalogFile,
+    rewrite: bool,
+) -> tuple[bytes, str]:
+    """Download ``file``, check its SHA-512 and store it in the cache."""
 
     content = await catalog.download_file(file.url)
     computed_hash = (await asyncio.to_thread(hashlib.sha512, content)).hexdigest()
