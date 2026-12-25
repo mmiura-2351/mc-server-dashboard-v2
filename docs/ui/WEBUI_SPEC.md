@@ -66,7 +66,7 @@ needs only membership.
 | POST | `/auth/login` | username + password → `{access_token, token_type}` (bearer); refresh token via cookie only. |
 | POST | `/auth/session` | refresh cookie → `{access_token}` only; non-rotating bootstrap (7.1). |
 | POST | `/auth/refresh` | refresh token → new access token (rotates). The cookie's successor comes back in the cookie only; a token sent in the body gets its successor in the body (AUTH_API.md Section 3). |
-| POST | `/auth/logout` | invalidates the refresh token. |
+| POST | `/auth/logout` | `{user_id}` → invalidates the refresh token, unless it is another user's (7.1). |
 | GET / PATCH / DELETE | `/users/me` | Profile read / update (username, email) / account deletion. |
 | PUT | `/users/me/password` | Change password (current + new). |
 | GET / DELETE | `/users/me/sessions[/{id}]` | List the caller's sessions / revoke one, or every one but the current ([AUTH_API.md](../app/AUTH_API.md) Section 7). The account page does not offer them (Section 8). |
@@ -1569,7 +1569,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   is open, and Save waits for its answer (#5528).
 - Files dropped anywhere on the listing go to the folder on screen, on a
   folder's row too (#5593). A paste or a drop asks before it replaces a file of
-  that folder.
+  that folder, one that a drop or a paste still running has stored included: it
+  is listed once it is stored, and so is a folder that a drop has created, also
+  when a read of the listing sent before that answers later (#5626).
   While that folder's listing is loading or has failed, what it would replace is
   not known, so it uploads nothing and says so (#5571). A paste, a drop and an
   upload may run at once: each question is asked in turn, and its answer counts
@@ -2184,7 +2186,9 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   every tab, so a refresh may answer for another user, who has signed in in
   another tab since. The token's `sub` claim says so: the tab does not adopt
   the token or send the request again, and ends its own session as a logout
-  does, without ending the other user's (#5588). The httpOnly refresh cookie a
+  does, without ending the other user's (#5588). Nor does Log out in such a tab: it
+  sends the tab's user, and the API leaves another user's session and cookie alone
+  (#5633). The httpOnly refresh cookie a
   late response sets is applied by the browser and is outside the webui's
   control; the API makes it harmless instead: logout revokes the session's whole
   rotation chain, so a successor delivered after logout is already dead and the
@@ -2212,13 +2216,14 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   - **4403 / 4404 mid-stream** (a grant or permission revoked, the member
     removed, the server or community deleted): not an auth problem, so no
     refresh, and every reconnect would be refused at the handshake. The
-    client stops reconnecting for good and resets the page's resource query —
+    client stops reconnecting and resets the page's resource query —
     the server detail, or the dashboard's servers list (refetching the
     communities list too, which drops a community the user left) — so the
     page shows its own no-access / not-found state instead of a cached copy.
+    It connects again once a read of that resource succeeds, which says that
+    the user has access again (#5510, #5629).
     The dashboard treats a 403 or a 404 on its servers list as the same loss,
-    since the API runs the same two checks for both, and connects again once a
-    read of that list succeeds (#5510).
+    since the API runs the same two checks for both.
   - **1013** (Try Again Later: the API's database could not answer, Section
     2.6) and any other close: an ordinary backoff reconnect with the same token.
   - **Repeated failed handshakes.** A handshake the API refuses reaches the
