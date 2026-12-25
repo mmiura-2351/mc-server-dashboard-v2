@@ -115,7 +115,8 @@ confirmed, and still raises.
 A schedule edited or deleted mid-run: the runner claims a due schedule just before it
 dispatches it, re-reading the row under ``SELECT ... FOR UPDATE`` in a short
 transaction, which waits for a delete or edit still in flight. One deleted, disabled or
-rescheduled since the poll is not dispatched. The transaction that records the run locks
+rescheduled since the poll is not dispatched, and one edited in another way runs as
+edited. The transaction that records the run locks
 the row too: a delete arriving meanwhile waits for it and cascades the run away, and one
 that committed earlier leaves nothing to record on, though the action is still audited.
 Neither lock is held across the dispatch: start, stop and backup can take minutes, and a
@@ -788,6 +789,8 @@ class RunScheduleTick:
                 schedule.id.value,
             )
             return
+        # An edit since the poll that kept the occurrence applies to this run.
+        schedule = current
         # A warning step still unsent now will not fire, as the warning pass lists only
         # occurrences still ahead: its window fell between two coarse ticks, a restart
         # lost the sent-state, or the step was held while its server stayed
