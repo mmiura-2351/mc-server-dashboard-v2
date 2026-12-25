@@ -249,6 +249,12 @@ ignores the length): it is bounded by streamed size only. An edit's `content_bas
 refused 413 `file_too_large` before it is decoded; one that decodes to more than
 4 MiB is refused the same way after.
 
+Every 413 of the API carries a reason. One without comes from a proxy in front
+of it, such as the tunnel's cap of about 100 MB, so the uploads (files, plugins,
+resource packs, backups, imports and modpacks) say that the upload was refused
+as too large before it reached the dashboard, and name no limit of the API's
+(#5752, #5758).
+
 **A body sent without a credential is held to 64 KiB.** The credential is
 checked from the request's headers alone, before its body is read. A valid user
 access token or the Worker credential keeps the route's limit above. Any other

@@ -106,6 +106,11 @@ describe("pluginErrorPresentation", () => {
       "plugins.error.tooLarge",
     ],
     [
+      "tells a proxy's cap on an upload apart (#5758)",
+      new ApiError(413, undefined),
+      "common.uploadRefusedByProxy",
+    ],
+    [
       "maps a jar refused for want of a credential to the lapsed session",
       new ApiError(413, { reason: "credential_required_for_body" }),
       "login.sessionExpired",

@@ -140,6 +140,11 @@ describe("fileOperationErrorPresentation", () => {
       { key: "files.error.fileTooLarge" },
     ],
     [
+      "tells a proxy's cap on an upload apart (#5758)",
+      new ApiError(413, undefined),
+      { key: "common.uploadRefusedByProxy" },
+    ],
+    [
       "maps a body refused for want of a credential to the lapsed session",
       new ApiError(413, { reason: "credential_required_for_body" }),
       { key: "login.sessionExpired" },
