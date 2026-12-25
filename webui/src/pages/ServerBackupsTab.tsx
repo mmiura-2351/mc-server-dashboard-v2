@@ -937,11 +937,9 @@ function RestoreDialog({
     onSuccess: () => {
       showToast(t("backups.restored"), "success");
       onDone();
-      onClose();
     },
     onError: (error) => {
       if (onForbidden(error)) {
-        onClose();
         return;
       }
       const problem = error instanceof ApiError ? error : undefined;
@@ -949,7 +947,6 @@ function RestoreDialog({
       if (problem?.reason === "not_found") {
         showToast(t("backups.error.gone"), "error");
         onDone();
-        onClose();
         return;
       }
       if (problem?.reason === "working_set_corrupt") {
@@ -961,7 +958,6 @@ function RestoreDialog({
       // would take past 4 MiB is not recorded, and its row stays as it was.
       if (problem?.reason === "backup_unreadable") {
         onDone();
-        onClose();
       }
       showToast(
         t(
@@ -977,6 +973,24 @@ function RestoreDialog({
       );
     },
   });
+
+  // The callbacks of a `mutate` call do not run once the dialog has closed, so an
+  // answer never closes another backup's dialog, opened since.
+  const sendRestore = () =>
+    restore.mutate(undefined, {
+      onSuccess: onClose,
+      onError: (error) => {
+        // The rest of the errors leave a retry open.
+        if (
+          error instanceof ApiError &&
+          (error.status === 403 ||
+            error.reason === "not_found" ||
+            error.reason === "backup_unreadable")
+        ) {
+          onClose();
+        }
+      },
+    });
 
   // A lifecycle stop: its toasts name the server, as the header's do, and word
   // its failures as the header's do, a held server's apart.
@@ -1031,7 +1045,7 @@ function RestoreDialog({
                 held
               }
               aria-describedby={held ? heldId : undefined}
-              onClick={() => restore.mutate()}
+              onClick={sendRestore}
             >
               {t(
                 quarantined
