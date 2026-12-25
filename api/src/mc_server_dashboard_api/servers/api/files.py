@@ -137,7 +137,11 @@ from mc_server_dashboard_api.http_body_limit import (
 from mc_server_dashboard_api.http_content_disposition import content_disposition
 from mc_server_dashboard_api.http_datetime import UtcDatetime
 from mc_server_dashboard_api.http_head import head_response
-from mc_server_dashboard_api.http_problem import ProblemException, problem
+from mc_server_dashboard_api.http_problem import (
+    INSUFFICIENT_STORAGE_REASON,
+    ProblemException,
+    problem,
+)
 from mc_server_dashboard_api.http_streaming import (
     ClosingStreamingResponse,
     aclose_stream,
@@ -185,6 +189,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     FileAlreadyExistsError,
     FileOriginNotRecordedError,
     FileTooLargeError,
+    InsufficientStorageError,
     InvalidFilePathError,
     InvalidVersionIdError,
     LifecycleLockLostError,
@@ -961,6 +966,11 @@ async def upload_file(
     nothing written; sending it again shortly is the remedy. An upload without
     ``extract`` is never refused this way.
 
+    **A full temporary directory.** With ``extract=true`` the members are decompressed
+    into the API's temporary directory before the first write. When that directory fills
+    (``ENOSPC``, or ``EDQUOT`` for a quota), the upload is 507 ``insufficient_storage``,
+    with nothing written, and the API logs a WARNING.
+
     **A name no file can carry.** The part's filename names the file written under
     ``path``, so one that is blank, carries a control character, a line or paragraph
     separator, a lone surrogate or a Unicode noncharacter, contains ``/`` or ``\\``, or
@@ -1007,6 +1017,12 @@ async def upload_file(
         raise _platform_managed_key(exc) from exc
     except FileTooLargeError as exc:
         raise _too_large() from exc
+    except InsufficientStorageError as exc:
+        # The temporary directory filled before anything was stored; the use case
+        # logged it.
+        raise problem(
+            status.HTTP_507_INSUFFICIENT_STORAGE, INSUFFICIENT_STORAGE_REASON
+        ) from exc
     except ContentDirProtectedError as exc:
         raise _conflict("content_dir_protected") from exc
     except FileAlreadyExistsError as exc:

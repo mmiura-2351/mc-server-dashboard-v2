@@ -638,11 +638,12 @@ class UploadBusyError(ServerError):
 
 
 class InsufficientStorageError(ServerError):
-    """The API's temporary directory filled while an import or a creation from a
-    modpack wrote the archive's members there, or the pack's downloads.
+    """The API's temporary directory filled while an import, a files upload's extract
+    or a creation from a modpack wrote the archive's members there, or the pack's
+    downloads, or while a resource-pack upload wrote a nested or repacked pack.
 
-    The disk or its quota is full (``ENOSPC`` or ``EDQUOT``), before the server
-    row is created, so nothing is left behind. An operator frees space, and the
+    The disk or its quota is full (``ENOSPC`` or ``EDQUOT``), before anything is
+    stored, so nothing is left behind. An operator frees space, and the
     same request then succeeds. The use case logs a WARNING naming the errno and
     the directory; the edge maps this to 507 ``insufficient_storage``.
     """
