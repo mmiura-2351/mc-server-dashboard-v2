@@ -7367,6 +7367,38 @@ describe("ServerFilesTab overwrite confirmation", () => {
     );
   });
 
+  it("takes no answer to the draft question from the later clicks of a double-click (#5649)", async () => {
+    const { editor, queryClient } = await openReadme("theirs");
+    fireEvent.change(editor, { target: { value: "DRAFT" } });
+    const stored = mockApi.get.getMockImplementation();
+    mockApi.get.mockImplementation((path: string) =>
+      path.includes("/files?path=readme.txt")
+        ? Promise.resolve({
+            path: "readme.txt",
+            content_base64: encodeUtf8Base64("theirs"),
+          })
+        : stored?.(path),
+    );
+    await act(() =>
+      queryClient.invalidateQueries({ queryKey: ["files", "content"] }),
+    );
+    await screen.findByText(t("files.changed.title"));
+    const discard = screen.getByRole("button", {
+      name: t("files.unsaved.discard"),
+    });
+
+    fireEvent.click(discard, { detail: 2 });
+    expect(screen.getByText(t("files.changed.title"))).toBeInTheDocument();
+    expect(editor).toHaveValue("DRAFT");
+
+    fireEvent.click(discard, { detail: 1 });
+    await waitFor(() =>
+      expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue(
+        "theirs",
+      ),
+    );
+  });
+
   it("keeps a question about the draft that a read made moot while a paste's waits (#5644)", async () => {
     const { editor, queryClient } = await openReadme();
     fireEvent.change(editor, { target: { value: "DRAFT" } });
