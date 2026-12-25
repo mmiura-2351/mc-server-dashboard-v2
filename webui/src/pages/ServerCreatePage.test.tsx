@@ -55,7 +55,10 @@ vi.mock("../permissions/ActiveCommunityProvider.tsx", () => ({
   useActiveCommunity: () => ({
     communityId: CID,
     setCommunityId: vi.fn(),
-    communities: [{ id: CID, name: "Sakura" }],
+    communities: [
+      { id: CID, name: "Sakura" },
+      { id: "c2", name: "Momiji" },
+    ],
   }),
 }));
 vi.mock("../permissions/useCan.ts", () => ({
@@ -1585,6 +1588,31 @@ describe("modpack tab (#4987)", () => {
     expect(form).toBeInstanceOf(FormData);
     expect((form.get("file") as File).name).toBe("pack.mrpack");
     expect(form.get("name")).toBe("packed");
+  });
+
+  it("starts another community's wizard empty, and leaves it there when a create ends (#5632)", async () => {
+    let answer = (_server: { id: string }) => {};
+    mockApi.post.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    renderPage();
+    await reachConfigStep();
+    fireEvent.click(
+      screen.getByRole("button", { name: t("serverCreate.create") }),
+    );
+
+    act(() => void go("/communities/c2/servers/new"));
+    expect(
+      await screen.findByText(t("serverCreate.typeHeading")),
+    ).toBeInTheDocument();
+    await act(async () => answer({ id: "s-new" }));
+
+    expect(lastPath).toBe("/communities/c2/servers/new");
+    expect(
+      await screen.findByText(t("serverCreate.created", { name: "survival" })),
+    ).toBeInTheDocument();
   });
 
   // The form left, and the request it sent answered after that.

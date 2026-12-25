@@ -1109,7 +1109,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
    the search for a large pack. A 503 `seed_failed` opens the server, as for
    a create or import.
 5. A create, an import or a modpack creation may end after the user has left
-   its form, for another tab of the wizard too. It then opens nothing: a toast
+   its form, for another tab of the wizard or another community's wizard too,
+   which starts empty (#5632). It then opens nothing: a toast
    says how it ended, a refusal of a field included, and the server list is
    read again (#5587).
 

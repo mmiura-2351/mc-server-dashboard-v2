@@ -123,7 +123,9 @@ export function ServerCreatePage() {
       </Chrome>
     );
   }
-  return <Wizard communityId={cid} />;
+  // Keyed by the community, so what is typed, and a create still in flight,
+  // belong to one community.
+  return <Wizard key={cid} communityId={cid} />;
 }
 
 function Chrome({ children }: { children: React.ReactNode }) {
