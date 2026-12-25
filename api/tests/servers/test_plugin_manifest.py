@@ -18,6 +18,8 @@ import json
 import logging
 import random
 import struct
+import time
+import tomllib
 import zipfile
 from collections.abc import Callable
 from typing import NoReturn
@@ -1080,6 +1082,50 @@ class TestInvalidJar:
     def test_unreadable_zip_raises(self, jar: bytes) -> None:
         with pytest.raises(InvalidModJarError):
             parse_manifest(jar, server_type="fabric")
+
+
+class TestManifestCost:
+    @pytest.mark.parametrize(
+        "toml",
+        [
+            pytest.param("a." * 10_000 + "a=1", id="one-dotted-key"),
+            pytest.param(
+                "[" + "a." * 600 + "a]\n" + "".join(f"k{i}=1\n" for i in range(2000)),
+                id="keys-below-a-dotted-header",
+            ),
+            pytest.param("".join(f"[t{i}]\n" for i in range(40_000)), id="too-long"),
+        ],
+    )
+    def test_a_costly_toml_manifest_is_not_parsed(
+        self, toml: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # ``tomllib``'s time and memory grow with the square of a dotted key's parts:
+        # the first manifest took 404 MiB from a jar of 179 bytes.
+        def parsed(raw: str) -> NoReturn:
+            raise AssertionError("a costly manifest was parsed")
+
+        monkeypatch.setattr(tomllib, "loads", parsed)
+        jar = _make_jar({"META-INF/mods.toml": toml})
+
+        assert parse_manifest(jar, server_type="forge") == ParsedManifest.empty()
+
+    def test_a_long_continued_attribute_is_read_in_linear_time(self) -> None:
+        # Joining the lines one by one took about 7 s of CPU for this one.
+        jar = _make_jar(
+            {
+                "META-INF/mods.toml": _MOUSETWEAKS_TOML,
+                "META-INF/MANIFEST.MF": "A: "
+                + "x" * 2**19
+                + "\n"
+                + " a\n" * 2**17
+                + "Implementation-Version: 2.\n 26\n",
+            }
+        )
+
+        started = time.thread_time()
+        manifest = parse_manifest(jar, server_type="forge")
+        assert time.thread_time() - started < 1
+        assert manifest.provided_versions["mousetweaks"] == ["2.26"]
 
 
 class TestZipSafety:
