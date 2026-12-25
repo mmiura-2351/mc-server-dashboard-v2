@@ -20,6 +20,7 @@ import {
 import type { StructuredPatchHunk } from "diff";
 import { zip } from "fflate";
 import {
+  type ReactNode,
   useCallback,
   useEffect,
   useId,
@@ -3187,22 +3188,24 @@ function Viewer({
           }
         />
       )}
-      <SimpleConfirmDialog
-        open={questionOpen}
-        title={t(
-          question === "unread"
-            ? "files.unreadUnderDraft.title"
-            : "files.changed.title",
-        )}
-        body={t(
-          question === "unread"
-            ? "files.unreadUnderDraft.body"
-            : "files.changed.body",
-        )}
-        confirmLabel={t("files.unsaved.discard")}
-        onConfirm={discardDraft}
-        onClose={keepDraft}
-      />
+      <FirstClickOnly>
+        <SimpleConfirmDialog
+          open={questionOpen}
+          title={t(
+            question === "unread"
+              ? "files.unreadUnderDraft.title"
+              : "files.changed.title",
+          )}
+          body={t(
+            question === "unread"
+              ? "files.unreadUnderDraft.body"
+              : "files.changed.body",
+          )}
+          confirmLabel={t("files.unsaved.discard")}
+          onConfirm={discardDraft}
+          onClose={keepDraft}
+        />
+      </FirstClickOnly>
       {current === null && !isText ? (
         contentTooLarge ? (
           <p className="field-error">
@@ -4473,6 +4476,22 @@ function PromptDialog({
   );
 }
 
+// A question that opens as soon as the dialog in front closes may open under a
+// double-click on that dialog's button. The browser counts the clicks of one run,
+// so a later one is not an answer.
+function FirstClickOnly({ children }: { children: ReactNode }) {
+  const ignoreRepeatedClick = (event: React.MouseEvent) => {
+    if (event.detail > 1 && (event.target as Element).closest("button")) {
+      event.stopPropagation();
+    }
+  };
+  return (
+    <div style={{ display: "contents" }} onClickCapture={ignoreRepeatedClick}>
+      {children}
+    </div>
+  );
+}
+
 function OverwriteConfirmDialog({
   fileName,
   showApplyAll,
@@ -4489,43 +4508,45 @@ function OverwriteConfirmDialog({
   const [applyAll, setApplyAll] = useState(false);
 
   return (
-    <Modal
-      open
-      title={t("files.overwrite.title")}
-      onClose={onCancel}
-      footer={
-        <>
-          <button type="button" className="btn ghost" onClick={onCancel}>
-            {t("common.cancel")}
-          </button>
-          <button
-            type="button"
-            className="btn"
-            onClick={() => onSkip(applyAll)}
-          >
-            {t("files.overwrite.skip")}
-          </button>
-          <button
-            type="button"
-            className="btn primary"
-            onClick={() => onOverwrite(applyAll)}
-          >
-            {t("files.overwrite.overwrite")}
-          </button>
-        </>
-      }
-    >
-      <p>{t("files.overwrite.body", { name: fileName })}</p>
-      {showApplyAll && (
-        <label className="field">
-          <input
-            type="checkbox"
-            checked={applyAll}
-            onChange={(e) => setApplyAll(e.target.checked)}
-          />
-          {t("files.overwrite.applyAll")}
-        </label>
-      )}
-    </Modal>
+    <FirstClickOnly>
+      <Modal
+        open
+        title={t("files.overwrite.title")}
+        onClose={onCancel}
+        footer={
+          <>
+            <button type="button" className="btn ghost" onClick={onCancel}>
+              {t("common.cancel")}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => onSkip(applyAll)}
+            >
+              {t("files.overwrite.skip")}
+            </button>
+            <button
+              type="button"
+              className="btn primary"
+              onClick={() => onOverwrite(applyAll)}
+            >
+              {t("files.overwrite.overwrite")}
+            </button>
+          </>
+        }
+      >
+        <p>{t("files.overwrite.body", { name: fileName })}</p>
+        {showApplyAll && (
+          <label className="field">
+            <input
+              type="checkbox"
+              checked={applyAll}
+              onChange={(e) => setApplyAll(e.target.checked)}
+            />
+            {t("files.overwrite.applyAll")}
+          </label>
+        )}
+      </Modal>
+    </FirstClickOnly>
   );
 }

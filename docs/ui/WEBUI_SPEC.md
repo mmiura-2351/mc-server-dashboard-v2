@@ -1580,7 +1580,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   upload may run at once: each question is asked in turn, and its answer counts
   only for the one that asked (#5574). An overwrite question waits while any
   other dialog of the tab is open, the question about a draft included, and
-  opens once the user has closed it (#5627, #5644). Each shows a progress bar of its
+  opens once the user has closed it (#5627, #5644). A double-click on that
+  dialog's button does not answer the question that opens under it, nor the
+  question about a draft that opens in the same way (#5649). Each
+  shows a progress bar of its
   own with the file's name, and its Cancel stops that upload alone (#5625). The
   files of a drop share one bar, and a paste shows one for each file in turn;
   Cancel there also stops the files not yet sent. Every page that uploads shows
