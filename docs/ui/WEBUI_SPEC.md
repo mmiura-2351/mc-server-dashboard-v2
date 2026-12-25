@@ -2453,8 +2453,8 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   An error may show a line under its message: an API
   `detail`, the API's own English text, shown as it is, marked as English and
   never translated. Only the Files and Backups `invalid_archive` toasts, the
-  JAR GC's `store_not_owned` toast and the dashboard's schedule notices carry
-  one (6.6, 6.7, 6.12, 6.13). An error
+  Backups `backup_unreadable` toast, the JAR GC's `store_not_owned` toast and
+  the dashboard's schedule notices carry one (6.6, 6.7, 6.12, 6.13). An error
   counts as raised again only with the same line. A
   toast is at most 32rem wide, never wider than the screen less 2rem, and its
   message wraps anywhere; the stack is at most the
