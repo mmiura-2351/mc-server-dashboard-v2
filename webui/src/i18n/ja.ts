@@ -1684,6 +1684,8 @@ export const ja: Record<TranslationKey, string> = {
     "メンバー、サーバー、および少なくとも1つの権限を選択してください。",
   "communitySettings.grants.createError":
     "権限付与を作成できませんでした。もう一度お試しください。",
+  "communitySettings.grants.targetGone":
+    "そのメンバーかサーバーはもう存在しません。",
   "communitySettings.grants.errGrantExists":
     "このメンバーにはこのサーバーの権限付与がすでにあります。別の権限を付与するには、先にそれを取り消してください。",
 
