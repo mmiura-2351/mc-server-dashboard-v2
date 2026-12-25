@@ -4717,6 +4717,10 @@
             "title": "Depends On",
             "type": "string"
           },
+          "exclusive_ranges": {
+            "title": "Exclusive Ranges",
+            "type": "boolean"
+          },
           "mod_id": {
             "title": "Mod Id",
             "type": "string"
@@ -4734,7 +4738,8 @@
           "mod_id",
           "depends_on",
           "version_range",
-          "present_version"
+          "present_version",
+          "exclusive_ranges"
         ],
         "title": "VersionUnsatisfiedResponse",
         "type": "object"

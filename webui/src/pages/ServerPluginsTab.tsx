@@ -989,9 +989,13 @@ function PluginValidationChecklist({
               key={`version-${finding.mod_id}-${finding.depends_on}`}
               className="field-error"
             >
-              {t("plugins.validation.versionUnsatisfied")
+              {t(
+                finding.exclusive_ranges
+                  ? "plugins.validation.exclusiveRanges"
+                  : "plugins.validation.versionUnsatisfied",
+              )
                 .replace("{mod}", () => nameOf(finding.mod_id))
-                .replace("{dependency}", () => finding.depends_on)
+                .replaceAll("{dependency}", () => finding.depends_on)
                 .replace("{range}", () => formatRange(finding.version_range))
                 .replace(" ()", "")
                 .replace("（）", "")

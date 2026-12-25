@@ -5642,6 +5642,8 @@ export interface components {
         VersionUnsatisfiedResponse: {
             /** Depends On */
             depends_on: string;
+            /** Exclusive Ranges */
+            exclusive_ranges: boolean;
             /** Mod Id */
             mod_id: string;
             /** Present Version */

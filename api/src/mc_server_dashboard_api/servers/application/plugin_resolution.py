@@ -303,7 +303,7 @@ def resolve_dependencies(
     provided = provided_set(plugins)
     entries: list[ResolutionEntry] = []
     for dep in _required_deps(plugins):
-        if provided.satisfies(dep.identifier, dep.version_range, loader):
+        if provided.satisfies(dep.identifier, [dep.version_range], loader):
             entries.append(
                 ResolutionEntry(
                     dep.identifier,
@@ -683,12 +683,14 @@ class _Need:
     """Whether only an enabled provider counts: the requirer is enabled."""
     on_server: bool
     """Whether a ``client`` provider does not count: the requirer is not ``client``."""
+    on_player: bool
+    """Whether the requirer loads on a player's machine too: it is not ``server``."""
     version_range: str = ""
 
 
 #: An import is enabled once installed, and is planned for the server. Its deps are
 #: catalog ones, which carry no range.
-_IMPORT_NEED = _Need(enabled=True, on_server=True)
+_IMPORT_NEED = _Need(enabled=True, on_server=True, on_player=True)
 
 
 def _needs(
@@ -702,14 +704,14 @@ def _needs(
 
     needs: dict[tuple[DependencyKind, str], list[_Need]] = {}
     for plugin in sorted(plugins, key=lambda p: not p.enabled):
-        on_server = plugin.side != "client"
+        on_server, on_player = plugin.side != "client", plugin.side != "server"
         for edge in _frontier_from_plugin(plugin, depth=0, required_by=None):
             needs.setdefault(edge.key, []).append(
-                _Need(plugin.enabled, on_server, edge.version_range)
+                _Need(plugin.enabled, on_server, on_player, edge.version_range)
             )
         for dep in required_catalog_deps(plugin):
             needs.setdefault(("catalog", dep.project_id), []).append(
-                _Need(plugin.enabled, on_server)
+                _Need(plugin.enabled, on_server, on_player)
             )
     return needs
 
@@ -776,6 +778,10 @@ def _not_provided(
     A need no copy is there for is one. Where there is a copy, only the range of an
     enabled requirer is read, if there is one: a plugin that is not loaded does not
     decide the version of one that is.
+
+    A loader loads one copy of an id. So where no one copy meets all the enabled
+    requirers that load in one place, the server or a player's machine, all of those
+    are unmet, and what is added has to meet them all.
     """
 
     any_enabled = any(need.enabled for need in needs)
@@ -786,9 +792,21 @@ def _not_provided(
             return False
         if dep.is_catalog_edge or (any_enabled and not need.enabled):
             return True
-        return provided.satisfies(dep.identifier, need.version_range, range_loader)
+        return provided.satisfies(dep.identifier, [need.version_range], range_loader)
 
-    return [need for need in needs if not is_met(need)]
+    unmet = [need for need in needs if not is_met(need)]
+    if not dep.is_catalog_edge:
+        enabled = [need for need in needs if need.enabled]
+        for provided, together in (
+            (installed.on_server, [need for need in enabled if need.on_server]),
+            (installed.everywhere, [need for need in enabled if need.on_player]),
+        ):
+            ranges = [need.version_range for need in together]
+            if together and not provided.satisfies(
+                dep.identifier, ranges, range_loader
+            ):
+                unmet += together
+    return [need for need in needs if need in unmet]
 
 
 def _ranges(needs: list[_Need]) -> list[str]:
@@ -929,7 +947,7 @@ def _missing_entry(
     if (
         not to_move
         and will_import is not None
-        and any(need.on_server for need in missing.unmet)
+        and _unmet_on_server(missing, plugins, range_loader)
         and not server_side(copies)
     ):
         to_move = copies
@@ -945,9 +963,8 @@ def _missing_entry(
         plugin
         for plugin in copies
         if dep.identifier in (plugin.mod_identifier, *plugin.provides)
-        and not all(
-            provided_set([plugin]).satisfies(dep.identifier, text, range_loader)
-            for text in missing.ranges
+        and not provided_set([plugin]).satisfies(
+            dep.identifier, missing.ranges, range_loader
         )
     ]
     if not outside:
@@ -957,6 +974,46 @@ def _missing_entry(
             return dep.entry("needs_server_side", client_providers=_names(to_move))
         return dep.entry("unresolvable")
     return dep.entry("needs_other_version", out_of_range_providers=_names(outside))
+
+
+def _unmet_on_server(
+    missing: _Missing, plugins: list[ServerPlugin], range_loader: str
+) -> bool:
+    """Whether the dep is unmet on the server, and not only on players' machines."""
+
+    needs = [replace(need, on_player=False) for need in missing.needs if need.on_server]
+    project = missing.found.project if missing.found else None
+    installed = _Installed.of(plugins)
+    return bool(_not_provided(missing.dep, needs, installed, range_loader, project))
+
+
+def _on_the_same_mod(
+    item: _Missing, others: list[_Missing], plugins: list[ServerPlugin]
+) -> _Missing | None:
+    """The one of ``others`` that is on the mod of the catalog dep ``item``, if any.
+
+    It is by its project, or by a mod id: a slug of the project, or the id of an
+    installed copy of it.
+    """
+
+    project = item.found.project if item.found else None
+    ids = {item.dep.identifier, *item.dep.slugs}
+    if project is not None:
+        ids.add(project.slug)
+    ids |= {
+        plugin.mod_identifier
+        for plugin in plugins
+        if plugin.source_project_id == item.dep.identifier and plugin.mod_identifier
+    }
+    for other in others:
+        other_project = other.found.project if other.found else None
+        if other.dep.identifier in ids or (
+            project is not None
+            and other_project is not None
+            and project.project_id == other_project.project_id
+        ):
+            return other
+    return None
 
 
 def _names(plugins: list[ServerPlugin]) -> tuple[str, ...]:
@@ -1014,11 +1071,11 @@ async def resolve_closure(
     Walks deps-of-deps breadth-first from the installed set: at each level every
     unvisited required dep is classified, and a missing one is enriched with a
     Modrinth ``will_import``, whose own required deps are queued at the next depth.
-    A project is imported at one version, in the ranges of all its requirers that the
-    installed plugins do not meet. A range that no version is in is left out of that,
-    and gets an ``unresolvable`` entry beside the dep's other one. A dep is classified
-    at most once, and the walk stops expanding at :data:`MAX_RESOLUTION_DEPTH`. After
-    the walk,
+    A project is imported at one version, in the ranges of all its requirers, unless
+    the installed plugins meet all of those that load in one place. A range that no
+    version is in is left out of that, and gets an ``unresolvable`` entry beside the
+    dep's other one. A dep is classified at most once, and the walk stops expanding at
+    :data:`MAX_RESOLUTION_DEPTH`. After the walk,
     :func:`_block_and_prune` runs conflict detection over the closure.
     """
 
@@ -1047,6 +1104,9 @@ async def resolve_closure(
     # Per project, the ranges its version must be in. Only manifest deps have one,
     # and those are all at depth 0, so a later level adds none.
     project_ranges: dict[str, set[str]] = {}
+
+    # The manifest deps whose requirers no one copy meets.
+    exclusive: list[_Missing] = []
 
     frontier: list[_FrontierDep] = []
     for plugin in plugins:
@@ -1106,7 +1166,7 @@ async def resolve_closure(
                     text
                     for text in not_offered
                     if not installed.everywhere.satisfies(
-                        dep.identifier, text, range_loader
+                        dep.identifier, [text], range_loader
                     )
                 ]
                 if not impossible:
@@ -1168,6 +1228,14 @@ async def resolve_closure(
                     exclusive_ranges=found is None
                     or found.pick(item.ranges, range_loader) is None,
                 )
+                if entry.exclusive_ranges:
+                    exclusive.append(item)
+            if item.dep.is_catalog_edge and (
+                same_mod := _on_the_same_mod(item, exclusive, plugins)
+            ):
+                # No copy of the mod lets the server start, so none is offered.
+                dep = replace(item.dep, version_range=_joined(same_mod.ranges))
+                entry = replace(dep.entry("unresolvable"), exclusive_ranges=True)
             if item.left_out and entry.status == "unresolvable":
                 text = _joined(sorted({*item.ranges, *item.left_out}))
                 entries.append(replace(entry, required_range=text))

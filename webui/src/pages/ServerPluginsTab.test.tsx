@@ -203,6 +203,31 @@ describe("ServerPluginsTab validation checklist", () => {
     });
   });
 
+  it("says that only one copy of a dependency is loaded", async () => {
+    mockGets({
+      plugins: [plugin()],
+      validation: {
+        ...EMPTY_VALIDATION,
+        version_unsatisfied: [
+          {
+            mod_id: "sodium",
+            depends_on: "lib",
+            version_range: "<2.0.0",
+            present_version: "1.0.0, 2.0.0",
+            exclusive_ranges: true,
+          },
+        ],
+      },
+    });
+    renderTab();
+
+    expect(
+      await screen.findByText(
+        "Sodium requires lib (<2.0.0). Others require versions outside that range, and only one copy of lib is loaded. Installed: 1.0.0, 2.0.0.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("reports a missing Modrinth catalog dependency by its title", async () => {
     mockGets({
       plugins: [

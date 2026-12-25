@@ -1452,11 +1452,16 @@ class TestResolveCatalogDeps:
             (e.dep_identifier, e.status, e.disabled_providers) for e in plan.entries
         ] == [("lib", "needs_enable", ("lib",))]
 
+    @pytest.mark.parametrize(
+        ("side", "status"),
+        [("server", "already_satisfied"), ("both", "unresolvable")],
+    )
     @pytest.mark.parametrize("order", [1, -1], ids=["hud-first", "srv-first"])
-    async def test_each_enabled_requirer_is_judged_by_its_own_range(
-        self, order: int
+    async def test_requirers_that_load_together_need_one_copy(
+        self, order: int, side: PluginSide, status: str
     ) -> None:
         # hud, on the client, has the older y it needs, and srv the newer one it does.
+        # A player's machine loads both when srv is for clients too.
         server = _server()
         hud = replace(
             _plugin(
@@ -1467,12 +1472,15 @@ class TestResolveCatalogDeps:
             ),
             side="client",
         )
-        srv = _plugin(
-            server_id=server.id,
-            mod_identifier="srv",
-            version="2.0.0",
-            provides=["y"],
-            dependencies=[_dep("y", version_range=">=2.0.0")],
+        srv = replace(
+            _plugin(
+                server_id=server.id,
+                mod_identifier="srv",
+                version="2.0.0",
+                provides=["y"],
+                dependencies=[_dep("y", version_range=">=2.0.0")],
+            ),
+            side=side,
         )
 
         plan = await resolve_closure(
@@ -1482,8 +1490,8 @@ class TestResolveCatalogDeps:
             catalog=FakeCatalogProvider(),
         )
 
-        assert [(e.dep_identifier, e.status) for e in plan.entries] == [
-            ("y", "already_satisfied")
+        assert [(e.status, e.exclusive_ranges) for e in plan.entries] == [
+            (status, status == "unresolvable")
         ]
 
     @pytest.mark.parametrize(
@@ -1802,6 +1810,119 @@ class TestResolveCatalogDeps:
         assert [
             (e.status, e.required_range, e.exclusive_ranges) for e in plan.entries
         ] == [("unresolvable", "<2.0.0 & >=3.0.0", True)]
+
+    @pytest.mark.parametrize(
+        ("libs", "catalog_dep", "offered", "entries"),
+        [
+            pytest.param(
+                [("bundle", "2.0.0", "both")],
+                False,
+                ["1.0.0", "2.0.0"],
+                [("manifest", "unresolvable", True)],
+                id="an-import",
+            ),
+            pytest.param(
+                [("lib", "1.0.0", "both"), ("lib", "2.0.0", "client")],
+                False,
+                [],
+                [("manifest", "unresolvable", True)],
+                id="a-move",
+            ),
+            pytest.param(
+                [("lib", "1.0.0", "both"), ("lib", "2.0.0", "both")],
+                False,
+                [],
+                [("manifest", "unresolvable", True)],
+                id="two-copies",
+            ),
+            pytest.param(
+                [("bundle", "2.0.0", "client")],
+                True,
+                ["1.0.0"],
+                [
+                    ("manifest", "unresolvable", True),
+                    ("catalog", "unresolvable", True),
+                ],
+                id="a-move-for-a-catalog-dependency",
+            ),
+            pytest.param(
+                [("lib", "1.0.0", "client"), ("lib", "2.0.0", "client")],
+                True,
+                [],
+                [
+                    ("manifest", "unresolvable", True),
+                    ("catalog", "unresolvable", True),
+                ],
+                id="a-catalog-dependency-that-modrinth-does-not-have",
+            ),
+            pytest.param(
+                [("lib", "1.0.0", "both"), ("bundle", "1.5.0", "client")],
+                False,
+                [],
+                [("manifest", "already_satisfied", False)],
+                id="one-copy-meets-both",
+            ),
+        ],
+    )
+    async def test_one_copy_has_to_meet_every_requirer(
+        self,
+        libs: list[tuple[str, str, PluginSide]],
+        catalog_dep: bool,
+        offered: list[str],
+        entries: list[tuple[str, str, bool]],
+    ) -> None:
+        # old needs lib <2.0.0, and new >=2.0.0, or >=1.0.0 in the last case.
+        server = _server()
+        minimum = ">=1.0.0" if entries[0][1] == "already_satisfied" else ">=2.0.0"
+        plugins = [
+            _plugin(
+                server_id=server.id,
+                mod_identifier=mod_id,
+                dependencies=[_dep("lib", version_range=version_range)],
+            )
+            for mod_id, version_range in (("old", "<2.0.0"), ("new", minimum))
+        ]
+        if catalog_dep:
+            plugins.append(
+                _plugin(
+                    server_id=server.id,
+                    mod_identifier="app",
+                    source=PluginSource.MODRINTH,
+                    source_project_id="APP",
+                    catalog_dependencies=[_catalog_dep("LIB")],
+                )
+            )
+        plugins += [
+            replace(
+                _plugin(
+                    server_id=server.id,
+                    mod_identifier=mod_id,
+                    version=version,
+                    provides=[] if mod_id == "lib" else ["lib"],
+                    source_project_id="LIB" if mod_id == "lib" else None,
+                ),
+                side=side,
+            )
+            for mod_id, version, side in libs
+        ]
+        catalog = FakeCatalogProvider()
+        if offered:
+            catalog.seed_project(
+                _project(project_id="LIB", slug="lib"),
+                versions=[
+                    _version(version_id=number, version_number=number)
+                    for number in offered
+                ],
+            )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=plugins,
+            catalog=catalog,
+        )
+
+        assert [(e.kind, e.status, e.exclusive_ranges) for e in plan.entries] == entries
 
     async def test_a_copy_that_does_not_provide_the_dependency_does_not_hide_a_move(
         self,
