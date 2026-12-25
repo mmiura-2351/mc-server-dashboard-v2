@@ -17,7 +17,7 @@ import logging
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field, fields, replace
-from typing import cast
+from typing import Any, cast
 
 import pytest
 
@@ -3890,6 +3890,42 @@ async def test_a_start_of_a_held_server_failed_and_names_why(
     assert env.uow.servers.by_id[server.id].desired_state is DesiredState.STOPPED
     assert _runs(env, schedule) == [ScheduleRunOutcome.FAILURE]
     assert _run_details(env, schedule) == [detail]
+
+
+@pytest.mark.parametrize(
+    ("missing", "detail"),
+    [
+        ({"file_store": FakeFileStore()}, "eula_not_accepted"),
+        ({"jar_provisioner": FakeJarProvisioner(fail=True)}, "jar_unavailable"),
+    ],
+    ids=["eula", "jar"],
+)
+async def test_a_start_refused_for_something_missing_names_it_in_run_and_notice(
+    missing: dict[str, Any], detail: str
+) -> None:
+    # The run and the notice carry the reason the HTTP start answers.
+    env = _env(control_plane=FakeControlPlane(place_to=_WORKER))
+    make_execute = env.runner.make_execute
+
+    def refused() -> ExecuteScheduleAction:
+        execute = make_execute()
+        return replace(execute, start_server=replace(execute.start_server, **missing))
+
+    env.runner.make_execute = refused
+    server = _stopped_server()
+    schedule = _schedule(
+        server,
+        action=ScheduleAction.START,
+        next_run_at=_NOW - dt.timedelta(seconds=10),
+    )
+    env.uow.servers.seed(server)
+    env.uow.schedules.seed(schedule)
+
+    await env.runner.tick()
+
+    assert _rows(env, schedule) == [(ScheduleRunOutcome.FAILURE, detail)]
+    [notice] = env.notifier.notifications
+    assert detail in notice
 
 
 async def test_a_start_the_worker_refused_failed() -> None:

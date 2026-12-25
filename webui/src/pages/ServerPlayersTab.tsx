@@ -12,6 +12,7 @@ import { type TranslationKey, t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
+import { serverKey } from "./serverKey.ts";
 
 type GroupResponse = components["schemas"]["GroupResponse"];
 type GameSessionResponse = components["schemas"]["GameSessionResponse"];
@@ -136,6 +137,19 @@ function GroupsView({ communityId, serverId, can }: PlayersTabProps) {
     if (onForbidden(error)) {
       return;
     }
+    // Another member may have deleted the group, removed it from the server, or
+    // deleted the server. The page's own read tells of the last one; the
+    // attachments are read again whatever the answer.
+    if (error instanceof ApiError && error.reason === "not_found") {
+      showToast(t("communitySettings.groups.attachmentGone"), "error");
+      void queryClient.invalidateQueries({
+        queryKey: groupsKeys.list(communityId),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: serverKey(communityId, serverId),
+      });
+      return;
+    }
     showToast(t(playerErrorMessage(error)), "error");
   };
 
@@ -192,6 +206,7 @@ function GroupsView({ communityId, serverId, can }: PlayersTabProps) {
 
   const attachedGroups = attachedState.data;
   const attachedIds = new Set(attachedGroups.map((g) => g.id));
+  const communityState = classifyQueryResult(community);
   const communityGroups = community.data ?? [];
   const candidates = communityGroups.filter((g) => !attachedIds.has(g.id));
   const busy = attach.isPending || detach.isPending;
@@ -229,10 +244,12 @@ function GroupsView({ communityId, serverId, can }: PlayersTabProps) {
       {canManage && (
         <div className="card">
           <h2>{t("players.attachHeading")}</h2>
-          {community.isPending ? (
+          {communityState.kind === "pending" ? (
             // Until the community's groups resolve, the empty-state copy below
             // would misreport "no groups".
             <p className="sub">{t("players.loading")}</p>
+          ) : communityState.kind === "error" ? (
+            <p className="field-error">{t("players.loadError")}</p>
           ) : candidates.length === 0 ? (
             <p className="sub">
               {communityGroups.length === 0

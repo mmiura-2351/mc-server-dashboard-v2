@@ -32,6 +32,7 @@ interface FieldErrors {
 // register endpoint emits are enumerated in users.py (register_user).
 const REASON_KEY: Record<string, TranslationKey> = {
   too_short: "register.reason.too_short",
+  too_long: "register.reason.too_long_for_bcrypt",
   too_long_for_bcrypt: "register.reason.too_long_for_bcrypt",
   insufficient_complexity: "register.reason.insufficient_complexity",
   common_password: "register.reason.common_password",
@@ -41,6 +42,12 @@ const REASON_KEY: Record<string, TranslationKey> = {
   email_taken: "register.reason.email_taken",
   invalid_username: "register.reason.invalid_username",
   invalid_email: "register.reason.invalid_email",
+};
+
+// The refusals that no field can mend, shown in a toast.
+const FORM_REASON_KEY: Record<string, TranslationKey> = {
+  registration_disabled: "register.registrationDisabled",
+  registration_throttled: "register.registrationThrottled",
 };
 
 function fieldForReason(reason: string): keyof FieldErrors {
@@ -152,8 +159,11 @@ export function RegisterPage() {
           }
         }
       }
-      // Registration closed / throttled / anything unmapped: generic toast.
-      showToast(t("register.genericError"), "error");
+      const formKey =
+        err instanceof ApiError && err.reason !== undefined
+          ? FORM_REASON_KEY[err.reason]
+          : undefined;
+      showToast(t(formKey ?? "register.genericError"), "error");
       setSubmitting(false);
     }
   }

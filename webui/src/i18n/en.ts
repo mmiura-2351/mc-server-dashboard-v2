@@ -91,6 +91,9 @@ export const en = {
   "register.submitting": "Creating account…",
   "register.success": "Account created. Please sign in.",
   "register.genericError": "Could not create your account. Please try again.",
+  "register.registrationDisabled": "Registration is closed.",
+  "register.registrationThrottled":
+    "Too many registration attempts. Try again later.",
   "register.errPasswordMismatch": "Passwords do not match.",
   // Server-authoritative reason codes (AUTH_API.md 2; users.py register).
   "register.reason.too_short": "Password is too short.",
