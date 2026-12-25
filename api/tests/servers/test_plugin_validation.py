@@ -19,6 +19,7 @@ import uuid
 import zipfile
 from collections.abc import Callable, Mapping
 from dataclasses import replace
+from typing import Any
 
 import pytest
 
@@ -294,6 +295,19 @@ class TestVersionUnsatisfied:
         )
 
         assert result.version_unsatisfied == []
+
+    def test_a_disabled_copy_in_range_does_not_meet_an_enabled_plugin(self) -> None:
+        app = _plugin(mod_identifier="app", dependencies=[_needs("lib", ">=2.0.0")])
+        lib = _plugin(mod_identifier="lib", version="1.0.0")
+        newer = _plugin(mod_identifier="lib", version="2.0.0", enabled=False)
+        result = validate_plugin_set(
+            server_type="fabric", mc_version="1.21", plugins=[app, lib, newer]
+        )
+
+        assert [
+            (f.mod_id, f.depends_on, f.present_version)
+            for f in result.version_unsatisfied
+        ] == [("app", "lib", "1.0.0")]
 
     def test_forge_maven_interval_out_of_range_is_flagged(self) -> None:
         jei = _plugin(
@@ -638,10 +652,10 @@ class TestCopiesOfOneId:
         evaluated = 0
         satisfies = ProvidedSet.satisfies
 
-        def counted(self: ProvidedSet, *args: str) -> bool:
+        def counted(self: ProvidedSet, *args: Any, **kwargs: Any) -> bool:
             nonlocal evaluated
             evaluated += 1
-            return satisfies(self, *args)
+            return satisfies(self, *args, **kwargs)
 
         monkeypatch.setattr(ProvidedSet, "satisfies", counted)
 

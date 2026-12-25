@@ -1416,6 +1416,41 @@ class TestResolveCatalogDeps:
                 for dep in ("fabric-api", "P7dR8mSH")
             }
 
+    async def test_a_disabled_copy_in_range_is_enabled_beside_one_that_is_not(
+        self,
+    ) -> None:
+        server = _server()
+        app = _plugin(
+            server_id=server.id,
+            mod_identifier="app",
+            dependencies=[_dep("lib", version_range=">=2.0.0")],
+        )
+        libs = [
+            _plugin(
+                server_id=server.id,
+                mod_identifier="lib",
+                version=version,
+                display_name=f"lib {version}",
+                enabled=enabled,
+            )
+            for version, enabled in (
+                ("1.0.0", True),
+                ("1.5.0", False),
+                ("2.0.0", False),
+            )
+        ]
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=[app, *libs],
+            catalog=FakeCatalogProvider(),
+        )
+
+        assert [(e.status, e.disabled_providers) for e in plan.entries] == [
+            ("needs_enable", ("lib 2.0.0",))
+        ]
+
     @pytest.mark.parametrize("order", [1, -1], ids=["old-first", "app-first"])
     async def test_a_disabled_requirers_range_does_not_replace_a_copy_to_enable(
         self, order: int
