@@ -803,7 +803,7 @@ export const en = {
   "serverDetail.error.retiredConfigKey":
     "backup_interval_hours is no longer supported — configure scheduled backups under Schedules.",
   "serverDetail.error.invalidMemoryLimit":
-    "The memory limit must be a whole number between 512 and 1048576 MiB.",
+    "The memory limit must be a whole number of at least 512 MiB, and no more than the maximum that this deployment allows.",
   "serverDetail.error.invalidCpuAllocation":
     "The CPU allocation must be a whole number between 100 and 128000 millicores.",
   // The API's config-blob guard, and its refusal of an unpaired surrogate
@@ -1528,7 +1528,7 @@ export const en = {
   "serverCreate.memoryLimitHint":
     "Maximum memory for this server, in MiB. Leave blank to use the default.",
   "serverCreate.memoryLimitRange":
-    "Enter a whole number between 512 and 1048576 MiB, or leave blank for the default.",
+    "Enter a whole number between 512 and {max} MiB, or leave blank for the default.",
   "serverCreate.cpuAllocationLabel": "CPU allocation (millicores)",
   "serverCreate.cpuAllocationDefault": "Auto",
   "serverCreate.cpuAllocationHint":
@@ -1561,7 +1561,7 @@ export const en = {
   "serverCreate.error.unknown_version":
     "That version is not available for this type.",
   "serverCreate.error.invalid_memory_limit":
-    "The memory limit must be a whole number between 512 and 1048576 MiB.",
+    "The memory limit must be a whole number of at least 512 MiB, and no more than the maximum that this deployment allows.",
   "serverCreate.error.invalid_cpu_allocation":
     "The CPU allocation must be a whole number between 100 and 128000 millicores.",
   "serverCreate.error.invalid_slug":
@@ -1593,6 +1593,9 @@ export const en = {
     "backup_interval_hours is no longer supported. Remove that override, and set up scheduled backups under Schedules once the server exists.",
   "serverCreate.error.catalog_unavailable":
     "The version catalog cannot be reached, so the version could not be checked. Please try again later.",
+  // 507: the API's temporary directory is full.
+  "serverCreate.error.insufficient_storage":
+    "The platform has no temporary disk space left for this, so no server was created. Ask a platform administrator to free some space.",
   "serverCreate.error.invalid_snapshot_interval":
     "snapshot_interval_seconds cannot be set from this form. Remove that override, and set it in the server's Settings once the server exists.",
   "serverCreate.genericError": "Could not create the server. Please try again.",
@@ -1981,6 +1984,8 @@ export const en = {
   "communitySettings.roles.errNameTaken": "That name is already taken.",
   "communitySettings.roles.errInvalidName": "That name is not allowed.",
   "communitySettings.roles.errPreset": "Preset roles cannot be changed.",
+  "communitySettings.roles.errChanged":
+    "Someone else has changed this role's permissions. Cancel, then edit the role again.",
   "communitySettings.roles.errGeneric":
     "Could not save the role. Please try again.",
   "communitySettings.roles.deleteError":
@@ -2120,6 +2125,7 @@ export const en = {
   "communitySettings.groups.nameEmpty": "Enter a group name.",
   "communitySettings.groups.errNameTaken":
     "A group with this name already exists.",
+  "communitySettings.groups.errInvalidName": "That name is not allowed.",
   "communitySettings.groups.created": "Group created.",
   "communitySettings.groups.renameDialogTitle": "Rename group",
   "communitySettings.groups.renameSubmit": "Save name",

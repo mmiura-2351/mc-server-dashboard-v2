@@ -333,11 +333,11 @@ class SetMemberRoles:
             )
             if not change.assigned and not change.unassigned:
                 return change  # idempotent: nothing to commit
+            if change.assigned:
+                check_gate(ceiling, _ROLE_MANAGE)
             if current != expected_role_ids:
                 raise MemberRolesChangedError(str(user_id.value))
 
-            if change.assigned:
-                check_gate(ceiling, _ROLE_MANAGE)
             conferred: set[Permission] = set()
             for role_id in change.assigned:
                 conferred |= roles[role_id].permissions

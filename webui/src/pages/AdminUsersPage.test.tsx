@@ -352,6 +352,31 @@ describe("AdminUsersPage", () => {
     });
   });
 
+  it("runs an action on another user while the first is in flight (#5676)", async () => {
+    mockApi.get.mockResolvedValue(
+      listResponse({
+        users: [user(), user({ id: "u2", username: "bob" })],
+        total: 2,
+      }),
+    );
+    mockApi.post.mockReturnValue(new Promise(() => {}));
+    renderPage();
+    await screen.findByText("alice");
+    const deactivate = screen.getAllByRole("button", {
+      name: t("admin.users.deactivate"),
+    });
+    fireEvent.click(deactivate[0]);
+    await waitFor(() => expect(deactivate[0]).toBeDisabled());
+    fireEvent.click(deactivate[1]);
+
+    await waitFor(() => expect(deactivate[1]).toBeDisabled());
+    expect(deactivate[0]).toBeDisabled();
+    expect(mockApi.post.mock.calls).toEqual([
+      ["/api/admin/users/u1/deactivate"],
+      ["/api/admin/users/u2/deactivate"],
+    ]);
+  });
+
   it("surfaces the self_target conflict message on a 409", async () => {
     mockApi.post.mockRejectedValue(
       new ApiError(409, { reason: "self_target" }),

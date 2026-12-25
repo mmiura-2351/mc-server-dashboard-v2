@@ -4461,7 +4461,22 @@
         "type": "object"
       },
       "UpdateRoleRequest": {
+        "description": "A new name, a new permission set, or both; what is left out is kept.\n\n``permissions`` replaces the whole set, so it needs ``expected_permissions``,\nthe set the caller last read. When the role holds another set by now, the\nedit is refused (409 ``permissions_changed``) rather than undo the edit that\nmade it so. One without the other is a 422 validation error.",
         "properties": {
+          "expected_permissions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Permissions"
+          },
           "name": {
             "anyOf": [
               {
