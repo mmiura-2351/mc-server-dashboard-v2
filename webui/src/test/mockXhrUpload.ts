@@ -68,6 +68,17 @@ class MockUploadXHR {
   }
 }
 
+let last: MockUploadXHR | null = null;
+
+/** Report progress on the upload sent last, as the browser does. */
+export function reportUploadProgress(loaded: number, total: number): void {
+  last?.upload.onprogress?.({
+    lengthComputable: true,
+    loaded,
+    total,
+  } as ProgressEvent);
+}
+
 /** Install the upload XHR double over the global; returns a restore function. */
 export function installMockXhrUpload(fetchMock: FetchLike): () => void {
   const original = globalThis.XMLHttpRequest;
@@ -75,6 +86,7 @@ export function installMockXhrUpload(fetchMock: FetchLike): () => void {
   (globalThis as any).XMLHttpRequest = class extends MockUploadXHR {
     constructor() {
       super(fetchMock);
+      last = this;
     }
   };
   return () => {

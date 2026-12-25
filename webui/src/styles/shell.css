@@ -2020,6 +2020,9 @@ table.data.schedules-runs td {
   font-size: 13px;
   color: var(--text-dim);
 }
+.upload-progress-name {
+  overflow-wrap: anywhere;
+}
 .upload-preparing {
   font-size: 13px;
   color: var(--text-dim);
