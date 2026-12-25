@@ -2136,6 +2136,8 @@ export const ja: Record<TranslationKey, string> = {
     "{mod} は {dependency} を必要としますが、インストール済みで無効になっています。",
   "plugins.validation.versionUnsatisfied":
     "{mod} は {dependency}（{range}）を必要としますが、インストール済みの {present} は条件を満たしません。",
+  "plugins.validation.exclusiveRanges":
+    "{mod} は {dependency}（{range}）を必要とします。ほかにこの範囲外のバージョンを必要とするものがあり、{dependency} は 1 つしか読み込まれません。インストール済み: {present}。",
   "plugins.validation.conflict": "{mod} は {other} と競合します。",
   "plugins.validation.mcMismatch":
     "{mod} は MC {serverVersion} に対応していません（対応: {modVersions}）。",

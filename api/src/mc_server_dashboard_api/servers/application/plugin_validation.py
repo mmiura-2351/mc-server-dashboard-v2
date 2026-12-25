@@ -27,7 +27,10 @@ Five finding kinds:
   a ``client`` plugin meets a ``client`` plugin's only.
 * ``version_unsatisfied`` -- the dependency's target id **is** present, but no
   version a copy of it declares (``provided_versions``) satisfies the required
-  ``version_range``. The range is evaluated by
+  ``version_range``. A loader loads one copy of an id, so it is listed too, with
+  ``exclusive_ranges`` set, when each requirement is met by some copy but no one copy
+  meets those of all the plugins loaded in one place (:func:`loaded_together`). The
+  range is evaluated by
   :func:`version_range.version_satisfies` in the server's loader dialect; an
   empty/unparseable range is treated as "any" and never flagged, and neither is
   a present id whose version is unknown, or a range too long to evaluate
@@ -132,12 +135,15 @@ class VersionUnsatisfied:
     """A required dependency that is present but at a version outside its range.
 
     ``present_version`` lists the version of each copy present, comma-separated.
+    ``exclusive_ranges`` is set when a copy is in the range, but not in those of the
+    other plugins that require the dependency too.
     """
 
     mod_id: str
     depends_on: str
     version_range: str
     present_version: str
+    exclusive_ranges: bool = False
 
 
 @dataclass(frozen=True)
@@ -186,6 +192,13 @@ def validate_plugin_set(
     missing_deps, version_unsatisfied = _required_dep_findings(
         plugins, provided_to, loader
     )
+    listed = {(f.mod_id, f.depends_on) for f in missing_deps}
+    listed |= {(f.mod_id, f.depends_on) for f in version_unsatisfied}
+    version_unsatisfied += [
+        finding
+        for finding in _exclusive_ranges(plugins, on_server, provided, loader)
+        if (finding.mod_id, finding.depends_on) not in listed
+    ]
     return PluginValidation(
         missing_deps=missing_deps,
         missing_catalog_deps=_missing_catalog_deps(plugins, provided_to),
@@ -211,14 +224,7 @@ def _required_dep_findings(
         if not plugin.mod_identifier:
             continue
         provided = provided_to(plugin)
-        for dep in plugin.dependencies:
-            if not dep.get("required"):
-                continue
-            target = dep.get("mod_identifier")
-            if not isinstance(target, str):
-                continue
-            raw_range = dep.get("version_range")
-            version_range = raw_range if isinstance(raw_range, str) else ""
+        for target, version_range in _requirements(plugin):
             # An enabled plugin's dependency that only disabled plugins provide
             # is missing, and its range is not compared.
             only_disabled = plugin.enabled and target not in provided.enabled_ids
@@ -232,7 +238,7 @@ def _required_dep_findings(
                     )
                 )
                 continue
-            if provided.satisfies(target, version_range, loader):
+            if provided.satisfies(target, [version_range], loader):
                 continue
             unsatisfied.append(
                 VersionUnsatisfied(
@@ -244,6 +250,69 @@ def _required_dep_findings(
                 )
             )
     return missing, unsatisfied
+
+
+def _requirements(plugin: ServerPlugin) -> list[tuple[str, str]]:
+    """The ``(mod id, version range)`` of each required manifest dependency."""
+
+    requirements: list[tuple[str, str]] = []
+    for dep in plugin.dependencies:
+        target = dep.get("mod_identifier")
+        if not dep.get("required") or not isinstance(target, str):
+            continue
+        raw_range = dep.get("version_range")
+        requirements.append((target, raw_range if isinstance(raw_range, str) else ""))
+    return requirements
+
+
+def _exclusive_ranges(
+    plugins: list[ServerPlugin],
+    on_server: ProvidedSet,
+    everywhere: ProvidedSet,
+    loader: str,
+) -> list[VersionUnsatisfied]:
+    """Flag the requirements that are met by different copies of one id only.
+
+    Judged among the plugins that load on the server, and among those that load on a
+    player's machine. A requirement that no copy meets has its own finding, and is not
+    held against the others here.
+    """
+
+    findings: dict[VersionUnsatisfied, None] = {}
+    for loaded, provided in zip(
+        loaded_together(plugins), (on_server, everywhere), strict=True
+    ):
+        # Per id, each requirer's range with the versions of the copies in it.
+        requirers: dict[str, list[tuple[str, str, set[str]]]] = {}
+        for plugin in loaded:
+            if not plugin.mod_identifier:
+                continue
+            for target, version_range in _requirements(plugin):
+                versions = provided.versions.get(target) or ()
+                accepted = {
+                    version
+                    for version in versions
+                    if version_satisfies(version, version_range, loader)
+                }
+                if len(versions) > 1 and accepted:
+                    requirers.setdefault(target, []).append(
+                        (plugin.mod_identifier, version_range, accepted)
+                    )
+        for target, needs in requirers.items():
+            if set.intersection(*(accepted for _, _, accepted in needs)):
+                continue
+            versions = provided.versions[target] or ()
+            for mod_id, version_range, accepted in needs:
+                if len(accepted) < len(versions):
+                    finding = VersionUnsatisfied(
+                        mod_id=mod_id,
+                        depends_on=target,
+                        version_range=version_range,
+                        present_version=", ".join(versions),
+                        exclusive_ranges=True,
+                    )
+                    findings[finding] = None
+    return list(findings)
 
 
 def _missing_catalog_deps(
