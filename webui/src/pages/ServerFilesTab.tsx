@@ -86,6 +86,7 @@ import {
   fileSaveErrorPresentation,
   fileTooLargePresentation,
   fileVersionReadErrorPresentation,
+  isNameTaken,
 } from "./serverFilesErrorPresentation.ts";
 import {
   atRestWriteRefusal,
@@ -104,6 +105,7 @@ import {
   subscribeStoredFiles,
 } from "./storedFiles.ts";
 import { useFileBrowserParams } from "./urlState.ts";
+import { useMountedRef } from "./useMountedRef.ts";
 import { type NavState, useNavHistory } from "./useNavHistory.ts";
 
 /** Convert a version ID ({ns_timestamp:020d}-{hex8}) to a Date. */
@@ -4317,22 +4319,33 @@ function MkdirDialog({
 }) {
   const { showToast } = useToast();
   const [name, setName] = useState("");
+  const mounted = useMountedRef();
+  // The path refused because its name is taken. Another name is the remedy, so
+  // the dialog stays, and says so for as long as the field names that path.
+  const [taken, setTaken] = useState<string | null>(null);
+  const path = joinPath(dir, name.trim());
 
   const create = useMutation({
-    mutationFn: () =>
+    mutationFn: (path: string) =>
       api.post(
         `${apiPath(
           "/api/communities/{community_id}/servers/{server_id}/files/directories",
           { community_id: communityId, server_id: serverId },
-        )}?path=${encodeURIComponent(joinPath(dir, name.trim()))}` as never,
+        )}?path=${encodeURIComponent(path)}` as never,
       ),
     onSuccess: () => {
       showToast(t("files.folderCreated"), "success");
       onCreated();
     },
-    onError: (error) => {
-      onClose();
-      onError(error);
+    onError: (error, path) => {
+      if (!isNameTaken(error)) {
+        onClose();
+        onError(error);
+      } else if (mounted.current) {
+        setTaken(path);
+      } else {
+        showToast(t("files.error.nameTaken"), "error");
+      }
     },
   });
 
@@ -4340,11 +4353,12 @@ function MkdirDialog({
     <PromptDialog
       title={t("files.newFolder")}
       label={t("files.folderName")}
+      error={taken === path ? t("files.error.nameTaken") : undefined}
       value={name}
       onChange={setName}
       confirmLabel={t("files.create")}
       busy={create.isPending}
-      onConfirm={() => create.mutate()}
+      onConfirm={() => create.mutate(path)}
       onClose={onClose}
     />
   );
@@ -4370,6 +4384,10 @@ function RenameDialog({
 }) {
   const { showToast } = useToast();
   const [name, setName] = useState(path.split("/").at(-1) ?? path);
+  const mounted = useMountedRef();
+  const to = joinPath(parentDir(path), name.trim());
+  // As in MkdirDialog.
+  const [refused, setRefused] = useState<string | null>(null);
 
   // A name left as it was renames the path onto itself, which changes nothing.
   const taken = ({ from, to }: { from: string; to: string }) =>
@@ -4388,8 +4406,14 @@ function RenameDialog({
       onRenamed(taken(move));
     },
     onError: (error, move) => {
-      onClose();
-      onError(error, taken(move));
+      if (!isNameTaken(error)) {
+        onClose();
+        onError(error, taken(move));
+      } else if (mounted.current) {
+        setRefused(move.to);
+      } else {
+        showToast(t("files.error.nameTaken"), "error");
+      }
     },
   });
 
@@ -4397,6 +4421,7 @@ function RenameDialog({
     <PromptDialog
       title={t("files.rename")}
       label={t("files.newName")}
+      error={refused === to ? t("files.error.nameTaken") : undefined}
       value={name}
       onChange={setName}
       confirmLabel={t("files.rename")}
@@ -4404,7 +4429,7 @@ function RenameDialog({
       onConfirm={() =>
         rename.mutate({
           from: path,
-          to: joinPath(parentDir(path), name.trim()),
+          to,
         })
       }
       onClose={onClose}
@@ -4416,6 +4441,7 @@ function PromptDialog({
   title,
   label,
   hint,
+  error,
   value,
   onChange,
   confirmLabel,
@@ -4427,6 +4453,8 @@ function PromptDialog({
   label: string;
   /** Text under the field, which describes it. */
   hint?: string;
+  /** Why the value was refused, shown at the field. */
+  error?: string;
   value: string;
   onChange: (value: string) => void;
   confirmLabel: string;
@@ -4467,6 +4495,11 @@ function PromptDialog({
           onChange={(e) => onChange(e.target.value)}
         />
       </label>
+      {error !== undefined && (
+        <p className="field-error" role="alert">
+          {error}
+        </p>
+      )}
       {hint !== undefined && (
         <p className="field-hint" id={hintId}>
           {hint}
