@@ -1417,6 +1417,9 @@ caller. Routes that follow this rule:
   vanished after the pre-commit check (#3448);
 - server create, import, and update answering 503 `seed_failed` (#3483);
 - a resource-pack assign answering 503 `seed_failed` (#4496);
+- a dependency resolution's apply that installed a dependency before it
+  stopped, whatever error it answers (#5776); one that installed nothing
+  records its refusal as below;
 - a file write to a running server answering 503 `storage_unavailable`
   because recording who made it failed after the Worker applied it (#4989).
 
