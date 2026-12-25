@@ -26,6 +26,7 @@ import {
 import { en } from "../i18n/en.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import { ja } from "../i18n/ja.ts";
+import { capabilitiesKey } from "../permissions/capabilities.ts";
 import { meta } from "../test/meta.ts";
 import { ServerCreatePage } from "./ServerCreatePage.tsx";
 
@@ -1680,6 +1681,42 @@ describe("modpack tab (#4987)", () => {
       },
     );
   });
+
+  it.each([
+    [
+      "a create",
+      async () => {
+        renderPage();
+        await reachConfigStep();
+        fireEvent.click(
+          screen.getByRole("button", { name: t("serverCreate.create") }),
+        );
+      },
+    ],
+    ["an import", submitImport],
+    ["a modpack creation", pickFromSearch],
+  ])(
+    "names the missing permission and reads the set again when %s is refused (#5677)",
+    async (_label, submit) => {
+      const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+      const denied = new ApiError(403, {
+        reason: "forbidden",
+        permission: "server:create",
+      });
+      mockApi.post.mockRejectedValue(denied);
+      mockPostFormWithProgress.mockRejectedValue(denied);
+      await submit();
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        t("permissions.deniedNamed", { permission: "server:create" }),
+      );
+      expect(screen.getAllByRole("alert")).toHaveLength(1);
+      expect(invalidate).toHaveBeenCalledWith({
+        queryKey: capabilitiesKey(CID),
+      });
+      invalidate.mockRestore();
+    },
+  );
 
   it("names the loader of a pack no server type runs", async () => {
     mockPostFormWithProgress.mockRejectedValue(
