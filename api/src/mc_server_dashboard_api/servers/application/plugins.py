@@ -28,6 +28,7 @@ from mc_server_dashboard_api.servers.application.archive_validation import (
 )
 from mc_server_dashboard_api.servers.application.files import _refuse_unstorable
 from mc_server_dashboard_api.servers.application.plugin_cache import (
+    holds_blob,
     ingest_into_cache,
 )
 from mc_server_dashboard_api.servers.application.plugin_manifest import (
@@ -992,7 +993,8 @@ class SetPluginSide:
     The side (``server`` / ``client`` / ``both``) governs working-set presence: the
     server holds exactly the enabled jars with side in {``server``, ``both``}, so
     changing the side may materialize the jar from the content-addressed cache or
-    remove its file.
+    remove its file. A jar to be removed that the cache does not hold is stored there
+    first, before the row changes, so the change never deletes its only copy.
     """
 
     uow: UnitOfWork
@@ -1049,6 +1051,9 @@ class SetPluginSide:
                     if existing is not None and existing.id != plugin.id:
                         raise PluginAlreadyExistsError(desired_path)
 
+                if desired_path is None and current_path is not None:
+                    await self._keep_jar(community_id, plugin, current_path)
+
                 previous = dataclasses.replace(plugin)
                 plugin.side = new_side
                 plugin.rel_path = (
@@ -1075,3 +1080,18 @@ class SetPluginSide:
                     desired_path=desired_path,
                 )
                 return plugin
+
+    async def _keep_jar(
+        self, community_id: CommunityId, plugin: ServerPlugin, path: str
+    ) -> None:
+        """Store the jar at ``path`` in the cache, unless it holds the row's blob."""
+
+        if plugin.sha256 is not None and await holds_blob(self.cache, plugin.sha256):
+            return
+        try:
+            content = await self.file_store.read_file(
+                community_id=community_id, server_id=plugin.server_id, rel_path=path
+            )
+        except ServerFileNotFoundError:
+            return
+        plugin.sha256 = await ingest_into_cache(self.cache, content)

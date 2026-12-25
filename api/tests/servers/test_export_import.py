@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import errno
+import hashlib
 import io
 import json
 import logging
@@ -2340,6 +2341,43 @@ async def test_import_recreates_plugin_records_from_metadata() -> None:
     assert p.dependencies == plugin.dependencies
     assert p.id != plugin.id
     assert p.server_id == server.id
+
+
+async def test_import_stores_the_jars_of_an_export_in_the_plugin_cache() -> None:
+    # The source's cache is another instance's, or its blob is collected by now.
+    community, src_id = uuid.uuid4(), uuid.uuid4()
+    src_uow, src_store = FakeUnitOfWork(), FakeFileStore()
+    src_uow.servers.seed(
+        _server(community_id=community, server_id=src_id, server_type=ServerType.FABRIC)
+    )
+    src_uow.plugins.seed(_plugin(server_id=src_id))
+    src_store.files["mods/fabric-api.jar"] = b"\x00jar"
+    export = ExportServer(uow=src_uow, clock=FakeClock(_NOW), file_store=src_store)
+    archive = await _drain(
+        (
+            await export(
+                community_id=CommunityId(community), server_id=ServerId(src_id)
+            )
+        ).stream
+    )
+
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    cache = FakePluginCacheStore()
+    imp = ImportServer(
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
+        cache=cache,
+    )
+    server = await imp(
+        community_id=CommunityId(community),
+        name="imported",
+        content=io.BytesIO(archive),
+    )
+
+    [plugin] = await dst_uow.plugins.list_for_server(server.id)
+    assert plugin.sha256 == hashlib.sha256(b"\x00jar").hexdigest()
+    assert cache.blobs == {plugin.sha256: b"\x00jar"}
 
 
 def _modrinth_mod(*, server_id: uuid.UUID, i: int) -> ServerPlugin:

@@ -871,7 +871,11 @@ needs that jar it answers **409 `plugin_jar_missing`**: the client-mods
 downloads, `mods.zip` and the `.mrpack` (for the first jar each reads from the
 cache, before the headers — nothing changes), and enable /
 disable / side when the working set has no file for the plugin and has to be
-rebuilt from the cache. Those three commit the new state first, so it stands:
+rebuilt from the cache. A side change to `client` never makes a jar go missing: a jar the cache does
+not hold is stored there before its file is removed, and a store that cannot
+take it is a `503` with nothing changed. The import of an export stores the
+archive's jars in this deployment's cache. Enable, disable and side commit the
+new state first, so it stands:
 the plugin list shows it, the working set holds no file for the plugin, and
 repeating the request is a no-op. The committed change is audited as the
 operation's success, and the tab refetches its list after the 409 so the row
