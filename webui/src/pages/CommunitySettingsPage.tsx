@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import type { RefObject } from "react";
+import { type RefObject, useState } from "react";
 import { Link, useParams } from "react-router";
 import { ApiError, api } from "../api/client.ts";
 import { apiPath } from "../api/path.ts";
@@ -98,8 +98,17 @@ function Loaded({
 
   const notFound = useGone(["communities", communityId]);
   // The read needs `community:read`, which a member may lack beside permissions
-  // that open a tab. The caller's own list then gives the community.
-  const denied = query.error instanceof ApiError && query.error.status === 403;
+  // that open a tab. The caller's own list then gives the community. Kept once
+  // known: a read sent again clears the query's error until it is answered, and
+  // the tab, with a dialog open in it, must stay.
+  const [denied, setDenied] = useState(false);
+  if (
+    !denied &&
+    query.error instanceof ApiError &&
+    query.error.status === 403
+  ) {
+    setDenied(true);
+  }
   const queryState = classifyQueryResult(
     denied && query.data === undefined
       ? {
