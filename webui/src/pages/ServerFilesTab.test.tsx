@@ -48,6 +48,7 @@ import { encodeUtf8Base64 } from "./fileText.ts";
 import { ServerDetailPage } from "./ServerDetailPage.tsx";
 import { ServerFilesTab, versionDate } from "./ServerFilesTab.tsx";
 import { serverKey } from "./serverKey.ts";
+import { clearStoredFiles } from "./storedFiles.ts";
 
 const CID = "c1";
 const SID = "s1";
@@ -289,6 +290,7 @@ function renderFilesTab(
 let restoreWs: () => void;
 beforeEach(() => {
   resetUploadProgress();
+  clearStoredFiles();
   // Vitest's object-URL adapter relies on jsdom Blob internals that changed in
   // jsdom 30.1. These tests inspect ZIP bytes without browser downloads.
   vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:fake");
@@ -6866,6 +6868,44 @@ describe("ServerFilesTab overwrite confirmation", () => {
       await screen.findByText(t("files.overwrite.body", { name: "new.txt" })),
     ).toBeInTheDocument();
     expect(mockPostFormWithProgress).toHaveBeenCalledTimes(2);
+  });
+
+  it("lists what a drop stores after the tab was left and opened again (#5626)", async () => {
+    await openReadme();
+    let stored = () => {};
+    mockPostFormWithProgress
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            stored = resolve;
+          }),
+      )
+      .mockReturnValue(new Promise(() => {}));
+    fireEvent.drop(document.querySelector(".file-tree") as HTMLElement, {
+      dataTransfer: {
+        files: [new File(["1"], "new.txt"), new File(["b"], "zz.bin")],
+        types: ["Files"],
+      },
+    });
+    await waitFor(() => expect(mockPostFormWithProgress).toHaveBeenCalled());
+    fireEvent.click(
+      screen.getByRole("tab", { name: t("serverDetail.tab.console") }),
+    );
+    expect(document.querySelector(".file-tree")).toBeNull();
+    await openFiles();
+    await screen.findByRole("button", { name: /a\.zip/ });
+
+    await act(async () => stored());
+    expect(
+      await screen.findByRole("button", { name: /new\.txt/ }),
+    ).toBeInTheDocument();
+    menuItem("a.zip", "files.contextMenu.upload");
+    fireEvent.change(screen.getByLabelText(t("files.contextMenu.upload")), {
+      target: { files: [new File(["2"], "new.txt")] },
+    });
+    expect(
+      await screen.findByText(t("files.overwrite.body", { name: "new.txt" })),
+    ).toBeInTheDocument();
   });
 
   it("asks before a second drop merges into a folder a running drop is filling (#5626)", async () => {

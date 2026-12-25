@@ -26,6 +26,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import {
   Link,
@@ -92,6 +93,15 @@ import {
   serverAssignedKey,
 } from "./serverState.ts";
 import { isModLoader } from "./serverType.ts";
+import {
+  addStoredFile,
+  getStoredFilesVersion,
+  type StoredBatch,
+  type StoredEntry,
+  storedFilesChanged,
+  storedFilesOf,
+  subscribeStoredFiles,
+} from "./storedFiles.ts";
 import { useFileBrowserParams } from "./urlState.ts";
 import { type NavState, useNavHistory } from "./useNavHistory.ts";
 
@@ -585,27 +595,16 @@ export function ServerFilesTab({
     );
   };
 
-  // What the drops and pastes of this tab have stored, by path. A batch reads the
-  // listing again only when it ends, and a read sent before that may answer
-  // without a file stored since. So these are listed too, and the overwrite
-  // checks count them, until a read sent after their batch ended has answered.
-  const storedRef = useRef(new Map<string, StoredEntry>());
-  const [storedVersion, setStoredVersion] = useState(0);
-  const storedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const addStored = useCallback((path: string, entry: StoredEntry) => {
-    storedRef.current.set(path, entry);
-    // The list is drawn again for many small files at once, not for each.
-    storedTimer.current ??= setTimeout(() => {
-      storedTimer.current = null;
-      setStoredVersion((version) => version + 1);
-    }, 200);
-  }, []);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: storedVersion stands for the content of storedRef
+  const storedVersion = useSyncExternalStore(
+    subscribeStoredFiles,
+    getStoredFilesVersion,
+  );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: storedVersion stands for the entries
   const withStored = useCallback(
     (listing: DirListing): DirListing => {
       const entries = new Map(listing.entries.map((e) => [e.name, e]));
       let added = false;
-      for (const [path, { kind, size }] of storedRef.current) {
+      for (const [path, { kind, size }] of storedFilesOf(server.id)) {
         const name = path.split("/").at(-1) ?? path;
         if (joinPath(dir, name) !== path) continue;
         if (kind === "directory" && entries.has(name)) continue;
@@ -621,7 +620,7 @@ export function ServerFilesTab({
         ),
       };
     },
-    [dir, storedVersion],
+    [server.id, dir, storedVersion],
   );
 
   const listKey = fileListKey(communityId, server.id, dir);
@@ -629,15 +628,16 @@ export function ServerFilesTab({
     queryKey: listKey,
     enabled: canRead && !held,
     queryFn: async ({ signal }) => {
-      const ended = [...storedRef.current].filter(([, e]) => e.batch.ended);
+      const files = storedFilesOf(server.id);
+      const ended = [...files].filter(([, e]) => e.batch.ended);
       const answer = (await api.get(
         `${filesBase(communityId, server.id)}?path=${encodeURIComponent(dir)}&list=true` as never,
         { signal },
       )) as DirListing;
       for (const [path, entry] of ended) {
-        if (parentDir(path) === dir && storedRef.current.get(path) === entry) {
-          storedRef.current.delete(path);
-          setStoredVersion((version) => version + 1);
+        if (parentDir(path) === dir && files.get(path) === entry) {
+          files.delete(path);
+          storedFilesChanged();
         }
       }
       return answer;
@@ -747,10 +747,11 @@ export function ServerFilesTab({
     setDeletedHits((hits) => [...hits, ...paths]);
     const taken = (p: string) =>
       paths.some((path) => p === path || p.startsWith(`${path}/`));
-    for (const path of storedRef.current.keys()) {
-      if (taken(path)) storedRef.current.delete(path);
+    const files = storedFilesOf(server.id);
+    for (const path of files.keys()) {
+      if (taken(path)) files.delete(path);
     }
-    setStoredVersion((version) => version + 1);
+    storedFilesChanged();
     setSelected((current) => new Set([...current].filter((p) => !taken(p))));
     if (openFile !== null && taken(openFile)) {
       guardedClose();
@@ -798,7 +799,7 @@ export function ServerFilesTab({
       kind: StoredEntry["kind"],
       entries: DirEntry[],
     ) =>
-      storedRef.current.get(joinPath(folder, name))?.kind === kind ||
+      storedFilesOf(serverId).get(joinPath(folder, name))?.kind === kind ||
       (
         queryClient.getQueryData<DirListing>(
           fileListKey(communityId, serverId, folder),
@@ -1126,7 +1127,11 @@ export function ServerFilesTab({
       // with it.
       const addStoredFolder = (path: string) => {
         for (let p = path; p !== dir; p = parentDir(p)) {
-          addStored(p, { kind: "directory", size: 0, batch: stored });
+          addStoredFile(serverId, p, {
+            kind: "directory",
+            size: 0,
+            batch: stored,
+          });
         }
       };
       // The folders are created only now, so an answer that sends nothing leaves
@@ -1216,7 +1221,11 @@ export function ServerFilesTab({
           uploaded++;
           addStoredFolder(targetDir);
           const path = joinPath(targetDir, file.name);
-          addStored(path, { kind: "file", size: file.size, batch: stored });
+          addStoredFile(serverId, path, {
+            kind: "file",
+            size: file.size,
+            batch: stored,
+          });
           onWritten((written) => written === path);
         } catch (error) {
           if (!isUploadAbortError(error)) onErrorRef.current(error);
@@ -1247,7 +1256,6 @@ export function ServerFilesTab({
       onWritten,
       askOverwrite,
       exists,
-      addStored,
     ],
   );
 
@@ -1388,7 +1396,11 @@ export function ServerFilesTab({
         );
         pasted++;
         const path = joinPath(dir, name);
-        addStored(path, { kind: "file", size: file.size, batch: stored });
+        addStoredFile(serverId, path, {
+          kind: "file",
+          size: file.size,
+          batch: stored,
+        });
         onWritten((written) => written === path);
       } catch (error) {
         if (isUploadAbortError(error)) break; // what is pasted already stays
@@ -1891,18 +1903,6 @@ export function ServerFilesTab({
       )}
     </section>
   );
-}
-
-/** A drop or a paste of files. */
-interface StoredBatch {
-  ended: boolean;
-}
-
-/** A file that a batch stored, or a folder that it created. */
-interface StoredEntry {
-  kind: "file" | "directory";
-  size: number;
-  batch: StoredBatch;
 }
 
 interface OverwriteAnswer {
