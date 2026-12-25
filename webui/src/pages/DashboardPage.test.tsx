@@ -382,6 +382,53 @@ describe("DashboardPage lifecycle actions", () => {
     await waitFor(() => expect(start).toBeDisabled());
   });
 
+  // The optimistic "starting" takes the row out of a "stopped" filter while the
+  // start is in flight, and the refusal brings back a new one.
+  it.each(["cards", "table"] as const)(
+    "asks for the EULA under a filter that the starting server leaves, in the %s view (#5674)",
+    async (view) => {
+      mockApi.get.mockResolvedValue([
+        server({
+          observed_state: "stopped",
+          desired_state: "stopped",
+          assigned_worker_id: null,
+        }),
+      ]);
+      let refuse: () => void = () => {};
+      mockApi.post
+        .mockReturnValueOnce(
+          new Promise((_resolve, reject) => {
+            refuse = () =>
+              reject(new ApiError(409, { reason: "eula_not_accepted" }));
+          }),
+        )
+        .mockReturnValueOnce(new Promise(() => {}));
+      renderPage(`/communities/${CID}?state=stopped`);
+
+      await screen.findByText("survival");
+      fireEvent.click(
+        screen.getByRole("button", { name: t(`dashboard.view.${view}`) }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: t("dashboard.start") }),
+      );
+      await waitFor(() => expect(screen.queryByText("survival")).toBeNull());
+      refuse();
+
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: t("serverDetail.eulaDialog.accept"),
+        }),
+      );
+      await waitFor(() =>
+        expect(mockApi.post).toHaveBeenLastCalledWith(
+          `/api/communities/${CID}/servers/s1/start?accept_eula=true`,
+        ),
+      );
+      expect(screen.queryByRole("dialog")).toBeNull();
+    },
+  );
+
   // The success-styled button: a crashed server's Start reads "Restart", the
   // label the restart button carries too.
   const startButton = (observed: string) =>

@@ -303,6 +303,13 @@ function Loaded({ communityId }: { communityId: string }) {
   const [view, setView] = useViewMode();
   const [sort, setSort] = useSortPref();
   const [filters, setFilters] = useFilterParams(FILTER_KEYS);
+  // The starts refused for the EULA, each as the start that accepts it; the
+  // dialog asks for the first. Held here and not in the row: a start in flight
+  // can take its row out of the filter, and the refusal then mounts a new one.
+  const [eulaStarts, setEulaStarts] = useState<(() => void)[]>([]);
+  const askEula = (acceptAndStart: () => void) =>
+    setEulaStarts((starts) => [...starts, acceptAndStart]);
+  const closeEula = () => setEulaStarts((starts) => starts.slice(1));
 
   // The search input uses a local draft so each keystroke does not push a
   // history entry. Filtering applies the draft immediately for instant
@@ -404,6 +411,7 @@ function Loaded({ communityId }: { communityId: string }) {
           can={can}
           sort={sort}
           onSort={setSort}
+          askEula={askEula}
         />
       ) : (
         <div className="grid cols-2">
@@ -413,10 +421,19 @@ function Loaded({ communityId }: { communityId: string }) {
               server={server}
               communityId={communityId}
               can={can}
+              askEula={askEula}
             />
           ))}
         </div>
       )}
+      <EulaModal
+        open={eulaStarts.length > 0}
+        onClose={closeEula}
+        onAccept={() => {
+          eulaStarts[0]();
+          closeEula();
+        }}
+      />
     </DashboardChrome>
   );
 }
@@ -634,15 +651,21 @@ function SortableHeader({
   );
 }
 
+// Opens the EULA dialog, whose accept button runs the given start.
+type AskEula = (acceptAndStart: () => void) => void;
+
 // The per-server lifecycle mutation plus the observed/optimistic state, shared
 // by the card and table rows so neither duplicates the start/stop/restart
 // business logic. The optimistic list-cache patch, its rollback and the settle
 // refetch live in useLifecycleMutation, shared with the detail page. Several
 // rows can fail at once, so each toast names its server.
-function useLifecycle(server: ServerResponse, communityId: string) {
+function useLifecycle(
+  server: ServerResponse,
+  communityId: string,
+  askEula: AskEula,
+) {
   const showServerToast = useServerToast();
   const onForbidden = useOnForbidden();
-  const [eulaOpen, setEulaOpen] = useState(false);
 
   const mutation = useLifecycleMutation({
     communityId,
@@ -662,7 +685,9 @@ function useLifecycle(server: ServerResponse, communityId: string) {
         return;
       }
       if (isEulaNotAccepted(error)) {
-        setEulaOpen(true);
+        askEula(() =>
+          mutation.mutate({ action: "start", query: "accept_eula=true" }),
+        );
         return;
       }
       showServerToast(
@@ -679,11 +704,6 @@ function useLifecycle(server: ServerResponse, communityId: string) {
     },
   });
 
-  const acceptEulaAndStart = () => {
-    setEulaOpen(false);
-    mutation.mutate({ action: "start", query: "accept_eula=true" });
-  };
-
   const state = normalizeState(server.observed_state);
   // While a request is in flight, show the transition it requests so the pill
   // moves immediately, before the list refetch returns.
@@ -691,14 +711,7 @@ function useLifecycle(server: ServerResponse, communityId: string) {
     ? transitionalState(mutation.variables.action)
     : state;
 
-  return {
-    mutation,
-    state,
-    displayState,
-    eulaOpen,
-    setEulaOpen,
-    acceptEulaAndStart,
-  };
+  return { mutation, state, displayState };
 }
 
 // The state pill for an observed/optimistic state.
@@ -744,17 +757,15 @@ interface ServerRowProps {
   server: ServerResponse;
   communityId: string;
   can: Can;
+  askEula: AskEula;
 }
 
-function ServerCard({ server, communityId, can }: ServerRowProps) {
-  const {
-    mutation,
-    state,
-    displayState,
-    eulaOpen,
-    setEulaOpen,
-    acceptEulaAndStart,
-  } = useLifecycle(server, communityId);
+function ServerCard({ server, communityId, can, askEula }: ServerRowProps) {
+  const { mutation, state, displayState } = useLifecycle(
+    server,
+    communityId,
+    askEula,
+  );
   // The server's MOTD, formatted, under its name.
   const motd = motdOverride(server.config);
 
@@ -806,11 +817,6 @@ function ServerCard({ server, communityId, can }: ServerRowProps) {
             : t("dashboard.noWorker")}
         </span>
       </div>
-      <EulaModal
-        open={eulaOpen}
-        onClose={() => setEulaOpen(false)}
-        onAccept={acceptEulaAndStart}
-      />
     </div>
   );
 }
@@ -823,12 +829,14 @@ function ServerTable({
   can,
   sort,
   onSort,
+  askEula,
 }: {
   servers: ServerResponse[];
   communityId: string;
   can: Can;
   sort: SortPref;
   onSort: (next: SortPref) => void;
+  askEula: AskEula;
 }) {
   return (
     <div className="card dashboard-table" style={{ padding: 0 }}>
@@ -856,6 +864,7 @@ function ServerTable({
               server={server}
               communityId={communityId}
               can={can}
+              askEula={askEula}
             />
           ))}
         </tbody>
@@ -864,15 +873,12 @@ function ServerTable({
   );
 }
 
-function ServerRow({ server, communityId, can }: ServerRowProps) {
-  const {
-    mutation,
-    state,
-    displayState,
-    eulaOpen,
-    setEulaOpen,
-    acceptEulaAndStart,
-  } = useLifecycle(server, communityId);
+function ServerRow({ server, communityId, can, askEula }: ServerRowProps) {
+  const { mutation, state, displayState } = useLifecycle(
+    server,
+    communityId,
+    askEula,
+  );
 
   return (
     <tr>
@@ -920,11 +926,6 @@ function ServerRow({ server, communityId, can }: ServerRowProps) {
             onRun={(action) => mutation.mutate({ action })}
           />
         ))}
-        <EulaModal
-          open={eulaOpen}
-          onClose={() => setEulaOpen(false)}
-          onAccept={acceptEulaAndStart}
-        />
       </td>
     </tr>
   );
