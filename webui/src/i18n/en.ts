@@ -2759,6 +2759,9 @@ export const en = {
   "permissions.denied": "You do not have permission to do that.",
   // Interpolated with the missing permission code, e.g. "You lack: server:start".
   "permissions.deniedNamed": "You lack: {permission}",
+  // Interpolated with the codes the change would give and the caller lacks.
+  "permissions.ceiling":
+    "You cannot give permissions that you do not hold: {permissions}",
 
   // Error boundary: shown when an unhandled rendering error crashes a component
   // subtree instead of the default white-screen unmount.

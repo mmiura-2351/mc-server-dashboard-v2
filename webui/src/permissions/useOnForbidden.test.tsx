@@ -53,6 +53,24 @@ describe("useOnForbidden", () => {
     );
   });
 
+  it("names the permissions that a permission_ceiling refusal lists", () => {
+    showToast.mockReset();
+    const { result } = renderHook(() => useOnForbidden(), { wrapper });
+
+    const handled = result.current(
+      new ApiError(403, {
+        reason: "permission_ceiling",
+        permissions: ["server:start", "server:stop"],
+      }),
+    );
+
+    expect(handled).toBe(true);
+    expect(showToast).toHaveBeenCalledWith(
+      expect.stringContaining("server:start, server:stop"),
+      "error",
+    );
+  });
+
   // A denied lifecycle action names its server, as its other toasts do, and
   // stays apart from the same denial on another server.
   it("names the server the denied action was about, scoped to its id", () => {

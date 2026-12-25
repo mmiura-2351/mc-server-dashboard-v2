@@ -3821,20 +3821,20 @@ async def test_a_fault_reading_the_spool_fails_the_extract() -> None:
         assert store.writes == [], fault_on
 
 
-class _FullDisk(io.BytesIO):
-    """A temporary file on a full disk: every write fails with ``ENOSPC``."""
+class _FaultyDisk(io.BytesIO):
+    """A temporary file on a faulty disk: every write fails with ``EIO``."""
 
     def write(self, buffer: Buffer, /) -> int:
-        raise OSError(errno.ENOSPC, "No space left on device")
+        raise OSError(errno.EIO, "Input/output error")
 
 
 async def test_a_fault_writing_the_spill_fails_the_extract(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # The extract decompresses the members into a temporary file of the API's own. A
-    # fault writing it, a full disk say, fails the upload with that fault, as a storage
-    # fault, and writes nothing: it is no fault of the archive's.
-    monkeypatch.setattr(tempfile, "TemporaryFile", _FullDisk)
+    # fault writing it, but for a full disk, fails the upload with that fault, as a
+    # storage fault, and writes nothing: it is no fault of the archive's.
+    monkeypatch.setattr(tempfile, "TemporaryFile", _FaultyDisk)
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     use_case = UploadFile(uow=_stopped_uow(community, server_id), file_store=store)
@@ -3848,7 +3848,7 @@ async def test_a_fault_writing_the_spill_fails_the_extract(
             content=io.BytesIO(_zip_bytes({"a.txt": b"A"})),
             extract=True,
         )
-    assert raised.value.errno == errno.ENOSPC
+    assert raised.value.errno == errno.EIO
     assert store.writes == []
 
 

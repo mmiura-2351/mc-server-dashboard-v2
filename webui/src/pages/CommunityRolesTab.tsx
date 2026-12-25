@@ -14,7 +14,10 @@ import {
   type CommunityPermissionCode,
 } from "../permissions/catalog.ts";
 import type { Can } from "../permissions/useCan.ts";
-import { useOnForbidden } from "../permissions/useOnForbidden.ts";
+import {
+  isPermissionCeiling,
+  useOnForbidden,
+} from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
 
 type RoleResponse = components["schemas"]["RoleResponse"];
@@ -239,7 +242,9 @@ function RoleEditor({
     },
     onError: (err) => {
       if (onForbidden(err)) {
-        onClose();
+        if (!isPermissionCeiling(err)) {
+          onClose();
+        }
         return;
       }
       setError(t(saveErrorMessage(err)));

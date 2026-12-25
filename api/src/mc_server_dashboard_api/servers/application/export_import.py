@@ -47,15 +47,12 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
-import errno
 import json
 import logging
 import math
-import tempfile
 import uuid
 import zipfile
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from itertools import pairwise
 from pathlib import PurePosixPath
@@ -77,6 +74,7 @@ from mc_server_dashboard_api.servers.application.files import (
     _refuse_dir_at_root_properties,
     _refuse_reserved_root_name,
     _refuse_unstorable,
+    refuse_full_temp_dir,
 )
 from mc_server_dashboard_api.servers.application.import_detection import (
     detected_mc_version,
@@ -123,7 +121,6 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ExportTooManySchedulesError,
     FileTooLargeError,
     ImportSourceError,
-    InsufficientStorageError,
     InvalidExportMetadataError,
     InvalidFilePathError,
     InvalidRetentionPolicyError,
@@ -181,35 +178,6 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 )
 
 _logger = logging.getLogger(__name__)
-
-# The errnos of a full disk and of a full quota.
-_FULL_DISK_ERRNOS = frozenset({errno.ENOSPC, errno.EDQUOT})
-
-
-@contextmanager
-def refuse_full_temp_dir(creation: str, step: str) -> Iterator[None]:
-    """Answer a full temporary directory in the block: the errnos of a full disk or
-    quota are :class:`InsufficientStorageError`, with a ``WARNING`` naming the errno
-    and the directory.
-
-    The block must write to the temporary directory alone: a full store is not
-    answered so.
-    """
-
-    try:
-        yield
-    except OSError as exc:
-        if exc.errno not in _FULL_DISK_ERRNOS:
-            raise
-        _logger.warning(
-            "%s refused: %s %s into %s",
-            creation,
-            errno.errorcode[exc.errno],
-            step,
-            tempfile.gettempdir(),
-        )
-        raise InsufficientStorageError(str(exc)) from exc
-
 
 # The export-format version (the metadata ``format`` field). Bumped only on a breaking
 # change to the descriptor shape; the import refuses any other value so a legacy /

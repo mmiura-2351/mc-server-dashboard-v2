@@ -2295,6 +2295,8 @@ export const ja: Record<TranslationKey, string> = {
 
   "permissions.denied": "この操作を行う権限がありません。",
   "permissions.deniedNamed": "不足している権限: {permission}",
+  "permissions.ceiling":
+    "自分が持っていない権限は付与できません: {permissions}",
 
   "errorBoundary.title": "問題が発生しました",
   "errorBoundary.body":

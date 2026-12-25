@@ -374,6 +374,31 @@ describe("CommunityRolesTab", () => {
     ).toBeInTheDocument();
   });
 
+  it("keeps the editor open when the role holds permissions the caller lacks", async () => {
+    await openEditor([]);
+    mockApi.post.mockRejectedValue(
+      new ApiError(403, {
+        reason: "permission_ceiling",
+        permissions: ["server:start"],
+      }),
+    );
+
+    fireEvent.change(
+      screen.getByLabelText(t("communitySettings.roles.nameLabel")),
+      { target: { value: "Builder" } },
+    );
+    fireEvent.click(screen.getByLabelText("server:start"));
+    fireEvent.click(
+      screen.getByRole("button", { name: t("communitySettings.roles.save") }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("server:start");
+    expect(
+      screen.getByLabelText(t("communitySettings.roles.nameLabel")),
+    ).toHaveValue("Builder");
+    expect(screen.getByLabelText("server:start")).toBeChecked();
+  });
+
   it("routes a 403 on create through onForbidden (named-permission toast)", async () => {
     await openEditor([]);
     mockApi.post.mockRejectedValue(
