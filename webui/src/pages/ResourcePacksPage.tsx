@@ -11,6 +11,7 @@ import { useState } from "react";
 import {
   ApiError,
   api,
+  CREDENTIAL_REQUIRED_FOR_BODY,
   isUploadAbortError,
   postFormWithProgress,
 } from "../api/client.ts";
@@ -33,37 +34,33 @@ type ResourcePackResponse = components["schemas"]["ResourcePackResponse"];
 
 const PACKS_KEY = ["resource-packs"] as const;
 
-/**
- * True for the 503 `storage_unavailable` an upload or a download answers while
- * the object store is down. Neither creates a pack, so the operator's move is
- * to try again — which the generic "could not…" toast does not say. A delete
- * never answers it: the API removes the pack first and treats the stored file's
- * cleanup as best-effort.
- */
-function isStorageUnavailable(error: unknown): boolean {
-  return error instanceof ApiError && error.reason === "storage_unavailable";
-}
+// The refusals that name their cause, by reason. Anything else says only which
+// action failed.
+const REASON_KEY: Record<string, TranslationKey> = {
+  // The object store is down. An upload or a download creates no pack, so
+  // trying again is the remedy. A delete never answers it: the API removes the
+  // pack first and treats the stored file's cleanup as best-effort.
+  storage_unavailable: "resourcePacks.error.storageUnavailable",
+  // The file's name, not its content: renaming the file is the remedy.
+  invalid_filename: "resourcePacks.error.invalidFilename",
+  filename_not_zip: "resourcePacks.error.notZip",
+  invalid_resource_pack: "resourcePacks.error.invalidPack",
+  // The name typed in the dialog.
+  invalid_display_name: "resourcePacks.error.invalidDisplayName",
+  upload_busy: "resourcePacks.error.uploadBusy",
+  insufficient_storage: "common.insufficientStorage",
+  // The storage backend keeps no packs at all.
+  resource_pack_store_unavailable: "resourcePacks.error.noStore",
+  // A lapsed session the client's one refresh could not mend.
+  [CREDENTIAL_REQUIRED_FOR_BODY]: "login.sessionExpired",
+  resource_pack_in_use: "resourcePacks.error.inUse",
+  not_found: "resourcePacks.error.gone",
+};
 
-/**
- * The toast for a failed upload. A 422 `invalid_filename` is the file's name,
- * not its content: the pack cannot be stored under that name, so renaming the
- * file is the remedy, which the generic toast does not say. A 422
- * `invalid_display_name` is the name typed in the dialog.
- */
-function uploadErrorKey(error: unknown): TranslationKey {
-  if (isStorageUnavailable(error)) {
-    return "resourcePacks.error.storageUnavailable";
-  }
-  if (error instanceof ApiError && error.reason === "invalid_filename") {
-    return "resourcePacks.error.invalidFilename";
-  }
-  if (error instanceof ApiError && error.reason === "invalid_display_name") {
-    return "resourcePacks.error.invalidDisplayName";
-  }
-  if (error instanceof ApiError && error.reason === "upload_busy") {
-    return "resourcePacks.error.uploadBusy";
-  }
-  return "resourcePacks.error.uploadFailed";
+function errorKey(error: unknown, fallback: TranslationKey): TranslationKey {
+  return error instanceof ApiError && error.reason !== undefined
+    ? (REASON_KEY[error.reason] ?? fallback)
+    : fallback;
 }
 
 export function ResourcePacksPage() {
@@ -89,6 +86,16 @@ export function ResourcePacksPage() {
     queryClient.invalidateQueries({ queryKey: PACKS_KEY });
   };
 
+  // A delete or download of a pack another user may have deleted, which leaves
+  // the list once it is read again.
+  const onPackError = (error: unknown, fallback: TranslationKey) => {
+    if (onForbidden(error)) return;
+    if (error instanceof ApiError && error.reason === "not_found") {
+      refresh();
+    }
+    showToast(t(errorKey(error, fallback)), "error");
+  };
+
   const remove = useMutation({
     mutationFn: (pack: ResourcePackResponse) =>
       api.delete(
@@ -100,17 +107,7 @@ export function ResourcePacksPage() {
       showToast(t("resourcePacks.deleted"), "success");
       refresh();
     },
-    onError: (error) => {
-      if (onForbidden(error)) return;
-      if (
-        error instanceof ApiError &&
-        error.reason === "resource_pack_in_use"
-      ) {
-        showToast(t("resourcePacks.error.inUse"), "error");
-      } else {
-        showToast(t("resourcePacks.error.deleteFailed"), "error");
-      }
-    },
+    onError: (error) => onPackError(error, "resourcePacks.error.deleteFailed"),
   });
 
   const download = useMutation({
@@ -121,17 +118,8 @@ export function ResourcePacksPage() {
         }),
         pack.filename,
       ),
-    onError: (error) => {
-      if (onForbidden(error)) return;
-      showToast(
-        t(
-          isStorageUnavailable(error)
-            ? "resourcePacks.error.storageUnavailable"
-            : "resourcePacks.error.downloadFailed",
-        ),
-        "error",
-      );
-    },
+    onError: (error) =>
+      onPackError(error, "resourcePacks.error.downloadFailed"),
   });
 
   function canDelete(pack: ResourcePackResponse): boolean {
@@ -280,7 +268,10 @@ function UploadDialog({
     onError: (error) => {
       if (isUploadAbortError(error)) return;
       if (onForbidden(error)) return;
-      showToast(t(uploadErrorKey(error)), "error");
+      showToast(
+        t(errorKey(error, "resourcePacks.error.uploadFailed")),
+        "error",
+      );
     },
   });
 
