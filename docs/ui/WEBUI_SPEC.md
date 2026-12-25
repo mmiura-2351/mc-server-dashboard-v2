@@ -1876,6 +1876,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 - An action on a role, member, grant or group that another member has already
   removed (404 `not_found`) says that it no longer exists, closes the dialog of
   that item, and reads the list again (#5670), as in the Schedules tab (6.13).
+  The API answers the same 404 to a caller who is out of the community, so the
+  page reads `GET /communities` before it says so. When the community is no
+  longer in that list, the page says "not found" instead (#5703).
 - **Audit**: filterable table (operation, actor, since/until, paging).
 - **General**: rename (a name over 100 characters shows an inline error and
   holds Save, #4521); delete (typed confirm; admin/owner only). A delete

@@ -13,6 +13,7 @@ import { type TranslationKey, t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult, type QueryResultState } from "../queryState.ts";
+import { useOnItemGone } from "./useOnItemGone.ts";
 
 type GroupResponse = components["schemas"]["GroupResponse"];
 type PlayerResponse = components["schemas"]["PlayerResponse"];
@@ -63,21 +64,13 @@ function groupErrorMessage(error: unknown): TranslationKey {
 // the URL path (WEBUI_SPEC.md 6.10).
 const JAVA_NAME = /^[A-Za-z0-9_]{1,16}$/;
 
-// A 404 on a group: another member deleted it. No retry can change that, so it
-// says so and reads the groups again. Returns whether it handled the error.
+// A 404 on a group: another member deleted it. No retry can change that.
 function useOnGroupGone(communityId: string): (error: unknown) => boolean {
-  const { showToast } = useToast();
-  const queryClient = useQueryClient();
-  return (error) => {
-    if (!(error instanceof ApiError) || error.reason !== "not_found") {
-      return false;
-    }
-    showToast(t("communitySettings.groups.gone"), "error");
-    void queryClient.invalidateQueries({
-      queryKey: groupsKeys.list(communityId),
-    });
-    return true;
-  };
+  const onItemGone = useOnItemGone(communityId);
+  return (error) =>
+    onItemGone(error, "communitySettings.groups.gone", [
+      groupsKeys.list(communityId),
+    ]);
 }
 
 // Groups tab (WEBUI_SPEC.md 6.10): op/whitelist groups; an expandable detail
@@ -301,6 +294,7 @@ function GroupDetail({
 }) {
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
+  const onItemGone = useOnItemGone(communityId);
   const queryClient = useQueryClient();
   const onGone = useOnGroupGone(communityId);
   const [removingPlayer, setRemovingPlayer] = useState<PlayerResponse | null>(
@@ -308,17 +302,15 @@ function GroupDetail({
   );
 
   const onError = (error: unknown) => {
-    if (onForbidden(error)) {
-      return;
-    }
     // Applying the group or removing it from a server: either can be gone, or
     // the group is no longer applied there.
-    if (error instanceof ApiError && error.reason === "not_found") {
-      showToast(t("communitySettings.groups.attachmentGone"), "error");
-      invalidateGroups();
-      void queryClient.invalidateQueries({
-        queryKey: ["communities", communityId, "servers"],
-      });
+    if (
+      onForbidden(error) ||
+      onItemGone(error, "communitySettings.groups.attachmentGone", [
+        groupsKeys.list(communityId),
+        ["communities", communityId, "servers"],
+      ])
+    ) {
       return;
     }
     showToast(t("communitySettings.groups.error"), "error");

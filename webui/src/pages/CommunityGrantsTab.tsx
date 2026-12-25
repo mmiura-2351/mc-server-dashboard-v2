@@ -19,6 +19,7 @@ import {
   useOnForbidden,
 } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
+import { useOnItemGone } from "./useOnItemGone.ts";
 
 type GrantResponse = components["schemas"]["GrantResponse"];
 type MemberResponse = components["schemas"]["MemberResponse"];
@@ -129,6 +130,7 @@ export function CommunityGrantsTab({
 
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
+  const onItemGone = useOnItemGone(communityId);
   const queryClient = useQueryClient();
 
   const revoke = useMutation({
@@ -148,14 +150,12 @@ export function CommunityGrantsTab({
     },
     onError: (error) => {
       setRevoking(null);
-      if (onForbidden(error)) {
-        return;
-      }
-      if (error instanceof ApiError && error.reason === "not_found") {
-        showToast(t("communitySettings.grants.gone"), "error");
-        queryClient.invalidateQueries({
-          queryKey: ["communities", communityId, "grants"],
-        });
+      if (
+        onForbidden(error) ||
+        onItemGone(error, "communitySettings.grants.gone", [
+          ["communities", communityId, "grants"],
+        ])
+      ) {
         return;
       }
       showToast(t("communitySettings.grants.revokeError"), "error");
