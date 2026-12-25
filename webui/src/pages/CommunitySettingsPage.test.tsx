@@ -71,10 +71,12 @@ function routeGet() {
   });
 }
 
-function renderPage(path = `/communities/${CID}/settings`) {
-  const queryClient = new QueryClient({
+function renderPage(
+  path = `/communities/${CID}/settings`,
+  queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  }),
+) {
   const result = render(
     <MemoryRouter initialEntries={[path]}>
       <QueryClientProvider client={queryClient}>
@@ -116,6 +118,36 @@ describe("CommunitySettingsPage of a community that is gone (#5547)", () => {
     );
     expect(
       await screen.findByText(t("community.notFound.title")),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("tablist")).toBeNull();
+  });
+
+  it("stays gone, on a later visit too, while its reads fail in another way (#5590)", async () => {
+    setAccessToken("tok-1");
+    mockApi.get.mockReset();
+    mockCan = () => true;
+    routeGet();
+    const { queryClient, unmount } = renderPage();
+    await screen.findByRole("tablist");
+    const readAgain = () =>
+      act(async () => {
+        await queryClient.invalidateQueries({
+          queryKey: ["communities", CID],
+        });
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      });
+
+    mockApi.get.mockRejectedValue(new ApiError(404, {}));
+    await readAgain();
+    mockApi.get.mockRejectedValue(new ApiError(500, {}));
+    await readAgain();
+    expect(screen.getByText(t("community.notFound.title"))).toBeInTheDocument();
+    expect(screen.queryByRole("tablist")).toBeNull();
+
+    unmount();
+    renderPage(undefined, queryClient);
+    expect(
+      await screen.findByText(t("communitySettings.loadError")),
     ).toBeInTheDocument();
     expect(screen.queryByRole("tablist")).toBeNull();
   });
