@@ -694,6 +694,79 @@ class TestCopiesOfOneId:
             [] if with_coroutil else [("melody", "fabric")]
         )
 
+    @pytest.mark.parametrize("requirer_enabled", [True, False])
+    async def test_a_disabled_copy_of_the_jar_that_holds_an_id_can_be_enabled(
+        self, requirer_enabled: bool
+    ) -> None:
+        # Fabric Loader 0.16.9 loads Fabric API 0.77.0 once it is enabled beside 0.76.1.
+        # The disabled jar of another mod that provides the id does not help.
+        old, new = (
+            _row(_fabric_jar("fabric-api", version, provides=["fabric"]))
+            for version in ("0.76.1+1.19.2", "0.77.0+1.19.2")
+        )
+        other = _row(_fabric_jar("fabric", "0.78.0"))
+        melody = _row(_fabric_jar("melody", "1.0.1", depends={"fabric": ">=0.77.0"}))
+        new.enabled = other.enabled = False
+        new.display_name, other.display_name = "Fabric API 0.77.0", "other"
+        melody.enabled = requirer_enabled
+        plugins = [old, new, other, melody]
+
+        result = validate_plugin_set(
+            server_type="fabric", mc_version="1.19.2", plugins=plugins
+        )
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.19.2",
+            plugins=plugins,
+            catalog=FakeCatalogProvider(),
+        )
+
+        assert [f.mod_id for f in result.version_unsatisfied] == (
+            ["melody"] if requirer_enabled else []
+        )
+        assert [(e.status, e.disabled_providers) for e in plan.entries] == [
+            ("needs_enable", ("Fabric API 0.77.0",))
+            if requirer_enabled
+            else ("already_satisfied", ())
+        ]
+
+    @pytest.mark.parametrize("lib_enabled", [True, False])
+    async def test_a_disabled_copy_that_no_longer_declares_an_id_frees_it(
+        self, lib_enabled: bool
+    ) -> None:
+        # Once bundle 2.0.0 is enabled, the loader loads it, and lib beside it. Neither
+        # disabled jar is enough alone, but a disabled plugin is judged against both.
+        new = _row(_fabric_jar("new", "1.0.0", depends={"lib": ">=2.0.0"}))
+        lib = _row(_fabric_jar("lib", "2.0.0"))
+        bundle = _row(_fabric_jar("bundle", "2.0.0"))
+        bundle.enabled, bundle.display_name = False, "bundle 2.0.0"
+        new.enabled = lib.enabled = lib_enabled
+        plugins = [
+            new,
+            _row(_fabric_jar("bundle", "1.0.0", provides=["lib"])),
+            lib,
+            bundle,
+        ]
+
+        result = validate_plugin_set(
+            server_type="fabric", mc_version="1.21", plugins=plugins
+        )
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.21",
+            plugins=plugins,
+            catalog=FakeCatalogProvider(),
+        )
+
+        assert [f.mod_id for f in result.version_unsatisfied] == (
+            ["new"] if lib_enabled else []
+        )
+        assert [(e.status, e.disabled_providers) for e in plan.entries] == [
+            ("needs_enable", ("bundle 2.0.0",))
+            if lib_enabled
+            else ("already_satisfied", ())
+        ]
+
     @pytest.mark.parametrize("declares", [True, False])
     def test_an_alias_is_held_when_every_copy_of_the_jar_declares_it(
         self, declares: bool
