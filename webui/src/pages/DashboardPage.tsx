@@ -235,7 +235,9 @@ export function DashboardPage() {
       </DashboardChrome>
     );
   }
-  return <Loaded communityId={cid} />;
+  // Keyed by the community, so a question about a start in one is not asked over
+  // another.
+  return <Loaded key={cid} communityId={cid} />;
 }
 
 function DashboardChrome({
@@ -306,9 +308,9 @@ function Loaded({ communityId }: { communityId: string }) {
   // The starts refused for the EULA, each as the start that accepts it; the
   // dialog asks for the first. Held here and not in the row: a start in flight
   // can take its row out of the filter, and the refusal then mounts a new one.
-  const [eulaStarts, setEulaStarts] = useState<(() => void)[]>([]);
-  const askEula = (acceptAndStart: () => void) =>
-    setEulaStarts((starts) => [...starts, acceptAndStart]);
+  const [eulaStarts, setEulaStarts] = useState<EulaStart[]>([]);
+  const askEula = (start: EulaStart) =>
+    setEulaStarts((starts) => [...starts, start]);
   const closeEula = () => setEulaStarts((starts) => starts.slice(1));
 
   // The search input uses a local draft so each keystroke does not push a
@@ -348,6 +350,14 @@ function Loaded({ communityId }: { communityId: string }) {
     [servers, searchDraft, filters.state],
   );
   const sorted = useMemo(() => sortServers(filtered, sort), [filtered, sort]);
+
+  // The question goes with its server, whether deleted or no longer readable.
+  const askable = eulaStarts.filter((start) =>
+    servers.some((s) => s.id === start.serverId),
+  );
+  if (askable.length < eulaStarts.length) {
+    setEulaStarts(askable);
+  }
 
   if (resultState.kind === "pending") {
     return (
@@ -430,7 +440,7 @@ function Loaded({ communityId }: { communityId: string }) {
         open={eulaStarts.length > 0}
         onClose={closeEula}
         onAccept={() => {
-          eulaStarts[0]();
+          eulaStarts[0].acceptAndStart();
           closeEula();
         }}
       />
@@ -652,7 +662,12 @@ function SortableHeader({
 }
 
 // Opens the EULA dialog, whose accept button runs the given start.
-type AskEula = (acceptAndStart: () => void) => void;
+type AskEula = (start: EulaStart) => void;
+
+interface EulaStart {
+  serverId: string;
+  acceptAndStart: () => void;
+}
 
 // The per-server lifecycle mutation plus the observed/optimistic state, shared
 // by the card and table rows so neither duplicates the start/stop/restart
@@ -685,9 +700,11 @@ function useLifecycle(
         return;
       }
       if (isEulaNotAccepted(error)) {
-        askEula(() =>
-          mutation.mutate({ action: "start", query: "accept_eula=true" }),
-        );
+        askEula({
+          serverId: server.id,
+          acceptAndStart: () =>
+            mutation.mutate({ action: "start", query: "accept_eula=true" }),
+        });
         return;
       }
       showServerToast(

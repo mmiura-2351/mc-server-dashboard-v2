@@ -7,7 +7,14 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import {
+  MemoryRouter,
+  type NavigateFunction,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client.ts";
 import { setAccessToken } from "../auth/tokenStore.ts";
@@ -44,7 +51,10 @@ vi.mock("../permissions/ActiveCommunityProvider.tsx", () => ({
   useActiveCommunity: () => ({
     communityId: CID,
     setCommunityId: vi.fn(),
-    communities: [{ id: CID, name: "Sakura" }],
+    communities: [
+      { id: CID, name: "Sakura" },
+      { id: "c2", name: "Momiji" },
+    ],
   }),
 }));
 vi.mock("../permissions/useCan.ts", () => ({
@@ -101,6 +111,13 @@ function renderPage(path = `/communities/${CID}`) {
     </MemoryRouter>,
   );
   return { ...result, queryClient };
+}
+
+// Drives the router from outside, as Back and the community switcher do.
+let navigate: NavigateFunction;
+function Navigator() {
+  navigate = useNavigate();
+  return null;
 }
 
 // Surfaces the live URL search string so a test can assert the filter param
@@ -428,6 +445,98 @@ describe("DashboardPage lifecycle actions", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
     },
   );
+
+  describe("the EULA question of a start left behind", () => {
+    const stopped = (id: string, name: string) =>
+      server({
+        id,
+        name,
+        observed_state: "stopped",
+        desired_state: "stopped",
+        assigned_worker_id: null,
+      });
+    const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+    it("is not asked over another community", async () => {
+      mockApi.get.mockImplementation((path: string) =>
+        Promise.resolve(
+          path.includes("/c2/")
+            ? [stopped("s2", "creative")]
+            : [stopped("s1", "survival")],
+        ),
+      );
+      let refuse: () => void = () => {};
+      mockApi.post.mockReturnValue(
+        new Promise((_resolve, reject) => {
+          refuse = () =>
+            reject(new ApiError(409, { reason: "eula_not_accepted" }));
+        }),
+      );
+      render(
+        <MemoryRouter initialEntries={[`/communities/${CID}`]}>
+          <QueryClientProvider client={new QueryClient()}>
+            <ToastProvider>
+              <Navigator />
+              <Routes>
+                <Route path="/communities/:cid" element={<DashboardPage />} />
+              </Routes>
+            </ToastProvider>
+          </QueryClientProvider>
+        </MemoryRouter>,
+      );
+      await screen.findByText("survival");
+      fireEvent.click(
+        screen.getByRole("button", { name: t("dashboard.start") }),
+      );
+      await waitFor(() => expect(mockApi.post).toHaveBeenCalled());
+      act(() => void navigate("/communities/c2"));
+      await screen.findByText("creative");
+      await act(async () => {
+        refuse();
+        await settled();
+      });
+
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it.each([
+      [
+        "a deleted server",
+        () => mockApi.get.mockResolvedValue([stopped("s2", "creative")]),
+      ],
+      [
+        "a list that is refused",
+        () => mockApi.get.mockRejectedValue(new ApiError(403, {})),
+      ],
+    ])("goes with %s, and does not come back", async (_label, lose) => {
+      const all = [stopped("s1", "survival"), stopped("s2", "creative")];
+      mockApi.get.mockResolvedValue(all);
+      mockApi.post.mockRejectedValue(
+        new ApiError(409, { reason: "eula_not_accepted" }),
+      );
+      const { queryClient } = renderPage();
+      const read = () =>
+        act(async () => {
+          await queryClient.invalidateQueries({ queryKey: serversKey(CID) });
+          await settled();
+        });
+      await screen.findByText("survival");
+      fireEvent.click(
+        within(
+          screen.getByText("survival").closest(".server-card") as HTMLElement,
+        ).getByRole("button", { name: t("dashboard.start") }),
+      );
+      await screen.findByRole("dialog");
+
+      lose();
+      await read();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      mockApi.get.mockResolvedValue(all);
+      await read();
+      expect(await screen.findByText("survival")).toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+  });
 
   // The success-styled button: a crashed server's Start reads "Restart", the
   // label the restart button carries too.
