@@ -1577,6 +1577,8 @@ export const ja: Record<TranslationKey, string> = {
   "communitySettings.roles.errNameTaken": "その名前はすでに使用されています。",
   "communitySettings.roles.errInvalidName": "その名前は使用できません。",
   "communitySettings.roles.errPreset": "プリセットロールは変更できません。",
+  "communitySettings.roles.errChanged":
+    "他のユーザーがこのロールの権限を変更しました。キャンセルしてから、もう一度ロールを編集してください。",
   "communitySettings.roles.errGeneric":
     "ロールを保存できませんでした。もう一度お試しください。",
   "communitySettings.roles.deleteError":

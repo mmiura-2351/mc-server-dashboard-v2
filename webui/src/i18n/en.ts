@@ -1981,6 +1981,8 @@ export const en = {
   "communitySettings.roles.errNameTaken": "That name is already taken.",
   "communitySettings.roles.errInvalidName": "That name is not allowed.",
   "communitySettings.roles.errPreset": "Preset roles cannot be changed.",
+  "communitySettings.roles.errChanged":
+    "Someone else has changed this role's permissions. Cancel, then edit the role again.",
   "communitySettings.roles.errGeneric":
     "Could not save the role. Please try again.",
   "communitySettings.roles.deleteError":
