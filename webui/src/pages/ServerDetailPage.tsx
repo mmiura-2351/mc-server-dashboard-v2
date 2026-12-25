@@ -2082,8 +2082,12 @@ function Settings({
               : {}),
             // Send the config only when it changed, as the port: the API writes
             // the overrides of a config it is sent into server.properties, over
-            // a value the console wrote there.
-            ...(sameJson(config, server.config) ? {} : { config }),
+            // a value the console wrote there. The config it started from goes
+            // with it: the API refuses the save when someone else has changed
+            // it since.
+            ...(sameJson(config, server.config)
+              ? {}
+              : { config, expected_config: server.config }),
           }),
         },
       );
@@ -2101,7 +2105,15 @@ function Settings({
       );
       queryClient.invalidateQueries({ queryKey: serversKey(communityId) });
     },
-    onError,
+    onError: (error) => {
+      if (error instanceof ApiError && error.reason === "config_changed") {
+        // The form then takes over what changed and keeps the rest as typed.
+        queryClient.invalidateQueries({
+          queryKey: serverKey(communityId, server.id),
+        });
+      }
+      onError(error);
+    },
   });
 
   // Take over each field whose value on the server changed, so the form never
