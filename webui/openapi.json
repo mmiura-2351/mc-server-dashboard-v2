@@ -12052,7 +12052,7 @@
     },
     "/api/communities/{community_id}/servers/{server_id}/files/search": {
       "post": {
-        "description": "Search the authoritative copy by name or content at rest (file:read).\n\nAt rest only (Section 6.9): a running server is 409 ``server_unsettled``, as the\nsearch reads the authoritative Storage copy, which is only well-defined at rest.\n``by`` must be ``name`` or ``content`` (else 422). Results are bounded;\n``truncated`` flags a clipped result.",
+        "description": "Search the authoritative copy by name or content at rest (file:read).\n\nAt rest only (Section 6.9): a running server is 409 ``server_unsettled``, as the\nsearch reads the authoritative Storage copy, which is only well-defined at rest.\n``by`` must be ``name`` or ``content`` (else 422). Results, the files scanned and\nthe time taken are bounded; ``truncated`` flags a clipped result.",
         "operationId": "search_files_api_communities__community_id__servers__server_id__files_search_post",
         "parameters": [
           {

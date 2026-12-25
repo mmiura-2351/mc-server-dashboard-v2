@@ -1079,6 +1079,40 @@ def _plant_in_live_snapshot(
     return key
 
 
+async def test_a_search_view_opens_one_client_and_lists_once() -> None:
+    # A client for each call made a content search of a few thousand files take over a
+    # minute.
+    store = FakeS3Store()
+    opened, listed = 0, 0
+
+    class _Client(FakeS3Client):
+        async def list_objects(self, prefix: str) -> list[S3Object]:
+            nonlocal listed
+            listed += 1
+            return await super().list_objects(prefix)
+
+    @asynccontextmanager
+    async def factory() -> AsyncIterator[S3Client]:
+        nonlocal opened
+        opened += 1
+        yield _Client(store)
+
+    storage = ObjectStorage(client_factory=factory)
+    community, server = new_scope()
+    names = [f"config/d{i}/f.json" for i in range(20)]
+    await _publish(storage, community, server, dict.fromkeys(names, b"x"))
+    opened = listed = 0
+
+    async with storage.open_search_view(community, server) as view:
+        for entry in await view.list_dir(RelPath("config")):
+            path = f"config/{entry.name}"
+            (file,) = await view.list_dir(RelPath(path))
+            assert await view.read_file(RelPath(f"{path}/{file.name}")) == b"x"
+
+    assert (opened, listed) == (1, 1)
+    assert storage._leases == {}
+
+
 async def test_listing_skips_a_legacy_empty_segment_key_with_a_warning(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

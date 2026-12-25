@@ -2262,8 +2262,8 @@ export interface paths {
          *
          *     At rest only (Section 6.9): a running server is 409 ``server_unsettled``, as the
          *     search reads the authoritative Storage copy, which is only well-defined at rest.
-         *     ``by`` must be ``name`` or ``content`` (else 422). Results are bounded;
-         *     ``truncated`` flags a clipped result.
+         *     ``by`` must be ``name`` or ``content`` (else 422). Results, the files scanned and
+         *     the time taken are bounded; ``truncated`` flags a clipped result.
          */
         post: operations["search_files_api_communities__community_id__servers__server_id__files_search_post"];
         delete?: never;

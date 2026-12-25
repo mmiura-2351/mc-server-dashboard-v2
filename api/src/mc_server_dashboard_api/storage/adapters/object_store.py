@@ -128,6 +128,7 @@ from mc_server_dashboard_api.storage.domain.port import (
     JarPoolStats,
     PropertiesCheck,
     PublisherFence,
+    SearchView,
     SnapshotHandle,
     Storage,
     StoredServer,
@@ -2294,6 +2295,27 @@ class ObjectStorage(Storage):
             finally:
                 self._release_lease(snapshot_prefix)
 
+    @asynccontextmanager
+    async def open_search_view(
+        self, community_id: CommunityId, server_id: ServerId
+    ) -> AsyncIterator[SearchView]:
+        # One client, one lease and one listing for the whole search: a client a call
+        # took most of its time, some 20 ms a file.
+        async with shielded_exit(self._client_factory()) as client:
+            server_prefix = self._server_prefix(community_id, server_id)
+            if await self._read_pointer(client, server_prefix) is None:
+                yield _ObjectSearchView(self, client, "", {"": {}})
+                return
+            snapshot_prefix = await self._lease_live_snapshot(
+                client, community_id, server_id
+            )
+            try:
+                objs = await client.list_objects(_key(snapshot_prefix, ""))
+                tree = _entries_by_dir(objs, snapshot_prefix)
+                yield _ObjectSearchView(self, client, snapshot_prefix, tree)
+            finally:
+                self._release_lease(snapshot_prefix)
+
     def open_working_set_view(
         self, community_id: CommunityId, server_id: ServerId
     ) -> AbstractAsyncContextManager[WorkingSetView]:
@@ -3099,6 +3121,37 @@ def _entries_at_level(
     return sorted(entries, key=lambda e: e.name)
 
 
+def _entries_by_dir(
+    objs: list[S3Object], snapshot_prefix: str
+) -> dict[str, dict[str, DirEntry]]:
+    """Every directory of a whole-snapshot scan with its entries by name.
+
+    ``""`` is the root. Each directory has the entries that :func:`_entries_at_level`
+    gives it, in one pass over the keys.
+    """
+
+    tree: dict[str, dict[str, DirEntry]] = {"": {}}
+    for name, obj in _named(objs, _key(snapshot_prefix, ""), "listing"):
+        if _is_poisoned_key_suffix(obj.key[len(snapshot_prefix) :]):
+            continue
+        parent = ""
+        *dirs, leaf = name.split("/")
+        for part in dirs:
+            if not is_canonical_name(part):
+                break
+            tree[parent].setdefault(part, DirEntry(name=part, is_dir=True, size=0))
+            parent = f"{parent}/{part}" if parent else part
+            tree.setdefault(parent, {})
+        else:
+            if leaf == _DIR_MARKER:
+                continue
+            if is_canonical_name(leaf):
+                tree[parent][leaf] = DirEntry(name=leaf, is_dir=False, size=obj.size)
+                continue
+        _warn_non_canonical_key(obj.key, "listing")
+    return tree
+
+
 async def _spool_stream(
     stream: ByteStream,
     prefix: str,
@@ -3647,6 +3700,32 @@ async def _write_backup_targz(
         await jobs.run(archive.tar.close)
     finally:
         await jobs.close(archive)
+
+
+class _ObjectSearchView(SearchView):
+    """A search's view of one leased snapshot, listed once, over one client."""
+
+    def __init__(
+        self,
+        storage: ObjectStorage,
+        client: S3Client,
+        snapshot_prefix: str,
+        tree: dict[str, dict[str, DirEntry]],
+    ) -> None:
+        self._storage = storage
+        self._client = client
+        self._snapshot_prefix = snapshot_prefix
+        self._tree = tree
+
+    async def list_dir(self, rel_path: RelPath) -> list[DirEntry]:
+        entries = self._tree.get(self._storage._safe_subkey(rel_path))
+        if entries is None:
+            raise NotFoundError(f"directory not found: {rel_path.value!r}")
+        return sorted(entries.values(), key=lambda e: e.name)
+
+    async def read_file(self, rel_path: RelPath) -> bytes:
+        sub = self._storage._safe_subkey(rel_path)
+        return await _read_all(self._client, _key(self._snapshot_prefix, sub))
 
 
 class _ObjectWorkingSetView(WorkingSetView):

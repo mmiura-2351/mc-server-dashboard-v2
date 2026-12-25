@@ -84,13 +84,14 @@ succeeds (204) rather than 422.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Coroutine
 from contextlib import nullcontext
 from pathlib import PurePosixPath
-from typing import Annotated
+from typing import Annotated, Any
 from urllib.parse import quote
 
 from fastapi import (
@@ -103,6 +104,7 @@ from fastapi import (
 )
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.requests import ClientDisconnect
 
 from mc_server_dashboard_api.audit.domain import operations as ops
 from mc_server_dashboard_api.audit.domain.events import AuditEvent, Outcome
@@ -174,6 +176,7 @@ from mc_server_dashboard_api.servers.application.files import (
     RenameFile,
     RollbackFile,
     SearchFiles,
+    SearchResult,
     WriteFile,
     file_download_grant_resource,
 )
@@ -1696,11 +1699,35 @@ async def make_directory(
     await _record_file(recorder, ops.FILE_MKDIR, authorized, community_id, server_id)
 
 
+async def _while_connected(
+    request: Request, work: Coroutine[Any, Any, SearchResult]
+) -> SearchResult:
+    """The result of ``work``, which is cancelled when the client disconnects."""
+
+    async def disconnected() -> None:
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+
+    task = asyncio.create_task(work)
+    gone = asyncio.create_task(disconnected())
+    try:
+        await asyncio.wait({task, gone}, return_when=asyncio.FIRST_COMPLETED)
+        if not task.done():
+            raise ClientDisconnect()
+        return task.result()
+    finally:
+        gone.cancel()
+        if not task.done():
+            task.cancel()
+            await asyncio.wait({task})
+
+
 @router.post("/communities/{community_id}/servers/{server_id}/files/search")
 async def search_files(
     community_id: uuid.UUID,
     server_id: uuid.UUID,
     body: SearchRequest,
+    request: Request,
     authorized: Annotated[
         AuthUser,
         Depends(
@@ -1718,17 +1745,20 @@ async def search_files(
 
     At rest only (Section 6.9): a running server is 409 ``server_unsettled``, as the
     search reads the authoritative Storage copy, which is only well-defined at rest.
-    ``by`` must be ``name`` or ``content`` (else 422). Results are bounded;
-    ``truncated`` flags a clipped result.
+    ``by`` must be ``name`` or ``content`` (else 422). Results, the files scanned and
+    the time taken are bounded; ``truncated`` flags a clipped result.
     """
 
     try:
-        result = await use_case(
-            community_id=CommunityId(community_id),
-            server_id=ServerId(server_id),
-            query=body.query,
-            by=body.by,
-            max_results=body.max_results,
+        result = await _while_connected(
+            request,
+            use_case(
+                community_id=CommunityId(community_id),
+                server_id=ServerId(server_id),
+                query=body.query,
+                by=body.by,
+                max_results=body.max_results,
+            ),
         )
     except ServerNotFoundError as exc:
         raise _not_found() from exc
