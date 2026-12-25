@@ -1891,6 +1891,40 @@ function fromRows(rows: ConfigRow[]): Record<string, unknown> {
   return out;
 }
 
+// The Settings form's fields as `server` has them. The config keys that the form
+// does not show are left out.
+function settingsFields(server: ServerResponse) {
+  const text = (value: unknown) =>
+    typeof value === "number" ? String(value) : "";
+  return {
+    name: server.name,
+    slug: server.slug,
+    port: text(server.game_port),
+    rows: toRows(server.config as Record<string, unknown>),
+    // Empty string: no limit of its own. A number: the limit in MiB.
+    memoryLimit: text(server.memory_limit_mb),
+    // Empty string: unset (auto). A number: the allocation in millicores.
+    cpuAllocation: text(server.cpu_millis),
+  };
+}
+
+type SettingsFields = ReturnType<typeof settingsFields>;
+
+// Whether `key` is the same in both. The order of the config keys is left out: a
+// save's answer has the order it was sent in, and a later read the database's.
+function sameField(
+  key: keyof SettingsFields,
+  a: SettingsFields,
+  b: SettingsFields,
+): boolean {
+  if (key !== "rows") {
+    return a[key] === b[key];
+  }
+  const byKey = (rows: ConfigRow[]) =>
+    [...rows].sort((x, y) => (x.key < y.key ? -1 : x.key > y.key ? 1 : 0));
+  return sameJson(byKey(a.rows), byKey(b.rows));
+}
+
 function Settings({
   server,
   communityId,
@@ -1911,59 +1945,20 @@ function Settings({
   const queryClient = useQueryClient();
   const navigate = useNavigate();
 
-  const [name, setName] = useState(server.name);
-  const [slug, setSlug] = useState(server.slug);
+  const [initial] = useState(() => settingsFields(server));
+  const [name, setName] = useState(initial.name);
+  const [slug, setSlug] = useState(initial.slug);
   const [slugError, setSlugError] = useState<string | null>(null);
-  const [port, setPort] = useState(
-    server.game_port !== null ? String(server.game_port) : "",
-  );
-  const [rows, setRows] = useState<ConfigRow[]>(() =>
-    toRows(server.config as Record<string, unknown>),
-  );
-  // Empty string ↔ no limit of its own; a number ↔ the limit in MiB.
-  const [memoryLimit, setMemoryLimit] = useState(
-    typeof server.memory_limit_mb === "number"
-      ? String(server.memory_limit_mb)
-      : "",
-  );
-  // Empty string ↔ unset (auto); a number ↔ the allocation in millicores.
-  const [cpuAllocation, setCpuAllocation] = useState(
-    typeof server.cpu_millis === "number" ? String(server.cpu_millis) : "",
-  );
+  const [port, setPort] = useState(initial.port);
+  const [rows, setRows] = useState(initial.rows);
+  const [memoryLimit, setMemoryLimit] = useState(initial.memoryLimit);
+  const [cpuAllocation, setCpuAllocation] = useState(initial.cpuAllocation);
   const [portHint, setPortHint] = useState<TranslationKey | null>(null);
   // Only the latest issued check may apply its result: checks of different
   // ports can resolve out of order, and a stale one must not clobber the
   // current hint.
   const portCheckRequest = useRef(0);
   const [confirmOpen, setConfirmOpen] = useState(false);
-
-  // Re-sync form state when the server prop changes (e.g. after a save + cache
-  // invalidation or an external edit) so the form never submits stale values
-  // that silently overwrite concurrent changes.
-  useEffect(() => {
-    setName(server.name);
-    setSlug(server.slug);
-    setSlugError(null);
-    portCheckRequest.current += 1;
-    setPortHint(null);
-    setPort(server.game_port !== null ? String(server.game_port) : "");
-    setRows(toRows(server.config as Record<string, unknown>));
-    setMemoryLimit(
-      typeof server.memory_limit_mb === "number"
-        ? String(server.memory_limit_mb)
-        : "",
-    );
-    setCpuAllocation(
-      typeof server.cpu_millis === "number" ? String(server.cpu_millis) : "",
-    );
-  }, [
-    server.name,
-    server.slug,
-    server.game_port,
-    server.config,
-    server.memory_limit_mb,
-    server.cpu_millis,
-  ]);
 
   // The operator's memory-limit ceiling, from /meta.
   const metaQuery = useQuery({
@@ -2032,8 +2027,16 @@ function Settings({
     showToast(t(key), "error");
   };
 
+  // The server's values that the form has taken over, and the form's last save
+  // until the page shows it: what it sent, and the server it answered with.
+  const synced = useRef(initial);
+  const ownSave = useRef<{
+    sent: SettingsFields;
+    saved: SettingsFields;
+  } | null>(null);
   const save = useMutation({
     mutationFn: async () => {
+      const sent = { name, slug, port, rows, memoryLimit, cpuAllocation };
       // Re-merge the hidden system-managed keys so the full config replace
       // doesn't drop them, then layer the memory limit and CPU allocation: a
       // number when set, omitted when cleared.
@@ -2079,9 +2082,10 @@ function Settings({
           }),
         },
       );
-      return { saved, startedAt };
+      return { sent, saved, startedAt };
     },
-    onSuccess: ({ saved, startedAt }) => {
+    onSuccess: ({ sent, saved, startedAt }) => {
+      ownSave.current = { sent, saved: settingsFields(saved) };
       setSlugError(null);
       showToast(t("serverDetail.settings.saved"), "success");
       writeMutationResponse(
@@ -2094,6 +2098,64 @@ function Settings({
     },
     onError,
   });
+
+  // Take over each field whose value on the server changed, so the form never
+  // submits a stale value over a concurrent change. A field that did not change
+  // there keeps what is typed, and so does one typed over since this form's own
+  // save sent it. While a save runs the form waits for its answer.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a change of the server, or a save that ends, syncs the form
+  useEffect(() => {
+    if (save.isPending) {
+      return;
+    }
+    const next = settingsFields(server);
+    const before = synced.current;
+    const own = ownSave.current;
+    const typed: SettingsFields = {
+      name,
+      slug,
+      port,
+      rows,
+      memoryLimit,
+      cpuAllocation,
+    };
+    const changed = (key: keyof SettingsFields) =>
+      !sameField(key, next, before);
+    // The change is the save's own, not one made elsewhere that its answer
+    // carries too, and the field was typed over since.
+    const typedSince = (key: keyof SettingsFields) =>
+      own !== null &&
+      !sameField(key, own.sent, before) &&
+      sameField(key, next, own.saved) &&
+      !sameField(key, typed, own.sent);
+    const takeOver = (key: keyof SettingsFields) =>
+      changed(key) && !typedSince(key);
+    if (takeOver("name")) {
+      setName(next.name);
+    }
+    if (takeOver("slug")) {
+      setSlug(next.slug);
+      setSlugError(null);
+    }
+    if (takeOver("port")) {
+      portCheckRequest.current += 1;
+      setPortHint(null);
+      setPort(next.port);
+    }
+    if (takeOver("rows")) {
+      setRows(next.rows);
+    }
+    if (takeOver("memoryLimit")) {
+      setMemoryLimit(next.memoryLimit);
+    }
+    if (takeOver("cpuAllocation")) {
+      setCpuAllocation(next.cpuAllocation);
+    }
+    if ((Object.keys(next) as (keyof SettingsFields)[]).some(changed)) {
+      synced.current = next;
+      ownSave.current = null;
+    }
+  }, [server, save.isPending]);
 
   const remove = useMutation({
     mutationKey: deleteKey(communityId, server.id),

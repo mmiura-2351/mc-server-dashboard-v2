@@ -3453,6 +3453,91 @@ describe("ServerDetailPage settings", () => {
     expect(screen.getByDisplayValue("1500")).toBeInTheDocument();
     expect(screen.getByDisplayValue("bye")).toBeInTheDocument();
   });
+
+  it("keeps what is typed when a start writes keys the form does not show (#5655)", async () => {
+    const srv = { name: "old-name", config: { motd: "hello" } };
+    routeGet({ srv });
+    const { queryClient } = renderPage();
+    await screen.findByText("old-name");
+    openSettings();
+    fireEvent.change(screen.getByDisplayValue("old-name"), {
+      target: { value: "typed" },
+    });
+    fireEvent.change(
+      screen.getByLabelText(t("serverDetail.settings.memoryLimit")),
+      { target: { value: "4096" } },
+    );
+
+    routeGet({
+      srv: {
+        ...srv,
+        cpu_millis: 1500,
+        config: { motd: "hello", resolved_jar_sha256: "aa" },
+      },
+    });
+    await act(() => queryClient.invalidateQueries());
+
+    // Changed elsewhere, so it is loaded.
+    expect(await screen.findByDisplayValue("1500")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("typed")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("4096")).toBeInTheDocument();
+  });
+
+  it("keeps what is typed when only the order of the config keys changes (#5655)", async () => {
+    const srv = { name: "old-name" };
+    routeGet({ srv: { ...srv, config: { pvp: "on", difficulty: "hard" } } });
+    const { queryClient } = renderPage();
+    await screen.findByText("old-name");
+    openSettings();
+    fireEvent.change(screen.getByDisplayValue("hard"), {
+      target: { value: "typed" },
+    });
+
+    routeGet({
+      srv: {
+        ...srv,
+        cpu_millis: 1500,
+        config: { difficulty: "hard", pvp: "on", resolved_jar_sha256: "aa" },
+      },
+    });
+    await act(() => queryClient.invalidateQueries());
+
+    expect(await screen.findByDisplayValue("1500")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("typed")).toBeInTheDocument();
+  });
+
+  it("keeps what is typed while a save runs (#5655)", async () => {
+    routeGet({ srv: { name: "old-name" } });
+    let answer = (_server: unknown) => {};
+    mockApi.patch.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    renderPage();
+    await screen.findByText("old-name");
+    openSettings();
+    const type = (from: string, to: string) =>
+      fireEvent.change(screen.getByDisplayValue(from), {
+        target: { value: to },
+      });
+    type("old-name", "sent");
+    fireEvent.click(
+      screen.getByRole("button", { name: t("serverDetail.settings.save") }),
+    );
+    await waitFor(() => expect(mockApi.patch).toHaveBeenCalled());
+    type("sent", "typed since");
+    fireEvent.change(
+      screen.getByLabelText(t("serverDetail.settings.memoryLimit")),
+      { target: { value: "4096" } },
+    );
+
+    routeGet({ srv: { name: "sent" } });
+    await act(async () => answer(server({ name: "sent" })));
+    expect(await screen.findByText("sent")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("typed since")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("4096")).toBeInTheDocument();
+  });
 });
 
 describe("ServerDetailPage settings memory limit", () => {
