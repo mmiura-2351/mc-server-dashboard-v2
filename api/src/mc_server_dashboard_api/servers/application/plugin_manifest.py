@@ -37,6 +37,8 @@ Robustness contract:
   returns :meth:`ParsedManifest.empty` rather than raising. The install still
   succeeds (the loader is known from the server type); the jar simply carries no
   dependency metadata.
+* A TOML manifest that would cost too much to parse is not parsed, and counts as a
+  garbled one (:func:`_is_costly_toml`).
 * A manifest whose own id is longer than ``_MAX_MOD_ID_CHARS`` is identity-less,
   with a warning that gives the id's length and first characters. The id is never
   cut, since a cut id could name another mod.
@@ -80,6 +82,12 @@ _LOG = logging.getLogger(__name__)
 _MAX_MANIFEST_BYTES = 2 * 1024 * 1024  # 2 MiB (manifests are typically a few KB)
 _MAX_ENTRY_COUNT = 50_000
 _CHUNK_SIZE = 64 * 1024  # 64 KiB
+
+# The bounds on a TOML manifest, which ``tomllib`` turns into about 200 times its size
+# in memory, more for dotted keys (``_is_costly_toml``). At both bounds a parse
+# measured 0.3 s and 51 MiB at most.
+_MAX_TOML_CHARS = 256 * 1024
+_MAX_TOML_KEY_COST = 1024 * 1024
 
 # The compression methods an entry is read in. A JVM's ``java.util.zip`` reads
 # only these, so a jar whose descriptor is compressed in another does not load.
@@ -406,16 +414,18 @@ def _implementation_version(jar_manifest: str | None) -> str | None:
 
     if jar_manifest is None:
         return None
-    lines: list[str] = []
+    # Each line's pieces are joined once: adding them one by one copies the line again
+    # for each.
+    lines: list[list[str]] = []
     for line in jar_manifest.splitlines():
         if not line:
             break
         if line.startswith(" ") and lines:
-            lines[-1] += line[1:]
+            lines[-1].append(line[1:])
         else:
-            lines.append(line)
-    for line in lines:
-        name, sep, value = line.partition(":")
+            lines.append([line])
+    for pieces in lines:
+        name, sep, value = "".join(pieces).partition(":")
         if sep and name.strip().lower() == "implementation-version":
             return value.strip() or None
     return None
@@ -664,7 +674,26 @@ def _parse_quilt(raw: str) -> ParsedManifest | None:
     )
 
 
+def _is_costly_toml(raw: str) -> bool:
+    """Whether ``raw`` is past the bounds a TOML manifest is parsed within.
+
+    ``tomllib`` keeps a copy of every prefix of a dotted key, each below the whole
+    header of its table, and walks that header for each key. So what it takes grows
+    with the parts of all the keys times the parts of the longest one: one key of
+    10,000 parts, in a jar of 179 bytes, measured 404 MiB. A key does not span lines,
+    so the dots on a line bound the parts of its keys. Dots in strings and comments
+    count too: a manifest of 1,000 lines may still hold 600 dots on one of them.
+    """
+
+    if len(raw) > _MAX_TOML_CHARS:
+        return True
+    dots = [line.count(".") for line in raw.split("\n")]
+    return (len(dots) + sum(dots)) * max(dots) > _MAX_TOML_KEY_COST
+
+
 def _parse_forge_like(raw: str) -> ParsedManifest | None:
+    if _is_costly_toml(raw):
+        return None
     try:
         data = tomllib.loads(raw)
     except _UNPARSABLE:
