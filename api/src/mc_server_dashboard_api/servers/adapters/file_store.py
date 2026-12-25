@@ -34,7 +34,7 @@ import contextlib
 import logging
 import posixpath
 import zipfile
-from collections.abc import AsyncGenerator, AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Iterator, Sequence
 from typing import BinaryIO
 
 from mc_server_dashboard_api.servers.domain.errors import (
@@ -51,6 +51,7 @@ from mc_server_dashboard_api.servers.domain.file_store import (
     ExportEntry,
     FileEntry,
     FileEntryKind,
+    FileSearchView,
     FileStore,
     FileVersion,
     StreamedContent,
@@ -72,7 +73,12 @@ from mc_server_dashboard_api.storage.domain.errors import (
     StorageUnavailableError,
     SymlinkRefusedError,
 )
-from mc_server_dashboard_api.storage.domain.port import Storage, WorkingSetView
+from mc_server_dashboard_api.storage.domain.port import (
+    DirEntry,
+    SearchView,
+    Storage,
+    WorkingSetView,
+)
 from mc_server_dashboard_api.storage.domain.value_objects import (
     CommunityId as StorageCommunityId,
 )
@@ -241,6 +247,48 @@ def _storage_origin(origin: VersionOrigin | None) -> StorageVersionOrigin | None
     return StorageVersionOrigin(actor_id=origin.actor_id, operation=origin.operation)
 
 
+@contextlib.contextmanager
+def _seam_errors(server_id: ServerId, rel_path: str) -> Iterator[None]:
+    """Raise a storage error of a read or a listing as the servers file error."""
+
+    try:
+        yield
+    except StorageUnavailableError as exc:
+        raise ServerFileStorageUnavailableError(str(server_id.value)) from exc
+    except _PATH_REFUSED as exc:
+        raise _refused(rel_path, exc) from exc
+    except NotFoundError as exc:
+        raise ServerFileNotFoundError(str(server_id.value)) from exc
+
+
+def _file_entries(entries: list[DirEntry]) -> list[FileEntry]:
+    # The store reports a directory or not. It takes in plain files and directories
+    # only (STORAGE.md Section 8), so "not" is a file; a link an older fs store
+    # still holds is listed as one.
+    return [
+        FileEntry(
+            name=entry.name,
+            kind=FileEntryKind.DIRECTORY if entry.is_dir else FileEntryKind.FILE,
+            size=entry.size,
+        )
+        for entry in entries
+    ]
+
+
+class _StorageSearchView(FileSearchView):
+    def __init__(self, view: SearchView, server_id: ServerId) -> None:
+        self._view = view
+        self._server_id = server_id
+
+    async def list_dir(self, rel_path: str) -> list[FileEntry]:
+        with _seam_errors(self._server_id, rel_path):
+            return _file_entries(await self._view.list_dir(_rel_path(rel_path)))
+
+    async def read_file(self, rel_path: str) -> bytes:
+        with _seam_errors(self._server_id, rel_path):
+            return await self._view.read_file(_rel_path(rel_path))
+
+
 class StorageFileStoreAdapter(FileStore):
     """Bind the servers file seam to the Storage file/version slices."""
 
@@ -319,17 +367,17 @@ class StorageFileStoreAdapter(FileStore):
             raise _refused(rel_path, exc) from exc
         except NotFoundError as exc:
             raise ServerFileNotFoundError(str(server_id.value)) from exc
-        # The store reports a directory or not. It takes in plain files and directories
-        # only (STORAGE.md Section 8), so "not" is a file; a link an older fs store
-        # still holds is listed as one.
-        return [
-            FileEntry(
-                name=entry.name,
-                kind=FileEntryKind.DIRECTORY if entry.is_dir else FileEntryKind.FILE,
-                size=entry.size,
-            )
-            for entry in entries
-        ]
+        return _file_entries(entries)
+
+    @contextlib.asynccontextmanager
+    async def open_search_view(
+        self, *, community_id: CommunityId, server_id: ServerId
+    ) -> AsyncIterator[FileSearchView]:
+        with _seam_errors(server_id, "."):
+            async with self._storage.open_search_view(
+                *_scope(community_id, server_id)
+            ) as view:
+                yield _StorageSearchView(view, server_id)
 
     async def path_exists(
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
