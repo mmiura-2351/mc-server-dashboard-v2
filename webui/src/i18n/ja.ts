@@ -889,6 +889,7 @@ export const ja: Record<TranslationKey, string> = {
   "files.editorLabel": "ファイルの内容",
   "files.upload": "アップロード",
   "files.upload.preparing": "アップロードを準備中…",
+  "files.upload.batch": "{count} 件のファイル",
   "files.extractZip": "ZIPを展開",
   "files.newFolder": "新しいフォルダ",
   "files.folderName": "フォルダ名",

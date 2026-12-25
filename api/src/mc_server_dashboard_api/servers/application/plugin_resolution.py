@@ -1256,15 +1256,14 @@ async def resolve_closure(
         frontier = next_frontier
 
     entries = _block_and_prune(
-        _mark_on_server(entries, needs, requirers),
+        entries,
         plugins=plugins,
         range_loader=range_loader,
         mc_version=mc_version,
+        needs=needs,
         requirers=requirers,
         import_incompatible_edges=import_incompatible_edges,
     )
-    # Again, since a blocked import needs nothing.
-    entries = _mark_on_server(entries, needs, requirers)
     entries = [
         replace(
             entry,
@@ -1323,49 +1322,40 @@ async def _frontier_from_will_import(
     return frontier, incompatible
 
 
-def _mark_on_server(
+def _needed_on_server(
     entries: list[ResolutionEntry],
     needs: dict[tuple[DependencyKind, str], list[_Need]],
     requirers: dict[tuple[DependencyKind, str], set[str | None]],
-) -> list[ResolutionEntry]:
-    """``entries`` with ``on_server`` saying of each import if it is needed there.
+    blocked: set[int],
+) -> set[str]:
+    """The slugs of the imports that are needed on the server.
 
     An import needed by a ``client`` plugin alone goes where Modrinth says, and so
-    decides where the imports it requires are needed.
+    decides where the imports it requires are needed. A ``blocked`` one goes nowhere.
     """
 
     imports = [
-        (will, (entry.kind, entry.dep_identifier))
-        for entry in entries
-        if (will := entry.will_import) is not None and not entry.blocked
+        (idx, will, (entry.kind, entry.dep_identifier))
+        for idx, entry in enumerate(entries)
+        if (will := entry.will_import) is not None
     ]
     needed = {
         will.slug
-        for will, key in imports
+        for _, will, key in imports
         if any(need.on_server for need in needs.get(key, ()))
     }
     placed: set[str] = set()
     while (
         on_server := {
             will.slug
-            for will, _ in imports
-            if will.side != "client" or will.slug in needed
+            for idx, will, _ in imports
+            if idx not in blocked and (will.side != "client" or will.slug in needed)
         }
         - placed
     ):
         placed |= on_server
-        needed |= {will.slug for will, key in imports if requirers[key] & on_server}
-    return [
-        replace(
-            entry,
-            will_import=replace(
-                entry.will_import, on_server=entry.will_import.slug in needed
-            ),
-        )
-        if entry.will_import is not None
-        else entry
-        for entry in entries
-    ]
+        needed |= {will.slug for _, will, key in imports if requirers[key] & on_server}
+    return needed
 
 
 def _block_and_prune(
@@ -1374,6 +1364,7 @@ def _block_and_prune(
     plugins: list[ServerPlugin],
     range_loader: str,
     mc_version: str,
+    needs: dict[tuple[DependencyKind, str], list[_Need]],
     requirers: dict[tuple[DependencyKind, str], set[str | None]],
     import_incompatible_edges: list[tuple[str, str]],
 ) -> list[ResolutionEntry]:
@@ -1395,77 +1386,90 @@ def _block_and_prune(
       (non-blocked) import. This applies to every entry, one that imports nothing
       included.
 
-    Blocking one mod and pruning its subtree changes which ids are present, which
-    can change conflict detection for other mods, so this iterates to a fixpoint.
-    Returns the entries with ``blocked`` set on every conflicting/orphaned one,
-    and ``conflicting`` on every conflicting one.
+    Blocking one mod and pruning its subtree changes which ids are present, and where
+    the other imports go, which can change conflict detection for other mods, so this
+    iterates to a fixpoint. Returns the entries with ``blocked`` set on every
+    conflicting/orphaned one, ``conflicting`` on every conflicting one, and
+    ``on_server`` on each import that is needed there.
     """
 
     on_server, on_player = loaded_together(plugins)
-    # With the imports that do not go to each place.
-    places = [
-        (
-            on_server,
-            {
-                idx
-                for idx, entry in enumerate(entries)
-                if (will := entry.will_import) is not None
-                and will.side == "client"
-                and not will.on_server
-            },
-        ),
-        (
-            on_player,
-            {
-                idx
-                for idx, entry in enumerate(entries)
-                if (will := entry.will_import) is not None and will.side == "server"
-            },
-        ),
-    ]
 
-    blocked: set[int] = set()
-    conflicting: set[int] = set()
-    while True:
-        clashing: set[int] = set()
-        for loaded, elsewhere in places:
-            clashing |= _clashing_imports(
+    def clashing(blocked: set[int], needed: set[str]) -> set[int]:
+        """The imports that conflict where they go, when ``needed`` are the slugs
+        needed on the server."""
+
+        off_server, off_player = set(blocked), set(blocked)
+        for idx, entry in enumerate(entries):
+            if (will := entry.will_import) is None:
+                continue
+            if will.side == "client" and will.slug not in needed:
+                off_server.add(idx)
+            if will.side == "server":
+                off_player.add(idx)
+        return {
+            idx
+            for loaded, absent in ((on_server, off_server), (on_player, off_player))
+            for idx in _clashing_imports(
                 entries,
                 loaded=loaded,
-                absent=blocked | elsewhere,
+                absent=absent,
                 range_loader=range_loader,
                 mc_version=mc_version,
                 import_incompatible_edges=import_incompatible_edges,
             )
+        }
 
+    blocked = _with_orphans(entries, set(), requirers)
+    conflicting: set[int] = set()
+    while True:
+        needed = _needed_on_server(entries, needs, requirers, blocked)
+        found = clashing(blocked, needed)
+        if not found:
+            break
+        # One may be on the server only for others that are blocked with it. It is
+        # judged again without them.
+        gone = _with_orphans(entries, blocked | found, requirers)
+        without = _needed_on_server(entries, needs, requirers, gone)
+        found = found & clashing(blocked, without) or found
+        conflicting |= found
+        blocked = _with_orphans(entries, blocked | found, requirers)
+
+    entries = [
+        replace(entry, will_import=replace(will, on_server=will.slug in needed))
+        if (will := entry.will_import) is not None
+        else entry
+        for entry in entries
+    ]
+    return _mark_blocked(entries, blocked, conflicting)
+
+
+def _with_orphans(
+    entries: list[ResolutionEntry],
+    blocked: set[int],
+    requirers: dict[tuple[DependencyKind, str], set[str | None]],
+) -> set[int]:
+    """``blocked`` with every entry that only blocked imports require."""
+
+    blocked = set(blocked)
+    while True:
         added_ids = {
             added_id
             for idx, entry in enumerate(entries)
             if idx not in blocked and (added_id := _entry_added_id(entry)) is not None
         }
-
-        new_blocked: set[int] = set()
-        for idx, entry in enumerate(entries):
-            if idx in blocked:
-                continue
-            if idx in clashing:
-                new_blocked.add(idx)
-                conflicting.add(idx)
-                continue
-            # The orphan check applies to every entry, one that imports nothing
-            # included.
-            edge_requirers = requirers.get(
-                (entry.kind, entry.dep_identifier), {entry.required_by}
+        orphans = {
+            idx
+            for idx, entry in enumerate(entries)
+            if idx not in blocked
+            and not any(
+                req is None or req in added_ids
+                for req in requirers[(entry.kind, entry.dep_identifier)]
             )
-            if any(req is None or req in added_ids for req in edge_requirers):
-                continue
-            new_blocked.add(idx)
-
-        if not new_blocked:
-            break
-        blocked |= new_blocked
-
-    return _mark_blocked(entries, blocked, conflicting)
+        }
+        if not orphans:
+            return blocked
+        blocked |= orphans
 
 
 def _clashing_imports(
