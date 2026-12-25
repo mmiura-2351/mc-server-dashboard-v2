@@ -333,6 +333,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.loading": "サーバーを読み込んでいます…",
   "serverDetail.loadError":
     "このサーバーを読み込めませんでした。更新してみてください。",
+  "serverDetail.noRead": "このサーバーを表示する権限がありません。",
   "serverDetail.notFound.title": "サーバーが見つかりません",
   "serverDetail.notFound.body":
     "このサーバーは存在しないか、あなたはこのコミュニティのメンバーではありません。",

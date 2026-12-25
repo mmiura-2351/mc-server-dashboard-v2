@@ -1130,6 +1130,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   later visit does not show it either (#5567). A delete from the page itself
   leaves for the dashboard without saying so (#5534), unless the user has left
   the page by then: its toast is all it shows (#5587).
+- When the read answers 403, the page says "You do not have permission to view
+  this server." in its place, as the dashboard does for its list (#5733).
 - Header: name, state pill (+ `detail` from last status event, e.g. crash
   category), desired-vs-observed mismatch hint ("applying…" while the
   reconciler converges; not shown for a crash it does not restart, see the
