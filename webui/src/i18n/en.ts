@@ -1458,6 +1458,7 @@ export const en = {
   "sessions.loading": "Loading sessions…",
   "sessions.loadError": "Could not load sessions. Try refreshing.",
   "sessions.empty": "No sessions recorded yet.",
+  "sessions.noMore": "No more sessions.",
   "sessions.col.source": "Source",
   "sessions.col.hostname": "Hostname",
   "sessions.col.playerIp": "IP (claimed)",
