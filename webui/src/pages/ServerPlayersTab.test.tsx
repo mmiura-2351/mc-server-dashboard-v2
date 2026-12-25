@@ -298,6 +298,46 @@ describe("ServerPlayersTab", () => {
     });
   });
 
+  it.each([
+    { act: "attach", attached: [], listed: "Admins" },
+    { act: "detach", attached: ["g1", "g2"], listed: "Builders" },
+  ] as const)(
+    "shows an answered $act and frees the buttons before the list is read again (#5615)",
+    async ({ act, attached, listed }) => {
+      const groups = [
+        group({ id: "g1", name: "Admins" }),
+        group({ id: "g2", name: "Builders" }),
+      ];
+      routeGet({
+        attached: groups.filter((g) => attached.some((id) => id === g.id)),
+        community: groups,
+      });
+      mockApi.put.mockResolvedValue(undefined);
+      mockApi.delete.mockResolvedValue(undefined);
+      renderTab();
+      await openPlayers();
+      const [first] = await screen.findAllByRole("button", {
+        name: t(`players.${act}`),
+      });
+      mockApi.get.mockImplementation(() => new Promise(() => {}));
+      fireEvent.click(first);
+
+      await waitFor(() =>
+        expect(
+          screen
+            .getAllByRole("button", { name: t("players.detach") })
+            .map((button) => button.closest("li")?.textContent),
+        ).toEqual([expect.stringContaining(listed)]),
+      );
+      expect(
+        screen.getByRole("button", { name: t("players.detach") }),
+      ).toBeEnabled();
+      expect(
+        screen.getByRole("button", { name: t("players.attach") }),
+      ).toBeEnabled();
+    },
+  );
+
   it("hides attach/detach controls without group:manage", async () => {
     mockCan = (code: string) => code !== "group:manage";
     routeGet({

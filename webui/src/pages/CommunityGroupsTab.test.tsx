@@ -739,6 +739,52 @@ describe("CommunityGroupsTab", () => {
     });
   });
 
+  it.each([
+    { act: "attach", groupServers: [], listed: "Survival" },
+    { act: "detach", groupServers: ["s1", "s2"], listed: "Creative" },
+  ] as const)(
+    "shows an answered $act and frees the buttons before the list is read again (#5615)",
+    async ({ act, groupServers, listed }) => {
+      routeGet({
+        groups: [group()],
+        servers: [
+          server({ id: "s1", name: "Survival" }),
+          server({ id: "s2", name: "Creative" }),
+        ],
+        groupServers: [...groupServers],
+      });
+      mockApi.put.mockResolvedValue(undefined);
+      mockApi.delete.mockResolvedValue(undefined);
+      renderPage();
+      await openGroupsTab();
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: t("communitySettings.groups.expand"),
+        }),
+      );
+      const [first] = await screen.findAllByRole("button", {
+        name: t(`communitySettings.groups.${act}`),
+      });
+      mockApi.get.mockImplementation(() => new Promise(() => {}));
+      fireEvent.click(first);
+
+      const detach = { name: t("communitySettings.groups.detach") };
+      await waitFor(() =>
+        expect(
+          screen
+            .getAllByRole("button", detach)
+            .map((button) => button.closest("li")?.textContent),
+        ).toEqual([expect.stringContaining(listed)]),
+      );
+      expect(screen.getByRole("button", detach)).toBeEnabled();
+      expect(
+        screen.getByRole("button", {
+          name: t("communitySettings.groups.attach"),
+        }),
+      ).toBeEnabled();
+    },
+  );
+
   it("hides create/rename/delete and player/server mutations without group:manage", async () => {
     mockCan = (code: string) => code !== "group:manage";
     routeGet({

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import type { RefObject } from "react";
 import { Link, useParams } from "react-router";
-import { ApiError, api } from "../api/client.ts";
+import { api } from "../api/client.ts";
 import { apiPath } from "../api/path.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import { useActiveCommunity } from "../permissions/ActiveCommunityProvider.tsx";
@@ -15,6 +15,7 @@ import { CommunityGroupsTab } from "./CommunityGroupsTab.tsx";
 import { CommunityMembersTab } from "./CommunityMembersTab.tsx";
 import { CommunityRolesTab } from "./CommunityRolesTab.tsx";
 import { handleTabKeyDown, panelId, tabId, useTabHash } from "./urlState.ts";
+import { useGone } from "./useGone.ts";
 import { useMountedRef } from "./useMountedRef.ts";
 
 // Tab order mirrors the mockup (docs/ui/mockup/community-settings.html).
@@ -94,14 +95,14 @@ function Loaded({
       ),
   });
 
+  const notFound = useGone(["communities", communityId]);
   const queryState = classifyQueryResult(query);
 
+  if (notFound) {
+    return <NotFound />;
+  }
   if (queryState.kind === "pending") {
     return <p className="sub">{t("communitySettings.loading")}</p>;
-  }
-  // Gone, whatever is cached of it.
-  if (query.error instanceof ApiError && query.error.status === 404) {
-    return <NotFound />;
   }
   // Any other error only when there is nothing to show: a failed refetch keeps
   // `data`, so the cached page keeps rendering.

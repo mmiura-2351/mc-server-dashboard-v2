@@ -33,10 +33,11 @@ Five finding kinds:
   a present id whose version is unknown, or a range too long to evaluate
   (``MAX_RANGE_CHARS``).
 * ``conflicts`` -- a dependency entry marked as a break/conflict whose target id
-  is present in the set, at versions that are all in the break's range. The
+  is present where the plugin loads, the server or a player's machine
+  (:func:`loaded_together`), at versions that are all in the break's range. The
   manifest parser stores a declared ``breaks``/incompatible relation as a
   dependency dict with a ``conflict`` flag. A Modrinth catalog ``incompatible``
-  edge, keyed by ``project_id``, is also flagged when an installed plugin has
+  edge, keyed by ``project_id``, is also flagged when a plugin loaded there has
   that ``source_project_id``.
 * ``mc_mismatch`` -- an installed plugin none of whose declared ``mc_versions``
   cover the server's ``mc_version``. Each entry is evaluated in the loader's
@@ -56,6 +57,7 @@ from mc_server_dashboard_api.servers.application.catalog_deps import (
     ProvidedSet,
     catalog_dep_slugs,
     incompatible_catalog_deps,
+    loaded_together,
     provided_set,
     provides_dependency,
     required_catalog_deps,
@@ -188,7 +190,7 @@ def validate_plugin_set(
         missing_deps=missing_deps,
         missing_catalog_deps=_missing_catalog_deps(plugins, provided_to),
         version_unsatisfied=version_unsatisfied,
-        conflicts=_conflicts(plugins, provided, loader),
+        conflicts=_conflicts(plugins, loader),
         mc_mismatch=_mc_mismatch(plugins, mc_version, loader),
     )
 
@@ -278,10 +280,12 @@ def _missing_catalog_deps(
     return findings
 
 
-def _conflicts(
-    plugins: list[ServerPlugin], provided: ProvidedSet, loader: str
-) -> list[Conflict]:
+def _conflicts(plugins: list[ServerPlugin], loader: str) -> list[Conflict]:
     """Flag manifest ``conflict`` edges and Modrinth catalog ``incompatible`` edges.
+
+    Each edge is judged among the plugins that load on the server, and among those
+    that load on a player's machine (:func:`loaded_together`). A plugin that loads in
+    neither place causes no conflict and hides none.
 
     A manifest edge is flagged when its target id is present **and** the version of
     every copy of it falls within the declared break ``version_range``
@@ -289,19 +293,27 @@ def _conflicts(
     present above 6.2. An empty/unparseable range is "any version" and so always
     fires. When the present version is unknown, or the range is longer than
     ``MAX_RANGE_CHARS``, only an empty or ``*`` range fires. A Modrinth catalog
-    ``incompatible`` edge is flagged when an installed plugin has its project as
+    ``incompatible`` edge is flagged when a present plugin has its project as
     ``source_project_id``, whether or not either end has a ``mod_identifier``.
     Each end is named as :func:`_name` does.
     """
 
-    by_project_id = {
-        plugin.source_project_id: _name(plugin)
-        for plugin in plugins
-        if plugin.source_project_id is not None
-    }
+    places = [
+        (
+            {plugin.id for plugin in loaded},
+            provided_set(loaded),
+            {
+                plugin.source_project_id: _name(plugin)
+                for plugin in loaded
+                if plugin.source_project_id is not None
+            },
+        )
+        for loaded in loaded_together(plugins)
+    ]
     findings: list[Conflict] = []
     for plugin in plugins:
         name = _name(plugin)
+        here = [place for place in places if plugin.id in place[0]]
         for dep in plugin.dependencies:
             if not dep.get("conflict"):
                 continue
@@ -310,14 +322,17 @@ def _conflicts(
                 continue
             raw_range = dep.get("version_range")
             break_range = raw_range if isinstance(raw_range, str) else ""
-            if not provided.breaks(target, break_range, loader):
+            if not any(
+                provided.breaks(target, break_range, loader) for _, provided, _ in here
+            ):
                 continue
             findings.append(Conflict(mod_id=name, conflicts_with=target))
         for cdep in incompatible_catalog_deps(plugin):
-            target_name = by_project_id.get(cdep.project_id)
-            if target_name is None:
-                continue
-            findings.append(Conflict(mod_id=name, conflicts_with=target_name))
+            for _, _, by_project_id in here:
+                target_name = by_project_id.get(cdep.project_id)
+                if target_name is not None:
+                    findings.append(Conflict(mod_id=name, conflicts_with=target_name))
+                    break
     return findings
 
 
