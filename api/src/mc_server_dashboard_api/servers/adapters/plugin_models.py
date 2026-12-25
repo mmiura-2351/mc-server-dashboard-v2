@@ -113,6 +113,12 @@ class ServerPluginModel(Base):
     # manually overridable; governs working-set presence. NOT NULL with a 'both' server
     # default.
     side: Mapped[str] = mapped_column(String, nullable=False, server_default="both")
+    # {mod id: 'server' | 'client' | 'both'}: the side that the descriptor of each mod
+    # in the jar names, whatever side is set to; {} when all are for both. NULL is not
+    # known: a row written before the column, or another loader's jar.
+    mod_sides: Mapped[dict[str, str] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
     # Required and incompatible Modrinth catalog dependencies, keyed by project_id:
     # [{"project_id", "required" | "incompatible", "slug", "title"}]. Captured at ingest
     # from the selected version's catalog deps; evaluated (by project_id) alongside the

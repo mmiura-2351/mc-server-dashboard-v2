@@ -27,7 +27,7 @@ Only a Modrinth-sourced plugin's catalog deps are evaluated.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from mc_server_dashboard_api.servers.application.version_range import (
     MAX_RANGE_CHARS,
@@ -35,6 +35,7 @@ from mc_server_dashboard_api.servers.application.version_range import (
 )
 from mc_server_dashboard_api.servers.domain.plugin import (
     PluginId,
+    PluginSide,
     PluginSource,
     ServerPlugin,
 )
@@ -289,15 +290,121 @@ class ProvidedSet:
 
 
 def server_side(plugins: list[ServerPlugin]) -> list[ServerPlugin]:
-    """The plugins whose side is not ``client``: those with a file on the server."""
+    """The plugins whose side is not ``client``: those with a file on the server.
 
-    return [plugin for plugin in plugins if plugin.side != "client"]
+    Each as it meets a dependency there (:func:`_as_matched`).
+    """
+
+    return _as_matched([p for p in plugins if p.side != "client"], "client")
 
 
 def player_side(plugins: list[ServerPlugin]) -> list[ServerPlugin]:
-    """The plugins whose side is not ``server``: those the client modpack carries."""
+    """The plugins whose side is not ``server``: those the client modpack carries.
 
-    return [plugin for plugin in plugins if plugin.side != "server"]
+    Each as it meets a dependency there (:func:`_as_matched`).
+    """
+
+    return _as_matched([p for p in plugins if p.side != "server"], "server")
+
+
+def loads_on_server(plugin: ServerPlugin) -> bool:
+    """Whether the loader loads the plugin on the server, once it is enabled.
+
+    It skips a jar whose own ``environment`` (``mod_sides``) is another one.
+    """
+
+    return "client" not in (plugin.side, _jar_side(plugin))
+
+
+def loads_for_players(plugin: ServerPlugin) -> bool:
+    """The same as :func:`loads_on_server`, for a player's machine."""
+
+    return "server" not in (plugin.side, _jar_side(plugin))
+
+
+def _jar_side(plugin: ServerPlugin) -> PluginSide:
+    return (plugin.mod_sides or {}).get(plugin.mod_identifier or "", "both")
+
+
+def _as_read(plugin: ServerPlugin, skipped_side: PluginSide) -> ServerPlugin:
+    """``plugin`` without the mods in its jar that are for ``skipped_side`` only.
+
+    Where the loader skips those, it reads neither what they declare nor the jars nested
+    in them. An id that another mod in the jar declares stays, at that mod's versions,
+    and one that another mod has as its own stays at every version.
+    When it is not known what the mods declare, every id of the nested ones stays.
+    """
+
+    sides = plugin.mod_sides or {}
+    skipped = {pid for pid, side in sides.items() if side == skipped_side}
+    if plugin.mod_identifier in skipped:
+        return replace(plugin, provides=[], aliases={})
+    aliases = plugin.aliases
+    if not skipped or aliases is None:
+        return plugin
+    known = plugin.provided_versions
+    versions = dict(known)
+    gone: set[str] = set()
+    for pid in skipped.union(*(aliases.get(mod_id, ()) for mod_id in skipped)):
+        if pid in sides and pid not in skipped:
+            continue
+        others = [m for m, ids in aliases.items() if pid in ids and m not in skipped]
+        left = {version for mod_id in others for version in known.get(mod_id, ())}
+        versions[pid] = [version for version in known.get(pid, ()) if version in left]
+        if not others:
+            gone.add(pid)
+    return replace(
+        plugin,
+        provides=[pid for pid in plugin.provides if pid not in gone],
+        aliases={pid: ids for pid, ids in aliases.items() if pid not in skipped},
+        provided_versions=versions,
+    )
+
+
+def _as_matched(
+    plugins: list[ServerPlugin], skipped_side: PluginSide
+) -> list[ServerPlugin]:
+    """``plugins`` in one place, where the loader skips the mods for ``skipped_side``.
+
+    A dependency still matches a skipped mod by its own id and version, unless a mod
+    that the loader reads has that id. A jar whose ``mod_sides`` are not known may be
+    skipped itself, so none of its ids is sure to be there. One whose ``aliases`` are
+    not known may have its other ids from a skipped mod only, so just its own id is.
+    """
+
+    read = [_as_read(plugin, skipped_side) for plugin in plugins]
+    ids = {
+        pid
+        for plugin in read
+        if plugin.enabled
+        and plugin.mod_sides is not None
+        and _jar_side(plugin) != skipped_side
+        for pid in (
+            plugin.mod_identifier,
+            *(plugin.provides if plugin.aliases is not None else ()),
+        )
+    }
+    matched: list[ServerPlugin] = []
+    for plugin, there in zip(plugins, read, strict=True):
+        if _jar_side(plugin) == skipped_side:
+            if plugin.mod_identifier in ids:
+                there = replace(there, mod_identifier=None)
+        elif there is not plugin:
+            alone = [
+                pid
+                for pid, side in (plugin.mod_sides or {}).items()
+                if side == skipped_side and pid not in ids
+            ]
+            there = replace(
+                there,
+                provides=[*there.provides, *alone],
+                provided_versions={
+                    **there.provided_versions,
+                    **{pid: plugin.provided_versions.get(pid, []) for pid in alone},
+                },
+            )
+        matched.append(there)
+    return matched
 
 
 def loaded_together(
@@ -307,10 +414,45 @@ def loaded_together(
 
     Two plugins conflict only where both load. A disabled plugin loads on neither, a
     ``client`` plugin not on the server, and a ``server`` plugin on no player's machine.
+    Nor does a mod load where its own ``environment`` excludes it (:func:`_as_read`).
     """
 
     enabled = [plugin for plugin in plugins if plugin.enabled]
-    return server_side(enabled), player_side(enabled)
+    return (
+        [_as_read(p, "client") for p in enabled if loads_on_server(p)],
+        [_as_read(p, "server") for p in enabled if loads_for_players(p)],
+    )
+
+
+def provided_together(plugins: list[ServerPlugin]) -> tuple[ProvidedSet, ProvidedSet]:
+    """What the plugins of each place in :func:`loaded_together` provide there.
+
+    The loader may skip a jar whose ``mod_sides`` are not known. So for an id that only
+    such jars have, every copy counts, the skipped ones too.
+    """
+
+    def there(files: list[ServerPlugin], loaded: list[ServerPlugin]) -> ProvidedSet:
+        provided = provided_set(loaded)
+        unsure: set[str] = set()
+        sure: set[str] = set()
+        for plugin in loaded:
+            own = plugin.mod_identifier or ""
+            if plugin.mod_sides is None:
+                unsure.update((own, *plugin.provides))
+            else:
+                sure.update((own, *(plugin.aliases or {}).get(own, ())))
+        if unsure <= sure or not any(plugin.mod_sides for plugin in files):
+            return provided
+        every = provided_set([replace(plugin, aliases=None) for plugin in files])
+        copies = {pid: every.versions[pid] for pid in unsure - sure if pid}
+        return replace(provided, versions={**provided.versions, **copies})
+
+    enabled = [plugin for plugin in plugins if plugin.enabled]
+    on_server, on_player = loaded_together(plugins)
+    return (
+        there([plugin for plugin in enabled if plugin.side != "client"], on_server),
+        there([plugin for plugin in enabled if plugin.side != "server"], on_player),
+    )
 
 
 def _held_ids(
