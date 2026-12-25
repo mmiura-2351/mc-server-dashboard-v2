@@ -803,7 +803,7 @@ export const en = {
   "serverDetail.error.retiredConfigKey":
     "backup_interval_hours is no longer supported — configure scheduled backups under Schedules.",
   "serverDetail.error.invalidMemoryLimit":
-    "The memory limit must be a whole number between 512 and 1048576 MiB.",
+    "The memory limit must be a whole number of at least 512 MiB, and no more than the maximum that this deployment allows.",
   "serverDetail.error.invalidCpuAllocation":
     "The CPU allocation must be a whole number between 100 and 128000 millicores.",
   // The API's config-blob guard, and its refusal of an unpaired surrogate
@@ -1528,7 +1528,7 @@ export const en = {
   "serverCreate.memoryLimitHint":
     "Maximum memory for this server, in MiB. Leave blank to use the default.",
   "serverCreate.memoryLimitRange":
-    "Enter a whole number between 512 and 1048576 MiB, or leave blank for the default.",
+    "Enter a whole number between 512 and {max} MiB, or leave blank for the default.",
   "serverCreate.cpuAllocationLabel": "CPU allocation (millicores)",
   "serverCreate.cpuAllocationDefault": "Auto",
   "serverCreate.cpuAllocationHint":
@@ -1561,7 +1561,7 @@ export const en = {
   "serverCreate.error.unknown_version":
     "That version is not available for this type.",
   "serverCreate.error.invalid_memory_limit":
-    "The memory limit must be a whole number between 512 and 1048576 MiB.",
+    "The memory limit must be a whole number of at least 512 MiB, and no more than the maximum that this deployment allows.",
   "serverCreate.error.invalid_cpu_allocation":
     "The CPU allocation must be a whole number between 100 and 128000 millicores.",
   "serverCreate.error.invalid_slug":
@@ -1981,6 +1981,8 @@ export const en = {
   "communitySettings.roles.errNameTaken": "That name is already taken.",
   "communitySettings.roles.errInvalidName": "That name is not allowed.",
   "communitySettings.roles.errPreset": "Preset roles cannot be changed.",
+  "communitySettings.roles.errChanged":
+    "Someone else has changed this role's permissions. Cancel, then edit the role again.",
   "communitySettings.roles.errGeneric":
     "Could not save the role. Please try again.",
   "communitySettings.roles.deleteError":
@@ -2759,6 +2761,9 @@ export const en = {
   "permissions.denied": "You do not have permission to do that.",
   // Interpolated with the missing permission code, e.g. "You lack: server:start".
   "permissions.deniedNamed": "You lack: {permission}",
+  // Interpolated with the codes the change would give and the caller lacks.
+  "permissions.ceiling":
+    "You cannot give permissions that you do not hold: {permissions}",
 
   // Error boundary: shown when an unhandled rendering error crashes a component
   // subtree instead of the default white-screen unmount.

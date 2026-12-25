@@ -93,7 +93,7 @@ needs only membership.
 | DELETE | `/communities/{cid}/members/{uid}` | Remove member (revokes roles & grants). |
 | PUT | `/communities/{cid}/members/{uid}/roles` | Replace the member's roles with `role_ids`, all or nothing (`role:manage`), `204`. `expected_role_ids` are the roles the caller last read: when the member holds other roles by now, `409 roles_changed` and nothing changes (#4097), so a concurrent change of the same member is never undone unseen. A member who already holds `role_ids` answers `204` whatever was expected, so a request can be sent again. Refused like each role on its own: `404` for a role or member the community does not have, `403 permission_ceiling` when a role it assigns carries a permission the caller lacks (a role the member keeps or loses is not checked), `409 last_owner` when it takes the preset Owner role from its only holder. Audited as one `role:assign` or `role:unassign` row per role changed. |
 | GET / POST | `/communities/{cid}/roles` | List / create custom role (name + permission codes). |
-| GET / PATCH / DELETE | `/communities/{cid}/roles/{rid}` | Read / update / delete. Preset `Owner` role is `is_preset`. A role's name, on create and update, follows the community-name rule (`422 invalid_name`, #3988); a role stored with such a name before the rule keeps it, and the Roles tab sends the name on an edit only when it changed, so its permissions can still be edited. |
+| GET / PATCH / DELETE | `/communities/{cid}/roles/{rid}` | Read / update / delete. Preset `Owner` role is `is_preset`. A role's name, on create and update, follows the community-name rule (`422 invalid_name`, #3988); a role stored with such a name before the rule keeps it, and the Roles tab sends the name on an edit only when it changed, so its permissions can still be edited. An update replaces the whole permission set with `permissions`, which needs `expected_permissions`, the set the caller last read (one without the other is a `422`): when the role holds another set by now, `409 permissions_changed` and nothing changes (#5667), so a permission removed in between is never given back unseen. A role that already holds `permissions` answers `200` whatever was expected. |
 | GET / POST | `/communities/{cid}/grants` | List (`?user_id=` filter) / create per-resource grant. `resource_type` = `server` only; permission families `server:*`, `file:*`, `backup:*`, `plugin:*`, `schedule:*`. |
 | DELETE | `/communities/{cid}/grants/{gid}` | Revoke. |
 
@@ -403,8 +403,10 @@ permission error or a full disk, is a 500, since a retry would not clear it.
 The API's own temporary directory is not the store: an upload whose file part
 fills it while it is spooled answers 507 `insufficient_storage`, on any
 multipart upload route, and so does a server import that fills it while it
-decompresses the archive's members, before the server is created (#5056), and a
-creation from a modpack that fills it with the pack or its files (#5459).
+decompresses the archive's members, before the server is created (#5056), a
+creation from a modpack that fills it with the pack or its files (#5459), and a
+files upload's extract or a resource-pack upload that fills it before anything is
+stored (#5659).
 
 **A lost lifecycle lock.** A route that runs under the server's lifecycle lock
 (DATABASE.md Section 7) answers **503 `lifecycle_lock_lost`** when the lock's
@@ -1825,6 +1827,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   (#5547), by the rule of the server page (6.4): until a read succeeds, and with
   the cached copy dropped (#5590). A delete that ends after the user has left
   the page moves nobody, as on the server page (6.4, #5587).
+- The page needs no permission of its own: each tab renders from its own (7.3).
+  A member without `community:read` sees the community under its name in
+  `GET /communities`, and a tab they may not read says that they lack the
+  permission (#5668).
 - **Members**: table (username, roles as chips); add-member dialog by exact
   username (`POST …/members {username}` — no-match is a 422
   `user_not_found` rejection, same as an unknown `user_id`, already-member is
@@ -1841,7 +1847,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   grouped by family (server/file/backup/schedule/member/role/grant/group/
   community/plugin/audit/session) with select-all per family. A name it sends over 100
   characters is an inline error before anything is sent (#4521); an unchanged
-  name is not sent. The list is in creation order, so an edit moves no role
+  name is not sent. Nor are unchanged permissions, so a rename never touches
+  them; an edit refused with `409 permissions_changed` says that someone else
+  changed the role, and the list is read again (#5667). The list is in creation
+  order, so an edit moves no role
   (#4755).
 - **Grants**: per-user list (user filter); create = pick member → pick server
   → pick permissions (restricted to the per-server resource families:
@@ -2340,7 +2349,11 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   in an `errors` extension member. A 403 permission denial keeps
   `reason: "forbidden"` and carries the required permission code in a
   `permission` extension member, which the client names in the denial toast
-  (7.3). A lifecycle 503 `worker_unavailable` may carry a `worker_state`
+  (7.3). A 403 `permission_ceiling`, the answer to a role, a grant or a role
+  assignment that would confer more than the caller holds, lists the codes the
+  caller lacks in `permissions`. The toast names them, and the role editor and
+  the New grant dialog stay open as filled in, so the caller can clear those
+  (#5669). A lifecycle 503 `worker_unavailable` may carry a `worker_state`
   member, and a start's 409 `pinned_worker_unavailable` carries one (below).
   The client branches on exactly this shape — one body, one
   machine code, on every endpoint. The auth endpoints' reason codes and the

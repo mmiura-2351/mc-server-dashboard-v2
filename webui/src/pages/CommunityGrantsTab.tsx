@@ -14,7 +14,10 @@ import {
   type CommunityPermissionCode,
 } from "../permissions/catalog.ts";
 import type { Can } from "../permissions/useCan.ts";
-import { useOnForbidden } from "../permissions/useOnForbidden.ts";
+import {
+  isPermissionCeiling,
+  useOnForbidden,
+} from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
 
 type GrantResponse = components["schemas"]["GrantResponse"];
@@ -327,7 +330,9 @@ function CreateGrantDialog({
     },
     onError: (err) => {
       if (onForbidden(err)) {
-        close();
+        if (!isPermissionCeiling(err)) {
+          close();
+        }
         return;
       }
       setError(t(createErrorMessage(err)));

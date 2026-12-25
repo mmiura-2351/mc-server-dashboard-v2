@@ -4,7 +4,8 @@
  * Callers pass any caught error through `onForbidden(error)` in their
  * mutation/error handlers. On a 403 `ApiError` it:
  *   1. toasts the missing permission (named when the body carries the
- *      `permission` extension member, generic otherwise), and
+ *      `permission` extension member, or `permissions` for a
+ *      `permission_ceiling`, generic otherwise), and
  *   2. re-fetches the active community's capabilities, since a 403 means the
  *      cached set may be stale.
  * Non-403 errors pass through untouched so callers keep their own handling.
@@ -33,6 +34,25 @@ export type OnForbidden = (
   options?: { server?: ToastServer },
 ) => boolean;
 
+/**
+ * Whether the refusal is about the permissions the change would confer, and not
+ * about the action: the caller can take those out and send it again.
+ */
+export function isPermissionCeiling(error: unknown): boolean {
+  return error instanceof ApiError && error.reason === "permission_ceiling";
+}
+
+function deniedMessage(error: ApiError): string {
+  if (error.permissions !== undefined) {
+    return t("permissions.ceiling", {
+      permissions: error.permissions.join(", "),
+    });
+  }
+  return error.permission !== undefined
+    ? t("permissions.deniedNamed", { permission: error.permission })
+    : t("permissions.denied");
+}
+
 export function useOnForbidden(): OnForbidden {
   const queryClient = useQueryClient();
   const { showToast } = useToast();
@@ -44,10 +64,7 @@ export function useOnForbidden(): OnForbidden {
       if (!(error instanceof ApiError) || error.status !== 403) {
         return false;
       }
-      const message =
-        error.permission !== undefined
-          ? t("permissions.deniedNamed", { permission: error.permission })
-          : t("permissions.denied");
+      const message = deniedMessage(error);
       if (options?.server === undefined) {
         showToast(message, "error");
       } else {

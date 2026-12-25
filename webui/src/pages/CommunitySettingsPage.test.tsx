@@ -9,7 +9,7 @@
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client.ts";
@@ -150,6 +150,86 @@ describe("CommunitySettingsPage of a community that is gone (#5547)", () => {
       await screen.findByText(t("communitySettings.loadError")),
     ).toBeInTheDocument();
     expect(screen.queryByRole("tablist")).toBeNull();
+  });
+});
+
+describe("CommunitySettingsPage without community:read (#5668)", () => {
+  beforeEach(() => {
+    setAccessToken("tok-1");
+    mockApi.get.mockReset();
+    routeGet();
+    const listed = mockApi.get.getMockImplementation();
+    mockApi.get.mockImplementation((path: string) =>
+      path === `/api/communities/${CID}`
+        ? Promise.reject(
+            new ApiError(403, {
+              reason: "forbidden",
+              permission: "community:read",
+            }),
+          )
+        : listed?.(path),
+    );
+  });
+
+  it("opens the tabs the member may use, under the name in their list", async () => {
+    mockCan = (code) => code === "member:read" || code === "member:add";
+    renderPage();
+    expect(
+      await screen.findByRole("heading", { name: "Sakura" }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", {
+        name: t("communitySettings.members.add"),
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps an open dialog while the refused read is sent again", async () => {
+    mockCan = (code) => code === "member:read" || code === "member:add";
+    const { queryClient } = renderPage();
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: t("communitySettings.members.add"),
+      }),
+    );
+    fireEvent.change(
+      screen.getByLabelText(t("communitySettings.members.usernameLabel")),
+      { target: { value: "carol" } },
+    );
+    const refused = mockApi.get.getMockImplementation();
+    const readAgain = () =>
+      act(async () => {
+        void queryClient.invalidateQueries({
+          queryKey: ["communities", CID],
+          exact: true,
+        });
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      });
+    const dialogKept = () =>
+      expect(
+        screen.getByLabelText(t("communitySettings.members.usernameLabel")),
+      ).toHaveValue("carol");
+
+    mockApi.get.mockReturnValueOnce(new Promise(() => {}));
+    await readAgain();
+    dialogKept();
+    // Then it fails in another way, as over a cached copy.
+    mockApi.get.mockImplementation((path: string) =>
+      path === `/api/communities/${CID}`
+        ? Promise.reject(new ApiError(500, {}))
+        : refused?.(path),
+    );
+    await readAgain();
+    dialogKept();
+  });
+
+  it("tells a member with no permission so, and not to refresh", async () => {
+    mockCan = () => false;
+    renderPage();
+    expect(
+      await screen.findByText(t("permissions.denied")),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(t("communitySettings.loadError"))).toBeNull();
   });
 });
 
