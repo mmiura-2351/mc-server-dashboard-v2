@@ -982,7 +982,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 ## 6. Screen specs
 
 ### 6.1 Login / Register
-- Login: username + password → store token pair; on 401 show inline error
+- Login: username + password → keep the access token in memory, the refresh
+  token in its httpOnly cookie (7.1); on 401 show inline error
   (brute-force lockout surfaces as a generic failure — do not leak detail).
 - Register: username / email / password + client-side strength hints
   mirroring FR-AUTH-4 (min length, no username/email inside password);
