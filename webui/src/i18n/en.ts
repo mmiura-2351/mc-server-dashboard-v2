@@ -788,9 +788,9 @@ export const en = {
   // both of a backup's conditions: this reason says neither. A folder download
   // from the Files tab has no cap.
   "serverDetail.exportTooManyFiles":
-    "Could not export the server: it has more than the 9,999 files an import takes, so nothing was exported. To keep a copy of its files, download its folders from the Files tab, or a backup from the Backups tab if its files take 8 GiB or less and number, with its folders, 1,000,000 or fewer.",
+    "Could not export the server: its files and client-only mods number more than the 9,999 an import takes, so nothing was exported. To keep a copy of its files, download its folders from the Files tab, or a backup from the Backups tab if its files take 8 GiB or less and number, with its folders, 1,000,000 or fewer.",
   "serverDetail.exportTooLarge":
-    "Could not export the server: its files and the export's export_metadata.json total more than the 8 GiB an import takes, so nothing was exported. To keep a copy of its files, download its folders from the Files tab.",
+    "Could not export the server: its files, its client-only mods and the export's export_metadata.json total more than the 8 GiB an import takes, so nothing was exported. To keep a copy of its files, download its folders from the Files tab.",
   "serverDetail.deleted": "Server deleted.",
   "serverDetail.error.notStopped": "Stop the server before making this change.",
   // The at-rest precondition (409 server_unsettled). Shared by the danger-zone
@@ -1292,6 +1292,8 @@ export const en = {
   "files.error.notFound": "File or directory not found.",
   "files.error.fileTooLarge":
     "The file exceeds the maximum allowed size (512 MiB for uploads, 4 MiB for edits). Whether edited, uploaded, renamed or rolled back, server.properties must also stay within 4 MiB once the server's next start writes its port and RCON settings to it.",
+  "files.error.archiveTooLarge":
+    "The archive is too large to extract. It may hold at most 10,000 entries, folders included, and unpack to at most 512 MiB. Nothing was extracted.",
   "files.error.invalidPath": "The file path is invalid.",
   "files.error.isDirectory": "Cannot open a directory as a file.",
   "files.error.notDirectory": "The path is a file, not a directory.",
