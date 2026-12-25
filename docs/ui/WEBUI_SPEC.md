@@ -2159,7 +2159,7 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   button beside it saves the same mods as `<server name>.mrpack`
   (`GET …/client-mods/mrpack`, #4990), with the same size cap and error toasts.
   A `503 catalog_unavailable`, the loader version the route could not resolve,
-  has its own toast rather than the Worker one. Either download answers
+  has its own toast. Either download answers
   `404 not_found` both when the server is gone and when the caller is no longer
   a member of its community, without telling them apart (REQUIREMENTS.md
   Section 6.4). Its toast says the server no longer exists or the user no
