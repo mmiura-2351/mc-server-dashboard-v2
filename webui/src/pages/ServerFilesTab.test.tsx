@@ -2508,6 +2508,23 @@ describe("ServerFilesTab search", () => {
     );
   });
 
+  it("says that a search without hits was cut short", async () => {
+    routeGet({ detail: server(), list: listing([]) });
+    mockApi.post.mockResolvedValue({ paths: [], truncated: true });
+    renderPage();
+    await openFiles();
+    await screen.findByText(t("files.empty"));
+
+    fireEvent.change(screen.getByLabelText(t("files.search.label")), {
+      target: { value: "token" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.search.submit") }),
+    );
+
+    await screen.findByText(t("files.search.emptyTruncated"));
+  });
+
   it("searches by content and encodes a path with a space/ampersand hit", async () => {
     routeGet({ detail: server(), list: listing([]) });
     mockApi.post.mockResolvedValue({

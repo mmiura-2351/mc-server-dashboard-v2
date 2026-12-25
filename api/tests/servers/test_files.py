@@ -46,7 +46,7 @@ from collections.abc import (
 from collections.abc import Set as AbstractSet
 from dataclasses import replace
 from pathlib import Path
-from typing import IO, BinaryIO, NoReturn
+from typing import IO, Any, BinaryIO, NoReturn
 
 import pytest
 
@@ -5995,6 +5995,42 @@ async def test_search_content_aggregate_scan_cap_sets_truncated() -> None:
     assert result.paths == []
     assert result.truncated is True
     assert len(store.read_paths) == 3
+
+
+class _HangingReadFileStore(FakeFileStore):
+    """Answers the reads up to ``b.txt``, whose read never ends."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.dirs["."] = [
+            FileEntry(name=name, kind=FileEntryKind.FILE, size=1)
+            for name in ("a.txt", "b.txt")
+        ]
+        self.files["a.txt"] = b"x"
+
+    async def read_file(self, *, rel_path: str, **kwargs: Any) -> bytes:
+        if rel_path == "b.txt":
+            await asyncio.Event().wait()
+        return await super().read_file(rel_path=rel_path, **kwargs)
+
+
+async def test_a_search_past_its_time_returns_what_it_found() -> None:
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    use_case = SearchFiles(
+        uow=_stopped_uow(community, server_id),
+        file_store=_HangingReadFileStore(),
+        max_seconds=0.05,
+    )
+
+    result = await use_case(
+        community_id=CommunityId(community),
+        server_id=ServerId(server_id),
+        query="x",
+        by="content",
+        max_results=100,
+    )
+
+    assert (result.paths, result.truncated) == (["a.txt"], True)
 
 
 def test_max_search_scanned_is_ten_thousand() -> None:
