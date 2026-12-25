@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client.ts";
@@ -179,6 +185,32 @@ describe("CommunityGrantsTab", () => {
     await waitFor(() => {
       expect(lastGrantsPath).toBe(`/api/communities/${CID}/grants?user_id=u2`);
     });
+  });
+
+  it("falls back to all members once the member it filters by has left (#5672)", async () => {
+    const alice = member({ user_id: "u1", username: "alice" });
+    const bob = member({ user_id: "u2", username: "bob" });
+    routeGet({ members: [alice, bob], servers: [server()], grants: [] });
+    const { queryClient } = renderPage();
+    await openGrants();
+    const filter = await screen.findByLabelText(
+      t("communitySettings.grants.filterLabel"),
+    );
+    fireEvent.change(filter, { target: { value: "u2" } });
+    await waitFor(() => expect(lastGrantsPath).toContain("user_id=u2"));
+
+    routeGet({ members: [alice], servers: [server()], grants: [grant()] });
+    await act(() =>
+      queryClient.invalidateQueries({ queryKey: ["communities", CID] }),
+    );
+
+    await waitFor(() =>
+      expect(lastGrantsPath).toBe(`/api/communities/${CID}/grants`),
+    );
+    expect(
+      screen.getByLabelText(t("communitySettings.grants.filterLabel")),
+    ).toHaveValue("");
+    expect(await screen.findByRole("cell", { name: "alice" })).toBeVisible();
   });
 
   it("creates a grant with a POST carrying the chosen member, server, and codes", async () => {
