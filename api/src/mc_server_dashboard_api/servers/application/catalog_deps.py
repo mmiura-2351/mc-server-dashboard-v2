@@ -205,26 +205,51 @@ class ProvidedSet:
             if _one_is_in(versions, required, loader)
         ) or tuple(disabled)
 
-    def breaks(self, mod_id: str, break_range: str, loader: str) -> bool:
-        """Whether a ``breaks`` on ``mod_id`` over ``break_range`` is a conflict.
+    def met_breaks(
+        self,
+        mod_id: str,
+        break_ranges: Iterable[str],
+        ranges: Iterable[str],
+        loader: str,
+        *,
+        is_loaded: bool,
+    ) -> list[str]:
+        """Those of the ``breaks`` on ``mod_id``, over ``break_ranges``, that conflict.
 
-        It is when every copy of ``mod_id`` the set provides is in the range:
-        Fabric Loader refuses only the copies a ``breaks`` names, and loads
-        another if there is one. An unknown version cannot be placed
-        inside a range, nor any version inside a range longer than
-        ``MAX_RANGE_CHARS``, which :func:`version_satisfies` reads as any.
-        So then only a break on every version (an empty or ``*`` range)
-        is a conflict.
+        Fabric Loader loads one copy of ``mod_id``: one in all of ``ranges``, which the
+        requirements on it accept, and in no ``breaks``. A ``breaks`` conflicts when all
+        the copies that the requirements accept are in its range. When each is in one,
+        but no ``breaks`` has them all, those that have any conflict, if ``is_loaded``:
+        the loader leaves out a mod it need not load. Where no copy is in all of
+        ``ranges``, every copy counts.
+
+        An unknown version cannot be placed inside a range, nor any version inside a
+        range longer than ``MAX_RANGE_CHARS``, which :func:`version_satisfies` reads as
+        any. So then only a break on every version (an empty or ``*`` range) is a
+        conflict.
         """
 
         if mod_id not in self.versions:
-            return False
+            return []
+        on_all = [text for text in break_ranges if text.strip() in ("", "*")]
         versions = self.versions[mod_id]
-        if versions is None or len(break_range) > MAX_RANGE_CHARS:
-            return break_range.strip() in ("", "*")
-        return all(
-            version_satisfies(version, break_range, loader) for version in versions
-        )
+        if versions is None:
+            return on_all
+        required = tuple(ranges)
+        usable = {
+            version
+            for version in versions
+            if all(version_satisfies(version, text, loader) for text in required)
+        } or set(versions)
+        inside = {
+            text: {v for v in usable if version_satisfies(v, text, loader)}
+            for text in break_ranges
+            if len(text) <= MAX_RANGE_CHARS or text in on_all
+        }
+        met = [text for text, copies in inside.items() if copies == usable]
+        if not met and is_loaded and set().union(*inside.values()) == usable:
+            return [text for text, copies in inside.items() if copies]
+        return met
 
     def has_project(
         self, project_id: str, slug: str | None, *, enabled: bool = False
