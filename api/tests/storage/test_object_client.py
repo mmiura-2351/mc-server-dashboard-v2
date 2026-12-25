@@ -577,6 +577,35 @@ class _ThreePagePaginator:
         return self._pages(kwargs)
 
 
+async def test_a_failed_folder_probe_leaves_none_running() -> None:
+    # The caller closes the client on the way out.
+    running = 0
+
+    class _Client:
+        def get_paginator(self, _name: str) -> _Client:
+            return self
+
+        async def paginate(self, **_kwargs: object) -> AsyncIterator[dict[str, object]]:
+            yield {"CommonPrefixes": [{"Prefix": f"p/{i}/"} for i in range(3)]}
+
+        async def list_objects_v2(self, **kwargs: object) -> dict[str, object]:
+            nonlocal running
+            running += 1
+            try:
+                await asyncio.sleep(0)
+                if kwargs["Prefix"] == "p/0/":
+                    raise _client_error("AccessDenied")
+                await asyncio.Event().wait()
+            finally:
+                running -= 1
+            return {}
+
+    with pytest.raises(ClientError):
+        await _Aioboto3S3Client(_Client(), "bucket").list_level("p/")
+
+    assert running == 0
+
+
 async def test_check_reachable_makes_one_bounded_request() -> None:
     # The boot probe asks only whether the store answers: one request, not one per
     # page of the bucket.
