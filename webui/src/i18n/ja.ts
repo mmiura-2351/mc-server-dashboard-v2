@@ -2102,6 +2102,7 @@ export const ja: Record<TranslationKey, string> = {
   "plugins.downloadClientModpack": "クライアント用ModをDL",
   "plugins.downloadMrpack": ".mrpackをDL",
   "plugins.updateAvailable": "更新あり: ",
+  "plugins.jarMissing": "ファイルなし",
   "plugins.removeDialog.title": "{name}を削除しますか？",
   "plugins.removeDialog.body": "この{noun}をサーバーから完全に削除します。",
   "plugins.removeDialog.confirm": "削除",
@@ -2169,6 +2170,8 @@ export const ja: Record<TranslationKey, string> = {
     "このサーバーはもう存在しないか、アクセスできなくなっています。",
   "plugins.error.jarMissing":
     "{noun}の保存済みファイルが見つかりません。{noun}を削除して、もう一度インストールしてください。",
+  "plugins.error.jarsMissing":
+    "次の{noun}の保存済みファイルが見つからないため、ダウンロードできませんでした: {names}。それぞれを削除して、もう一度インストールしてください。",
   "plugins.error.noCacheStore":
     "このダッシュボードのストレージには{noun}のキャッシュがないため、{nouns}のインストール・変更・ダウンロードはできません。プラットフォーム管理者に相談してください。",
   "plugins.error.storageUnavailable":

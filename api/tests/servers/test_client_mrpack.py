@@ -36,12 +36,14 @@ from mc_server_dashboard_api.community.domain.value_objects import (
 )
 from mc_server_dashboard_api.dependencies import (
     get_current_user,
+    get_download_client_modpack,
     get_download_client_mrpack,
     get_membership_visibility,
     get_permission_checker,
 )
 from mc_server_dashboard_api.servers.adapters.modrinth_catalog import ModrinthCatalog
 from mc_server_dashboard_api.servers.application.client_modpack import (
+    DownloadClientModpack,
     DownloadClientMrpack,
 )
 from mc_server_dashboard_api.servers.application.client_modpack_zip import (
@@ -487,15 +489,24 @@ def test_an_upstream_failure_answers_a_status_and_no_pack(
     assert resp.json()["reason"] == reason
 
 
-def test_an_embedded_jar_missing_from_the_cache_is_409() -> None:
+@pytest.mark.parametrize("download", ["mrpack", "download"])
+def test_a_409_names_every_mod_whose_jar_is_missing(download: str) -> None:
     env = _env()
-    _mod(env, 1, "own.jar", b"own-bytes", side="client", cached=False)
     _mod(env, 0, "held.jar", b"held-bytes", side="both")
+    missing = [
+        _mod(env, 1, "one.jar", b"one", side="client", cached=False),
+        _mod(env, 2, "two.jar", b"two", side="client", cached=False),
+    ]
+    modpack = DownloadClientModpack(uow=env.uow, cache=env.cache)
+    _shared_app.dependency_overrides[get_download_client_modpack] = lambda: modpack
 
-    resp = _client(env).get(env.url)
+    resp = _client(env).get(env.url.replace("mrpack", download))
 
     assert resp.status_code == 409
     assert resp.json()["reason"] == "plugin_jar_missing"
+    assert resp.json()["plugins"] == [
+        {"id": str(mod.id.value), "display_name": mod.display_name} for mod in missing
+    ]
 
 
 def test_head_answers_the_gets_headers_and_calls_nothing() -> None:
