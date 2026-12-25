@@ -64,7 +64,8 @@ class ScheduleRepository(abc.ABC):
         for a concurrent delete or edit of it to commit, so it returns the
         row's committed state rather than the snapshot before that write. The
         runner's claim and run record use it to serialize with a concurrent
-        delete. A corrupt row reads as absent, as with :meth:`get_by_id`.
+        delete, and an edit to serialize with the runner's advance. A corrupt row
+        reads as absent, as with :meth:`get_by_id`.
         """
 
     @abc.abstractmethod

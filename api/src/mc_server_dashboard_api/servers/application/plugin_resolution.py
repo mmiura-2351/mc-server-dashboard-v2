@@ -1394,8 +1394,16 @@ def _block_and_prune(
     """
 
     on_server, on_player = loaded_together(plugins)
+    installed_projects = provided_set(on_server + on_player).project_ids
+    with_installed = [
+        edge
+        for edge in import_incompatible_edges
+        if not installed_projects.isdisjoint(edge)
+    ]
 
-    def clashing(blocked: set[int], needed: set[str]) -> set[int]:
+    def clashing(
+        blocked: set[int], needed: set[str], import_edges: list[tuple[str, str]]
+    ) -> set[int]:
         """The imports that conflict where they go, when ``needed`` are the slugs
         needed on the server."""
 
@@ -1416,7 +1424,7 @@ def _block_and_prune(
                 absent=absent,
                 range_loader=range_loader,
                 mc_version=mc_version,
-                import_incompatible_edges=import_incompatible_edges,
+                import_incompatible_edges=import_edges,
             )
         }
 
@@ -1424,14 +1432,20 @@ def _block_and_prune(
     conflicting: set[int] = set()
     while True:
         needed = _needed_on_server(entries, needs, requirers, blocked)
-        found = clashing(blocked, needed)
+        # What an installed plugin rules out goes first: it is blocked whatever else
+        # is, so it blocks no other import.
+        import_edges = with_installed
+        found = clashing(blocked, needed, import_edges)
+        if not found:
+            import_edges = import_incompatible_edges
+            found = clashing(blocked, needed, import_edges)
         if not found:
             break
         # One may be on the server only for others that are blocked with it. It is
         # judged again without them.
         gone = _with_orphans(entries, blocked | found, requirers)
         without = _needed_on_server(entries, needs, requirers, gone)
-        found = found & clashing(blocked, without) or found
+        found = found & clashing(blocked, without, import_edges) or found
         conflicting |= found
         blocked = _with_orphans(entries, blocked | found, requirers)
 
