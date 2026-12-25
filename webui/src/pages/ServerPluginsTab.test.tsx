@@ -1182,6 +1182,14 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
           status: "unresolvable",
           will_import: null,
         },
+        {
+          ...entry,
+          dep_identifier: "lib",
+          required_range: "<2.0.0 & >=3.0.0",
+          status: "unresolvable",
+          will_import: null,
+          exclusive_ranges: true,
+        },
       ],
       validation: EMPTY_VALIDATION,
     });
@@ -1196,6 +1204,11 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText("fabric-api → fabric-api 0.92.0"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "lib (<2.0.0 & >=3.0.0) — these ranges exclude each other: no one version meets them all.",
+      ),
     ).toBeInTheDocument();
   });
 

@@ -1746,6 +1746,98 @@ class TestResolveCatalogDeps:
             ("unresolvable", "<2.0.0", ()),
         ]
 
+    @pytest.mark.parametrize(
+        ("libs", "offered"),
+        [
+            pytest.param([("bundle", "3.0.0", "client")], ["1.0.0"], id="an-import"),
+            pytest.param(
+                [("lib", "1.0.0", "client"), ("lib", "3.0.0", "client")],
+                [],
+                id="another-move",
+            ),
+            pytest.param([], ["1.0.0", "3.0.0"], id="two-imports"),
+        ],
+    )
+    async def test_ranges_that_no_one_copy_is_in_get_no_fix_that_needs_two(
+        self, libs: list[tuple[str, str, PluginSide]], offered: list[str]
+    ) -> None:
+        server = _server()
+        plugins = [
+            _plugin(
+                server_id=server.id,
+                mod_identifier=mod_id,
+                dependencies=[_dep("lib", version_range=version_range)],
+            )
+            for mod_id, version_range in (("old", "<2.0.0"), ("new", ">=3.0.0"))
+        ]
+        plugins += [
+            replace(
+                _plugin(
+                    server_id=server.id,
+                    mod_identifier=mod_id,
+                    version=version,
+                    provides=[] if mod_id == "lib" else ["lib"],
+                ),
+                side=side,
+            )
+            for mod_id, version, side in libs
+        ]
+        catalog = FakeCatalogProvider()
+        if offered:
+            catalog.seed_project(
+                _project(project_id="LIB", slug="lib"),
+                versions=[
+                    _version(version_id=number, version_number=number)
+                    for number in offered
+                ],
+            )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=plugins,
+            catalog=catalog,
+        )
+
+        assert [
+            (e.status, e.required_range, e.exclusive_ranges) for e in plan.entries
+        ] == [("unresolvable", "<2.0.0 & >=3.0.0", True)]
+
+    async def test_a_copy_that_does_not_provide_the_dependency_does_not_hide_a_move(
+        self,
+    ) -> None:
+        # The copy of Modrinth's lib is in the way of an import, and its jar does not
+        # provide lib. A client plugin does.
+        server = _server()
+        app = _plugin(
+            server_id=server.id, mod_identifier="app", dependencies=[_dep("lib")]
+        )
+        copy = _plugin(
+            server_id=server.id,
+            mod_identifier="lib_core",
+            source=PluginSource.MODRINTH,
+            source_project_id="LIB",
+        )
+        bundle = replace(
+            _plugin(server_id=server.id, mod_identifier="bundle", provides=["lib"]),
+            side="client",
+        )
+        catalog = FakeCatalogProvider()
+        catalog.seed_project(
+            _project(project_id="LIB", slug="lib"), versions=[_version()]
+        )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=[app, copy, bundle],
+            catalog=catalog,
+        )
+
+        assert [(e.status, e.client_providers) for e in plan.entries] == [
+            ("needs_server_side", ("bundle",))
+        ]
+
     async def test_a_disabled_provider_does_not_hide_the_range_a_copy_is_outside(
         self,
     ) -> None:
@@ -1961,6 +2053,66 @@ class TestResolveIncompatibleCatalogEdges:
         )
         entry = next(e for e in plan.entries if e.dep_identifier == "ARCH")
         assert entry.blocked is True
+
+    @pytest.mark.parametrize("on_modrinth", [False, True])
+    @pytest.mark.parametrize(
+        ("side", "enabled", "client_side", "server_side", "blocked"),
+        [
+            pytest.param("both", False, "required", "required", False, id="disabled"),
+            pytest.param("client", True, "unsupported", "required", False, id="apart"),
+            pytest.param("client", True, "required", "required", True, id="on-players"),
+            pytest.param(
+                "server", True, "required", "unsupported", True, id="installed-as-both"
+            ),
+        ],
+    )
+    async def test_an_import_conflicts_only_where_the_other_plugin_loads(
+        self,
+        side: PluginSide,
+        enabled: bool,
+        client_side: str,
+        server_side: str,
+        blocked: bool,
+        on_modrinth: bool,
+    ) -> None:
+        server = _server()
+        app = _plugin(
+            server_id=server.id, mod_identifier="app", dependencies=[_dep("lib")]
+        )
+        breaker = replace(
+            _plugin(
+                server_id=server.id,
+                mod_identifier="breaker",
+                source=PluginSource.MODRINTH,
+                source_project_id="BREAKER",
+                dependencies=[] if on_modrinth else [_dep("lib", conflict=True)],
+                catalog_dependencies=(
+                    [_incompatible_catalog_dep("LIB")] if on_modrinth else []
+                ),
+            ),
+            side=side,
+            enabled=enabled,
+        )
+        catalog = FakeCatalogProvider()
+        catalog.seed_project(
+            replace(
+                _project(project_id="LIB", slug="lib"),
+                client_side=client_side,
+                server_side=server_side,
+            ),
+            versions=[_version()],
+        )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=[app, breaker],
+            catalog=catalog,
+        )
+
+        assert [(e.status, e.blocked, e.conflicting) for e in plan.entries] == [
+            ("needs_import", blocked, blocked)
+        ]
 
     async def test_incompatible_target_absent_does_not_block(self) -> None:
         # "rei" requires ARCH and declares ARCH incompatible with RIVAL, but RIVAL

@@ -295,11 +295,24 @@ function GroupDetail({
     queryClient.invalidateQueries({ queryKey: groupsKeys.list(communityId) });
   // Attach/detach and player add/remove change what both ends render, so
   // invalidate the whole attachment prefix: this group's server list here and
-  // the server's group list (with its player count) in ServerPlayersTab.
-  const invalidateAttachments = () =>
-    queryClient.invalidateQueries({
+  // the server's group list (with its player count) in ServerPlayersTab. Not
+  // returned: the buttons are free at the answer.
+  const invalidateAttachments = () => {
+    void queryClient.invalidateQueries({
       queryKey: attachmentsKeys.all(communityId),
     });
+  };
+  // The group's servers without this one, and with it when it is attached. In
+  // the API's order, so that no row moves when the list is read again.
+  const showAttached = (serverId: string, isAttached: boolean) =>
+    queryClient.setQueryData<string[]>(
+      attachmentsKeys.forGroup(communityId, group.id),
+      (ids) =>
+        ids
+          ?.filter((id) => id !== serverId)
+          .concat(isAttached ? serverId : [])
+          .sort(),
+    );
 
   const attachedServers = useQuery({
     queryKey: attachmentsKeys.forGroup(communityId, group.id),
@@ -351,8 +364,10 @@ function GroupDetail({
           },
         ),
       ),
-    onSuccess: () =>
-      showToast(t("communitySettings.groups.attached"), "success"),
+    onSuccess: (_data, serverId) => {
+      showAttached(serverId, true);
+      showToast(t("communitySettings.groups.attached"), "success");
+    },
     onSettled: invalidateAttachments,
     onError,
   });
@@ -369,8 +384,10 @@ function GroupDetail({
           },
         ),
       ),
-    onSuccess: () =>
-      showToast(t("communitySettings.groups.detached"), "success"),
+    onSuccess: (_data, serverId) => {
+      showAttached(serverId, false);
+      showToast(t("communitySettings.groups.detached"), "success");
+    },
     onSettled: invalidateAttachments,
     onError,
   });
