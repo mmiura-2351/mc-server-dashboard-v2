@@ -2582,14 +2582,19 @@ def get_export_server(
 
     Binds the file seam to Storage (the export source is the authoritative working
     set) and the clock seam so ``export_metadata.json``'s ``exported_at`` comes
-    from the time Port, never a direct wall-clock read.
+    from the time Port, never a direct wall-clock read. The plugin cache, ``None``
+    unless the storage backend is ``object``, holds the client-only mods' jars.
     """
 
     session_factory = create_session_factory(get_engine(request))
+    cache: PluginCacheStore | None = getattr(
+        request.app.state, "plugin_cache_store", None
+    )
     return ExportServer(
         uow=ServersUnitOfWork(session_factory),
         clock=ServersSystemClock(),
         file_store=file_store,
+        cache=cache,
     )
 
 
@@ -2603,10 +2608,14 @@ def get_resolve_server_export(
     """
 
     session_factory = create_session_factory(get_engine(request))
+    cache: PluginCacheStore | None = getattr(
+        request.app.state, "plugin_cache_store", None
+    )
     return ResolveServerExport(
         uow=ServersUnitOfWork(session_factory),
         clock=ServersSystemClock(),
         file_store=file_store,
+        cache=cache,
     )
 
 
