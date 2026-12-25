@@ -2290,6 +2290,11 @@ export interface paths {
          *     ``extract=true`` a zip / tar.gz is expanded under ``path`` with per-entry
          *     traversal validation (zip-slip defence) and a total-extracted-size cap.
          *
+         *     **An archive past a cap.** With ``extract=true``, an archive of more than 10,000
+         *     entries, directories included, or whose members unpack to more than 512 MiB in all,
+         *     is 413 ``archive_too_large``, however small the upload is, with nothing written. An
+         *     upload over 512 MiB itself is 413 ``file_too_large``.
+         *
          *     **An archive that does not read.** With ``extract=true``, a body the zip / tar.gz
          *     reader fails on (not an archive at all, cut short, damage the reader detects, an
          *     encrypted member or an unsupported compression method) is 422 ``invalid_archive``.

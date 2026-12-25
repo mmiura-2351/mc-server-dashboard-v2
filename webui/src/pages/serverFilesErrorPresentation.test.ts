@@ -135,6 +135,11 @@ describe("fileOperationErrorPresentation", () => {
       { key: "files.error.conflict" },
     ],
     [
+      "names an archive's own limits apart from an upload's (#5760)",
+      new ApiError(413, { reason: "archive_too_large" }),
+      { key: "files.error.archiveTooLarge" },
+    ],
+    [
       "maps an oversized file by status",
       new ApiError(413, { reason: "file_too_large" }),
       { key: "files.error.fileTooLarge" },

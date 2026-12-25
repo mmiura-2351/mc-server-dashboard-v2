@@ -54,6 +54,7 @@ import uuid
 import zipfile
 from collections.abc import AsyncIterator, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from itertools import pairwise
 from pathlib import PurePosixPath
 from typing import Any, BinaryIO, cast, get_args
@@ -143,7 +144,11 @@ from mc_server_dashboard_api.servers.domain.errors import (
     UnsupportedPluginServerTypeError,
     WorkingSetSeedFailedError,
 )
-from mc_server_dashboard_api.servers.domain.file_store import FileStore
+from mc_server_dashboard_api.servers.domain.file_store import (
+    ExportEntry,
+    FileStore,
+    StreamedContent,
+)
 from mc_server_dashboard_api.servers.domain.lifecycle_lock import HeldLifecycleLock
 from mc_server_dashboard_api.servers.domain.next_run_calculator import (
     NextRunCalculator,
@@ -193,6 +198,10 @@ EXPORT_FORMAT_VERSION = 1
 # set that already holds a file by this name would collide, so import treats the
 # member as metadata only and never materializes it.
 EXPORT_METADATA_FILENAME = "export_metadata.json"
+
+# The directory an export carries the jars of client-only mods in. The import puts them
+# in the plugin cache and never in the working set, where the server would load them.
+_CLIENT_JARS_DIR = "export_client_mods"
 
 # The server.properties member, if present in the archive: import re-applies the
 # platform-managed keys to it during publish so an imported server binds its own tracked
@@ -584,16 +593,15 @@ async def _refuse_past_the_import_caps(
     *,
     community_id: CommunityId,
     server_id: ServerId,
-    extra: list[tuple[str, bytes]],
+    extra: Sequence[ExportEntry],
     max_entries: int,
     max_decompressed_bytes: int,
 ) -> None:
     """Refuse an export whose archive its import would refuse.
 
     The import reads at most ``max_entries`` members, decompressing to at most
-    ``max_decompressed_bytes``, and ``extra``, the descriptor, is a member too.
-    So the files of the working set may be one fewer than the first cap, and
-    take the second less the descriptor's bytes. One past either is
+    ``max_decompressed_bytes``, and each of ``extra``, the client-only mods' jars and
+    the descriptor, is a member too. One past either is
     :class:`ExportTooManyFilesError` or :class:`ExportTooLargeError`, whichever
     cap the count passed: it stops there (:meth:`FileStore.tally_export`).
     """
@@ -610,6 +618,44 @@ async def _refuse_past_the_import_caps(
         raise ExportTooManyFilesError(str(server_id.value))
     if tally.size > max_decompressed_bytes:
         raise ExportTooLargeError(str(server_id.value))
+
+
+def _client_jar_member(rel_path: str) -> str:
+    """The archive member that holds the jar of the client-only mod ``rel_path``."""
+
+    return f"{_CLIENT_JARS_DIR}/{PurePosixPath(rel_path).name}"
+
+
+async def _client_only_jars(
+    cache: PluginCacheStore | None, plugins: list[ServerPlugin], server_id: ServerId
+) -> tuple[list[ExportEntry], list[ServerPlugin]]:
+    """The members an export carries its client-only mods' jars in, and the mods whose
+    jar the plugin cache does not hold.
+
+    The working set holds no file for such a mod, so the zip of it has no jar for the
+    row. A cache outage is the export's :class:`ServerFileStorageUnavailableError`.
+    """
+
+    client_only = [
+        (plugin, plugin.sha256)
+        for plugin in plugins
+        if plugin.side == "client" and plugin.sha256 is not None
+    ]
+    if cache is None or not client_only:
+        return [], []
+    try:
+        sizes = {entry.sha256: entry.size_bytes for entry in await cache.list_entries()}
+    except PluginCacheStorageUnavailableError as exc:
+        raise ServerFileStorageUnavailableError(str(server_id.value)) from exc
+    jars: list[ExportEntry] = [
+        (
+            _client_jar_member(plugin.rel_path),
+            StreamedContent(size=sizes[sha256], open=partial(cache.open, sha256)),
+        )
+        for plugin, sha256 in client_only
+        if sha256 in sizes
+    ]
+    return jars, [plugin for plugin, sha256 in client_only if sha256 not in sizes]
 
 
 def export_download_grant_resource(
@@ -657,6 +703,7 @@ class ResolveServerExport:
     uow: UnitOfWork
     clock: Clock
     file_store: FileStore
+    cache: PluginCacheStore | None = None
     max_decompressed_bytes: int = MAX_DECOMPRESSED_BYTES
     max_entries: int = MAX_ARCHIVE_ENTRIES
 
@@ -682,11 +729,12 @@ class ResolveServerExport:
         metadata_bytes, _trims = _export_descriptor(
             server, plugins, schedules, now=self.clock.now()
         )
+        jars, _missing = await _client_only_jars(self.cache, plugins, server_id)
         await _refuse_past_the_import_caps(
             self.file_store,
             community_id=community_id,
             server_id=server_id,
-            extra=[(EXPORT_METADATA_FILENAME, metadata_bytes)],
+            extra=[*jars, (EXPORT_METADATA_FILENAME, metadata_bytes)],
             max_entries=self.max_entries,
             max_decompressed_bytes=self.max_decompressed_bytes,
         )
@@ -712,9 +760,11 @@ class ExportServer:
     At rest only (REQUIREMENTS.md Section 6.9): a running server is
     :class:`ServerFilesUnsettledError` (the edge returns 409), matching the
     directory-download posture -- the authoritative copy is the export source and is
-    only well-defined at rest. The zip is the working-set root (built incrementally)
-    plus a single ``export_metadata.json`` descriptor whose ``exported_at`` is read from
-    the :class:`Clock` seam. The descriptor carries the row's ``config``, less the keys
+    only well-defined at rest. The zip is the working-set root (built incrementally),
+    the jars of client-only mods from the plugin cache (:func:`_client_only_jars`), a
+    ``WARNING`` for each it does not hold, and a single ``export_metadata.json``
+    descriptor whose ``exported_at`` is read from the :class:`Clock` seam. The
+    descriptor carries the row's ``config``, less the keys
     only a start writes (``SYSTEM_JAR_CONFIG_FIELDS``), its ``backup_retention``, and,
     when ``with_schedules`` is set, its schedules. The caller sets it only for an
     exporter who may read them, who holds ``schedule:read`` on the server: they carry
@@ -746,6 +796,7 @@ class ExportServer:
     uow: UnitOfWork
     clock: Clock
     file_store: FileStore
+    cache: PluginCacheStore | None = None
     max_decompressed_bytes: int = MAX_DECOMPRESSED_BYTES
     max_entries: int = MAX_ARCHIVE_ENTRIES
 
@@ -772,7 +823,8 @@ class ExportServer:
         metadata_bytes, trims = _export_descriptor(
             server, plugins, schedules, now=self.clock.now()
         )
-        extra = [(EXPORT_METADATA_FILENAME, metadata_bytes)]
+        jars, missing = await _client_only_jars(self.cache, plugins, server_id)
+        extra: list[ExportEntry] = [*jars, (EXPORT_METADATA_FILENAME, metadata_bytes)]
         await _refuse_past_the_import_caps(
             self.file_store,
             community_id=community_id,
@@ -789,6 +841,13 @@ class ExportServer:
                 ", ".join(trim),
                 plugin.id.value,
                 _MAX_METADATA_BYTES,
+            )
+        for plugin in missing:
+            _logger.warning(
+                "the export of server %s leaves out the jar of client-only plugin row "
+                "%s, which the plugin cache does not hold",
+                server_id.value,
+                plugin.id.value,
             )
         return ServerExport(
             server_name=server.name.value,
@@ -1082,6 +1141,15 @@ class ImportServer:
             if mc_version is None:
                 raise ImportSourceError("missing_mc_version")
 
+        # A client-only mod's jar goes to the plugin cache, not into the working set.
+        jars = dict(writes)
+        client_jars = {
+            _client_jar_member(str(raw["rel_path"]))
+            for raw in plugin_dicts
+            if raw.get("side") == "client"
+        }
+        writes = [(path, member) for path, member in writes if path not in client_jars]
+
         async def populate(server: Server, lock: HeldLifecycleLock) -> None:
             await self._publish_working_set(
                 community_id=community_id,
@@ -1102,7 +1170,7 @@ class ImportServer:
                 server=server,
                 plugin_dicts=plugin_dicts,
                 spill=spill,
-                writes=writes,
+                jars=jars,
                 now=self.create_server.clock.now(),
                 lock=lock,
             )
@@ -1498,7 +1566,7 @@ class ImportServer:
         server: Server,
         plugin_dicts: list[dict[str, object]],
         spill: ArchiveSpill,
-        writes: list[tuple[str, SpilledMember]],
+        jars: dict[str, SpilledMember],
         now: dt.datetime,
         lock: HeldLifecycleLock,
     ) -> Server:
@@ -1523,12 +1591,14 @@ class ImportServer:
         finds: only a delete that took a lost lock removes it, and the import's server
         is then gone.
 
-        Each jar the archive holds for a row is stored in the plugin cache first, and
+        Each jar the archive holds for a row, by its path in ``jars``, is stored in the
+        plugin cache first, a client-only mod's from :data:`_CLIENT_JARS_DIR`, and
         the row names the blob stored: the one it names in the archive is the source's,
         which this deployment's cache may not hold. A blob already cached is written
         again, so that the cache's garbage collection does not take it for an old one
         before the rows commit. A jar the cache cannot store leaves its row with no
-        ``sha256``, as a restore does, and the next restore stores it.
+        ``sha256``, as a restore does. The next restore stores it, but for a
+        client-only mod's, which the working set does not hold.
         """
 
         if not plugin_dicts:
@@ -1538,9 +1608,10 @@ class ImportServer:
             for raw in plugin_dicts
         ]
         if self.cache is not None:
-            members = dict(writes)
             for plugin in plugins:
-                member = members.get(plugin.rel_path)
+                member = jars.get(plugin.rel_path)
+                if plugin.side == "client":
+                    member = jars.get(_client_jar_member(plugin.rel_path), member)
                 if member is None:
                     continue
                 try:
@@ -1550,7 +1621,7 @@ class ImportServer:
                 except PluginCacheStorageUnavailableError:
                     _logger.warning(
                         "the import could not store %s in the plugin cache; its row "
-                        "is left for the next restore",
+                        "names no cached jar",
                         plugin.rel_path,
                         extra={"server_id": str(server.id.value)},
                     )

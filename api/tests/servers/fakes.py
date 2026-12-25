@@ -81,10 +81,12 @@ from mc_server_dashboard_api.servers.domain.errors import (
 )
 from mc_server_dashboard_api.servers.domain.file_store import (
     ArchiveTally,
+    ExportEntry,
     FileEntry,
     FileEntryKind,
     FileStore,
     FileVersion,
+    StreamedContent,
     SubtreeExtent,
     VersionOrigin,
 )
@@ -723,7 +725,7 @@ class FakeFileStore(FileStore):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        extra: list[tuple[str, bytes]],
+        extra: Sequence[ExportEntry],
     ) -> AsyncIterator[bytes]:
         # A real zip of every seeded file under ``rel_path`` plus the ``extra`` entries,
         # so a round-trip test can re-open it and compare the bytes.
@@ -735,7 +737,7 @@ class FakeFileStore(FileStore):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        extra: list[tuple[str, bytes]],
+        extra: Sequence[ExportEntry],
         max_members: int,
         max_bytes: int,
     ) -> ArchiveTally:
@@ -771,7 +773,7 @@ class FakeFileStore(FileStore):
         server_id: ServerId,
         rel_path: str,
         *,
-        extra: list[tuple[str, bytes]] | None,
+        extra: Sequence[ExportEntry] | None,
     ) -> AsyncIterator[bytes]:
         # One body for both dir-zip streams, as production has:
         # ``StorageFileStoreAdapter.download_dir`` and ``.export_dir`` both return its
@@ -819,6 +821,8 @@ class FakeFileStore(FileStore):
                     else:
                         stack.append(child + "/")
             for arcname, content in extra or ():
+                if isinstance(content, StreamedContent):
+                    content = b"".join([chunk async for chunk in content.open()])
                 zf.writestr(arcname, content)
         yield buf.getvalue()
 

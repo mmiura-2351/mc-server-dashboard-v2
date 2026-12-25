@@ -40,6 +40,7 @@ from collections.abc import (
     Callable,
     Iterable,
     Iterator,
+    Sequence,
 )
 from collections.abc import Set as AbstractSet
 from dataclasses import replace
@@ -99,6 +100,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
 )
 from mc_server_dashboard_api.servers.domain.file_store import (
     ArchiveTally,
+    ExportEntry,
     FileEntry,
     FileEntryKind,
     FileStore,
@@ -568,7 +570,7 @@ class FakeFileStore(FileStore):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        extra: list[tuple[str, bytes]],
+        extra: Sequence[ExportEntry],
     ) -> AsyncIterator[bytes]:
         return self._download_dir_gen(community_id, server_id, rel_path, extra=extra)
 
@@ -578,7 +580,7 @@ class FakeFileStore(FileStore):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        extra: list[tuple[str, bytes]],
+        extra: Sequence[ExportEntry],
         max_members: int,
         max_bytes: int,
     ) -> ArchiveTally:
@@ -593,7 +595,7 @@ class FakeFileStore(FileStore):
         server_id: ServerId,
         rel_path: str,
         *,
-        extra: list[tuple[str, bytes]],
+        extra: Sequence[ExportEntry],
     ) -> AsyncIterator[bytes]:
         # ONE body for both dir-zip streams because production builds them from one:
         # ``StorageFileStoreAdapter.download_dir`` and ``.export_dir`` both return its
@@ -641,6 +643,8 @@ class FakeFileStore(FileStore):
                         child[len(base) + 1 :] if base else child, self.files[key]
                     )
             for arcname, content in extra:
+                # The export of a client-only mod's jar uses the shared fake.
+                assert isinstance(content, bytes)
                 zf.writestr(arcname, content)
         yield buf.getvalue()
 
