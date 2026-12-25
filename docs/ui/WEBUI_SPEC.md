@@ -403,8 +403,10 @@ permission error or a full disk, is a 500, since a retry would not clear it.
 The API's own temporary directory is not the store: an upload whose file part
 fills it while it is spooled answers 507 `insufficient_storage`, on any
 multipart upload route, and so does a server import that fills it while it
-decompresses the archive's members, before the server is created (#5056), and a
-creation from a modpack that fills it with the pack or its files (#5459).
+decompresses the archive's members, before the server is created (#5056), a
+creation from a modpack that fills it with the pack or its files (#5459), and a
+files upload's extract or a resource-pack upload that fills it before anything is
+stored (#5659).
 
 **A lost lifecycle lock.** A route that runs under the server's lifecycle lock
 (DATABASE.md Section 7) answers **503 `lifecycle_lock_lost`** when the lock's
@@ -2344,7 +2346,11 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   in an `errors` extension member. A 403 permission denial keeps
   `reason: "forbidden"` and carries the required permission code in a
   `permission` extension member, which the client names in the denial toast
-  (7.3). A lifecycle 503 `worker_unavailable` may carry a `worker_state`
+  (7.3). A 403 `permission_ceiling`, the answer to a role, a grant or a role
+  assignment that would confer more than the caller holds, lists the codes the
+  caller lacks in `permissions`. The toast names them, and the role editor and
+  the New grant dialog stay open as filled in, so the caller can clear those
+  (#5669). A lifecycle 503 `worker_unavailable` may carry a `worker_state`
   member, and a start's 409 `pinned_worker_unavailable` carries one (below).
   The client branches on exactly this shape — one body, one
   machine code, on every endpoint. The auth endpoints' reason codes and the
