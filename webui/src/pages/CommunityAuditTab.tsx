@@ -4,7 +4,7 @@ import { api } from "../api/client.ts";
 import { apiPath } from "../api/path.ts";
 import { t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
-import { useOnForbidden } from "../permissions/useOnForbidden.ts";
+import { useOnForbiddenRead } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
 import {
   AuditFilterFields,
@@ -62,7 +62,6 @@ export function CommunityAuditTab({
 }
 
 function Loaded({ communityId }: { communityId: string }) {
-  const onForbidden = useOnForbidden();
   // Applied filters live in the URL query string so reloads and shared links
   // restore them; `draft` is the in-progress input.
   const [urlFilters, applyFilters] = useFilterParams(FILTER_KEYS);
@@ -89,11 +88,7 @@ function Loaded({ communityId }: { communityId: string }) {
   });
   const queryState = classifyQueryResult(query);
 
-  useEffect(() => {
-    if (query.isError) {
-      onForbidden(query.error);
-    }
-  }, [query.isError, query.error, onForbidden]);
+  useOnForbiddenRead(query.error);
 
   const apply = () => {
     // The API's `actor` param is a UUID; refuse free text here rather than let

@@ -2325,7 +2325,9 @@ backend support; the tab body also self-guards with an "unsupported" notice).
 - Capabilities come from `GET /communities/{cid}/me/permissions`:
   fetched on community switch, and fetched again when a component that reads
   them mounts, when the browser tab becomes visible again or the network
-  returns, and on a 403 (the set may have changed since the last fetch).
+  returns, on a 403 (the set may have changed since the last fetch), and after a
+  change of a role, or of the caller's own roles, in the community settings
+  (#5671).
   Controls render from
   `permissions ∪ (matching resource grant)`. That set never holds a
   platform-axis code: roles cannot carry one, and an admin's set is computed

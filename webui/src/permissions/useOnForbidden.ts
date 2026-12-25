@@ -18,7 +18,7 @@
  */
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 import { ApiError } from "../api/client.ts";
 import { useToast } from "../components/Toast.tsx";
 import {
@@ -77,4 +77,16 @@ export function useOnForbidden(): OnForbidden {
     },
     [queryClient, showToast, showServerToast, communityId],
   );
+}
+
+/**
+ * The same for the reads of a page that shows itself only to a holder of their
+ * permission: pass each query's `error`. A refusal then says that the page's
+ * permission set is stale.
+ */
+export function useOnForbiddenRead(error: unknown): void {
+  const onForbidden = useOnForbidden();
+  useEffect(() => {
+    onForbidden(error);
+  }, [error, onForbidden]);
 }

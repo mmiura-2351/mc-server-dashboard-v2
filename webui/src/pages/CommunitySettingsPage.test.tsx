@@ -16,6 +16,7 @@ import { ApiError } from "../api/client.ts";
 import { setAccessToken } from "../auth/tokenStore.ts";
 import { ToastProvider } from "../components/Toast.tsx";
 import { t } from "../i18n/index.ts";
+import { capabilitiesKey } from "../permissions/capabilities.ts";
 import type { Can } from "../permissions/useCan.ts";
 import { CommunitySettingsPage } from "./CommunitySettingsPage.tsx";
 
@@ -231,6 +232,43 @@ describe("CommunitySettingsPage without community:read (#5668)", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(t("communitySettings.loadError"))).toBeNull();
   });
+});
+
+describe("CommunitySettingsPage when a tab's read is refused (#5671)", () => {
+  it.each(["members", "roles", "grants", "groups"] as const)(
+    "names the permission and reads the caller's set again on the %s tab",
+    async (tab) => {
+      setAccessToken("tok-1");
+      mockApi.get.mockReset();
+      mockCan = () => true;
+      routeGet();
+      const listed = mockApi.get.getMockImplementation();
+      mockApi.get.mockImplementation((path: string) =>
+        path === `/api/communities/${CID}/${tab}`
+          ? Promise.reject(
+              new ApiError(403, {
+                reason: "forbidden",
+                permission: `${tab.slice(0, -1)}:read`,
+              }),
+            )
+          : listed?.(path),
+      );
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      queryClient.setQueryData(capabilitiesKey(CID), {});
+      renderPage(`/communities/${CID}/settings#${tab}`, queryClient);
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        t("permissions.deniedNamed", {
+          permission: `${tab.slice(0, -1)}:read`,
+        }),
+      );
+      expect(
+        queryClient.getQueryState(capabilitiesKey(CID))?.isInvalidated,
+      ).toBe(true);
+    },
+  );
 });
 
 describe("CommunitySettingsPage page-specific tabs (#514, #2058)", () => {
