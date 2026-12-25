@@ -403,8 +403,10 @@ permission error or a full disk, is a 500, since a retry would not clear it.
 The API's own temporary directory is not the store: an upload whose file part
 fills it while it is spooled answers 507 `insufficient_storage`, on any
 multipart upload route, and so does a server import that fills it while it
-decompresses the archive's members, before the server is created (#5056), and a
-creation from a modpack that fills it with the pack or its files (#5459).
+decompresses the archive's members, before the server is created (#5056), a
+creation from a modpack that fills it with the pack or its files (#5459), and a
+files upload's extract or a resource-pack upload that fills it before anything is
+stored (#5659).
 
 **A lost lifecycle lock.** A route that runs under the server's lifecycle lock
 (DATABASE.md Section 7) answers **503 `lifecycle_lock_lost`** when the lock's

@@ -14,9 +14,11 @@ import datetime as dt
 import errno
 import io
 import json
+import logging
 import os
 import random
 import tarfile
+import tempfile
 import uuid
 import zipfile
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -1748,6 +1750,43 @@ def test_upload_unreadable_archive_is_422_invalid_archive() -> None:
     assert resp.status_code == 422
     assert resp.json()["reason"] == "invalid_archive"
     assert "detail" not in resp.json()
+
+
+def _on_a_full_disk() -> BinaryIO:
+    # A real buffered file whose every write fails with ENOSPC, so its flush and
+    # its close meet the full disk too.
+    return open("/dev/full", "w+b")  # noqa: SIM115
+
+
+def test_an_extract_that_fills_the_temporary_directory_is_507_and_writes_nothing(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    community, server = uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_stopped_server(community, server))
+    store = FakeFileStore()
+    app = _app(member=True, allow=True)
+    cast(FastAPI, app).dependency_overrides[get_upload_file] = lambda: UploadFile(
+        uow=uow, file_store=store
+    )
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("a.txt", b"a")
+    monkeypatch.setattr(tempfile, "TemporaryFile", _on_a_full_disk)
+    caplog.set_level(logging.WARNING)
+
+    resp = _client(app).post(
+        _url(community, server, "/upload"),
+        params={"path": ".", "extract": "true"},
+        files={"file": ("pack.zip", archive.getvalue(), "application/zip")},
+    )
+
+    assert resp.status_code == 507
+    assert resp.json()["reason"] == "insufficient_storage"
+    [record] = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert "ENOSPC" in record.getMessage()
+    assert tempfile.gettempdir() in record.getMessage()
+    assert store.files == {}
 
 
 @pytest.mark.parametrize(("filename", "content"), _UNREADABLE_ARCHIVES)
