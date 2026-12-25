@@ -17,8 +17,8 @@ Classification of each required dependency:
   project id, is satisfied by an installed plugin with that ``source_project_id``,
   or by one whose manifest id is the project's slug, as a jar uploaded by hand has.
 * ``needs_enable`` -- an enabled plugin, or an import, requires the dep, and
-  only disabled plugins provide it. A disabled jar is ``<name>.jar.disabled``,
-  which the loader does not load. The entry names those plugins
+  only disabled plugins provide it, or have a copy in the range. A disabled jar is
+  ``<name>.jar.disabled``, which the loader does not load. The entry names those plugins
   (``disabled_providers``); the user enables one, and apply never imports the dep.
   A disabled plugin's own requirements are judged against every plugin, enabled or
   not, as the validator judges them.
@@ -752,7 +752,7 @@ def _has_dep(
 
     if not dep.is_catalog_edge:
         return dep.identifier in (
-            provided.enabled_ids if enabled else provided.versions
+            provided.enabled_versions if enabled else provided.versions
         )
     return provides_dependency(
         provided, dep.identifier, dep.slugs, enabled=enabled
@@ -856,11 +856,12 @@ def _installed_entry(
     dep: _FrontierDep,
     needs: list[_Need],
     installed: _Installed,
+    range_loader: str,
     project: CatalogProject | None = None,
 ) -> ResolutionEntry:
     """The entry for a dep with no :func:`_unmet_needs`.
 
-    ``needs_enable`` when an enabled requirer has only disabled copies.
+    ``needs_enable`` when the enabled requirers are not met by an enabled copy.
     """
 
     disabled_providers: tuple[str, ...] = ()
@@ -868,13 +869,18 @@ def _installed_entry(
         (installed.on_server, [need for need in needs if need.on_server]),
         (installed.on_player, [need for need in needs if need.on_player]),
     ):
-        if disabled_providers or not any(
-            need.enabled and not _has_dep(provided, dep, project, enabled=True)
-            for need in together
-        ):
+        ranges = [need.version_range for need in together if need.enabled]
+        if disabled_providers or not ranges:
             continue
         if not dep.is_catalog_edge:
-            disabled_providers = provided.disabled_by_id[dep.identifier]
+            if not provided.satisfies(
+                dep.identifier, ranges, range_loader, enabled=True
+            ):
+                disabled_providers = provided.disabled_in(
+                    dep.identifier, ranges, range_loader
+                )
+            continue
+        if _has_dep(provided, dep, project, enabled=True):
             continue
         names = provided.disabled_providers(dep.identifier, dep.slugs)
         if project is not None:
@@ -1169,7 +1175,7 @@ async def resolve_closure(
             dep_needs += [need for key, need in import_needs if key == dep.key]
             unmet = _unmet_needs(dep, dep_needs, installed, range_loader)
             if not unmet:
-                level.append(_installed_entry(dep, dep_needs, installed))
+                level.append(_installed_entry(dep, dep_needs, installed, range_loader))
                 continue
             if dep.depth >= MAX_RESOLUTION_DEPTH:
                 dep = replace(dep, version_range=_joined(_ranges(unmet)))
@@ -1190,7 +1196,9 @@ async def resolve_closure(
                 )
                 if not unmet:
                     level.append(
-                        _installed_entry(dep, dep_needs, installed, found.project)
+                        _installed_entry(
+                            dep, dep_needs, installed, range_loader, found.project
+                        )
                     )
                     continue
                 copies = _copies_of_project(plugins, dep, found.project)
@@ -1226,7 +1234,7 @@ async def resolve_closure(
                     moved = replace(dep, version_range=_joined(_ranges(unmet)))
                     level.append(_move_entry(moved, to_move))
                 else:
-                    entry = _installed_entry(dep, dep_needs, installed)
+                    entry = _installed_entry(dep, dep_needs, installed, range_loader)
                     if entry.status == "needs_enable":
                         level.append(entry)
                 if left_out:
