@@ -960,12 +960,12 @@ async def upload_file(
     members are admitted, and the last one wins.
 
     **The archive is read before the server is locked.** With ``extract=true`` the
-    archive is read, and each member judged by its own path, before the server's
-    lifecycle lock is taken, so no lifecycle operation on the server waits while it is
-    read. A refusal from that read comes ahead of a 409 ``server_unsettled``,
-    ``server_assigned`` or ``server_busy``. The checks against the stored files
-    (``platform_managed_key``, and a member landing on a directory or below a file)
-    still come after them.
+    archive is read, and each member judged by its own path and against the members
+    before it, before the server's lifecycle lock is taken, so no lifecycle operation on
+    the server waits while it is read. A refusal from that read comes ahead of a 409
+    ``server_unsettled``, ``server_assigned`` or ``server_busy``. The checks against the
+    stored files (``platform_managed_key``, and a member landing on a directory or below
+    a file that the store holds) still come after them.
 
     **Only a few archive uploads at a time.** With ``extract=true`` this route, the
     backup upload, the server import and the creation from a modpack validate on one
