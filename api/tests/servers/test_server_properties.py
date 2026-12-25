@@ -145,7 +145,7 @@ def test_set_resource_pack_with_prompt() -> None:
     out = set_resource_pack_properties(
         b"", url=_RP_URL, sha1=_RP_SHA1, prompt="Install this pack"
     )
-    assert b"resource-pack-prompt=Install this pack\n" in out
+    assert b'resource-pack-prompt="Install this pack"\n' in out
 
 
 def test_set_resource_pack_without_prompt_preserves_existing() -> None:
@@ -319,13 +319,26 @@ def test_apply_overrides_leaves_an_ordinary_value_readable() -> None:
     assert out == b"resource-pack=https://example.test/pack.zip\n"
 
 
-def test_resource_pack_prompt_round_trips_a_non_latin1_value() -> None:
-    # Encoded as UTF-8, a Japanese prompt would reach a pre-1.20 server, which reads the
-    # file as latin-1, mojibaked.
-    out = set_resource_pack_properties(
-        b"", url=_RP_URL, sha1=_RP_SHA1, prompt="リソースパック"
+@pytest.mark.parametrize(
+    "prompt",
+    ["Please accept our pack", "リソースパック", 'Say "yes" \\o/', "two\nlines"],
+)
+def test_resource_pack_prompt_is_written_as_a_json_string(prompt: str) -> None:
+    # The server parses the value it loads as a JSON text component. Encoded as UTF-8,
+    # a Japanese prompt would reach a pre-1.20 server, which reads the file as latin-1,
+    # mojibaked.
+    pack = ResourcePackProperties(
+        url=_RP_URL, sha1=_RP_SHA1, require=True, prompt=prompt
     )
-    assert _get_property(out, "resource-pack-prompt") == "リソースパック"
+    for out in (
+        set_resource_pack_properties(b"", url=_RP_URL, sha1=_RP_SHA1, prompt=prompt),
+        apply_platform_properties(
+            b"", game_port=25565, rcon_password="tok", resource_pack=pack
+        ),
+    ):
+        value = _get_property(out, "resource-pack-prompt")
+        assert value is not None
+        assert json.loads(value) == prompt
 
 
 def test_a_non_latin1_value_is_written_as_unicode_escapes() -> None:
@@ -443,7 +456,7 @@ def test_ascii_platform_writes_are_byte_identical() -> None:
         f"resource-pack={_RP_URL}\n"
         f"resource-pack-sha1={_RP_SHA1}\n"
         f"require-resource-pack=true\n"
-        f"resource-pack-prompt=Use this pack\n"
+        f'resource-pack-prompt="Use this pack"\n'
     ).encode("ascii")
 
 
@@ -653,7 +666,7 @@ def test_apply_platform_properties_covers_every_managed_key() -> None:
     assert props["resource-pack"] == "https://new/pack.zip"
     assert props["resource-pack-sha1"] == "new-sha"
     assert props["require-resource-pack"] == "true"
-    assert props["resource-pack-prompt"] == "new"
+    assert props["resource-pack-prompt"] == '"new"'
     assert props["motd"] == "hi"
 
 

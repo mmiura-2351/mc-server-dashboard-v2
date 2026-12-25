@@ -2422,7 +2422,7 @@ async def test_update_config_overrides_absent_file_carries_assigned_pack() -> No
     )
     assert "resource-pack-sha1=abc123" in props
     assert "require-resource-pack=true" in props
-    assert "resource-pack-prompt=Install this" in props
+    assert 'resource-pack-prompt="Install this"' in props
     assert "motd=hello" in props
 
 
