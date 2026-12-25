@@ -584,6 +584,15 @@ class FileTooLargeError(ServerError):
     """
 
 
+class ArchiveTooLargeError(FileTooLargeError):
+    """An archive holds more entries, or unpacks to more bytes, than its door takes.
+
+    The archive's own size can be far under the upload's cap, so the files upload's
+    extract maps this to 413 ``archive_too_large``, apart from the upload's own
+    ``file_too_large``. The other doors answer it as any :class:`FileTooLargeError`.
+    """
+
+
 class UnreadableArchiveError(ServerError):
     """An uploaded archive does not read back as the zip / tar.gz it names.
 

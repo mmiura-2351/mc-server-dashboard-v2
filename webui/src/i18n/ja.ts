@@ -983,6 +983,8 @@ export const ja: Record<TranslationKey, string> = {
   "files.error.notFound": "ファイルまたはディレクトリが見つかりません。",
   "files.error.fileTooLarge":
     "ファイルサイズが上限を超えています（アップロード: 512 MiB、編集: 4 MiB）。server.properties は、編集・アップロード・名前の変更・ロールバックのいずれでも、次回の起動時にポートと RCON の設定が書き込まれた後も 4 MiB 以内に収まる必要があります。",
+  "files.error.archiveTooLarge":
+    "アーカイブが大きすぎるため展開できません。エントリ数はフォルダーを含めて 10,000 以下、展開後の合計サイズは 512 MiB 以下である必要があります。何も展開されていません。",
   "files.error.invalidPath": "ファイルパスが無効です。",
   "files.error.isDirectory":
     "ディレクトリをファイルとして開くことはできません。",

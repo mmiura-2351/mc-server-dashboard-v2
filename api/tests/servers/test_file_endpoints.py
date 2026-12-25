@@ -1735,6 +1735,44 @@ def test_upload_over_cap_is_413() -> None:
     assert resp.json()["reason"] == "file_too_large"
 
 
+@pytest.mark.parametrize(
+    ("max_entries", "max_bytes", "extract", "reason"),
+    [
+        (2, 10_000, True, "archive_too_large"),
+        (10, 1000, True, "archive_too_large"),
+        (10, 100, False, "file_too_large"),
+    ],
+    ids=["too many entries", "too much unpacked", "a plain upload over its cap"],
+)
+def test_an_extract_past_an_archive_cap_has_its_own_413(
+    max_entries: int, max_bytes: int, extract: bool, reason: str
+) -> None:
+    # The upload itself can be far under the file cap, so its reason would mislead.
+    community, server = uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_stopped_server(community, server))
+    store = FakeFileStore()
+    upload = UploadFile(
+        uow=uow, file_store=store, max_bytes=max_bytes, max_entries=max_entries
+    )
+    app = _app(member=True, allow=True)
+    cast(FastAPI, app).dependency_overrides[get_upload_file] = lambda: upload
+    body = io.BytesIO()
+    with zipfile.ZipFile(body, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name in ("a.txt", "b.txt", "c.txt"):
+            zf.writestr(name, b"0" * 500)
+
+    resp = _client(app).post(
+        _url(community, server, "/upload"),
+        params={"path": ".", "extract": str(extract).lower()},
+        files={"file": ("pack.zip", body.getvalue(), "application/zip")},
+    )
+
+    assert resp.status_code == 413
+    assert resp.json()["reason"] == reason
+    assert store.writes == []
+
+
 def test_upload_unreadable_archive_is_422_invalid_archive() -> None:
     app = _app(
         member=True,
