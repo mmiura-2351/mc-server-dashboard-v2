@@ -1979,19 +1979,40 @@ not be exposed off-host while it is plaintext. Reaching a cross-host worker
 requires **both** of the following together — never publish the gRPC port
 without first putting TLS on the listener:
 
-1. Configure control-plane TLS:
-   - On the API, serve the control listener over TLS: set
+1. Configure control-plane TLS on the listener **and on every client of it**.
+   The API has one control listener, and with a certificate it serves only TLS,
+   so the stack's own `worker` and `relay`, which dial it at `api:50051`, need
+   the CA as much as the remote worker does. Without it they cannot connect: the
+   local worker's servers read `unknown`, and players cannot join through the
+   relay. The stack's settings are literals in `compose.yaml`, where `.env` does
+   not reach them, so edit these entries under each service's `environment`:
+   - `api`: replace `MCD_API_CONTROL__TLS__INSECURE: "true"` with
      `MCD_API_CONTROL__TLS__CERT_FILE` and `MCD_API_CONTROL__TLS__KEY_FILE`
-     (both are required together) and drop `MCD_API_CONTROL__TLS__INSECURE`.
-   - On the remote worker, set `MCD_WORKER_API_TLS_CA_FILE` to the CA bundle
-     that verifies the API's certificate, and drop `MCD_WORKER_API_TLS_INSECURE`.
+     (both are required together).
+   - `worker`: replace `MCD_WORKER_API_TLS_INSECURE: "true"` with
+     `MCD_WORKER_API_TLS_CA_FILE`, the CA bundle that verifies the API's
+     certificate.
+   - `relay`, if you run it: replace `MCD_RELAY_API_TLS_INSECURE: "true"` with
+     `MCD_RELAY_API_TLS_CA_FILE`, the same bundle.
+
+   On the remote worker, set `MCD_WORKER_API_TLS_CA_FILE` to that bundle too, and
+   drop `MCD_WORKER_API_TLS_INSECURE`. Each client checks the certificate against
+   the host it dials, so the certificate's subject alternative names must hold
+   both `api`, for the stack's own two, and the name or address in the remote
+   worker's `MCD_WORKER_API_GRPC_ENDPOINT`.
+
+   A worker verifies its data-plane transfers against its bundle too, in place
+   of the system roots. So when `MCD_API_SERVER__DATA_PLANE_BASE_URL` is an
+   `https://` URL, every worker's bundle must also hold the CA that issued that
+   URL's certificate.
 2. Only then publish or route the gRPC port to the remote worker by adding a
    `50051` entry to the `api` service's `ports` in `compose.yaml` (the single-host
    stack deliberately omits it). With TLS in place this exposes an authenticated,
    encrypted listener rather than the plaintext one.
 
 Mount the certificate, key, and CA files into the respective containers and point
-the variables at the in-container paths.
+the variables at the in-container paths. The `api` and the `relay` run as uid
+`10001`, which must be able to read theirs.
 
 TLS is not the only thing a cross-host worker needs: it also has to be able to
 reach the HTTP **data plane**, which is a separate port and a separate setting —
