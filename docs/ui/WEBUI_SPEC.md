@@ -1957,8 +1957,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   ([`RELEASING.md`](../dev/RELEASING.md) Section 4.1). While the API's version
   loads, or when its first load fails, the line is absent and nothing is
   marked; a failed refresh keeps the last version.
-- **Versions**: per-type catalog freshness, refresh button (all or one type);
-  JAR pool stats + GC trigger showing reclaimed bytes. A pass that could not
+- **Versions**: each type's version count and latest version, refresh button
+  (all or one type); JAR pool stats + GC trigger showing reclaimed bytes. A pass that could not
   delete some JARs names their count in an error toast; a `409
   store_not_owned` says nothing was deleted and gives the steps of
   [`STORAGE.md`](../app/STORAGE.md) Section 4.3 under their preconditions, with

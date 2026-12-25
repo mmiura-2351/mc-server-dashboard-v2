@@ -1593,6 +1593,9 @@ export const en = {
     "backup_interval_hours is no longer supported. Remove that override, and set up scheduled backups under Schedules once the server exists.",
   "serverCreate.error.catalog_unavailable":
     "The version catalog cannot be reached, so the version could not be checked. Please try again later.",
+  // 507: the API's temporary directory is full.
+  "serverCreate.error.insufficient_storage":
+    "The platform has no temporary disk space left for this, so no server was created. Ask a platform administrator to free some space.",
   "serverCreate.error.invalid_snapshot_interval":
     "snapshot_interval_seconds cannot be set from this form. Remove that override, and set it in the server's Settings once the server exists.",
   "serverCreate.genericError": "Could not create the server. Please try again.",
@@ -2122,6 +2125,7 @@ export const en = {
   "communitySettings.groups.nameEmpty": "Enter a group name.",
   "communitySettings.groups.errNameTaken":
     "A group with this name already exists.",
+  "communitySettings.groups.errInvalidName": "That name is not allowed.",
   "communitySettings.groups.created": "Group created.",
   "communitySettings.groups.renameDialogTitle": "Rename group",
   "communitySettings.groups.renameSubmit": "Save name",
