@@ -81,6 +81,9 @@ from mc_server_dashboard_api.servers.application.import_detection import (
     detected_server_type,
 )
 from mc_server_dashboard_api.servers.application.manage_server import CreateServer
+from mc_server_dashboard_api.servers.application.plugin_cache import (
+    ingest_into_cache,
+)
 from mc_server_dashboard_api.servers.application.plugin_manifest import (
     ParsedManifest,
     stored_manifest,
@@ -126,6 +129,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidRetentionPolicyError,
     InvalidScheduleError,
     LifecycleLockLostError,
+    PluginCacheStorageUnavailableError,
     PluginReconcileIncompleteError,
     PortAlreadyTakenError,
     PortRangeExhaustedError,
@@ -1095,6 +1099,8 @@ class ImportServer:
             return await self._import_plugins(
                 server=server,
                 plugin_dicts=plugin_dicts,
+                spill=spill,
+                writes=writes,
                 now=self.create_server.clock.now(),
                 lock=lock,
             )
@@ -1480,6 +1486,8 @@ class ImportServer:
         *,
         server: Server,
         plugin_dicts: list[dict[str, object]],
+        spill: ArchiveSpill,
+        writes: list[tuple[str, SpilledMember]],
         now: dt.datetime,
         lock: HeldLifecycleLock,
     ) -> Server:
@@ -1503,17 +1511,43 @@ class ImportServer:
         only meet the name this import already took. So is a row the re-fetch no longer
         finds: only a delete that took a lost lock removes it, and the import's server
         is then gone.
+
+        Each jar the archive holds for a row is stored in the plugin cache first, and
+        the row names the blob stored: the one it names in the archive is the source's,
+        which this deployment's cache may not hold. A blob already cached is written
+        again, so that the cache's garbage collection does not take it for an old one
+        before the rows commit. A jar the cache cannot store leaves its row with no
+        ``sha256``, as a restore does, and the next restore stores it.
         """
 
         if not plugin_dicts:
             return server
+        plugins = [
+            _deserialize_plugin(raw, server_id=server.id, now=now)
+            for raw in plugin_dicts
+        ]
+        if self.cache is not None:
+            members = dict(writes)
+            for plugin in plugins:
+                member = members.get(plugin.rel_path)
+                if member is None:
+                    continue
+                try:
+                    plugin.sha256 = await ingest_into_cache(
+                        self.cache, spill.open(member), rewrite=True
+                    )
+                except PluginCacheStorageUnavailableError:
+                    _logger.warning(
+                        "the import could not store %s in the plugin cache; its row "
+                        "is left for the next restore",
+                        plugin.rel_path,
+                        extra={"server_id": str(server.id.value)},
+                    )
+                    plugin.sha256 = None
         return await add_plugin_rows(
             self.create_server.uow,
             server=server,
-            plugins=[
-                _deserialize_plugin(raw, server_id=server.id, now=now)
-                for raw in plugin_dicts
-            ],
+            plugins=plugins,
             port_range=self.bedrock_port_range,
             now=now,
             lock=lock,
