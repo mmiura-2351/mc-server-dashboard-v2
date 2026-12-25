@@ -276,10 +276,19 @@ export function useServerEvents(
     // server at rest drops them only then: with none, it sets no state.
     let sampled = false;
 
+    // The user lost read access to this server, or it is gone, and the socket
+    // stopped. It stays so until a read of the server succeeds, which says that
+    // they have access again.
+    let accessLost = false;
+
     const unobserve = observeRestResponses(
       queryClient,
       key,
       (readStartedAt) => {
+        if (accessLost) {
+          accessLost = false;
+          client = connect();
+        }
         if (observed !== null && observed.at < readStartedAt) {
           observed = null;
         }
@@ -577,7 +586,7 @@ export function useServerEvents(
     // mount fetch covers it.
     let pristine = true;
 
-    const client = new ServerEventsClient(communityId, serverId, {
+    const handlers = {
       onFrame,
       onOpen: () => {
         if (!pristine) {
@@ -601,14 +610,22 @@ export function useServerEvents(
         refetch();
       },
       onAccessLost: () => {
-        // The user lost read access to this server, or it is gone, and the
-        // socket stopped for good. Reset the detail query, so the page shows
-        // what the next read answers: a refusal other than a 404 would leave
-        // the cached server on screen.
+        accessLost = true;
+        if (wasOpen) {
+          wasOpen = false;
+          logStore.appendGap();
+        }
+        // Reset the detail query, so the page shows what the next read answers:
+        // a refusal other than a 404 would leave the cached server on screen.
         queryClient.resetQueries({ queryKey: key });
       },
-    });
-    client.start();
+    };
+    const connect = () => {
+      const started = new ServerEventsClient(communityId, serverId, handlers);
+      started.start();
+      return started;
+    };
+    let client = connect();
 
     return () => {
       client.close();

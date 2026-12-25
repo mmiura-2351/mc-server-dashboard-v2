@@ -26,6 +26,7 @@ import {
 import { en } from "../i18n/en.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import { ja } from "../i18n/ja.ts";
+import { capabilitiesKey } from "../permissions/capabilities.ts";
 import { meta } from "../test/meta.ts";
 import { ServerCreatePage } from "./ServerCreatePage.tsx";
 
@@ -55,7 +56,10 @@ vi.mock("../permissions/ActiveCommunityProvider.tsx", () => ({
   useActiveCommunity: () => ({
     communityId: CID,
     setCommunityId: vi.fn(),
-    communities: [{ id: CID, name: "Sakura" }],
+    communities: [
+      { id: CID, name: "Sakura" },
+      { id: "c2", name: "Momiji" },
+    ],
   }),
 }));
 vi.mock("../permissions/useCan.ts", () => ({
@@ -717,6 +721,25 @@ describe("Step 2 — resource allocation (#715)", () => {
         t("serverDetail.settings.memoryLimitRangeMax", { max: 4096 }),
       ),
     ).toBeInTheDocument();
+  });
+
+  it("names the operator's maximum beside a default, too (#5675)", async () => {
+    mockApi.get.mockImplementation((path: string) => {
+      if (path === "/api/meta") {
+        return Promise.resolve(
+          meta({ default_memory_limit_mb: 2048, max_memory_limit_mb: 4096 }),
+        );
+      }
+      return defaultGet(path);
+    });
+    renderPage();
+    await reachConfigStep();
+    const field = screen.getByLabelText(t("serverCreate.memoryLimitLabel"));
+    await waitFor(() => expect(field).toHaveValue(2048));
+    fireEvent.change(field, { target: { value: "8192" } });
+    expect(screen.getByText(/leave blank for the default/)).toHaveTextContent(
+      "between 512 and 4096 MiB",
+    );
   });
 
   // A blank field takes the operator default at create when one is set, else
@@ -1587,6 +1610,31 @@ describe("modpack tab (#4987)", () => {
     expect(form.get("name")).toBe("packed");
   });
 
+  it("starts another community's wizard empty, and leaves it there when a create ends (#5632)", async () => {
+    let answer = (_server: { id: string }) => {};
+    mockApi.post.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    renderPage();
+    await reachConfigStep();
+    fireEvent.click(
+      screen.getByRole("button", { name: t("serverCreate.create") }),
+    );
+
+    act(() => void go("/communities/c2/servers/new"));
+    expect(
+      await screen.findByText(t("serverCreate.typeHeading")),
+    ).toBeInTheDocument();
+    await act(async () => answer({ id: "s-new" }));
+
+    expect(lastPath).toBe("/communities/c2/servers/new");
+    expect(
+      await screen.findByText(t("serverCreate.created", { name: "survival" })),
+    ).toBeInTheDocument();
+  });
+
   // The form left, and the request it sent answered after that.
   describe("an answer after the form was left (#5587)", () => {
     async function submitNew() {
@@ -1652,6 +1700,42 @@ describe("modpack tab (#4987)", () => {
       },
     );
   });
+
+  it.each([
+    [
+      "a create",
+      async () => {
+        renderPage();
+        await reachConfigStep();
+        fireEvent.click(
+          screen.getByRole("button", { name: t("serverCreate.create") }),
+        );
+      },
+    ],
+    ["an import", submitImport],
+    ["a modpack creation", pickFromSearch],
+  ])(
+    "names the missing permission and reads the set again when %s is refused (#5677)",
+    async (_label, submit) => {
+      const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+      const denied = new ApiError(403, {
+        reason: "forbidden",
+        permission: "server:create",
+      });
+      mockApi.post.mockRejectedValue(denied);
+      mockPostFormWithProgress.mockRejectedValue(denied);
+      await submit();
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        t("permissions.deniedNamed", { permission: "server:create" }),
+      );
+      expect(screen.getAllByRole("alert")).toHaveLength(1);
+      expect(invalidate).toHaveBeenCalledWith({
+        queryKey: capabilitiesKey(CID),
+      });
+      invalidate.mockRestore();
+    },
+  );
 
   it("names the loader of a pack no server type runs", async () => {
     mockPostFormWithProgress.mockRejectedValue(

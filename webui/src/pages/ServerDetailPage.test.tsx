@@ -10,7 +10,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { Fragment, type ReactNode, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { Route, Routes, useNavigate } from "react-router";
 import {
   afterEach,
@@ -163,11 +163,18 @@ function routeGet(
   });
 }
 
-// The app's language boundary (main.tsx): a language switch remounts what is
-// below it, while the query cache above it stays.
-function LanguageKeyed({ children }: { children: ReactNode }) {
-  const language = useSyncExternalStore(subscribeLanguage, getLanguage);
-  return <Fragment key={language}>{children}</Fragment>;
+// Builds the routes anew at a language switch, as `App` does, so the page renders
+// again and stays mounted.
+function LanguageRoutes() {
+  useSyncExternalStore(subscribeLanguage, getLanguage);
+  return (
+    <Routes>
+      <Route
+        path="/communities/:cid/servers/:sid"
+        element={<ServerDetailPage />}
+      />
+    </Routes>
+  );
 }
 
 function renderPage(
@@ -179,16 +186,9 @@ function renderPage(
   const result = render(
     <MemoryDataRouter initialEntries={[path]}>
       <QueryClientProvider client={queryClient}>
-        <LanguageKeyed>
-          <ToastProvider>
-            <Routes>
-              <Route
-                path="/communities/:cid/servers/:sid"
-                element={<ServerDetailPage />}
-              />
-            </Routes>
-          </ToastProvider>
-        </LanguageKeyed>
+        <ToastProvider>
+          <LanguageRoutes />
+        </ToastProvider>
       </QueryClientProvider>
     </MemoryDataRouter>,
   );
@@ -3453,6 +3453,91 @@ describe("ServerDetailPage settings", () => {
     expect(screen.getByDisplayValue("1500")).toBeInTheDocument();
     expect(screen.getByDisplayValue("bye")).toBeInTheDocument();
   });
+
+  it("keeps what is typed when a start writes keys the form does not show (#5655)", async () => {
+    const srv = { name: "old-name", config: { motd: "hello" } };
+    routeGet({ srv });
+    const { queryClient } = renderPage();
+    await screen.findByText("old-name");
+    openSettings();
+    fireEvent.change(screen.getByDisplayValue("old-name"), {
+      target: { value: "typed" },
+    });
+    fireEvent.change(
+      screen.getByLabelText(t("serverDetail.settings.memoryLimit")),
+      { target: { value: "4096" } },
+    );
+
+    routeGet({
+      srv: {
+        ...srv,
+        cpu_millis: 1500,
+        config: { motd: "hello", resolved_jar_sha256: "aa" },
+      },
+    });
+    await act(() => queryClient.invalidateQueries());
+
+    // Changed elsewhere, so it is loaded.
+    expect(await screen.findByDisplayValue("1500")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("typed")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("4096")).toBeInTheDocument();
+  });
+
+  it("keeps what is typed when only the order of the config keys changes (#5655)", async () => {
+    const srv = { name: "old-name" };
+    routeGet({ srv: { ...srv, config: { pvp: "on", difficulty: "hard" } } });
+    const { queryClient } = renderPage();
+    await screen.findByText("old-name");
+    openSettings();
+    fireEvent.change(screen.getByDisplayValue("hard"), {
+      target: { value: "typed" },
+    });
+
+    routeGet({
+      srv: {
+        ...srv,
+        cpu_millis: 1500,
+        config: { difficulty: "hard", pvp: "on", resolved_jar_sha256: "aa" },
+      },
+    });
+    await act(() => queryClient.invalidateQueries());
+
+    expect(await screen.findByDisplayValue("1500")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("typed")).toBeInTheDocument();
+  });
+
+  it("keeps what is typed while a save runs (#5655)", async () => {
+    routeGet({ srv: { name: "old-name" } });
+    let answer = (_server: unknown) => {};
+    mockApi.patch.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    renderPage();
+    await screen.findByText("old-name");
+    openSettings();
+    const type = (from: string, to: string) =>
+      fireEvent.change(screen.getByDisplayValue(from), {
+        target: { value: to },
+      });
+    type("old-name", "sent");
+    fireEvent.click(
+      screen.getByRole("button", { name: t("serverDetail.settings.save") }),
+    );
+    await waitFor(() => expect(mockApi.patch).toHaveBeenCalled());
+    type("sent", "typed since");
+    fireEvent.change(
+      screen.getByLabelText(t("serverDetail.settings.memoryLimit")),
+      { target: { value: "4096" } },
+    );
+
+    routeGet({ srv: { name: "sent" } });
+    await act(async () => answer(server({ name: "sent" })));
+    expect(await screen.findByText("sent")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("typed since")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("4096")).toBeInTheDocument();
+  });
 });
 
 describe("ServerDetailPage settings memory limit", () => {
@@ -5707,6 +5792,42 @@ describe("ServerDetailPage Console tab", () => {
         { body: JSON.stringify({ line }) },
       ),
     );
+  });
+
+  it("keeps the focus in the input while a command runs, and sends the next one after it (#5654)", async () => {
+    let answer = (_answer: { output: string }) => {};
+    mockApi.post.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    mockApi.post.mockResolvedValue({ output: "ok" });
+    await openConsole({ observed_state: "running" });
+    const input = screen.getByPlaceholderText(
+      t("serverDetail.console.commandPlaceholder"),
+    );
+    const enter = (line: string) => {
+      fireEvent.change(input, { target: { value: line } });
+      fireEvent.keyDown(input, { key: "Enter" });
+    };
+    input.focus();
+    enter("list");
+    await waitFor(() => expect(mockApi.post).toHaveBeenCalledTimes(1));
+    expect(input).toBeEnabled();
+    expect(input).toHaveFocus();
+
+    enter("say hi");
+    expect(input).toHaveValue("say hi");
+    expect(mockApi.post).toHaveBeenCalledTimes(1);
+
+    await act(async () => answer({ output: "" }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: t("serverDetail.console.send") }),
+      ).toBeEnabled(),
+    );
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(mockApi.post).toHaveBeenCalledTimes(2));
   });
 
   it("refuses a command past the length limit before sending it", async () => {

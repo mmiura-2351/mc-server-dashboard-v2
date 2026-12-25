@@ -12,6 +12,7 @@ import { type TranslationKey, t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
+import { useOnItemGone } from "./useOnItemGone.ts";
 
 type MemberResponse = components["schemas"]["MemberResponse"];
 type MemberRole = components["schemas"]["MemberRoleResponse"];
@@ -72,6 +73,7 @@ export function CommunityMembersTab({
 
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
+  const onItemGone = useOnItemGone(communityId);
   const queryClient = useQueryClient();
   const { data: me } = useCurrentUser();
   const [addOpen, setAddOpen] = useState(false);
@@ -99,7 +101,12 @@ export function CommunityMembersTab({
     },
     onError: (error) => {
       setRemoving(null);
-      if (onForbidden(error)) {
+      if (
+        onForbidden(error) ||
+        onItemGone(error, "communitySettings.members.gone", [
+          membersKeys.list(communityId),
+        ])
+      ) {
         return;
       }
       showToast(
@@ -207,6 +214,7 @@ function MemberRow({
 }) {
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
+  const onItemGone = useOnItemGone(communityId);
   const queryClient = useQueryClient();
   // The picker's unapplied choices, by role id; null while it is closed. A role
   // it does not name is as the member holds it, so a list that refetches under
@@ -246,7 +254,13 @@ function MemberRow({
       return { reading };
     },
     onError: (error) => {
-      if (onForbidden(error)) {
+      // The members' list is read again below.
+      if (
+        onForbidden(error) ||
+        onItemGone(error, "communitySettings.members.roleChangeGone", [
+          rolesKeys.list(communityId),
+        ])
+      ) {
         return;
       }
       showToast(

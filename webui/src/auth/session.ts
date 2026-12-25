@@ -61,6 +61,9 @@ export type RefreshResult = {
 /** The shared in-flight refresh, or null when none is running. */
 let inFlightRefresh: Promise<RefreshResult> | null = null;
 
+/** The epoch of the session that the user last asked to log out of. */
+let logoutEpoch: number | null = null;
+
 /**
  * Start a new authentication epoch (`tokenStore.getAuthEpoch`): logout and
  * sign-in call this, so a late response for user A can neither revive A after
@@ -167,9 +170,14 @@ async function doRefresh(): Promise<RefreshResult> {
 
 /** Whether `token` is of another user than the token held. */
 function isAnotherUsers(token: string): boolean {
-  const held = getAccessToken();
-  const user = held === null ? undefined : accessTokenClaims(held).sub;
+  const user = userOfTab();
   return user !== undefined && accessTokenClaims(token).sub !== user;
+}
+
+/** The id of the user whose token is held. */
+function userOfTab(): string | undefined {
+  const held = getAccessToken();
+  return held === null ? undefined : accessTokenClaims(held).sub;
 }
 
 /**
@@ -285,17 +293,27 @@ export async function refreshForRetry(requestEpoch: number): Promise<boolean> {
  * Hard logout (WEBUI_SPEC.md 7.1): tell the API to revoke + clear the cookie
  * (idempotent 204), drop the in-memory token, and reset the React session
  * state. The server call is best-effort — local state is reset regardless.
+ *
+ * It names this tab's user: the cookie, which every tab shares, may be of
+ * another one, who has signed in in another tab since and stays signed in.
  */
 export async function logout(): Promise<void> {
+  const epoch = getAuthEpoch();
+  logoutEpoch = epoch;
   try {
     await fetch("/api/auth/logout", {
       method: "POST",
       credentials: "same-origin",
       headers: { "content-type": "application/json" },
-      body: "{}",
+      body: JSON.stringify({ user_id: userOfTab() }),
     });
   } catch {
     // Best-effort: a failed/blocked logout call still ends the local session.
+  }
+  // That session may have ended while the call ran, as a logout (`hardLogout`),
+  // and another begun.
+  if (epoch !== getAuthEpoch()) {
+    return;
   }
   hardLogout();
 }
@@ -304,15 +322,17 @@ export async function logout(): Promise<void> {
  * Drop local credentials and reset React state without an API round-trip. A
  * `reason` is forwarded to the React handler so an involuntary expiry can be
  * told apart from a deliberate logout; an absent reason is a deliberate logout.
+ * So is an expiry that comes while the user's own logout is still on its way.
  * Ends the authentication epoch, so nothing still in flight can revive the
  * session, and the session's toasts, upload and requests with it
  * (`sessionEnd.ts`).
  */
 export function hardLogout(reason?: LogoutReason): void {
+  const asked = logoutEpoch === getAuthEpoch();
   beginEpoch();
   clearAccessToken();
   endSession();
-  onHardLogout?.(reason);
+  onHardLogout?.(asked ? undefined : reason);
 }
 
 /**

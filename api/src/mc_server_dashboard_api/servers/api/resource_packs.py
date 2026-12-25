@@ -57,7 +57,11 @@ from mc_server_dashboard_api.http_body_limit import (
 from mc_server_dashboard_api.http_content_disposition import content_disposition
 from mc_server_dashboard_api.http_datetime import UtcDatetime
 from mc_server_dashboard_api.http_head import head_response
-from mc_server_dashboard_api.http_problem import ProblemException, problem
+from mc_server_dashboard_api.http_problem import (
+    INSUFFICIENT_STORAGE_REASON,
+    ProblemException,
+    problem,
+)
 from mc_server_dashboard_api.http_streaming import (
     ClosingStreamingResponse,
     aclose_stream,
@@ -89,6 +93,7 @@ from mc_server_dashboard_api.servers.domain.display_name import (
 )
 from mc_server_dashboard_api.servers.domain.errors import (
     FileTooLargeError,
+    InsufficientStorageError,
     InvalidResourcePackError,
     PermissionDeniedError,
     PlatformManagedKeyError,
@@ -209,6 +214,11 @@ async def upload_resource_pack(
     ``upload_busy``, refused after the filename and the display name are checked and
     before the upload is read, with nothing stored; sending it again shortly is the
     remedy.
+
+    **A full temporary directory.** A pack nested in the uploaded zip, or one whose
+    ``pack.mcmeta`` is not at the root, is written to the API's temporary directory.
+    When that directory fills (``ENOSPC``, or ``EDQUOT`` for a quota), the upload is 507
+    ``insufficient_storage``, with nothing stored, and the API logs a WARNING.
     """
 
     # The name goes into the object key, the public download URL and the GC's
@@ -240,6 +250,12 @@ async def upload_resource_pack(
         raise _unprocessable("invalid_resource_pack") from exc
     except FileTooLargeError as exc:
         raise _too_large() from exc
+    except InsufficientStorageError as exc:
+        # The temporary directory filled before anything was stored; the use case
+        # logged it.
+        raise problem(
+            status.HTTP_507_INSUFFICIENT_STORAGE, INSUFFICIENT_STORAGE_REASON
+        ) from exc
     except ResourcePackStorageUnavailableError as exc:
         # The store failed the blob, which is written before the row: no pack was
         # created, and a retry uploads under a fresh id, so sending the upload

@@ -383,6 +383,27 @@ describe("AdminAuditPage", () => {
     ).toBe(COMMUNITY.id);
   });
 
+  it("shows a community filter that the picker does not list (#5679)", async () => {
+    const GONE = "77777777-7777-7777-7777-777777777777";
+    signedInAs(ADMIN, [record()]);
+    renderApp({ path: `/admin/audit?community=${GONE}` });
+
+    const picker = await screen.findByLabelText(
+      t("admin.audit.filterCommunity"),
+    );
+    await within(picker).findByRole("option", { name: "Alpha" });
+    expect(picker).toHaveDisplayValue(
+      t("admin.audit.filterCommunityUnlisted", { id: GONE }),
+    );
+    fireEvent.change(picker, { target: { value: "" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("communitySettings.audit.apply") }),
+    );
+    await waitFor(() =>
+      expect(auditCalls().at(-1)).not.toContain("community="),
+    );
+  });
+
   it("pages forward with an increased offset", async () => {
     // A full page (50) signals there may be a next page.
     signedInAs(

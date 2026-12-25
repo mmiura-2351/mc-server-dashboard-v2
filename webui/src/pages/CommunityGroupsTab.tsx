@@ -13,6 +13,7 @@ import { type TranslationKey, t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult, type QueryResultState } from "../queryState.ts";
+import { useOnItemGone } from "./useOnItemGone.ts";
 
 type GroupResponse = components["schemas"]["GroupResponse"];
 type PlayerResponse = components["schemas"]["PlayerResponse"];
@@ -42,6 +43,9 @@ function groupErrorMessage(error: unknown): TranslationKey {
     if (error.reason === "group_name_exists") {
       return "communitySettings.groups.errNameTaken";
     }
+    if (error.reason === "invalid_group_name") {
+      return "communitySettings.groups.errInvalidName";
+    }
     if (error.reason === "invalid_player") {
       return "communitySettings.groups.errInvalidPlayer";
     }
@@ -60,6 +64,15 @@ function groupErrorMessage(error: unknown): TranslationKey {
 // the URL path (WEBUI_SPEC.md 6.10).
 const JAVA_NAME = /^[A-Za-z0-9_]{1,16}$/;
 
+// A 404 on a group: another member deleted it. No retry can change that.
+function useOnGroupGone(communityId: string): (error: unknown) => boolean {
+  const onItemGone = useOnItemGone(communityId);
+  return (error) =>
+    onItemGone(error, "communitySettings.groups.gone", [
+      groupsKeys.list(communityId),
+    ]);
+}
+
 // Groups tab (WEBUI_SPEC.md 6.10): op/whitelist groups; an expandable detail
 // panel per group manages its players (uuid + username) and its server
 // attachments. Reads gate on `group:read`, every mutation and the player lookup
@@ -75,6 +88,7 @@ export function CommunityGroupsTab({
   const canReadServers = can("server:read");
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
+  const onGone = useOnGroupGone(communityId);
   const queryClient = useQueryClient();
 
   const [createOpen, setCreateOpen] = useState(false);
@@ -131,7 +145,7 @@ export function CommunityGroupsTab({
     },
     onError: (error) => {
       setDeleting(null);
-      if (onForbidden(error)) {
+      if (onForbidden(error) || onGone(error)) {
         return;
       }
       showToast(t("communitySettings.groups.error"), "error");
@@ -280,13 +294,23 @@ function GroupDetail({
 }) {
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
+  const onItemGone = useOnItemGone(communityId);
   const queryClient = useQueryClient();
+  const onGone = useOnGroupGone(communityId);
   const [removingPlayer, setRemovingPlayer] = useState<PlayerResponse | null>(
     null,
   );
 
   const onError = (error: unknown) => {
-    if (onForbidden(error)) {
+    // Applying the group or removing it from a server: either can be gone, or
+    // the group is no longer applied there.
+    if (
+      onForbidden(error) ||
+      onItemGone(error, "communitySettings.groups.attachmentGone", [
+        groupsKeys.list(communityId),
+        ["communities", communityId, "servers"],
+      ])
+    ) {
       return;
     }
     showToast(t("communitySettings.groups.error"), "error");
@@ -348,7 +372,9 @@ function GroupDetail({
     },
     onError: (error) => {
       setRemovingPlayer(null);
-      onError(error);
+      if (!onGone(error)) {
+        onError(error);
+      }
     },
   });
 
@@ -624,6 +650,7 @@ function AddPlayerForm({
 }) {
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
+  const onGone = useOnGroupGone(communityId);
   const queryClient = useQueryClient();
   const [{ username, uuid, error }, dispatch] = useReducer(
     playerFormReducer,
@@ -670,7 +697,7 @@ function AddPlayerForm({
       dispatch({ type: "added" });
     },
     onError: (err) => {
-      if (onForbidden(err)) {
+      if (onForbidden(err) || onGone(err)) {
         return;
       }
       dispatch({ type: "error", error: t(groupErrorMessage(err)) });
@@ -863,6 +890,7 @@ function RenameGroupDialog({
 }) {
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
+  const onGone = useOnGroupGone(communityId);
   const queryClient = useQueryClient();
   const [name, setName] = useState(group.name);
   const [error, setError] = useState<string | null>(null);
@@ -882,7 +910,7 @@ function RenameGroupDialog({
       onClose();
     },
     onError: (err) => {
-      if (onForbidden(err)) {
+      if (onForbidden(err) || onGone(err)) {
         onClose();
         return;
       }

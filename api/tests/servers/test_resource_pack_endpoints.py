@@ -9,13 +9,15 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import io
+import logging
 import random
 import struct
+import tempfile
 import uuid
 import zipfile
 from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import cast
+from typing import BinaryIO, cast
 from urllib.parse import quote, urlsplit
 
 import pytest
@@ -399,6 +401,61 @@ class TestUploadCorruptZip:
         assert resp.status_code == 422
         assert resp.json()["reason"] == "invalid_resource_pack"
         assert store.blobs == {}
+
+
+def _on_a_full_disk() -> BinaryIO:
+    # A real buffered file whose every write fails with ENOSPC, so its flush and
+    # its close meet the full disk too.
+    return open("/dev/full", "w+b")  # noqa: SIM115
+
+
+@pytest.mark.parametrize("wrap", ["in-a-folder", "nested"])
+@pytest.mark.parametrize(
+    "asset",
+    [b"a", random.Random(1).randbytes(20_000)],
+    ids=["buffered", "past-the-buffer"],
+)
+def test_a_pack_that_fills_the_temporary_directory_is_507_and_stores_nothing(
+    wrap: str,
+    asset: bytes,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    prefix = "top/" if wrap == "in-a-folder" else ""
+    pack = io.BytesIO()
+    with zipfile.ZipFile(pack, "w") as zf:
+        zf.writestr(
+            f"{prefix}pack.mcmeta",
+            '{"pack": {"pack_format": 15, "description": "d"}}',
+        )
+        zf.writestr(f"{prefix}assets/a.bin", asset)
+    if wrap == "nested":
+        outer = io.BytesIO()
+        with zipfile.ZipFile(outer, "w") as zf:
+            zf.writestr("inner.zip", pack.getvalue())
+        pack = outer
+    store = FakeResourcePackStore()
+    upload = UploadResourcePack(
+        uow=FakeUnitOfWork(), store=store, clock=FakeClock(_NOW)
+    )
+    app = cast(FastAPI, _app())
+    app.dependency_overrides[get_upload_resource_pack] = lambda: upload
+    monkeypatch.setattr(tempfile, "TemporaryFile", _on_a_full_disk)
+    caplog.set_level(logging.WARNING)
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        resp = client.post(
+            "/api/resource-packs",
+            data={"display_name": "My Pack"},
+            files={"file": ("my-pack.zip", pack.getvalue(), "application/zip")},
+        )
+
+    assert resp.status_code == 507
+    assert resp.json()["reason"] == "insufficient_storage"
+    [record] = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert "ENOSPC" in record.getMessage()
+    assert tempfile.gettempdir() in record.getMessage()
+    assert store.blobs == {}
 
 
 def _pack_with_mcmeta(mcmeta: str) -> bytes:

@@ -2370,6 +2370,11 @@ export interface paths {
          *     nothing written; sending it again shortly is the remedy. An upload without
          *     ``extract`` is never refused this way.
          *
+         *     **A full temporary directory.** With ``extract=true`` the members are decompressed
+         *     into the API's temporary directory before the first write. When that directory fills
+         *     (``ENOSPC``, or ``EDQUOT`` for a quota), the upload is 507 ``insufficient_storage``,
+         *     with nothing written, and the API logs a WARNING.
+         *
          *     **A name no file can carry.** The part's filename names the file written under
          *     ``path``, so one that is blank, carries a control character, a line or paragraph
          *     separator, a lone surrogate or a Unicode noncharacter, contains ``/`` or ``\``, or
@@ -3450,6 +3455,11 @@ export interface paths {
          *     ``upload_busy``, refused after the filename and the display name are checked and
          *     before the upload is read, with nothing stored; sending it again shortly is the
          *     remedy.
+         *
+         *     **A full temporary directory.** A pack nested in the uploaded zip, or one whose
+         *     ``pack.mcmeta`` is not at the root, is written to the API's temporary directory.
+         *     When that directory fills (``ENOSPC``, or ``EDQUOT`` for a quota), the upload is 507
+         *     ``insufficient_storage``, with nothing stored, and the API logs a WARNING.
          */
         post: operations["upload_resource_pack_api_resource_packs_post"];
         delete?: never;
@@ -4679,6 +4689,8 @@ export interface components {
         LogoutRequest: {
             /** Refresh Token */
             refresh_token?: string | null;
+            /** User Id */
+            user_id?: string | null;
         };
         /** McMismatchResponse */
         McMismatchResponse: {
@@ -5562,8 +5574,18 @@ export interface components {
             /** Username */
             username?: string | null;
         };
-        /** UpdateRoleRequest */
+        /**
+         * UpdateRoleRequest
+         * @description A new name, a new permission set, or both; what is left out is kept.
+         *
+         *     ``permissions`` replaces the whole set, so it needs ``expected_permissions``,
+         *     the set the caller last read. When the role holds another set by now, the
+         *     edit is refused (409 ``permissions_changed``) rather than undo the edit that
+         *     made it so. One without the other is a 422 validation error.
+         */
         UpdateRoleRequest: {
+            /** Expected Permissions */
+            expected_permissions?: string[] | null;
             /** Name */
             name?: string | null;
             /** Permissions */

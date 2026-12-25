@@ -62,7 +62,9 @@ export function useMemoryLimit(): MemoryLimit {
       ? {
           placeholder: t("serverCreate.memoryLimitDefault"),
           hint: t("serverCreate.memoryLimitHint"),
-          range: t("serverCreate.memoryLimitRange"),
+          range: t("serverCreate.memoryLimitRange", {
+            max: maxMemoryLimitMb,
+          }),
         }
       : operatorMaxMemoryLimitMb !== null
         ? {

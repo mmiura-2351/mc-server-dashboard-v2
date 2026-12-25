@@ -11,7 +11,9 @@ sessions (other chains) are untouched.
 Logout is idempotent and does not leak whether the token existed: an unknown or
 already-revoked token is accepted silently. A token past its ``expires_at`` is an
 unknown one, as on refresh, and revokes nothing even when its session went on in a
-successor. Access tokens are short-lived and not persisted, so nothing else needs
+successor. So is a session of another user than the one the caller names: a browser's
+tabs share the cookie, so a tab whose user was replaced in another tab holds that
+user's. Access tokens are short-lived and not persisted, so nothing else needs
 revoking here.
 """
 
@@ -26,6 +28,7 @@ from mc_server_dashboard_api.identity.domain.entities import (
 )
 from mc_server_dashboard_api.identity.domain.token_service import TokenService
 from mc_server_dashboard_api.identity.domain.unit_of_work import UnitOfWork
+from mc_server_dashboard_api.identity.domain.value_objects import UserId
 
 
 @dataclass(frozen=True)
@@ -37,8 +40,17 @@ class Logout:
     clock: Clock
 
     async def __call__(
-        self, *, refresh_token: str, superseded_token: str | None = None
-    ) -> None:
+        self,
+        *,
+        refresh_token: str,
+        superseded_token: str | None = None,
+        user_id: UserId | None = None,
+    ) -> frozenset[str]:
+        """End the sessions of the presented tokens, ``user_id``'s alone if given.
+
+        Returns the presented tokens left alone as another user's.
+        """
+
         now = self.clock.now()
         token_hash = self.tokens.hash_refresh_token(refresh_token)
         superseded_hash = (
@@ -53,7 +65,12 @@ class Logout:
             locked = await self.uow.refresh_tokens.lock_sessions_by_token_hashes(
                 locked_hashes
             )
-            stored = locked.get(token_hash)
+            others = {
+                hashed
+                for hashed, token in locked.items()
+                if user_id is not None and token.user_id != user_id
+            }
+            stored = locked.get(token_hash) if token_hash not in others else None
             if stored is not None and stored.expires_at > now:
                 await self.uow.refresh_tokens.revoke_chain(
                     stored.chain_id, revoked_at=now, reason=REVOKED_LOGOUT
@@ -65,10 +82,20 @@ class Logout:
             # expired cookie revokes nothing, and a cookie of the body token's own
             # chain finds it already revoked above.
             superseded = (
-                locked.get(superseded_hash) if superseded_hash is not None else None
+                locked.get(superseded_hash)
+                if superseded_hash is not None and superseded_hash not in others
+                else None
             )
             if superseded is not None and superseded.expires_at > now:
                 await self.uow.refresh_tokens.revoke_chain(
                     superseded.chain_id, revoked_at=now, reason=REVOKED_SUPERSEDED
                 )
             await self.uow.commit()
+        return frozenset(
+            token
+            for token, hashed in (
+                (refresh_token, token_hash),
+                (superseded_token, superseded_hash),
+            )
+            if token is not None and hashed in others
+        )

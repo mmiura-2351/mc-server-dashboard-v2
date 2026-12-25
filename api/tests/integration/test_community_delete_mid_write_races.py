@@ -366,6 +366,7 @@ async def _update_builders(world: _World, uow: SqlAlchemyUnitOfWork) -> object:
         role_id=world.builders,
         actor_id=world.owner,
         permissions={_START, _STOP},
+        expected_permissions={_START},
     )
 
 

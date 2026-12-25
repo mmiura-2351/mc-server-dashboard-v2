@@ -66,7 +66,7 @@ needs only membership.
 | POST | `/auth/login` | username + password → `{access_token, token_type}` (bearer); refresh token via cookie only. |
 | POST | `/auth/session` | refresh cookie → `{access_token}` only; non-rotating bootstrap (7.1). |
 | POST | `/auth/refresh` | refresh token → new access token (rotates). The cookie's successor comes back in the cookie only; a token sent in the body gets its successor in the body (AUTH_API.md Section 3). |
-| POST | `/auth/logout` | invalidates the refresh token. |
+| POST | `/auth/logout` | `{user_id}` → invalidates the refresh token, unless it is another user's (7.1). |
 | GET / PATCH / DELETE | `/users/me` | Profile read / update (username, email) / account deletion. |
 | PUT | `/users/me/password` | Change password (current + new). |
 | GET / DELETE | `/users/me/sessions[/{id}]` | List the caller's sessions / revoke one, or every one but the current ([AUTH_API.md](../app/AUTH_API.md) Section 7). The account page does not offer them (Section 8). |
@@ -93,7 +93,7 @@ needs only membership.
 | DELETE | `/communities/{cid}/members/{uid}` | Remove member (revokes roles & grants). |
 | PUT | `/communities/{cid}/members/{uid}/roles` | Replace the member's roles with `role_ids`, all or nothing (`role:manage`), `204`. `expected_role_ids` are the roles the caller last read: when the member holds other roles by now, `409 roles_changed` and nothing changes (#4097), so a concurrent change of the same member is never undone unseen. A member who already holds `role_ids` answers `204` whatever was expected, so a request can be sent again. Refused like each role on its own: `404` for a role or member the community does not have, `403 permission_ceiling` when a role it assigns carries a permission the caller lacks (a role the member keeps or loses is not checked), `409 last_owner` when it takes the preset Owner role from its only holder. Audited as one `role:assign` or `role:unassign` row per role changed. |
 | GET / POST | `/communities/{cid}/roles` | List / create custom role (name + permission codes). |
-| GET / PATCH / DELETE | `/communities/{cid}/roles/{rid}` | Read / update / delete. Preset `Owner` role is `is_preset`. A role's name, on create and update, follows the community-name rule (`422 invalid_name`, #3988); a role stored with such a name before the rule keeps it, and the Roles tab sends the name on an edit only when it changed, so its permissions can still be edited. |
+| GET / PATCH / DELETE | `/communities/{cid}/roles/{rid}` | Read / update / delete. Preset `Owner` role is `is_preset`. A role's name, on create and update, follows the community-name rule (`422 invalid_name`, #3988); a role stored with such a name before the rule keeps it, and the Roles tab sends the name on an edit only when it changed, so its permissions can still be edited. An update replaces the whole permission set with `permissions`, which needs `expected_permissions`, the set the caller last read (one without the other is a `422`): when the role holds another set by now, `409 permissions_changed` and nothing changes (#5667), so a permission removed in between is never given back unseen. A role that already holds `permissions` answers `200` whatever was expected. |
 | GET / POST | `/communities/{cid}/grants` | List (`?user_id=` filter) / create per-resource grant. `resource_type` = `server` only; permission families `server:*`, `file:*`, `backup:*`, `plugin:*`, `schedule:*`. |
 | DELETE | `/communities/{cid}/grants/{gid}` | Revoke. |
 
@@ -403,8 +403,10 @@ permission error or a full disk, is a 500, since a retry would not clear it.
 The API's own temporary directory is not the store: an upload whose file part
 fills it while it is spooled answers 507 `insufficient_storage`, on any
 multipart upload route, and so does a server import that fills it while it
-decompresses the archive's members, before the server is created (#5056), and a
-creation from a modpack that fills it with the pack or its files (#5459).
+decompresses the archive's members, before the server is created (#5056), a
+creation from a modpack that fills it with the pack or its files (#5459), and a
+files upload's extract or a resource-pack upload that fills it before anything is
+stored (#5659).
 
 **A lost lifecycle lock.** A route that runs under the server's lifecycle lock
 (DATABASE.md Section 7) answers **503 `lifecycle_lock_lost`** when the lock's
@@ -982,12 +984,20 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 ## 6. Screen specs
 
 ### 6.1 Login / Register
-- Login: username + password → store token pair; on 401 show inline error
+- Login: username + password → keep the access token in memory, the refresh
+  token in its httpOnly cookie (7.1); on 401 show inline error
   (brute-force lockout surfaces as a generic failure — do not leak detail).
-- Register: username / email / password + client-side strength hints
-  mirroring FR-AUTH-4 (min length, no username/email inside password);
-  server remains authoritative. An empty username or email, or one the API
-  trims to nothing, is an inline error before anything is sent (#4517).
+- Register: username / email / password. The client refuses a password that
+  holds the username or email (FR-AUTH-4); the server remains authoritative.
+  The minimum length depends on the configured policy, which no route reports,
+  so the page does not check it: the API's `too_short` does (#5706). The hint,
+  like the Account page's and the Create user dialog's, says that 16
+  characters is long enough, which holds for every preset
+  ([SECURITY.md](../app/SECURITY.md) Section 1). An empty field, or a username
+  or email the API trims to nothing, is an inline error before anything is
+  sent (#4517).
+  A closed registration (403) and the per-address cap (429) each have a message
+  of their own, since trying again at once cannot help (#5707).
 
 ### 6.2 Dashboard (community home)
 - Grid of server cards: name, type/version badge, observed state pill
@@ -1109,7 +1119,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
    the search for a large pack. A 503 `seed_failed` opens the server, as for
    a create or import.
 5. A create, an import or a modpack creation may end after the user has left
-   its form, for another tab of the wizard too. It then opens nothing: a toast
+   its form, for another tab of the wizard or another community's wizard too,
+   which starts empty (#5632). It then opens nothing: a toast
    says how it ended, a refusal of a field included, and the server list is
    read again (#5587).
 
@@ -1402,7 +1413,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 - Full log stream (stdout/stderr color-keyed), follow-mode toggle, text
   filter, clear.
 - RCON input (`POST …/command`) with local history (↑/↓); command + `output`
-  echoed into the stream view, distinct styling. A command past 1,446 UTF-8
+  echoed into the stream view, distinct styling. One command runs at a time:
+  until its answer, the input keeps the focus and takes the next line, and
+  Enter and Send do nothing (#5654). A command past 1,446 UTF-8
   bytes disables Send and shows the limit beside the input (Section 2.3,
   "Console lines").
 - Disabled with hint when server not running.
@@ -1568,11 +1581,18 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   is open, and Save waits for its answer (#5528).
 - Files dropped anywhere on the listing go to the folder on screen, on a
   folder's row too (#5593). A paste or a drop asks before it replaces a file of
-  that folder.
+  that folder, one that a drop or a paste still running has stored included: it
+  is listed once it is stored, and so is a folder that a drop has created, also
+  when a read of the listing sent before that answers later (#5626).
   While that folder's listing is loading or has failed, what it would replace is
   not known, so it uploads nothing and says so (#5571). A paste, a drop and an
   upload may run at once: each question is asked in turn, and its answer counts
-  only for the one that asked (#5574). Each shows a progress bar of its
+  only for the one that asked (#5574). An overwrite question waits while any
+  other dialog of the tab is open, the question about a draft included, and
+  opens once the user has closed it (#5627, #5644). A double-click on that
+  dialog's button does not answer the question that opens under it, nor the
+  question about a draft that opens in the same way (#5649). Each
+  shows a progress bar of its
   own with the file's name, and its Cancel stops that upload alone (#5625). The
   files of a drop share one bar, and a paste shows one for each file in turn;
   Cancel there also stops the files not yet sent. Every page that uploads shows
@@ -1723,6 +1743,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 ### 6.8 Server detail — Players
 - Attached groups (`GET …/{sid}/groups`) with kind badges; attach/detach
   pickers from community groups; inline link to the community Groups tab.
+  Without `group:read` the tab says so in their place.
+- Sessions (`GET …/{sid}/sessions`), for holders of `session:read`, whether or
+  not the groups can be read ([RELAY.md](../app/RELAY.md) Section 15).
 
 ### 6.9 Server detail — Settings
 - Rename, game-port edit (with availability check), `config` key/value
@@ -1730,6 +1753,11 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   A changed name over 100 characters shows an inline error and holds Save,
   counted as the create wizard counts it (6.3). An unchanged name is not
   sent, so a server stored with a longer name still saves (#3915).
+  A field whose value changes on the server is loaded again, over what is typed
+  in it, so a save never writes over a change made elsewhere (#1212). The other
+  fields keep what is typed. A change of only the `config` keys that a start
+  writes and the form does not show loads nothing, and what is typed while a
+  Save runs stays when it answers (#5655).
   While a server at rest still has a Worker assigned (6.4), Save and the
   resource pack's Assign / Change / Remove show disabled with the release
   reason. Save is not held while the server runs: a safe-keys-only edit
@@ -1809,6 +1837,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   (#5547), by the rule of the server page (6.4): until a read succeeds, and with
   the cached copy dropped (#5590). A delete that ends after the user has left
   the page moves nobody, as on the server page (6.4, #5587).
+- The page needs no permission of its own: each tab renders from its own (7.3).
+  A member without `community:read` sees the community under its name in
+  `GET /communities`, and a tab they may not read says that they lack the
+  permission (#5668).
 - **Members**: table (username, roles as chips); add-member dialog by exact
   username (`POST …/members {username}` — no-match is a 422
   `user_not_found` rejection, same as an unknown `user_id`, already-member is
@@ -1825,7 +1857,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   grouped by family (server/file/backup/schedule/member/role/grant/group/
   community/plugin/audit/session) with select-all per family. A name it sends over 100
   characters is an inline error before anything is sent (#4521); an unchanged
-  name is not sent. The list is in creation order, so an edit moves no role
+  name is not sent. Nor are unchanged permissions, so a rename never touches
+  them; an edit refused with `409 permissions_changed` says that someone else
+  changed the role, and the list is read again (#5667). The list is in creation
+  order, so an edit moves no role
   (#4755).
 - **Grants**: per-user list (user filter); create = pick member → pick server
   → pick permissions (restricted to the per-server resource families:
@@ -1848,6 +1883,12 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   `502 player_lookup_failed` shows "Mojang could not be reached". Either way
   the fields stay as typed. A lookup whose name was changed before the answer
   fills nothing and shows no 404 or 502 message.
+- An action on a role, member, grant or group that another member has already
+  removed (404 `not_found`) says that it no longer exists, closes the dialog of
+  that item, and reads the list again (#5670), as in the Schedules tab (6.13).
+  The API answers the same 404 to a caller who is out of the community, so the
+  page reads `GET /communities` before it says so. When the community is no
+  longer in that list, the page says "not found" instead (#5703).
 - **Audit**: filterable table (operation, actor, since/until, paging).
 - **General**: rename (a name over 100 characters shows an inline error and
   holds Save, #4521); delete (typed confirm; admin/owner only). A delete
@@ -1932,8 +1973,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   ([`RELEASING.md`](../dev/RELEASING.md) Section 4.1). While the API's version
   loads, or when its first load fails, the line is absent and nothing is
   marked; a failed refresh keeps the last version.
-- **Versions**: per-type catalog freshness, refresh button (all or one type);
-  JAR pool stats + GC trigger showing reclaimed bytes. A pass that could not
+- **Versions**: each type's version count and latest version, refresh button
+  (all or one type); JAR pool stats + GC trigger showing reclaimed bytes. A pass that could not
   delete some JARs names their count in an error toast; a `409
   store_not_owned` says nothing was deleted and gives the steps of
   [`STORAGE.md`](../app/STORAGE.md) Section 4.3 under their preconditions, with
@@ -1966,9 +2007,10 @@ numbers): the UI for the general scheduler.
   empty name, or one the API trims to nothing (#4517), and a warning step
   with an empty message or an offset that is not a whole number from 1 to
   120 (#4781, #4853).
-  An edit sends
-  the name only when it changed, so a schedule stored with a longer name can
-  still have its other fields edited.
+  An edit sends only the fields the user changed, so it does not write an old
+  value back over a change made since the dialog opened, such as another
+  member's disabling of the schedule (#5710). A schedule stored with a longer
+  name can likewise still have its other fields edited.
 - Retention step (create only, #4084): a `backup` action on a server with no
   retention policy adds a retention select, keep-last-N prefilled with 7
   (editable; a whole number from 1 to 10,000, checked before anything is sent)
@@ -2171,7 +2213,8 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   to the caller so the user can retry. Logout and sign-in each start a new
   session epoch: a refresh or bootstrap result that crosses that boundary is
   discarded wherever it would take effect — it stores no token, sets no session
-  status, and a rejection does not log out the newer session — a 401 retry
+  status, and neither a rejection nor the late answer of a logout (#5631) logs
+  out the newer session — a 401 retry
   (REST, upload, download) happens only while the session the request was sent
   under is still current, and the single-flight mutex is scoped to one epoch.
   This is what the webui's JS guarantees: a stale response's access token is
@@ -2180,12 +2223,16 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   every tab, so a refresh may answer for another user, who has signed in in
   another tab since. The token's `sub` claim says so: the tab does not adopt
   the token or send the request again, and ends its own session as a logout
-  does, without ending the other user's (#5588). The httpOnly refresh cookie a
+  does, without ending the other user's (#5588). Nor does Log out in such a tab: it
+  sends the tab's user, and the API leaves another user's session and cookie alone
+  (#5633). The httpOnly refresh cookie a
   late response sets is applied by the browser and is outside the webui's
   control; the API makes it harmless instead: logout revokes the session's whole
   rotation chain, so a successor delivered after logout is already dead and the
   newer session is at worst signed out, never authenticated as the previous user
-  (AUTH_API.md Section 4). When a session ends, by a logout or an expiry,
+  (AUTH_API.md Section 4). A session that expires while the user's own logout
+  is on its way ends as that logout (#5631). When a session ends, by a logout or
+  an expiry,
   nothing of it shows or acts any more (#5586): the query cache and the toasts
   are emptied, every upload still being sent is cancelled, and the answer of a
   request still in flight is dropped, a failure included, so it shows no toast,
@@ -2206,13 +2253,14 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   - **4403 / 4404 mid-stream** (a grant or permission revoked, the member
     removed, the server or community deleted): not an auth problem, so no
     refresh, and every reconnect would be refused at the handshake. The
-    client stops reconnecting for good and resets the page's resource query —
+    client stops reconnecting and resets the page's resource query —
     the server detail, or the dashboard's servers list (refetching the
     communities list too, which drops a community the user left) — so the
     page shows its own no-access / not-found state instead of a cached copy.
+    It connects again once a read of that resource succeeds, which says that
+    the user has access again (#5510, #5629).
     The dashboard treats a 403 or a 404 on its servers list as the same loss,
-    since the API runs the same two checks for both, and connects again once a
-    read of that list succeeds (#5510).
+    since the API runs the same two checks for both.
   - **1013** (Try Again Later: the API's database could not answer, Section
     2.6) and any other close: an ordinary backoff reconnect with the same token.
   - **Repeated failed handshakes.** A handshake the API refuses reaches the
@@ -2318,7 +2366,11 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   in an `errors` extension member. A 403 permission denial keeps
   `reason: "forbidden"` and carries the required permission code in a
   `permission` extension member, which the client names in the denial toast
-  (7.3). A lifecycle 503 `worker_unavailable` may carry a `worker_state`
+  (7.3). A 403 `permission_ceiling`, the answer to a role, a grant or a role
+  assignment that would confer more than the caller holds, lists the codes the
+  caller lacks in `permissions`. The toast names them, and the role editor and
+  the New grant dialog stay open as filled in, so the caller can clear those
+  (#5669). A lifecycle 503 `worker_unavailable` may carry a `worker_state`
   member, and a start's 409 `pinned_worker_unavailable` carries one (below).
   The client branches on exactly this shape — one body, one
   machine code, on every endpoint. The auth endpoints' reason codes and the
@@ -2441,8 +2493,8 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   An error may show a line under its message: an API
   `detail`, the API's own English text, shown as it is, marked as English and
   never translated. Only the Files and Backups `invalid_archive` toasts, the
-  JAR GC's `store_not_owned` toast and the dashboard's schedule notices carry
-  one (6.6, 6.7, 6.12, 6.13). An error
+  Backups `backup_unreadable` toast, the JAR GC's `store_not_owned` toast and
+  the dashboard's schedule notices carry one (6.6, 6.7, 6.12, 6.13). An error
   counts as raised again only with the same line. A
   toast is at most 32rem wide, never wider than the screen less 2rem, and its
   message wraps anywhere; the stack is at most the
@@ -2744,7 +2796,12 @@ backend support; the tab body also self-guards with an "unsupported" notice).
 
 ### 7.5 i18n & theming
 - All strings through a `t('key')` dictionary; English and Japanese are
-  provided (#502), each a dictionary with the same keys.
+  provided (#502), each a dictionary with the same keys. A switch turns the
+  page on screen into the new language and keeps its state: what is typed or
+  open stays, and a create or a delete still running ends as it would have
+  without the switch (#5630). A toast already showing keeps the language it was
+  raised in, and so does an error already shown in a form, until the next
+  submit.
   Dark theme via CSS custom properties (a light theme later is a
   token swap, not a rewrite).
 

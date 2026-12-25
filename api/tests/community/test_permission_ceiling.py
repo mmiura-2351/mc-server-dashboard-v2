@@ -155,6 +155,7 @@ async def test_update_role_adding_code_outside_ceiling_raises() -> None:
             role_id=role.id,
             actor_id=actor,
             permissions={Permission("server:read"), Permission("community:delete")},
+            expected_permissions=role.permissions,
         )
     assert "community:delete" in exc_info.value.exceeded
 
@@ -184,6 +185,7 @@ async def test_update_role_removing_codes_succeeds_even_if_actor_lacks_them() ->
         role_id=role.id,
         actor_id=actor,
         permissions={Permission("server:read")},
+        expected_permissions=role.permissions,
     )
     assert updated.permissions == {Permission("server:read")}
     assert uow.commits == 1
@@ -217,6 +219,7 @@ async def test_update_role_within_ceiling_succeeds() -> None:
         role_id=role.id,
         actor_id=actor,
         permissions={Permission("server:read"), Permission("server:stop")},
+        expected_permissions=role.permissions,
     )
     assert Permission("server:stop") in updated.permissions
 
@@ -431,6 +434,7 @@ async def _update_role_by(
         role_id=role.id,
         actor_id=actor,
         permissions={Permission("server:read"), _START},
+        expected_permissions=role.permissions,
     )
 
 
@@ -515,4 +519,35 @@ async def test_conferral_by_a_non_member_of_a_live_community_is_refused_its_gate
 
     with pytest.raises(GatePermissionMissingError):
         await conferral(uow, community, UserId(uuid.uuid4()))
+    assert uow.commits == 0
+
+
+async def test_a_stale_expected_set_does_not_hide_a_lost_gate() -> None:
+    uow = FakeAuthzUnitOfWork()
+    community = CommunityId.new()
+    uow.communities.seed(
+        Community(
+            id=community, name=CommunityName("guild"), created_at=_NOW, updated_at=_NOW
+        )
+    )
+    actor = UserId(uuid.uuid4())
+    role = _custom_role(community, {Permission("server:read")})
+    uow.roles.seed(role)
+
+    with pytest.raises(GatePermissionMissingError):
+        await UpdateRole(uow=uow, clock=_FakeClock())(
+            community_id=community,
+            role_id=role.id,
+            actor_id=actor,
+            permissions={_START},
+            expected_permissions=set(),
+        )
+    with pytest.raises(GatePermissionMissingError):
+        await SetMemberRoles(uow=uow)(
+            community_id=community,
+            user_id=_seed_recipient(uow, community),
+            role_ids={role.id},
+            expected_role_ids={RoleId.new()},
+            actor_id=actor,
+        )
     assert uow.commits == 0

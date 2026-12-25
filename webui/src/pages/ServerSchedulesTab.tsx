@@ -615,7 +615,7 @@ function ScheduleDialog({
     : (permittedActions[0] ?? "backup");
   const [action, setAction] = useState<ScheduleAction>(initialAction);
   const [name, setName] = useState(existing?.name ?? "");
-  // An edit sends the name only when it changed, so a schedule stored with a
+  // An unchanged name is not sent, nor checked, so a schedule stored with a
   // name longer than the limit can still have its other fields edited.
   const sendName = existing === null || name !== existing.name;
   // Detect the initial cadence mode: if the existing cron matches the
@@ -789,6 +789,28 @@ function ScheduleDialog({
       message: step.message,
     }));
 
+  const fields = () => ({
+    name,
+    timezone,
+    enabled,
+    ...buildCadence(),
+    command: action === "command" ? command : null,
+    warning_steps: showWarnings ? warningSteps() : null,
+    only_when_running: action === "backup" ? onlyWhenRunning : null,
+  });
+  // What the form held when it opened. An edit sends only what differs from it,
+  // so it does not write an old value back over a change made since.
+  const [opened] = useState(fields);
+  const changedFields = (): UpdateScheduleRequest => {
+    const before = new Map<string, unknown>(Object.entries(opened));
+    return Object.fromEntries(
+      Object.entries(fields()).filter(
+        ([key, value]) =>
+          JSON.stringify(value) !== JSON.stringify(before.get(key)),
+      ),
+    );
+  };
+
   const onMutationError = (error: unknown) => {
     if (onForbidden(error)) {
       onClose();
@@ -839,16 +861,16 @@ function ScheduleDialog({
         // fall through to the generic toast rather than an invisible error.
         break;
       case "validation_error": {
-        const fields = fieldErrorsFromValidation(error.body, [
+        const fieldErrors = fieldErrorsFromValidation(error.body, [
           "name",
           "command",
         ]);
-        if (fields?.name !== undefined) {
-          setNameError(fields.name);
+        if (fieldErrors?.name !== undefined) {
+          setNameError(fieldErrors.name);
           return;
         }
-        if (fields?.command !== undefined) {
-          setCommandError(fields.command);
+        if (fieldErrors?.command !== undefined) {
+          setCommandError(fieldErrors.command);
           return;
         }
         break;
@@ -862,18 +884,7 @@ function ScheduleDialog({
       saved: ScheduleResponse;
       retention: "none" | "set" | "kept" | "failed";
     }> => {
-      const cadence = buildCadence();
       if (editing) {
-        const body: UpdateScheduleRequest = {
-          name: sendName ? name : null,
-          timezone,
-          enabled,
-          cron: cadence.cron,
-          interval_seconds: cadence.interval_seconds,
-          command: action === "command" ? command : null,
-          warning_steps: showWarnings ? warningSteps() : null,
-          only_when_running: action === "backup" ? onlyWhenRunning : null,
-        };
         const saved = await api.patch(
           apiPath(
             "/api/communities/{community_id}/servers/{server_id}/schedules/{schedule_id}",
@@ -883,21 +894,11 @@ function ScheduleDialog({
               schedule_id: existing.id,
             },
           ),
-          { body: JSON.stringify(body) },
+          { body: JSON.stringify(changedFields()) },
         );
         return { saved, retention: "none" };
       }
-      const body: CreateScheduleRequest = {
-        name,
-        action,
-        timezone,
-        enabled,
-        cron: cadence.cron,
-        interval_seconds: cadence.interval_seconds,
-        command: action === "command" ? command : null,
-        warning_steps: showWarnings ? warningSteps() : null,
-        only_when_running: action === "backup" ? onlyWhenRunning : null,
-      };
+      const body: CreateScheduleRequest = { action, ...fields() };
       const saved = await api.post(
         apiPath(
           "/api/communities/{community_id}/servers/{server_id}/schedules",

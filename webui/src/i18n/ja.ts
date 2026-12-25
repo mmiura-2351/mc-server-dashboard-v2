@@ -82,15 +82,17 @@ export const ja: Record<TranslationKey, string> = {
     "セッションの有効期限が切れました。もう一度サインインしてください。",
   "register.usernamePlaceholder": "ユーザー名",
   "register.emailPlaceholder": "you@example.com",
-  "register.passwordPlaceholder": "12文字以上",
   "register.confirmPassword": "パスワードの確認",
   "register.passwordHint":
-    "12文字以上。ユーザー名やメールアドレスを含めることはできません。よくあるパスワードは拒否されます。",
+    "16文字あれば長さは十分です。ユーザー名やメールアドレスを含めることはできません。よくあるパスワードは拒否されます。",
   "register.submit": "アカウントを作成",
   "register.submitting": "アカウントを作成しています…",
   "register.success": "アカウントを作成しました。サインインしてください。",
   "register.genericError":
     "アカウントを作成できませんでした。もう一度お試しください。",
+  "register.registrationDisabled": "新規登録は受け付けていません。",
+  "register.registrationThrottled":
+    "登録の試行回数が多すぎます。時間をおいてから再度お試しください。",
   "register.errPasswordMismatch": "パスワードが一致しません。",
   "register.reason.too_short": "パスワードが短すぎます。",
   "register.reason.too_long_for_bcrypt": "パスワードが長すぎます。",
@@ -164,7 +166,7 @@ export const ja: Record<TranslationKey, string> = {
   "account.password.changed": "パスワードを変更しました。",
   "account.password.mismatch": "新しいパスワードが一致しません。",
   "account.password.hint":
-    "12文字以上。ユーザー名、メールアドレス、単純なパターンは避けてください。",
+    "16文字あれば長さは十分です。ユーザー名、メールアドレス、単純なパターンは避けてください。",
 
   "account.memberships.heading": "メンバーシップ",
   "account.memberships.community": "コミュニティ",
@@ -565,7 +567,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.error.retiredConfigKey":
     "backup_interval_hours は廃止されました。定期バックアップは「スケジュール」で設定してください。",
   "serverDetail.error.invalidMemoryLimit":
-    "メモリ上限は 512〜1048576 MiB の整数である必要があります。",
+    "メモリ上限は 512 MiB 以上で、この環境で許可された最大値以下の整数である必要があります。",
   "serverDetail.error.invalidCpuAllocation":
     "CPU割り当ては 100〜128000 ミリコアの整数である必要があります。",
   "serverDetail.error.configTooLarge":
@@ -1099,6 +1101,7 @@ export const ja: Record<TranslationKey, string> = {
   "files.overwrite.multipleFolders": "{count} 個のフォルダ",
 
   "players.heading": "適用中のグループ",
+  "players.noRead": "グループを表示する権限がありません。",
   "players.loading": "グループを読み込んでいます…",
   "players.loadError": "グループを読み込めませんでした。更新してみてください。",
   "players.empty": "このサーバーにはまだグループが適用されていません。",
@@ -1128,6 +1131,7 @@ export const ja: Record<TranslationKey, string> = {
   "sessions.loadError":
     "セッションを読み込めませんでした。更新してみてください。",
   "sessions.empty": "まだセッションの記録はありません。",
+  "sessions.noMore": "これ以上セッションはありません。",
   "sessions.col.source": "ソース",
   "sessions.col.hostname": "ホスト名",
   "sessions.col.playerIp": "IPアドレス（申告値）",
@@ -1187,7 +1191,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.memoryLimitHint":
     "このサーバーに割り当てるメモリの上限（MiB）。空欄にすると既定値を使用します。",
   "serverCreate.memoryLimitRange":
-    "512〜1048576 MiB の整数を入力するか、空欄にして既定値を使用してください。",
+    "512〜{max} MiB の整数を入力するか、空欄にして既定値を使用してください。",
   "serverCreate.cpuAllocationLabel": "CPU割り当て（ミリコア）",
   "serverCreate.cpuAllocationDefault": "自動",
   "serverCreate.cpuAllocationHint":
@@ -1220,7 +1224,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.error.unknown_version":
     "そのバージョンはこの種類では利用できません。",
   "serverCreate.error.invalid_memory_limit":
-    "メモリ上限は 512〜1048576 MiB の整数で指定してください。",
+    "メモリ上限は 512 MiB 以上で、この環境で許可された最大値以下の整数で指定してください。",
   "serverCreate.error.invalid_cpu_allocation":
     "CPU割り当ては 100〜128000 ミリコアの整数で指定してください。",
   "serverCreate.error.invalid_slug":
@@ -1241,6 +1245,9 @@ export const ja: Record<TranslationKey, string> = {
     "backup_interval_hours は廃止されました。この上書きを削除し、サーバーの作成後に「スケジュール」で定期バックアップを設定してください。",
   "serverCreate.error.catalog_unavailable":
     "バージョンカタログに接続できないため、バージョンを確認できませんでした。しばらくしてからもう一度お試しください。",
+  // 507: the API's temporary directory is full.
+  "serverCreate.error.insufficient_storage":
+    "プラットフォームの一時ディスク領域が不足しているため、サーバーは作成されませんでした。プラットフォーム管理者に空き容量の確保を依頼してください。",
   "serverCreate.error.invalid_snapshot_interval":
     "snapshot_interval_seconds はこのフォームでは設定できません。この上書きを削除し、サーバーの作成後に「設定」で設定してください。",
   "serverCreate.genericError":
@@ -1418,6 +1425,10 @@ export const ja: Record<TranslationKey, string> = {
     "メンバーを削除できませんでした。もう一度お試しください。",
   "communitySettings.members.roleError":
     "ロールを更新できませんでした。もう一度お試しください。",
+  "communitySettings.members.gone":
+    "そのユーザーはもうこのコミュニティのメンバーではありません。",
+  "communitySettings.members.roleChangeGone":
+    "そのメンバーがもうコミュニティにいないか、ロールが存在しません。",
   "communitySettings.members.errLastOwner":
     "コミュニティにはOwnerロールを持つメンバーが少なくとも1人必要です。先に別のメンバーにOwnerロールを付与してください。",
 
@@ -1577,10 +1588,13 @@ export const ja: Record<TranslationKey, string> = {
   "communitySettings.roles.errNameTaken": "その名前はすでに使用されています。",
   "communitySettings.roles.errInvalidName": "その名前は使用できません。",
   "communitySettings.roles.errPreset": "プリセットロールは変更できません。",
+  "communitySettings.roles.errChanged":
+    "他のユーザーがこのロールの権限を変更しました。キャンセルしてから、もう一度ロールを編集してください。",
   "communitySettings.roles.errGeneric":
     "ロールを保存できませんでした。もう一度お試しください。",
   "communitySettings.roles.deleteError":
     "ロールを削除できませんでした。もう一度お試しください。",
+  "communitySettings.roles.gone": "そのロールはもう存在しません。",
   "communitySettings.roles.deleteDialogTitle": "ロールを削除",
   "communitySettings.roles.deleteDialogBody":
     "このロールを削除すると、保持しているすべてのメンバーから削除されます。この操作は元に戻せません。",
@@ -1645,6 +1659,7 @@ export const ja: Record<TranslationKey, string> = {
   "communitySettings.grants.revoked": "権限付与を取り消しました。",
   "communitySettings.grants.revokeError":
     "権限付与を取り消せませんでした。もう一度お試しください。",
+  "communitySettings.grants.gone": "その権限付与はもう存在しません。",
   "communitySettings.grants.revokeDialogTitle": "権限付与を取り消し",
   "communitySettings.grants.revokeDialogBody":
     "このサーバーでのメンバーのサーバーごとの権限を削除します。この操作は元に戻せません。",
@@ -1705,6 +1720,9 @@ export const ja: Record<TranslationKey, string> = {
   "communitySettings.groups.delete": "削除",
   "communitySettings.groups.error":
     "問題が発生しました。もう一度お試しください。",
+  "communitySettings.groups.gone": "そのグループはもう存在しません。",
+  "communitySettings.groups.attachmentGone":
+    "グループかサーバーがもう存在しないか、グループがそのサーバーに適用されていません。",
   "communitySettings.groups.createDialogTitle": "新規グループ",
   "communitySettings.groups.nameLabel": "グループ名",
   "communitySettings.groups.namePlaceholder": "グループ名",
@@ -1713,6 +1731,7 @@ export const ja: Record<TranslationKey, string> = {
   "communitySettings.groups.nameEmpty": "グループ名を入力してください。",
   "communitySettings.groups.errNameTaken":
     "この名前のグループはすでに存在します。",
+  "communitySettings.groups.errInvalidName": "その名前は使用できません。",
   "communitySettings.groups.created": "グループを作成しました。",
   "communitySettings.groups.renameDialogTitle": "グループ名を変更",
   "communitySettings.groups.renameSubmit": "名前を保存",
@@ -1990,10 +2009,11 @@ export const ja: Record<TranslationKey, string> = {
   "admin.users.emailLabel": "メールアドレス",
   "admin.users.passwordLabel": "パスワード",
   "admin.users.passwordHint":
-    "12文字以上、大文字小文字・数字・記号を混在させてください。",
+    "16文字あれば長さは十分です。それより短い場合は、大文字小文字・数字・記号の混在が必要になることがあります。",
 
   "admin.audit.filterCommunity": "コミュニティ",
   "admin.audit.filterCommunityAll": "すべてのコミュニティ",
+  "admin.audit.filterCommunityUnlisted": "一覧にないコミュニティ: {id}",
   "admin.audit.colCommunity": "コミュニティ",
   "admin.audit.communitiesTruncated":
     "{total} 件中、最初の {n} 件のコミュニティを表示しています。",
@@ -2295,6 +2315,8 @@ export const ja: Record<TranslationKey, string> = {
 
   "permissions.denied": "この操作を行う権限がありません。",
   "permissions.deniedNamed": "不足している権限: {permission}",
+  "permissions.ceiling":
+    "自分が持っていない権限は付与できません: {permissions}",
 
   "errorBoundary.title": "問題が発生しました",
   "errorBoundary.body":

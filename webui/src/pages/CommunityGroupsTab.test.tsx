@@ -303,19 +303,41 @@ describe("CommunityGroupsTab", () => {
       action: "create",
       open: "communitySettings.groups.create",
       submit: "communitySettings.groups.createSubmit",
+      status: 409,
+      reason: "group_name_exists",
+      message: "communitySettings.groups.errNameTaken",
     },
     {
       action: "rename",
       open: "communitySettings.groups.rename",
       submit: "communitySettings.groups.renameSubmit",
+      status: 409,
+      reason: "group_name_exists",
+      message: "communitySettings.groups.errNameTaken",
+    },
+    {
+      action: "create",
+      open: "communitySettings.groups.create",
+      submit: "communitySettings.groups.createSubmit",
+      status: 422,
+      reason: "invalid_group_name",
+      message: "communitySettings.groups.errInvalidName",
+    },
+    {
+      action: "rename",
+      open: "communitySettings.groups.rename",
+      submit: "communitySettings.groups.renameSubmit",
+      status: 422,
+      reason: "invalid_group_name",
+      message: "communitySettings.groups.errInvalidName",
     },
   ] as const)(
-    "surfaces a 409 group_name_exists on $action as an inline message",
-    async ({ open, submit }) => {
+    "surfaces a $status $reason on $action as an inline message",
+    async ({ open, submit, status, reason, message }) => {
       routeGet({ groups: [group({ name: "Admins" })] });
-      const conflict = new ApiError(409, { reason: "group_name_exists" });
-      mockApi.post.mockRejectedValue(conflict);
-      mockApi.patch.mockRejectedValue(conflict);
+      const refusal = new ApiError(status, { reason });
+      mockApi.post.mockRejectedValue(refusal);
+      mockApi.patch.mockRejectedValue(refusal);
       renderPage();
       await openGroupsTab();
 
@@ -326,9 +348,7 @@ describe("CommunityGroupsTab", () => {
       );
       fireEvent.click(screen.getByRole("button", { name: t(submit) }));
 
-      expect(
-        await screen.findByText(t("communitySettings.groups.errNameTaken")),
-      ).toBeInTheDocument();
+      expect(await screen.findByText(t(message))).toBeInTheDocument();
       expect(
         screen.queryByText(t("communitySettings.groups.error")),
       ).not.toBeInTheDocument();
@@ -564,6 +584,49 @@ describe("CommunityGroupsTab", () => {
       ),
     ).toBe(false);
   });
+
+  it.each(["delete", "rename", "add player", "remove player"] as const)(
+    "says on %s that a group someone else deleted is gone, and drops its row (#5670)",
+    async (action) => {
+      const players = [{ uuid: JEB_UUID, username: "jeb_" }];
+      routeGet({ groups: [group({ players })] });
+      const gone = new ApiError(404, { reason: "not_found" });
+      mockApi.delete.mockRejectedValue(gone);
+      mockApi.patch.mockRejectedValue(gone);
+      mockApi.post.mockRejectedValue(gone);
+      renderPage();
+      await openGroupsTab();
+      const press = async (key: Parameters<typeof t>[0]) =>
+        fireEvent.click(await screen.findByRole("button", { name: t(key) }));
+      if (action === "delete") {
+        await press("communitySettings.groups.delete");
+        routeGet({ groups: [] });
+        await press("communitySettings.groups.deleteConfirm");
+      } else if (action === "rename") {
+        await press("communitySettings.groups.rename");
+        routeGet({ groups: [] });
+        await press("communitySettings.groups.renameSubmit");
+      } else if (action === "add player") {
+        const form = await openAddPlayerForm();
+        fireEvent.change(form.uuid, { target: { value: JEB_UUID } });
+        fireEvent.change(form.username, { target: { value: "jeb_" } });
+        routeGet({ groups: [] });
+        await press("communitySettings.groups.addPlayer");
+      } else {
+        await press("communitySettings.groups.expand");
+        await press("communitySettings.groups.removePlayer");
+        routeGet({ groups: [] });
+        await press("communitySettings.groups.removePlayerConfirm");
+      }
+
+      expect(
+        await screen.findByText(t("communitySettings.groups.gone")),
+      ).toBeInTheDocument();
+      expect(
+        await screen.findByText(t("communitySettings.groups.empty")),
+      ).toBeInTheDocument();
+    },
+  );
 
   it("removes a player with a DELETE after confirmation dialog", async () => {
     routeGet({
