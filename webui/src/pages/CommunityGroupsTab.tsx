@@ -109,7 +109,7 @@ export function CommunityGroupsTab({
         { signal },
       ),
   });
-  useOnForbiddenRead(groups.error);
+  useOnForbiddenRead(groups);
 
   // Feeds the attach picker and the attached servers' names. The API gates it on
   // `server:read`, so a member without it sends no request: the picker says so,
@@ -125,7 +125,7 @@ export function CommunityGroupsTab({
       ),
     enabled: canReadServers,
   });
-  useOnForbiddenRead(servers.error);
+  useOnForbiddenRead(servers);
 
   const invalidateGroups = () =>
     queryClient.invalidateQueries({ queryKey: groupsKeys.list(communityId) });
@@ -354,7 +354,7 @@ function GroupDetail({
         { signal },
       ),
   });
-  useOnForbiddenRead(attachedServers.error);
+  useOnForbiddenRead(attachedServers);
 
   const removePlayer = useMutation({
     mutationFn: (uuid: string) =>

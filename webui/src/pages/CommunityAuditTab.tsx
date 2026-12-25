@@ -88,7 +88,7 @@ function Loaded({ communityId }: { communityId: string }) {
   });
   const queryState = classifyQueryResult(query);
 
-  useOnForbiddenRead(query.error);
+  useOnForbiddenRead(query);
 
   const apply = () => {
     // The API's `actor` param is a UUID; refuse free text here rather than let

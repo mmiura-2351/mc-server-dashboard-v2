@@ -64,7 +64,7 @@ export function CommunityRolesTab({
         { signal },
       ),
   });
-  useOnForbiddenRead(roles.error);
+  useOnForbiddenRead(roles);
 
   const remove = useMutation({
     mutationFn: (role: RoleResponse) =>

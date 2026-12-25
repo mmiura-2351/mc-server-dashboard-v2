@@ -128,7 +128,7 @@ export function CommunityGrantsTab({
       return api.get(url, { signal });
     },
   });
-  useOnForbiddenRead(grants.error);
+  useOnForbiddenRead(grants);
 
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();

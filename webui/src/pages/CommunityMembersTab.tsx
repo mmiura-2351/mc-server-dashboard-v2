@@ -60,7 +60,7 @@ export function CommunityMembersTab({
         { signal },
       ),
   });
-  useOnForbiddenRead(members.error);
+  useOnForbiddenRead(members);
 
   // Role choices for the role picker, which only a caller who can both read and
   // manage roles sees.
@@ -75,7 +75,7 @@ export function CommunityMembersTab({
       ),
     enabled: canReadRoles && canManageRoles,
   });
-  useOnForbiddenRead(roles.error);
+  useOnForbiddenRead(roles);
 
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();

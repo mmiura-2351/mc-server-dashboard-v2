@@ -9,10 +9,17 @@
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client.ts";
+import { rolesKeys } from "../api/communityQueryKeys.ts";
 import { setAccessToken } from "../auth/tokenStore.ts";
 import { ToastProvider } from "../components/Toast.tsx";
 import { t } from "../i18n/index.ts";
@@ -269,6 +276,35 @@ describe("CommunitySettingsPage when a tab's read is refused (#5671)", () => {
       ).toBe(true);
     },
   );
+});
+
+describe("CommunitySettingsPage when a refused read is allowed again (#5671)", () => {
+  it("says nothing of the old refusal, which the cached list still carries", async () => {
+    setAccessToken("tok-1");
+    mockApi.get.mockReset();
+    mockCan = () => true;
+    routeGet();
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const queryKey = rolesKeys.list(CID);
+    queryClient.setQueryData(queryKey, []);
+    await queryClient
+      .fetchQuery({
+        queryKey,
+        queryFn: () =>
+          Promise.reject(
+            new ApiError(403, { reason: "forbidden", permission: "role:read" }),
+          ),
+      })
+      .catch(() => {});
+    renderPage(`/communities/${CID}/settings#roles`, queryClient);
+
+    await waitFor(() =>
+      expect(queryClient.getQueryState(queryKey)?.status).toBe("success"),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
 });
 
 describe("CommunitySettingsPage page-specific tabs (#514, #2058)", () => {
