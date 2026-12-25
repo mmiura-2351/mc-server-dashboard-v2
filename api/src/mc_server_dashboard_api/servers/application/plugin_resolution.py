@@ -302,7 +302,7 @@ def resolve_dependencies(
     provided = provided_set(plugins)
     entries: list[ResolutionEntry] = []
     for dep in _required_deps(plugins):
-        if provided.satisfies(dep.identifier, dep.version_range, loader):
+        if provided.satisfies(dep.identifier, [dep.version_range], loader):
             entries.append(
                 ResolutionEntry(
                     dep.identifier,
@@ -682,12 +682,14 @@ class _Need:
     """Whether only an enabled provider counts: the requirer is enabled."""
     on_server: bool
     """Whether a ``client`` provider does not count: the requirer is not ``client``."""
+    on_player: bool
+    """Whether the requirer loads on a player's machine too: it is not ``server``."""
     version_range: str = ""
 
 
 #: An import is enabled once installed, and is planned for the server. Its deps are
 #: catalog ones, which carry no range.
-_IMPORT_NEED = _Need(enabled=True, on_server=True)
+_IMPORT_NEED = _Need(enabled=True, on_server=True, on_player=True)
 
 
 def _needs(
@@ -701,14 +703,14 @@ def _needs(
 
     needs: dict[tuple[DependencyKind, str], list[_Need]] = {}
     for plugin in sorted(plugins, key=lambda p: not p.enabled):
-        on_server = plugin.side != "client"
+        on_server, on_player = plugin.side != "client", plugin.side != "server"
         for edge in _frontier_from_plugin(plugin, depth=0, required_by=None):
             needs.setdefault(edge.key, []).append(
-                _Need(plugin.enabled, on_server, edge.version_range)
+                _Need(plugin.enabled, on_server, on_player, edge.version_range)
             )
         for dep in required_catalog_deps(plugin):
             needs.setdefault(("catalog", dep.project_id), []).append(
-                _Need(plugin.enabled, on_server)
+                _Need(plugin.enabled, on_server, on_player)
             )
     return needs
 
@@ -775,6 +777,10 @@ def _not_provided(
     A need no copy is there for is one. Where there is a copy, only the range of an
     enabled requirer is read, if there is one: a plugin that is not loaded does not
     decide the version of one that is.
+
+    A loader loads one copy of an id. So where no one copy meets all the enabled
+    requirers that load in one place, the server or a player's machine, all of those
+    are unmet, and what is added has to meet them all.
     """
 
     any_enabled = any(need.enabled for need in needs)
@@ -785,9 +791,21 @@ def _not_provided(
             return False
         if dep.is_catalog_edge or (any_enabled and not need.enabled):
             return True
-        return provided.satisfies(dep.identifier, need.version_range, range_loader)
+        return provided.satisfies(dep.identifier, [need.version_range], range_loader)
 
-    return [need for need in needs if not is_met(need)]
+    unmet = [need for need in needs if not is_met(need)]
+    if not dep.is_catalog_edge:
+        enabled = [need for need in needs if need.enabled]
+        for provided, together in (
+            (installed.on_server, [need for need in enabled if need.on_server]),
+            (installed.everywhere, [need for need in enabled if need.on_player]),
+        ):
+            ranges = [need.version_range for need in together]
+            if together and not provided.satisfies(
+                dep.identifier, ranges, range_loader
+            ):
+                unmet += together
+    return [need for need in needs if need in unmet]
 
 
 def _ranges(needs: list[_Need]) -> list[str]:
@@ -928,7 +946,7 @@ def _missing_entry(
     if (
         not to_move
         and will_import is not None
-        and any(need.on_server for need in missing.unmet)
+        and _unmet_on_server(missing, plugins, range_loader)
         and not server_side(copies)
     ):
         to_move = copies
@@ -944,9 +962,8 @@ def _missing_entry(
         plugin
         for plugin in copies
         if dep.identifier in (plugin.mod_identifier, *plugin.provides)
-        and not all(
-            provided_set([plugin]).satisfies(dep.identifier, text, range_loader)
-            for text in missing.ranges
+        and not provided_set([plugin]).satisfies(
+            dep.identifier, missing.ranges, range_loader
         )
     ]
     if not outside:
@@ -956,6 +973,46 @@ def _missing_entry(
             return dep.entry("needs_server_side", client_providers=_names(to_move))
         return dep.entry("unresolvable")
     return dep.entry("needs_other_version", out_of_range_providers=_names(outside))
+
+
+def _unmet_on_server(
+    missing: _Missing, plugins: list[ServerPlugin], range_loader: str
+) -> bool:
+    """Whether the dep is unmet on the server, and not only on players' machines."""
+
+    needs = [replace(need, on_player=False) for need in missing.needs if need.on_server]
+    project = missing.found.project if missing.found else None
+    installed = _Installed.of(plugins)
+    return bool(_not_provided(missing.dep, needs, installed, range_loader, project))
+
+
+def _on_the_same_mod(
+    item: _Missing, others: list[_Missing], plugins: list[ServerPlugin]
+) -> _Missing | None:
+    """The one of ``others`` that is on the mod of the catalog dep ``item``, if any.
+
+    It is by its project, or by a mod id: a slug of the project, or the id of an
+    installed copy of it.
+    """
+
+    project = item.found.project if item.found else None
+    ids = {item.dep.identifier, *item.dep.slugs}
+    if project is not None:
+        ids.add(project.slug)
+    ids |= {
+        plugin.mod_identifier
+        for plugin in plugins
+        if plugin.source_project_id == item.dep.identifier and plugin.mod_identifier
+    }
+    for other in others:
+        other_project = other.found.project if other.found else None
+        if other.dep.identifier in ids or (
+            project is not None
+            and other_project is not None
+            and project.project_id == other_project.project_id
+        ):
+            return other
+    return None
 
 
 def _names(plugins: list[ServerPlugin]) -> tuple[str, ...]:
@@ -1013,11 +1070,11 @@ async def resolve_closure(
     Walks deps-of-deps breadth-first from the installed set: at each level every
     unvisited required dep is classified, and a missing one is enriched with a
     Modrinth ``will_import``, whose own required deps are queued at the next depth.
-    A project is imported at one version, in the ranges of all its requirers that the
-    installed plugins do not meet. A range that no version is in is left out of that,
-    and gets an ``unresolvable`` entry beside the dep's other one. A dep is classified
-    at most once, and the walk stops expanding at :data:`MAX_RESOLUTION_DEPTH`. After
-    the walk,
+    A project is imported at one version, in the ranges of all its requirers, unless
+    the installed plugins meet all of those that load in one place. A range that no
+    version is in is left out of that, and gets an ``unresolvable`` entry beside the
+    dep's other one. A dep is classified at most once, and the walk stops expanding at
+    :data:`MAX_RESOLUTION_DEPTH`. After the walk,
     :func:`_block_and_prune` runs conflict detection over the closure.
     """
 
@@ -1046,6 +1103,9 @@ async def resolve_closure(
     # Per project, the ranges its version must be in. Only manifest deps have one,
     # and those are all at depth 0, so a later level adds none.
     project_ranges: dict[str, set[str]] = {}
+
+    # The manifest deps whose requirers no one copy meets.
+    exclusive: list[_Missing] = []
 
     frontier: list[_FrontierDep] = []
     for plugin in plugins:
@@ -1105,7 +1165,7 @@ async def resolve_closure(
                     text
                     for text in not_offered
                     if not installed.everywhere.satisfies(
-                        dep.identifier, text, range_loader
+                        dep.identifier, [text], range_loader
                     )
                 ]
                 if not impossible:
@@ -1167,6 +1227,14 @@ async def resolve_closure(
                     exclusive_ranges=found is None
                     or found.pick(item.ranges, range_loader) is None,
                 )
+                if entry.exclusive_ranges:
+                    exclusive.append(item)
+            if item.dep.is_catalog_edge and (
+                same_mod := _on_the_same_mod(item, exclusive, plugins)
+            ):
+                # No copy of the mod lets the server start, so none is offered.
+                dep = replace(item.dep, version_range=_joined(same_mod.ranges))
+                entry = replace(dep.entry("unresolvable"), exclusive_ranges=True)
             if item.left_out and entry.status == "unresolvable":
                 text = _joined(sorted({*item.ranges, *item.left_out}))
                 entries.append(replace(entry, required_range=text))
@@ -1188,15 +1256,14 @@ async def resolve_closure(
         frontier = next_frontier
 
     entries = _block_and_prune(
-        _mark_on_server(entries, needs, requirers),
+        entries,
         plugins=plugins,
         range_loader=range_loader,
         mc_version=mc_version,
+        needs=needs,
         requirers=requirers,
         import_incompatible_edges=import_incompatible_edges,
     )
-    # Again, since a blocked import needs nothing.
-    entries = _mark_on_server(entries, needs, requirers)
     entries = [
         replace(
             entry,
@@ -1255,49 +1322,40 @@ async def _frontier_from_will_import(
     return frontier, incompatible
 
 
-def _mark_on_server(
+def _needed_on_server(
     entries: list[ResolutionEntry],
     needs: dict[tuple[DependencyKind, str], list[_Need]],
     requirers: dict[tuple[DependencyKind, str], set[str | None]],
-) -> list[ResolutionEntry]:
-    """``entries`` with ``on_server`` saying of each import if it is needed there.
+    blocked: set[int],
+) -> set[str]:
+    """The slugs of the imports that are needed on the server.
 
     An import needed by a ``client`` plugin alone goes where Modrinth says, and so
-    decides where the imports it requires are needed.
+    decides where the imports it requires are needed. A ``blocked`` one goes nowhere.
     """
 
     imports = [
-        (will, (entry.kind, entry.dep_identifier))
-        for entry in entries
-        if (will := entry.will_import) is not None and not entry.blocked
+        (idx, will, (entry.kind, entry.dep_identifier))
+        for idx, entry in enumerate(entries)
+        if (will := entry.will_import) is not None
     ]
     needed = {
         will.slug
-        for will, key in imports
+        for _, will, key in imports
         if any(need.on_server for need in needs.get(key, ()))
     }
     placed: set[str] = set()
     while (
         on_server := {
             will.slug
-            for will, _ in imports
-            if will.side != "client" or will.slug in needed
+            for idx, will, _ in imports
+            if idx not in blocked and (will.side != "client" or will.slug in needed)
         }
         - placed
     ):
         placed |= on_server
-        needed |= {will.slug for will, key in imports if requirers[key] & on_server}
-    return [
-        replace(
-            entry,
-            will_import=replace(
-                entry.will_import, on_server=entry.will_import.slug in needed
-            ),
-        )
-        if entry.will_import is not None
-        else entry
-        for entry in entries
-    ]
+        needed |= {will.slug for _, will, key in imports if requirers[key] & on_server}
+    return needed
 
 
 def _block_and_prune(
@@ -1306,6 +1364,7 @@ def _block_and_prune(
     plugins: list[ServerPlugin],
     range_loader: str,
     mc_version: str,
+    needs: dict[tuple[DependencyKind, str], list[_Need]],
     requirers: dict[tuple[DependencyKind, str], set[str | None]],
     import_incompatible_edges: list[tuple[str, str]],
 ) -> list[ResolutionEntry]:
@@ -1327,77 +1386,90 @@ def _block_and_prune(
       (non-blocked) import. This applies to every entry, one that imports nothing
       included.
 
-    Blocking one mod and pruning its subtree changes which ids are present, which
-    can change conflict detection for other mods, so this iterates to a fixpoint.
-    Returns the entries with ``blocked`` set on every conflicting/orphaned one,
-    and ``conflicting`` on every conflicting one.
+    Blocking one mod and pruning its subtree changes which ids are present, and where
+    the other imports go, which can change conflict detection for other mods, so this
+    iterates to a fixpoint. Returns the entries with ``blocked`` set on every
+    conflicting/orphaned one, ``conflicting`` on every conflicting one, and
+    ``on_server`` on each import that is needed there.
     """
 
     on_server, on_player = loaded_together(plugins)
-    # With the imports that do not go to each place.
-    places = [
-        (
-            on_server,
-            {
-                idx
-                for idx, entry in enumerate(entries)
-                if (will := entry.will_import) is not None
-                and will.side == "client"
-                and not will.on_server
-            },
-        ),
-        (
-            on_player,
-            {
-                idx
-                for idx, entry in enumerate(entries)
-                if (will := entry.will_import) is not None and will.side == "server"
-            },
-        ),
-    ]
 
-    blocked: set[int] = set()
-    conflicting: set[int] = set()
-    while True:
-        clashing: set[int] = set()
-        for loaded, elsewhere in places:
-            clashing |= _clashing_imports(
+    def clashing(blocked: set[int], needed: set[str]) -> set[int]:
+        """The imports that conflict where they go, when ``needed`` are the slugs
+        needed on the server."""
+
+        off_server, off_player = set(blocked), set(blocked)
+        for idx, entry in enumerate(entries):
+            if (will := entry.will_import) is None:
+                continue
+            if will.side == "client" and will.slug not in needed:
+                off_server.add(idx)
+            if will.side == "server":
+                off_player.add(idx)
+        return {
+            idx
+            for loaded, absent in ((on_server, off_server), (on_player, off_player))
+            for idx in _clashing_imports(
                 entries,
                 loaded=loaded,
-                absent=blocked | elsewhere,
+                absent=absent,
                 range_loader=range_loader,
                 mc_version=mc_version,
                 import_incompatible_edges=import_incompatible_edges,
             )
+        }
 
+    blocked = _with_orphans(entries, set(), requirers)
+    conflicting: set[int] = set()
+    while True:
+        needed = _needed_on_server(entries, needs, requirers, blocked)
+        found = clashing(blocked, needed)
+        if not found:
+            break
+        # One may be on the server only for others that are blocked with it. It is
+        # judged again without them.
+        gone = _with_orphans(entries, blocked | found, requirers)
+        without = _needed_on_server(entries, needs, requirers, gone)
+        found = found & clashing(blocked, without) or found
+        conflicting |= found
+        blocked = _with_orphans(entries, blocked | found, requirers)
+
+    entries = [
+        replace(entry, will_import=replace(will, on_server=will.slug in needed))
+        if (will := entry.will_import) is not None
+        else entry
+        for entry in entries
+    ]
+    return _mark_blocked(entries, blocked, conflicting)
+
+
+def _with_orphans(
+    entries: list[ResolutionEntry],
+    blocked: set[int],
+    requirers: dict[tuple[DependencyKind, str], set[str | None]],
+) -> set[int]:
+    """``blocked`` with every entry that only blocked imports require."""
+
+    blocked = set(blocked)
+    while True:
         added_ids = {
             added_id
             for idx, entry in enumerate(entries)
             if idx not in blocked and (added_id := _entry_added_id(entry)) is not None
         }
-
-        new_blocked: set[int] = set()
-        for idx, entry in enumerate(entries):
-            if idx in blocked:
-                continue
-            if idx in clashing:
-                new_blocked.add(idx)
-                conflicting.add(idx)
-                continue
-            # The orphan check applies to every entry, one that imports nothing
-            # included.
-            edge_requirers = requirers.get(
-                (entry.kind, entry.dep_identifier), {entry.required_by}
+        orphans = {
+            idx
+            for idx, entry in enumerate(entries)
+            if idx not in blocked
+            and not any(
+                req is None or req in added_ids
+                for req in requirers[(entry.kind, entry.dep_identifier)]
             )
-            if any(req is None or req in added_ids for req in edge_requirers):
-                continue
-            new_blocked.add(idx)
-
-        if not new_blocked:
-            break
-        blocked |= new_blocked
-
-    return _mark_blocked(entries, blocked, conflicting)
+        }
+        if not orphans:
+            return blocked
+        blocked |= orphans
 
 
 def _clashing_imports(

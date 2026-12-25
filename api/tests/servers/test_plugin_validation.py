@@ -431,6 +431,71 @@ class TestCopiesOfOneId:
         assert result.version_unsatisfied == []
         assert result.conflicts == []
 
+    @pytest.mark.parametrize(
+        "side",
+        [
+            pytest.param("server", id="on-the-server"),
+            pytest.param("client", id="on-players-machines"),
+        ],
+    )
+    def test_copies_that_each_meet_one_requirer_are_a_finding(
+        self, side: PluginSide
+    ) -> None:
+        old = _plugin(mod_identifier="old", dependencies=[_needs("lib", "<2.0.0")])
+        new = _plugin(mod_identifier="new", dependencies=[_needs("lib", ">=2.0.0")])
+        any_version = _plugin(mod_identifier="any", dependencies=[_needs("lib", "*")])
+        result = validate_plugin_set(
+            server_type="fabric",
+            mc_version="1.21",
+            plugins=[
+                old,
+                replace(new, side=side),
+                any_version,
+                _plugin(mod_identifier="lib", version="1.0.0"),
+                replace(_plugin(mod_identifier="lib", version="2.0.0"), side=side),
+            ],
+        )
+
+        assert [
+            (f.mod_id, f.present_version, f.exclusive_ranges)
+            for f in result.version_unsatisfied
+        ] == [(mod_id, "1.0.0, 2.0.0", True) for mod_id in ("old", "new")]
+
+    def test_a_requirer_is_listed_once_for_a_dependency(self) -> None:
+        # new is unmet on the server, and at odds with old on a player's machine.
+        old = _plugin(mod_identifier="old", dependencies=[_needs("lib", "<2.0.0")])
+        new = _plugin(mod_identifier="new", dependencies=[_needs("lib", ">=2.0.0")])
+        lib = _plugin(mod_identifier="lib", version="1.0.0")
+        newer = _plugin(mod_identifier="lib", version="2.0.0")
+        result = validate_plugin_set(
+            server_type="fabric",
+            mc_version="1.21",
+            plugins=[old, new, lib, replace(newer, side="client")],
+        )
+
+        assert [(f.mod_id, f.exclusive_ranges) for f in result.version_unsatisfied] == [
+            ("new", False),
+            ("old", True),
+        ]
+
+    def test_requirers_that_load_apart_may_have_a_copy_each(self) -> None:
+        old = _plugin(mod_identifier="old", dependencies=[_needs("lib", "<2.0.0")])
+        new = _plugin(mod_identifier="new", dependencies=[_needs("lib", ">=2.0.0")])
+        lib = _plugin(mod_identifier="lib", version="1.0.0")
+        newer = _plugin(mod_identifier="lib", version="2.0.0")
+        result = validate_plugin_set(
+            server_type="fabric",
+            mc_version="1.21",
+            plugins=[
+                replace(old, side="server"),
+                replace(lib, side="server"),
+                replace(new, side="client"),
+                replace(newer, side="client"),
+            ],
+        )
+
+        assert result.version_unsatisfied == []
+
     def test_an_older_copy_meets_a_range_a_newer_copy_misses(self) -> None:
         # A jar of lib 1.5.0 and a jar that nests lib 2.1.0: Fabric Loader loads
         # 1.5.0 for a dependency on ^1.5.0.

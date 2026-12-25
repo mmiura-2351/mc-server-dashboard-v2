@@ -3,7 +3,6 @@ import {
   act,
   fireEvent,
   render,
-  renderHook,
   screen,
   waitFor,
   within,
@@ -24,7 +23,7 @@ import { setAccessToken } from "../auth/tokenStore.ts";
 import { ToastProvider } from "../components/Toast.tsx";
 import {
   _resetForTesting as resetUploadProgress,
-  useUploadProgress,
+  startUpload,
 } from "../components/useUploadProgress.ts";
 import { t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
@@ -399,32 +398,29 @@ describe("ServerBackupsTab create / upload / download / delete", () => {
     expect((form as FormData).get("file")).toBe(file);
   });
 
-  // The upload bar is one shared store, so a server import still pending shows
+  // The uploads are one shared store, so a server import still pending shows
   // its bar here too. Once its body is sent the API runs the import to its end,
   // so no surface offers Cancel for it.
   it("offers no Cancel on a server import's bar once its body is sent (#4996)", async () => {
     resetUploadProgress();
     routeGet();
-    const { result } = renderHook(() => useUploadProgress());
-    act(() => {
-      result.current.start(1000);
-    });
+    const upload = startUpload("export.zip", 1000);
     await openBackups();
     const cancel = () =>
       screen.queryByRole("button", { name: t("common.cancel") });
 
-    act(() => result.current.onProgress(999, 1000));
+    act(() => upload.onProgress(999, 1000));
     expect(await screen.findByRole("progressbar")).toBeInTheDocument();
     expect(cancel()).toBeInTheDocument();
 
-    act(() => result.current.onProgress(1000, 1000));
+    act(() => upload.onProgress(1000, 1000));
     expect(screen.getByRole("progressbar")).toHaveAttribute(
       "aria-valuenow",
       "100",
     );
     expect(cancel()).toBeNull();
 
-    act(() => result.current.reset());
+    act(() => upload.end());
   });
 
   // Once its body is sent the API stores the backup even if the client goes, so

@@ -1189,6 +1189,7 @@ export const en = {
   "files.editorLabel": "File contents",
   "files.upload": "Upload",
   "files.upload.preparing": "Preparing upload…",
+  "files.upload.batch": "{count} files",
   "files.extractZip": "Extract ZIP",
   "files.newFolder": "New folder",
   "files.folderName": "Folder name",
@@ -2599,6 +2600,8 @@ export const en = {
     "{mod} requires {dependency}, which is installed but disabled.",
   "plugins.validation.versionUnsatisfied":
     "{mod} requires {dependency} ({range}), but the installed {present} does not satisfy it.",
+  "plugins.validation.exclusiveRanges":
+    "{mod} requires {dependency} ({range}). Others require versions outside that range, and only one copy of {dependency} is loaded. Installed: {present}.",
   "plugins.validation.conflict": "{mod} conflicts with {other}.",
   "plugins.validation.mcMismatch":
     "{mod} does not list MC {serverVersion} (supports {modVersions}).",
