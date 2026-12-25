@@ -23,6 +23,24 @@ def test_flat_config_passes_unchanged() -> None:
     assert validate_config(config) is config
 
 
+@pytest.mark.parametrize(
+    ("sent", "stored"),
+    [
+        (1234567890123456789, "1234567890123456789"),
+        (-4172144997902289642, "-4172144997902289642"),
+        ("1.0", "1.0"),
+        (True, True),
+    ],
+)
+def test_a_level_seed_sent_as_a_number_is_kept_as_its_digits(
+    sent: object, stored: object
+) -> None:
+    assert validate_config({"level-seed": sent, "max-players": 20}) == {
+        "level-seed": stored,
+        "max-players": 20,
+    }
+
+
 def test_non_object_top_level_is_invalid_shape() -> None:
     for value in (["a"], "x", 1, None):
         with pytest.raises(ConfigInvalidShapeError):
