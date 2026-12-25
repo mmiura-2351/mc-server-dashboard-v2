@@ -1,6 +1,7 @@
 import { type QueryKey, useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "../api/client.ts";
 import type { components } from "../api/schema";
+import { whileSessionLasts } from "../auth/sessionEnd.ts";
 import { useToast } from "../components/Toast.tsx";
 import { type TranslationKey, t } from "../i18n/index.ts";
 
@@ -27,7 +28,9 @@ export function useOnItemGone(
     }
     const answer = async () => {
       const queryKey = ["communities"];
-      await queryClient.refetchQueries({ queryKey, exact: true });
+      await whileSessionLasts(
+        queryClient.refetchQueries({ queryKey, exact: true }),
+      );
       const communities =
         queryClient.getQueryData<CommunityResponse[]>(queryKey);
       if (communities?.some((c) => c.id === communityId) === false) {
