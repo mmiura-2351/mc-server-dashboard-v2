@@ -585,7 +585,7 @@ export function ServerFilesTab({
     );
   };
 
-  const listKey = ["files", "list", communityId, server.id, dir];
+  const listKey = fileListKey(communityId, server.id, dir);
   const listing = useQuery({
     queryKey: listKey,
     enabled: canRead && !held,
@@ -734,6 +734,28 @@ export function ServerFilesTab({
       });
     },
     [queryClient, communityId, serverId],
+  );
+
+  // Called as each file of a drop or a paste is stored. The listing is read again
+  // only when all of them are, and until then an upload over this one has to ask
+  // too, so it is listed at once, in the API's order.
+  const onStored = useCallback(
+    (folder: string, { name, size }: File) => {
+      queryClient.setQueryData<DirListing>(
+        fileListKey(communityId, serverId, folder),
+        (listing) =>
+          listing && {
+            ...listing,
+            entries: [
+              ...listing.entries.filter((e) => e.name !== name),
+              { name, kind: "file" as const, size },
+            ].sort((a, b) => (a.name < b.name ? -1 : 1)),
+          },
+      );
+      const path = joinPath(folder, name);
+      onWritten((written) => written === path);
+    },
+    [queryClient, communityId, serverId, onWritten],
   );
 
   const [uploadPreparing, setUploadPreparing] = useState(false);
@@ -1135,8 +1157,7 @@ export function ServerFilesTab({
           );
           cumulativeLoaded += requestBytes;
           uploaded++;
-          const path = joinPath(targetDir, file.name);
-          onWritten((written) => written === path);
+          onStored(targetDir, file);
         } catch (error) {
           if (!isUploadAbortError(error)) onErrorRef.current(error);
           break;
@@ -1162,7 +1183,7 @@ export function ServerFilesTab({
       communityId,
       serverId,
       showToast,
-      onWritten,
+      onStored,
       askOverwrite,
     ],
   );
@@ -1266,16 +1287,18 @@ export function ServerFilesTab({
       showToast(t("files.error.folderNotListed"), "error");
       return;
     }
-    const existingNames = new Set(
-      listing.data.entries
-        .filter((e) => e.kind !== "directory")
-        .map((e) => e.name),
-    );
+    // Looked up for each file: a drop beside this paste may store one meanwhile.
+    const exists = (name: string) =>
+      (
+        queryClient.getQueryData<DirListing>(
+          fileListKey(communityId, serverId, dir),
+        ) ?? listing.data
+      )?.entries.some((e) => e.kind !== "directory" && e.name === name);
     const total = clipboard.length;
     let pasted = 0;
     for (const srcPath of clipboard) {
       const name = srcPath.split("/").at(-1) ?? srcPath;
-      if (existingNames.has(name)) {
+      if (exists(name)) {
         const { action } = await askOverwrite(name);
         if (action === "cancel") break; // what is pasted already stays
         if (action === "skip") continue;
@@ -1306,8 +1329,7 @@ export function ServerFilesTab({
           ),
         );
         pasted++;
-        const path = joinPath(dir, name);
-        onWritten((written) => written === path);
+        onStored(dir, file);
       } catch (error) {
         if (isUploadAbortError(error)) break; // what is pasted already stays
         if (error instanceof DownloadTooLargeError) {
@@ -3138,6 +3160,11 @@ interface Draft {
   /** The user kept the draft over a failed read. Further failures ask nothing
    * until a read succeeds. */
   unreadKept: boolean;
+}
+
+/** The key of a folder's listing. */
+function fileListKey(communityId: string, serverId: string, dir: string) {
+  return ["files", "list", communityId, serverId, dir];
 }
 
 /** The key of a file's current content. */
