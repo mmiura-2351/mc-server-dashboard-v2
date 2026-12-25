@@ -111,7 +111,7 @@ import datetime as dt
 import logging
 import math
 import uuid
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from contextlib import AsyncExitStack, contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 
@@ -187,9 +187,11 @@ from mc_server_dashboard_api.servers.domain.errors import (
     EulaNotAcceptedError,
     FinalSnapshotRefusedError,
     InvalidLifecycleTransitionError,
+    LifecycleLockLostError,
     LifecycleTransitionConflictError,
     NoEligibleWorkerError,
     PinnedWorkerUnavailableError,
+    ServerBusyError,
     ServerCreationIncompleteError,
     ServerFileNotFoundError,
     ServerNotFoundError,
@@ -197,6 +199,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerPartlyDeletedError,
     SnapshotUploadInFlightError,
     WorkerNotYetReconnectedError,
+    WorkingSetSeedFailedError,
     WorkingSetTornError,
 )
 from mc_server_dashboard_api.servers.domain.file_store import FileStore
@@ -793,6 +796,10 @@ class StartServer:
     # own runs and is placed under, and which caps a stored limit above it.
     # ``None``: no ceiling, so a server with no limit runs with none.
     max_memory_limit_mb: int | None = None
+    # Runs the steps an interrupted backup restore left (``RestoreBackup.finish``).
+    # ``None`` only at the call sites (unit tests) with no restore: a marked server is
+    # then refused.
+    finish_restore: Callable[[CommunityId, ServerId], Awaitable[None]] | None = None
 
     async def __call__(
         self,
@@ -808,7 +815,9 @@ class StartServer:
         # 409 server_busy would say that it exists and that another operation
         # holds it.
         async with self.uow:
-            await _load(self.uow, community_id, server_id)
+            server = await _load(self.uow, community_id, server_id)
+        if server.restore_incomplete:
+            await self._finish_restore(community_id, server_id)
         # An at-rest-gated operation (restore, delete, file edit) holds the same lock
         # for its whole check-mutate-commit, so this start cannot flip
         # desired=running into the middle of a Storage mutation. The lock is held
@@ -846,6 +855,10 @@ class StartServer:
                 # then succeed for a start that skipped the owed player-file
                 # regeneration below, launching the stale file.
                 raise LifecycleTransitionConflictError(str(server_id.value))
+            if server.restore_incomplete:
+                # A restore left its steps since the read above, or nothing here can run
+                # them: the files are not what the server is meant to launch.
+                raise WorkingSetSeedFailedError(str(server_id.value))
             # The EULA write and the owed player-group files below are in-place
             # working-set writes.
             await lock.ensure_held()
@@ -2070,6 +2083,31 @@ class StartServer:
                 str(server.id.value), worker_state=placed
             )
         return placed
+
+    async def _finish_restore(
+        self, community_id: CommunityId, server_id: ServerId
+    ) -> None:
+        """Run the steps an interrupted backup restore left before the server starts.
+
+        A step that fails refuses the start as an owed player file that cannot be
+        written does (:class:`WorkingSetSeedFailedError`): nothing has started, and the
+        next start runs them again. The lifecycle lock's own refusals stay as they are.
+        """
+
+        if self.finish_restore is None:
+            return
+        try:
+            await self.finish_restore(community_id, server_id)
+        except (ServerNotFoundError, ServerBusyError, LifecycleLockLostError):
+            raise
+        except Exception as exc:
+            _LOG.warning(
+                "finishing an interrupted backup restore before the start failed; the "
+                "start is refused",
+                extra={"server_id": str(server_id.value)},
+                exc_info=True,
+            )
+            raise WorkingSetSeedFailedError(str(server_id.value)) from exc
 
     async def _check_eula(self, community_id: CommunityId, server_id: ServerId) -> None:
         """Verify the server reads eula.txt as accepted; raise if missing or unsigned.

@@ -117,6 +117,11 @@ class Server:
     # set, and a start refuses the row. The retry then packs nothing new over
     # the ``final.tar.gz`` the first attempt kept.
     deletion_incomplete: bool = False
+    # Whether a backup restore of the server has steps left. The restore commits it
+    # right before its publish and clears it once its last step is done, so one that
+    # failed or was killed in between leaves it set. The next start of the API or of
+    # the server finishes the steps, and the server does not start before.
+    restore_incomplete: bool = False
     # The Worker a platform admin pinned the server to, or
     # ``None`` for automatic placement. A pinned server is placed only on that
     # Worker. Written only by :meth:`ServerRepository.update_pinned_worker`,

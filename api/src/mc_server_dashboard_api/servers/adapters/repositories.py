@@ -110,6 +110,7 @@ def _to_server(row: ServerModel) -> Server:
         working_set_condition=_to_working_set_condition(row),
         creation_incomplete=row.creation_incomplete,
         deletion_incomplete=row.deletion_incomplete,
+        restore_incomplete=row.restore_incomplete,
         pinned_worker_id=(
             None if row.pinned_worker_id is None else WorkerId(row.pinned_worker_id)
         ),
@@ -501,6 +502,16 @@ class SqlAlchemyServerRepository(ServerRepository):
             update(ServerModel)
             .where(ServerModel.id == server_id.value)
             .values(deletion_incomplete=True)
+        )
+
+    async def set_restore_incomplete(
+        self, server_id: ServerId, incomplete: bool
+    ) -> None:
+        # A narrow single-column write, as mark_deletion_incomplete is.
+        await self._session.execute(
+            update(ServerModel)
+            .where(ServerModel.id == server_id.value)
+            .values(restore_incomplete=incomplete)
         )
 
     async def lock(self, server_id: ServerId) -> None:

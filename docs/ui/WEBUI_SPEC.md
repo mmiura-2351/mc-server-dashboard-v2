@@ -2799,10 +2799,12 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   `storage_unavailable` says the storage holding the server's files is
   unavailable: the start's EULA check or `accept_eula` write could not reach
   it (Section 2.3, "Storage outages on the working-set routes").
-  `seed_failed` says a change to the server's player groups could not be
-  written to its `ops.json` or `whitelist.json`
-  ([`DATABASE.md`](../app/DATABASE.md) Section 7, "Player groups"). The API
-  raises both before the start commits anything, so each message says nothing
+  `seed_failed` says the server's files could not be brought up to date: a
+  change to its player groups could not be written to its `ops.json` or
+  `whitelist.json` ([`DATABASE.md`](../app/DATABASE.md) Section 7, "Player
+  groups"), or the steps an interrupted backup restore had left could not be
+  finished (#5811). The API
+  raises both before the start sets the server to run, so each message says nothing
   was started, to try again shortly, and to ask a platform administrator to
   check the storage if it keeps failing. Only a start answers either, so
   neither has a verb-specific form. The header Export's grant mint answers

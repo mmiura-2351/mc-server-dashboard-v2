@@ -46,6 +46,7 @@ from starlette.requests import Request
 
 from mc_server_dashboard_api.config import DatabaseSettings, Settings
 from mc_server_dashboard_api.dependencies import (
+    get_restore_backup,
     get_set_worker_drain,
     get_snapshot_uploads,
     get_start_server,
@@ -136,6 +137,7 @@ from tests.fleet.fakes import FakeClock as FleetFakeClock
 from tests.fleet.fakes import make_worker
 from tests.servers.contract_table import worker_message, worker_status
 from tests.servers.fakes import (
+    FakeBackupArchiveStore,
     FakeClock,
     FakeControlPlane,
     FakeFileStore,
@@ -2796,6 +2798,11 @@ async def test_the_http_start_stop_and_drain_share_the_app_counter() -> None:
             ensure_jar=object(),  # type: ignore[arg-type]
             file_store=FakeFileStore(),
             recorder=recorder,
+            restore_backup=get_restore_backup(
+                request,
+                backup_store=FakeBackupArchiveStore(),
+                file_store=FakeFileStore(),
+            ),
         )
         stop = get_stop_server(request, control_plane=FakeControlPlane())
         drain = get_set_worker_drain(
