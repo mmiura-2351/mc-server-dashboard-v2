@@ -474,6 +474,40 @@ describe("ServerPlayersTab Sessions view (issue #961)", () => {
     expect(await screen.findByText(t("sessions.empty"))).toBeInTheDocument();
   });
 
+  it("keeps Previous on an empty later page and does not say that no sessions are recorded (#5708)", async () => {
+    const full = Array.from({ length: 20 }, (_, i) =>
+      session({ id: `sess-${i}`, username: `Player${i}` }),
+    );
+    routeGet({});
+    const other = mockApi.get.getMockImplementation() as (
+      path: string,
+    ) => Promise<unknown>;
+    mockApi.get.mockImplementation((path: string) =>
+      path.includes("/sessions")
+        ? Promise.resolve({ sessions: path.includes("offset=0") ? full : [] })
+        : other(path),
+    );
+    renderTab();
+    await openPlayers();
+    await screen.findByText("Player0");
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: t("sessions.next") }),
+      ).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: t("sessions.next") }));
+
+    expect(await screen.findByText(t("sessions.noMore"))).toBeInTheDocument();
+    expect(screen.queryByText(t("sessions.empty"))).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: t("sessions.next") }),
+    ).toBeDisabled();
+    const previous = screen.getByRole("button", { name: t("sessions.prev") });
+    await waitFor(() => expect(previous).toBeEnabled());
+    fireEvent.click(previous);
+    expect(await screen.findByText("Player0")).toBeInTheDocument();
+  });
+
   it("shows active for a session without an end time", async () => {
     routeGet({ sessions: [session({ ended_at: null })] });
     renderTab();
