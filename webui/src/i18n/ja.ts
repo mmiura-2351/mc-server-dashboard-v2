@@ -1016,6 +1016,10 @@ export const ja: Record<TranslationKey, string> = {
     "現在、確認中のアーカイブのアップロードが多すぎます。何も展開されていません。しばらくしてから再度お試しください。",
   "files.error.serverBusy":
     "このサーバーでは別の変更が進行中です。しばらくしてからもう一度お試しください。",
+  "files.error.fileInTheWay":
+    "パスの途中でフォルダーが必要な場所にファイルがあるため、操作を完了できません。",
+  "files.error.nameTaken":
+    "同じ名前のファイルまたはフォルダーがすでに存在します。",
   "files.error.conflict": "競合が発生したため、操作を完了できませんでした。",
   "files.error.readUnsettled":
     "サーバーがファイルを読み込める状態にありません（起動中・停止中、またはクラッシュしている場合など）。サーバーが稼働中または停止済みになると、このファイルを読み込めます。",
@@ -2177,7 +2181,8 @@ export const ja: Record<TranslationKey, string> = {
   "plugins.resolve.needsServerSideHeading":
     "クライアント専用でインストール済み",
   "plugins.resolve.needsServerSideItem":
-    "{plugin} — 一覧の動作環境を「サーバー」か「両方」にしてください。",
+    "{plugin} — 一覧の動作環境を「両方」にしてください。",
+  "plugins.resolve.needsClientSideHeading": "サーバー専用でインストール済み",
   "plugins.resolve.needsOtherVersionHeading":
     "インストール済みのバージョンが範囲外",
   "plugins.resolve.needsOtherVersionItem":

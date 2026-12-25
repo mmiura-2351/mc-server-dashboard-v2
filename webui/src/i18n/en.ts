@@ -1332,6 +1332,9 @@ export const en = {
   // 409 server_busy: refused without being applied, so the remedy is to retry.
   "files.error.serverBusy":
     "Another change to this server is in progress. Try again in a moment.",
+  "files.error.fileInTheWay":
+    "A file is in the way: the path needs a folder where there is a file.",
+  "files.error.nameTaken": "A file or folder with that name already exists.",
   "files.error.conflict":
     "The operation could not be completed due to a conflict.",
   // Viewer read refusals. A read is served from the Worker while the server
@@ -2641,7 +2644,8 @@ export const en = {
   "plugins.resolve.needsEnableItem": "{plugin} — enable it in the list.",
   "plugins.resolve.needsServerSideHeading": "Installed for the client only",
   "plugins.resolve.needsServerSideItem":
-    "{plugin} — set Runs on to Server or Both in the list.",
+    "{plugin} — set Runs on to Both in the list.",
+  "plugins.resolve.needsClientSideHeading": "Installed for the server only",
   "plugins.resolve.needsOtherVersionHeading": "Installed at the wrong version",
   "plugins.resolve.needsOtherVersionItem":
     "{plugin} — {dependency} must be {range}. Update or replace it in the list.",

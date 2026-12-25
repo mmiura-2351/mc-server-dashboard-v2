@@ -1924,6 +1924,38 @@ class TestResolveCatalogDeps:
 
         assert [(e.kind, e.status, e.exclusive_ranges) for e in plan.entries] == entries
 
+    @pytest.mark.parametrize("offered", [True, False], ids=["offered", "not-offered"])
+    @pytest.mark.parametrize(
+        ("side", "entry"),
+        [
+            ("client", ("needs_client_side", ("lib",))),
+            ("both", ("needs_client_side", ("lib",))),
+            ("server", ("already_satisfied", ())),
+        ],
+    )
+    async def test_a_copy_for_the_server_alone_is_named_to_a_plugin_players_load(
+        self, side: PluginSide, entry: tuple[str, tuple[str, ...]], offered: bool
+    ) -> None:
+        server = _server()
+        app = _plugin(
+            server_id=server.id, mod_identifier="app", dependencies=[_dep("lib")]
+        )
+        lib = _plugin(server_id=server.id, mod_identifier="lib")
+        catalog = FakeCatalogProvider()
+        if offered:
+            catalog.seed_project(
+                _project(project_id="LIB", slug="lib"), versions=[_version()]
+            )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=[replace(app, side=side), replace(lib, side="server")],
+            catalog=catalog,
+        )
+
+        assert [(e.status, e.server_providers) for e in plan.entries] == [entry]
+
     async def test_a_copy_that_does_not_provide_the_dependency_does_not_hide_a_move(
         self,
     ) -> None:
@@ -2225,6 +2257,83 @@ class TestResolveIncompatibleCatalogEdges:
             "b": (True, True),
         }
 
+    @pytest.mark.parametrize(
+        ("side", "other"),
+        [
+            pytest.param("server", "client", id="on-the-server"),
+            pytest.param("client", "server", id="on-players-machines"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        "needed",
+        [
+            # Only x puts q in the place where brk breaks it. x and y rule each other
+            # out, so q is not there.
+            pytest.param("q", id="needed-elsewhere"),
+            # Nothing but x needs q, so q is there with a conflict or not at all: it
+            # does not count against z.
+            pytest.param("z", id="needed-by-x-alone"),
+        ],
+    )
+    async def test_an_import_in_place_only_for_another_is_judged_with_that_one(
+        self, needed: str, side: PluginSide, other: PluginSide
+    ) -> None:
+        server = _server()
+        installed: list[tuple[str, PluginSide, dict[str, object]]] = [
+            ("brk", side, _dep("q", conflict=True)),
+            ("m0", "both", _dep("x")),
+            ("m1", "both", _dep("y")),
+            ("m2", other, _dep(needed)),
+        ]
+        plugins = [
+            replace(
+                _plugin(server_id=server.id, mod_identifier=mod_id, dependencies=[dep]),
+                side=runs_on,
+            )
+            for mod_id, runs_on, dep in installed
+        ]
+        catalog = FakeCatalogProvider()
+        for slug, target, dependency_type in (
+            ("x", "Q", "required"),
+            ("y", "X", "incompatible"),
+            ("z", "Q", "incompatible"),
+            ("q", None, ""),
+        ):
+            catalog.seed_project(
+                replace(
+                    _project(project_id=slug.upper(), slug=slug),
+                    client_side="unsupported"
+                    if (slug, side) == ("q", "client")
+                    else "required",
+                    server_side="unsupported"
+                    if (slug, side) == ("q", "server")
+                    else "required",
+                ),
+                versions=[
+                    _version(
+                        version_id=slug,
+                        dependencies=[
+                            CatalogDependency(
+                                version_id=None,
+                                project_id=target,
+                                dependency_type=dependency_type,
+                            )
+                        ]
+                        if target
+                        else [],
+                    )
+                ],
+            )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=plugins,
+            catalog=catalog,
+        )
+
+        assert [e.dep_identifier for e in plan.entries if not e.blocked] == [needed]
+
     @pytest.mark.parametrize("on_modrinth", [False, True])
     @pytest.mark.parametrize(
         ("side", "enabled", "client_side", "server_side", "blocked"),
@@ -2247,8 +2356,11 @@ class TestResolveIncompatibleCatalogEdges:
         on_modrinth: bool,
     ) -> None:
         server = _server()
-        app = _plugin(
-            server_id=server.id, mod_identifier="app", dependencies=[_dep("lib")]
+        app = replace(
+            _plugin(
+                server_id=server.id, mod_identifier="app", dependencies=[_dep("lib")]
+            ),
+            side="server",
         )
         breaker = replace(
             _plugin(
@@ -2637,6 +2749,60 @@ class TestApplyPluginResolution:
 
         assert failed == ["SOMELIB"]
         assert [p.mod_identifier for p in installed] == installs
+
+    @pytest.mark.parametrize(
+        ("side", "installs"),
+        [
+            ("client", {"lib": "both", "deep": "both"}),
+            ("both", {"lib": "both", "deep": "both"}),
+            ("server", {"lib": "server", "deep": "server"}),
+        ],
+    )
+    async def test_a_dependency_marked_client_unsupported_goes_where_it_is_needed(
+        self, side: PluginSide, installs: dict[str, str]
+    ) -> None:
+        # Modrinth marks lib and deep, which lib needs, as unsupported on clients.
+        server = _server()
+        app = replace(
+            _plugin(
+                server_id=server.id, mod_identifier="app", dependencies=[_dep("lib")]
+            ),
+            side=side,
+        )
+        uow = FakeUnitOfWork()
+        _seed(uow, server, app)
+        catalog = FakeCatalogProvider()
+        for slug, deps in (("lib", ["DEEP"]), ("deep", [])):
+            jar = _fabric_jar(mod_id=slug)
+            version = _version(
+                version_id=slug,
+                filename=f"{slug}.jar",
+                file_content=jar,
+                dependencies=[
+                    CatalogDependency(
+                        version_id=None, project_id=dep, dependency_type="required"
+                    )
+                    for dep in deps
+                ],
+            )
+            project = replace(
+                _project(project_id=slug.upper(), slug=slug),
+                client_side="unsupported",
+                server_side="required",
+            )
+            catalog.seed_project(project, versions=[version])
+            _seed_downloadable(catalog, version, jar)
+
+        plan, installed, failed = await ApplyPluginResolution(
+            uow,
+            catalog,
+            _install_uc(uow, catalog, FakeFileStore(), FakePluginCacheStore()),
+        )(community_id=_COMMUNITY, server_id=server.id, applied_by=uuid.uuid4())
+
+        assert {p.mod_identifier: p.side for p in installed} == installs
+        assert failed == []
+        assert plan.validation.missing_deps == []
+        assert plan.validation.missing_catalog_deps == []
 
     @pytest.mark.parametrize(
         ("break_range", "installs"), [("<2.0.0", []), (">=2.0.0", ["1.5.0"])]

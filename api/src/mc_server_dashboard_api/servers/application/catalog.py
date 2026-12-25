@@ -385,6 +385,7 @@ class InstallFromCatalog:
         installed_by: uuid.UUID | None = None,
         refuse_installed_mod_id: bool = False,
         on_server: bool = False,
+        on_player: bool = False,
     ) -> ServerPlugin:
         # Phase 1: Read server metadata (no lock needed).
         async with self.uow:
@@ -440,7 +441,11 @@ class InstallFromCatalog:
         # For Resolve's apply only: a dependency of a plugin on the server has to be
         # on the server too. So has a jar whose manifest says it is for clients only:
         # Fabric Loader does not load it there, but does not start without it either.
-        if on_server and side == "client":
+        # The loader makes no difference between a server and a player's machine, so
+        # the same goes for a dependency of a plugin that players load.
+        if (on_server and side == "client") or (
+            on_player and side == "server" and server.server_type != ServerType.PAPER
+        ):
             side = "both"
 
         catalog_dependencies = await capture_catalog_dependencies(self.catalog, version)

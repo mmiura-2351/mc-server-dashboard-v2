@@ -59,6 +59,10 @@ export function fileOperationErrorPresentation(
         // remedy.
         case "deletion_incomplete":
           return { key: "common.deletionIncomplete" };
+        // A save, a rollback or an upload whose path lies below a file. Rename
+        // and New folder, for which it means a taken name, word it themselves.
+        case "destination_exists":
+          return { key: "files.error.fileInTheWay" };
         default:
           return { key: "files.error.conflict" };
       }
@@ -135,6 +139,15 @@ export function fileOperationErrorPresentation(
     default:
       return { key: "files.error.generic" };
   }
+}
+
+/** Whether a rename or a new folder was refused because its name is taken. */
+export function isNameTaken(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status === 409 &&
+    error.reason === "destination_exists"
+  );
 }
 
 /**
