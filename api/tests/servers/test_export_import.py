@@ -7,6 +7,7 @@ and, where the store's own path handling matters, against real Storage.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import datetime as dt
 import errno
 import hashlib
@@ -2378,6 +2379,52 @@ async def test_import_stores_the_jars_of_an_export_in_the_plugin_cache() -> None
     [plugin] = await dst_uow.plugins.list_for_server(server.id)
     assert plugin.sha256 == hashlib.sha256(b"\x00jar").hexdigest()
     assert cache.blobs == {plugin.sha256: b"\x00jar"}
+
+
+async def test_a_client_only_mod_keeps_its_jar_through_an_export() -> None:
+    # The jar is no file of the source's working set, nor of the copy's: a server
+    # would load it from there.
+    community, src_id = uuid.uuid4(), uuid.uuid4()
+    src_uow, src_store = FakeUnitOfWork(), FakeFileStore()
+    src_uow.servers.seed(
+        _server(community_id=community, server_id=src_id, server_type=ServerType.FABRIC)
+    )
+    src_cache, dst_cache = FakePluginCacheStore(), FakePluginCacheStore()
+    jar = b"\x00client jar"
+    sha256 = hashlib.sha256(jar).hexdigest()
+    src_cache.blobs[sha256] = jar
+    src_uow.plugins.seed(
+        dataclasses.replace(_plugin(server_id=src_id), side="client", sha256=sha256)
+    )
+    src_store.files["server.properties"] = b"motd=hi"
+    export = ExportServer(
+        uow=src_uow, clock=FakeClock(_NOW), file_store=src_store, cache=src_cache
+    )
+    archive = await _drain(
+        (
+            await export(
+                community_id=CommunityId(community), server_id=ServerId(src_id)
+            )
+        ).stream
+    )
+
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    imp = ImportServer(
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
+        cache=dst_cache,
+    )
+    server = await imp(
+        community_id=CommunityId(community),
+        name="imported",
+        content=io.BytesIO(archive),
+    )
+
+    [plugin] = await dst_uow.plugins.list_for_server(server.id)
+    assert (plugin.side, plugin.sha256) == ("client", sha256)
+    assert dst_cache.blobs == {sha256: jar}
+    assert set(dst_store.files) == {"server.properties"}
 
 
 def _modrinth_mod(*, server_id: uuid.UUID, i: int) -> ServerPlugin:

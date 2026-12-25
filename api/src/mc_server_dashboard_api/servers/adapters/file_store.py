@@ -34,7 +34,7 @@ import contextlib
 import logging
 import posixpath
 import zipfile
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from typing import BinaryIO
 
 from mc_server_dashboard_api.servers.domain.errors import (
@@ -48,10 +48,12 @@ from mc_server_dashboard_api.servers.domain.errors import (
 )
 from mc_server_dashboard_api.servers.domain.file_store import (
     ArchiveTally,
+    ExportEntry,
     FileEntry,
     FileEntryKind,
     FileStore,
     FileVersion,
+    StreamedContent,
     SubtreeExtent,
     VersionOrigin,
 )
@@ -166,7 +168,7 @@ def _needs_zip64(size: int) -> bool:
 
 
 def _left_out_of_export(
-    rel_path: str, arcname: str, extra: list[tuple[str, bytes]]
+    rel_path: str, arcname: str, extra: Sequence[ExportEntry]
 ) -> str | None:
     """Why an export leaves the walked member ``arcname`` out, or ``None``.
 
@@ -177,9 +179,9 @@ def _left_out_of_export(
       prefix: the import refuses the whole archive over it, and a restore drops
       it, as this does. The rule is the restore's, on the member's path from the
       working-set root, so the same name deeper in the tree stays.
-    - one at the name of an ``extra`` entry, the export's own descriptor: the
-      zip would hold two members of that name, and the import reads the
-      descriptor and publishes neither.
+    - one at the name of an ``extra`` entry, the export's own descriptor or a
+      client-only mod's jar: the zip would hold two members of that name, and the
+      import reads the export's own and publishes neither.
     """
 
     if is_reserved_root_member(posixpath.join(rel_path, arcname)):
@@ -543,11 +545,11 @@ class StorageFileStoreAdapter(FileStore):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        extra: list[tuple[str, bytes]],
+        extra: Sequence[ExportEntry],
     ) -> AsyncIterator[bytes]:
         # Same incremental, bounded-memory zip stream as download_dir, with the
-        # ``extra`` in-memory entries (the export_metadata.json descriptor) appended
-        # after the subtree's files.
+        # ``extra`` entries (the client-only mods' jars and the export_metadata.json
+        # descriptor) appended after the subtree's files.
         return self._download_dir_gen(community_id, server_id, rel_path, extra=extra)
 
     async def tally_export(
@@ -556,7 +558,7 @@ class StorageFileStoreAdapter(FileStore):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        extra: list[tuple[str, bytes]],
+        extra: Sequence[ExportEntry],
         max_members: int,
         max_bytes: int,
     ) -> ArchiveTally:
@@ -590,7 +592,7 @@ class StorageFileStoreAdapter(FileStore):
         server_id: ServerId,
         rel_path: str,
         *,
-        extra: list[tuple[str, bytes]] | None = None,
+        extra: Sequence[ExportEntry] | None = None,
     ) -> AsyncIterator[bytes]:
         # An outage anywhere in the zip — pinning the view, a listing, a member's read —
         # is translated here, once, so no storage type crosses the seam. It still ends
@@ -620,7 +622,7 @@ class StorageFileStoreAdapter(FileStore):
         server_id: ServerId,
         rel_path: str,
         *,
-        extra: list[tuple[str, bytes]] | None = None,
+        extra: Sequence[ExportEntry] | None = None,
         owned: contextlib.AsyncExitStack,
     ) -> AsyncGenerator[bytes, None]:
         community, server = _scope(community_id, server_id)
@@ -704,7 +706,18 @@ class StorageFileStoreAdapter(FileStore):
                     for out in sink.drain():
                         yield out
                 for arcname, content in extra or ():
-                    zf.writestr(arcname, content)
+                    if isinstance(content, StreamedContent):
+                        entry_stream = content.open()
+                        owned.push_async_callback(_aclose, entry_stream)
+                        with zf.open(
+                            arcname, mode="w", force_zip64=_needs_zip64(content.size)
+                        ) as member:
+                            async for chunk in entry_stream:
+                                member.write(chunk)
+                                for out in sink.drain():
+                                    yield out
+                    else:
+                        zf.writestr(arcname, content)
                     for out in sink.drain():
                         yield out
             for out in sink.drain():
