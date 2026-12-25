@@ -107,6 +107,7 @@ function routeGet(
     assignment?: typeof ASSIGNMENT | null;
     packs?: (typeof PACK)[];
     assignmentError?: unknown;
+    packsError?: unknown;
   } = {},
 ) {
   const srv = server(opts.srv);
@@ -121,6 +122,9 @@ function routeGet(
       return Promise.resolve(assignment);
     }
     if (path === "/api/resource-packs") {
+      if (opts.packsError !== undefined) {
+        return Promise.reject(opts.packsError);
+      }
       return Promise.resolve({ resource_packs: packs });
     }
     if (path === "/api/meta") {
@@ -197,6 +201,26 @@ describe("ServerResourcePackSection — assignment load error", () => {
       screen.queryByRole("button", {
         name: t("serverDetail.resourcePack.assign"),
       }),
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe("ServerResourcePackSection — pack library load error", () => {
+  it("does not call the library empty when it could not be read (#5748)", async () => {
+    routeGet({ packsError: new ApiError(500, {}) });
+    await openSettings();
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: t("serverDetail.resourcePack.assign"),
+      }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      t("resourcePacks.loadError"),
+    );
+    expect(
+      screen.queryByText(t("serverDetail.resourcePack.assignDialog.empty")),
     ).not.toBeInTheDocument();
   });
 });
