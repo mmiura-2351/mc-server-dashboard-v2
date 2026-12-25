@@ -304,7 +304,9 @@ export const ja: Record<TranslationKey, string> = {
   "dashboard.lifecycle.storageUnavailable":
     "起動できませんでした: サーバーのファイルを保管しているストレージを現在利用できないため、サーバーは起動していません。しばらくしてから再試行してください。解決しない場合は、プラットフォーム管理者にストレージの確認を依頼してください。",
   "dashboard.lifecycle.seedFailed":
-    "起動できませんでした: プレイヤーグループの変更をサーバーの ops.json または whitelist.json に書き込めなかったため、サーバーは起動していません。しばらくしてから再試行してください。解決しない場合は、プラットフォーム管理者にストレージの確認を依頼してください。",
+    "起動できませんでした: サーバーのファイルを最新の状態に更新できなかったため、サーバーは起動していません。しばらくしてから再試行してください。解決しない場合は、プラットフォーム管理者にストレージの確認を依頼してください。",
+  "dashboard.lifecycle.noBedrockPort":
+    "起動できませんでした: このサーバーには Geyser が入っていますが、空いている Bedrock ポートがないため、サーバーは起動していません。不要なサーバーから Geyser を削除するか、プラットフォーム管理者に Bedrock ポートの追加を依頼してください。",
   "dashboard.lifecycle.stopUnconfirmed":
     "サーバーホストと通信できず、停止を確認できませんでした。すでに停止処理が進んでいる可能性があります。停止の指示は有効なままで、システムが試行を続けます。",
   "dashboard.lifecycle.restartUnconfirmed":
@@ -1050,6 +1052,8 @@ export const ja: Record<TranslationKey, string> = {
     "このファイルは、エディターで開ける4 MiBを超えています。代わりにダウンロードしてください。",
   "files.error.readTooLargeRunning":
     "このファイルは、エディターで開ける4 MiBを超えています。サーバーを停止してから、ダウンロードしてください。",
+  "files.error.extractNoAnswer":
+    "応答がなかったため、ファイルはまだ展開中の可能性があります。大きなアーカイブでは数分かかることがあります。もう一度試す前に、ページを再読み込みしてこのフォルダーを確認してください。",
   "files.error.generic": "問題が発生しました。もう一度お試しください。",
   "files.dropZone": "ここにファイルをドロップしてアップロード",
   "files.selectAll": "すべて選択",

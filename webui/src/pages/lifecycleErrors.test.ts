@@ -596,15 +596,25 @@ describe("lifecycleErrorMessage", () => {
   });
 
   // A start that could not write a player-group change it owed into the
-  // server's files: nothing was started.
-  it("maps a 503 seed_failed on start to the player-group message", () => {
+  // server's files, or finish an interrupted restore: nothing was started.
+  it("maps a 503 seed_failed on start to the message on the server's files", () => {
     const error = new ApiError(503, { reason: "seed_failed" });
     const key = lifecycleErrorMessage(error, "start");
     expect(key).toBe("dashboard.lifecycle.seedFailed");
     expect(en[key]).toMatch(
-      /^Could not start: a change to the server's player groups/,
+      /^Could not start: the server's files could not be brought up to date/,
     );
-    expect(ja[key]).toMatch(/^起動できませんでした: プレイヤーグループの変更/);
+    expect(ja[key]).toMatch(/^起動できませんでした: サーバーのファイルを/);
+  });
+
+  // A start that had to finish an interrupted restore of Geyser, with every
+  // Bedrock port in use: the storage is not to blame.
+  it("maps a 503 bedrock_port_range_exhausted on start to the port message", () => {
+    const error = new ApiError(503, { reason: "bedrock_port_range_exhausted" });
+    const key = lifecycleErrorMessage(error, "start");
+    expect(key).toBe("dashboard.lifecycle.noBedrockPort");
+    expect(en[key]).toMatch(/^Could not start: .* no Bedrock port is free/);
+    expect(ja[key]).toMatch(/^起動できませんでした: .*Bedrock ポート/);
   });
 
   it.each(["start", "stop", "restart"] as const)(

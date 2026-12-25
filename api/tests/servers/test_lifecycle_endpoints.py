@@ -90,6 +90,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     EulaNotAcceptedError,
     InvalidLifecycleTransitionError,
     LifecycleTransitionConflictError,
+    PortRangeExhaustedError,
     ServerBusyError,
     ServerFileStorageUnavailableError,
     ServerNotFoundError,
@@ -538,6 +539,18 @@ def test_start_owed_player_file_write_failure_is_503() -> None:
     resp = client.post(_url(uuid.uuid4(), uuid.uuid4(), "start"))
     assert resp.status_code == 503
     assert resp.json()["reason"] == "seed_failed"
+
+
+def test_start_that_finds_no_bedrock_port_is_503_bedrock_port_range_exhausted() -> None:
+    # The start had an interrupted restore of Geyser to finish.
+    app = _app(
+        member=True,
+        allow=True,
+        start=_FakeUseCase(error=PortRangeExhaustedError("19132-19132")),
+    )
+    resp = _client(app).post(_url(uuid.uuid4(), uuid.uuid4(), "start"))
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "bedrock_port_range_exhausted"
 
 
 def test_start_store_outage_is_503() -> None:

@@ -951,7 +951,8 @@ async def test_restore_checks_the_lock_again_before_committing_the_plugin_rows()
         await restore(community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id)
 
     assert isinstance(exc_info.value.cause, LifecycleLockLostError)
-    assert lost_uow.commits == held_uow.commits - 1
+    # Neither the rows' commit nor the one that ends the restore.
+    assert lost_uow.commits == held_uow.commits - 2
 
 
 def _delete_server_case() -> tuple[

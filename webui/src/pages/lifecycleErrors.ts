@@ -249,18 +249,22 @@ const SPECIFIC_503_MESSAGE: Record<string, TranslationKey> = {
   // released nothing, since the Worker may still come back with the server
   // running.
   worker_not_yet_reconnected: "dashboard.lifecycle.stopWorkerNotYetReconnected",
-  // The next two are start-only: of the lifecycle routes this mapping serves,
+  // The next three are start-only: of the lifecycle routes this mapping serves,
   // only start touches the server's files. The header Export's mint does too,
-  // and words its own (exportErrorMessage). Both are raised before the
+  // and words its own (exportErrorMessage). All are raised before the
   // desired-state flip, so nothing started and a retry repeats the step.
   //
   // The start's EULA read or `accept_eula` write found the storage that holds
   // the server's files unavailable.
   storage_unavailable: "dashboard.lifecycle.storageUnavailable",
   // The start could not write a player-group change the server was owed into
-  // its ops.json or whitelist.json. Not the create wizard's `seed_failed`
+  // its ops.json or whitelist.json, or finish the steps an interrupted backup
+  // restore had left. Not the create wizard's `seed_failed`
   // message: here the server is intact, so no delete is owed.
   seed_failed: "dashboard.lifecycle.seedFailed",
+  // One of those steps gives a restored Geyser its Bedrock port, and every one
+  // is in use. The files are fine, so the message names the port.
+  bedrock_port_range_exhausted: "dashboard.lifecycle.noBedrockPort",
 };
 
 // The 503 counterpart of VERB_SPECIFIC_409_MESSAGE, consulted the same way and
@@ -294,8 +298,8 @@ const SPECIFIC_503_MESSAGE: Record<string, TranslationKey> = {
 // re-sent, so that string is conditional ("if it stays down", "as long as the
 // host stays connected") rather than a promise to bring the server back.
 //
-// `no_eligible_worker`, `jar_unavailable`, `storage_unavailable` and
-// `seed_failed` are absent: all are raised by StartServer before any intent is
+// `no_eligible_worker`, `jar_unavailable`, `storage_unavailable`,
+// `seed_failed` and `bedrock_port_range_exhausted` are absent: all are raised by StartServer before any intent is
 // committed, so nothing is ever pending.
 const VERB_SPECIFIC_503_MESSAGE: Record<
   string,

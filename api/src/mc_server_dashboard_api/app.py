@@ -226,7 +226,9 @@ from mc_server_dashboard_api.servers.api import schedules as server_schedules
 from mc_server_dashboard_api.servers.api import servers
 from mc_server_dashboard_api.servers.application.backups import (
     CreateBackup,
+    FinishInterruptedRestores,
     PruneScheduledBackups,
+    RestoreBackup,
     RetentionPrunes,
 )
 from mc_server_dashboard_api.servers.application.bedrock_sweep import (
@@ -291,6 +293,12 @@ from mc_server_dashboard_api.servers.domain.errors import (
 )
 from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.store_capacity import StoreCapacity
+from mc_server_dashboard_api.servers.domain.value_objects import (
+    CommunityId as ServersCommunityId,
+)
+from mc_server_dashboard_api.servers.domain.value_objects import (
+    ServerId as ServersServerId,
+)
 from mc_server_dashboard_api.storage.adapters.capacity import (
     SeaweedVolumeCapacityProbe,
     StatvfsCapacityProbe,
@@ -916,6 +924,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # gate is on, allocate bedrock_port for every server that already has
         # an installed, enabled Geyser but no port (installed while the gate
         # was off). Idempotent and runs once at startup.
+        bedrock_range: PortRange | None = None
         if settings.relay.enabled and settings.relay.bedrock_enabled:
             bedrock_range = PortRange(
                 start=settings.ports.bedrock_range_start,
@@ -927,6 +936,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 port_range=bedrock_range,
                 clock=ServersSystemClock(),
             )()
+
+        # Finishes the steps of a restore a killed API left, for each use on a unit of
+        # work of its own: the pass below, and a start of a server the pass has not
+        # finished.
+        async def finish_restore(
+            community_id: ServersCommunityId, server_id: ServersServerId
+        ) -> None:
+            await RestoreBackup(
+                uow=ServersUnitOfWork(create_session_factory(engine)),
+                backup_store=StorageBackupStoreAdapter(storage=storage),
+                lifecycle_lock=PgLifecycleLock(engine=engine),
+                file_store=StorageFileStoreAdapter(storage=storage),
+                cache=plugin_cache_store,
+                clock=ServersSystemClock(),
+                bedrock_port_range=bedrock_range,
+                public_base_url=settings.server.public_base_url or "",
+            ).finish(community_id, server_id)
+
+        # Beside the API's work, not before it: a large plugin set takes a while to
+        # read, and a start of a server whose steps are still owed runs them itself.
+        finish_restores_task = asyncio.create_task(
+            FinishInterruptedRestores(
+                uow=ServersUnitOfWork(create_session_factory(engine)),
+                finish=finish_restore,
+            )()
+        )
         # Drain intent outlives an API restart: seed the registry
         # with the persisted drained set before the gRPC server below can accept
         # a registration, so a drained Worker re-registers DRAINING. Workers
@@ -1353,6 +1388,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                             )
                         ),
                         max_memory_limit_mb=settings.memory_limit.max_mb,
+                        finish_restore=finish_restore,
                     ),
                     stop_server=StopServer(
                         uow=ServersUnitOfWork(
@@ -1512,6 +1548,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         )
                     ),
                     max_memory_limit_mb=settings.memory_limit.max_mb,
+                    finish_restore=finish_restore,
                 ),
                 make_stop_server=lambda: StopServer(
                     uow=ServersUnitOfWork(
@@ -1685,6 +1722,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # they read are torn down below.
             if metrics_listener is not None:
                 await metrics_listener.stop()
+            finish_restores_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await finish_restores_task
             prune_attempts_task.cancel()
             with suppress(asyncio.CancelledError):
                 await prune_attempts_task
