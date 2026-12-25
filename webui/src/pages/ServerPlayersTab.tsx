@@ -192,6 +192,7 @@ function GroupsView({ communityId, serverId, can }: PlayersTabProps) {
 
   const attachedGroups = attachedState.data;
   const attachedIds = new Set(attachedGroups.map((g) => g.id));
+  const communityState = classifyQueryResult(community);
   const communityGroups = community.data ?? [];
   const candidates = communityGroups.filter((g) => !attachedIds.has(g.id));
   const busy = attach.isPending || detach.isPending;
@@ -229,10 +230,12 @@ function GroupsView({ communityId, serverId, can }: PlayersTabProps) {
       {canManage && (
         <div className="card">
           <h2>{t("players.attachHeading")}</h2>
-          {community.isPending ? (
+          {communityState.kind === "pending" ? (
             // Until the community's groups resolve, the empty-state copy below
             // would misreport "no groups".
             <p className="sub">{t("players.loading")}</p>
+          ) : communityState.kind === "error" ? (
+            <p className="field-error">{t("players.loadError")}</p>
           ) : candidates.length === 0 ? (
             <p className="sub">
               {communityGroups.length === 0
