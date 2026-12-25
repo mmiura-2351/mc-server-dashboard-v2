@@ -107,8 +107,12 @@ function applyNoun(text: string, noun: ContentNoun): string {
 }
 
 /** The inline text of a read that failed, worded as the tab's toasts are. */
-function readErrorText(error: unknown, noun: ContentNoun): string {
-  return applyNoun(t(pluginErrorPresentation(error, "catalog")), noun);
+function readErrorText(
+  error: unknown,
+  noun: ContentNoun,
+  operation: PluginJarOperation,
+): string {
+  return applyNoun(t(pluginErrorPresentation(error, operation)), noun);
 }
 
 /** Map a manifest mod id to a friendly plugin name, falling back to the id. */
@@ -695,7 +699,7 @@ export function ServerPluginsTab({
           // An apply that stopped partway keeps the deps it installed: refetch
           // so they show.
           onError={(error) => {
-            onError(error);
+            showError(error, "browse");
             refresh();
           }}
         />
@@ -890,7 +894,11 @@ function DependenciesView({
   // background refetch retains `data`, so the cached list keeps rendering
   // through transient API blips.
   if (queryState.kind === "error") {
-    return <p className="field-error">{readErrorText(query.error, noun)}</p>;
+    return (
+      <p className="field-error">
+        {readErrorText(query.error, noun, "catalog")}
+      </p>
+    );
   }
   const deps = queryState.data.dependencies;
   if (deps.length === 0) {
@@ -1188,7 +1196,7 @@ function PluginResolveModal({
               all-clear for a plan that found nothing to do. */}
           {planMutation.isError && (
             <p className="field-error">
-              {readErrorText(planMutation.error, noun)}
+              {readErrorText(planMutation.error, noun, "browse")}
             </p>
           )}
 
@@ -1505,7 +1513,9 @@ function SearchResults({
   // through transient API blips.
   if (searchState.kind === "error") {
     return (
-      <p className="field-error">{readErrorText(searchQuery.error, noun)}</p>
+      <p className="field-error">
+        {readErrorText(searchQuery.error, noun, "browse")}
+      </p>
     );
   }
   const hits = searchState.data.hits;
@@ -1636,7 +1646,9 @@ function ProjectDetailModal({
         <p className="sub">{applyNoun(t("plugins.loading"), noun)}</p>
       )}
       {detailQuery.isError && (
-        <p className="field-error">{readErrorText(detailQuery.error, noun)}</p>
+        <p className="field-error">
+          {readErrorText(detailQuery.error, noun, "browse")}
+        </p>
       )}
       {detailQuery.data !== undefined && (
         <>
