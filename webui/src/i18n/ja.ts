@@ -136,6 +136,8 @@ export const ja: Record<TranslationKey, string> = {
     "サーバーはまだWorkerに割り当てられています。切り離されるまで待ってから、もう一度お試しください。",
   "common.deletionIncomplete":
     "このサーバーは削除が完了していないため、変更も起動もできません。もう一度削除してください。",
+  "common.insufficientStorage":
+    "プラットフォームの一時ディスク領域が不足しているため、何も保存されませんでした。プラットフォーム管理者に空き容量の確保を依頼してください。",
   "common.serverHeld.busy":
     "サーバーホストがこのサーバーの別の処理で使用中のため最終スナップショットを取れず、サーバーは切り離されないままです。最終スナップショットは自動で再試行されます。成功するまで待ってから、もう一度お試しください。",
   "common.serverHeld.unavailable":
@@ -331,6 +333,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.loading": "サーバーを読み込んでいます…",
   "serverDetail.loadError":
     "このサーバーを読み込めませんでした。更新してみてください。",
+  "serverDetail.noRead": "このサーバーを表示する権限がありません。",
   "serverDetail.notFound.title": "サーバーが見つかりません",
   "serverDetail.notFound.body":
     "このサーバーは存在しないか、あなたはこのコミュニティのメンバーではありません。",
@@ -2138,8 +2141,8 @@ export const ja: Record<TranslationKey, string> = {
     "このサーバーはもう存在しないか、アクセスできなくなっています。",
   "plugins.error.jarMissing":
     "{noun}の保存済みファイルが見つかりません。{noun}を削除して、もう一度インストールしてください。",
-  "plugins.error.workerUnavailable":
-    "サーバーエージェントが切断されています。しばらくしてから再度お試しください。",
+  "plugins.error.noCacheStore":
+    "このダッシュボードのストレージには{noun}のキャッシュがないため、{nouns}のインストール・変更・ダウンロードはできません。プラットフォーム管理者に相談してください。",
   "plugins.error.storageUnavailable":
     "現在ストレージを利用できないため、操作を完了できませんでした。しばらくしてから再度お試しください。",
   "plugins.error.uploadBusy":
@@ -2249,11 +2252,18 @@ export const ja: Record<TranslationKey, string> = {
     "リソースパックをアップロードできませんでした。",
   "resourcePacks.error.invalidFilename":
     "このファイル名はリソースパックに使用できません。制御文字や / \\ を含まず、長すぎない名前に変更して、再度アップロードしてください。",
+  "resourcePacks.error.notZip":
+    "リソースパックのファイル名は .zip で終わる必要があります。",
+  "resourcePacks.error.invalidPack":
+    "このファイルはリソースパックとして受け付けられませんでした。読み取り可能な ZIP ファイルで、有効な pack.mcmeta を含み、ファイルとフォルダーが合わせて 10,000 個以下、展開後のサイズが 512 MiB 以下である必要があります。",
   "resourcePacks.error.invalidDisplayName":
     "この表示名は使用できません。制御文字を含まない200文字以内の名前を入力してください。",
   "resourcePacks.error.deleteFailed": "リソースパックを削除できませんでした。",
   "resourcePacks.error.inUse":
     "このリソースパックは1つ以上のサーバーに割り当てられているため、削除できません。",
+  "resourcePacks.error.gone": "そのリソースパックはもう存在しません。",
+  "resourcePacks.error.noStore":
+    "このダッシュボードのストレージにはリソースパックを保存できません。プラットフォーム管理者に相談してください。",
   "resourcePacks.error.downloadFailed":
     "リソースパックをダウンロードできませんでした。",
   "resourcePacks.error.storageUnavailable":
@@ -2285,6 +2295,8 @@ export const ja: Record<TranslationKey, string> = {
     "リソースパックの割り当てを解除しました。",
   "serverDetail.resourcePack.assignError":
     "リソースパックを割り当てできませんでした。",
+  "serverDetail.resourcePack.gone":
+    "リソースパックかサーバーがもう存在しないか、パックの割り当てがすでに解除されています。",
   "serverDetail.resourcePack.unassignError":
     "リソースパックの割り当てを解除できませんでした。",
   "serverDetail.resourcePack.storageUnavailable":

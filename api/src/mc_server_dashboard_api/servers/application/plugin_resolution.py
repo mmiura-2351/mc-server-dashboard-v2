@@ -17,8 +17,8 @@ Classification of each required dependency:
   project id, is satisfied by an installed plugin with that ``source_project_id``,
   or by one whose manifest id is the project's slug, as a jar uploaded by hand has.
 * ``needs_enable`` -- an enabled plugin, or an import, requires the dep, and
-  only disabled plugins provide it. A disabled jar is ``<name>.jar.disabled``,
-  which the loader does not load. The entry names those plugins
+  only disabled plugins provide it, or have a copy in the range. A disabled jar is
+  ``<name>.jar.disabled``, which the loader does not load. The entry names those plugins
   (``disabled_providers``); the user enables one, and apply never imports the dep.
   A disabled plugin's own requirements are judged against every plugin, enabled or
   not, as the validator judges them.
@@ -754,7 +754,7 @@ def _has_dep(
 
     if not dep.is_catalog_edge:
         return dep.identifier in (
-            provided.enabled_ids if enabled else provided.versions
+            provided.enabled_versions if enabled else provided.versions
         )
     return provides_dependency(
         provided, dep.identifier, dep.slugs, enabled=enabled
@@ -858,11 +858,12 @@ def _installed_entry(
     dep: _FrontierDep,
     needs: list[_Need],
     installed: _Installed,
+    range_loader: str,
     project: CatalogProject | None = None,
 ) -> ResolutionEntry:
     """The entry for a dep with no :func:`_unmet_needs`.
 
-    ``needs_enable`` when an enabled requirer has only disabled copies.
+    ``needs_enable`` when the enabled requirers are not met by an enabled copy.
     """
 
     disabled_providers: tuple[str, ...] = ()
@@ -870,13 +871,18 @@ def _installed_entry(
         (installed.on_server, [need for need in needs if need.on_server]),
         (installed.on_player, [need for need in needs if need.on_player]),
     ):
-        if disabled_providers or not any(
-            need.enabled and not _has_dep(provided, dep, project, enabled=True)
-            for need in together
-        ):
+        ranges = [need.version_range for need in together if need.enabled]
+        if disabled_providers or not ranges:
             continue
         if not dep.is_catalog_edge:
-            disabled_providers = provided.disabled_by_id[dep.identifier]
+            if not provided.satisfies(
+                dep.identifier, ranges, range_loader, enabled=True
+            ):
+                disabled_providers = provided.disabled_in(
+                    dep.identifier, ranges, range_loader
+                )
+            continue
+        if _has_dep(provided, dep, project, enabled=True):
             continue
         names = provided.disabled_providers(dep.identifier, dep.slugs)
         if project is not None:
@@ -1269,7 +1275,7 @@ async def resolve_closure(
             dep_needs += [need for key, need in import_needs if key == dep.key]
             unmet = _unmet_needs(dep, dep_needs, installed, range_loader)
             if not unmet:
-                level.append(_installed_entry(dep, dep_needs, installed))
+                level.append(_installed_entry(dep, dep_needs, installed, range_loader))
                 continue
             if dep.depth >= MAX_RESOLUTION_DEPTH:
                 dep = replace(dep, version_range=_joined(_ranges(unmet)))
@@ -1290,7 +1296,9 @@ async def resolve_closure(
                 )
                 if not unmet:
                     level.append(
-                        _installed_entry(dep, dep_needs, installed, found.project)
+                        _installed_entry(
+                            dep, dep_needs, installed, range_loader, found.project
+                        )
                     )
                     continue
                 copies = _copies_of_project(plugins, dep, found.project)
@@ -1326,7 +1334,7 @@ async def resolve_closure(
                     moved = replace(dep, version_range=_joined(_ranges(unmet)))
                     level.append(_move_entry(moved, to_move))
                 else:
-                    entry = _installed_entry(dep, dep_needs, installed)
+                    entry = _installed_entry(dep, dep_needs, installed, range_loader)
                     if entry.status == "needs_enable":
                         level.append(entry)
                 if left_out:
@@ -1583,24 +1591,36 @@ def _block_and_prune(
             )
         }
 
+    def only_for_others(idx: int, blocked: set[int], clashes: set[int]) -> bool:
+        """Whether the import is not in the plan once the other ``clashes`` are gone."""
+
+        added_id = _entry_added_id(entries[idx])
+        same = {i for i, e in enumerate(entries) if _entry_added_id(e) == added_id}
+        return same <= _with_orphans(entries, blocked | (clashes - same), requirers)
+
     blocked = _with_orphans(entries, set(), requirers)
     conflicting: set[int] = set()
     while True:
         needed = _needed(entries, needs, requirers, blocked)
-        # What an installed plugin rules out goes first: it is blocked whatever else
-        # is, so it blocks no other import.
-        import_edges = with_installed
-        found = clashing(blocked, needed, import_edges)
-        if not found:
-            import_edges = import_incompatible_edges
-            found = clashing(blocked, needed, import_edges)
-        if not found:
+        clashes = clashing(blocked, needed, import_incompatible_edges)
+        if not clashes:
             break
         # One may be in a place only for others that are blocked with it. It is judged
         # again without them.
-        gone = _with_orphans(entries, blocked | found, requirers)
+        gone = _with_orphans(entries, blocked | clashes, requirers)
         without = _needed(entries, needs, requirers, gone)
-        found = found & clashing(blocked, without, import_edges) or found
+        # What an installed plugin rules out goes first: it is blocked whatever else
+        # is, so it blocks no other import.
+        found = (
+            clashing(blocked, without, with_installed)
+            or {
+                idx
+                for idx in clashing(blocked, needed, with_installed)
+                if only_for_others(idx, blocked, clashes)
+            }
+            or clashes & clashing(blocked, without, import_incompatible_edges)
+            or clashes
+        )
         conflicting |= found
         blocked = _with_orphans(entries, blocked | found, requirers)
 
@@ -1625,27 +1645,23 @@ def _with_orphans(
     blocked: set[int],
     requirers: dict[tuple[DependencyKind, str], set[str | None]],
 ) -> set[int]:
-    """``blocked`` with every entry that only blocked imports require."""
+    """``blocked`` with every entry that only blocked imports require.
 
-    blocked = set(blocked)
-    while True:
-        added_ids = {
-            added_id
-            for idx, entry in enumerate(entries)
-            if idx not in blocked and (added_id := _entry_added_id(entry)) is not None
-        }
-        orphans = {
-            idx
-            for idx, entry in enumerate(entries)
-            if idx not in blocked
-            and not any(
-                req is None or req in added_ids
-                for req in requirers[(entry.kind, entry.dep_identifier)]
-            )
-        }
-        if not orphans:
-            return blocked
-        blocked |= orphans
+    What is left is reached from an installed plugin through imports that are left: two
+    imports that need each other do not keep each other in the plan.
+    """
+
+    left: set[int] = set()
+    present: set[str | None] = {None}
+    while more := {
+        idx
+        for idx, entry in enumerate(entries)
+        if idx not in blocked | left
+        and requirers[(entry.kind, entry.dep_identifier)] & present
+    }:
+        left |= more
+        present |= {_entry_added_id(entries[idx]) for idx in more}
+    return set(range(len(entries))) - left
 
 
 def _clashing_imports(

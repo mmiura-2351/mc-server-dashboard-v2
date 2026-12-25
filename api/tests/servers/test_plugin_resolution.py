@@ -1417,6 +1417,41 @@ class TestResolveCatalogDeps:
                 for dep in ("fabric-api", "P7dR8mSH")
             }
 
+    async def test_a_disabled_copy_in_range_is_enabled_beside_one_that_is_not(
+        self,
+    ) -> None:
+        server = _server()
+        app = _plugin(
+            server_id=server.id,
+            mod_identifier="app",
+            dependencies=[_dep("lib", version_range=">=2.0.0")],
+        )
+        libs = [
+            _plugin(
+                server_id=server.id,
+                mod_identifier="lib",
+                version=version,
+                display_name=f"lib {version}",
+                enabled=enabled,
+            )
+            for version, enabled in (
+                ("1.0.0", True),
+                ("1.5.0", False),
+                ("2.0.0", False),
+            )
+        ]
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=[app, *libs],
+            catalog=FakeCatalogProvider(),
+        )
+
+        assert [(e.status, e.disabled_providers) for e in plan.entries] == [
+            ("needs_enable", ("lib 2.0.0",))
+        ]
+
     @pytest.mark.parametrize("order", [1, -1], ids=["old-first", "app-first"])
     async def test_a_disabled_requirers_range_does_not_replace_a_copy_to_enable(
         self, order: int
@@ -2318,6 +2353,83 @@ class TestResolveIncompatibleCatalogEdges:
             "a": (False, False),
             "b": (True, True),
         }
+
+    @pytest.mark.parametrize(
+        ("side", "other"),
+        [
+            pytest.param("server", "client", id="on-the-server"),
+            pytest.param("client", "server", id="on-players-machines"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        "needed",
+        [
+            # Only x puts q in the place where brk breaks it. x and y rule each other
+            # out, so q is not there.
+            pytest.param("q", id="needed-elsewhere"),
+            # Nothing but x needs q, so q is there with a conflict or not at all: it
+            # does not count against z.
+            pytest.param("z", id="needed-by-x-alone"),
+        ],
+    )
+    async def test_an_import_in_place_only_for_another_is_judged_with_that_one(
+        self, needed: str, side: PluginSide, other: PluginSide
+    ) -> None:
+        server = _server()
+        installed: list[tuple[str, PluginSide, dict[str, object]]] = [
+            ("brk", side, _dep("q", conflict=True)),
+            ("m0", "both", _dep("x")),
+            ("m1", "both", _dep("y")),
+            ("m2", other, _dep(needed)),
+        ]
+        plugins = [
+            replace(
+                _plugin(server_id=server.id, mod_identifier=mod_id, dependencies=[dep]),
+                side=runs_on,
+            )
+            for mod_id, runs_on, dep in installed
+        ]
+        catalog = FakeCatalogProvider()
+        for slug, target, dependency_type in (
+            ("x", "Q", "required"),
+            ("y", "X", "incompatible"),
+            ("z", "Q", "incompatible"),
+            ("q", None, ""),
+        ):
+            catalog.seed_project(
+                replace(
+                    _project(project_id=slug.upper(), slug=slug),
+                    client_side="unsupported"
+                    if (slug, side) == ("q", "client")
+                    else "required",
+                    server_side="unsupported"
+                    if (slug, side) == ("q", "server")
+                    else "required",
+                ),
+                versions=[
+                    _version(
+                        version_id=slug,
+                        dependencies=[
+                            CatalogDependency(
+                                version_id=None,
+                                project_id=target,
+                                dependency_type=dependency_type,
+                            )
+                        ]
+                        if target
+                        else [],
+                    )
+                ],
+            )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=plugins,
+            catalog=catalog,
+        )
+
+        assert [e.dep_identifier for e in plan.entries if not e.blocked] == [needed]
 
     @pytest.mark.parametrize("on_modrinth", [False, True])
     @pytest.mark.parametrize(
@@ -3302,6 +3414,53 @@ class TestBlockedModDepNoise:
         ] == [
             ("fabric-api", "needs_import", True, True),
             ("DEEPLIB", "needs_import", True, False),
+        ]
+
+    async def test_deps_of_a_blocked_import_that_need_each_other_are_blocked(
+        self,
+    ) -> None:
+        # brk blocks top, which alone brings in c1 and c2.
+        server = _server()
+        catalog = FakeCatalogProvider()
+        for slug, dep in (("top", "C1"), ("c1", "C2"), ("c2", "C1")):
+            catalog.seed_project(
+                _project(project_id=slug.upper(), slug=slug),
+                versions=[
+                    _version(
+                        version_id=slug,
+                        dependencies=[
+                            CatalogDependency(
+                                version_id=None,
+                                project_id=dep,
+                                dependency_type="required",
+                            )
+                        ],
+                    )
+                ],
+            )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=[
+                _plugin(
+                    server_id=server.id,
+                    mod_identifier="brk",
+                    dependencies=[_dep("top", conflict=True)],
+                ),
+                _plugin(
+                    server_id=server.id,
+                    mod_identifier="m1",
+                    dependencies=[_dep("top")],
+                ),
+            ],
+            catalog=catalog,
+        )
+
+        assert [(e.dep_identifier, e.blocked, e.conflicting) for e in plan.entries] == [
+            ("top", True, True),
+            ("C1", True, False),
+            ("C2", True, False),
         ]
 
     @pytest.mark.parametrize("child_conflicts", [False, True])

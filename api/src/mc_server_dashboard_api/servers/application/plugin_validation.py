@@ -28,7 +28,8 @@ Five finding kinds:
   it has to be met wherever its plugin loads.
 * ``version_unsatisfied`` -- the dependency's target id **is** present, but no
   version a copy of it declares (``provided_versions``) satisfies the required
-  ``version_range``. A loader loads one copy of an id, so it is listed too, with
+  ``version_range``. A disabled plugin's copy does not count for an enabled one's
+  dependency. A loader loads one copy of an id, so it is listed too, with
   ``exclusive_ranges`` set, when each requirement is met by some copy but no one copy
   meets those of all the plugins loaded in one place (:func:`loaded_together`). The
   range is evaluated by
@@ -233,8 +234,9 @@ def _required_dep_findings(
                 (
                     place
                     for place in provided_to(plugin)
-                    if (plugin.enabled and target not in place.enabled_ids)
-                    or not place.satisfies(target, [version_range], loader)
+                    if not place.satisfies(
+                        target, [version_range], loader, enabled=plugin.enabled
+                    )
                 ),
                 None,
             )
@@ -242,8 +244,8 @@ def _required_dep_findings(
                 continue
             # An enabled plugin's dependency that only disabled plugins provide
             # is missing, and its range is not compared.
-            only_disabled = plugin.enabled and target not in provided.enabled_ids
-            if target not in provided.versions or only_disabled:
+            present = provided.enabled_versions if plugin.enabled else provided.versions
+            if target not in present:
                 missing.append(
                     MissingDependency(
                         mod_id=plugin.mod_identifier,
@@ -258,8 +260,8 @@ def _required_dep_findings(
                     mod_id=plugin.mod_identifier,
                     depends_on=target,
                     version_range=version_range,
-                    # Every copy's version: none of them is in the range.
-                    present_version=", ".join(provided.versions[target] or ()),
+                    # The version of every copy that counts: none is in the range.
+                    present_version=", ".join(present[target] or ()),
                 )
             )
     return missing, unsatisfied
@@ -301,7 +303,7 @@ def _exclusive_ranges(
             if not plugin.mod_identifier:
                 continue
             for target, version_range in _requirements(plugin):
-                versions = provided.versions.get(target) or ()
+                versions = provided.enabled_versions.get(target) or ()
                 accepted = {
                     version
                     for version in versions
@@ -314,7 +316,7 @@ def _exclusive_ranges(
         for target, needs in requirers.items():
             if set.intersection(*(accepted for _, _, accepted in needs)):
                 continue
-            versions = provided.versions[target] or ()
+            versions = provided.enabled_versions[target] or ()
             for mod_id, version_range, accepted in needs:
                 if len(accepted) < len(versions):
                     finding = VersionUnsatisfied(

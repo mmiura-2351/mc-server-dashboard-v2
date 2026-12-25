@@ -21,6 +21,7 @@ import { type TranslationKey, t } from "../i18n/index.ts";
 import { supportsResourcePackOptions } from "../mcVersion.ts";
 import type { Can } from "../permissions/useCan.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
+import { serverKey } from "./serverKey.ts";
 import {
   atRestWriteRefusal,
   finalSnapshotRefusal,
@@ -48,6 +49,10 @@ function resourcePackErrorMessage(
       return "serverDetail.error.notStopped";
     // A change the stop's Worker still holds the server for.
     if (error.reason === "server_assigned") return "common.serverAssigned";
+    if (error.reason === "server_busy") return "serverDetail.error.serverBusy";
+    if (error.reason === "deletion_incomplete")
+      return "common.deletionIncomplete";
+    if (error.reason === "not_found") return "serverDetail.resourcePack.gone";
     // Writing or reading server.properties failed, and the same action is safe
     // to retry: seed_failed for the assign's write, after the assignment
     // committed, storage_unavailable for the reads and the unassign's write,
@@ -68,6 +73,22 @@ function resourcePackErrorMessage(
   return fallback;
 }
 
+// On a 404 the pack, its assignment or the server is gone: reads all three
+// again. The server page then says so if it is the server.
+function useRefreshIfGone(communityId: string, serverId: string) {
+  const queryClient = useQueryClient();
+  return (error: unknown) => {
+    if (!(error instanceof ApiError) || error.reason !== "not_found") return;
+    for (const queryKey of [
+      ["resource-packs"],
+      assignmentKey(communityId, serverId),
+      serverKey(communityId, serverId),
+    ]) {
+      void queryClient.invalidateQueries({ queryKey });
+    }
+  };
+}
+
 export function ServerResourcePackSection({
   server,
   communityId,
@@ -80,6 +101,7 @@ export function ServerResourcePackSection({
   const serverId = server.id;
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
+  const refreshIfGone = useRefreshIfGone(communityId, serverId);
   const queryClient = useQueryClient();
 
   const [assignOpen, setAssignOpen] = useState(false);
@@ -141,6 +163,7 @@ export function ServerResourcePackSection({
       if (onForbidden(error)) {
         return;
       }
+      refreshIfGone(error);
       showToast(
         t(
           resourcePackErrorMessage(
@@ -398,6 +421,7 @@ function AssignDialog({
 }) {
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
+  const refreshIfGone = useRefreshIfGone(communityId, serverId);
   const queryClient = useQueryClient();
   const [selectedId, setSelectedId] = useState(initialPackId ?? "");
   const [requirePack, setRequirePack] = useState(initialRequire ?? false);
@@ -437,6 +461,7 @@ function AssignDialog({
           queryKey: assignmentKey(communityId, serverId),
         });
       }
+      refreshIfGone(error);
       showToast(
         t(
           resourcePackErrorMessage(
@@ -450,6 +475,8 @@ function AssignDialog({
   });
 
   const packs: ResourcePackResponse[] = packsQuery.data?.resource_packs ?? [];
+  // A pack that has left the library has no option to show as selected.
+  const selectable = packs.some((pack) => pack.id === selectedId);
 
   return (
     <Modal
@@ -464,7 +491,7 @@ function AssignDialog({
           <button
             type="button"
             className="btn primary"
-            disabled={selectedId === "" || assign.isPending}
+            disabled={!selectable || assign.isPending}
             onClick={() => assign.mutate()}
           >
             {t("serverDetail.resourcePack.assignDialog.submit")}
