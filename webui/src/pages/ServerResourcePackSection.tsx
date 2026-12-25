@@ -503,6 +503,10 @@ function AssignDialog({
         <p className="sub">
           {t("serverDetail.resourcePack.assignDialog.loading")}
         </p>
+      ) : packsQuery.data === undefined ? (
+        <p className="field-error" role="alert">
+          {t("resourcePacks.loadError")}
+        </p>
       ) : packs.length === 0 ? (
         <p className="sub">
           {t("serverDetail.resourcePack.assignDialog.empty")}
