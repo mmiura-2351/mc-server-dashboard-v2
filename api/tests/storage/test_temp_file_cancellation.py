@@ -14,6 +14,7 @@ import errno
 import gc
 import gzip
 import os
+import subprocess
 import tempfile
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -25,8 +26,15 @@ from typing import Any
 import pytest
 
 from mc_server_dashboard_api.storage.adapters import object_store
-from mc_server_dashboard_api.storage.adapters.fs import _CappedTarGz, _run_spool_writer
-from mc_server_dashboard_api.storage.adapters.object_store import _spool_stream
+from mc_server_dashboard_api.storage.adapters.fs import (
+    _CappedTarGz,
+    _create_spool,
+    _run_spool_writer,
+)
+from mc_server_dashboard_api.storage.adapters.object_store import (
+    ObjectStorage,
+    _spool_stream,
+)
 from mc_server_dashboard_api.storage.domain.value_objects import (
     CommunityId,
     ServerId,
@@ -195,6 +203,48 @@ async def test_a_temp_file_made_after_its_caller_was_cancelled_is_removed(
     await _until(lambda: not os.path.exists(name) and not _fd_still_open(fd, name))
     assert not os.path.exists(name)
     assert not _fd_still_open(fd, name)
+
+
+@pytest.mark.parametrize(
+    ("prefix", "suffix"),
+    [
+        (".backup.", ".tar.gz"),
+        (".restore.", ".tar.gz"),
+        (".final.", ".tar.gz"),
+        (".fsck.", ".tar.gz"),
+        (".snapshot.", ".tar"),
+        (".jar.", ".tmp"),
+    ],
+)
+async def test_a_start_removes_the_spool_a_killed_process_left(
+    prefix: str, suffix: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    temp_dir = tmp_path / "tmp"
+    temp_dir.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp_dir))
+    own_pid = os.getpid()
+    # A process that has ended, one that still runs, and one with this process's id,
+    # which a container restarted in place repeats.
+    ended = subprocess.Popen(["true"])
+    ended.wait()
+    spools = {}
+    for name, pid in (("ended", ended.pid), ("runs", os.getppid()), ("own", own_pid)):
+        monkeypatch.setattr(os, "getpid", lambda pid=pid: pid)
+        spools[name] = await _create_spool(prefix, suffix)
+    monkeypatch.setattr(os, "getpid", lambda: own_pid)
+    unrelated = temp_dir / ".restore.txt"
+    unrelated.touch()
+
+    storage = build_harness("object", tmp_path).storage
+    assert isinstance(storage, ObjectStorage)
+    await storage.sweep()
+
+    assert set(temp_dir.iterdir()) == {spools["runs"], unrelated}
+
+    # A later pass runs while the API works, so it leaves this process's spools.
+    in_use = await _create_spool(prefix, suffix)
+    await storage.sweep()
+    assert in_use.exists()
 
 
 @pytest.mark.parametrize("op", _DISPOSALS, ids=lambda op: op.id)
