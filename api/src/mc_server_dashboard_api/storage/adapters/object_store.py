@@ -92,6 +92,7 @@ from mc_server_dashboard_api.storage.adapters.fs import (
     _stored_server_scope,
     _translating_io_faults,
     _writing_off_loop,
+    reclaim_temp_dir_spools,
 )
 from mc_server_dashboard_api.storage.adapters.object_key import (
     escape_key_name,
@@ -490,6 +491,7 @@ class ObjectStorage(Storage):
         self._max_restore_bytes = max_restore_bytes
         self._max_backup_entries = max_backup_entries
         self._seam = failure_seam or FailureSeam()
+        self._temp_dir_reclaimed = False
         self._leases: dict[str, int] = {}
         # Active-staging handles: the ``incoming/<transfer>/`` prefix of each
         # in-flight transfer is held here for the life of its handle (begin ->
@@ -787,8 +789,15 @@ class ObjectStorage(Storage):
         staging and abort its uploads. The pass therefore re-reads the owner marker
         first and is refused, with an ERROR, unless the marker names this
         installation.
+
+        Local spools: the first pass, which runs before the API serves, also removes the
+        archive spools a killed process left in the system temp dir. Later passes do
+        not: a spool of this process may be in use then.
         """
 
+        if not self._temp_dir_reclaimed:
+            self._temp_dir_reclaimed = True
+            await asyncio.to_thread(reclaim_temp_dir_spools)
         if self._ownership is not None:
             refusal = await self._ownership.refusal()
             if refusal is not None:

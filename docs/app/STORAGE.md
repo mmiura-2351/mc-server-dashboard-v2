@@ -2954,6 +2954,14 @@ store raises `NotFoundError`, which the servers seam translates to
 then records `UNREADABLE`, as the sweep does for that row, and answers the same
 409. Only a backup row that does not exist answers 404 `not_found`.
 
+**The object backend's local spools.** This backend spools whole archives in the
+API's temp directory while it works: a backup, a restore, a backup health check, a
+delete's final archive, a snapshot publish and a JAR. A spool's name carries the id
+of the process that made it. So the startup sweep removes each one whose process no
+longer runs, whatever its age, before the API serves (issue #5813). An id equal to
+the API's own counts too, since a container restarted in place repeats its process
+ids. The periodic passes leave them alone.
+
 **The fs backup fsck's staging.** The fs `check_backup_health` extracts the
 archive into a new directory in Python's default temp directory (`TMPDIR`,
 normally `/tmp`) of the process that runs it, not into the store's `incoming/`
@@ -2962,9 +2970,9 @@ only its own process's staging under `incoming/`: it would remove the CLI's
 mid-walk, and the regions not yet read would count as absent, so a corrupt
 backup would come back healthy. The directory holds up to the 8 GiB
 decompressed-size cap and is removed when the check ends; a process killed
-during the check leaves it behind, as the object backend leaves its spool.
+during the check leaves it behind.
 SIGTERM and SIGHUP leave it as SIGKILL does, and no sweep reclaims it: the
-store's sweep never looks in temp. Under the bundled compose deployment the CLI
+fs store's sweep never looks in temp. Under the bundled compose deployment the CLI
 runs in the `api` container (`docker compose exec api`, as
 [`DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 5 runs it), whose temp directory
 is `/tmp`: neither the image nor `compose.yaml` sets `TMPDIR`. So the tree stays

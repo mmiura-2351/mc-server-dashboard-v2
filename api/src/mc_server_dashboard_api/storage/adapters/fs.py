@@ -44,6 +44,7 @@ import json
 import logging
 import os
 import posixpath
+import re
 import shutil
 import stat
 import tarfile
@@ -346,12 +347,58 @@ def _translating(method: Callable[..., Any]) -> Callable[..., Any]:
     return translated
 
 
-def _make_spool(prefix: str, suffix: str, directory: Path | None) -> Path:
-    """Create an empty temp file, closing its fd before returning."""
+# A spool :func:`_make_spool` made in the system temp dir, by its process.
+_TEMP_DIR_SPOOL = re.compile(
+    r"\.(?:backup|final|fsck|jar|restore|snapshot)\.\w+\.(\d+)\.(?:tar\.gz|tar|tmp)"
+)
 
+
+def _make_spool(prefix: str, suffix: str, directory: Path | None) -> Path:
+    """Create an empty temp file, closing its fd before returning.
+
+    One in the system temp dir (no ``directory``) carries this process's id in its
+    name, so a later start can tell that a killed process left it
+    (:func:`reclaim_temp_dir_spools`).
+    """
+
+    if directory is None:
+        suffix = f".{os.getpid()}{suffix}"
     fd, name = tempfile.mkstemp(prefix=prefix, suffix=suffix, dir=directory)
     os.close(fd)
     return Path(name)
+
+
+def reclaim_temp_dir_spools() -> None:
+    """Remove the spools killed processes left in the system temp dir.
+
+    Call it before this process makes a spool: one that carries this process's id is
+    then an earlier process's, as in a container restarted in place, where the ids
+    repeat. One of another running process stays, such as an integrity sweep's beside
+    the API. One that cannot be removed is logged and left.
+    """
+
+    for path in Path(tempfile.gettempdir()).iterdir():
+        spool = _TEMP_DIR_SPOOL.fullmatch(path.name)
+        if spool is None or _is_another_running_process(int(spool[1])):
+            continue
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as exc:
+            _LOG.warning("could not remove the leftover spool %s: %s", path, exc)
+        else:
+            _LOG.info("removed the spool %s, which a killed process left", path)
+
+
+def _is_another_running_process(pid: int) -> bool:
+    if pid == os.getpid():
+        return False
+    try:
+        os.kill(pid, 0)
+    except (ProcessLookupError, OverflowError):
+        return False
+    except PermissionError:
+        pass
+    return True
 
 
 def _reclaim_orphan(
