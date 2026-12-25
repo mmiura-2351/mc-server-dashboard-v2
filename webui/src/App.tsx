@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useSyncExternalStore } from "react";
 import {
   createRoutesFromChildren,
   Navigate,
@@ -13,7 +13,7 @@ import { useSession } from "./auth/SessionProvider.tsx";
 import { useCurrentUser } from "./auth/useCurrentUser.ts";
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
 import { ToastProvider } from "./components/Toast.tsx";
-import { t } from "./i18n/index.ts";
+import { getLanguage, subscribeLanguage, t } from "./i18n/index.ts";
 import { lazyRetry } from "./lazyRetry.ts";
 import { LoginPage } from "./pages/LoginPage.tsx";
 import { NoCommunityPage } from "./pages/NoCommunityPage.tsx";
@@ -236,7 +236,14 @@ function RoutesOrNotFound({ children }: { children: ReactNode }) {
 // Routing mirroring the screen map (WEBUI_SPEC.md Section 5). Auth pages render
 // outside the shell chrome; everything else nests under AppShell behind the
 // session guard.
+//
+// `t()` reads a module-level dictionary, so `App` subscribes to the language: a
+// switch renders it again, and with it every route element, which it builds in
+// its own render. Nothing remounts, so the page keeps what is typed, open or
+// still running. A component under `memo` that calls `t()` would keep the old
+// text.
 export function App() {
+  useSyncExternalStore(subscribeLanguage, getLanguage);
   return (
     <ErrorBoundary>
       <ToastProvider>
