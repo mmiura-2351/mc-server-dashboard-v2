@@ -2176,6 +2176,56 @@ class TestResolveIncompatibleCatalogEdges:
         assert entry.blocked is True
 
     @pytest.mark.parametrize("on_modrinth", [False, True])
+    async def test_an_import_that_is_ruled_out_blocks_no_other(
+        self, on_modrinth: bool
+    ) -> None:
+        # The import a is incompatible with the import b, and brk rules b out.
+        server = _server()
+        brk = _plugin(
+            server_id=server.id,
+            mod_identifier="brk",
+            source=PluginSource.MODRINTH,
+            source_project_id="BRK",
+            dependencies=[] if on_modrinth else [_dep("b", conflict=True)],
+        )
+        app = _plugin(
+            server_id=server.id,
+            mod_identifier="app",
+            dependencies=[_dep("a"), _dep("b")],
+        )
+        catalog = FakeCatalogProvider()
+        for slug, other in (("a", "B"), ("b", "BRK" if on_modrinth else None)):
+            catalog.seed_project(
+                _project(project_id=slug.upper(), slug=slug),
+                versions=[
+                    _version(
+                        version_id=slug,
+                        dependencies=[
+                            CatalogDependency(
+                                version_id=None,
+                                project_id=other,
+                                dependency_type="incompatible",
+                            )
+                        ]
+                        if other
+                        else [],
+                    )
+                ],
+            )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=[brk, app],
+            catalog=catalog,
+        )
+
+        assert {e.dep_identifier: (e.blocked, e.conflicting) for e in plan.entries} == {
+            "a": (False, False),
+            "b": (True, True),
+        }
+
+    @pytest.mark.parametrize("on_modrinth", [False, True])
     @pytest.mark.parametrize(
         ("side", "enabled", "client_side", "server_side", "blocked"),
         [
