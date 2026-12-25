@@ -23,7 +23,10 @@ from typing import Any
 
 import pytest
 
-from mc_server_dashboard_api.servers.application.catalog_deps import ProvidedSet
+from mc_server_dashboard_api.servers.application.catalog_deps import (
+    MAX_SERVER_RANGE_CHARS,
+    ProvidedSet,
+)
 from mc_server_dashboard_api.servers.application.plugin_manifest import parse_manifest
 from mc_server_dashboard_api.servers.application.plugin_resolution import (
     resolve_closure,
@@ -2032,3 +2035,34 @@ class TestDisabledProviders:
         assert [(e.dep_identifier, e.status) for e in plan.entries] == [
             ("P7dR8mSH", "needs_enable")
         ]
+
+
+def test_ranges_past_the_bound_of_a_server_are_not_compared() -> None:
+    # Ranges that each jar may hold took seconds to compare once many jars held them.
+    fitting = MAX_SERVER_RANGE_CHARS // MAX_RANGE_CHARS
+
+    def ranged(text: str) -> str:
+        return text.ljust(MAX_RANGE_CHARS)
+
+    plugins = [
+        _plugin(
+            mod_identifier=f"m{i}",
+            mc_versions=[],
+            dependencies=[_dep("lib", required=True, version_range=ranged(f">=9.{i}"))],
+        )
+        for i in range(fitting + 2)
+    ]
+    breaks = _dep("lib", required=False, version_range=ranged("<2"))
+    breaks["conflict"] = True
+    breaker = _plugin(
+        mod_identifier="breaker", mc_versions=[ranged("<1.0")], dependencies=[breaks]
+    )
+
+    result = validate_plugin_set(
+        server_type="fabric",
+        mc_version="1.21.1",
+        plugins=[_plugin(mod_identifier="lib", mc_versions=[]), *plugins, breaker],
+    )
+
+    assert len(result.version_unsatisfied) == fitting
+    assert (result.conflicts, result.mc_mismatch) == ([], [])

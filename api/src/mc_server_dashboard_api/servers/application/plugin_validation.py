@@ -62,6 +62,7 @@ from dataclasses import dataclass, field
 
 from mc_server_dashboard_api.servers.application.catalog_deps import (
     ProvidedSet,
+    bounded_ranges,
     catalog_dep_slugs,
     incompatible_catalog_deps,
     loaded_together,
@@ -190,6 +191,7 @@ def validate_plugin_set(
 ) -> PluginValidation:
     """The checklist for a server's installed plugin set."""
 
+    plugins = bounded_ranges(plugins)
     loader = _loader_dialect(server_type)
     on_server = provided_set(server_side(plugins))
     on_player = provided_set(player_side(plugins))
@@ -385,12 +387,15 @@ def _names_that_load(
     on one name loads the others: those that each copy it accepts has.
     """
 
+    providers: dict[str, list[ServerPlugin]] = {}
+    for plugin in loaded:
+        for mod_id in ranges.keys() & {plugin.mod_identifier, *plugin.provides}:
+            providers.setdefault(mod_id, []).append(plugin)
     found: set[str] = set()
-    for required, texts in ranges.items():
+    for required, plugins in providers.items():
+        texts = ranges[required]
         copies: list[set[str]] = []
-        for plugin in loaded:
-            if required not in (plugin.mod_identifier, *plugin.provides):
-                continue
+        for plugin in plugins:
             aliases = plugin.aliases or {}
             known = plugin.provided_versions
             mods = {
@@ -443,6 +448,8 @@ def met_breaks(
                 raw_range = dep.get("version_range")
                 break_range = raw_range if isinstance(raw_range, str) else ""
                 break_ranges.setdefault(broken, {})[break_range] = None
+    if not break_ranges:
+        return set()
     must_load = {plugin.mod_identifier for plugin in loaded}.union(
         ranges,
         _names_that_load(loaded, ranges, loader),
