@@ -1324,7 +1324,7 @@ reverse lookup (`list_assignments_for_pack`).
 | `server_id` | uuid PK, FK → `server.id` | `ON DELETE CASCADE` |
 | `resource_pack_id` | uuid FK → `resource_packs.id` | |
 | `require_resource_pack` | bool | whether the client must accept the pack; default false |
-| `resource_pack_prompt` | text nullable | optional prompt message shown to the player |
+| `resource_pack_prompt` | text nullable | optional prompt message shown to the player, as typed; `server.properties` carries it as a JSON string, the form the server parses |
 | `assigned_by` | uuid | **soft reference** (no FK) |
 | `created_at` / `updated_at` | timestamptz | |
 

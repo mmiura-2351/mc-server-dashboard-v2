@@ -37,6 +37,7 @@ exactly.
 
 from __future__ import annotations
 
+import json
 import re
 import secrets
 import string
@@ -755,6 +756,18 @@ def new_server_properties(*, game_port: int, rcon_password: str) -> bytes:
     return _set_property(content, _SYNC_CHUNK_WRITES_KEY, "false")
 
 
+def _prompt_component(prompt: str) -> str:
+    """Return *prompt* as the value ``resource-pack-prompt`` takes.
+
+    The server parses the value as a JSON text component, in every version that
+    has the key (1.17 on), and runs without a prompt when it cannot. A JSON
+    string is the component that shows its text as typed. An empty prompt stays
+    an empty value, which the server reads as no prompt.
+    """
+
+    return json.dumps(prompt, ensure_ascii=False) if prompt else ""
+
+
 def set_resource_pack_properties(
     content: bytes,
     *,
@@ -766,8 +779,9 @@ def set_resource_pack_properties(
     """Return ``content`` with the resource pack keys set.
 
     ``resource-pack``, ``resource-pack-sha1``, and ``require-resource-pack`` are
-    always set. ``resource-pack-prompt`` is set only when ``prompt`` is not None;
-    otherwise the existing value (if any) is left untouched.
+    always set. ``resource-pack-prompt`` is set (:func:`_prompt_component`) only
+    when ``prompt`` is not None; otherwise the existing value (if any) is left
+    untouched.
     """
 
     content = _set_property(content, _RESOURCE_PACK_KEY, url)
@@ -776,7 +790,9 @@ def set_resource_pack_properties(
         content, _REQUIRE_RESOURCE_PACK_KEY, "true" if require else "false"
     )
     if prompt is not None:
-        content = _set_property(content, _RESOURCE_PACK_PROMPT_KEY, prompt)
+        content = _set_property(
+            content, _RESOURCE_PACK_PROMPT_KEY, _prompt_component(prompt)
+        )
     return content
 
 
@@ -1445,7 +1461,7 @@ def apply_platform_properties(
         if resource_pack.prompt is None:
             cleared = frozenset({_RESOURCE_PACK_PROMPT_KEY})
         else:
-            values[_RESOURCE_PACK_PROMPT_KEY] = resource_pack.prompt
+            values[_RESOURCE_PACK_PROMPT_KEY] = _prompt_component(resource_pack.prompt)
     return _normalize(_rewrite(content, props, values, cleared))
 
 
