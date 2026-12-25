@@ -7231,6 +7231,151 @@ describe("ServerFilesTab overwrite confirmation", () => {
     ).toBeInTheDocument();
   });
 
+  it("keeps an open question about the draft on screen until its answer when a paste asks (#5627)", async () => {
+    const { editor, queryClient } = await openReadme();
+    fireEvent.change(editor, { target: { value: "DRAFT" } });
+    for (const name of ["readme.txt", "a.zip"]) {
+      fireEvent.click(screen.getByRole("checkbox", { name }));
+    }
+    const store = mockPostFormWithProgress.getMockImplementation();
+    let sendFirst = () => {};
+    mockPostFormWithProgress
+      .mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => {
+          sendFirst = resolve;
+        });
+        await store?.();
+      })
+      .mockImplementationOnce(() => new Promise(() => {}));
+    fireEvent.keyDown(document, { key: "c", ctrlKey: true });
+    await screen.findByText(t("files.copied"));
+    fireEvent.keyDown(document, { key: "v", ctrlKey: true });
+    await overwrite();
+    await waitFor(() =>
+      expect(mockPostFormWithProgress).toHaveBeenCalledTimes(1),
+    );
+    act(() => {
+      queryClient.setQueryData(["files", "content", CID, SID, "readme.txt"], {
+        path: "readme.txt",
+        content_base64: encodeUtf8Base64("theirs"),
+      });
+    });
+    await screen.findByText(t("files.changed.title"));
+
+    // The paste reaches a.zip, which exists.
+    sendFirst();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.getByText(t("files.changed.title"))).toBeInTheDocument();
+    expect(screen.queryByText(t("files.overwrite.title"))).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    expect(
+      await screen.findByText(t("files.overwrite.body", { name: "a.zip" })),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  });
+
+  // Start a paste of readme.txt and a.zip, which both exist, and answer for the
+  // first. Returns what ends its upload, after which the paste asks about a.zip.
+  async function pasteUpToTheNextQuestion() {
+    for (const name of ["readme.txt", "a.zip"]) {
+      fireEvent.click(screen.getByRole("checkbox", { name }));
+    }
+    let sendFirst = () => {};
+    mockPostFormWithProgress
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            sendFirst = resolve;
+          }),
+      )
+      .mockImplementationOnce(() => new Promise(() => {}));
+    fireEvent.keyDown(document, { key: "c", ctrlKey: true });
+    await screen.findByText(t("files.copied"));
+    fireEvent.keyDown(document, { key: "v", ctrlKey: true });
+    await overwrite();
+    await waitFor(() =>
+      expect(mockPostFormWithProgress).toHaveBeenCalledTimes(1),
+    );
+    return async () => {
+      sendFirst();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    };
+  }
+
+  it.each<[string, () => unknown]>([
+    ["Delete", () => menuItem("a.zip", "files.contextMenu.delete")],
+    ["Rename", () => menuItem("a.zip", "files.contextMenu.rename")],
+    ["New folder", () => menuItem("a.zip", "files.contextMenu.newFolder")],
+    [
+      "the Version history",
+      () => {
+        const get = mockApi.get.getMockImplementation();
+        mockApi.get.mockImplementation((path: string) =>
+          path.includes("/files/history")
+            ? Promise.resolve({ path: "readme.txt", versions: [] })
+            : get?.(path),
+        );
+        fireEvent.click(
+          screen.getByRole("button", { name: t("files.history") }),
+        );
+      },
+    ],
+  ])(
+    "holds a paste's question back while %s is open (#5644)",
+    async (_name, open) => {
+      await openReadme();
+      const endFirst = await pasteUpToTheNextQuestion();
+      open();
+      const dialog = await screen.findByRole("dialog");
+      await endFirst();
+      expect(screen.getAllByRole("dialog")).toEqual([dialog]);
+
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(
+        await screen.findByText(t("files.overwrite.body", { name: "a.zip" })),
+      ).toBeInTheDocument();
+      expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    },
+  );
+
+  it("keeps a question about the draft that a read made moot while a paste's waits (#5644)", async () => {
+    const { editor, queryClient } = await openReadme();
+    fireEvent.change(editor, { target: { value: "DRAFT" } });
+    const endFirst = await pasteUpToTheNextQuestion();
+    const stored = mockApi.get.getMockImplementation();
+    const read = (answer: () => Promise<unknown>) =>
+      mockApi.get.mockImplementation((path: string) =>
+        path.includes("/files?path=readme.txt") ? answer() : stored?.(path),
+      );
+    read(() => Promise.reject(new ApiError(500, {})));
+    await act(() =>
+      queryClient.invalidateQueries({ queryKey: ["files", "content"] }),
+    );
+    await screen.findByText(t("files.unreadUnderDraft.title"));
+    let readAgain = () => {};
+    const succeeded = new Promise<void>((resolve) => {
+      readAgain = resolve;
+    });
+    read(async () => {
+      await succeeded;
+      return stored?.("/files?path=readme.txt");
+    });
+    await endFirst();
+    readAgain();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
+    expect(screen.queryByText(t("files.overwrite.title"))).toBeNull();
+    expect(
+      screen.getByText(t("files.unreadUnderDraft.title")),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    expect(
+      await screen.findByText(t("files.overwrite.body", { name: "a.zip" })),
+    ).toBeInTheDocument();
+    expect(editor).toHaveValue("DRAFT");
+  });
+
   // Opens the Version history of a drafted readme.txt, and its rollback confirm,
   // while an upload replaces the file.
   async function openRollbackDuringUpload() {

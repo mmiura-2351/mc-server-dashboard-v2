@@ -4,6 +4,7 @@ import { ApiError, api } from "../api/client.ts";
 import { membersKeys, rolesKeys } from "../api/communityQueryKeys.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
+import { useCurrentUser } from "../auth/useCurrentUser.ts";
 import { Modal } from "../components/Modal.tsx";
 import { SimpleConfirmDialog } from "../components/SimpleConfirmDialog.tsx";
 import { useToast } from "../components/Toast.tsx";
@@ -72,6 +73,7 @@ export function CommunityMembersTab({
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
   const queryClient = useQueryClient();
+  const { data: me } = useCurrentUser();
   const [addOpen, setAddOpen] = useState(false);
   const [removing, setRemoving] = useState<MemberResponse | null>(null);
 
@@ -83,10 +85,15 @@ export function CommunityMembersTab({
           user_id: member.user_id,
         }),
       ),
-    onSuccess: () => {
+    onSuccess: (_data, member) => {
       showToast(t("communitySettings.members.removed"), "success");
+      // A user who removed themselves is out of the community, so the caller's
+      // list, which the switcher shows, and all of this community are read again.
       queryClient.invalidateQueries({
-        queryKey: membersKeys.list(communityId),
+        queryKey:
+          member.user_id === me?.id
+            ? ["communities"]
+            : membersKeys.list(communityId),
       });
       setRemoving(null);
     },

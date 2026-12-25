@@ -440,6 +440,41 @@ describe("late authentication responses", () => {
     expect(getAccessToken()).toBe("session-B");
   });
 
+  it("a second logout that lands after another user signs in does not log them out (#5631)", async () => {
+    const pending = holdFetches();
+    const onLogout = vi.fn();
+    setHardLogoutHandler(onLogout);
+    setAccessToken("session-A");
+    const first = logout();
+    const second = logout();
+
+    pending[0](new Response(null, { status: 204 }));
+    await first;
+    signIn("session-B");
+    pending[1](new Response(null, { status: 204 }));
+    await second;
+
+    expect(getAccessToken()).toBe("session-B");
+    expect(onLogout).toHaveBeenCalledTimes(1);
+  });
+
+  it("a session that expires while the user logs out ends as a logout (#5631)", async () => {
+    const pending = holdFetches();
+    const onLogout = vi.fn();
+    setHardLogoutHandler(onLogout);
+    setAccessToken("session-A");
+    const refresh = refreshForRetry(getAuthEpoch());
+    const loggedOut = logout();
+
+    pending[0](new Response(null, { status: 401 }));
+    await refresh;
+    expect(onLogout.mock.calls).toEqual([[undefined]]);
+
+    pending[1](new Response(null, { status: 204 }));
+    await loggedOut;
+    expect(onLogout).toHaveBeenCalledTimes(1);
+  });
+
   it("a bootstrap that lands after logout does not repopulate the token", async () => {
     const pending = holdFetches();
     const restore = restoreSession();

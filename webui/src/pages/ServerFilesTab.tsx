@@ -819,7 +819,6 @@ export function ServerFilesTab({
   const [overwritePrompts, setOverwritePrompts] = useState<OverwritePrompt[]>(
     [],
   );
-  const overwritePrompt = overwritePrompts[0] ?? null;
   const overwritePromptId = useRef(0);
   const askOverwrite = useCallback(
     (fileName: string, showApplyAll = false) =>
@@ -1577,6 +1576,30 @@ export function ServerFilesTab({
     showToast,
   ]);
 
+  // The first overwrite prompt waits while any other dialog of the tab is open, so
+  // a click meant for that one never lands on Overwrite. Once on screen it stays,
+  // beside the confirm for leaving that a Back opens.
+  const tabDialogOpen =
+    discardConfirmOpen ||
+    blocker.state === "blocked" ||
+    deleting !== null ||
+    kbDeleting !== null ||
+    renaming !== null ||
+    mkdirIn !== null ||
+    moving !== null ||
+    bulkDeleting !== null ||
+    bulkMoving !== null;
+  const [viewerDialogOpen, setViewerDialogOpen] = useState(false);
+  const firstPrompt = overwritePrompts[0] ?? null;
+  const [shownPrompt, setShownPrompt] = useState<OverwritePrompt | null>(null);
+  const overwritePrompt =
+    firstPrompt === shownPrompt || !(tabDialogOpen || viewerDialogOpen)
+      ? firstPrompt
+      : null;
+  if (overwritePrompt !== shownPrompt) {
+    setShownPrompt(overwritePrompt);
+  }
+
   if (!canRead) {
     return <p className="field-error">{t("files.denied")}</p>;
   }
@@ -1795,19 +1818,10 @@ export function ServerFilesTab({
               onError={onError}
               onChangeError={onChangeError}
               onDraftChange={setHasDraft}
+              onDialogOpenChange={setViewerDialogOpen}
+              promptWaiting={overwritePrompts.length > 0}
               copy={copy}
-              otherDialogOpen={
-                discardConfirmOpen ||
-                blocker.state === "blocked" ||
-                overwritePrompt !== null ||
-                deleting !== null ||
-                kbDeleting !== null ||
-                renaming !== null ||
-                mkdirIn !== null ||
-                moving !== null ||
-                bulkDeleting !== null ||
-                bulkMoving !== null
-              }
+              otherDialogOpen={tabDialogOpen || overwritePrompt !== null}
             />
           </div>
         )}
@@ -2752,6 +2766,8 @@ function Viewer({
   onError,
   onChangeError,
   onDraftChange,
+  onDialogOpenChange,
+  promptWaiting,
   copy,
   otherDialogOpen,
 }: {
@@ -2775,6 +2791,11 @@ function Viewer({
   /** A failed rollback: it may have landed. */
   onChangeError: (error: unknown, refresh?: () => void) => void;
   onDraftChange: (hasDraft: boolean) => void;
+  /** Told whether the question about the draft or the Version history is on
+   * screen. */
+  onDialogOpenChange: (open: boolean) => void;
+  /** An overwrite prompt is on screen, or waits for a dialog to close. */
+  promptWaiting: boolean;
   /** The copy the API serves the reads from. With none a read is refused. The
    * tab reads again when the copy changes. */
   copy: "live" | "stored" | null;
@@ -2894,6 +2915,21 @@ function Viewer({
       question = "changed";
     }
   }
+  // A read may make the question on screen moot. It closes then, but not while an
+  // overwrite prompt waits to take its place under a click.
+  const [shownQuestion, setShownQuestion] = useState<typeof question>(null);
+  if (question === null && promptWaiting && draft !== null) {
+    question = shownQuestion;
+  }
+  const questionOpen = question !== null && !historyOpen && !otherDialogOpen;
+  if (shownQuestion !== (questionOpen ? question : null)) {
+    setShownQuestion(questionOpen ? question : null);
+  }
+  useEffect(() => {
+    if (!questionOpen) return;
+    onDialogOpenChange(true);
+    return () => onDialogOpenChange(false);
+  }, [questionOpen, onDialogOpenChange]);
   const discardDraft = () => {
     setDraft(null);
     if (question === "unread") {
@@ -2902,7 +2938,8 @@ function Viewer({
   };
   // The draft stays, over the content read. After a failed read there is none:
   // the next one that succeeds is judged against the same base.
-  const keepDraft = () =>
+  const keepDraft = () => {
+    setShownQuestion(null);
     setDraft(
       (current) =>
         current && {
@@ -2912,6 +2949,7 @@ function Viewer({
             : { base: content.data?.content_base64 ?? null }),
         },
     );
+  };
 
   const contentState = classifyQueryResult(content);
   // A refetch that answers 404 says the file is gone, whoever deleted it: the
@@ -3117,6 +3155,7 @@ function Viewer({
           running={running}
           held={held}
           heldReason={heldReason}
+          onOpenChange={onDialogOpenChange}
           onClose={() => setHistoryOpen(false)}
           onRolledBack={(versionId) => {
             // A version's text the drawer read, for a preview or a diff, is
@@ -3149,7 +3188,7 @@ function Viewer({
         />
       )}
       <SimpleConfirmDialog
-        open={question !== null && !historyOpen && !otherDialogOpen}
+        open={questionOpen}
         title={t(
           question === "unread"
             ? "files.unreadUnderDraft.title"
@@ -3520,6 +3559,7 @@ function HistoryDrawer({
   running,
   held,
   heldReason,
+  onOpenChange,
   onClose,
   onRolledBack,
   onChangeError,
@@ -3541,12 +3581,18 @@ function HistoryDrawer({
   held: boolean;
   /** Why it is held, shown beside the held confirm. */
   heldReason: TranslationKey;
+  /** Told that the drawer is on screen, and when it goes. */
+  onOpenChange: (open: boolean) => void;
   onClose: () => void;
   onRolledBack: (versionId: string) => void;
   onChangeError: (error: unknown, refresh?: () => void) => void;
 }) {
   const { showToast } = useToast();
   const queryClient = useQueryClient();
+  useEffect(() => {
+    onOpenChange(true);
+    return () => onOpenChange(false);
+  }, [onOpenChange]);
   const [confirming, setConfirming] = useState<string | null>(null);
   // The version selected for a read-only content preview, or `null` when the
   // preview is closed.

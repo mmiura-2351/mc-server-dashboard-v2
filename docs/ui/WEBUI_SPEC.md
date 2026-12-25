@@ -1109,7 +1109,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
    the search for a large pack. A 503 `seed_failed` opens the server, as for
    a create or import.
 5. A create, an import or a modpack creation may end after the user has left
-   its form, for another tab of the wizard too. It then opens nothing: a toast
+   its form, for another tab of the wizard or another community's wizard too,
+   which starts empty (#5632). It then opens nothing: a toast
    says how it ended, a refusal of a field included, and the server list is
    read again (#5587).
 
@@ -1574,7 +1575,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   While that folder's listing is loading or has failed, what it would replace is
   not known, so it uploads nothing and says so (#5571). A paste, a drop and an
   upload may run at once: each question is asked in turn, and its answer counts
-  only for the one that asked (#5574). Each shows a progress bar of its
+  only for the one that asked (#5574). An overwrite question waits while any
+  other dialog of the tab is open, the question about a draft included, and
+  opens once the user has closed it (#5627, #5644). Each shows a progress bar of its
   own with the file's name, and its Cancel stops that upload alone (#5625). The
   files of a drop share one bar, and a paste shows one for each file in turn;
   Cancel there also stops the files not yet sent. Every page that uploads shows
@@ -1815,7 +1818,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   username (`POST …/members {username}` — no-match is a 422
   `user_not_found` rejection, same as an unknown `user_id`, already-member is
   409 `already_member`); role chips editable inline; remove with confirm
-  (explains grant/role revocation). A chip's × removes that role. The `+` opens
+  (explains grant/role revocation). A user who removes themselves then sees the
+  community as not found, and the switcher drops it (#5628). A chip's × removes that role. The `+` opens
   a menu that checks the roles the member holds; toggling them changes nothing
   until **Apply**, and `+` again closes it without one. Either way a change is
   one `PUT …/members/{uid}/roles`, a swap of two roles included (#4097). The row
@@ -2172,7 +2176,8 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   to the caller so the user can retry. Logout and sign-in each start a new
   session epoch: a refresh or bootstrap result that crosses that boundary is
   discarded wherever it would take effect — it stores no token, sets no session
-  status, and a rejection does not log out the newer session — a 401 retry
+  status, and neither a rejection nor the late answer of a logout (#5631) logs
+  out the newer session — a 401 retry
   (REST, upload, download) happens only while the session the request was sent
   under is still current, and the single-flight mutex is scoped to one epoch.
   This is what the webui's JS guarantees: a stale response's access token is
@@ -2186,7 +2191,9 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   control; the API makes it harmless instead: logout revokes the session's whole
   rotation chain, so a successor delivered after logout is already dead and the
   newer session is at worst signed out, never authenticated as the previous user
-  (AUTH_API.md Section 4). When a session ends, by a logout or an expiry,
+  (AUTH_API.md Section 4). A session that expires while the user's own logout
+  is on its way ends as that logout (#5631). When a session ends, by a logout or
+  an expiry,
   nothing of it shows or acts any more (#5586): the query cache and the toasts
   are emptied, every upload still being sent is cancelled, and the answer of a
   request still in flight is dropped, a failure included, so it shows no toast,
