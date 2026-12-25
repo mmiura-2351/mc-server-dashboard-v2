@@ -12,6 +12,7 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 import pytest
 
@@ -388,6 +389,35 @@ async def test_update_recomputes_next_run_on_enable() -> None:
     )
     assert updated.enabled is True
     assert updated.next_run_at is not None and updated.next_run_at > _NOW
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        {"name": "renamed"},
+        {"cron": "0 4 * * *", "timezone": "UTC", "enabled": True, "name": "renamed"},
+    ],
+    ids=["name-alone", "timing-restated"],
+)
+async def test_update_that_keeps_the_timing_keeps_a_due_occurrence(
+    edit: dict[str, Any],
+) -> None:
+    uow, server = _uow()
+    schedule = _seed_schedule(
+        uow, server.id, action=ScheduleAction.BACKUP, cron="0 4 * * *"
+    )
+
+    updated = await _update(uow)(
+        community_id=_COMMUNITY,
+        server_id=server.id,
+        schedule_id=schedule.id,
+        authorize=_allow,
+        **edit,
+    )
+
+    # Due at the edit, so still owed to the runner.
+    assert updated.next_run_at == _NOW
+    assert uow.schedules.by_id[schedule.id].next_run_at == _NOW
 
 
 async def test_update_disable_clears_next_run() -> None:
