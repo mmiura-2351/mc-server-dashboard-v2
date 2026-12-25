@@ -111,9 +111,11 @@ export function AdminUsersPage() {
     null,
   );
   const [selfRevoke, setSelfRevoke] = useState(false);
-  // The user whose lifecycle mutation is in flight; its row's actions are
+  // The users whose lifecycle mutation is in flight; each one's row actions are
   // disabled until it settles so a second click can't double-fire.
-  const [pendingUserId, setPendingUserId] = useState<string | null>(null);
+  const [pendingUserIds, setPendingUserIds] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
 
   const usersQuery = useQuery({
     queryKey: ["users", "list", offset],
@@ -133,10 +135,10 @@ export function AdminUsersPage() {
     action: () => Promise<unknown>,
     successKey: TranslationKey,
   ) => {
-    if (pendingUserId !== null) {
+    if (pendingUserIds.has(userId)) {
       return;
     }
-    setPendingUserId(userId);
+    setPendingUserIds((ids) => new Set(ids).add(userId));
     try {
       await action();
       showToast(t(successKey), "success");
@@ -144,7 +146,7 @@ export function AdminUsersPage() {
     } catch (err) {
       showToast(lifecycleErrorMessage(err), "error");
     } finally {
-      setPendingUserId(null);
+      setPendingUserIds((ids) => new Set([...ids].filter((i) => i !== userId)));
     }
   };
 
@@ -256,7 +258,7 @@ export function AdminUsersPage() {
                   key={user.id}
                   user={user}
                   isSelf={user.id === me?.id}
-                  pending={pendingUserId === user.id}
+                  pending={pendingUserIds.has(user.id)}
                   onToggleActive={() => setActive(user, !user.active)}
                   onToggleAdmin={() => onToggleAdmin(user)}
                   onDelete={() => setDeleteTarget(user)}

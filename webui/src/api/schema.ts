@@ -5574,8 +5574,18 @@ export interface components {
             /** Username */
             username?: string | null;
         };
-        /** UpdateRoleRequest */
+        /**
+         * UpdateRoleRequest
+         * @description A new name, a new permission set, or both; what is left out is kept.
+         *
+         *     ``permissions`` replaces the whole set, so it needs ``expected_permissions``,
+         *     the set the caller last read. When the role holds another set by now, the
+         *     edit is refused (409 ``permissions_changed``) rather than undo the edit that
+         *     made it so. One without the other is a 422 validation error.
+         */
         UpdateRoleRequest: {
+            /** Expected Permissions */
+            expected_permissions?: string[] | null;
             /** Name */
             name?: string | null;
             /** Permissions */
