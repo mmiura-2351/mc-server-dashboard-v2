@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import type { RefObject } from "react";
 import { Link, useParams } from "react-router";
-import { api } from "../api/client.ts";
+import { ApiError, api } from "../api/client.ts";
 import { apiPath } from "../api/path.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import { useActiveCommunity } from "../permissions/ActiveCommunityProvider.tsx";
@@ -81,6 +81,7 @@ function Loaded({
   pageMounted: RefObject<boolean>;
 }) {
   const can = useCan();
+  const { communities, communitiesError } = useActiveCommunity();
   // Active tab lives in the URL hash so Back walks the tab history; #members is
   // the default and keeps a clean URL.
   const [tab, setTab] = useTabHash(TABS);
@@ -96,7 +97,17 @@ function Loaded({
   });
 
   const notFound = useGone(["communities", communityId]);
-  const queryState = classifyQueryResult(query);
+  // The read needs `community:read`, which a member may lack beside permissions
+  // that open a tab. The caller's own list then gives the community.
+  const denied = query.error instanceof ApiError && query.error.status === 403;
+  const queryState = classifyQueryResult(
+    denied && query.data === undefined
+      ? {
+          data: communities?.find((c) => c.id === communityId),
+          isError: communitiesError,
+        }
+      : query,
+  );
 
   if (notFound) {
     return <NotFound />;

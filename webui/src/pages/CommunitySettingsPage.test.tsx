@@ -153,6 +153,47 @@ describe("CommunitySettingsPage of a community that is gone (#5547)", () => {
   });
 });
 
+describe("CommunitySettingsPage without community:read (#5668)", () => {
+  beforeEach(() => {
+    setAccessToken("tok-1");
+    mockApi.get.mockReset();
+    routeGet();
+    const listed = mockApi.get.getMockImplementation();
+    mockApi.get.mockImplementation((path: string) =>
+      path === `/api/communities/${CID}`
+        ? Promise.reject(
+            new ApiError(403, {
+              reason: "forbidden",
+              permission: "community:read",
+            }),
+          )
+        : listed?.(path),
+    );
+  });
+
+  it("opens the tabs the member may use, under the name in their list", async () => {
+    mockCan = (code) => code === "member:read" || code === "member:add";
+    renderPage();
+    expect(
+      await screen.findByRole("heading", { name: "Sakura" }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", {
+        name: t("communitySettings.members.add"),
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("tells a member with no permission so, and not to refresh", async () => {
+    mockCan = () => false;
+    renderPage();
+    expect(
+      await screen.findByText(t("permissions.denied")),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(t("communitySettings.loadError"))).toBeNull();
+  });
+});
+
 describe("CommunitySettingsPage page-specific tabs (#514, #2058)", () => {
   beforeEach(() => {
     setAccessToken("tok-1");
