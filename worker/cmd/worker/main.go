@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -71,14 +72,11 @@ func main() {
 func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	logger.Info("worker configuration loaded", "config", cfg)
 
-	conn, err := dial(cfg.API, logger)
+	sysClock := clock.System{}
+	dialer, err := newSessionDialer(cfg.API, sysClock, logger)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = conn.Close() }()
-
-	sysClock := clock.System{}
-	dialer := controlplane.NewDialer(conn, cfg.API.Credential, sysClock)
 	// Reclaim any snapshot-*.tar spool a crash mid-snapshot left in the scratch root:
 	// nothing else GCs them, and each leaks a world-sized file. Run
 	// before the held-server scan, which only walks directories and never sees them.
@@ -483,8 +481,8 @@ func escapedInLog(r rune) bool {
 // the transport, which errors the Session stream and starts the run loop's
 // reconnect/backoff. Worst-case detection is Time+Timeout (~30s), symmetric
 // with the API-side liveness window (control.heartbeat_timeout_seconds,
-// default 30s). PermitWithoutStream keeps probing between Session streams
-// (reconnect backoff windows). Contract: the API server permits this cadence
+// default 30s). PermitWithoutStream also probes a connection whose Session stream
+// is not open. Contract: the API server permits this cadence
 // (grpc_server.py _keepalive_options sets min_ping_interval_without_data_ms
 // to half of Time and permits pings without calls); a faster cadence than the
 // server's floor is answered with GOAWAY ENHANCE_YOUR_CALM.
@@ -494,13 +492,57 @@ var controlPlaneKeepalive = keepalive.ClientParameters{
 	PermitWithoutStream: true,
 }
 
-// dial opens the gRPC client connection to the API control plane. A configured
-// CA file verifies the API's TLS (with optional mTLS when a client cert/key pair
+// sessionDialer opens each Session on a gRPC connection of its own, which closing
+// the Session's Transport closes. So the session loop's backoff is the only one: a
+// grpc.ClientConn that outlives a failed attempt waits out backoffs of its own, up
+// to 120 s, before it connects or resolves the API's name again, and the attempts
+// meanwhile fail without trying. The one for the name cannot be configured.
+type sessionDialer struct {
+	connect    func() (*grpc.ClientConn, error)
+	credential string
+	clock      session.Clock
+}
+
+// newSessionDialer builds the session loop's Dialer. An API endpoint or TLS
+// configuration that cannot work is an error here, at boot, not at each attempt.
+func newSessionDialer(api config.APIConfig, clock session.Clock, logger *slog.Logger) (*sessionDialer, error) {
+	connect, err := dial(api, logger)
+	if err != nil {
+		return nil, err
+	}
+	return &sessionDialer{connect: connect, credential: api.Credential, clock: clock}, nil
+}
+
+func (d *sessionDialer) Dial(ctx context.Context) (session.Transport, error) {
+	conn, err := d.connect()
+	if err != nil {
+		return nil, err
+	}
+	transport, err := controlplane.NewDialer(conn, d.credential, d.clock).Dial(ctx)
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return ownedTransport{Transport: transport, conn: conn}, nil
+}
+
+// ownedTransport is a Session's Transport with the connection it alone uses.
+type ownedTransport struct {
+	session.Transport
+	conn *grpc.ClientConn
+}
+
+func (t ownedTransport) Close() error {
+	return errors.Join(t.Transport.Close(), t.conn.Close())
+}
+
+// dial returns the function that opens a gRPC client connection to the API control
+// plane, having opened and closed one to check the endpoint. A configured CA file verifies the API's TLS (with optional mTLS when a client cert/key pair
 // is set); api.tls.insecure=true selects a plaintext dial, for local development
 // or a private network of first-party services, with a loud warning. Config
 // validation guarantees at least one of the two is set, and a set CA file wins
 // (CONFIGURATION.md Section 6.1).
-func dial(api config.APIConfig, logger *slog.Logger) (*grpc.ClientConn, error) {
+func dial(api config.APIConfig, logger *slog.Logger) (func() (*grpc.ClientConn, error), error) {
 	var creds credentials.TransportCredentials
 	if api.TLS.CAFile == "" {
 		logger.Warn("dialing the API control plane WITHOUT TLS (api.tls.insecure=true); use only for local " +
@@ -515,15 +557,23 @@ func dial(api config.APIConfig, logger *slog.Logger) (*grpc.ClientConn, error) {
 		creds = credentials.NewTLS(tlsCfg)
 	}
 
-	conn, err := grpc.NewClient(api.GRPCEndpoint,
-		grpc.WithTransportCredentials(creds),
-		grpc.WithKeepaliveParams(controlPlaneKeepalive),
-		controlplane.MessageSizeDialOption(),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("dial API %q: %w", api.GRPCEndpoint, err)
+	connect := func() (*grpc.ClientConn, error) {
+		conn, err := grpc.NewClient(api.GRPCEndpoint,
+			grpc.WithTransportCredentials(creds),
+			grpc.WithKeepaliveParams(controlPlaneKeepalive),
+			controlplane.MessageSizeDialOption(),
+		)
+		if err != nil {
+			return nil, fmt.Errorf("dial API %q: %w", api.GRPCEndpoint, err)
+		}
+		return conn, nil
 	}
-	return conn, nil
+	conn, err := connect()
+	if err != nil {
+		return nil, err
+	}
+	_ = conn.Close()
+	return connect, nil
 }
 
 // buildTransferClient builds the HTTP client for the data plane. A set CA file
