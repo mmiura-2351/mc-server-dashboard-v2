@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 
+from mc_server_dashboard_api.servers.application import plugin_resolution
 from mc_server_dashboard_api.servers.application.catalog import InstallFromCatalog
 from mc_server_dashboard_api.servers.application.plugin_manifest import parse_manifest
 from mc_server_dashboard_api.servers.application.plugin_resolution import (
@@ -1417,8 +1418,46 @@ class TestResolveCatalogDeps:
                 for dep in ("fabric-api", "P7dR8mSH")
             }
 
+    @pytest.mark.parametrize(
+        ("enabled_side", "disabled", "breaks", "named"),
+        [
+            pytest.param(
+                "both",
+                [("1.5.0", "both"), ("2.0.0", "both")],
+                [],
+                ["lib 2.0.0"],
+                id="on-both",
+            ),
+            # The server's one disabled copy is not in the range.
+            pytest.param(
+                "server",
+                [("1.5.0", "both"), ("3.0.0", "client")],
+                [],
+                ["lib 3.0.0"],
+                id="for-players-only",
+            ),
+            pytest.param(
+                "both",
+                [("2.0.0", "server"), ("3.0.0", "client")],
+                [],
+                ["lib 2.0.0", "lib 3.0.0"],
+                id="one-for-each-place",
+            ),
+            pytest.param(
+                "both",
+                [("2.0.0", "server"), ("2.1.0", "client"), ("3.0.0", "both")],
+                [_dep("lib", version_range=">=3.0.0", conflict=True)],
+                ["lib 2.0.0", "lib 2.1.0"],
+                id="the-one-for-both-is-broken",
+            ),
+        ],
+    )
     async def test_a_disabled_copy_in_range_is_enabled_beside_one_that_is_not(
         self,
+        enabled_side: PluginSide,
+        disabled: list[tuple[str, PluginSide]],
+        breaks: list[dict[str, object]],
+        named: list[str],
     ) -> None:
         server = _server()
         app = _plugin(
@@ -1426,31 +1465,76 @@ class TestResolveCatalogDeps:
             mod_identifier="app",
             dependencies=[_dep("lib", version_range=">=2.0.0")],
         )
+        picky = replace(
+            _plugin(server_id=server.id, mod_identifier="picky", dependencies=breaks),
+            side="client",
+        )
         libs = [
-            _plugin(
-                server_id=server.id,
-                mod_identifier="lib",
-                version=version,
-                display_name=f"lib {version}",
-                enabled=enabled,
+            replace(
+                _plugin(
+                    server_id=server.id,
+                    mod_identifier="lib",
+                    version=version,
+                    display_name=f"lib {version}",
+                    enabled=version == "1.0.0",
+                ),
+                side=side,
             )
-            for version, enabled in (
-                ("1.0.0", True),
-                ("1.5.0", False),
-                ("2.0.0", False),
-            )
+            for version, side in [("1.0.0", enabled_side), *disabled]
         ]
 
         plan = await resolve_closure(
             server_type="fabric",
             mc_version="1.20.4",
-            plugins=[app, *libs],
+            plugins=[app, picky, *libs],
             catalog=FakeCatalogProvider(),
         )
 
-        assert [(e.status, e.disabled_providers) for e in plan.entries] == [
-            ("needs_enable", ("lib 2.0.0",))
+        assert [(e.status, e.disabled_providers, e.blocked) for e in plan.entries] == [
+            ("needs_enable", tuple(named), False)
         ]
+
+    async def test_only_the_disabled_plugins_that_provide_the_dep_are_tried(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Each try reads the whole set, so trying every disabled plugin for each dep
+        # took seconds on a large server, and no other request was served meanwhile.
+        tried: list[str] = []
+        leaves_break = plugin_resolution._leaves_break
+
+        def counted(
+            dep_identifier: str,
+            plugins: list[ServerPlugin],
+            plugin: ServerPlugin,
+            *rest: Any,
+        ) -> bool:
+            tried.append(plugin.display_name)
+            return leaves_break(dep_identifier, plugins, plugin, *rest)
+
+        monkeypatch.setattr(plugin_resolution, "_leaves_break", counted)
+        server = _server()
+        app = _plugin(
+            server_id=server.id, mod_identifier="app", dependencies=[_dep("lib")]
+        )
+        disabled = [
+            _plugin(
+                server_id=server.id,
+                mod_identifier=mod_id,
+                display_name=mod_id,
+                enabled=False,
+            )
+            for mod_id in ("lib", "other-1", "other-2", "other-3")
+        ]
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=[app, *disabled],
+            catalog=FakeCatalogProvider(),
+        )
+
+        assert [e.disabled_providers for e in plan.entries] == [("lib",)]
+        assert set(tried) == {"lib"}
 
     @pytest.mark.parametrize("order", [1, -1], ids=["old-first", "app-first"])
     async def test_a_disabled_requirers_range_does_not_replace_a_copy_to_enable(

@@ -99,9 +99,10 @@ from mc_server_dashboard_api.servers.application.spooled_upload import (
     size_of,
 )
 from mc_server_dashboard_api.servers.application.zip_entries import (
+    MEMBER_ZIP_BYTES,
     directory_bytes,
     file_faults_kept_apart,
-    has_more_entries_than,
+    has_a_costly_directory,
     open_member,
 )
 from mc_server_dashboard_api.servers.domain.backup_retention import (
@@ -222,13 +223,6 @@ _WORLD_DIR = "world"
 # holds none of a server's files.
 _MACOSX_DIR = "__MACOSX"
 
-# What one member adds to the archive the export writes, at most, beyond its own bytes:
-# its name twice, in its local header and in its directory record, each at most 847
-# bytes (the member-name rule), the fixed fields and zip64 extras of both, its data
-# descriptor, and the 5 bytes of the deflate block its last bytes start: 1,847 bytes.
-# The end records add 98 bytes once, which the rest of the 2 KiB covers.
-_MEMBER_ZIP_BYTES = 2 * 1024
-
 
 def _import_upload_bytes(max_decompressed_bytes: int, max_entries: int) -> int:
     """The largest archive an import with these caps reads.
@@ -237,14 +231,14 @@ def _import_upload_bytes(max_decompressed_bytes: int, max_entries: int) -> int:
     deflate cannot shrink, as world region files are, so that such an export
     uploads again: its members' bytes, what deflate adds to them, 5 bytes a
     stored block of 16 KiB, which a 1,024th of them covers as it does for a
-    backup's gzip (``MAX_BACKUP_UPLOAD_BYTES``), and :data:`_MEMBER_ZIP_BYTES`
+    backup's gzip (``MAX_BACKUP_UPLOAD_BYTES``), and :data:`MEMBER_ZIP_BYTES`
     for each member.
     """
 
     return (
         max_decompressed_bytes
         + max_decompressed_bytes // 1024
-        + max_entries * _MEMBER_ZIP_BYTES
+        + max_entries * MEMBER_ZIP_BYTES
     )
 
 
@@ -562,24 +556,18 @@ def _is_content_jar(content_dir: str | None, path: str) -> bool:
 def _refuse_a_costly_directory(content: BinaryIO, *, max_entries: int) -> None:
     """Refuse a zip directory larger than ``max_entries`` members'.
 
-    Opening a zip reads its central directory whole and builds an entry for each record
-    in it, before any cap on the members can be checked: a crafted directory of
-    2,000,000 records in 90 MiB measured 7.3 s and 692 MiB, and the cost grows with its
-    size. The import opens its archive four times, and the archive may be as large as
-    :data:`MAX_IMPORT_UPLOAD_BYTES`. So the end record is read first, and a directory of
-    more bytes than :data:`_MEMBER_ZIP_BYTES` for each member the cap admits, or of more
-    records than the cap, is :class:`FileTooLargeError`, the answer more members than
-    the cap get. A body that is no zip is left to the metadata read, which refuses it.
+    The import opens its archive four times, and the archive may be as large as
+    :data:`MAX_IMPORT_UPLOAD_BYTES`. So its directory is judged first
+    (:func:`has_a_costly_directory`), and a costly one is :class:`FileTooLargeError`,
+    the answer more members than the cap get. A body that is no zip is left to the
+    metadata read, which refuses it.
     """
 
     with file_faults_kept_apart(content) as archive:
         if not zipfile.is_zipfile(archive):
             return
-        size = directory_bytes(archive)
-        if size > max_entries * _MEMBER_ZIP_BYTES or has_more_entries_than(
-            archive, max_entries
-        ):
-            raise FileTooLargeError(str(size))
+        if has_a_costly_directory(archive, max_entries):
+            raise FileTooLargeError(str(directory_bytes(archive)))
 
 
 async def _load(
