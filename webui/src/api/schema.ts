@@ -2494,8 +2494,9 @@ export interface paths {
          *     ``status`` is one of:
          *
          *     * ``already_satisfied`` -- present in range.
-         *     * ``needs_enable`` -- only disabled plugins provide it, and an enabled plugin
-         *       or an import requires it; ``disabled_providers`` names them.
+         *     * ``needs_enable`` -- an enabled plugin or an import requires it, and only
+         *       disabled plugins provide it, or provide it in range; ``disabled_providers``
+         *       names the ones to enable.
          *     * ``needs_server_side`` -- a plugin on the server or an import requires it, and
          *       the copy to use is a ``client`` plugin, which is not on the server;
          *       ``client_providers`` names each. Nothing is imported beside it.
