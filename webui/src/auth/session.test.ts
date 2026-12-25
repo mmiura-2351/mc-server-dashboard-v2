@@ -361,6 +361,17 @@ describe("logout", () => {
     expect(onLogout).toHaveBeenCalledTimes(1);
   });
 
+  it("names the tab's own user, whatever cookie the browser holds (#5633)", async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+    setAccessToken(`h.${btoa(JSON.stringify({ sub: "user-a" }))}.s`);
+
+    await logout();
+
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      user_id: "user-a",
+    });
+  });
+
   it("still resets local state when the logout call fails", async () => {
     fetchMock.mockRejectedValue(new Error("offline"));
     const onLogout = vi.fn();
@@ -438,6 +449,41 @@ describe("late authentication responses", () => {
 
     expect(await refresh).toEqual({ status: "superseded" });
     expect(getAccessToken()).toBe("session-B");
+  });
+
+  it("a second logout that lands after another user signs in does not log them out (#5631)", async () => {
+    const pending = holdFetches();
+    const onLogout = vi.fn();
+    setHardLogoutHandler(onLogout);
+    setAccessToken("session-A");
+    const first = logout();
+    const second = logout();
+
+    pending[0](new Response(null, { status: 204 }));
+    await first;
+    signIn("session-B");
+    pending[1](new Response(null, { status: 204 }));
+    await second;
+
+    expect(getAccessToken()).toBe("session-B");
+    expect(onLogout).toHaveBeenCalledTimes(1);
+  });
+
+  it("a session that expires while the user logs out ends as a logout (#5631)", async () => {
+    const pending = holdFetches();
+    const onLogout = vi.fn();
+    setHardLogoutHandler(onLogout);
+    setAccessToken("session-A");
+    const refresh = refreshForRetry(getAuthEpoch());
+    const loggedOut = logout();
+
+    pending[0](new Response(null, { status: 401 }));
+    await refresh;
+    expect(onLogout.mock.calls).toEqual([[undefined]]);
+
+    pending[1](new Response(null, { status: 204 }));
+    await loggedOut;
+    expect(onLogout).toHaveBeenCalledTimes(1);
   });
 
   it("a bootstrap that lands after logout does not repopulate the token", async () => {

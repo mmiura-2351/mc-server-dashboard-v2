@@ -4,6 +4,7 @@ import { ApiError, api } from "../api/client.ts";
 import { membersKeys, rolesKeys } from "../api/communityQueryKeys.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
+import { useCurrentUser } from "../auth/useCurrentUser.ts";
 import { Modal } from "../components/Modal.tsx";
 import { SimpleConfirmDialog } from "../components/SimpleConfirmDialog.tsx";
 import { useToast } from "../components/Toast.tsx";
@@ -11,6 +12,7 @@ import { type TranslationKey, t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
+import { useOnItemGone } from "./useOnItemGone.ts";
 
 type MemberResponse = components["schemas"]["MemberResponse"];
 type MemberRole = components["schemas"]["MemberRoleResponse"];
@@ -71,7 +73,9 @@ export function CommunityMembersTab({
 
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
+  const onItemGone = useOnItemGone(communityId);
   const queryClient = useQueryClient();
+  const { data: me } = useCurrentUser();
   const [addOpen, setAddOpen] = useState(false);
   const [removing, setRemoving] = useState<MemberResponse | null>(null);
 
@@ -83,16 +87,26 @@ export function CommunityMembersTab({
           user_id: member.user_id,
         }),
       ),
-    onSuccess: () => {
+    onSuccess: (_data, member) => {
       showToast(t("communitySettings.members.removed"), "success");
+      // A user who removed themselves is out of the community, so the caller's
+      // list, which the switcher shows, and all of this community are read again.
       queryClient.invalidateQueries({
-        queryKey: membersKeys.list(communityId),
+        queryKey:
+          member.user_id === me?.id
+            ? ["communities"]
+            : membersKeys.list(communityId),
       });
       setRemoving(null);
     },
     onError: (error) => {
       setRemoving(null);
-      if (onForbidden(error)) {
+      if (
+        onForbidden(error) ||
+        onItemGone(error, "communitySettings.members.gone", [
+          membersKeys.list(communityId),
+        ])
+      ) {
         return;
       }
       showToast(
@@ -200,6 +214,7 @@ function MemberRow({
 }) {
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
+  const onItemGone = useOnItemGone(communityId);
   const queryClient = useQueryClient();
   // The picker's unapplied choices, by role id; null while it is closed. A role
   // it does not name is as the member holds it, so a list that refetches under
@@ -239,7 +254,13 @@ function MemberRow({
       return { reading };
     },
     onError: (error) => {
-      if (onForbidden(error)) {
+      // The members' list is read again below.
+      if (
+        onForbidden(error) ||
+        onItemGone(error, "communitySettings.members.roleChangeGone", [
+          rolesKeys.list(communityId),
+        ])
+      ) {
         return;
       }
       showToast(

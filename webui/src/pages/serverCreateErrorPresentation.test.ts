@@ -126,6 +126,8 @@ describe("serverImportErrorPresentation", () => {
     // Too many archive uploads at once: nothing was created, and the remedy is
     // to send it again shortly.
     [503, "upload_busy", "serverCreate.import.error.upload_busy"],
+    // The API's temporary directory is full, which a plain retry does not help.
+    [507, "insufficient_storage", "serverCreate.error.insufficient_storage"],
   ] as const)(
     "toasts a %i %s with the import message",
     (status, reason, key) => {
@@ -171,6 +173,12 @@ describe("serverImportErrorPresentation", () => {
 });
 
 describe("serverModpackErrorPresentation", () => {
+  it("says that the platform has no space left for a 507", () => {
+    expect(serverModpackErrorPresentation(507, "insufficient_storage")).toEqual(
+      { target: "toast", key: "serverCreate.error.insufficient_storage" },
+    );
+  });
+
   // A crafted pack names any number of loaders, of any length, and a host of
   // any length; the toast quotes at most 100 characters of each.
   it("cuts a long loader list or host short", () => {

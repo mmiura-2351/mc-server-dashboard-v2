@@ -3,7 +3,6 @@ import {
   act,
   fireEvent,
   render,
-  renderHook,
   screen,
   waitFor,
   within,
@@ -24,7 +23,7 @@ import { setAccessToken } from "../auth/tokenStore.ts";
 import { ToastProvider } from "../components/Toast.tsx";
 import {
   _resetForTesting as resetUploadProgress,
-  useUploadProgress,
+  startUpload,
 } from "../components/useUploadProgress.ts";
 import { t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
@@ -399,32 +398,29 @@ describe("ServerBackupsTab create / upload / download / delete", () => {
     expect((form as FormData).get("file")).toBe(file);
   });
 
-  // The upload bar is one shared store, so a server import still pending shows
+  // The uploads are one shared store, so a server import still pending shows
   // its bar here too. Once its body is sent the API runs the import to its end,
   // so no surface offers Cancel for it.
   it("offers no Cancel on a server import's bar once its body is sent (#4996)", async () => {
     resetUploadProgress();
     routeGet();
-    const { result } = renderHook(() => useUploadProgress());
-    act(() => {
-      result.current.start(1000);
-    });
+    const upload = startUpload("export.zip", 1000);
     await openBackups();
     const cancel = () =>
       screen.queryByRole("button", { name: t("common.cancel") });
 
-    act(() => result.current.onProgress(999, 1000));
+    act(() => upload.onProgress(999, 1000));
     expect(await screen.findByRole("progressbar")).toBeInTheDocument();
     expect(cancel()).toBeInTheDocument();
 
-    act(() => result.current.onProgress(1000, 1000));
+    act(() => upload.onProgress(1000, 1000));
     expect(screen.getByRole("progressbar")).toHaveAttribute(
       "aria-valuenow",
       "100",
     );
     expect(cancel()).toBeNull();
 
-    act(() => result.current.reset());
+    act(() => upload.end());
   });
 
   // Once its body is sent the API stores the backup even if the client goes, so
@@ -1039,6 +1035,89 @@ describe("ServerBackupsTab restore (at-rest-only two-step)", () => {
     expect(
       screen.getByRole("button", { name: t("backups.restore") }),
     ).toBeDisabled();
+  });
+
+  it.each([
+    ["success", null],
+    ["refusal", new ApiError(409, { reason: "backup_unreadable" })],
+  ])(
+    "leaves another backup's restore dialog open at a restore's %s (#5657)",
+    async (_name, refusal) => {
+      routeGet({
+        srv: {
+          observed_state: "stopped",
+          desired_state: "stopped",
+          assigned_worker_id: null,
+        },
+        backups: [backup(), backup({ id: "b-2" })],
+      });
+      let answer = () => {};
+      mockApi.post.mockReturnValue(
+        new Promise<void>((resolve, reject) => {
+          answer = () => (refusal === null ? resolve() : reject(refusal));
+        }),
+      );
+      await openBackups();
+      const restores = await screen.findAllByRole("button", {
+        name: t("backups.restore"),
+      });
+      const open = (index: number) => {
+        fireEvent.click(restores[index]);
+        fireEvent.change(
+          screen.getByPlaceholderText(t("backups.restoreDialog.phrase")),
+          { target: { value: "RESTORE" } },
+        );
+      };
+      open(0);
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: t("backups.restoreDialog.confirm"),
+        }),
+      );
+      await waitFor(() => expect(mockApi.post).toHaveBeenCalled());
+      fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+      open(1);
+
+      await act(async () => answer());
+      await screen.findByText(
+        t(refusal === null ? "backups.restored" : "backups.error.unreadable"),
+      );
+      expect(
+        screen.getByPlaceholderText(t("backups.restoreDialog.phrase")),
+      ).toHaveValue("RESTORE");
+    },
+  );
+
+  it("reads the server again after a restore, so the header follows the restored plugins (#5656)", async () => {
+    const stopped = {
+      observed_state: "stopped",
+      desired_state: "stopped",
+      assigned_worker_id: null,
+    };
+    routeGet({
+      srv: { ...stopped, bedrock_address: "mc.example", bedrock_port: 19132 },
+    });
+    mockApi.post.mockImplementation(() => {
+      routeGet({ srv: { ...stopped, bedrock_address: null } });
+      return Promise.resolve();
+    });
+    await openBackups();
+    expect(screen.getByText(/mc\.example:19132/)).toBeInTheDocument();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("backups.restore") }),
+    );
+    fireEvent.change(
+      screen.getByPlaceholderText(t("backups.restoreDialog.phrase")),
+      { target: { value: "RESTORE" } },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("backups.restoreDialog.confirm") }),
+    );
+
+    await waitFor(() =>
+      expect(screen.queryByText(/mc\.example:19132/)).toBeNull(),
+    );
   });
 
   // The API refuses an unverified backup whose world is corrupt and marks it

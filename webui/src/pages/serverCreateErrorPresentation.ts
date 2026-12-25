@@ -10,8 +10,8 @@
  * A structural `validation_error` on `name` (or, on the new-server tab, on
  * `game_port`) is worded by its validator type (`fieldErrorsFromValidation`),
  * not by a reason this mapper knows, so the component surfaces it before asking
- * this mapper (`surfaceFieldValidationError`). The page has no 403 glue:
- * `server:create` gates the whole page.
+ * this mapper (`surfaceFieldValidationError`). A 403 goes to the permission glue
+ * (useOnForbidden.ts) and does not reach this mapper.
  */
 
 import { ApiError, CREDENTIAL_REQUIRED_FOR_BODY } from "../api/client.ts";
@@ -119,6 +119,9 @@ const IMPORT_ERROR_KEY: Record<string, TranslationKey> = {
   // Too many archive uploads being checked at once: refused before the row is
   // created, and sending it again shortly is the remedy.
   upload_busy: "serverCreate.import.error.upload_busy",
+  // The API's temporary directory filled before the row was created. Only an
+  // administrator can free space there.
+  insufficient_storage: "serverCreate.error.insufficient_storage",
   // The row committed but the import did not finish: its archive's publish
   // failed, leaving it unable to start, or only its plugin rows did. Its own
   // string, since the remedy is to import again.
@@ -131,6 +134,7 @@ const IMPORT_ERROR_KEY: Record<string, TranslationKey> = {
 // path reasons get the pack's own wording.
 const MODPACK_ERROR_KEY: Record<string, TranslationKey> = {
   upload_busy: "serverCreate.import.error.upload_busy",
+  insufficient_storage: "serverCreate.error.insufficient_storage",
   file_too_large: "serverCreate.modpack.error.file_too_large",
   modpack_too_large: "serverCreate.modpack.error.modpack_too_large",
   invalid_archive: "serverCreate.modpack.error.invalid_archive",

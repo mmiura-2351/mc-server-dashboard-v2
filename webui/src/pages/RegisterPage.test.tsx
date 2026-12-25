@@ -143,6 +143,28 @@ describe("RegisterPage", () => {
     ).toBeInTheDocument();
   });
 
+  it.each([
+    [403, "registration_disabled", "register.registrationDisabled"],
+    [429, "registration_throttled", "register.registrationThrottled"],
+    [422, "too_long", "register.reason.too_long_for_bcrypt"],
+  ] as const)(
+    "says what is wrong on a %i %s (#5707)",
+    async (status, reason, key) => {
+      queueUsers(
+        new Response(JSON.stringify({ reason, status }), {
+          status,
+          headers: { "content-type": "application/problem+json" },
+        }),
+      );
+      renderRegister();
+      fillValid();
+      submit();
+
+      expect(await screen.findByText(t(key))).toBeInTheDocument();
+      expect(screen.queryByText(t("register.genericError"))).toBeNull();
+    },
+  );
+
   it("maps a structural 422 validation_error to inline field errors in the active language", async () => {
     // A value Pydantic rejects passes localValidate and submits, and comes back
     // as a structural validation_error carrying the per-field errors list
@@ -270,29 +292,41 @@ describe("RegisterPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("blocks submission with a client-side too-short password", () => {
+  it("leaves the password's length to the server (#5706)", async () => {
+    // The configured policy sets the minimum, so only its answer can say that a
+    // password is too short.
+    queueUsers(
+      new Response(JSON.stringify({ reason: "too_short", status: 422 }), {
+        status: 422,
+        headers: { "content-type": "application/problem+json" },
+      }),
+    );
     renderRegister();
-    fireEvent.change(screen.getByLabelText(t("auth.fieldUsername")), {
-      target: { value: "alice" },
-    });
-    fireEvent.change(screen.getByLabelText(t("auth.fieldEmail")), {
-      target: { value: "alice@example.com" },
-    });
-    fireEvent.change(screen.getByLabelText(t("auth.fieldPassword")), {
-      target: { value: "short" },
-    });
+    fillValid();
+    for (const label of [
+      t("auth.fieldPassword"),
+      t("register.confirmPassword"),
+    ]) {
+      fireEvent.change(screen.getByLabelText(label), {
+        target: { value: "Xy7#kq9!wz" },
+      });
+    }
     submit();
 
     expect(
-      screen.getByText(t("register.reason.too_short")),
+      await screen.findByText(t("register.reason.too_short")),
     ).toBeInTheDocument();
-    // Submission is blocked before any /api/users request goes out.
-    expect(fetchMock).not.toHaveBeenCalledWith("/api/users", expect.anything());
+    expect(
+      fetchMock.mock.calls.filter(([url]) =>
+        String(url).endsWith("/api/users"),
+      ),
+    ).toHaveLength(1);
   });
 
   it.each([
     ["username", "auth.fieldUsername"],
     ["email", "auth.fieldEmail"],
+    ["password", "auth.fieldPassword"],
   ] as const)("blocks submission with an empty %s", (_field, labelKey) => {
     renderRegister();
     fillValid();

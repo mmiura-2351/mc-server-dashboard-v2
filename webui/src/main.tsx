@@ -1,12 +1,12 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { StrictMode, useSyncExternalStore } from "react";
+import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { createBrowserRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import { App } from "./App.tsx";
 import { isEntryOpenedSinceLogout } from "./auth/loggedOutTab.ts";
 import { SessionProvider } from "./auth/SessionProvider.tsx";
-import { getLanguage, initLanguage, subscribeLanguage } from "./i18n/index.ts";
+import { initLanguage } from "./i18n/index.ts";
 import { ActiveCommunityProvider } from "./permissions/ActiveCommunityProvider.tsx";
 import { createQueryClient } from "./queryClient.ts";
 import { rootRoutes } from "./rootRoutes.ts";
@@ -22,18 +22,6 @@ if (rootElement === null) {
   throw new Error("Root element #root not found");
 }
 
-// Re-render the app subtree when the language switches: `t()` reads a
-// module-level dictionary, so a `key` keyed on the active language remounts the
-// `App` subtree and every `t()` call re-evaluates — without a full page reload,
-// which would tear down an in-flight session-refresh rotation and could sign
-// the user out. The session/query providers sit above the key boundary so the
-// switch does not re-bootstrap the session or drop cached queries; they carry
-// no `t()` of their own.
-function LanguageRoot() {
-  const language = useSyncExternalStore(subscribeLanguage, getLanguage);
-  return <App key={language} />;
-}
-
 const newEntry = isEntryOpenedSinceLogout();
 
 // A data router, for `useBlocker`: the Files tab holds a navigation that would
@@ -42,7 +30,7 @@ const router = createBrowserRouter(
   rootRoutes(
     <SessionProvider newEntry={newEntry}>
       <ActiveCommunityProvider>
-        <LanguageRoot />
+        <App />
       </ActiveCommunityProvider>
     </SessionProvider>,
   ),

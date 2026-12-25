@@ -35,9 +35,9 @@ import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { ResizableTable } from "../components/ResizableColumns.tsx";
 import { useToast } from "../components/Toast.tsx";
-import { UploadProgress } from "../components/UploadProgress.tsx";
+import { UploadProgressList } from "../components/UploadProgress.tsx";
 import { useServerToast } from "../components/useServerToast.ts";
-import { useUploadProgress } from "../components/useUploadProgress.ts";
+import { trackUpload } from "../components/useUploadProgress.ts";
 import { formatDateTime, humanizeBytes, shortId } from "../format.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
@@ -103,7 +103,6 @@ export function ServerBackupsTab({
     null,
   );
   const [deleteTarget, setDeleteTarget] = useState<BackupResponse | null>(null);
-  const progress = useUploadProgress();
 
   const canRead = can("backup:read", { serverId });
   const canCreate = can("backup:create", { serverId });
@@ -211,24 +210,23 @@ export function ServerBackupsTab({
     mutationFn: (file: File) => {
       const form = new FormData();
       form.append("file", file);
-      const signal = progress.start(file.size);
-      return postFormWithProgress(
-        apiPath(
-          "/api/communities/{community_id}/servers/{server_id}/backups/upload",
-          { community_id: communityId, server_id: serverId },
+      return trackUpload(file, (onProgress, signal) =>
+        postFormWithProgress(
+          apiPath(
+            "/api/communities/{community_id}/servers/{server_id}/backups/upload",
+            { community_id: communityId, server_id: serverId },
+          ),
+          form,
+          onProgress,
+          signal,
         ),
-        form,
-        progress.onProgress,
-        signal,
       );
     },
     onSuccess: () => {
-      progress.reset();
       showToast(t("backups.uploaded"), "success");
       refresh();
     },
     onError: (error) => {
-      progress.reset();
       if (isUploadAbortError(error)) return;
       onError(error);
     },
@@ -414,15 +412,7 @@ export function ServerBackupsTab({
         </div>
       )}
 
-      {progress.active && (
-        <UploadProgress
-          loaded={progress.loaded}
-          total={progress.total}
-          percent={progress.percent}
-          elapsedMs={progress.elapsedMs}
-          onCancel={progress.cancel}
-        />
-      )}
+      <UploadProgressList />
 
       <div className="card backups-table">
         <ResizableTable storageKey="mcsd.colw.backups" className="data">
@@ -944,14 +934,15 @@ function RestoreDialog({
           ? (`${restorePath}?force=true` as typeof restorePath)
           : restorePath,
       ),
+    // The Bedrock address in the page header follows the restored plugins. A
+    // restore that answers with an error may have published too.
+    onSettled: invalidateServer,
     onSuccess: () => {
       showToast(t("backups.restored"), "success");
       onDone();
-      onClose();
     },
     onError: (error) => {
       if (onForbidden(error)) {
-        onClose();
         return;
       }
       const problem = error instanceof ApiError ? error : undefined;
@@ -959,7 +950,6 @@ function RestoreDialog({
       if (problem?.reason === "not_found") {
         showToast(t("backups.error.gone"), "error");
         onDone();
-        onClose();
         return;
       }
       if (problem?.reason === "working_set_corrupt") {
@@ -971,7 +961,6 @@ function RestoreDialog({
       // would take past 4 MiB is not recorded, and its row stays as it was.
       if (problem?.reason === "backup_unreadable") {
         onDone();
-        onClose();
       }
       showToast(
         t(
@@ -987,6 +976,24 @@ function RestoreDialog({
       );
     },
   });
+
+  // The callbacks of a `mutate` call do not run once the dialog has closed, so an
+  // answer never closes another backup's dialog, opened since.
+  const sendRestore = () =>
+    restore.mutate(undefined, {
+      onSuccess: onClose,
+      onError: (error) => {
+        // The rest of the errors leave a retry open.
+        if (
+          error instanceof ApiError &&
+          (error.status === 403 ||
+            error.reason === "not_found" ||
+            error.reason === "backup_unreadable")
+        ) {
+          onClose();
+        }
+      },
+    });
 
   // A lifecycle stop: its toasts name the server, as the header's do, and word
   // its failures as the header's do, a held server's apart.
@@ -1041,7 +1048,7 @@ function RestoreDialog({
                 held
               }
               aria-describedby={held ? heldId : undefined}
-              onClick={() => restore.mutate()}
+              onClick={sendRestore}
             >
               {t(
                 quarantined

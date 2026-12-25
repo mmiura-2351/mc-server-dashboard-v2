@@ -12,9 +12,10 @@ import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema.ts";
 import { FilePicker } from "../components/FilePicker.tsx";
 import { useToast } from "../components/Toast.tsx";
-import { UploadProgress } from "../components/UploadProgress.tsx";
-import { useUploadProgress } from "../components/useUploadProgress.ts";
+import { UploadProgressList } from "../components/UploadProgress.tsx";
+import { startUpload } from "../components/useUploadProgress.ts";
 import { t } from "../i18n/index.ts";
+import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
 import { MemoryLimitField, useMemoryLimit } from "./CreateMemoryLimitField.tsx";
 import {
@@ -70,6 +71,7 @@ type Pick =
 export function ModpackForm({ communityId }: { communityId: string }) {
   const { openServer, fieldError } = useCreateOutcome(communityId);
   const { showToast } = useToast();
+  const onForbidden = useOnForbidden();
   const [source, setSource] = useState<Source>("search");
   const [searchInput, setSearchInput] = useState("");
   const [projectId, setProjectId] = useState<string | null>(null);
@@ -80,7 +82,6 @@ export function ModpackForm({ communityId }: { communityId: string }) {
   const [acceptEula, setAcceptEula] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [nameError, setNameError] = useState<string | undefined>();
-  const progress = useUploadProgress();
   const nameOk = nameFits(name);
 
   const pick: Pick | null =
@@ -95,6 +96,7 @@ export function ModpackForm({ communityId }: { communityId: string }) {
   function send(
     chosen: Pick,
     onProgress: UploadProgressCallback,
+    signal: AbortSignal | undefined,
   ): Promise<ModpackServerResponse> {
     const memoryLimitMb =
       memoryLimit.value.trim() === "" ? null : Number(memoryLimit.value);
@@ -120,7 +122,6 @@ export function ModpackForm({ communityId }: { communityId: string }) {
     if (memoryLimitMb !== null) {
       form.append("memory_limit_mb", String(memoryLimitMb));
     }
-    const signal = progress.start(chosen.file.size);
     return postFormWithProgress(
       apiPath("/api/communities/{community_id}/servers/modpack", {
         community_id: communityId,
@@ -143,15 +144,20 @@ export function ModpackForm({ communityId }: { communityId: string }) {
     // counted as the progress bar counts them.
     let bodySent = pick.source === "search";
     let total = pick.source === "upload" ? pick.file.size : 0;
+    const upload =
+      pick.source === "upload"
+        ? startUpload(pick.file.name, pick.file.size)
+        : undefined;
     try {
-      const created = await send(pick, (sent, size) => {
-        total = size > 0 ? size : total;
-        bodySent = sent >= total;
-        progress.onProgress(sent, size);
-      });
-      if (pick.source === "upload") {
-        progress.reset();
-      }
+      const created = await send(
+        pick,
+        (sent, size) => {
+          total = size > 0 ? size : total;
+          bodySent = sent >= total;
+          upload?.onProgress(sent, size);
+        },
+        upload?.signal,
+      ).finally(() => upload?.end());
       showToast(
         t("serverCreate.modpack.created", {
           mods: created.modpack.mods,
@@ -164,10 +170,11 @@ export function ModpackForm({ communityId }: { communityId: string }) {
       openServer(created.server.id);
     } catch (err) {
       const showNameError = fieldError(setNameError);
-      if (pick.source === "upload") {
-        progress.reset();
-      }
       if (isUploadAbortError(err)) {
+        setSubmitting(false);
+        return;
+      }
+      if (onForbidden(err)) {
         setSubmitting(false);
         return;
       }
@@ -296,15 +303,7 @@ export function ModpackForm({ communityId }: { communityId: string }) {
         )}
       </div>
 
-      {progress.active && (
-        <UploadProgress
-          loaded={progress.loaded}
-          total={progress.total}
-          percent={progress.percent}
-          elapsedMs={progress.elapsedMs}
-          onCancel={progress.cancel}
-        />
-      )}
+      <UploadProgressList />
       {submitting && (
         <p className="hint" role="status">
           {t("serverCreate.modpack.running")}

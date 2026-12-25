@@ -20,12 +20,14 @@ import {
 import type { StructuredPatchHunk } from "diff";
 import { zip } from "fflate";
 import {
+  type ReactNode,
   useCallback,
   useEffect,
   useId,
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import {
   Link,
@@ -55,8 +57,8 @@ import { getToastZone, Modal, topmostDialog } from "../components/Modal.tsx";
 import { clampPopoverOffset, VIEWPORT_MARGIN } from "../components/Popover.tsx";
 import { SimpleConfirmDialog } from "../components/SimpleConfirmDialog.tsx";
 import { useToast } from "../components/Toast.tsx";
-import { UploadProgress } from "../components/UploadProgress.tsx";
-import { useUploadProgress } from "../components/useUploadProgress.ts";
+import { UploadProgressList } from "../components/UploadProgress.tsx";
+import { startUpload, trackUpload } from "../components/useUploadProgress.ts";
 import { humanizeBytes, shortId } from "../format.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
@@ -92,6 +94,15 @@ import {
   serverAssignedKey,
 } from "./serverState.ts";
 import { isModLoader } from "./serverType.ts";
+import {
+  addStoredFile,
+  getStoredFilesVersion,
+  type StoredBatch,
+  type StoredEntry,
+  storedFilesChanged,
+  storedFilesOf,
+  subscribeStoredFiles,
+} from "./storedFiles.ts";
 import { useFileBrowserParams } from "./urlState.ts";
 import { type NavState, useNavHistory } from "./useNavHistory.ts";
 
@@ -585,15 +596,54 @@ export function ServerFilesTab({
     );
   };
 
-  const listKey = ["files", "list", communityId, server.id, dir];
+  const storedVersion = useSyncExternalStore(
+    subscribeStoredFiles,
+    getStoredFilesVersion,
+  );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: storedVersion stands for the entries
+  const withStored = useCallback(
+    (listing: DirListing): DirListing => {
+      const entries = new Map(listing.entries.map((e) => [e.name, e]));
+      let added = false;
+      for (const [path, { kind, size }] of storedFilesOf(server.id)) {
+        const name = path.split("/").at(-1) ?? path;
+        if (joinPath(dir, name) !== path) continue;
+        if (kind === "directory" && entries.has(name)) continue;
+        entries.set(name, { name, kind, size });
+        added = true;
+      }
+      if (!added) return listing;
+      // In the API's order.
+      return {
+        ...listing,
+        entries: [...entries.values()].sort((a, b) =>
+          a.name < b.name ? -1 : 1,
+        ),
+      };
+    },
+    [server.id, dir, storedVersion],
+  );
+
+  const listKey = fileListKey(communityId, server.id, dir);
   const listing = useQuery({
     queryKey: listKey,
     enabled: canRead && !held,
-    queryFn: ({ signal }) =>
-      api.get(
+    queryFn: async ({ signal }) => {
+      const files = storedFilesOf(server.id);
+      const settled = [...files].filter(([, e]) => e.batch.idle);
+      const answer = (await api.get(
         `${filesBase(communityId, server.id)}?path=${encodeURIComponent(dir)}&list=true` as never,
         { signal },
-      ) as Promise<DirListing>,
+      )) as DirListing;
+      for (const [path, entry] of settled) {
+        if (parentDir(path) === dir && files.get(path) === entry) {
+          files.delete(path);
+          storedFilesChanged();
+        }
+      }
+      return answer;
+    },
+    select: withStored,
   });
   const listingState = classifyQueryResult(listing);
 
@@ -698,6 +748,11 @@ export function ServerFilesTab({
     setDeletedHits((hits) => [...hits, ...paths]);
     const taken = (p: string) =>
       paths.some((path) => p === path || p.startsWith(`${path}/`));
+    const files = storedFilesOf(server.id);
+    for (const path of files.keys()) {
+      if (taken(path)) files.delete(path);
+    }
+    storedFilesChanged();
     setSelected((current) => new Set([...current].filter((p) => !taken(p))));
     if (openFile !== null && taken(openFile)) {
       guardedClose();
@@ -736,7 +791,28 @@ export function ServerFilesTab({
     [queryClient, communityId, serverId],
   );
 
-  const progress = useUploadProgress();
+  /** Whether `folder` holds a `name` of that kind. `entries` is its listing as
+   * the caller saw it, for when it is no longer cached. */
+  const exists = useCallback(
+    (
+      folder: string,
+      name: string,
+      kind: StoredEntry["kind"],
+      entries: DirEntry[],
+    ) =>
+      storedFilesOf(serverId).get(joinPath(folder, name))?.kind === kind ||
+      (
+        queryClient.getQueryData<DirListing>(
+          fileListKey(communityId, serverId, folder),
+        )?.entries ?? entries
+      ).some(
+        (e) =>
+          e.name === name &&
+          (e.kind === "directory") === (kind === "directory"),
+      ),
+    [queryClient, communityId, serverId],
+  );
+
   const [uploadPreparing, setUploadPreparing] = useState(false);
 
   // The overwrite prompts not answered yet, the first one on screen. A paste, a
@@ -744,7 +820,6 @@ export function ServerFilesTab({
   const [overwritePrompts, setOverwritePrompts] = useState<OverwritePrompt[]>(
     [],
   );
-  const overwritePrompt = overwritePrompts[0] ?? null;
   const overwritePromptId = useRef(0);
   const askOverwrite = useCallback(
     (fileName: string, showApplyAll = false) =>
@@ -772,25 +847,24 @@ export function ServerFilesTab({
     mutationFn: ({ file, dir }: { file: File; dir: string }) => {
       const form = new FormData();
       form.append("file", file);
-      const signal = progress.start(file.size);
-      return postFormWithProgress(
-        `${apiPath(
-          "/api/communities/{community_id}/servers/{server_id}/files/upload",
-          { community_id: communityId, server_id: serverId },
-        )}?path=${encodeURIComponent(dir)}&extract=false` as never,
-        form,
-        progress.onProgress,
-        signal,
+      return trackUpload(file, (onProgress, signal) =>
+        postFormWithProgress(
+          `${apiPath(
+            "/api/communities/{community_id}/servers/{server_id}/files/upload",
+            { community_id: communityId, server_id: serverId },
+          )}?path=${encodeURIComponent(dir)}&extract=false` as never,
+          form,
+          onProgress,
+          signal,
+        ),
       );
     },
     onSuccess: (_data, { file, dir }) => {
-      progress.reset();
       showToast(t("files.uploaded"), "success");
       refetchList();
       onWritten((path) => path === joinPath(dir, file.name));
     },
     onError: (error) => {
-      progress.reset();
       if (isUploadAbortError(error)) return;
       onError(error);
     },
@@ -962,14 +1036,9 @@ export function ServerFilesTab({
       // A dropped folder with the name of one in the current listing asks
       // before its files are merged into it.
       if (droppedDirs.length > 0) {
-        const existingDirNames = new Set(
-          listingEntries
-            .filter((e) => e.kind === "directory")
-            .map((e) => e.name),
-        );
         const conflictingFolders = droppedDirs
           .map((d) => d.name)
-          .filter((name) => existingDirNames.has(name));
+          .filter((name) => exists(dir, name, "directory", listingEntries));
 
         if (conflictingFolders.length > 0) {
           setUploadPreparing(false);
@@ -1001,12 +1070,9 @@ export function ServerFilesTab({
       // Ask about each file that lands in the current directory over one of its
       // name. Files inside a dropped folder are not checked one by one: the
       // check above asks about the folder as a whole.
-      const existingNames = new Set(
-        listingEntries.filter((e) => e.kind !== "directory").map((e) => e.name),
-      );
       const rootConflicts = filesToUpload.filter(
         ({ file, targetDir }) =>
-          targetDir === dir && existingNames.has(file.name),
+          targetDir === dir && exists(dir, file.name, "file", listingEntries),
       );
       const hasMultipleConflicts = rootConflicts.length > 1;
       let overwriteAll = false;
@@ -1014,7 +1080,10 @@ export function ServerFilesTab({
       const skippedFiles = new Set<File>();
 
       for (const { file, targetDir } of filesToUpload) {
-        if (targetDir === dir && existingNames.has(file.name)) {
+        if (
+          targetDir === dir &&
+          exists(dir, file.name, "file", listingEntries)
+        ) {
           if (skipAll) {
             skippedFiles.add(file);
             continue;
@@ -1053,6 +1122,18 @@ export function ServerFilesTab({
         return;
       }
 
+      const stored: StoredBatch = { idle: false };
+      // The folder on screen is listed already. The ones above `path` are created
+      // with it.
+      const addStoredFolder = (path: string) => {
+        for (let p = path; p !== dir; p = parentDir(p)) {
+          addStoredFile(serverId, p, {
+            kind: "directory",
+            size: 0,
+            batch: stored,
+          });
+        }
+      };
       // The folders are created only now, so an answer that sends nothing leaves
       // the server as it was.
       const hasDirectories = droppedDirs.length > 0;
@@ -1068,6 +1149,7 @@ export function ServerFilesTab({
                 { community_id: communityId, server_id: serverId },
               )}?path=${encodeURIComponent(dirPath)}` as never,
             );
+            addStoredFolder(dirPath);
           } catch {
             // An existing folder is no error here. A failure that matters
             // fails the uploads into the folder too, and they report it.
@@ -1085,7 +1167,13 @@ export function ServerFilesTab({
         0,
       );
       setUploadPreparing(false);
-      const signal = progress.start(unsentBytes);
+      const batch = startUpload(
+        approvedFiles.length === 1
+          ? approvedFiles[0].file.name
+          : t("files.upload.batch", { count: approvedFiles.length }),
+        unsentBytes,
+      );
+      const { signal } = batch;
       // Yield so React commits the progress bar before the uploads start.
       await new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -1122,7 +1210,7 @@ export function ServerFilesTab({
             (loaded, size) => {
               if (size > 0) requestBytes = size;
               bodySent = loaded >= requestBytes;
-              progress.onProgress(
+              batch.onProgress(
                 fileBaseLoaded + loaded,
                 fileBaseLoaded + requestBytes + laterBytes,
               );
@@ -1131,7 +1219,13 @@ export function ServerFilesTab({
           );
           cumulativeLoaded += requestBytes;
           uploaded++;
+          addStoredFolder(targetDir);
           const path = joinPath(targetDir, file.name);
+          addStoredFile(serverId, path, {
+            kind: "file",
+            size: file.size,
+            batch: stored,
+          });
           onWritten((written) => written === path);
         } catch (error) {
           if (!isUploadAbortError(error)) onErrorRef.current(error);
@@ -1141,8 +1235,7 @@ export function ServerFilesTab({
         }
       }
 
-      // Cancel has reset the bar already, and another upload may hold it now.
-      if (!signal.aborted) progress.reset();
+      batch.end();
       if (uploaded === total) {
         showToast(
           total === 1
@@ -1151,6 +1244,7 @@ export function ServerFilesTab({
           "success",
         );
       }
+      stored.idle = true;
       if (uploaded > 0 || hasDirectories) refetchListRef.current();
     },
     [
@@ -1159,9 +1253,9 @@ export function ServerFilesTab({
       communityId,
       serverId,
       showToast,
-      progress,
       onWritten,
       askOverwrite,
+      exists,
     ],
   );
 
@@ -1264,17 +1358,17 @@ export function ServerFilesTab({
       showToast(t("files.error.folderNotListed"), "error");
       return;
     }
-    const existingNames = new Set(
-      listing.data.entries
-        .filter((e) => e.kind !== "directory")
-        .map((e) => e.name),
-    );
+    const { entries } = listing.data;
+    const stored: StoredBatch = { idle: false };
     const total = clipboard.length;
     let pasted = 0;
     for (const srcPath of clipboard) {
       const name = srcPath.split("/").at(-1) ?? srcPath;
-      if (existingNames.has(name)) {
+      if (exists(dir, name, "file", entries)) {
+        // No answer comes once the tab is left.
+        stored.idle = true;
         const { action } = await askOverwrite(name);
+        stored.idle = false;
         if (action === "cancel") break; // what is pasted already stays
         if (action === "skip") continue;
       }
@@ -1292,18 +1386,27 @@ export function ServerFilesTab({
         const file = new File([blob], name);
         const form = new FormData();
         form.append("file", file);
-        await postFormWithProgress(
-          `${apiPath(
-            "/api/communities/{community_id}/servers/{server_id}/files/upload",
-            { community_id: communityId, server_id: serverId },
-          )}?path=${encodeURIComponent(dir)}&extract=false` as never,
-          form,
-          () => {},
+        await trackUpload(file, (onProgress, signal) =>
+          postFormWithProgress(
+            `${apiPath(
+              "/api/communities/{community_id}/servers/{server_id}/files/upload",
+              { community_id: communityId, server_id: serverId },
+            )}?path=${encodeURIComponent(dir)}&extract=false` as never,
+            form,
+            onProgress,
+            signal,
+          ),
         );
         pasted++;
         const path = joinPath(dir, name);
+        addStoredFile(serverId, path, {
+          kind: "file",
+          size: file.size,
+          batch: stored,
+        });
         onWritten((written) => written === path);
       } catch (error) {
+        if (isUploadAbortError(error)) break; // what is pasted already stays
         if (error instanceof DownloadTooLargeError) {
           showToast(
             t("files.error.downloadTooLarge", {
@@ -1316,6 +1419,7 @@ export function ServerFilesTab({
         }
       }
     }
+    stored.idle = true;
     if (pasted > 0) {
       showToast(
         total === 1
@@ -1473,6 +1577,30 @@ export function ServerFilesTab({
     showToast,
   ]);
 
+  // The first overwrite prompt waits while any other dialog of the tab is open, so
+  // a click meant for that one never lands on Overwrite. Once on screen it stays,
+  // beside the confirm for leaving that a Back opens.
+  const tabDialogOpen =
+    discardConfirmOpen ||
+    blocker.state === "blocked" ||
+    deleting !== null ||
+    kbDeleting !== null ||
+    renaming !== null ||
+    mkdirIn !== null ||
+    moving !== null ||
+    bulkDeleting !== null ||
+    bulkMoving !== null;
+  const [viewerDialogOpen, setViewerDialogOpen] = useState(false);
+  const firstPrompt = overwritePrompts[0] ?? null;
+  const [shownPrompt, setShownPrompt] = useState<OverwritePrompt | null>(null);
+  const overwritePrompt =
+    firstPrompt === shownPrompt || !(tabDialogOpen || viewerDialogOpen)
+      ? firstPrompt
+      : null;
+  if (overwritePrompt !== shownPrompt) {
+    setShownPrompt(overwritePrompt);
+  }
+
   if (!canRead) {
     return <p className="field-error">{t("files.denied")}</p>;
   }
@@ -1571,18 +1699,10 @@ export function ServerFilesTab({
           onMoveTo={moveFiles}
         />
       </div>
-      {uploadPreparing && !progress.active && (
+      {uploadPreparing && (
         <div className="upload-preparing">{t("files.upload.preparing")}</div>
       )}
-      {progress.active && (
-        <UploadProgress
-          loaded={progress.loaded}
-          total={progress.total}
-          percent={progress.percent}
-          elapsedMs={progress.elapsedMs}
-          onCancel={progress.cancel}
-        />
-      )}
+      <UploadProgressList />
       <div className={`file-layout${openFile !== null ? " two-pane" : ""}`}>
         {/* biome-ignore lint/a11y/noStaticElementInteractions: drop zone uses drag events only; keyboard upload is via the Files menu, which Shift+F10 or the ContextMenu key opens on a row's focused control, and an empty folder's message button opens */}
         <div
@@ -1636,39 +1756,36 @@ export function ServerFilesTab({
               }}
               onPaste={() => void pasteFilesRef.current()}
               onBeforeUpload={async (fileName) => {
-                const exists = (listing.data?.entries ?? []).some(
-                  (e) => e.kind !== "directory" && e.name === fileName,
-                );
-                if (!exists) return true;
+                const entries = listing.data?.entries ?? [];
+                if (!exists(dir, fileName, "file", entries)) return true;
                 const { action } = await askOverwrite(fileName);
                 return action === "overwrite";
               }}
               onExtract={(file) => {
                 const form = new FormData();
                 form.append("file", file);
-                const signal = progress.start(file.size);
                 // The archive's members are not known here: any file in the
                 // folder or below it may be one.
                 const readAgain = () => {
                   refetchList();
                   onWritten((path) => dir === "" || path.startsWith(`${dir}/`));
                 };
-                postFormWithProgress(
-                  `${apiPath(
-                    "/api/communities/{community_id}/servers/{server_id}/files/upload",
-                    { community_id: communityId, server_id: serverId },
-                  )}?path=${encodeURIComponent(dir)}&extract=true` as never,
-                  form,
-                  progress.onProgress,
-                  signal,
+                trackUpload(file, (onProgress, signal) =>
+                  postFormWithProgress(
+                    `${apiPath(
+                      "/api/communities/{community_id}/servers/{server_id}/files/upload",
+                      { community_id: communityId, server_id: serverId },
+                    )}?path=${encodeURIComponent(dir)}&extract=true` as never,
+                    form,
+                    onProgress,
+                    signal,
+                  ),
                 ).then(
                   () => {
-                    progress.reset();
                     showToast(t("files.uploaded"), "success");
                     readAgain();
                   },
                   (error) => {
-                    progress.reset();
                     if (isUploadAbortError(error)) return;
                     onError(error);
                     // The members before the failure are written.
@@ -1702,19 +1819,10 @@ export function ServerFilesTab({
               onError={onError}
               onChangeError={onChangeError}
               onDraftChange={setHasDraft}
+              onDialogOpenChange={setViewerDialogOpen}
+              promptWaiting={overwritePrompts.length > 0}
               copy={copy}
-              otherDialogOpen={
-                discardConfirmOpen ||
-                blocker.state === "blocked" ||
-                overwritePrompt !== null ||
-                deleting !== null ||
-                kbDeleting !== null ||
-                renaming !== null ||
-                mkdirIn !== null ||
-                moving !== null ||
-                bulkDeleting !== null ||
-                bulkMoving !== null
-              }
+              otherDialogOpen={tabDialogOpen || overwritePrompt !== null}
             />
           </div>
         )}
@@ -2659,6 +2767,8 @@ function Viewer({
   onError,
   onChangeError,
   onDraftChange,
+  onDialogOpenChange,
+  promptWaiting,
   copy,
   otherDialogOpen,
 }: {
@@ -2682,6 +2792,11 @@ function Viewer({
   /** A failed rollback: it may have landed. */
   onChangeError: (error: unknown, refresh?: () => void) => void;
   onDraftChange: (hasDraft: boolean) => void;
+  /** Told whether the question about the draft or the Version history is on
+   * screen. */
+  onDialogOpenChange: (open: boolean) => void;
+  /** An overwrite prompt is on screen, or waits for a dialog to close. */
+  promptWaiting: boolean;
   /** The copy the API serves the reads from. With none a read is refused. The
    * tab reads again when the copy changes. */
   copy: "live" | "stored" | null;
@@ -2801,6 +2916,21 @@ function Viewer({
       question = "changed";
     }
   }
+  // A read may make the question on screen moot. It closes then, but not while an
+  // overwrite prompt waits to take its place under a click.
+  const [shownQuestion, setShownQuestion] = useState<typeof question>(null);
+  if (question === null && promptWaiting && draft !== null) {
+    question = shownQuestion;
+  }
+  const questionOpen = question !== null && !historyOpen && !otherDialogOpen;
+  if (shownQuestion !== (questionOpen ? question : null)) {
+    setShownQuestion(questionOpen ? question : null);
+  }
+  useEffect(() => {
+    if (!questionOpen) return;
+    onDialogOpenChange(true);
+    return () => onDialogOpenChange(false);
+  }, [questionOpen, onDialogOpenChange]);
   const discardDraft = () => {
     setDraft(null);
     if (question === "unread") {
@@ -2809,7 +2939,8 @@ function Viewer({
   };
   // The draft stays, over the content read. After a failed read there is none:
   // the next one that succeeds is judged against the same base.
-  const keepDraft = () =>
+  const keepDraft = () => {
+    setShownQuestion(null);
     setDraft(
       (current) =>
         current && {
@@ -2819,6 +2950,7 @@ function Viewer({
             : { base: content.data?.content_base64 ?? null }),
         },
     );
+  };
 
   const contentState = classifyQueryResult(content);
   // A refetch that answers 404 says the file is gone, whoever deleted it: the
@@ -3024,6 +3156,7 @@ function Viewer({
           running={running}
           held={held}
           heldReason={heldReason}
+          onOpenChange={onDialogOpenChange}
           onClose={() => setHistoryOpen(false)}
           onRolledBack={(versionId) => {
             // A version's text the drawer read, for a preview or a diff, is
@@ -3055,22 +3188,24 @@ function Viewer({
           }
         />
       )}
-      <SimpleConfirmDialog
-        open={question !== null && !historyOpen && !otherDialogOpen}
-        title={t(
-          question === "unread"
-            ? "files.unreadUnderDraft.title"
-            : "files.changed.title",
-        )}
-        body={t(
-          question === "unread"
-            ? "files.unreadUnderDraft.body"
-            : "files.changed.body",
-        )}
-        confirmLabel={t("files.unsaved.discard")}
-        onConfirm={discardDraft}
-        onClose={keepDraft}
-      />
+      <FirstClickOnly>
+        <SimpleConfirmDialog
+          open={questionOpen}
+          title={t(
+            question === "unread"
+              ? "files.unreadUnderDraft.title"
+              : "files.changed.title",
+          )}
+          body={t(
+            question === "unread"
+              ? "files.unreadUnderDraft.body"
+              : "files.changed.body",
+          )}
+          confirmLabel={t("files.unsaved.discard")}
+          onConfirm={discardDraft}
+          onClose={keepDraft}
+        />
+      </FirstClickOnly>
       {current === null && !isText ? (
         contentTooLarge ? (
           <p className="field-error">
@@ -3141,6 +3276,11 @@ interface Draft {
   /** The user kept the draft over a failed read. Further failures ask nothing
    * until a read succeeds. */
   unreadKept: boolean;
+}
+
+/** The key of a folder's listing. */
+function fileListKey(communityId: string, serverId: string, dir: string) {
+  return ["files", "list", communityId, serverId, dir];
 }
 
 /** The key of a file's current content. */
@@ -3422,6 +3562,7 @@ function HistoryDrawer({
   running,
   held,
   heldReason,
+  onOpenChange,
   onClose,
   onRolledBack,
   onChangeError,
@@ -3443,12 +3584,18 @@ function HistoryDrawer({
   held: boolean;
   /** Why it is held, shown beside the held confirm. */
   heldReason: TranslationKey;
+  /** Told that the drawer is on screen, and when it goes. */
+  onOpenChange: (open: boolean) => void;
   onClose: () => void;
   onRolledBack: (versionId: string) => void;
   onChangeError: (error: unknown, refresh?: () => void) => void;
 }) {
   const { showToast } = useToast();
   const queryClient = useQueryClient();
+  useEffect(() => {
+    onOpenChange(true);
+    return () => onOpenChange(false);
+  }, [onOpenChange]);
   const [confirming, setConfirming] = useState<string | null>(null);
   // The version selected for a read-only content preview, or `null` when the
   // preview is closed.
@@ -4329,6 +4476,22 @@ function PromptDialog({
   );
 }
 
+// A question that opens as soon as the dialog in front closes may open under a
+// double-click on that dialog's button. The browser counts the clicks of one run,
+// so a later one is not an answer.
+function FirstClickOnly({ children }: { children: ReactNode }) {
+  const ignoreRepeatedClick = (event: React.MouseEvent) => {
+    if (event.detail > 1 && (event.target as Element).closest("button")) {
+      event.stopPropagation();
+    }
+  };
+  return (
+    <div style={{ display: "contents" }} onClickCapture={ignoreRepeatedClick}>
+      {children}
+    </div>
+  );
+}
+
 function OverwriteConfirmDialog({
   fileName,
   showApplyAll,
@@ -4345,43 +4508,45 @@ function OverwriteConfirmDialog({
   const [applyAll, setApplyAll] = useState(false);
 
   return (
-    <Modal
-      open
-      title={t("files.overwrite.title")}
-      onClose={onCancel}
-      footer={
-        <>
-          <button type="button" className="btn ghost" onClick={onCancel}>
-            {t("common.cancel")}
-          </button>
-          <button
-            type="button"
-            className="btn"
-            onClick={() => onSkip(applyAll)}
-          >
-            {t("files.overwrite.skip")}
-          </button>
-          <button
-            type="button"
-            className="btn primary"
-            onClick={() => onOverwrite(applyAll)}
-          >
-            {t("files.overwrite.overwrite")}
-          </button>
-        </>
-      }
-    >
-      <p>{t("files.overwrite.body", { name: fileName })}</p>
-      {showApplyAll && (
-        <label className="field">
-          <input
-            type="checkbox"
-            checked={applyAll}
-            onChange={(e) => setApplyAll(e.target.checked)}
-          />
-          {t("files.overwrite.applyAll")}
-        </label>
-      )}
-    </Modal>
+    <FirstClickOnly>
+      <Modal
+        open
+        title={t("files.overwrite.title")}
+        onClose={onCancel}
+        footer={
+          <>
+            <button type="button" className="btn ghost" onClick={onCancel}>
+              {t("common.cancel")}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => onSkip(applyAll)}
+            >
+              {t("files.overwrite.skip")}
+            </button>
+            <button
+              type="button"
+              className="btn primary"
+              onClick={() => onOverwrite(applyAll)}
+            >
+              {t("files.overwrite.overwrite")}
+            </button>
+          </>
+        }
+      >
+        <p>{t("files.overwrite.body", { name: fileName })}</p>
+        {showApplyAll && (
+          <label className="field">
+            <input
+              type="checkbox"
+              checked={applyAll}
+              onChange={(e) => setApplyAll(e.target.checked)}
+            />
+            {t("files.overwrite.applyAll")}
+          </label>
+        )}
+      </Modal>
+    </FirstClickOnly>
   );
 }

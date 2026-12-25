@@ -12,12 +12,13 @@ import { apiPath } from "../api/path.ts";
 import { FilePicker } from "../components/FilePicker.tsx";
 import { MotdEditor } from "../components/MotdEditor.tsx";
 import { useToast } from "../components/Toast.tsx";
-import { UploadProgress } from "../components/UploadProgress.tsx";
-import { useUploadProgress } from "../components/useUploadProgress.ts";
+import { UploadProgressList } from "../components/UploadProgress.tsx";
+import { trackUpload } from "../components/useUploadProgress.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import { MOTD_KEY } from "../motd.ts";
 import { useActiveCommunity } from "../permissions/ActiveCommunityProvider.tsx";
 import { useCanCode } from "../permissions/useCan.ts";
+import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
 import { MemoryLimitField, useMemoryLimit } from "./CreateMemoryLimitField.tsx";
 import { ModpackForm } from "./ServerCreateModpack.tsx";
@@ -123,7 +124,9 @@ export function ServerCreatePage() {
       </Chrome>
     );
   }
-  return <Wizard communityId={cid} />;
+  // Keyed by the community, so what is typed, and a create still in flight,
+  // belong to one community.
+  return <Wizard key={cid} communityId={cid} />;
 }
 
 function Chrome({ children }: { children: React.ReactNode }) {
@@ -381,6 +384,7 @@ interface PropOverride {
 function NewServerWizard({ communityId }: { communityId: string }) {
   const { openServer, openCreated, fieldError } = useCreateOutcome(communityId);
   const { showToast } = useToast();
+  const onForbidden = useOnForbidden();
 
   const [step, setStep] = useState(1);
   const choice = useTypeVersionChoice();
@@ -496,6 +500,10 @@ function NewServerWizard({ communityId }: { communityId: string }) {
       );
       openCreated(server.id, name);
     } catch (err) {
+      if (onForbidden(err)) {
+        setSubmitting(false);
+        return;
+      }
       handleCreateError(
         err,
         showToast,
@@ -866,6 +874,7 @@ type ImportSource = "export" | "elsewhere";
 function ImportForm({ communityId }: { communityId: string }) {
   const { openServer, openCreated, fieldError } = useCreateOutcome(communityId);
   const { showToast } = useToast();
+  const onForbidden = useOnForbidden();
   const [name, setName] = useState("");
   const [source, setSource] = useState<ImportSource>("export");
   const choice = useTypeVersionChoice(source === "elsewhere", true);
@@ -873,7 +882,6 @@ function ImportForm({ communityId }: { communityId: string }) {
   const [submitting, setSubmitting] = useState(false);
   const [nameError, setNameError] = useState<string | undefined>();
   const nameOk = nameFits(name);
-  const progress = useUploadProgress();
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -897,21 +905,24 @@ function ImportForm({ communityId }: { communityId: string }) {
         form.append("mc_version", choice.version);
       }
     }
-    const signal = progress.start(file.size);
     try {
-      const server = await postFormWithProgress(
-        apiPath("/api/communities/{community_id}/servers/import", {
-          community_id: communityId,
-        }),
-        form,
-        progress.onProgress,
-        signal,
+      const server = await trackUpload(file, (onProgress, signal) =>
+        postFormWithProgress(
+          apiPath("/api/communities/{community_id}/servers/import", {
+            community_id: communityId,
+          }),
+          form,
+          onProgress,
+          signal,
+        ),
       );
-      progress.reset();
       openCreated(server.id, name);
     } catch (err) {
-      progress.reset();
       if (isUploadAbortError(err)) {
+        setSubmitting(false);
+        return;
+      }
+      if (onForbidden(err)) {
         setSubmitting(false);
         return;
       }
@@ -993,15 +1004,7 @@ function ImportForm({ communityId }: { communityId: string }) {
           onSelect={setFile}
         />
       </div>
-      {progress.active && (
-        <UploadProgress
-          loaded={progress.loaded}
-          total={progress.total}
-          percent={progress.percent}
-          elapsedMs={progress.elapsedMs}
-          onCancel={progress.cancel}
-        />
-      )}
+      <UploadProgressList />
       <div className="wizard-foot">
         <button
           type="submit"

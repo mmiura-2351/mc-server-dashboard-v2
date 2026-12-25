@@ -207,7 +207,7 @@ describe("CommunityRolesTab", () => {
     });
   });
 
-  it("edits a role with a PATCH, prefilling existing permissions", async () => {
+  it("renames a role with a PATCH that leaves its permissions out", async () => {
     routeGet([
       role({ id: "r1", name: "Moderator", permissions: ["server:read"] }),
     ]);
@@ -234,9 +234,7 @@ describe("CommunityRolesTab", () => {
     await waitFor(() => {
       expect(mockApi.patch).toHaveBeenCalledWith(
         `/api/communities/${CID}/roles/r1`,
-        {
-          body: JSON.stringify({ name: "Mod2", permissions: ["server:read"] }),
-        },
+        { body: JSON.stringify({ name: "Mod2" }) },
       );
     });
   });
@@ -267,10 +265,41 @@ describe("CommunityRolesTab", () => {
         {
           body: JSON.stringify({
             permissions: ["server:read", "server:start"],
+            expected_permissions: ["server:read"],
           }),
         },
       );
     });
+  });
+
+  it("says that someone else changed the role, and reads the list again", async () => {
+    routeGet([
+      role({ id: "r1", permissions: ["server:start", "server:delete"] }),
+    ]);
+    mockApi.patch.mockRejectedValue(
+      new ApiError(409, { reason: "permissions_changed" }),
+    );
+    renderPage();
+    await openRolesTab();
+
+    const edit = await screen.findByRole("button", {
+      name: t("communitySettings.roles.edit"),
+    });
+    fireEvent.click(edit);
+    fireEvent.click(screen.getByLabelText("server:stop"));
+    // Another user has removed server:delete.
+    routeGet([role({ id: "r1", permissions: ["server:start"] })]);
+    fireEvent.click(
+      screen.getByRole("button", { name: t("communitySettings.roles.save") }),
+    );
+    expect(
+      await screen.findByText(t("communitySettings.roles.errChanged")),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    fireEvent.click(edit);
+    expect(screen.getByLabelText("server:start")).toBeChecked();
+    expect(screen.getByLabelText("server:delete")).not.toBeChecked();
   });
 
   it("deletes a role after the typed confirm, with a DELETE", async () => {
@@ -322,6 +351,41 @@ describe("CommunityRolesTab", () => {
     ).toBeInTheDocument();
   });
 
+  it.each([
+    {
+      action: "delete",
+      open: "communitySettings.roles.delete",
+      submit: "communitySettings.roles.deleteConfirm",
+    },
+    {
+      action: "edit",
+      open: "communitySettings.roles.edit",
+      submit: "communitySettings.roles.save",
+    },
+  ] as const)(
+    "says on $action that a role someone else deleted is gone, and drops its row (#5670)",
+    async ({ open, submit }) => {
+      routeGet([role({ id: "r1", name: "Moderator" })]);
+      const gone = new ApiError(404, { reason: "not_found" });
+      mockApi.delete.mockRejectedValue(gone);
+      mockApi.patch.mockRejectedValue(gone);
+      renderPage();
+      await openRolesTab();
+      fireEvent.click(await screen.findByRole("button", { name: t(open) }));
+      if (open === "communitySettings.roles.edit") {
+        fireEvent.click(screen.getByLabelText("server:start"));
+      }
+      routeGet([]);
+      fireEvent.click(screen.getByRole("button", { name: t(submit) }));
+
+      expect(
+        await screen.findByText(t("communitySettings.roles.gone")),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await waitFor(() => expect(screen.queryByText("Moderator")).toBeNull());
+    },
+  );
+
   it("surfaces a 409 name_taken on create as an inline message", async () => {
     await openEditor([]);
     mockApi.post.mockRejectedValue(new ApiError(409, { reason: "name_taken" }));
@@ -372,6 +436,31 @@ describe("CommunityRolesTab", () => {
     expect(
       await screen.findByText(t("permissions.denied")),
     ).toBeInTheDocument();
+  });
+
+  it("keeps the editor open when the role holds permissions the caller lacks", async () => {
+    await openEditor([]);
+    mockApi.post.mockRejectedValue(
+      new ApiError(403, {
+        reason: "permission_ceiling",
+        permissions: ["server:start"],
+      }),
+    );
+
+    fireEvent.change(
+      screen.getByLabelText(t("communitySettings.roles.nameLabel")),
+      { target: { value: "Builder" } },
+    );
+    fireEvent.click(screen.getByLabelText("server:start"));
+    fireEvent.click(
+      screen.getByRole("button", { name: t("communitySettings.roles.save") }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("server:start");
+    expect(
+      screen.getByLabelText(t("communitySettings.roles.nameLabel")),
+    ).toHaveValue("Builder");
+    expect(screen.getByLabelText("server:start")).toBeChecked();
   });
 
   it("routes a 403 on create through onForbidden (named-permission toast)", async () => {
