@@ -77,6 +77,11 @@ export function CommunityRolesTab({
       if (onForbidden(error)) {
         return;
       }
+      if (error instanceof ApiError && error.reason === "not_found") {
+        showToast(t("communitySettings.roles.gone"), "error");
+        invalidateRoles();
+        return;
+      }
       showToast(t("communitySettings.roles.deleteError"), "error");
     },
   });
@@ -188,6 +193,9 @@ function saveErrorMessage(error: unknown): TranslationKey {
     if (error.reason === "preset_role") {
       return "communitySettings.roles.errPreset";
     }
+    if (error.reason === "permissions_changed") {
+      return "communitySettings.roles.errChanged";
+    }
   }
   return "communitySettings.roles.errGeneric";
 }
@@ -211,7 +219,11 @@ function RoleEditor({
   const [error, setError] = useState<string | null>(null);
 
   const save = useMutation({
-    mutationFn: (body: { name?: string; permissions: string[] }) =>
+    mutationFn: (body: {
+      name?: string;
+      permissions?: string[];
+      expected_permissions?: string[];
+    }) =>
       role === null
         ? api.post(
             apiPath("/api/communities/{community_id}/roles", {
@@ -246,6 +258,28 @@ function RoleEditor({
           onClose();
         }
         return;
+      }
+      // The role being edited is gone, so no Save can succeed.
+      if (
+        role !== null &&
+        err instanceof ApiError &&
+        err.reason === "not_found"
+      ) {
+        showToast(t("communitySettings.roles.gone"), "error");
+        queryClient.invalidateQueries({
+          queryKey: rolesKeys.list(communityId),
+        });
+        queryClient.invalidateQueries({
+          queryKey: membersKeys.list(communityId),
+        });
+        onClose();
+        return;
+      }
+      if (err instanceof ApiError && err.reason === "permissions_changed") {
+        // Edit then opens on the role's permissions as they are now.
+        queryClient.invalidateQueries({
+          queryKey: rolesKeys.list(communityId),
+        });
       }
       setError(t(saveErrorMessage(err)));
     },
@@ -283,17 +317,30 @@ function RoleEditor({
       setError(t("communitySettings.roles.nameEmpty"));
       return;
     }
-    // An edit sends the name only when it changed, so a role stored with a name
-    // the rule refuses can still have its permissions edited.
+    // An edit sends only what it changed. A role stored with a name the rule
+    // refuses can so still have its permissions edited, and a rename leaves the
+    // permissions as they are by now, whatever this editor opened with.
     const sendName = role === null || trimmed !== role.name;
+    const sendPermissions =
+      role === null ||
+      selected.size !== role.permissions.length ||
+      role.permissions.some((code) => !selected.has(code));
     if (sendName && !nameFits(trimmed)) {
       setError(t("common.nameTooLong", { max: MAX_NAME_LENGTH }));
+      return;
+    }
+    if (!sendName && !sendPermissions) {
+      onClose();
       return;
     }
     setError(null);
     save.mutate({
       ...(sendName ? { name: trimmed } : {}),
-      permissions: [...selected],
+      ...(sendPermissions ? { permissions: [...selected] } : {}),
+      // The API refuses the edit when the role no longer holds this set.
+      ...(sendPermissions && role !== null
+        ? { expected_permissions: role.permissions }
+        : {}),
     });
   };
 

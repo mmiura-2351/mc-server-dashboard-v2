@@ -352,6 +352,31 @@ describe("AdminUsersPage", () => {
     });
   });
 
+  it("runs an action on another user while the first is in flight (#5676)", async () => {
+    mockApi.get.mockResolvedValue(
+      listResponse({
+        users: [user(), user({ id: "u2", username: "bob" })],
+        total: 2,
+      }),
+    );
+    mockApi.post.mockReturnValue(new Promise(() => {}));
+    renderPage();
+    await screen.findByText("alice");
+    const deactivate = screen.getAllByRole("button", {
+      name: t("admin.users.deactivate"),
+    });
+    fireEvent.click(deactivate[0]);
+    await waitFor(() => expect(deactivate[0]).toBeDisabled());
+    fireEvent.click(deactivate[1]);
+
+    await waitFor(() => expect(deactivate[1]).toBeDisabled());
+    expect(deactivate[0]).toBeDisabled();
+    expect(mockApi.post.mock.calls).toEqual([
+      ["/api/admin/users/u1/deactivate"],
+      ["/api/admin/users/u2/deactivate"],
+    ]);
+  });
+
   it("surfaces the self_target conflict message on a 409", async () => {
     mockApi.post.mockRejectedValue(
       new ApiError(409, { reason: "self_target" }),
@@ -366,6 +391,44 @@ describe("AdminUsersPage", () => {
     expect(
       await screen.findByText(t("admin.users.error.self_target")),
     ).toBeInTheDocument();
+  });
+
+  it("keeps a second create dialog open when the cancelled one is answered (#5678)", async () => {
+    let answer: (value: unknown) => void = () => {};
+    mockApi.post.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    renderPage();
+    await screen.findByText("alice");
+    const open = () =>
+      fireEvent.click(
+        screen.getByRole("button", { name: t("admin.users.create") }),
+      );
+    const username = () =>
+      screen.getByLabelText(t("admin.users.usernameLabel"));
+    open();
+    for (const [key, value] of [
+      ["admin.users.usernameLabel", "first"],
+      ["admin.users.emailLabel", "first@example.com"],
+      ["admin.users.passwordLabel", "Long-Passw0rd-xy"],
+    ] as const) {
+      fireEvent.change(screen.getByLabelText(t(key)), { target: { value } });
+    }
+    fireEvent.click(
+      screen.getByRole("button", { name: t("admin.users.createSubmit") }),
+    );
+    await waitFor(() => expect(mockApi.post).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    open();
+    fireEvent.change(username(), { target: { value: "second" } });
+    answer(user({ username: "first" }));
+
+    expect(
+      await screen.findByText(t("admin.users.created")),
+    ).toBeInTheDocument();
+    expect(username()).toHaveValue("second");
   });
 
   it("creates a user via POST /admin/users", async () => {

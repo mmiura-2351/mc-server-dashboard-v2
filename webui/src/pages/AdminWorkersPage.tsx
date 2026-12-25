@@ -110,6 +110,10 @@ function Loaded({
   const queryClient = useQueryClient();
   // The worker pending confirmation; its `drained` picks the action.
   const [confirming, setConfirming] = useState<WorkerResponse | null>(null);
+  // An answer closes the dialog that sent it, and no other opened since: each
+  // opening sets a copy of its own.
+  const closeConfirm = (worker: WorkerResponse) =>
+    setConfirming((open) => (open === worker ? null : open));
 
   const drain = useMutation({
     mutationFn: (worker: WorkerResponse) =>
@@ -132,7 +136,7 @@ function Loaded({
       }
       showToast(t("admin.workers.drainError"), "error");
     },
-    onSettled: () => setConfirming(null),
+    onSettled: (_data, _error, worker) => closeConfirm(worker),
   });
 
   const undrain = useMutation({
@@ -150,7 +154,7 @@ function Loaded({
       }
       showToast(t("admin.workers.undrainError"), "error");
     },
-    onSettled: () => setConfirming(null),
+    onSettled: (_data, _error, worker) => closeConfirm(worker),
   });
 
   const isDraining = confirming?.drained === true;
@@ -224,7 +228,7 @@ function Loaded({
                     <button
                       type="button"
                       className="btn sm"
-                      onClick={() => setConfirming(w)}
+                      onClick={() => setConfirming({ ...w })}
                     >
                       {w.drained
                         ? t("admin.workers.undrain")

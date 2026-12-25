@@ -151,6 +151,13 @@ export function CommunityGrantsTab({
       if (onForbidden(error)) {
         return;
       }
+      if (error instanceof ApiError && error.reason === "not_found") {
+        showToast(t("communitySettings.grants.gone"), "error");
+        queryClient.invalidateQueries({
+          queryKey: ["communities", communityId, "grants"],
+        });
+        return;
+      }
       showToast(t("communitySettings.grants.revokeError"), "error");
     },
   });
