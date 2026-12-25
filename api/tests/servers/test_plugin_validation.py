@@ -360,6 +360,7 @@ def _fabric_jar(
     *nested: bytes,
     provides: Sequence[str] = (),
     depends: Mapping[str, str] | None = None,
+    environment: str = "*",
 ) -> bytes:
     """A Fabric jar of ``mod_id`` at ``version`` that nests the jars ``nested``."""
 
@@ -368,6 +369,7 @@ def _fabric_jar(
         "id": mod_id,
         "version": version,
         "provides": list(provides),
+        "environment": environment,
         "depends": depends or {},
         "jars": [{"file": path} for path in jars],
     }
@@ -592,6 +594,12 @@ class TestCopiesOfOneId:
                 _fabric_jar("bundle", "2.0.0", _fabric_jar("lib", "2.0.0")),
                 "needs_import",
                 id="nested",
+            ),
+            # On a server it skips such a jar, whatever side the plugin is set to.
+            pytest.param(
+                _fabric_jar("bundle", "2.0.0", provides=["lib"], environment="client"),
+                "needs_import",
+                id="declared-for-clients-only",
             ),
         ],
     )

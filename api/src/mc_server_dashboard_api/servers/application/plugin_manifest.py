@@ -211,7 +211,8 @@ class ParsedManifest:
 
     ``aliases`` maps a mod in a Fabric or Quilt jar, the jar's own or a nested one, to
     the ids that its descriptor declares, if it declares any. ``None`` is not known:
-    another loader's jar, or one whose copies of one mod declare different ids.
+    another loader's jar, one for clients or for servers only, or one whose copies of
+    one mod declare different ids.
 
     ``provided_versions`` maps the jar's own id and each id in ``provides`` to the
     versions declared for it: Fabric ``version``, Quilt ``quilt_loader.version``,
@@ -547,7 +548,7 @@ def _with_nested(
         manifest,
         provides=provides,
         aliases={pid: ids for pid, ids in aliases.items() if ids}
-        if len(aliases) == len(declared)
+        if manifest.aliases is not None and len(aliases) == len(declared)
         else None,
         provided_versions={
             pid: list(known) for pid, known in versions.items() if known is not None
@@ -596,14 +597,17 @@ def _parse_fabric(raw: str) -> ParsedManifest | None:
         )
 
     provides = _str_list(data.get("provides"))
+    side = _fabric_side(data.get("environment"))
+    aliases = {mod_id: provides} if provides else {}
     return ParsedManifest(
         mod_identifier=mod_id,
         provides=provides,
-        aliases={mod_id: provides} if provides else {},
+        # The loader skips a jar outside its environment, whatever side it is set to.
+        aliases=aliases if side == "both" else None,
         provided_versions=_versions(data.get("version"), mod_id, provides),
         mc_versions=_fabric_mc_versions(depends.get("minecraft")),
         dependencies=dependencies,
-        side=_fabric_side(data.get("environment")),
+        side=side,
     )
 
 
