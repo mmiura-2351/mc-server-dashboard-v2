@@ -47,6 +47,7 @@ from mc_server_dashboard_api.servers.application.archive_validation import (
     run_archive_validation,
 )
 from mc_server_dashboard_api.servers.application.catalog import (
+    _download_sha512_content,
     _read_cached,
     _resolve_sha512_content,
     side_from_modrinth,
@@ -507,7 +508,13 @@ class CreateServerFromModpack:
         fetched = [file for file in downloads if file.path not in skipped]
         deadline = time.monotonic() + self.time_limit_seconds
         written = await self._fetch(
-            fetched, urls=urls, jars=jars, loader=loader, spill=spill, deadline=deadline
+            fetched,
+            listed=set(matches),
+            urls=urls,
+            jars=jars,
+            loader=loader,
+            spill=spill,
+            deadline=deadline,
         )
         for jar in jars.values():
             jar.side = _side(project_of(jar.sha512), jar.entry) or jar.manifest.side
@@ -632,6 +639,7 @@ class CreateServerFromModpack:
         self,
         files: list[MrpackFile],
         *,
+        listed: set[str],
         urls: dict[str, str],
         jars: dict[str, _Jar],
         loader: str,
@@ -643,7 +651,9 @@ class CreateServerFromModpack:
         A jar is written to the cache and its manifest read; any other file is
         added to ``spill``, and returned by its path. Each download is checked
         against its SHA-512, and the bytes received are counted against
-        :attr:`max_download_bytes`, as their declared sizes are first.
+        :attr:`max_download_bytes`, as their declared sizes are first. A jar is taken
+        from the cache only if Modrinth lists its SHA-512, one of ``listed``: another
+        may be a community's own upload, which knowing its hash gives no right to.
         """
 
         if sum(file.size for file in files) > self.max_download_bytes:
@@ -656,19 +666,28 @@ class CreateServerFromModpack:
             jar = jars.get(file.path)
             try:
                 if jar is not None:
-                    content, jar.sha256 = await _resolve_sha512_content(
-                        uow=self.create_server.uow,
-                        catalog=self.catalog,
-                        cache=self.cache,
-                        file=CatalogFile(
-                            url=urls[file.path],
-                            filename=jar.filename,
-                            size=file.size,
-                            sha512=file.sha512,
-                            primary=True,
-                        ),
-                        rewrite=True,
+                    source = CatalogFile(
+                        url=urls[file.path],
+                        filename=jar.filename,
+                        size=file.size,
+                        sha512=file.sha512,
+                        primary=True,
                     )
+                    if file.sha512 in listed:
+                        content, jar.sha256 = await _resolve_sha512_content(
+                            uow=self.create_server.uow,
+                            catalog=self.catalog,
+                            cache=self.cache,
+                            file=source,
+                            rewrite=True,
+                        )
+                    else:
+                        content, jar.sha256 = await _download_sha512_content(
+                            catalog=self.catalog,
+                            cache=self.cache,
+                            file=source,
+                            rewrite=True,
+                        )
                 else:
                     content = await self.catalog.download_file(urls[file.path])
                     digest = await asyncio.to_thread(hashlib.sha512, content)

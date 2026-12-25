@@ -4325,7 +4325,9 @@ What a creation installs:
   `accept_eula`.
 
 **Downloads.** Each file is fetched from `cdn.modrinth.com` over HTTPS, one at
-a time, and checked against the SHA-512 the pack gives. A pack with a file on
+a time, and checked against the SHA-512 the pack gives. A jar the plugin cache
+holds is taken from it instead, but only if Modrinth lists that SHA-512: any
+other may be another community's own upload (#5780). A pack with a file on
 any other host is refused before anything is downloaded (`422
 modpack_host_not_allowed`). The files are looked up on Modrinth's API by their
 SHA-512 in bulk, 100 a request: the largest pack measured, whose index and
