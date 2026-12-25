@@ -1078,6 +1078,23 @@ due stays armed and runs at its own time. When the skip could not be recorded,
 the next tick gives the retry back unless the skip's row exists. The window is
 kept in memory, so an API restart starts it over.
 
+**An action on a server that has not run since an API restart** (issue #5810).
+A start of the API marks every assigned running server `unknown` until its Worker
+reports it, which can take longer than the runner's first tick does. A Worker that
+restarted too then reports the server `stopped`, and the reconciler starts it again
+after its grace (Section 5.6). So a due `backup`, `command`, `stop` or `restart` of
+a server that is meant to run, and that has not been observed `running` since the
+API started, is deferred like a held backup, under the same bound: no run row, and
+`next_run_at` stays. It runs once the server is `running`. Past the bound it is
+recorded as a `skipped` run with the detail `server transitional` for a backup and
+`server not running` for the others. An action other than a backup ends sooner, as a
+stale one: 300 s after its due instant. The bound covers the reconciler's short
+grace, `held_start_grace_seconds`, and the boot. A server that waits the full
+`grace_seconds`, since its Worker no longer holds a fresh enough working set, starts
+too late for it. Three servers are not waited for: one that ran since the API
+started and then failed, one its Worker reports `unknown`, as after a failed stop,
+and one whose crash the reconciler does not restart.
+
 **An API shutdown during a scheduled run** (issue #4109). The shutdown first
 stops the runner taking ticks, then waits up to `schedule.shutdown_drain_seconds`
 for the tick in flight, while the database, the storage and the Worker sessions

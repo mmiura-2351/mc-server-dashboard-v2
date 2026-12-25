@@ -842,6 +842,96 @@ async def test_a_backup_retry_of_a_server_a_worker_still_holds_waits_too(
     assert env.runner._deferred == {}
 
 
+def _started_at_now(env: _Env, *, seen_running: bool = False) -> None:
+    """The API started at ``_NOW``: the startup reset ran then."""
+
+    base_factory = env.runner.make_execute
+    env.runner.make_execute = lambda: replace(
+        base_factory(),
+        startup_reset_at=lambda: _NOW,
+        seen_running=lambda _server_id: seen_running,
+    )
+
+
+@pytest.mark.parametrize("action", [ScheduleAction.BACKUP, ScheduleAction.COMMAND])
+@pytest.mark.parametrize(
+    "reports",
+    [
+        [],
+        [ObservedState.STOPPED],
+        [ObservedState.STOPPED, ObservedState.STARTING],
+    ],
+    ids=["api-restarted", "worker-restarted", "worker-restarted-and-boots"],
+)
+async def test_an_action_waits_for_a_server_that_has_not_run_since_the_api_started(
+    action: ScheduleAction, reports: list[ObservedState]
+) -> None:
+    # The Worker is back 25 s after the API, past the runner's first tick. One that
+    # restarted too first reports the server stopped, and the reconciler starts it.
+    env = _env()
+    _started_at_now(env)
+    server = _server(
+        desired=DesiredState.RUNNING, observed=ObservedState.UNKNOWN, worker=_WORKER
+    )
+    server.observed_at = _NOW
+    due = _NOW - dt.timedelta(seconds=10)
+    schedule = _schedule(
+        server,
+        action=action,
+        command="say hi" if action is ScheduleAction.COMMAND else None,
+        next_run_at=due,
+    )
+    env.uow.servers.seed(server)
+    env.uow.schedules.seed(schedule)
+
+    at = _NOW + dt.timedelta(seconds=20)
+    env.clock.set(at)
+    await env.runner.tick()
+    for observed in [*reports, ObservedState.RUNNING]:
+        assert _runs(env, schedule) == []
+        assert env.uow.schedules.by_id[schedule.id].next_run_at == due
+        at += dt.timedelta(seconds=20)
+        env.uow.servers.by_id[server.id].observe(observed, at)
+        env.clock.set(at)
+        await env.runner.tick()
+
+    assert _runs(env, schedule) == [ScheduleRunOutcome.SUCCESS]
+    assert env.runner._deferred == {}
+
+
+async def test_a_server_that_ran_since_the_api_started_is_not_waited_for() -> None:
+    env = _env()
+    _started_at_now(env, seen_running=True)
+    server = _server(
+        desired=DesiredState.RUNNING, observed=ObservedState.CRASHED, worker=_WORKER
+    )
+    schedule = _schedule(server, action=ScheduleAction.BACKUP, next_run_at=_NOW)
+    env.uow.servers.seed(server)
+    env.uow.schedules.seed(schedule)
+    env.clock.set(_NOW + dt.timedelta(seconds=20))
+
+    await env.runner.tick()
+
+    assert _runs(env, schedule) == [ScheduleRunOutcome.SKIPPED]
+
+
+async def test_a_server_its_worker_reports_unknown_is_not_waited_for() -> None:
+    env = _env()
+    _started_at_now(env)
+    server = _server(
+        desired=DesiredState.RUNNING, observed=ObservedState.UNKNOWN, worker=_WORKER
+    )
+    server.observed_at = _NOW + dt.timedelta(seconds=5)
+    schedule = _schedule(server, action=ScheduleAction.BACKUP, next_run_at=_NOW)
+    env.uow.servers.seed(server)
+    env.uow.schedules.seed(schedule)
+    env.clock.set(_NOW + dt.timedelta(seconds=20))
+
+    await env.runner.tick()
+
+    assert _runs(env, schedule) == [ScheduleRunOutcome.SKIPPED]
+
+
 # The row can stay held for as long as the Worker refuses the snapshot. So the
 # deferral is bounded: logged once when it begins, and past the
 # bound the backup is recorded as skipped ``server_assigned``. Hourly cron
