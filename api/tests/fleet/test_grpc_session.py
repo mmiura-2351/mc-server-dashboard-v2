@@ -71,6 +71,7 @@ from mc_server_dashboard_api.servers.adapters.server_state_sink import (
     ServersServerStateSink,
 )
 from mc_server_dashboard_api.servers.application import backups
+from mc_server_dashboard_api.servers.domain.control_plane import NoWorkerState
 from mc_server_dashboard_api.servers.domain.value_objects import ServerId
 from mcsd.controlplane.v1 import control_plane_pb2 as pb
 from mcsd.controlplane.v1.control_plane_pb2_grpc import (
@@ -1041,20 +1042,20 @@ async def test_a_reregistering_worker_is_no_candidate_until_its_rebuild_lands() 
         first = stub.Session(metadata=_auth(_CREDENTIAL))
         await first.write(_register_message(max_servers=1))
         await first.read()  # the ack follows the rebuild
-        assert await place() is None
+        assert await place() is NoWorkerState.AT_SERVER_CAP
 
         # The Worker reconnects under the same id; its tally read is slow.
         second = (await h.new_stub()).Session(metadata=_auth(_CREDENTIAL))
         await second.write(_register_message(max_servers=1))
         await asyncio.wait_for(sink.entered.wait(), timeout=5)
         assert registry.list_workers()[0].status is WorkerStatus.ONLINE
-        assert await place() is None
+        assert await place() is NoWorkerState.NOT_CONNECTED
 
         sink.gate.set()
         await second.read()  # the ack follows the rebuild
         [candidate] = registry.candidates_for_placement()
         assert candidate.load == 1
-        assert await place() is None
+        assert await place() is NoWorkerState.AT_SERVER_CAP
         await second.done_writing()
         first.cancel()
     finally:

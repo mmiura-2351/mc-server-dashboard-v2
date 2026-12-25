@@ -66,7 +66,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from functools import cmp_to_key
 from typing import Literal
@@ -2011,6 +2011,9 @@ class ApplyPluginResolution:
     lifecycle/at-rest gate is not swallowed: a server that is not at rest aborts
     the whole apply. A ``blocked`` entry is reported but never installed. Nor is a
     dep that only a failed import requires, and it is not listed in ``failed``.
+
+    Each install commits on its own, and ``on_installed`` is called after it, so a
+    caller whose apply stops part-way knows that something was installed.
     """
 
     uow: UnitOfWork
@@ -2023,6 +2026,7 @@ class ApplyPluginResolution:
         community_id: CommunityId,
         server_id: ServerId,
         applied_by: uuid.UUID,
+        on_installed: Callable[[ServerPlugin], None] = lambda _plugin: None,
     ) -> tuple[ResolutionPlan, list[ServerPlugin], list[str]]:
         server_type, mc_version, plugins = await _load_resolution_inputs(
             self.uow, community_id, server_id
@@ -2086,6 +2090,7 @@ class ApplyPluginResolution:
                 )
                 continue
             installed.append(plugin)
+            on_installed(plugin)
             present.add(wi.slug)
 
         new_plan = await ResolvePluginDependencies(self.uow, self.catalog)(

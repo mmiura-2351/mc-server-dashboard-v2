@@ -1004,39 +1004,65 @@ def test_a_root_server_properties_that_would_pass_4_mib_is_413_and_creates_nothi
         assert env.file_store.files == {}
 
 
-@pytest.mark.parametrize("named_by_a_row", [False, True])
+def _cached_row(env: _Env, *, claimed: bytes, content: bytes) -> None:
+    """A row of a server elsewhere: ``claimed``'s SHA-512, and ``content`` cached."""
+
+    env.cache.blobs[_sha256(content)] = content
+    env.uow.plugins.seed(
+        ServerPlugin(
+            id=PluginId.new(),
+            server_id=ServerId.new(),
+            rel_path="mods/cached.jar",
+            filename="cached.jar",
+            display_name="cached.jar",
+            description=None,
+            loader_type=LoaderType.MOD,
+            source=PluginSource.UNKNOWN,
+            source_project_id=None,
+            source_version_id=None,
+            version_number=None,
+            checksum_sha512=hashlib.sha512(claimed).hexdigest(),
+            sha256=_sha256(content),
+            size_bytes=len(content),
+            enabled=True,
+            installed_by=None,
+            created_at=_NOW,
+            updated_at=_NOW,
+        )
+    )
+
+
+def test_a_packs_hash_does_not_read_a_jar_uploaded_elsewhere() -> None:
+    # Modrinth does not list the jar, so it may be another community's own upload,
+    # whose SHA-512 the pack's author knows.
+    env = _env()
+    private = b"a jar uploaded by hand"
+    _cached_row(env, claimed=private, content=private)
+    entry = _entry("mods/x.jar", private)
+    env.catalog.seed_file(_url("mods/x.jar", private), b"what the author has")
+
+    resp = _post(_client(env), _mrpack(_index([entry])))
+
+    assert resp.status_code == 502
+    assert resp.json()["reason"] == "checksum_mismatch"
+    assert env.catalog.downloads == [_url("mods/x.jar", private)]
+    assert env.uow.servers.by_id == {}
+
+
+@pytest.mark.parametrize("named_by_a_row", [None, b"cached jar", b"other jar"])
 def test_a_jar_already_in_the_cache_is_written_to_it_again(
-    named_by_a_row: bool,
+    named_by_a_row: bytes | None,
 ) -> None:
     env = _env()
     jar = b"cached jar"
+    _known(env, jar, project_id="CACHED")
     sha256 = _sha256(jar)
     env.cache.blobs[sha256] = jar
     env.cache.modified_at[sha256] = _NOW - dt.timedelta(minutes=59)
-    if named_by_a_row:
-        # The download cache serves a jar another server's row names.
-        env.uow.plugins.seed(
-            ServerPlugin(
-                id=PluginId.new(),
-                server_id=ServerId.new(),
-                rel_path="mods/cached.jar",
-                filename="cached.jar",
-                display_name="cached.jar",
-                description=None,
-                loader_type=LoaderType.MOD,
-                source=PluginSource.UNKNOWN,
-                source_project_id=None,
-                source_version_id=None,
-                version_number=None,
-                checksum_sha512=hashlib.sha512(jar).hexdigest(),
-                sha256=sha256,
-                size_bytes=len(jar),
-                enabled=True,
-                installed_by=None,
-                created_at=_NOW,
-                updated_at=_NOW,
-            )
-        )
+    if named_by_a_row is not None:
+        # The download cache serves the jar another server's row names, if it is the
+        # file the pack asks for.
+        _cached_row(env, claimed=jar, content=named_by_a_row)
     pack = _mrpack(_index([_served(env, "mods/cached.jar", jar)]))
 
     resp = _post(_client(env), pack)
@@ -1044,7 +1070,7 @@ def test_a_jar_already_in_the_cache_is_written_to_it_again(
     assert resp.status_code == 201, resp.text
     assert env.cache.modified_at[sha256] == _NOW
     assert env.catalog.downloads == (
-        [] if named_by_a_row else [_url("mods/cached.jar", jar)]
+        [] if named_by_a_row == jar else [_url("mods/cached.jar", jar)]
     )
 
 

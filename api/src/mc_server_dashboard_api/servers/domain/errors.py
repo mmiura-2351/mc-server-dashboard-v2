@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     # Annotation only: control_plane imports this module.
     from mc_server_dashboard_api.servers.domain.control_plane import (
         CommandStatus,
+        NoWorkerState,
         PinnedWorkerState,
     )
 
@@ -375,10 +376,16 @@ class EulaNotAcceptedError(ServerError):
 class NoEligibleWorkerError(ServerError):
     """Placement found no Worker that can host the server (FR-WRK-3).
 
-    No connected, non-draining Worker has free capacity. A transient fleet-capacity
-    condition rather than a client-state conflict, so the edge maps this to 503
-    ``no_eligible_worker``.
+    ``worker_state`` says why: no Worker takes placements, every one that does is at
+    its server cap, or none has the memory the server declares. A condition of the
+    fleet rather than a client-state conflict, so the edge maps this to 503
+    ``no_eligible_worker``. Waiting clears it only when a Worker is about to connect:
+    a server may declare more memory than any Worker has.
     """
+
+    def __init__(self, server_id: str, *, worker_state: NoWorkerState) -> None:
+        super().__init__(server_id)
+        self.worker_state = worker_state
 
 
 class PinnedWorkerUnavailableError(ServerError):

@@ -94,11 +94,15 @@ from mc_server_dashboard_api.servers.application.plugins import (
     allocate_bedrock_port_if_geyser,
 )
 from mc_server_dashboard_api.servers.application.schedules import new_schedule
-from mc_server_dashboard_api.servers.application.spooled_upload import size_of
+from mc_server_dashboard_api.servers.application.spooled_upload import (
+    hexdigest_off_loop,
+    size_of,
+)
 from mc_server_dashboard_api.servers.application.zip_entries import (
+    MEMBER_ZIP_BYTES,
     directory_bytes,
     file_faults_kept_apart,
-    has_more_entries_than,
+    has_a_costly_directory,
     open_member,
 )
 from mc_server_dashboard_api.servers.domain.backup_retention import (
@@ -219,13 +223,6 @@ _WORLD_DIR = "world"
 # holds none of a server's files.
 _MACOSX_DIR = "__MACOSX"
 
-# What one member adds to the archive the export writes, at most, beyond its own bytes:
-# its name twice, in its local header and in its directory record, each at most 847
-# bytes (the member-name rule), the fixed fields and zip64 extras of both, its data
-# descriptor, and the 5 bytes of the deflate block its last bytes start: 1,847 bytes.
-# The end records add 98 bytes once, which the rest of the 2 KiB covers.
-_MEMBER_ZIP_BYTES = 2 * 1024
-
 
 def _import_upload_bytes(max_decompressed_bytes: int, max_entries: int) -> int:
     """The largest archive an import with these caps reads.
@@ -234,14 +231,14 @@ def _import_upload_bytes(max_decompressed_bytes: int, max_entries: int) -> int:
     deflate cannot shrink, as world region files are, so that such an export
     uploads again: its members' bytes, what deflate adds to them, 5 bytes a
     stored block of 16 KiB, which a 1,024th of them covers as it does for a
-    backup's gzip (``MAX_BACKUP_UPLOAD_BYTES``), and :data:`_MEMBER_ZIP_BYTES`
+    backup's gzip (``MAX_BACKUP_UPLOAD_BYTES``), and :data:`MEMBER_ZIP_BYTES`
     for each member.
     """
 
     return (
         max_decompressed_bytes
         + max_decompressed_bytes // 1024
-        + max_entries * _MEMBER_ZIP_BYTES
+        + max_entries * MEMBER_ZIP_BYTES
     )
 
 
@@ -559,24 +556,18 @@ def _is_content_jar(content_dir: str | None, path: str) -> bool:
 def _refuse_a_costly_directory(content: BinaryIO, *, max_entries: int) -> None:
     """Refuse a zip directory larger than ``max_entries`` members'.
 
-    Opening a zip reads its central directory whole and builds an entry for each record
-    in it, before any cap on the members can be checked: a crafted directory of
-    2,000,000 records in 90 MiB measured 7.3 s and 692 MiB, and the cost grows with its
-    size. The import opens its archive four times, and the archive may be as large as
-    :data:`MAX_IMPORT_UPLOAD_BYTES`. So the end record is read first, and a directory of
-    more bytes than :data:`_MEMBER_ZIP_BYTES` for each member the cap admits, or of more
-    records than the cap, is :class:`FileTooLargeError`, the answer more members than
-    the cap get. A body that is no zip is left to the metadata read, which refuses it.
+    The import opens its archive four times, and the archive may be as large as
+    :data:`MAX_IMPORT_UPLOAD_BYTES`. So its directory is judged first
+    (:func:`has_a_costly_directory`), and a costly one is :class:`FileTooLargeError`,
+    the answer more members than the cap get. A body that is no zip is left to the
+    metadata read, which refuses it.
     """
 
     with file_faults_kept_apart(content) as archive:
         if not zipfile.is_zipfile(archive):
             return
-        size = directory_bytes(archive)
-        if size > max_entries * _MEMBER_ZIP_BYTES or has_more_entries_than(
-            archive, max_entries
-        ):
-            raise FileTooLargeError(str(size))
+        if has_a_costly_directory(archive, max_entries):
+            raise FileTooLargeError(str(directory_bytes(archive)))
 
 
 async def _load(
@@ -1591,10 +1582,12 @@ class ImportServer:
         finds: only a delete that took a lost lock removes it, and the import's server
         is then gone.
 
-        Each jar the archive holds for a row, by its path in ``jars``, is stored in the
-        plugin cache first, a client-only mod's from :data:`_CLIENT_JARS_DIR`, and
-        the row names the blob stored: the one it names in the archive is the source's,
-        which this deployment's cache may not hold. A blob already cached is written
+        Each jar the archive holds for a row, by its path in ``jars``, is hashed and
+        stored in the plugin cache first, a client-only mod's from
+        :data:`_CLIENT_JARS_DIR`, and the row takes the hashes of that jar. The hashes
+        in the archive are never used: a catalog install finds a cached jar by any
+        community's row, so a row names no jar this import did not read. A row whose
+        jar the archive lacks has no hash. A blob already cached is written
         again, so that the cache's garbage collection does not take it for an old one
         before the rows commit. A jar the cache cannot store leaves its row with no
         ``sha256``, as a restore does. The next restore stores it, but for a
@@ -1607,25 +1600,28 @@ class ImportServer:
             _deserialize_plugin(raw, server_id=server.id, now=now)
             for raw in plugin_dicts
         ]
-        if self.cache is not None:
-            for plugin in plugins:
-                member = jars.get(plugin.rel_path)
-                if plugin.side == "client":
-                    member = jars.get(_client_jar_member(plugin.rel_path), member)
-                if member is None:
-                    continue
-                try:
-                    plugin.sha256 = await ingest_into_cache(
-                        self.cache, spill.open(member), rewrite=True
-                    )
-                except PluginCacheStorageUnavailableError:
-                    _logger.warning(
-                        "the import could not store %s in the plugin cache; its row "
-                        "names no cached jar",
-                        plugin.rel_path,
-                        extra={"server_id": str(server.id.value)},
-                    )
-                    plugin.sha256 = None
+        for plugin in plugins:
+            member = jars.get(plugin.rel_path)
+            if plugin.side == "client":
+                member = jars.get(_client_jar_member(plugin.rel_path), member)
+            if member is None:
+                continue
+            plugin.checksum_sha512 = await hexdigest_off_loop(
+                spill.open(member), "sha512"
+            )
+            if self.cache is None:
+                continue
+            try:
+                plugin.sha256 = await ingest_into_cache(
+                    self.cache, spill.open(member), rewrite=True
+                )
+            except PluginCacheStorageUnavailableError:
+                _logger.warning(
+                    "the import could not store %s in the plugin cache; its row "
+                    "names no cached jar",
+                    plugin.rel_path,
+                    extra={"server_id": str(server.id.value)},
+                )
         return await add_plugin_rows(
             self.create_server.uow,
             server=server,
@@ -2306,7 +2302,8 @@ def _deserialize_plugin(
     ``provided_versions``, ``dependencies`` or ``mc_versions``, as
     :meth:`ParsedManifest.empty` has them. Its other fields, ``side`` and the catalog's
     among them, are kept as exported, so the export of a server whose row holds such an
-    id still imports.
+    id still imports. The row has neither hash: :meth:`ImportServer._import_plugins`
+    takes them from the jar.
     """
 
     filename = str(raw["filename"])
@@ -2333,8 +2330,8 @@ def _deserialize_plugin(
         source_project_id=raw.get("source_project_id"),  # type: ignore[arg-type]
         source_version_id=raw.get("source_version_id"),  # type: ignore[arg-type]
         version_number=raw.get("version_number"),  # type: ignore[arg-type]
-        checksum_sha512=raw.get("checksum_sha512"),  # type: ignore[arg-type]
-        sha256=raw.get("sha256"),  # type: ignore[arg-type]
+        checksum_sha512=None,
+        sha256=None,
         size_bytes=raw.get("size_bytes"),  # type: ignore[arg-type]
         enabled=bool(raw.get("enabled", True)),
         installed_by=None,

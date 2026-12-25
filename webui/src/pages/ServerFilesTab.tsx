@@ -638,16 +638,28 @@ export function ServerFilesTab({
         { signal },
       )) as DirListing;
       for (const [path, entry] of settled) {
-        if (parentDir(path) === dir && files.get(path) === entry) {
-          files.delete(path);
-          storedFilesChanged();
-        }
+        if (parentDir(path) === dir) entry.listed = true;
       }
       return answer;
     },
     select: withStored,
   });
   const listingState = classifyQueryResult(listing);
+
+  // Drop the entries that the read on screen holds. Dropped as it answers, before
+  // it is on screen, their rows would go and come back.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new read is the trigger
+  useEffect(() => {
+    const files = storedFilesOf(server.id);
+    let dropped = false;
+    for (const [path, entry] of files) {
+      if (entry.listed && parentDir(path) === dir) {
+        files.delete(path);
+        dropped = true;
+      }
+    }
+    if (dropped) storedFilesChanged();
+  }, [listing.dataUpdatedAt, server.id, dir]);
 
   // On the object backend a folder made only by its files goes with the last of
   // them, and so does a parent that held only it (docs/app/STORAGE.md Section

@@ -86,7 +86,9 @@ from mc_server_dashboard_api.servers.application.platform_properties import (
 )
 from mc_server_dashboard_api.servers.application.spooled_upload import size_of
 from mc_server_dashboard_api.servers.application.zip_entries import (
+    directory_bytes,
     file_faults_kept_apart,
+    has_a_costly_directory,
     open_member,
 )
 from mc_server_dashboard_api.servers.domain.author_directory import AuthorDirectory
@@ -1613,6 +1615,10 @@ def _zip_entries(
 ) -> Iterator[tuple[str, int]]:
     total = 0
     count = 0
+    # Before the zip is opened, which builds an entry per directory record. A body that
+    # is no zip is left to ``ZipFile``, which refuses it.
+    if zipfile.is_zipfile(content) and has_a_costly_directory(content, max_entries):
+        raise ArchiveTooLargeError(str(directory_bytes(content)))
     with zipfile.ZipFile(content) as zf:
         for info in zf.infolist():
             # Every member counts, a directory too, as on the tar.gz path.

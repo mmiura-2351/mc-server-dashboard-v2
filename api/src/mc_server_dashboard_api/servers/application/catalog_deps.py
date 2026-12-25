@@ -353,22 +353,25 @@ def _declared(plugin: ServerPlugin, mod_id: str) -> set[str]:
 
 def _once_enabled(
     plugins: list[ServerPlugin], pid: str, holders: list[tuple[ServerPlugin, str]]
-) -> list[tuple[ServerPlugin, list[ServerPlugin]]]:
+) -> list[tuple[ServerPlugin, list[tuple[ServerPlugin, str]]]]:
     """The disabled plugins that change which copies of the held id ``pid`` can load.
 
-    Only a plugin that has another copy of a mod that holds the id does, and it comes
-    with the plugins whose copies count once it is enabled: itself when that copy
-    declares the id too. Otherwise the id is then not held, and every plugin's counts.
+    Only a plugin that has another copy of a mod that holds the id does. It comes with
+    the copies that count once it is enabled, each a plugin and the id whose version it
+    has: that mod's in the plugin itself, when it declares the id too. Otherwise the id
+    is then not held, and every plugin's copy of it counts.
     """
 
     mod_ids = {mod_id for _, mod_id in holders}
-    found: list[tuple[ServerPlugin, list[ServerPlugin]]] = []
+    every = [(p, pid) for p in plugins if pid in (p.mod_identifier, *p.provides)]
+    found: list[tuple[ServerPlugin, list[tuple[ServerPlugin, str]]]] = []
     for plugin in plugins:
         brought = mod_ids.intersection((plugin.mod_identifier, *plugin.provides))
         if plugin.enabled or not brought:
             continue
         kept = all(pid in _declared(plugin, mod_id) for mod_id in brought)
-        found.append((plugin, [plugin] if kept else plugins))
+        own = [(plugin, mod_id) for mod_id in sorted(brought)]
+        found.append((plugin, own if kept else every))
     return found
 
 
@@ -402,11 +405,9 @@ def provided_set(plugins: list[ServerPlugin]) -> ProvidedSet:
             copy = plugin.provided_versions.get(mod_id)
             add_copy(versions, pid, copy)
             add_copy(enabled_versions, pid, copy)
-        for plugin, others in _once_enabled(plugins, pid, holders):
-            for other in others:
-                if pid not in (other.mod_identifier, *other.provides):
-                    continue
-                copy = other.provided_versions.get(pid)
+        for plugin, copies in _once_enabled(plugins, pid, holders):
+            for other, mod_id in copies:
+                copy = other.provided_versions.get(mod_id)
                 add_copy(versions, pid, copy)
                 # Enabling the plugin alone does not load another disabled one.
                 if other.enabled or other is plugin:

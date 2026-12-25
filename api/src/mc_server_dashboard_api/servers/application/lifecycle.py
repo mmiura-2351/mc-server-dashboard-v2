@@ -171,6 +171,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     ControlPlane,
     FileEdit,
     HeldServerWorkerNotConnectedError,
+    NoWorkerState,
     PinnedWorkerState,
     TransferFailureReason,
     UnavailableWorkerState,
@@ -2062,8 +2063,8 @@ class StartServer:
             committed_by_worker=committed,
             pinned_worker_id=server.pinned_worker_id,
         )
-        if placed is None:
-            raise NoEligibleWorkerError(str(server.id.value))
+        if isinstance(placed, NoWorkerState):
+            raise NoEligibleWorkerError(str(server.id.value), worker_state=placed)
         if isinstance(placed, PinnedWorkerState):
             raise PinnedWorkerUnavailableError(
                 str(server.id.value), worker_state=placed

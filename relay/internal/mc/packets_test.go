@@ -135,6 +135,30 @@ func TestReadStatusResponseLargePayload(t *testing.T) {
 	}
 }
 
+// The protocol limits the JSON to 32767 UTF-16 code units, each at most 3 bytes
+// of UTF-8, so the largest legal reply is about 96 KiB.
+func TestReadStatusResponseCountsUTF16Units(t *testing.T) {
+	for _, tc := range []struct {
+		name, payload string
+		wantErr       bool
+	}{
+		{"longest in bytes", strings.Repeat("語", 32767), false},
+		{"longest in surrogate pairs", strings.Repeat("😀", 16383) + "a", false},
+		{"one unit over, ASCII", strings.Repeat("a", 32768), true},
+		{"one unit over, surrogate pairs", strings.Repeat("😀", 16384), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ReadStatusResponse(bufio.NewReader(bytes.NewReader(StatusResponsePacket(tc.payload))))
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v, want an error: %v", err, tc.wantErr)
+			}
+			if err == nil && got != tc.payload {
+				t.Errorf("payload mismatch: got %d bytes, want %d bytes", len(got), len(tc.payload))
+			}
+		})
+	}
+}
+
 func TestReadStatusResponseRejectsOversize(t *testing.T) {
 	huge := strings.Repeat("X", MaxStatusResponseBytes+1)
 	pkt := StatusResponsePacket(huge)
