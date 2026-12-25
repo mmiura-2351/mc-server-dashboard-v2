@@ -1065,6 +1065,7 @@ def test_holds_fresh_working_set_skips_only_for_the_workers_own_publish_from_its
 
 # A 4 GiB host: 4096 MiB capacity, reserve max(1024, 410) = 1024 -> 3072 usable.
 _4GIB = HostResources(cpu_cores=4, memory_bytes=4 * 1024 * 1024 * 1024)
+_8GIB = HostResources(cpu_cores=4, memory_bytes=8 * 1024 * 1024 * 1024)
 
 
 def _commit_memory(
@@ -1257,10 +1258,13 @@ async def test_place_memory_gate_survives_confirm_between_snapshot_and_place() -
         ([], "not_connected"),
         (["offline"], "not_connected"),
         (["offline", "draining"], "draining"),
-        (["draining", "server_cap", "server_cap"], "at_server_cap"),
+        (["draining", "server_cap", "large_server_cap"], "at_server_cap"),
         (["memory"], "insufficient_memory"),
         # A lower memory limit would place it on the Worker with a free slot.
         (["server_cap", "memory"], "insufficient_memory"),
+        # A stop would free a slot, but the server fits no host here, even an idle one.
+        (["server_cap"], "insufficient_memory"),
+        (["server_cap", "draining_large"], "insufficient_memory"),
     ],
 )
 async def test_place_names_why_no_worker_can_take_the_server(
@@ -1273,20 +1277,20 @@ async def test_place_names_why_no_worker_can_take_the_server(
             registry,
             make_worker(
                 worker_id=str(worker),
-                max_servers=1 if state == "server_cap" else 4,
-                resources=_4GIB,
+                max_servers=1 if state.endswith("server_cap") else 4,
+                resources=_8GIB if "large" in state else _4GIB,
                 at=_T0,
             ),
         )
         if state == "offline":
             registry.mark_disconnected(FleetWorkerId(str(worker)), session)
-        elif state == "draining":
+        elif state.startswith("draining"):
             registry.set_draining(FleetWorkerId(str(worker)), True)
-        elif state == "server_cap":
+        elif state.endswith("server_cap"):
             _commit_memory(registry, worker, 0)
     adapter = _registry_adapter(registry)
 
-    # 4096 MiB never fits the 3072 usable of a 4 GiB host.
+    # 4096 MiB never fits the 3072 usable of a 4 GiB host. It fits an 8 GiB one.
     chosen = await adapter.place(
         server_id=ServerId(uuid.uuid4()),
         memory_limit_mb=4096,

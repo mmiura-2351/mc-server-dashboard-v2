@@ -2829,7 +2829,9 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   host runs as many servers as it takes: stop another server, or ask an
   administrator to add a host. `insufficient_memory` says that no host has
   enough free memory for the server's memory limit: lower the limit, stop
-  another server, or ask an administrator to add a host.
+  another server, or ask an administrator to add a host. It is also the state
+  when no host could fit the limit even with nothing running, since stopping a
+  server would not help then.
 - **A start refused by the server's pinned Worker** (#4096), a
   `409 pinned_worker_unavailable`, gets one message per `worker_state`
   instead of the state-changed toast: `not_connected`, `draining` or `full`.

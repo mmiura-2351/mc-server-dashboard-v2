@@ -2534,8 +2534,7 @@ def _lifecycle_http_error(
             extensions={"worker_state": exc.worker_state.value},
         )
     if isinstance(exc, NoEligibleWorkerError):
-        # Names why no Worker can take the server, since only one cause clears by
-        # waiting.
+        # Names why no Worker can take the server, since each cause has its own remedy.
         return problem(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             reason,

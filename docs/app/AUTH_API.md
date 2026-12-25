@@ -189,9 +189,12 @@ branches on exactly one contract:
   takes placements and one or more connected ones are drained,
   `"at_server_cap"` when every one that takes placements is at its advertised
   server cap, and `"insufficient_memory"` when one or more have a free slot
-  but none of those the memory the server declares. The server stays stopped
-  and unassigned, and nothing is dispatched. Only `"not_connected"` may clear
-  by waiting: a server can declare more memory than any Worker has.
+  but none of those the memory the server declares, or when none would have
+  that memory even with nothing running, whatever its slots. The server stays
+  stopped and unassigned, and nothing is dispatched. The state is about the
+  Workers registered with the running API so far. Just after an API restart, any
+  of the four can clear by waiting, once a Worker that can take the server
+  registers. Otherwise only `"not_connected"` may.
 - A `503` with `reason: "worker_not_yet_reconnected"` from a server's `stop`
   says the stop would have released the server from a Worker that has not
   registered with the API since it started, while less than

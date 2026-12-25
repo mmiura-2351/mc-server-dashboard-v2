@@ -42,7 +42,7 @@ reason about).
 from __future__ import annotations
 
 import enum
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from mc_server_dashboard_api.fleet.domain.value_objects import DriverKind, WorkerId
 
@@ -104,6 +104,11 @@ class PlacementCandidate:
 
         return self.capacity == 0 or self.load + needed <= self.capacity
 
+    def fits_memory_when_idle(self, needed_memory_mb: int | None) -> bool:
+        """Whether the memory would fit with no server running on the host."""
+
+        return replace(self, committed_memory_mb=0)._fits_memory(needed_memory_mb)
+
     def _fits_memory(self, needed_memory_mb: int | None) -> bool:
         # Memory is the hard gate (OOM-enforced). Skip it when the request does
         # not declare memory (nothing to fit) or the host advertises none (no
@@ -119,9 +124,11 @@ class PlacementFilter(enum.Enum):
 
     # No candidate offers the driver, or there was none at all.
     DRIVER = "driver"
-    # Every candidate with the driver is at its server cap.
+    # Every candidate with the driver is at its server cap, and one or more would
+    # have the memory with nothing running.
     SERVER_CAP = "server_cap"
-    # One or more have a free slot, but none of those the memory.
+    # One or more have a free slot, but none of those the memory. Or none would
+    # have the memory with nothing running, whatever their slots.
     MEMORY = "memory"
 
 
@@ -161,7 +168,9 @@ def place(
         offering = [c for c in candidates if required_driver in c.drivers]
         if not offering:
             return NoEligibleWorker(PlacementFilter.DRIVER)
-        if not any(c.has_room(needed) for c in offering):
+        if not any(c.has_room(needed) for c in offering) and any(
+            c.fits_memory_when_idle(needed_memory_mb) for c in offering
+        ):
             return NoEligibleWorker(PlacementFilter.SERVER_CAP)
         return NoEligibleWorker(PlacementFilter.MEMORY)
     chosen = min(

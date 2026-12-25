@@ -140,8 +140,9 @@ class NoWorkerState(enum.Enum):
     """Why no Worker can take a server that is not pinned.
 
     The value is the ``worker_state`` member of a start's 503
-    ``no_eligible_worker`` (AUTH_API.md Section 2). Only the first may clear by
-    waiting; each of the others names what has to change.
+    ``no_eligible_worker`` (AUTH_API.md Section 2). It is about the Workers that have
+    registered with this API process so far, so any of these clears once one that
+    can take the server connects, as after an API restart.
     """
 
     # No Worker takes placements: none has finished registering with this API
@@ -149,10 +150,11 @@ class NoWorkerState(enum.Enum):
     NOT_CONNECTED = "not_connected"
     # The same, but one or more connected Workers are drained.
     DRAINING = "draining"
-    # Every Worker that takes placements is at its advertised server cap.
+    # Every Worker that takes placements is at its advertised server cap, and one or
+    # more would have the memory the server declares with nothing running.
     AT_SERVER_CAP = "at_server_cap"
     # One or more have a free slot, but none of those the memory the server
-    # declares. An idle Worker included: a server may be too large for all.
+    # declares. Or none would have it with nothing running, whatever their slots.
     INSUFFICIENT_MEMORY = "insufficient_memory"
 
 

@@ -394,7 +394,7 @@ export const en = {
   // 503 reasons.
   "dashboard.lifecycle.noEligibleWorker":
     "No server host is available right now. If the system just restarted, wait a moment and try again.",
-  // 503 no_eligible_worker, for the worker_states that waiting does not clear.
+  // 503 no_eligible_worker, for the worker_states whose remedy is not to wait.
   "dashboard.lifecycle.noWorkerDraining":
     "Could not start: the connected server hosts are being drained, so they take no servers. The server was not started. Ask a platform administrator to end a drain.",
   "dashboard.lifecycle.noWorkerAtServerCap":

@@ -230,7 +230,7 @@ const VERB_SPECIFIC_409_MESSAGE: Record<
 // `no_eligible_worker` is a start no Worker can take: nothing was placed or
 // dispatched, and the server stays stopped. The `worker_state` member says why.
 // Its `not_connected` keeps the plain message below, the one that says to wait;
-// waiting clears none of these.
+// each of these names another remedy.
 const NO_WORKER_503_MESSAGE: Record<string, TranslationKey> = {
   draining: "dashboard.lifecycle.noWorkerDraining",
   at_server_cap: "dashboard.lifecycle.noWorkerAtServerCap",
