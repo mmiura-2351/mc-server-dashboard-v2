@@ -1618,6 +1618,7 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   | 422 | `is_a_directory` | Read or edit targeted a directory. |
   | 422 | `not_a_directory` | List targeted a regular file. |
   | 422 | `symlink_refused` | Path contains or resolves to a symlink (escape-vector defence). |
+  | 409 | `destination_exists` | A file or folder already has the name. Rename and New folder say so at the field and stay open, so the user can change the name (#5727). |
   | 422 | `invalid_filename` | An upload's file name cannot name a file (blank, a control character, `/` or `\`, or too long); nothing was written, and renaming the file is the remedy (#3922). |
   | 422 | `reserved_name` | A mutation's destination is, or lies under, a root name starting `.mcsd_generation`, the Worker's generation marker (Section 2.3), or has a component named exactly `.dir`, the object store's folder marker (#4538). |
   | 422 | `name_too_long` | A mutation's destination has a component over 255 bytes in UTF-8, on either storage backend (#3973). |

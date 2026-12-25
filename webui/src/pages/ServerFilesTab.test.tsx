@@ -1139,6 +1139,43 @@ describe("ServerFilesTab operations", () => {
     });
   });
 
+  it.each([
+    ["Rename", "files.contextMenu.rename", "files.newName", "files.rename"],
+    [
+      "New folder",
+      "files.contextMenu.newFolder",
+      "files.folderName",
+      "files.create",
+    ],
+  ] as const)(
+    "keeps the %s dialog on a taken name, and says so until it changes (#5727)",
+    async (_dialog, menuItem, label, confirm) => {
+      routeGet({
+        detail: server(),
+        list: listing([{ name: "old.txt", kind: "file" }]),
+      });
+      mockApi.post.mockRejectedValue(
+        new ApiError(409, { reason: "destination_exists" }),
+      );
+      renderPage();
+      await openFiles();
+      const row = (await screen.findByText(/old\.txt/)).closest("li");
+      fireEvent.contextMenu(row as HTMLElement, { clientX: 1, clientY: 2 });
+      fireEvent.click(screen.getByRole("menuitem", { name: t(menuItem) }));
+      const dialog = within(screen.getByRole("dialog"));
+      const input = dialog.getByLabelText(t(label));
+      fireEvent.change(input, { target: { value: "taken" } });
+      fireEvent.click(dialog.getByRole("button", { name: t(confirm) }));
+
+      expect(
+        await dialog.findByText(t("files.error.nameTaken")),
+      ).toBeInTheDocument();
+      expect(input).toHaveValue("taken");
+      fireEvent.change(input, { target: { value: "free" } });
+      expect(dialog.queryByText(t("files.error.nameTaken"))).toBeNull();
+    },
+  );
+
   it("deletes via context menu after confirm with ?path=", async () => {
     routeGet({
       detail: server(),

@@ -86,6 +86,7 @@ import {
   fileSaveErrorPresentation,
   fileTooLargePresentation,
   fileVersionReadErrorPresentation,
+  isNameTaken,
 } from "./serverFilesErrorPresentation.ts";
 import {
   atRestWriteRefusal,
@@ -4317,6 +4318,8 @@ function MkdirDialog({
 }) {
   const { showToast } = useToast();
   const [name, setName] = useState("");
+  // Another name is the remedy, so the dialog stays with the one typed.
+  const [taken, setTaken] = useState(false);
 
   const create = useMutation({
     mutationFn: () =>
@@ -4331,6 +4334,10 @@ function MkdirDialog({
       onCreated();
     },
     onError: (error) => {
+      if (isNameTaken(error)) {
+        setTaken(true);
+        return;
+      }
       onClose();
       onError(error);
     },
@@ -4340,8 +4347,12 @@ function MkdirDialog({
     <PromptDialog
       title={t("files.newFolder")}
       label={t("files.folderName")}
+      error={taken ? t("files.error.nameTaken") : undefined}
       value={name}
-      onChange={setName}
+      onChange={(value) => {
+        setName(value);
+        setTaken(false);
+      }}
       confirmLabel={t("files.create")}
       busy={create.isPending}
       onConfirm={() => create.mutate()}
@@ -4370,6 +4381,8 @@ function RenameDialog({
 }) {
   const { showToast } = useToast();
   const [name, setName] = useState(path.split("/").at(-1) ?? path);
+  // As in MkdirDialog.
+  const [nameTaken, setNameTaken] = useState(false);
 
   // A name left as it was renames the path onto itself, which changes nothing.
   const taken = ({ from, to }: { from: string; to: string }) =>
@@ -4388,6 +4401,10 @@ function RenameDialog({
       onRenamed(taken(move));
     },
     onError: (error, move) => {
+      if (isNameTaken(error)) {
+        setNameTaken(true);
+        return;
+      }
       onClose();
       onError(error, taken(move));
     },
@@ -4397,8 +4414,12 @@ function RenameDialog({
     <PromptDialog
       title={t("files.rename")}
       label={t("files.newName")}
+      error={nameTaken ? t("files.error.nameTaken") : undefined}
       value={name}
-      onChange={setName}
+      onChange={(value) => {
+        setName(value);
+        setNameTaken(false);
+      }}
       confirmLabel={t("files.rename")}
       busy={rename.isPending}
       onConfirm={() =>
@@ -4416,6 +4437,7 @@ function PromptDialog({
   title,
   label,
   hint,
+  error,
   value,
   onChange,
   confirmLabel,
@@ -4427,6 +4449,8 @@ function PromptDialog({
   label: string;
   /** Text under the field, which describes it. */
   hint?: string;
+  /** Why the value was refused, shown at the field. */
+  error?: string;
   value: string;
   onChange: (value: string) => void;
   confirmLabel: string;
@@ -4467,6 +4491,11 @@ function PromptDialog({
           onChange={(e) => onChange(e.target.value)}
         />
       </label>
+      {error !== undefined && (
+        <p className="field-error" role="alert">
+          {error}
+        </p>
+      )}
       {hint !== undefined && (
         <p className="field-hint" id={hintId}>
           {hint}

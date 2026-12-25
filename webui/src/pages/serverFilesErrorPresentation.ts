@@ -59,6 +59,8 @@ export function fileOperationErrorPresentation(
         // remedy.
         case "deletion_incomplete":
           return { key: "common.deletionIncomplete" };
+        case "destination_exists":
+          return { key: "files.error.nameTaken" };
         default:
           return { key: "files.error.conflict" };
       }
@@ -135,6 +137,15 @@ export function fileOperationErrorPresentation(
     default:
       return { key: "files.error.generic" };
   }
+}
+
+/** Whether a rename or a new folder was refused because its name is taken. */
+export function isNameTaken(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status === 409 &&
+    error.reason === "destination_exists"
+  );
 }
 
 /**
