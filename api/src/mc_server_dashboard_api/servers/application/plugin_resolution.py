@@ -19,7 +19,8 @@ Classification of each required dependency:
 * ``needs_enable`` -- an enabled plugin, or an import, requires the dep, and
   only disabled plugins provide it, or have a copy in the range. A disabled jar is
   ``<name>.jar.disabled``, which the loader does not load. The entry names those plugins
-  (``disabled_providers``); the user enables one, and apply never imports the dep.
+  (``disabled_providers``); the user enables one, or one for each place when they load
+  in different ones, and apply never imports the dep.
   A disabled plugin's own requirements are judged against every plugin, enabled or
   not, as the validator judges them.
   A dep has to be met wherever its requirer loads, as in the validator: a ``client``
@@ -65,7 +66,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from functools import cmp_to_key
 from typing import Literal
@@ -231,7 +232,7 @@ class ResolutionEntry:
     not conflicting."""
     disabled_providers: tuple[str, ...] = ()
     """For a ``needs_enable`` dep, the display names of the disabled plugins that
-    provide it: enabling one meets the dep."""
+    provide it: enabling one meets the dep, or one for each place that lacks it."""
     client_providers: tuple[str, ...] = ()
     """For a ``needs_server_side`` dep, the display names of the ``client`` plugins
     that hold it: a side of ``both`` puts the jar on the server."""
@@ -862,6 +863,7 @@ def _installed_entry(
     dep: _FrontierDep,
     needs: list[_Need],
     installed: _Installed,
+    plugins: list[ServerPlugin],
     range_loader: str,
     project: CatalogProject | None = None,
 ) -> ResolutionEntry:
@@ -870,28 +872,48 @@ def _installed_entry(
     ``needs_enable`` when the enabled requirers are not met by an enabled copy.
     """
 
-    disabled_providers: tuple[str, ...] = ()
+    # For each place that no enabled copy meets, the plugins to enable.
+    in_range: list[tuple[str, ...]] = []
+    out_of_range: list[str] = []
     for provided, together in (
         (installed.on_server, [need for need in needs if need.on_server]),
         (installed.on_player, [need for need in needs if need.on_player]),
     ):
         ranges = [need.version_range for need in together if need.enabled]
-        if disabled_providers or not ranges:
+        if not ranges:
             continue
-        if not dep.is_catalog_edge:
-            if not provided.satisfies(
-                dep.identifier, ranges, range_loader, enabled=True
-            ):
-                disabled_providers = provided.disabled_in(
-                    dep.identifier, ranges, range_loader
+        if dep.is_catalog_edge:
+            if _has_dep(provided, dep, project, enabled=True):
+                continue
+            names = provided.disabled_providers(dep.identifier, dep.slugs)
+            if project is not None:
+                names += provided.disabled_providers(
+                    project.project_id, (project.slug,)
                 )
-            continue
-        if _has_dep(provided, dep, project, enabled=True):
-            continue
-        names = provided.disabled_providers(dep.identifier, dep.slugs)
-        if project is not None:
-            names += provided.disabled_providers(project.project_id, (project.slug,))
-        disabled_providers = tuple(dict.fromkeys(names))
+        else:
+            if provided.satisfies(dep.identifier, ranges, range_loader, enabled=True):
+                continue
+            names = provided.disabled_in(dep.identifier, ranges, range_loader)
+            out_of_range += provided.disabled_by_id.get(dep.identifier, ())
+        if names:
+            in_range.append(names)
+    # One that would leave a breaks met is named only when there is no other.
+    if in_range:
+        candidates = [name for names in in_range for name in names]
+        fitting = _fitting(candidates, dep.identifier, plugins, None, range_loader)
+        fit = [tuple(name for name in names if name in fitting) for names in in_range]
+        in_range = [names for names in fit if names] or in_range
+    # One that is in range in each of those places does for all of them.
+    everywhere = [
+        name
+        for name in dict.fromkeys(name for names in in_range for name in names)
+        if all(name in names for names in in_range)
+    ]
+    disabled_providers = tuple(
+        dict.fromkeys(
+            everywhere or [name for names in in_range for name in names] or out_of_range
+        )
+    )
     return dep.entry(
         "needs_enable" if disabled_providers else "already_satisfied",
         disabled_providers=disabled_providers,
@@ -1115,6 +1137,35 @@ def _leaves_break(
     return not met(after) <= before
 
 
+def _fitting(
+    names: Iterable[str],
+    dep_identifier: str,
+    plugins: list[ServerPlugin],
+    side: PluginSide | None,
+    range_loader: str,
+) -> set[str]:
+    """Those of ``names`` whose plugin leaves no ``breaks`` met once enabled, or, with
+    ``side``, once moved from that side to ``both``.
+
+    No other plugin is tried: each try reads the dependencies of the whole set.
+    """
+
+    wanted = set(names)
+    return {
+        plugin.display_name
+        for plugin in plugins
+        if plugin.display_name in wanted
+        and (plugin.side == side if side else not plugin.enabled)
+        and not _leaves_break(
+            dep_identifier,
+            plugins,
+            plugin,
+            replace(plugin, enabled=True, side="both" if side else plugin.side),
+            range_loader,
+        )
+    }
+
+
 def _without_breaking_fixes(
     entry: ResolutionEntry, plugins: list[ServerPlugin], range_loader: str
 ) -> ResolutionEntry:
@@ -1123,6 +1174,7 @@ def _without_breaking_fixes(
     When each one would, they stay, and the entry is ``blocked`` as ``conflicting``.
     """
 
+    side: PluginSide | None
     if entry.disabled_providers:
         names, side = entry.disabled_providers, None
     elif entry.client_providers:
@@ -1131,18 +1183,7 @@ def _without_breaking_fixes(
         names, side = entry.server_providers, "server"
     if not names:
         return entry
-    fitting = {
-        plugin.display_name
-        for plugin in plugins
-        if (plugin.side == side if side else not plugin.enabled)
-        and not _leaves_break(
-            entry.dep_identifier,
-            plugins,
-            plugin,
-            replace(plugin, enabled=True, side="both" if side else plugin.side),
-            range_loader,
-        )
-    }
+    fitting = _fitting(names, entry.dep_identifier, plugins, side, range_loader)
     left = tuple(name for name in names if name in fitting)
     if not left:
         return replace(entry, blocked=True, conflicting=True)
@@ -1311,7 +1352,9 @@ async def resolve_closure(
             dep_needs += [need for key, need in import_needs if key == dep.key]
             unmet = _unmet_needs(dep, dep_needs, installed, range_loader)
             if not unmet:
-                level.append(_installed_entry(dep, dep_needs, installed, range_loader))
+                level.append(
+                    _installed_entry(dep, dep_needs, installed, plugins, range_loader)
+                )
                 continue
             if dep.depth >= MAX_RESOLUTION_DEPTH:
                 dep = replace(dep, version_range=_joined(_ranges(unmet)))
@@ -1333,7 +1376,12 @@ async def resolve_closure(
                 if not unmet:
                     level.append(
                         _installed_entry(
-                            dep, dep_needs, installed, range_loader, found.project
+                            dep,
+                            dep_needs,
+                            installed,
+                            plugins,
+                            range_loader,
+                            found.project,
                         )
                     )
                     continue
@@ -1370,7 +1418,9 @@ async def resolve_closure(
                     moved = replace(dep, version_range=_joined(_ranges(unmet)))
                     level.append(_move_entry(moved, to_move))
                 else:
-                    entry = _installed_entry(dep, dep_needs, installed, range_loader)
+                    entry = _installed_entry(
+                        dep, dep_needs, installed, plugins, range_loader
+                    )
                     if entry.status == "needs_enable":
                         level.append(entry)
                 if left_out:
@@ -1973,6 +2023,9 @@ class ApplyPluginResolution:
     lifecycle/at-rest gate is not swallowed: a server that is not at rest aborts
     the whole apply. A ``blocked`` entry is reported but never installed. Nor is a
     dep that only a failed import requires, and it is not listed in ``failed``.
+
+    Each install commits on its own, and ``on_installed`` is called after it, so a
+    caller whose apply stops part-way knows that something was installed.
     """
 
     uow: UnitOfWork
@@ -1985,6 +2038,7 @@ class ApplyPluginResolution:
         community_id: CommunityId,
         server_id: ServerId,
         applied_by: uuid.UUID,
+        on_installed: Callable[[ServerPlugin], None] = lambda _plugin: None,
     ) -> tuple[ResolutionPlan, list[ServerPlugin], list[str]]:
         server_type, mc_version, plugins = await _load_resolution_inputs(
             self.uow, community_id, server_id
@@ -2048,6 +2102,7 @@ class ApplyPluginResolution:
                 )
                 continue
             installed.append(plugin)
+            on_installed(plugin)
             present.add(wi.slug)
 
         new_plan = await ResolvePluginDependencies(self.uow, self.catalog)(

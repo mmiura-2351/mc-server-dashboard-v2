@@ -12,6 +12,9 @@ export interface StoredEntry {
   kind: "file" | "directory";
   size: number;
   batch: StoredBatch;
+  /** A read sent while the batch was idle has answered, so it holds this entry.
+   * The tab drops the entry once it shows that read. */
+  listed?: boolean;
 }
 
 /** The entries of one server, by path. */
@@ -20,7 +23,7 @@ export type StoredFiles = Map<string, StoredEntry>;
 // What the drops and pastes have stored on each server. A batch reads the listing
 // again only when it ends, and a read sent before that may answer without a file
 // stored since. So the Files tab lists these too, and its overwrite checks count
-// them, until a read sent while their batch was idle has answered.
+// them, until it shows a read sent while their batch was idle.
 //
 // They are held at module scope because a batch goes on when the user leaves the
 // tab, and is still running when they come back.

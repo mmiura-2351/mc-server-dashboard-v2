@@ -291,6 +291,12 @@ export const ja: Record<TranslationKey, string> = {
     "前回の停止が完了していないため、このサーバーのプロセスがまだ稼働している可能性があります。システムが自動的に停止処理を進めているため、しばらく待ってから再試行してください。",
   "dashboard.lifecycle.noEligibleWorker":
     "現在利用可能なサーバーホストがありません。システムが起動中の場合は、しばらく待ってから再試行してください。",
+  "dashboard.lifecycle.noWorkerDraining":
+    "起動できませんでした: 接続中のサーバーホストはドレイン中のため、サーバーを受け付けません。サーバーは起動していません。プラットフォーム管理者にドレインの解除を依頼してください。",
+  "dashboard.lifecycle.noWorkerAtServerCap":
+    "起動できませんでした: 利用可能なすべてのサーバーホストが、受け付けるサーバー数の上限に達しています。サーバーは起動していません。別のサーバーを停止するか、プラットフォーム管理者にホストの追加を依頼してください。",
+  "dashboard.lifecycle.noWorkerInsufficientMemory":
+    "起動できませんでした: このサーバーのメモリ上限に対して、空きメモリが足りるサーバーホストがありません。サーバーは起動していません。設定でメモリ上限を下げるか、別のサーバーを停止するか、プラットフォーム管理者にホストの追加を依頼してください。",
   "dashboard.lifecycle.workerUnavailable":
     "サーバーホストとの通信に失敗しました。しばらく待ってから再試行してください。",
   "dashboard.lifecycle.jarUnavailable":

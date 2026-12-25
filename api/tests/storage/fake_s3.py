@@ -197,6 +197,12 @@ class FakeS3Client:
             if key.startswith(prefix)
         ]
 
+    async def list_level(self, prefix: str) -> list[S3Object]:
+        level: dict[str, S3Object] = {}
+        for obj in await FakeS3Client.list_objects(self, prefix):
+            level.setdefault(obj.key[len(prefix) :].partition("/")[0], obj)
+        return list(level.values())
+
     async def first_key(
         self, prefix: str, *, start_after: str | None = None
     ) -> str | None:

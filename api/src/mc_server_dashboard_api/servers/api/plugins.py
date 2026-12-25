@@ -847,12 +847,44 @@ async def apply_plugin_resolution(
     repeat plans again from what stands and installs the rest.
     """
 
-    try:
-        plan, installed, failed = await use_case(
-            community_id=CommunityId(community_id),
-            server_id=ServerId(server_id),
-            applied_by=authorized.user_id.value,
+    committed: list[ServerPlugin] = []
+
+    async def record_success() -> None:
+        await _record_plugin(
+            recorder,
+            ops.PLUGIN_RESOLVE,
+            authorized,
+            community_id,
+            server_id,
+            target_type=ops.TARGET_SERVER,
         )
+
+    async def record_refusal(outcome: Outcome = Outcome.DENIED) -> None:
+        # Not where a dep was installed before the apply stopped: that is a success.
+        if not committed:
+            await _record_plugin_failure(
+                recorder,
+                ops.PLUGIN_RESOLVE,
+                authorized,
+                community_id,
+                server_id,
+                target_type=ops.TARGET_SERVER,
+                outcome=outcome,
+            )
+
+    try:
+        try:
+            plan, installed, failed = await use_case(
+                community_id=CommunityId(community_id),
+                server_id=ServerId(server_id),
+                applied_by=authorized.user_id.value,
+                on_installed=committed.append,
+            )
+        except Exception:
+            # Each dep installed before the apply stopped stays installed.
+            if committed:
+                await record_success()
+            raise
     except ServerNotFoundError as exc:
         raise _not_found() from exc
     except UnsupportedPluginServerTypeError as exc:
@@ -864,71 +896,28 @@ async def apply_plugin_resolution(
         # files routes' answer to the same conflict.
         raise _conflict("destination_exists") from exc
     except ServerFilesUnsettledError as exc:
-        await _record_plugin_failure(
-            recorder,
-            ops.PLUGIN_RESOLVE,
-            authorized,
-            community_id,
-            server_id,
-            target_type=ops.TARGET_SERVER,
-        )
+        await record_refusal()
         raise _conflict("server_unsettled") from exc
     except ServerAssignedError as exc:
         # At rest, but a stop still holds its Worker for the final snapshot,
         # which would publish over the change.
-        await _record_plugin_failure(
-            recorder,
-            ops.PLUGIN_RESOLVE,
-            authorized,
-            community_id,
-            server_id,
-            target_type=ops.TARGET_SERVER,
-        )
+        await record_refusal()
         raise server_assigned() from exc
     except ServerPartlyDeletedError as exc:
-        await _record_plugin_failure(
-            recorder,
-            ops.PLUGIN_RESOLVE,
-            authorized,
-            community_id,
-            server_id,
-            target_type=ops.TARGET_SERVER,
-        )
+        await record_refusal()
         raise _conflict("deletion_incomplete") from exc
     except ServerBusyError as exc:
-        await _record_plugin_failure(
-            recorder,
-            ops.PLUGIN_RESOLVE,
-            authorized,
-            community_id,
-            server_id,
-            target_type=ops.TARGET_SERVER,
-        )
+        await record_refusal()
         raise _conflict("server_busy") from exc
     except LifecycleLockLostError as exc:
-        await _record_plugin_failure(
-            recorder,
-            ops.PLUGIN_RESOLVE,
-            authorized,
-            community_id,
-            server_id,
-            target_type=ops.TARGET_SERVER,
-            outcome=Outcome.ERROR,
-        )
+        await record_refusal(Outcome.ERROR)
         raise _service_unavailable("lifecycle_lock_lost") from exc
     except (
         PluginCacheStorageUnavailableError,
         ServerFileStorageUnavailableError,
     ) as exc:
         raise _service_unavailable("storage_unavailable") from exc
-    await _record_plugin(
-        recorder,
-        ops.PLUGIN_RESOLVE,
-        authorized,
-        community_id,
-        server_id,
-        target_type=ops.TARGET_SERVER,
-    )
+    await record_success()
     return ApplyResolutionResponse(
         plan=ResolutionPlanResponse.from_plan(plan),
         installed=[PluginResponse.from_plugin(p) for p in installed],

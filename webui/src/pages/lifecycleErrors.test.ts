@@ -306,6 +306,24 @@ describe("lifecycleErrorMessage", () => {
     );
   });
 
+  // Waiting never helps a server no host has the memory or the slot for, so
+  // each such message names what does.
+  it.each([
+    ["not_connected", "dashboard.lifecycle.noEligibleWorker"],
+    ["draining", "dashboard.lifecycle.noWorkerDraining"],
+    ["at_server_cap", "dashboard.lifecycle.noWorkerAtServerCap"],
+    ["insufficient_memory", "dashboard.lifecycle.noWorkerInsufficientMemory"],
+  ] as const)(
+    "maps a 503 no_eligible_worker with worker_state %s to its message",
+    (workerState, expected) => {
+      const error = new ApiError(503, {
+        reason: "no_eligible_worker",
+        worker_state: workerState,
+      });
+      expect(lifecycleErrorMessage(error, "start")).toBe(expected);
+    },
+  );
+
   it("maps a 503 worker_unavailable to its specific message", () => {
     const error = new ApiError(503, { reason: "worker_unavailable" });
     expect(lifecycleErrorMessage(error)).toBe(

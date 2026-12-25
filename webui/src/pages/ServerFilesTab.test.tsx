@@ -4671,6 +4671,39 @@ describe("ServerFilesTab drag-and-drop upload", () => {
     expect(await screen.findByText(/a\.txt/)).toBeInTheDocument();
   });
 
+  // The list shows a stored file before any read of the folder holds it. The
+  // read that does must not take the row away and draw it again: the page would
+  // flash, and a focused row lose its focus.
+  it("keeps a stored file's row while the read that lists it lands (#5789)", async () => {
+    resetUploadProgress();
+    const routes = { detail: server(), list: listing([]) };
+    routeGet(routes);
+    const requests = holdRequests();
+    renderPage();
+    await openFiles();
+    await screen.findByText(t("files.empty"));
+    fireEvent.drop(document.querySelector(".file-tree") as HTMLElement, {
+      dataTransfer: dataTransfer([
+        new File(["hello"], "a.txt"),
+        new File(["hi"], "b.txt"),
+      ]),
+    });
+    await waitFor(() => expect(requests).toHaveLength(1));
+    await act(async () => requests[0].done());
+    const row = await screen.findByText(/a\.txt/);
+    await waitFor(() => expect(requests).toHaveLength(2));
+
+    // c.txt is in the read only, so its row says that the read has landed.
+    routes.list = listing([
+      { name: "a.txt", kind: "file" },
+      { name: "c.txt", kind: "file" },
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    await screen.findByText(/c\.txt/);
+
+    expect(row).toBeInTheDocument();
+  });
+
   // Once a file's body is sent the API stores it anyway, so Cancel leaves that
   // request to its answer and stops only the files not yet sent; the list then
   // shows the file too.
