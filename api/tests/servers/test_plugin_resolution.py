@@ -16,6 +16,7 @@ import json
 import uuid
 import zipfile
 from dataclasses import replace
+from typing import Any
 
 import pytest
 
@@ -1610,6 +1611,67 @@ class TestResolveCatalogDeps:
             (e.status, e.client_providers, e.out_of_range_providers)
             for e in plan.entries
         ] == [("needs_server_side", ("Client lib",), ())]
+
+    @pytest.mark.parametrize("break_range", [">=2.0.0", ">=3.0.0"])
+    @pytest.mark.parametrize(
+        ("mod_id", "version", "state", "status"),
+        [
+            # The last plugin holds lib, in its jar or as its own mod.
+            ("host", "1.0.0", {}, "needs_import"),
+            ("lib", "1.0.0", {}, "needs_other_version"),
+            ("lib", "2.0.0", {"enabled": False}, "needs_enable"),
+            ("lib", "2.0.0", {"side": "client"}, "needs_server_side"),
+            ("lib", "2.0.0", {"side": "server"}, "needs_client_side"),
+        ],
+    )
+    async def test_a_fix_that_leaves_a_break_met_is_not_offered(
+        self,
+        mod_id: str,
+        version: str,
+        state: dict[str, Any],
+        status: str,
+        break_range: str,
+    ) -> None:
+        # app needs lib 2, which picky breaks or not.
+        server = _server()
+        plugins = [
+            _plugin(
+                server_id=server.id,
+                mod_identifier="app",
+                dependencies=[_dep("lib", version_range=">=2.0.0")],
+            ),
+            _plugin(
+                server_id=server.id,
+                mod_identifier="picky",
+                dependencies=[_dep("lib", version_range=break_range, conflict=True)],
+            ),
+            replace(
+                _plugin(
+                    server_id=server.id,
+                    mod_identifier=mod_id,
+                    version=version,
+                    provides=["lib"],
+                ),
+                **state,
+            ),
+        ]
+        catalog = FakeCatalogProvider()
+        catalog.seed_project(
+            _project(project_id="LIB", slug="lib"),
+            versions=[_version(version_number="2.0.0")],
+        )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=plugins,
+            catalog=catalog,
+        )
+
+        blocked = break_range == ">=2.0.0"
+        assert [(e.status, e.blocked, e.conflicting) for e in plan.entries] == [
+            (status, blocked, blocked)
+        ]
 
     @pytest.mark.parametrize("order", [1, -1], ids=["old-first", "new-first"])
     @pytest.mark.parametrize(

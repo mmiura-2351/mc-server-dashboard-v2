@@ -38,7 +38,8 @@ Five finding kinds:
   (``MAX_RANGE_CHARS``).
 * ``conflicts`` -- a dependency entry marked as a break/conflict whose target id
   is present where the plugin loads, the server or a player's machine
-  (:func:`loaded_together`), at versions that are all in the break's range. The
+  (:func:`loaded_together`), with no copy that meets the requirements on it and is
+  outside the breaks (:func:`met_breaks`). The
   manifest parser stores a declared ``breaks``/incompatible relation as a
   dependency dict with a ``conflict`` flag. A Modrinth catalog ``incompatible``
   edge, keyed by ``project_id``, is also flagged when a plugin loaded there has
@@ -369,6 +370,41 @@ def _missing_catalog_deps(
     return findings
 
 
+def met_breaks(
+    loaded: list[ServerPlugin], provided: ProvidedSet, loader: str
+) -> set[tuple[str, str]]:
+    """The ``(mod id, break range)`` of each ``breaks`` among ``loaded`` that conflicts.
+
+    ``loaded`` load in one place, where ``provided`` is there
+    (:meth:`ProvidedSet.met_breaks`).
+    """
+
+    ranges: dict[str, list[str]] = {}
+    break_ranges: dict[str, dict[str, None]] = {}
+    for plugin in loaded:
+        if plugin.mod_identifier:
+            for target, version_range in _requirements(plugin):
+                ranges.setdefault(target, []).append(version_range)
+        for dep in plugin.dependencies:
+            broken = dep.get("mod_identifier")
+            if dep.get("conflict") and isinstance(broken, str):
+                raw_range = dep.get("version_range")
+                break_range = raw_range if isinstance(raw_range, str) else ""
+                break_ranges.setdefault(broken, {})[break_range] = None
+    jars = {plugin.mod_identifier for plugin in loaded}
+    return {
+        (target, break_range)
+        for target, texts in break_ranges.items()
+        for break_range in provided.met_breaks(
+            target,
+            texts,
+            ranges.get(target, ()),
+            loader,
+            is_loaded=target in ranges or target in jars,
+        )
+    }
+
+
 def _conflicts(plugins: list[ServerPlugin], loader: str) -> list[Conflict]:
     """Flag manifest ``conflict`` edges and Modrinth catalog ``incompatible`` edges.
 
@@ -377,9 +413,9 @@ def _conflicts(plugins: list[ServerPlugin], loader: str) -> list[Conflict]:
     neither place causes no conflict and hides none.
 
     A manifest edge is flagged when its target id is present **and** the version of
-    every copy of it falls within the declared break ``version_range``
-    (:meth:`ProvidedSet.breaks`): ``breaks: {X: "<6.2"}`` does not fire when X is
-    present above 6.2. An empty/unparseable range is "any version" and so always
+    every copy of it that the loader could load falls within the declared break
+    ``version_range`` (:func:`met_breaks`): ``breaks: {X: "<6.2"}`` does not fire when
+    X is present above 6.2. An empty/unparseable range is "any version" and so always
     fires. When the present version is unknown, or the range is longer than
     ``MAX_RANGE_CHARS``, only an empty or ``*`` range fires. A Modrinth catalog
     ``incompatible`` edge is flagged when a present plugin has its project as
@@ -390,7 +426,7 @@ def _conflicts(plugins: list[ServerPlugin], loader: str) -> list[Conflict]:
     places = [
         (
             {plugin.id for plugin in loaded},
-            provided_set(loaded),
+            met_breaks(loaded, provided_set(loaded), loader),
             {
                 plugin.source_project_id: _name(plugin)
                 for plugin in loaded
@@ -411,9 +447,7 @@ def _conflicts(plugins: list[ServerPlugin], loader: str) -> list[Conflict]:
                 continue
             raw_range = dep.get("version_range")
             break_range = raw_range if isinstance(raw_range, str) else ""
-            if not any(
-                provided.breaks(target, break_range, loader) for _, provided, _ in here
-            ):
+            if not any((target, break_range) in met for _, met, _ in here):
                 continue
             findings.append(Conflict(mod_id=name, conflicts_with=target))
         for cdep in incompatible_catalog_deps(plugin):

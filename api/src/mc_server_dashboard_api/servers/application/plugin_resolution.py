@@ -90,6 +90,7 @@ from mc_server_dashboard_api.servers.application.catalog_deps import (
 from mc_server_dashboard_api.servers.application.plugin_validation import (
     PluginValidation,
     _loader_dialect,
+    met_breaks,
     validate_plugin_set,
 )
 from mc_server_dashboard_api.servers.application.version_range import (
@@ -221,8 +222,9 @@ class ResolutionEntry:
 
     A ``needs_import`` entry conflicts when the mod it would add breaks -- or is
     broken by -- a plugin already present or being added elsewhere in the
-    closure. An entry blocked only because blocked imports require it is not
-    conflicting."""
+    closure. One that names installed plugins to change does when each of them would
+    leave a ``breaks`` met. An entry blocked only because blocked imports require it is
+    not conflicting."""
     disabled_providers: tuple[str, ...] = ()
     """For a ``needs_enable`` dep, the display names of the disabled plugins that
     provide it: enabling one meets the dep."""
@@ -1009,7 +1011,105 @@ def _missing_entry(
         if to_move:
             return _move_entry(dep, to_move)
         return dep.entry("unresolvable")
-    return dep.entry("needs_other_version", out_of_range_providers=_names(outside))
+    entry = dep.entry("needs_other_version", out_of_range_providers=_names(outside))
+    versions = [
+        version.version_number
+        for version in (missing.found.versions if missing.found else [])
+        if _select_import_version(
+            [version], ranges=missing.ranges, range_loader=range_loader
+        )
+    ]
+    if all(
+        _leaves_break(
+            dep.identifier,
+            plugins,
+            copy,
+            _at_version(copy, dep, version),
+            range_loader,
+        )
+        for copy in outside
+        for version in versions
+    ):
+        return replace(entry, blocked=True, conflicting=True)
+    return entry
+
+
+def _at_version(copy: ServerPlugin, dep: _FrontierDep, version: str) -> ServerPlugin:
+    """``copy`` updated to ``version`` of its project, as far as the catalog tells."""
+
+    return replace(
+        copy,
+        enabled=True,
+        provides=[dep.identifier],
+        provided_versions={
+            mod_id: [version]
+            for mod_id in (copy.mod_identifier, dep.identifier)
+            if mod_id
+        },
+    )
+
+
+def _leaves_break(
+    dep_identifier: str,
+    plugins: list[ServerPlugin],
+    plugin: ServerPlugin,
+    changed: ServerPlugin,
+    range_loader: str,
+) -> bool:
+    """Whether a ``breaks`` on the dep conflicts once ``plugin`` is ``changed``, or
+    one on another id that did not before."""
+
+    def met(plugins: list[ServerPlugin]) -> set[tuple[int, tuple[str, str]]]:
+        return {
+            (place, edge)
+            for place, loaded in enumerate(loaded_together(plugins))
+            for edge in met_breaks(loaded, provided_set(loaded), range_loader)
+        }
+
+    after = [changed if other is plugin else other for other in plugins]
+    before = {
+        (place, edge) for place, edge in met(plugins) if edge[0] != dep_identifier
+    }
+    return not met(after) <= before
+
+
+def _without_breaking_fixes(
+    entry: ResolutionEntry, plugins: list[ServerPlugin], range_loader: str
+) -> ResolutionEntry:
+    """``entry`` without the plugins that would conflict once enabled or moved.
+
+    When each one would, they stay, and the entry is ``blocked`` as ``conflicting``.
+    """
+
+    if entry.disabled_providers:
+        names, side = entry.disabled_providers, None
+    elif entry.client_providers:
+        names, side = entry.client_providers, "client"
+    else:
+        names, side = entry.server_providers, "server"
+    if not names:
+        return entry
+    fitting = {
+        plugin.display_name
+        for plugin in plugins
+        if (plugin.side == side if side else not plugin.enabled)
+        and not _leaves_break(
+            entry.dep_identifier,
+            plugins,
+            plugin,
+            replace(plugin, enabled=True, side="both" if side else plugin.side),
+            range_loader,
+        )
+    }
+    left = tuple(name for name in names if name in fitting)
+    if not left:
+        return replace(entry, blocked=True, conflicting=True)
+    return replace(
+        entry,
+        disabled_providers=left if side is None else (),
+        client_providers=left if side == "client" else (),
+        server_providers=left if side == "server" else (),
+    )
 
 
 def _unmet_on_server(
@@ -1296,7 +1396,7 @@ async def resolve_closure(
         frontier = next_frontier
 
     entries = _block_and_prune(
-        entries,
+        [_without_breaking_fixes(entry, plugins, range_loader) for entry in entries],
         plugins=plugins,
         range_loader=range_loader,
         mc_version=mc_version,
@@ -1431,7 +1531,7 @@ def _block_and_prune(
     * **Conflict** -- the mod it would add either declares a manifest ``conflict``
       edge against an id present/added, or is itself the target of such an edge
       from another present/added plugin, judged by the edge's version range as the
-      validator judges it (:meth:`ProvidedSet.breaks`), or whatever the range when
+      validator judges it (:func:`met_breaks`), or whatever the range when
       an import's version cannot be read from its catalog label
       (:func:`_label_version`); or it sits on a Modrinth catalog
       ``incompatible`` edge (keyed by ``project_id``) whose other endpoint is
@@ -1564,10 +1664,11 @@ def _clashing_imports(
 
     provided = provided_set(loaded)
     present, unread_ids = _present_set(entries, provided, absent, mc_version)
+    met = met_breaks(loaded, present, range_loader)
     conflict_ids = {
         mod_id
         for decl, target, break_range in _conflict_edges(loaded)
-        if target in unread_ids or present.breaks(target, break_range, range_loader)
+        if target in unread_ids or (target, break_range) in met
         for mod_id in (decl, target)
     }
     conflict_project_ids = _incompatible_project_ids(
