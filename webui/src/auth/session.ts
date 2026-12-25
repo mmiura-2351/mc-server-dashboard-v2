@@ -61,6 +61,9 @@ export type RefreshResult = {
 /** The shared in-flight refresh, or null when none is running. */
 let inFlightRefresh: Promise<RefreshResult> | null = null;
 
+/** The epoch of the session that the user last asked to log out of. */
+let logoutEpoch: number | null = null;
+
 /**
  * Start a new authentication epoch (`tokenStore.getAuthEpoch`): logout and
  * sign-in call this, so a late response for user A can neither revive A after
@@ -288,6 +291,7 @@ export async function refreshForRetry(requestEpoch: number): Promise<boolean> {
  */
 export async function logout(): Promise<void> {
   const epoch = getAuthEpoch();
+  logoutEpoch = epoch;
   try {
     await fetch("/api/auth/logout", {
       method: "POST",
@@ -298,7 +302,8 @@ export async function logout(): Promise<void> {
   } catch {
     // Best-effort: a failed/blocked logout call still ends the local session.
   }
-  // That session may have ended while the call ran, and another begun.
+  // That session may have ended while the call ran, as a logout (`hardLogout`),
+  // and another begun.
   if (epoch !== getAuthEpoch()) {
     return;
   }
@@ -309,15 +314,17 @@ export async function logout(): Promise<void> {
  * Drop local credentials and reset React state without an API round-trip. A
  * `reason` is forwarded to the React handler so an involuntary expiry can be
  * told apart from a deliberate logout; an absent reason is a deliberate logout.
+ * So is an expiry that comes while the user's own logout is still on its way.
  * Ends the authentication epoch, so nothing still in flight can revive the
  * session, and the session's toasts, upload and requests with it
  * (`sessionEnd.ts`).
  */
 export function hardLogout(reason?: LogoutReason): void {
+  const asked = logoutEpoch === getAuthEpoch();
   beginEpoch();
   clearAccessToken();
   endSession();
-  onHardLogout?.(reason);
+  onHardLogout?.(asked ? undefined : reason);
 }
 
 /**

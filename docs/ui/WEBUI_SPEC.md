@@ -2181,7 +2181,9 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   control; the API makes it harmless instead: logout revokes the session's whole
   rotation chain, so a successor delivered after logout is already dead and the
   newer session is at worst signed out, never authenticated as the previous user
-  (AUTH_API.md Section 4). When a session ends, by a logout or an expiry,
+  (AUTH_API.md Section 4). A session that expires while the user's own logout
+  is on its way ends as that logout (#5631). When a session ends, by a logout or
+  an expiry,
   nothing of it shows or acts any more (#5586): the query cache and the toasts
   are emptied, an upload still being sent is cancelled, and the answer of a
   request still in flight is dropped, a failure included, so it shows no toast,
