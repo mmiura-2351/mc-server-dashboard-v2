@@ -77,6 +77,11 @@ export function CommunityRolesTab({
       if (onForbidden(error)) {
         return;
       }
+      if (error instanceof ApiError && error.reason === "not_found") {
+        showToast(t("communitySettings.roles.gone"), "error");
+        invalidateRoles();
+        return;
+      }
       showToast(t("communitySettings.roles.deleteError"), "error");
     },
   });
@@ -252,6 +257,22 @@ function RoleEditor({
         if (!isPermissionCeiling(err)) {
           onClose();
         }
+        return;
+      }
+      // The role being edited is gone, so no Save can succeed.
+      if (
+        role !== null &&
+        err instanceof ApiError &&
+        err.reason === "not_found"
+      ) {
+        showToast(t("communitySettings.roles.gone"), "error");
+        queryClient.invalidateQueries({
+          queryKey: rolesKeys.list(communityId),
+        });
+        queryClient.invalidateQueries({
+          queryKey: membersKeys.list(communityId),
+        });
+        onClose();
         return;
       }
       if (err instanceof ApiError && err.reason === "permissions_changed") {

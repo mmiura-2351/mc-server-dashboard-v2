@@ -86,6 +86,14 @@ export function CommunityGrantsTab({
       [],
     ),
   });
+  // A member who has left has no option in the filter, so it would show "All
+  // members" over the list of their grants.
+  if (
+    filterUserId !== "" &&
+    members.data?.some((m) => m.user_id === filterUserId) === false
+  ) {
+    setFilterUserId("");
+  }
   const servers = useQuery({
     // A key of its own, so a 403→[] fallback does not land in the shared
     // ["communities", cid, "servers"] key that DashboardPage and
@@ -141,6 +149,13 @@ export function CommunityGrantsTab({
     onError: (error) => {
       setRevoking(null);
       if (onForbidden(error)) {
+        return;
+      }
+      if (error instanceof ApiError && error.reason === "not_found") {
+        showToast(t("communitySettings.grants.gone"), "error");
+        queryClient.invalidateQueries({
+          queryKey: ["communities", communityId, "grants"],
+        });
         return;
       }
       showToast(t("communitySettings.grants.revokeError"), "error");

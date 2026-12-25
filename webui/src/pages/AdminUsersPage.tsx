@@ -296,15 +296,15 @@ export function AdminUsersPage() {
         </button>
       </div>
 
-      <CreateUserDialog
-        open={createOpen}
-        onClose={() => setCreateOpen(false)}
-        onCreated={() => {
-          setCreateOpen(false);
-          showToast(t("admin.users.created"), "success");
-          invalidate();
-        }}
-      />
+      {createOpen && (
+        <CreateUserDialog
+          onClose={() => setCreateOpen(false)}
+          onCreated={() => {
+            showToast(t("admin.users.created"), "success");
+            invalidate();
+          }}
+        />
+      )}
 
       <ConfirmDialog
         open={deleteTarget !== null}
@@ -432,13 +432,14 @@ function UserRow({
   );
 }
 
+// Mounted for one opening: its state starts empty, and an answer that comes after
+// it is closed leaves the dialog opened next alone.
 function CreateUserDialog({
-  open,
   onClose,
   onCreated,
 }: {
-  open: boolean;
   onClose: () => void;
+  /** The user was created, whether or not this dialog is still open. */
   onCreated: () => void;
 }) {
   const [username, setUsername] = useState("");
@@ -446,22 +447,12 @@ function CreateUserDialog({
   const [password, setPassword] = useState("");
   const [errors, setErrors] = useState<CreateFieldErrors>({});
 
-  const reset = () => {
-    setUsername("");
-    setEmail("");
-    setPassword("");
-    setErrors({});
-  };
-
   const mutation = useMutation({
     mutationFn: () =>
       api.post("/api/admin/users", {
         body: JSON.stringify({ username, email, password }),
       }),
-    onSuccess: () => {
-      reset();
-      onCreated();
-    },
+    onSuccess: onCreated,
     onError: (err) => {
       // A structural 422 `validation_error` arrives for what onSubmit does not
       // check: a username over 64 characters, an email over 254 or a password
@@ -492,12 +483,6 @@ function CreateUserDialog({
     },
   });
 
-  const close = () => {
-    reset();
-    mutation.reset();
-    onClose();
-  };
-
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
     // The API refuses an empty field; it trims the username and email first.
@@ -516,17 +501,18 @@ function CreateUserDialog({
       return;
     }
     setErrors({});
-    mutation.mutate();
+    // Called only while this dialog is open.
+    mutation.mutate(undefined, { onSuccess: onClose });
   };
 
   return (
     <Modal
-      open={open}
+      open
       title={t("admin.users.createTitle")}
-      onClose={close}
+      onClose={onClose}
       footer={
         <>
-          <button type="button" className="btn ghost" onClick={close}>
+          <button type="button" className="btn ghost" onClick={onClose}>
             {t("common.cancel")}
           </button>
           <button

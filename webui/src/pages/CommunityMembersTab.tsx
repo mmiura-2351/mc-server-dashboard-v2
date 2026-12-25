@@ -102,6 +102,13 @@ export function CommunityMembersTab({
       if (onForbidden(error)) {
         return;
       }
+      if (error instanceof ApiError && error.reason === "not_found") {
+        showToast(t("communitySettings.members.gone"), "error");
+        queryClient.invalidateQueries({
+          queryKey: membersKeys.list(communityId),
+        });
+        return;
+      }
       showToast(
         t(changeErrorMessage(error, "communitySettings.members.removeError")),
         "error",
@@ -247,6 +254,14 @@ function MemberRow({
     },
     onError: (error) => {
       if (onForbidden(error)) {
+        return;
+      }
+      // The member's list is read again below.
+      if (error instanceof ApiError && error.reason === "not_found") {
+        showToast(t("communitySettings.members.roleChangeGone"), "error");
+        queryClient.invalidateQueries({
+          queryKey: rolesKeys.list(communityId),
+        });
         return;
       }
       showToast(

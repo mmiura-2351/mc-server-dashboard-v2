@@ -1241,6 +1241,9 @@ export const ja: Record<TranslationKey, string> = {
     "backup_interval_hours は廃止されました。この上書きを削除し、サーバーの作成後に「スケジュール」で定期バックアップを設定してください。",
   "serverCreate.error.catalog_unavailable":
     "バージョンカタログに接続できないため、バージョンを確認できませんでした。しばらくしてからもう一度お試しください。",
+  // 507: the API's temporary directory is full.
+  "serverCreate.error.insufficient_storage":
+    "プラットフォームの一時ディスク領域が不足しているため、サーバーは作成されませんでした。プラットフォーム管理者に空き容量の確保を依頼してください。",
   "serverCreate.error.invalid_snapshot_interval":
     "snapshot_interval_seconds はこのフォームでは設定できません。この上書きを削除し、サーバーの作成後に「設定」で設定してください。",
   "serverCreate.genericError":
@@ -1418,6 +1421,10 @@ export const ja: Record<TranslationKey, string> = {
     "メンバーを削除できませんでした。もう一度お試しください。",
   "communitySettings.members.roleError":
     "ロールを更新できませんでした。もう一度お試しください。",
+  "communitySettings.members.gone":
+    "そのユーザーはもうこのコミュニティのメンバーではありません。",
+  "communitySettings.members.roleChangeGone":
+    "そのメンバーがもうコミュニティにいないか、ロールが存在しません。",
   "communitySettings.members.errLastOwner":
     "コミュニティにはOwnerロールを持つメンバーが少なくとも1人必要です。先に別のメンバーにOwnerロールを付与してください。",
 
@@ -1583,6 +1590,7 @@ export const ja: Record<TranslationKey, string> = {
     "ロールを保存できませんでした。もう一度お試しください。",
   "communitySettings.roles.deleteError":
     "ロールを削除できませんでした。もう一度お試しください。",
+  "communitySettings.roles.gone": "そのロールはもう存在しません。",
   "communitySettings.roles.deleteDialogTitle": "ロールを削除",
   "communitySettings.roles.deleteDialogBody":
     "このロールを削除すると、保持しているすべてのメンバーから削除されます。この操作は元に戻せません。",
@@ -1647,6 +1655,7 @@ export const ja: Record<TranslationKey, string> = {
   "communitySettings.grants.revoked": "権限付与を取り消しました。",
   "communitySettings.grants.revokeError":
     "権限付与を取り消せませんでした。もう一度お試しください。",
+  "communitySettings.grants.gone": "その権限付与はもう存在しません。",
   "communitySettings.grants.revokeDialogTitle": "権限付与を取り消し",
   "communitySettings.grants.revokeDialogBody":
     "このサーバーでのメンバーのサーバーごとの権限を削除します。この操作は元に戻せません。",
@@ -1707,6 +1716,9 @@ export const ja: Record<TranslationKey, string> = {
   "communitySettings.groups.delete": "削除",
   "communitySettings.groups.error":
     "問題が発生しました。もう一度お試しください。",
+  "communitySettings.groups.gone": "そのグループはもう存在しません。",
+  "communitySettings.groups.attachmentGone":
+    "グループかサーバーがもう存在しないか、グループがそのサーバーに適用されていません。",
   "communitySettings.groups.createDialogTitle": "新規グループ",
   "communitySettings.groups.nameLabel": "グループ名",
   "communitySettings.groups.namePlaceholder": "グループ名",
@@ -1997,6 +2009,7 @@ export const ja: Record<TranslationKey, string> = {
 
   "admin.audit.filterCommunity": "コミュニティ",
   "admin.audit.filterCommunityAll": "すべてのコミュニティ",
+  "admin.audit.filterCommunityUnlisted": "一覧にないコミュニティ: {id}",
   "admin.audit.colCommunity": "コミュニティ",
   "admin.audit.communitiesTruncated":
     "{total} 件中、最初の {n} 件のコミュニティを表示しています。",

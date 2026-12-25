@@ -917,6 +917,56 @@ describe("admin communities provisioning", () => {
     });
   });
 
+  it("keeps a second dialog open when the cancelled one is answered (#5678)", async () => {
+    let answer: (value: Response) => void = () => {};
+    fetchMock.mockImplementation(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.startsWith("/api/admin/communities"))
+          return Promise.resolve(jsonResponse(ADMIN_COMMUNITIES));
+        if (url === "/api/communities" && method(input, init) === "POST")
+          return new Promise<Response>((resolve) => {
+            answer = resolve;
+          });
+        return Promise.resolve(baseRoute(url) ?? tokenResponse());
+      },
+    );
+    renderApp({ path: "/admin/communities" });
+    const provision = await screen.findByRole("button", {
+      name: t("admin.communities.provision"),
+    });
+    const name = () => screen.getByLabelText(t("admin.communities.nameLabel"));
+    fireEvent.click(provision);
+    fireEvent.change(name(), { target: { value: "First" } });
+    await screen.findByRole("option", { name: /alice/ });
+    fireEvent.change(screen.getByLabelText(t("admin.communities.ownerLabel")), {
+      target: { value: "u2" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("admin.communities.provisionSubmit"),
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(
+          ([input, init]) =>
+            String(input) === "/api/communities" &&
+            method(input, init) === "POST",
+        ),
+      ).toBe(true),
+    );
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    fireEvent.click(provision);
+    fireEvent.change(name(), { target: { value: "Second" } });
+    answer(jsonResponse({ id: "c9", name: "First" }, 201));
+
+    expect(
+      await screen.findByText(t("admin.communities.provisioned")),
+    ).toBeInTheDocument();
+    expect(name()).toHaveValue("Second");
+  });
+
   it("surfaces a name conflict inline without closing the dialog", async () => {
     fetchMock.mockImplementation(
       (input: RequestInfo | URL, init?: RequestInit) => {

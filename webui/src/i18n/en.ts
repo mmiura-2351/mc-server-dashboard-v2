@@ -1593,6 +1593,9 @@ export const en = {
     "backup_interval_hours is no longer supported. Remove that override, and set up scheduled backups under Schedules once the server exists.",
   "serverCreate.error.catalog_unavailable":
     "The version catalog cannot be reached, so the version could not be checked. Please try again later.",
+  // 507: the API's temporary directory is full.
+  "serverCreate.error.insufficient_storage":
+    "The platform has no temporary disk space left for this, so no server was created. Ask a platform administrator to free some space.",
   "serverCreate.error.invalid_snapshot_interval":
     "snapshot_interval_seconds cannot be set from this form. Remove that override, and set it in the server's Settings once the server exists.",
   "serverCreate.genericError": "Could not create the server. Please try again.",
@@ -1819,6 +1822,10 @@ export const en = {
     "Could not remove the member. Please try again.",
   "communitySettings.members.roleError":
     "Could not update roles. Please try again.",
+  "communitySettings.members.gone":
+    "That user is no longer a member of the community.",
+  "communitySettings.members.roleChangeGone":
+    "The member has left the community, or the role no longer exists.",
   "communitySettings.members.errLastOwner":
     "A community needs at least one Owner. Give the Owner role to another member first.",
 
@@ -1987,6 +1994,7 @@ export const en = {
     "Could not save the role. Please try again.",
   "communitySettings.roles.deleteError":
     "Could not delete the role. Please try again.",
+  "communitySettings.roles.gone": "That role no longer exists.",
   "communitySettings.roles.deleteDialogTitle": "Delete role",
   "communitySettings.roles.deleteDialogBody":
     "Deleting this role removes it from every member who holds it. This cannot be undone.",
@@ -2054,6 +2062,7 @@ export const en = {
   "communitySettings.grants.revoked": "Grant revoked.",
   "communitySettings.grants.revokeError":
     "Could not revoke the grant. Please try again.",
+  "communitySettings.grants.gone": "That grant no longer exists.",
   "communitySettings.grants.revokeDialogTitle": "Revoke grant",
   "communitySettings.grants.revokeDialogBody":
     "This removes the member's per-server permissions on this server. This cannot be undone.",
@@ -2114,6 +2123,9 @@ export const en = {
   "communitySettings.groups.rename": "Rename…",
   "communitySettings.groups.delete": "Delete",
   "communitySettings.groups.error": "Something went wrong. Please try again.",
+  "communitySettings.groups.gone": "That group no longer exists.",
+  "communitySettings.groups.attachmentGone":
+    "The group or the server no longer exists, or the group is no longer applied to that server.",
   "communitySettings.groups.createDialogTitle": "New group",
   "communitySettings.groups.nameLabel": "Group name",
   "communitySettings.groups.namePlaceholder": "group name",
@@ -2438,6 +2450,7 @@ export const en = {
   // (communitySettings.audit.*).
   "admin.audit.filterCommunity": "Community",
   "admin.audit.filterCommunityAll": "All communities",
+  "admin.audit.filterCommunityUnlisted": "Not in the list: {id}",
   "admin.audit.colCommunity": "Community",
   // Truncation hint composed around the loaded/total counts, e.g. "Showing the
   // first 100 of 150 communities." The picker requests the API max page (100);
