@@ -2176,6 +2176,18 @@
               }
             ],
             "title": "Refresh Token"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
           }
         },
         "title": "LogoutRequest",

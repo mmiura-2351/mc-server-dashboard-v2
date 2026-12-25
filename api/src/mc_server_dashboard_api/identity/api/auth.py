@@ -19,6 +19,7 @@ auth endpoints.
 
 from __future__ import annotations
 
+import uuid
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Body, Depends, Request, Response, status
@@ -56,7 +57,7 @@ from mc_server_dashboard_api.identity.domain.errors import (
     PasswordVerificationUnavailableError,
     RefreshTokenReuseError,
 )
-from mc_server_dashboard_api.identity.domain.value_objects import Username
+from mc_server_dashboard_api.identity.domain.value_objects import UserId, Username
 
 router = APIRouter(route_class=RequestBodyLimitRoute)
 
@@ -122,6 +123,10 @@ class RefreshRequest(BaseModel):
 class LogoutRequest(BaseModel):
     # The same DoS bound as ``RefreshRequest``.
     refresh_token: str | None = Field(default=None, min_length=1, max_length=256)
+    # The user the client is signed in as. The browser's tabs share the cookie, so
+    # it may be another user's by now, and that user stays signed in. Taken as
+    # given: it can only narrow what the presented token ends.
+    user_id: uuid.UUID | None = None
 
 
 class TokenResponse(BaseModel):
@@ -304,10 +309,7 @@ async def logout(
 ) -> Response:
     token_cfg = settings.auth.token
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
-    # Clear the cookie only for clients that carried it.
     cookie_token = request.cookies.get(token_cfg.refresh_cookie_name)
-    if cookie_token is not None:
-        _clear_refresh_cookie(response, token_cfg)
     # Body wins; fall back to the cookie. Logout is idempotent: with no token
     # there is nothing to revoke, a clean 204 is returned (no enumeration signal).
     refresh_token = body.refresh_token or cookie_token
@@ -316,10 +318,20 @@ async def logout(
     # Both transports carried a token: revoke the cookie's session too, so logout
     # does not leave it valid server-side with no client holding it.
     superseded_token = cookie_token if body.refresh_token is not None else None
-    await use_case(refresh_token=refresh_token, superseded_token=superseded_token)
-    await recorder.record(
-        AuditEvent(operation=ops.AUTH_LOGOUT, outcome=Outcome.SUCCESS)
+    left_alone = await use_case(
+        refresh_token=refresh_token,
+        superseded_token=superseded_token,
+        user_id=UserId(body.user_id) if body.user_id is not None else None,
     )
+    # Clear the cookie only for clients that carried it. Another user whose session
+    # goes on keeps it.
+    if cookie_token is not None and cookie_token not in left_alone:
+        _clear_refresh_cookie(response, token_cfg)
+    # No logout took place when every presented token is another user's.
+    if not {refresh_token, superseded_token or refresh_token} <= left_alone:
+        await recorder.record(
+            AuditEvent(operation=ops.AUTH_LOGOUT, outcome=Outcome.SUCCESS)
+        )
     return response
 
 

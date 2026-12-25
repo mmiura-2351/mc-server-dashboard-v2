@@ -66,7 +66,7 @@ needs only membership.
 | POST | `/auth/login` | username + password → `{access_token, token_type}` (bearer); refresh token via cookie only. |
 | POST | `/auth/session` | refresh cookie → `{access_token}` only; non-rotating bootstrap (7.1). |
 | POST | `/auth/refresh` | refresh token → new access token (rotates). The cookie's successor comes back in the cookie only; a token sent in the body gets its successor in the body (AUTH_API.md Section 3). |
-| POST | `/auth/logout` | invalidates the refresh token. |
+| POST | `/auth/logout` | `{user_id}` → invalidates the refresh token, unless it is another user's (7.1). |
 | GET / PATCH / DELETE | `/users/me` | Profile read / update (username, email) / account deletion. |
 | PUT | `/users/me/password` | Change password (current + new). |
 | GET / DELETE | `/users/me/sessions[/{id}]` | List the caller's sessions / revoke one, or every one but the current ([AUTH_API.md](../app/AUTH_API.md) Section 7). The account page does not offer them (Section 8). |
@@ -2186,7 +2186,9 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   every tab, so a refresh may answer for another user, who has signed in in
   another tab since. The token's `sub` claim says so: the tab does not adopt
   the token or send the request again, and ends its own session as a logout
-  does, without ending the other user's (#5588). The httpOnly refresh cookie a
+  does, without ending the other user's (#5588). Nor does Log out in such a tab: it
+  sends the tab's user, and the API leaves another user's session and cookie alone
+  (#5633). The httpOnly refresh cookie a
   late response sets is applied by the browser and is outside the webui's
   control; the API makes it harmless instead: logout revokes the session's whole
   rotation chain, so a successor delivered after logout is already dead and the
