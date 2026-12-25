@@ -1994,6 +1994,7 @@ export const ja: Record<TranslationKey, string> = {
 
   "admin.audit.filterCommunity": "コミュニティ",
   "admin.audit.filterCommunityAll": "すべてのコミュニティ",
+  "admin.audit.filterCommunityUnlisted": "一覧にないコミュニティ: {id}",
   "admin.audit.colCommunity": "コミュニティ",
   "admin.audit.communitiesTruncated":
     "{total} 件中、最初の {n} 件のコミュニティを表示しています。",
