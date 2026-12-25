@@ -1569,7 +1569,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   is open, and Save waits for its answer (#5528).
 - Files dropped anywhere on the listing go to the folder on screen, on a
   folder's row too (#5593). A paste or a drop asks before it replaces a file of
-  that folder.
+  that folder, one that a drop or a paste still running has stored included: it
+  is listed once it is stored, and so is a folder that a drop has created, also
+  when a read of the listing sent before that answers later (#5626).
   While that folder's listing is loading or has failed, what it would replace is
   not known, so it uploads nothing and says so (#5571). A paste, a drop and an
   upload may run at once: each question is asked in turn, and its answer counts

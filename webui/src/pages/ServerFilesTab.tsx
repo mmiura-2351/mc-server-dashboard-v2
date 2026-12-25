@@ -26,6 +26,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import {
   Link,
@@ -92,6 +93,15 @@ import {
   serverAssignedKey,
 } from "./serverState.ts";
 import { isModLoader } from "./serverType.ts";
+import {
+  addStoredFile,
+  getStoredFilesVersion,
+  type StoredBatch,
+  type StoredEntry,
+  storedFilesChanged,
+  storedFilesOf,
+  subscribeStoredFiles,
+} from "./storedFiles.ts";
 import { useFileBrowserParams } from "./urlState.ts";
 import { type NavState, useNavHistory } from "./useNavHistory.ts";
 
@@ -585,15 +595,54 @@ export function ServerFilesTab({
     );
   };
 
-  const listKey = ["files", "list", communityId, server.id, dir];
+  const storedVersion = useSyncExternalStore(
+    subscribeStoredFiles,
+    getStoredFilesVersion,
+  );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: storedVersion stands for the entries
+  const withStored = useCallback(
+    (listing: DirListing): DirListing => {
+      const entries = new Map(listing.entries.map((e) => [e.name, e]));
+      let added = false;
+      for (const [path, { kind, size }] of storedFilesOf(server.id)) {
+        const name = path.split("/").at(-1) ?? path;
+        if (joinPath(dir, name) !== path) continue;
+        if (kind === "directory" && entries.has(name)) continue;
+        entries.set(name, { name, kind, size });
+        added = true;
+      }
+      if (!added) return listing;
+      // In the API's order.
+      return {
+        ...listing,
+        entries: [...entries.values()].sort((a, b) =>
+          a.name < b.name ? -1 : 1,
+        ),
+      };
+    },
+    [server.id, dir, storedVersion],
+  );
+
+  const listKey = fileListKey(communityId, server.id, dir);
   const listing = useQuery({
     queryKey: listKey,
     enabled: canRead && !held,
-    queryFn: ({ signal }) =>
-      api.get(
+    queryFn: async ({ signal }) => {
+      const files = storedFilesOf(server.id);
+      const settled = [...files].filter(([, e]) => e.batch.idle);
+      const answer = (await api.get(
         `${filesBase(communityId, server.id)}?path=${encodeURIComponent(dir)}&list=true` as never,
         { signal },
-      ) as Promise<DirListing>,
+      )) as DirListing;
+      for (const [path, entry] of settled) {
+        if (parentDir(path) === dir && files.get(path) === entry) {
+          files.delete(path);
+          storedFilesChanged();
+        }
+      }
+      return answer;
+    },
+    select: withStored,
   });
   const listingState = classifyQueryResult(listing);
 
@@ -698,6 +747,11 @@ export function ServerFilesTab({
     setDeletedHits((hits) => [...hits, ...paths]);
     const taken = (p: string) =>
       paths.some((path) => p === path || p.startsWith(`${path}/`));
+    const files = storedFilesOf(server.id);
+    for (const path of files.keys()) {
+      if (taken(path)) files.delete(path);
+    }
+    storedFilesChanged();
     setSelected((current) => new Set([...current].filter((p) => !taken(p))));
     if (openFile !== null && taken(openFile)) {
       guardedClose();
@@ -733,6 +787,28 @@ export function ServerFilesTab({
         queryKey: fileContentKey(communityId, serverId, drafted),
       });
     },
+    [queryClient, communityId, serverId],
+  );
+
+  /** Whether `folder` holds a `name` of that kind. `entries` is its listing as
+   * the caller saw it, for when it is no longer cached. */
+  const exists = useCallback(
+    (
+      folder: string,
+      name: string,
+      kind: StoredEntry["kind"],
+      entries: DirEntry[],
+    ) =>
+      storedFilesOf(serverId).get(joinPath(folder, name))?.kind === kind ||
+      (
+        queryClient.getQueryData<DirListing>(
+          fileListKey(communityId, serverId, folder),
+        )?.entries ?? entries
+      ).some(
+        (e) =>
+          e.name === name &&
+          (e.kind === "directory") === (kind === "directory"),
+      ),
     [queryClient, communityId, serverId],
   );
 
@@ -959,14 +1035,9 @@ export function ServerFilesTab({
       // A dropped folder with the name of one in the current listing asks
       // before its files are merged into it.
       if (droppedDirs.length > 0) {
-        const existingDirNames = new Set(
-          listingEntries
-            .filter((e) => e.kind === "directory")
-            .map((e) => e.name),
-        );
         const conflictingFolders = droppedDirs
           .map((d) => d.name)
-          .filter((name) => existingDirNames.has(name));
+          .filter((name) => exists(dir, name, "directory", listingEntries));
 
         if (conflictingFolders.length > 0) {
           setUploadPreparing(false);
@@ -998,12 +1069,9 @@ export function ServerFilesTab({
       // Ask about each file that lands in the current directory over one of its
       // name. Files inside a dropped folder are not checked one by one: the
       // check above asks about the folder as a whole.
-      const existingNames = new Set(
-        listingEntries.filter((e) => e.kind !== "directory").map((e) => e.name),
-      );
       const rootConflicts = filesToUpload.filter(
         ({ file, targetDir }) =>
-          targetDir === dir && existingNames.has(file.name),
+          targetDir === dir && exists(dir, file.name, "file", listingEntries),
       );
       const hasMultipleConflicts = rootConflicts.length > 1;
       let overwriteAll = false;
@@ -1011,7 +1079,10 @@ export function ServerFilesTab({
       const skippedFiles = new Set<File>();
 
       for (const { file, targetDir } of filesToUpload) {
-        if (targetDir === dir && existingNames.has(file.name)) {
+        if (
+          targetDir === dir &&
+          exists(dir, file.name, "file", listingEntries)
+        ) {
           if (skipAll) {
             skippedFiles.add(file);
             continue;
@@ -1050,6 +1121,18 @@ export function ServerFilesTab({
         return;
       }
 
+      const stored: StoredBatch = { idle: false };
+      // The folder on screen is listed already. The ones above `path` are created
+      // with it.
+      const addStoredFolder = (path: string) => {
+        for (let p = path; p !== dir; p = parentDir(p)) {
+          addStoredFile(serverId, p, {
+            kind: "directory",
+            size: 0,
+            batch: stored,
+          });
+        }
+      };
       // The folders are created only now, so an answer that sends nothing leaves
       // the server as it was.
       const hasDirectories = droppedDirs.length > 0;
@@ -1065,6 +1148,7 @@ export function ServerFilesTab({
                 { community_id: communityId, server_id: serverId },
               )}?path=${encodeURIComponent(dirPath)}` as never,
             );
+            addStoredFolder(dirPath);
           } catch {
             // An existing folder is no error here. A failure that matters
             // fails the uploads into the folder too, and they report it.
@@ -1134,7 +1218,13 @@ export function ServerFilesTab({
           );
           cumulativeLoaded += requestBytes;
           uploaded++;
+          addStoredFolder(targetDir);
           const path = joinPath(targetDir, file.name);
+          addStoredFile(serverId, path, {
+            kind: "file",
+            size: file.size,
+            batch: stored,
+          });
           onWritten((written) => written === path);
         } catch (error) {
           if (!isUploadAbortError(error)) onErrorRef.current(error);
@@ -1153,6 +1243,7 @@ export function ServerFilesTab({
           "success",
         );
       }
+      stored.idle = true;
       if (uploaded > 0 || hasDirectories) refetchListRef.current();
     },
     [
@@ -1163,6 +1254,7 @@ export function ServerFilesTab({
       showToast,
       onWritten,
       askOverwrite,
+      exists,
     ],
   );
 
@@ -1265,17 +1357,17 @@ export function ServerFilesTab({
       showToast(t("files.error.folderNotListed"), "error");
       return;
     }
-    const existingNames = new Set(
-      listing.data.entries
-        .filter((e) => e.kind !== "directory")
-        .map((e) => e.name),
-    );
+    const { entries } = listing.data;
+    const stored: StoredBatch = { idle: false };
     const total = clipboard.length;
     let pasted = 0;
     for (const srcPath of clipboard) {
       const name = srcPath.split("/").at(-1) ?? srcPath;
-      if (existingNames.has(name)) {
+      if (exists(dir, name, "file", entries)) {
+        // No answer comes once the tab is left.
+        stored.idle = true;
         const { action } = await askOverwrite(name);
+        stored.idle = false;
         if (action === "cancel") break; // what is pasted already stays
         if (action === "skip") continue;
       }
@@ -1306,6 +1398,11 @@ export function ServerFilesTab({
         );
         pasted++;
         const path = joinPath(dir, name);
+        addStoredFile(serverId, path, {
+          kind: "file",
+          size: file.size,
+          batch: stored,
+        });
         onWritten((written) => written === path);
       } catch (error) {
         if (isUploadAbortError(error)) break; // what is pasted already stays
@@ -1321,6 +1418,7 @@ export function ServerFilesTab({
         }
       }
     }
+    stored.idle = true;
     if (pasted > 0) {
       showToast(
         total === 1
@@ -1657,10 +1755,8 @@ export function ServerFilesTab({
               }}
               onPaste={() => void pasteFilesRef.current()}
               onBeforeUpload={async (fileName) => {
-                const exists = (listing.data?.entries ?? []).some(
-                  (e) => e.kind !== "directory" && e.name === fileName,
-                );
-                if (!exists) return true;
+                const entries = listing.data?.entries ?? [];
+                if (!exists(dir, fileName, "file", entries)) return true;
                 const { action } = await askOverwrite(fileName);
                 return action === "overwrite";
               }}
@@ -3177,6 +3273,11 @@ interface Draft {
   /** The user kept the draft over a failed read. Further failures ask nothing
    * until a read succeeds. */
   unreadKept: boolean;
+}
+
+/** The key of a folder's listing. */
+function fileListKey(communityId: string, serverId: string, dir: string) {
+  return ["files", "list", communityId, serverId, dir];
 }
 
 /** The key of a file's current content. */
