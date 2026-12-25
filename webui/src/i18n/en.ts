@@ -2441,6 +2441,7 @@ export const en = {
   // (communitySettings.audit.*).
   "admin.audit.filterCommunity": "Community",
   "admin.audit.filterCommunityAll": "All communities",
+  "admin.audit.filterCommunityUnlisted": "Not in the list: {id}",
   "admin.audit.colCommunity": "Community",
   // Truncation hint composed around the loaded/total counts, e.g. "Showing the
   // first 100 of 150 communities." The picker requests the API max page (100);
