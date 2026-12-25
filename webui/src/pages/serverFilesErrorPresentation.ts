@@ -14,6 +14,7 @@
 import { ApiError, CREDENTIAL_REQUIRED_FOR_BODY } from "../api/client.ts";
 import type { TranslationKey } from "../i18n/index.ts";
 import { FileTooLargeToEditError, UnencodableTextError } from "./fileText.ts";
+import { refusedByProxy } from "./unanswered.ts";
 
 export interface FileErrorPresentation {
   key: TranslationKey;
@@ -37,6 +38,10 @@ export function fileOperationErrorPresentation(
   }
   if (!(error instanceof ApiError)) {
     return { key: "files.error.generic" };
+  }
+
+  if (refusedByProxy(error.status, error.reason)) {
+    return { key: "common.uploadRefusedByProxy" };
   }
 
   switch (error.status) {
@@ -67,11 +72,17 @@ export function fileOperationErrorPresentation(
           return { key: "files.error.conflict" };
       }
     case 413:
-      // A body refused for want of a credential is a lapsed session that the
-      // client's one refresh could not mend, not a file over the cap.
-      return error.reason === CREDENTIAL_REQUIRED_FOR_BODY
-        ? { key: "login.sessionExpired" }
-        : { key: "files.error.fileTooLarge" };
+      switch (error.reason) {
+        // A body refused for want of a credential is a lapsed session that the
+        // client's one refresh could not mend, not a file over the cap.
+        case CREDENTIAL_REQUIRED_FOR_BODY:
+          return { key: "login.sessionExpired" };
+        // An extract's archive, which can be a small file.
+        case "archive_too_large":
+          return { key: "files.error.archiveTooLarge" };
+        default:
+          return { key: "files.error.fileTooLarge" };
+      }
     case 422:
       switch (error.reason) {
         case "invalid_path":

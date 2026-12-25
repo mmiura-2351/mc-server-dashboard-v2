@@ -98,6 +98,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
+    ArchiveTooLargeError,
     ContentDirProtectedError,
     FileAlreadyExistsError,
     FileOriginNotRecordedError,
@@ -187,8 +188,8 @@ MAX_DECOMPRESSED_BYTES = 8 * 1024 * 1024 * 1024
 # member count is a DoS amplification independent of total size. Directory members count
 # too: they are not written, but each is a member the reader parses, a tar.gz header or
 # a zip directory record. 10_000 entries covers a real mod/datapack/world archive while
-# refusing a pathological count. Exceeding it is reported as :class:`FileTooLargeError`
-# (413), the response the size cap gives.
+# refusing a pathological count. Exceeding it is reported as
+# :class:`ArchiveTooLargeError` (413), the response the extracted-size cap gives.
 MAX_ARCHIVE_ENTRIES = 10_000
 
 # How much to pull per chunk when streaming an archive member's decompressed bytes. The
@@ -1248,11 +1249,11 @@ def _archive_entries(
     the archive's bytes (truncated, not an archive, damaged, encrypted).
 
     The cumulative extracted size is capped at ``max_bytes`` and the member count at
-    ``max_entries`` (both decompression-bomb guards); raises :class:`FileTooLargeError`
-    when either running total would exceed its cap. The size cap is enforced *during*
-    decompression on both paths (a member is read in chunks, counted as it inflates), so
-    a single high-ratio member cannot be materialized in memory before the guard trips.
-    A tar.gz is read through
+    ``max_entries`` (both decompression-bomb guards); raises
+    :class:`ArchiveTooLargeError` when either running total would exceed its cap. The
+    size cap is enforced *during* decompression on both paths (a member is read in
+    chunks, counted as it inflates), so a single high-ratio member cannot be
+    materialized in memory before the guard trips. A tar.gz is read through
     :class:`~mc_server_dashboard_api.archive_member.CappedReader` too, so every byte it
     decompresses counts toward ``max_bytes``, headers and skipped data included. A walk
     that seeks back, or reads a chain of extended headers too long for ``tarfile``, is
@@ -1289,7 +1290,7 @@ def _archive_entries(
         except read_errors as exc:
             raise UnreadableArchiveError(filename) from exc
         except CapExceededError as exc:
-            raise FileTooLargeError(str(exc)) from exc
+            raise ArchiveTooLargeError(str(exc)) from exc
 
 
 def _validate_archive(
@@ -1300,7 +1301,7 @@ def _validate_archive(
     Iterates the entire archive through the SAME :func:`_archive_entries` checks
     (traversal / symlink / special-member, cumulative size, entry count) and drops its
     bytes — nothing is persisted. If the whole archive validates this returns; otherwise
-    it raises the same :class:`InvalidFilePathError` / :class:`FileTooLargeError` /
+    it raises the same :class:`InvalidFilePathError` / :class:`ArchiveTooLargeError` /
     :class:`UnreadableArchiveError` the write pass would. Running this first means a
     mid-archive rejection (zip-slip / size cap / entry-count / an archive that stops
     reading) leaves NOTHING written.
@@ -1602,7 +1603,7 @@ def _read_capped(
             return total
         total += len(chunk)
         if total > max_bytes:
-            raise FileTooLargeError(str(total))
+            raise ArchiveTooLargeError(str(total))
         if out is not None:
             out.write(chunk)
 
@@ -1617,7 +1618,7 @@ def _zip_entries(
             # Every member counts, a directory too, as on the tar.gz path.
             count += 1
             if count > max_entries:
-                raise FileTooLargeError(str(count))
+                raise ArchiveTooLargeError(str(count))
             if info.is_dir():
                 continue
             _check_entry_path(info.filename)
@@ -1661,7 +1662,7 @@ def _tar_gz_entries(
             # Every member counts, a directory too: the walk reads each one.
             count += 1
             if count > max_entries:
-                raise FileTooLargeError(str(count))
+                raise ArchiveTooLargeError(str(count))
             if member.isdir():
                 continue
             # Only regular files are materialized; a symlink/hardlink/device/fifo

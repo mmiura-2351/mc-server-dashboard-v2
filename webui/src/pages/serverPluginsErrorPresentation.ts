@@ -11,6 +11,7 @@
 
 import { ApiError, CREDENTIAL_REQUIRED_FOR_BODY } from "../api/client.ts";
 import type { TranslationKey } from "../i18n/index.ts";
+import { refusedByProxy } from "./unanswered.ts";
 
 // `file_too_large` (413-only) deliberately uses the 413 fallback below: its
 // reason-specific message would be identical, while each remaining reason
@@ -119,6 +120,10 @@ export function pluginErrorPresentation(
     if (presentation !== undefined) {
       return presentation;
     }
+  }
+
+  if (refusedByProxy(error.status, error.reason)) {
+    return "common.uploadRefusedByProxy";
   }
 
   switch (error.status) {

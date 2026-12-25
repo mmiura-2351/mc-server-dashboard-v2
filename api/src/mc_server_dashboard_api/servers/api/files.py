@@ -184,6 +184,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     WorkerUnavailableError,
 )
 from mc_server_dashboard_api.servers.domain.errors import (
+    ArchiveTooLargeError,
     CommandDispatchError,
     ContentDirProtectedError,
     FileAlreadyExistsError,
@@ -886,6 +887,11 @@ async def upload_file(
     ``extract=true`` a zip / tar.gz is expanded under ``path`` with per-entry
     traversal validation (zip-slip defence) and a total-extracted-size cap.
 
+    **An archive past a cap.** With ``extract=true``, an archive of more than 10,000
+    entries, directories included, or whose members unpack to more than 512 MiB in all,
+    is 413 ``archive_too_large``, however small the upload is, with nothing written. An
+    upload over 512 MiB itself is 413 ``file_too_large``.
+
     **An archive that does not read.** With ``extract=true``, a body the zip / tar.gz
     reader fails on (not an archive at all, cut short, damage the reader detects, an
     encrypted member or an unsupported compression method) is 422 ``invalid_archive``.
@@ -1015,6 +1021,8 @@ async def upload_file(
         ) from exc
     except PlatformManagedKeyError as exc:
         raise _platform_managed_key(exc) from exc
+    except ArchiveTooLargeError as exc:
+        raise problem(status.HTTP_413_CONTENT_TOO_LARGE, "archive_too_large") from exc
     except FileTooLargeError as exc:
         raise _too_large() from exc
     except InsufficientStorageError as exc:

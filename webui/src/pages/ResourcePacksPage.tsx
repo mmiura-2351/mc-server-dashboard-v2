@@ -29,6 +29,7 @@ import { formatDateTime, humanizeBytes, shortId } from "../format.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
+import { refusedByProxy } from "./unanswered.ts";
 
 type ResourcePackResponse = components["schemas"]["ResourcePackResponse"];
 
@@ -58,7 +59,13 @@ const REASON_KEY: Record<string, TranslationKey> = {
 };
 
 function errorKey(error: unknown, fallback: TranslationKey): TranslationKey {
-  return error instanceof ApiError && error.reason !== undefined
+  if (!(error instanceof ApiError)) {
+    return fallback;
+  }
+  if (refusedByProxy(error.status, error.reason)) {
+    return "common.uploadRefusedByProxy";
+  }
+  return error.reason !== undefined
     ? (REASON_KEY[error.reason] ?? fallback)
     : fallback;
 }

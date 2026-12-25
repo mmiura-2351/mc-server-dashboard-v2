@@ -108,7 +108,7 @@ interface MockOverrides {
   listError?: boolean;
   uploadError?: boolean;
   uploadHeld?: boolean;
-  uploadRefusal?: readonly [status: number, reason: string];
+  uploadRefusal?: readonly [status: number, reason: string | undefined];
   gone?: boolean;
   uploadStorageUnavailable?: boolean;
   uploadInvalidFilename?: boolean;
@@ -149,7 +149,15 @@ function signedIn(overrides: MockOverrides = {}) {
       if (url === "/api/resource-packs" && method === "POST") {
         if (overrides.uploadHeld) return new Promise(() => {});
         if (overrides.uploadRefusal !== undefined) {
-          return Promise.resolve(errorResponse(...overrides.uploadRefusal));
+          const [status, reason] = overrides.uploadRefusal;
+          return Promise.resolve(
+            reason === undefined
+              ? new Response("<html></html>", {
+                  status,
+                  headers: { "content-type": "text/html" },
+                })
+              : errorResponse(status, reason),
+          );
         }
         if (overrides.uploadStorageUnavailable) {
           return Promise.resolve(errorResponse(503, "storage_unavailable"));
@@ -538,6 +546,8 @@ describe("resource packs library", () => {
     [507, "insufficient_storage", "common.insufficientStorage"],
     [503, "resource_pack_store_unavailable", "resourcePacks.error.noStore"],
     [413, "credential_required_for_body", "login.sessionExpired"],
+    // A proxy's cap on the upload.
+    [413, undefined, "common.uploadRefusedByProxy"],
   ] as const)(
     "names the cause of an upload's %i %s (#5728)",
     async (status, reason, key) => {
