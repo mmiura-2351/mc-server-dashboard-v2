@@ -5994,6 +5994,7 @@ async def test_search_content_aggregate_scan_cap_sets_truncated() -> None:
     # No matches, but the scan stopped at the aggregate cap -> truncated.
     assert result.paths == []
     assert result.truncated is True
+    assert result.stopped_by == "files"
     assert len(store.read_paths) == 3
 
 
@@ -6030,7 +6031,7 @@ async def test_a_search_past_its_time_returns_what_it_found() -> None:
         max_results=100,
     )
 
-    assert (result.paths, result.truncated) == (["a.txt"], True)
+    assert (result.paths, result.stopped_by) == (["a.txt"], "time")
 
 
 def test_max_search_scanned_is_ten_thousand() -> None:
@@ -6052,6 +6053,28 @@ async def test_search_bounds_results_and_sets_truncated() -> None:
     )
     assert len(result.paths) == 2
     assert result.truncated is True
+    assert result.stopped_by == "results"
+
+
+async def test_a_search_full_at_the_scan_cap_names_the_scan_cap() -> None:
+    # Two matches fill the results, and the cap of two files ends the search before a
+    # third match shows that there are more.
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    use_case = SearchFiles(
+        uow=_stopped_uow(community, server_id),
+        file_store=_search_store(),
+        max_scanned=2,
+    )
+
+    result = await use_case(
+        community_id=CommunityId(community),
+        server_id=ServerId(server_id),
+        query="",
+        by="name",
+        max_results=2,
+    )
+
+    assert (len(result.paths), result.stopped_by) == (2, "files")
 
 
 async def test_search_caps_max_results_at_ceiling() -> None:
@@ -6071,6 +6094,7 @@ async def test_search_caps_max_results_at_ceiling() -> None:
     )
     assert len(result.paths) == 3
     assert result.truncated is False
+    assert result.stopped_by is None
 
 
 async def test_search_invalid_by_is_invalid_path() -> None:

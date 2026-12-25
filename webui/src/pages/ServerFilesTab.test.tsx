@@ -2525,18 +2525,20 @@ describe("ServerFilesTab search", () => {
     await screen.findByText(t("files.search.emptyTruncated"));
   });
 
-  // 100 results are the most a search asks for. With fewer, it stopped at the file
-  // or the time limit, and a narrower query shows no more.
+  // A narrower query shows more only when the results were cut. The file limit can
+  // end a search that already holds as many results as it asked for.
   it.each([
-    [100, "files.search.truncated"],
-    [1, "files.search.partial"],
+    ["results", 100, "files.search.truncated"],
+    ["files", 100, "files.search.partial"],
+    ["time", 1, "files.search.partial"],
   ] as const)(
-    "words a cut search with %s results as %s (#5824)",
-    async (found, key) => {
+    "words a search stopped by its %s limit with %s results as %s (#5824)",
+    async (stoppedBy, found, key) => {
       routeGet({ detail: server(), list: listing([]) });
       mockApi.post.mockResolvedValue({
         paths: Array.from({ length: found }, (_, n) => `notes-${n}.txt`),
         truncated: true,
+        stopped_by: stoppedBy,
       });
       renderPage();
       await openFiles();

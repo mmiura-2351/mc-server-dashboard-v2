@@ -2049,9 +2049,6 @@ function ContentDirNotice({
   );
 }
 
-// The most results a search asks for.
-const MAX_SEARCH_RESULTS = 100;
-
 function SearchBox({
   communityId,
   serverId,
@@ -2083,11 +2080,7 @@ function SearchBox({
           { community_id: communityId, server_id: serverId },
         ),
         {
-          body: JSON.stringify({
-            query: query.trim(),
-            by,
-            max_results: MAX_SEARCH_RESULTS,
-          }),
+          body: JSON.stringify({ query: query.trim(), by, max_results: 100 }),
         },
       ) as Promise<SearchResult>,
     onError,
@@ -2160,11 +2153,10 @@ function SearchBox({
             {results.truncated && (
               <p className="field-hint">
                 {t(
-                  // Fewer results than asked for: the search stopped at its file
-                  // or time limit, where a narrower query stops too.
-                  results.paths.length < MAX_SEARCH_RESULTS
-                    ? "files.search.partial"
-                    : "files.search.truncated",
+                  // A narrower query stops at the file or the time limit too.
+                  results.stopped_by === "results"
+                    ? "files.search.truncated"
+                    : "files.search.partial",
                 )}
               </p>
             )}

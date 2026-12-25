@@ -175,6 +175,7 @@ from mc_server_dashboard_api.servers.application.files import (
     RenameFile,
     RollbackFile,
     SearchFiles,
+    SearchLimit,
     SearchResult,
     WriteFile,
     file_download_grant_resource,
@@ -367,8 +368,11 @@ class SearchRequest(BaseModel):
 
 
 class SearchResponse(BaseModel):
+    """``stopped_by`` names the limit that ended a ``truncated`` search, else null."""
+
     paths: list[str]
     truncated: bool
+    stopped_by: SearchLimit | None
 
 
 @router.get("/communities/{community_id}/servers/{server_id}/files")
@@ -1749,7 +1753,8 @@ async def search_files(
     At rest only (Section 6.9): a running server is 409 ``server_unsettled``, as the
     search reads the authoritative Storage copy, which is only well-defined at rest.
     ``by`` must be ``name`` or ``content`` (else 422). Results, the files scanned and
-    the time taken are bounded; ``truncated`` flags a clipped result.
+    the time taken are bounded; ``truncated`` flags a clipped result, and
+    ``stopped_by`` names the limit it met: ``results``, ``files`` or ``time``.
     """
 
     try:
@@ -1782,6 +1787,7 @@ async def search_files(
     return SearchResponse(
         paths=[escape_key_name(path) for path in result.paths],
         truncated=result.truncated,
+        stopped_by=result.stopped_by,
     )
 
 
