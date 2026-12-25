@@ -35,6 +35,7 @@ from contextlib import aclosing
 from dataclasses import dataclass
 from typing import cast
 
+from mc_server_dashboard_api.servers.domain.errors import PluginCacheBlobNotFoundError
 from mc_server_dashboard_api.servers.domain.plugin import (
     ServerPlugin,
     sanitize_plugin_filename,
@@ -102,11 +103,12 @@ def _unique_name(name: str, used: set[str]) -> str:
 
 @dataclass(frozen=True)
 class ClientJar:
-    """A client mod's jar: its row, the content address of its bytes, and the
-    path the client modpack gives it, ``mods/<name>``."""
+    """A client mod's jar: its row, the content address of its bytes (``None``
+    when its row names no cached jar), and the path the client modpack gives it,
+    ``mods/<name>``."""
 
     plugin: ServerPlugin
-    sha256: str
+    sha256: str | None
     path: str
 
 
@@ -114,8 +116,7 @@ def client_jars(plugins: list[ServerPlugin]) -> list[ClientJar]:
     """The jar of each of ``plugins``, at the path the client modpack gives it.
 
     The name is the plugin's (collision-deduplicated) ``filename``, so the zip and
-    the ``.mrpack`` name each jar alike. A plugin with no cached
-    content address is skipped.
+    the ``.mrpack`` name each jar alike.
     """
 
     used_names: set[str] = set()
@@ -127,7 +128,6 @@ def client_jars(plugins: list[ServerPlugin]) -> list[ClientJar]:
             + _unique_name(sanitize_plugin_filename(plugin.filename), used_names),
         )
         for plugin in plugins
-        if plugin.sha256 is not None
     ]
 
 
@@ -145,7 +145,7 @@ def stream_client_modpack(
 
 async def stream_zip(
     cache: PluginCacheStore,
-    jars: list[tuple[str, str]],
+    jars: Sequence[tuple[str, str | None]],
     extra: Sequence[tuple[str, bytes]] = (),
 ) -> AsyncGenerator[bytes, None]:
     """Yield a zip archive of ``jars``, then ``extra``, drained as it is built.
@@ -154,11 +154,21 @@ async def stream_zip(
     read from ``cache`` in chunks. The sink is drained after every chunk so peak
     memory stays near one chunk regardless of jar size. Each of ``extra`` is a
     member's name beside its bytes, already in memory.
+
+    One of ``jars`` the cache does not hold is :class:`PluginCacheBlobNotFoundError`
+    before the first chunk, whichever it is, so that a download can still answer a
+    status for it.
     """
 
+    held = {entry.sha256 for entry in await cache.list_entries()} if jars else set()
+    cached: list[tuple[str, str]] = []
+    for name, sha256 in jars:
+        if sha256 is None or sha256 not in held:
+            raise PluginCacheBlobNotFoundError(name)
+        cached.append((name, sha256))
     sink = _StreamSink()
     with zipfile.ZipFile(sink, "w", zipfile.ZIP_STORED) as zf:
-        for name, sha256 in jars:
+        for name, sha256 in cached:
             # Closed explicitly: ``async for`` does not forward a close, so a
             # download closed while a jar is open would otherwise leave that
             # blob's stream — and its store client — to the garbage collector.

@@ -298,6 +298,62 @@ describe("CommunityGrantsTab", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("says that the member or the server is gone and stops offering both (#5731)", async () => {
+    routeGet({
+      members: [member({ user_id: "u1", username: "alice" })],
+      servers: [server({ id: "s1", name: "survival" })],
+      grants: [grant()],
+    });
+    mockApi.post.mockImplementation(() => {
+      routeGet({ members: [], servers: [], grants: [] });
+      return Promise.reject(new ApiError(404, { reason: "not_found" }));
+    });
+    renderPage();
+    await openGrants();
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: t("communitySettings.grants.create"),
+      }),
+    );
+    fireEvent.change(
+      screen.getByLabelText(t("communitySettings.grants.memberLabel")),
+      { target: { value: "u1" } },
+    );
+    fireEvent.change(
+      screen.getByLabelText(t("communitySettings.grants.serverLabel")),
+      { target: { value: "s1" } },
+    );
+    fireEvent.click(screen.getByLabelText("server:stop"));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("communitySettings.grants.createSubmit"),
+      }),
+    );
+
+    expect(
+      await screen.findByText(t("communitySettings.grants.targetGone")),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // The grant they already had is gone with them.
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", {
+          name: t("communitySettings.grants.revoke"),
+        }),
+      ).toBeNull(),
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("communitySettings.grants.create"),
+      }),
+    );
+    await waitFor(() => {
+      expect(screen.queryByRole("option", { name: "alice" })).toBeNull();
+      expect(screen.queryByRole("option", { name: "survival" })).toBeNull();
+    });
+  });
+
   it("keeps the dialog open when the grant holds permissions the caller lacks", async () => {
     routeGet({
       members: [member({ user_id: "u1", username: "alice" })],

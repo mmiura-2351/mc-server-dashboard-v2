@@ -249,6 +249,12 @@ ignores the length): it is bounded by streamed size only. An edit's `content_bas
 refused 413 `file_too_large` before it is decoded; one that decodes to more than
 4 MiB is refused the same way after.
 
+Every 413 of the API carries a reason. One without comes from a proxy in front
+of it, such as the tunnel's cap of about 100 MB, so the uploads (files, plugins,
+resource packs, backups, imports and modpacks) say that the upload was refused
+as too large before it reached the dashboard, and name no limit of the API's
+(#5752, #5758).
+
 **A body sent without a credential is held to 64 KiB.** The credential is
 checked from the request's headers alone, before its body is read. A valid user
 access token or the Worker credential keeps the route's limit above. Any other
@@ -797,8 +803,8 @@ family is unsupported on `vanilla` servers (422 `unsupported_server_type`).
 | POST | `…/{sid}/plugins/{pid}/enable` · `/disable` | Toggle a plugin on/off (`plugin:manage`). A jar missing from the cache when the working set needs it is 409 `plugin_jar_missing` over the committed toggle (see **Missing jars** below). |
 | POST | `…/{sid}/plugins/{pid}/side` | Override a mod's side — `both` / `server` / `client` (`plugin:manage`); re-materializes the working set. Invalid side is 422 `invalid_side`; a jar missing from the cache when the working set needs it is 409 `plugin_jar_missing` over the committed side (see **Missing jars** below). |
 | GET | `…/{sid}/client-mods` | List the server's enabled client-relevant plugins (side `client` / `both`; `plugin:read`). |
-| GET / HEAD | `…/{sid}/client-mods/download` | Download those client mods bundled as `mods.zip` (`plugin:read`). The response declares `Cache-Control: no-store` — a per-server body gated by `plugin:read` must never be served from a shared cache. `HEAD` is the metadata probe: the same gate and headers with no body, and it neither builds the zip nor pulls a jar; the zip is streamed with no `Content-Length` (assembled on the fly from a variable jar set), so the probe learns existence rather than size. The `GET` opens the first jar before the response headers: a jar missing from the content-addressed cache answers 409 `plugin_jar_missing` (see **Missing jars** below) and a cache outage 503 `storage_unavailable` (see **Storage outages** below). A later jar missing or unreachable closes the connection before the zip's final chunk, so the client sees an incomplete transfer; the Plugins tab then shows its generic error toast and saves no file (#3321). |
-| GET / HEAD | `…/{sid}/client-mods/mrpack` | Download the same client mods as a Modrinth modpack, `<server name>.mrpack` (`plugin:read`, #4990): `Content-Type: application/x-modrinth-modpack+zip`, a `Content-Disposition` built from the server's name as the server export builds it, `Cache-Control: no-store`, and no `Content-Length`. Fabric and Forge only; a Paper or vanilla server is 422 `unsupported_server_type`. The pack's `modrinth.index.json` names the server, its Minecraft version, and the loader build (`fabric-loader` or `forge`) that its next start would run, which each download resolves from the version catalog. The mods' recorded SHA-512s are looked up on Modrinth, 100 to a Modrinth request. A mod Modrinth hosts at an HTTPS `cdn.modrinth.com` URL, the one host a modpack creation downloads from (#4987), is listed in `files` with both hashes, that URL, its size and an `env`: required on client and server for side `both`, unsupported on a server for side `client`. Every other mod is embedded in the pack, under `overrides/mods/` for side `both` and `client-overrides/mods/` for side `client`. That includes a mod with no recorded SHA-512, and one whose file in the lookup answer has a size of 0 or no `size` field, or no SHA-1. Each jar, listed or embedded, has the name `mods.zip` gives it, and the index is the pack's last member. The `GET` begins the pack before the response headers, so these answer a status and no pack: a failed Modrinth lookup, or one whose answer is malformed, such as a file size that is not a non-negative integer (#5098), 502 `catalog_upstream_failed`, a loader the version catalog cannot resolve 503 `catalog_unavailable`, and, for the first embedded jar, 409 `plugin_jar_missing` and 503 `storage_unavailable`. A later embedded jar missing or unreachable ends the transfer incomplete, as for `mods.zip`. `HEAD` answers with the same gate and headers and no body; it resolves no loader, looks nothing up and opens no jar. Neither is audited, as for `mods.zip`. |
+| GET / HEAD | `…/{sid}/client-mods/download` | Download those client mods bundled as `mods.zip` (`plugin:read`). The response declares `Cache-Control: no-store` — a per-server body gated by `plugin:read` must never be served from a shared cache. `HEAD` is the metadata probe: the same gate and headers with no body, and it neither builds the zip nor pulls a jar; the zip is streamed with no `Content-Length` (assembled on the fly from a variable jar set), so the probe learns existence rather than size. The `GET` looks for every jar before the response headers: a jar missing from the content-addressed cache, or a mod whose row names none, answers 409 `plugin_jar_missing` (see **Missing jars** below) and a cache outage 503 `storage_unavailable` (see **Storage outages** below). A jar that goes missing or unreachable later closes the connection before the zip's final chunk, so the client sees an incomplete transfer; the Plugins tab then shows its generic error toast and saves no file (#3321). |
+| GET / HEAD | `…/{sid}/client-mods/mrpack` | Download the same client mods as a Modrinth modpack, `<server name>.mrpack` (`plugin:read`, #4990): `Content-Type: application/x-modrinth-modpack+zip`, a `Content-Disposition` built from the server's name as the server export builds it, `Cache-Control: no-store`, and no `Content-Length`. Fabric and Forge only; a Paper or vanilla server is 422 `unsupported_server_type`. The pack's `modrinth.index.json` names the server, its Minecraft version, and the loader build (`fabric-loader` or `forge`) that its next start would run, which each download resolves from the version catalog. The mods' recorded SHA-512s are looked up on Modrinth, 100 to a Modrinth request. A mod Modrinth hosts at an HTTPS `cdn.modrinth.com` URL, the one host a modpack creation downloads from (#4987), is listed in `files` with both hashes, that URL, its size and an `env`: required on client and server for side `both`, unsupported on a server for side `client`. Every other mod is embedded in the pack, under `overrides/mods/` for side `both` and `client-overrides/mods/` for side `client`. That includes a mod with no recorded SHA-512, and one whose file in the lookup answer has a size of 0 or no `size` field, or no SHA-1. Each jar, listed or embedded, has the name `mods.zip` gives it, and the index is the pack's last member. The `GET` begins the pack before the response headers, so these answer a status and no pack: a failed Modrinth lookup, or one whose answer is malformed, such as a file size that is not a non-negative integer (#5098), 502 `catalog_upstream_failed`, a loader the version catalog cannot resolve 503 `catalog_unavailable`, an embedded jar missing from the cache 409 `plugin_jar_missing`, and a cache outage 503 `storage_unavailable`. An embedded jar that goes missing or unreachable later ends the transfer incomplete, as for `mods.zip`. `HEAD` answers with the same gate and headers and no body; it resolves no loader, looks nothing up and opens no jar. Neither is audited, as for `mods.zip`. |
 | GET | `…/{sid}/catalog/search` | Search the Modrinth catalog with auto-applied server facets (`plugin:read`): `q` query (at most 256 characters) + `limit` (1–100, default 20) / `offset` paging; a value outside these is a `422` (`validation_error`) before Modrinth is asked (#5089). Catalog upstream failure is 502 `catalog_upstream_failed`. |
 | GET | `…/{sid}/catalog/projects/{id_or_slug}` | Fetch a catalog project's detail + its server-compatible versions (`plugin:read`). `id_or_slug` is 1 to 64 characters, or a `422` (`validation_error`) before Modrinth is asked (#5089). An unknown project is 404 `catalog_project_not_found`, catalog upstream failure 502 `catalog_upstream_failed`. |
 | POST | `…/{sid}/catalog/install` | Install a plugin/mod from the catalog by `project_id` + `version_id` (`plugin:manage`). Returns `201`; a missing project is 404 `catalog_project_not_found`, checksum drift 502 `checksum_mismatch`, and a duplicate 409 `plugin_already_exists`: the same file name, or any version of a project the server already has from the catalog, except against a row kept from before #4738 (below). `project_id` may be the project's id or its slug, 1 to 64 characters, or a `422` (`validation_error`) before Modrinth is asked (#5089); the row records the canonical id, so the two name one project (#4738). A row from an install by slug made before #4738 holds the slug: an install that names that slug is refused against it, but one that names the project's canonical id still passes and adds a second row, as before the fix. The catalog's file name is installed as its basename, with each character the upload rule refuses (a control character, a line or paragraph separator, a lone surrogate or a Unicode noncharacter) replaced by `_`. A name the plugin upload's rule still refuses after that, one over 246 bytes in UTF-8, is a 422 `invalid_filename`, with nothing downloaded or written (#3957, #3988); the Plugins tab's toast for it names the catalog's file, which the user cannot rename, rather than asking for a renamed upload. The project's title becomes the display name, which the user did not type, so one the display-name rule refuses is made to fit it rather than refused (#3988): it is stripped, each character the rule refuses is replaced by `_`, it is cut to 200 characters, and a blank one, or one that shows as empty (#4002), gives way to the file's name less `.jar`. Each dependency project's title, which labels the dependency, is fitted the same way; one with nothing left to show is stored as no title, and the label falls back to the project's slug, then its id (#4002). |
@@ -868,10 +874,14 @@ refuses is the same `422` with the rule's reason (`path_too_deep`,
 **Missing jars.** A plugin row can outlive its jar in the content-addressed
 cache (a garbage-collection race or an external deletion). Wherever a route
 needs that jar it answers **409 `plugin_jar_missing`**: the client-mods
-downloads, `mods.zip` and the `.mrpack` (for the first jar each reads from the
+downloads, `mods.zip` and the `.mrpack` (for any jar each reads from the
 cache, before the headers — nothing changes), and enable /
 disable / side when the working set has no file for the plugin and has to be
-rebuilt from the cache. Those three commit the new state first, so it stands:
+rebuilt from the cache. A side change to `client` never makes a jar go missing: a jar the cache does
+not hold is stored there before its file is removed, and a store that cannot
+take it is a `503` with nothing changed. The import of an export stores the
+archive's jars in this deployment's cache. Enable, disable and side commit the
+new state first, so it stands:
 the plugin list shows it, the working set holds no file for the plugin, and
 repeating the request is a no-op. The committed change is audited as the
 operation's success, and the tab refetches its list after the 409 so the row
@@ -1076,7 +1086,13 @@ bar, like an org switcher). Admin pages appear only for platform admins.
    on a jar (#4988). An import
    answering 503 `upload_busy` (too many archive uploads being checked at
    once, #3912) created nothing; its message asks the user to try again
-   shortly.
+   shortly. An import that no answer came back for (a lost connection, or a
+   proxy's error page such as the tunnel's 524 after 125 seconds) says that it
+   may still be running and to check the server list before trying again: the
+   API runs an import to its end. One whose upload stopped before the whole
+   archive was sent says to try again (#5751). A 413 with no problem body, a
+   proxy's cap on the upload, says the upload was refused before it reached
+   the dashboard, not that the archive is over the import's limits (#5752).
    A create or import answering 503 `seed_failed` did create the server, but
    its creation did not finish (Section 2.3, "A lost lifecycle lock"). The
    create's message says the server was created but cannot be started, and
@@ -1673,6 +1689,12 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   (#3892). In the
   second case the API does not mark the backup, so the list read again still
   offers its restore.
+- A create, a restore or a whole upload that no answer came back for, as in
+  6.3's import, says that the backup may still be being saved or restored, and
+  to check the list or the server's files before trying again. An upload cut
+  off before its whole body was sent says to try again (#5751). An upload
+  answering 413 with no problem body says, as the import does, that it was
+  refused before it reached the dashboard (#5752).
 - A download, delete or restore answering 404 `not_found` (the backup is
   gone, such as one a keep-last prune deleted after the list was read) says
   the backup no longer exists, closes the restore dialog, and reads the list
@@ -1889,6 +1911,7 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 - An action on a role, member, grant or group that another member has already
   removed (404 `not_found`) says that it no longer exists, closes the dialog of
   that item, and reads the list again (#5670), as in the Schedules tab (6.13).
+  So does a new grant whose member or server is gone (#5731).
   The API answers the same 404 to a caller who is out of the community, so the
   page reads `GET /communities` before it says so. When the community is no
   longer in that list, the page says "not found" instead (#5703).

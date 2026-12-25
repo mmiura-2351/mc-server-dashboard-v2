@@ -357,6 +357,36 @@ async def test_set_side_both_to_client_removes_working_set() -> None:
     assert "mods/both.jar" not in fs.files
 
 
+async def test_set_side_to_client_keeps_a_jar_the_cache_does_not_hold() -> None:
+    # The working set holds the only copy of the jar, so a change back needs it.
+    uow = FakeUnitOfWork()
+    server = _server()
+    uow.servers.seed(server)
+    content = b"the-jar-bytes"
+    plugin = _plugin(
+        server_id=server.id,
+        side="both",
+        rel_path="mods/both.jar",
+        filename="both.jar",
+        sha256=hashlib.sha256(content).hexdigest(),
+    )
+    uow.plugins.seed(plugin)
+    fs = FakeFileStore()
+    fs.files["mods/both.jar"] = content
+    uc = SetPluginSide(
+        uow=uow, file_store=fs, cache=FakePluginCacheStore(), clock=FakeClock(_NOW)
+    )
+
+    for side, files in (("client", {}), ("both", {"mods/both.jar": content})):
+        await uc(
+            community_id=_COMMUNITY,
+            server_id=server.id,
+            plugin_id=plugin.id,
+            side=side,
+        )
+        assert fs.files == files
+
+
 async def test_set_side_server_to_both_keeps_working_set() -> None:
     uow = FakeUnitOfWork()
     server = _server()

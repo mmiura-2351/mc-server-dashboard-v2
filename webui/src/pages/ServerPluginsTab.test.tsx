@@ -1352,7 +1352,7 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
 
     const dialog = screen.getByRole("dialog");
     expect(
-      await within(dialog).findByText(t("plugins.error.generic")),
+      await within(dialog).findByText(t("plugins.error.catalogUpstreamFailed")),
     ).toBeInTheDocument();
     expect(
       within(dialog).queryByText(t("plugins.resolve.nothing")),
@@ -1922,6 +1922,111 @@ describe("Modrinth modal: popular mods on initial open (issue #1351)", () => {
       expect(hits.length).toBeGreaterThanOrEqual(2);
     });
   });
+});
+
+describe("ServerPluginsTab reads that fail (#5732)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const DEPENDENCIES = [
+    "the dependencies",
+    /\/dependencies$/,
+    ["plugins.dependencies"],
+  ] as const;
+  const SEARCH = [
+    "the catalog search",
+    /\/catalog\/search/,
+    ["plugins.browse"],
+  ] as const;
+  const PROJECT = [
+    "a project",
+    /\/catalog\/projects\//,
+    ["plugins.browse", "Lithium"],
+  ] as const;
+  const PLAN = [
+    "the plan",
+    /\/plugins\/resolve$/,
+    ["plugins.resolve.action"],
+  ] as const;
+
+  // Opens the read that `path` serves, which fails with `error`.
+  async function openFailing(
+    path: RegExp,
+    clicks: readonly (
+      | "plugins.dependencies"
+      | "plugins.browse"
+      | "plugins.resolve.action"
+      | "Lithium"
+    )[],
+    error: ApiError,
+  ) {
+    mockGets({
+      plugins: [plugin({ source: "modrinth" })],
+      validation: EMPTY_VALIDATION,
+    });
+    const listed = mockApi.get.getMockImplementation();
+    const answer = (url: string) => {
+      if (path.test(url)) {
+        return Promise.reject(error);
+      }
+      return url.includes("/catalog/search")
+        ? Promise.resolve({
+            hits: [
+              {
+                project_id: "P",
+                title: "Lithium",
+                icon_url: null,
+                downloads: 1,
+              },
+            ],
+          })
+        : listed?.(url);
+    };
+    mockApi.get.mockImplementation(answer);
+    mockApi.post.mockImplementation(answer);
+    renderTab();
+    for (const click of clicks) {
+      const name = click === "Lithium" ? /Lithium/ : t(click);
+      fireEvent.click(await screen.findByRole("button", { name }));
+    }
+  }
+
+  it.each([DEPENDENCIES, SEARCH, PROJECT])(
+    "names Modrinth where %s would show",
+    async (_read, path, clicks) => {
+      await openFailing(
+        path,
+        clicks,
+        new ApiError(502, { reason: "catalog_upstream_failed" }),
+      );
+
+      expect(
+        await screen.findByText(t("plugins.error.catalogUpstreamFailed"), {
+          selector: ".field-error",
+        }),
+      ).toBeInTheDocument();
+    },
+  );
+
+  // Those routes name no plugin, so their 404 is about the server.
+  it.each([SEARCH, PROJECT, PLAN])(
+    "says that the server is gone where %s would show",
+    async (_read, path, clicks) => {
+      await openFailing(
+        path,
+        clicks,
+        new ApiError(404, { reason: "not_found" }),
+      );
+
+      expect(
+        await screen.findByText(t("plugins.error.serverNotFound"), {
+          selector: ".field-error",
+        }),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/not found/)).toBeNull();
+    },
+  );
 });
 
 describe("Modrinth modal: installed version indicator (issue #1350)", () => {
