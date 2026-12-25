@@ -385,6 +385,30 @@ def _updater(
     )
 
 
+async def test_a_level_seed_stored_as_a_number_is_read_as_text(
+    engine: AsyncEngine,
+) -> None:
+    community_id = await _seed_community(engine)
+    server = _server_entity(community_id)
+    factory = create_session_factory(engine)
+    async with ServersUnitOfWork(factory, InProcessRealTimeEvents()) as uow:
+        await uow.servers.add(server)
+        await uow.commit()
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE server SET config = "
+                """CAST('{"level-seed": 1234567890123456789}' AS jsonb)"""
+            )
+        )
+
+    async with ServersUnitOfWork(factory) as uow:
+        loaded = await uow.servers.get_by_id(server.id)
+
+    assert loaded is not None
+    assert loaded.config == {"level-seed": "1234567890123456789"}
+
+
 async def test_update_game_port_persists_to_row(engine: AsyncEngine) -> None:
     community_id = await _seed_community(engine)
     factory = create_session_factory(engine)

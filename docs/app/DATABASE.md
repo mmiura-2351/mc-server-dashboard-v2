@@ -562,6 +562,12 @@ rather than passing through to `server.properties` — and a create/update carry
 one is rejected with `422` `retired_config_key`. The backup cadence is a
 first-class `backup` schedule (Section 8), the only cadence mechanism.
 
+**`level-seed` is text** (issue #5820). The server reads the world seed as text, and
+a browser would round one that is a JSON number above 2^53 and send it back changed.
+So a create, an update and an import store a `level-seed` sent as a number as its
+digits in a string. A number that a row already holds is read as text too, and the
+next write of the row's `config` stores it so.
+
 **`config` bounds.** Beyond the individual keys, the blob as a whole is bounded
 before it is staged: a create or an update carrying a `config` that breaks one of
 these rules is rejected with `422` and the reason naming the rule, so the surface

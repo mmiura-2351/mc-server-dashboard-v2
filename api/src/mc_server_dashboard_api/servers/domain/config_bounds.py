@@ -19,6 +19,8 @@ standard-library-only checks before staging:
 - a no-null rule: a JSON ``null`` is never a meaningful ``server.properties``-style
   value, so any ``null`` (at any depth) is rejected.
 
+A world seed sent as a number is kept as text (:func:`level_seed_as_text`).
+
 Every string handed in has a UTF-8 encoding: the request rule refuses a lone
 surrogate in any request string before a route runs.
 
@@ -52,6 +54,10 @@ MAX_CONFIG_DEPTH = 8
 _WIDEST_MEMORY_LIMIT_DIGITS = len(str(MEMORY_LIMIT_CEILING_MB))
 
 
+# The server.properties key of the world seed.
+_LEVEL_SEED_KEY = "level-seed"
+
+
 class ConfigTooLargeError(ServerError):
     """The serialized ``config`` exceeds :data:`MAX_CONFIG_BYTES`."""
 
@@ -65,8 +71,23 @@ class ConfigNullValueError(ServerError):
     """The ``config`` contains a JSON ``null`` value (at any depth)."""
 
 
+def level_seed_as_text(config: dict[str, Any]) -> dict[str, Any]:
+    """``config``, with a ``level-seed`` that is a number made its text, in place.
+
+    The server reads the seed as text. A browser reads a JSON number as a double, which
+    rounds a 64-bit seed, so a client that sends the config back it read would change
+    the world's seed.
+    """
+
+    seed = config.get(_LEVEL_SEED_KEY)
+    if isinstance(seed, int | float) and not isinstance(seed, bool):
+        config[_LEVEL_SEED_KEY] = str(seed)
+    return config
+
+
 def validate_config(config: Any) -> dict[str, Any]:
-    """Validate a client-supplied config blob, returning it unchanged if sound.
+    """Validate a client-supplied config blob, returning it if sound, with its world
+    seed as text (:func:`level_seed_as_text`) and otherwise unchanged.
 
     Raises :class:`ConfigInvalidShapeError` when the top level is not an object,
     the structure nests beyond :data:`MAX_CONFIG_DEPTH`, or a number is not finite,
@@ -83,7 +104,7 @@ def validate_config(config: Any) -> dict[str, Any]:
         raise ConfigInvalidShapeError("config numbers must be finite")
     if _has_null(config):
         raise ConfigNullValueError("config may not contain a null value")
-    check_config_size(config)
+    check_config_size(level_seed_as_text(config))
     return config
 
 
