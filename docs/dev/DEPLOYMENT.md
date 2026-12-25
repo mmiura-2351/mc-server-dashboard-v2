@@ -3715,6 +3715,11 @@ A server made by import does not get these from the source server:
     naming the row by its id;
   - the source's row names no cached jar and its working set holds none. The
     export logs nothing;
+  - the archive was exported before exports carried these jars (#5750). The
+    copy's row names no jar even where the importing deployment's plugin cache
+    still holds it, since an import takes a row's hashes only from a jar in the
+    archive (#5775). Export the source server again, or remove the mod from the
+    copy and install it again;
   - the importing deployment has no plugin cache (the `fs` storage backend);
   - the importing deployment's plugin cache is down during the import. The
     import answers 201 and logs a `WARNING` naming the jar, and its row names
