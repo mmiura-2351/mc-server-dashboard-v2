@@ -155,6 +155,7 @@ async def test_update_role_adding_code_outside_ceiling_raises() -> None:
             role_id=role.id,
             actor_id=actor,
             permissions={Permission("server:read"), Permission("community:delete")},
+            expected_permissions=role.permissions,
         )
     assert "community:delete" in exc_info.value.exceeded
 
@@ -184,6 +185,7 @@ async def test_update_role_removing_codes_succeeds_even_if_actor_lacks_them() ->
         role_id=role.id,
         actor_id=actor,
         permissions={Permission("server:read")},
+        expected_permissions=role.permissions,
     )
     assert updated.permissions == {Permission("server:read")}
     assert uow.commits == 1
@@ -217,6 +219,7 @@ async def test_update_role_within_ceiling_succeeds() -> None:
         role_id=role.id,
         actor_id=actor,
         permissions={Permission("server:read"), Permission("server:stop")},
+        expected_permissions=role.permissions,
     )
     assert Permission("server:stop") in updated.permissions
 
@@ -431,6 +434,7 @@ async def _update_role_by(
         role_id=role.id,
         actor_id=actor,
         permissions={Permission("server:read"), _START},
+        expected_permissions=role.permissions,
     )
 
 

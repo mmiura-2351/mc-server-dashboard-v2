@@ -207,7 +207,7 @@ describe("CommunityRolesTab", () => {
     });
   });
 
-  it("edits a role with a PATCH, prefilling existing permissions", async () => {
+  it("renames a role with a PATCH that leaves its permissions out", async () => {
     routeGet([
       role({ id: "r1", name: "Moderator", permissions: ["server:read"] }),
     ]);
@@ -234,9 +234,7 @@ describe("CommunityRolesTab", () => {
     await waitFor(() => {
       expect(mockApi.patch).toHaveBeenCalledWith(
         `/api/communities/${CID}/roles/r1`,
-        {
-          body: JSON.stringify({ name: "Mod2", permissions: ["server:read"] }),
-        },
+        { body: JSON.stringify({ name: "Mod2" }) },
       );
     });
   });
@@ -267,10 +265,41 @@ describe("CommunityRolesTab", () => {
         {
           body: JSON.stringify({
             permissions: ["server:read", "server:start"],
+            expected_permissions: ["server:read"],
           }),
         },
       );
     });
+  });
+
+  it("says that someone else changed the role, and reads the list again", async () => {
+    routeGet([
+      role({ id: "r1", permissions: ["server:start", "server:delete"] }),
+    ]);
+    mockApi.patch.mockRejectedValue(
+      new ApiError(409, { reason: "permissions_changed" }),
+    );
+    renderPage();
+    await openRolesTab();
+
+    const edit = await screen.findByRole("button", {
+      name: t("communitySettings.roles.edit"),
+    });
+    fireEvent.click(edit);
+    fireEvent.click(screen.getByLabelText("server:stop"));
+    // Another user has removed server:delete.
+    routeGet([role({ id: "r1", permissions: ["server:start"] })]);
+    fireEvent.click(
+      screen.getByRole("button", { name: t("communitySettings.roles.save") }),
+    );
+    expect(
+      await screen.findByText(t("communitySettings.roles.errChanged")),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    fireEvent.click(edit);
+    expect(screen.getByLabelText("server:start")).toBeChecked();
+    expect(screen.getByLabelText("server:delete")).not.toBeChecked();
   });
 
   it("deletes a role after the typed confirm, with a DELETE", async () => {
