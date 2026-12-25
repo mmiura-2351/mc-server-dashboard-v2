@@ -118,6 +118,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
 from mc_server_dashboard_api.servers.domain.file_store import (
     FileEntry,
     FileEntryKind,
+    FileSearchView,
     FileStore,
     FileVersion,
     VersionOrigin,
@@ -263,6 +264,13 @@ MAX_SEARCH_FILE_BYTES = 1024 * 1024
 # / datapack tree; exceeding it stops the walk and sets ``truncated``, as the result cap
 # does.
 MAX_SEARCH_SCANNED = 10_000
+
+# How long a search may take. The scanned-files cap does not bound that: what a file
+# costs depends on the store and on its load. Past it the search stops and sets
+# ``truncated``, as at the other caps. It is half of the 125 s after which the
+# Cloudflare tunnel gives up on a response (WEBUI_SPEC.md Section 6.3), so that the
+# user gets what was found, also with the time that the checks before it take.
+MAX_SEARCH_SECONDS = 60.0
 
 
 async def _load(
@@ -2522,8 +2530,8 @@ class SearchFiles:
     so a bulk binary / multi-GiB region file is never pulled into memory (a content
     search is for text configs). Results are bounded to ``max_results`` (capped at
     :data:`MAX_SEARCH_RESULTS`) and the whole walk is bounded to
-    :data:`MAX_SEARCH_SCANNED` files; hitting either bound sets ``truncated`` rather
-    than erroring (a partial result is still useful).
+    :data:`MAX_SEARCH_SCANNED` files and :data:`MAX_SEARCH_SECONDS`; hitting any bound
+    sets ``truncated`` rather than erroring (a partial result is still useful).
 
     A name hit is a dirent the listing shows too, including one that names nothing
     fetchable: it is returned rather than filtered out, so the search and the file
@@ -2540,6 +2548,7 @@ class SearchFiles:
     file_store: FileStore
     max_file_bytes: int = MAX_SEARCH_FILE_BYTES
     max_scanned: int = MAX_SEARCH_SCANNED
+    max_seconds: float = MAX_SEARCH_SECONDS
 
     async def __call__(
         self,
@@ -2553,19 +2562,47 @@ class SearchFiles:
         if by not in ("name", "content"):
             raise InvalidFilePathError(by)
         await self._require_at_rest(community_id, server_id)
-        limit = min(max_results, MAX_SEARCH_RESULTS)
+        paths: list[str] = []
+        try:
+            async with (
+                asyncio.timeout(self.max_seconds) as limit,
+                self.file_store.open_search_view(
+                    community_id=community_id, server_id=server_id
+                ) as view,
+            ):
+                truncated = await self._search(
+                    view,
+                    server_id,
+                    query,
+                    by,
+                    min(max_results, MAX_SEARCH_RESULTS),
+                    paths,
+                )
+        except TimeoutError:
+            if not limit.expired():
+                raise
+            truncated = True
+        return SearchResult(paths=paths, truncated=truncated)
+
+    async def _search(
+        self,
+        view: FileSearchView,
+        server_id: ServerId,
+        query: str,
+        by: str,
+        limit: int,
+        paths: list[str],
+    ) -> bool:
+        """Add the matching paths to ``paths``; whether a cap ended the search."""
+
         name_needle = query.lower()
         content_needle = query.encode("utf-8")
-
-        paths: list[str] = []
-        truncated = False
         scanned = 0
-        async for rel_path, name, size in self._walk(community_id, server_id):
+        async for rel_path, name, size in self._walk(view, server_id):
             if scanned >= self.max_scanned:
                 # The aggregate scan budget is spent: stop the walk and report a
                 # partial result rather than reading the whole tree.
-                truncated = True
-                break
+                return True
             scanned += 1
             if by == "name":
                 # A hit even when the read seam would refuse it, as it refuses a
@@ -2573,18 +2610,17 @@ class SearchFiles:
                 matched = name_needle in name.lower()
             else:
                 matched = await self._content_matches(
-                    community_id, server_id, rel_path, size, content_needle
+                    view, server_id, rel_path, size, content_needle
                 )
             if not matched:
                 continue
             if len(paths) >= limit:
-                truncated = True
-                break
+                return True
             paths.append(rel_path)
-        return SearchResult(paths=paths, truncated=truncated)
+        return False
 
     async def _walk(
-        self, community_id: CommunityId, server_id: ServerId
+        self, view: FileSearchView, server_id: ServerId
     ) -> AsyncIterator[tuple[str, str, int]]:
         """Yield ``(rel_path, basename, size)`` for every file, depth-first."""
 
@@ -2606,9 +2642,7 @@ class SearchFiles:
             # operator has to go remove, and it cannot arrive through any supported
             # write.
             try:
-                entries = await self.file_store.list_dir(
-                    community_id=community_id, server_id=server_id, rel_path=current
-                )
+                entries = await view.list_dir(current)
             except ServerFileNotFoundError:
                 continue
             except InvalidFilePathError as exc:
@@ -2629,7 +2663,7 @@ class SearchFiles:
 
     async def _content_matches(
         self,
-        community_id: CommunityId,
+        view: FileSearchView,
         server_id: ServerId,
         rel_path: str,
         size: int,
@@ -2649,9 +2683,7 @@ class SearchFiles:
         # miss, because it is a standing misconfiguration an operator has to go remove
         # rather than an ordinary race.
         try:
-            data = await self.file_store.read_file(
-                community_id=community_id, server_id=server_id, rel_path=rel_path
-            )
+            data = await view.read_file(rel_path)
         except ServerFileNotFoundError:
             return False
         except InvalidFilePathError as exc:
