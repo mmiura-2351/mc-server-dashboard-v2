@@ -24,7 +24,7 @@ import { refusedByProxy } from "./unanswered.ts";
 const PLUGIN_REASON_PRESENTATION: Record<string, TranslationKey> = {
   plugin_already_exists: "plugins.error.alreadyExists",
   server_not_stopped: "plugins.error.notStopped",
-  server_unsettled: "plugins.error.unsettled",
+  server_unsettled: "plugins.error.notStopped",
   server_busy: "plugins.error.busy",
   // A change the stop's Worker still holds the server for.
   server_assigned: "common.serverAssigned",

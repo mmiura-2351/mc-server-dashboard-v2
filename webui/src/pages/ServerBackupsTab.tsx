@@ -214,7 +214,19 @@ export function ServerBackupsTab({
       showToast(t("backups.created"), "success");
       refresh();
     },
-    onError: onSaveError,
+    onError: (error) => {
+      // A crashed server is neither starting nor stopping, and waiting may
+      // never settle it: the stop is the remedy.
+      if (
+        error instanceof ApiError &&
+        error.reason === "server_unsettled" &&
+        normalizeState(server.observed_state) === "crashed"
+      ) {
+        showToast(t("backups.error.crashed"), "error");
+        return;
+      }
+      onSaveError(error);
+    },
   });
 
   const upload = useMutation({
