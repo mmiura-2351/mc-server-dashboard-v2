@@ -44,7 +44,7 @@ failure status codes of the four endpoints:
 | `POST /api/auth/login` | `200` | access token only + `Set-Cookie` (always) | `401` invalid credentials |
 | `POST /api/auth/session` | `200` | access token only; **no `Set-Cookie`** (does not rotate) | `401` invalid/expired/revoked cookie, **or** no cookie |
 | `POST /api/auth/refresh` | `200` | access token, plus the rotated refresh token only if the request sent one in its body; `Set-Cookie` only if the request carried the cookie | `401` invalid/expired/revoked token, **or** no token in either transport |
-| `POST /api/auth/logout` | `204` | empty; clearing `Set-Cookie` only if the request carried the cookie | — (idempotent; see below) |
+| `POST /api/auth/logout` | `204` | empty; clearing `Set-Cookie` only if the request carried the cookie, and not another user's (below) | — (idempotent; see below) |
 
 Notable contract points, each verifiable in the router:
 
@@ -79,9 +79,17 @@ Notable contract points, each verifiable in the router:
   `422`. Logout is idempotent: with nothing to revoke it is a clean `204` and
   emits no enumeration signal. A token past its `expires_at` is an unknown one
   here too, as on refresh and restore: it revokes nothing, even when its
-  session went on in a successor. A malformed body (e.g. a present-but-empty
-  `refresh_token`, which violates `min_length=1`) does fail validation with
-  `422`.
+  session went on in a successor. The body may name the caller's own user in
+  `user_id`, as the web UI does. The browser's tabs share the cookie, so it may be
+  of another user, who has signed in in another tab since. Each presented token
+  is then judged by itself: a session of another user than the named one is left
+  alone. The `204` clears a cookie that the request carried unless its session was
+  left alone, whatever became of the body token's. A logout is recorded unless
+  every presented token's session was left alone. The value is taken as given: it
+  can only narrow what the presented tokens end. It does tell a caller who holds a
+  token whether that is another user's. A malformed body (e.g. a
+  present-but-empty `refresh_token`, which violates `min_length=1`) does fail
+  validation with `422`.
 
 The `401` responses carry `WWW-Authenticate: Bearer`.
 
@@ -313,7 +321,8 @@ router — the security posture, not knobs.
   the request still succeeds.
 - **Cookie emission follows cookie *presence*, not which token was used.**
   Refresh re-sets (rotates) the cookie, and logout clears it,
-  **only when the request itself carried the cookie**. A body-only request
+  **only when the request itself carried the cookie** (and, on logout, not when it
+  is another user's than the body's `user_id`, Section 1). A body-only request
   therefore leaves the response headers byte-for-byte unchanged — no rotated or
   clearing `Set-Cookie` that a non-browser client never asked for. A request that
   carries *both* a body token and the cookie uses the body token **and** still
@@ -656,7 +665,7 @@ status code returned to the client:
 | refresh success | `auth:refresh` | `SUCCESS` | — |
 | refresh reuse (family revoked) | `auth:refresh_reuse` | `DENIED` | the affected user (target: user) |
 | session restore success | `auth:session_restore` | `SUCCESS` | the session's user (target: user) |
-| logout (token presented) | `auth:logout` | `SUCCESS` | — |
+| logout (token presented, and not every one left alone as another user's, Section 1) | `auth:logout` | `SUCCESS` | — |
 | revoke one session (hit) | `auth:session_revoke` | `SUCCESS` | the caller (target: user) |
 | revoke all other sessions | `auth:session_revoke` | `SUCCESS` | the caller (target: user) |
 
