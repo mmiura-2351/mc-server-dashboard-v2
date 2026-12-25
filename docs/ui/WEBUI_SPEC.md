@@ -991,6 +991,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   mirroring FR-AUTH-4 (min length, no username/email inside password);
   server remains authoritative. An empty username or email, or one the API
   trims to nothing, is an inline error before anything is sent (#4517).
+  A closed registration (403) and the per-address cap (429) each have a message
+  of their own, since trying again at once cannot help (#5707).
 
 ### 6.2 Dashboard (community home)
 - Grid of server cards: name, type/version badge, observed state pill

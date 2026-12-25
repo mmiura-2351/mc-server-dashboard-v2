@@ -143,6 +143,28 @@ describe("RegisterPage", () => {
     ).toBeInTheDocument();
   });
 
+  it.each([
+    [403, "registration_disabled", "register.registrationDisabled"],
+    [429, "registration_throttled", "register.registrationThrottled"],
+    [422, "too_long", "register.reason.too_long_for_bcrypt"],
+  ] as const)(
+    "says what is wrong on a %i %s (#5707)",
+    async (status, reason, key) => {
+      queueUsers(
+        new Response(JSON.stringify({ reason, status }), {
+          status,
+          headers: { "content-type": "application/problem+json" },
+        }),
+      );
+      renderRegister();
+      fillValid();
+      submit();
+
+      expect(await screen.findByText(t(key))).toBeInTheDocument();
+      expect(screen.queryByText(t("register.genericError"))).toBeNull();
+    },
+  );
+
   it("maps a structural 422 validation_error to inline field errors in the active language", async () => {
     // A value Pydantic rejects passes localValidate and submits, and comes back
     // as a structural validation_error carrying the per-field errors list
