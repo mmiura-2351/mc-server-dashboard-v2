@@ -203,6 +203,12 @@ class ServerModel(Base):
     deletion_incomplete: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=false()
     )
+    # Whether a backup restore of the server has steps left: set right before its
+    # publish, cleared once its last step is done. The next start of the API or of the
+    # server finishes them.
+    restore_incomplete: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=false()
+    )
     # The Worker that holds the server's working set known to be torn, or NULL. Set by
     # that Worker's report or refusal, cleared only by a platform admin. While it is
     # set, no start of the server is sent. No FK, as ``assigned_worker_id``.

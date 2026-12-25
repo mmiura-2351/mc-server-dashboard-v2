@@ -184,6 +184,19 @@ class ServerRepository(abc.ABC):
         """
 
     @abc.abstractmethod
+    async def set_restore_incomplete(
+        self, server_id: ServerId, incomplete: bool
+    ) -> None:
+        """Write whether a backup restore of the server has steps left.
+
+        :class:`RestoreBackup` commits it set before its publish and cleared after its
+        last step. A narrow single-column write, like
+        :meth:`mark_deletion_incomplete`, and the only one that writes the flag: no
+        entity-wide write touches it. A missing id matches no row (a no-op). Not
+        announced.
+        """
+
+    @abc.abstractmethod
     async def lock(self, server_id: ServerId) -> None:
         """Hold the server's row until the transaction ends.
 

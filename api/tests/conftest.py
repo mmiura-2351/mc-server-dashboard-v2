@@ -237,6 +237,11 @@ def _set_test_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "mc_server_dashboard_api.app.ReclaimRowlessBackupArchives", _StandinReclaim
     )
+    # Stand in for the pass over the servers a killed restore left, which reads their
+    # rows too. tests/test_interrupted_restore_wiring.py pins its wiring.
+    monkeypatch.setattr(
+        "mc_server_dashboard_api.app.FinishInterruptedRestores", _StandinReclaim
+    )
     # Stand in for the API process lock, which the lifespan takes on the database before
     # anything else: the dummy database is never dialed.
     # tests/integration/test_api_process_lock.py takes the real one.

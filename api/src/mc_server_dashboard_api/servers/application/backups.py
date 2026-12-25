@@ -634,7 +634,7 @@ class RestoreBackup:
 
     The republished ``ops.json`` / ``whitelist.json`` are the backup's too, and a launch
     since the last group change may have cleared the mark that change left. The restore
-    does not rewrite them. As its first step after the publish, it records the
+    does not rewrite them. Right before the publish, it records the
     group-sync mark (:meth:`GroupRepository.mark_sync_pending`) for each kind that has a
     group attached at that moment, so the next start regenerates the file from the
     current union. A kind with no group attached gets no mark.
@@ -645,6 +645,13 @@ class RestoreBackup:
     reconciled rows: allocated for a Geyser, freed when none is left. The reconciliation
     and the properties re-apply both need ``file_store``; without one (``None``) both
     are skipped.
+
+    The two are owed from the publish on, and a process killed there runs neither. So
+    the marks above commit with the server's ``restore_incomplete``, which the last
+    step clears. A server left with it gets the steps from :meth:`finish`, at the next
+    start of the API (:class:`FinishInterruptedRestores`) or, before that, of the
+    server. The quarantine of a forced corrupt backup is not among them: the backup
+    reads as before until a check or an unforced restore finds it corrupt again.
 
     The post-publication steps run for EVERY restore that published, a forced corrupt
     one included: a corrupt world region says nothing about the jars beside it. A
@@ -713,17 +720,25 @@ class RestoreBackup:
                 if not server.is_quiescent():
                     raise server.not_quiescent_error(ServerNotStoppedError)
                 keys = await self._platform_keys(server_id)
+
+                async def before_publish() -> None:
+                    await self._owe_steps(server_id)
+                    await lock.ensure_held()
+
                 try:
                     # The store confirms the lock under its own per-server lock, after
                     # the slow staging and right before it publishes: a check here would
-                    # leave the whole staging unguarded. Before that it hands over the
+                    # leave the whole staging unguarded. What the restore owes from the
+                    # publish on is recorded there too, so a restore refused earlier
+                    # records nothing; one that fails between the two leaves steps that
+                    # are harmless over the prior set. Before that it hands over the
                     # staged server.properties, which the keys must not take past 4 MiB.
                     corrupt_count = await self.backup_store.restore(
                         community_id=community_id,
                         server_id=server_id,
                         storage_ref=storage_ref,
                         force=force,
-                        fence=lock.ensure_held,
+                        fence=before_publish,
                         check_properties=(
                             None
                             if keys is None
@@ -845,6 +860,45 @@ class RestoreBackup:
         corrupt_count: int,
         keys: _PlatformKeys | None,
     ) -> None:
+        if corrupt_count > 0:
+            # Forced restore of a known-corrupt backup: it published, but the
+            # backup IS corrupt, so quarantine it; the edge audits the forced
+            # corrupt restore. Quarantine BEFORE the properties re-apply, so a
+            # failure there cannot leave a known-corrupt backup unmarked.
+            await self._mark_health(lock, backup_id, BackupHealth.QUARANTINED)
+        await self._run_steps(
+            lock,
+            community_id=community_id,
+            server_id=server_id,
+            server=server,
+            keys=keys,
+        )
+
+    async def finish(self, community_id: CommunityId, server_id: ServerId) -> None:
+        """Run the steps a restore of the server left, if it left any.
+
+        Nothing for a server that is not marked, or not quiescent. A step that fails
+        raises, and the server stays marked.
+        """
+
+        async with self.lifecycle_lock.hold(server_id) as lock:
+            async with self.uow:
+                server = await _load(self.uow, community_id, server_id)
+            if not server.restore_incomplete or not server.is_quiescent():
+                return
+            await self._run_steps(
+                lock,
+                community_id=community_id,
+                server_id=server_id,
+                server=server,
+                keys=await self._platform_keys(server_id),
+            )
+        _LOG.info(
+            "finished the steps an interrupted backup restore had left",
+            extra={"server_id": str(server_id.value)},
+        )
+
+    async def _owe_steps(self, server_id: ServerId) -> None:
         # The restored player files are the backup's, and a launch since may have
         # cleared the mark a later group change left. Owe every file a group manages to
         # the next start, which regenerates it from the current union; a kind no group
@@ -855,14 +909,18 @@ class RestoreBackup:
             for kind in GroupKind:
                 if kind in managed:
                     await self.uow.groups.mark_sync_pending([server_id], kind)
-            if managed:
-                await self.uow.commit()
-        if corrupt_count > 0:
-            # Forced restore of a known-corrupt backup: it published, but the
-            # backup IS corrupt, so quarantine it; the edge audits the forced
-            # corrupt restore. Quarantine BEFORE the properties re-apply, so a
-            # failure there cannot leave a known-corrupt backup unmarked.
-            await self._mark_health(lock, backup_id, BackupHealth.QUARANTINED)
+            await self.uow.servers.set_restore_incomplete(server_id, True)
+            await self.uow.commit()
+
+    async def _run_steps(
+        self,
+        lock: HeldLifecycleLock,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        server: Server,
+        keys: _PlatformKeys | None,
+    ) -> None:
         # The properties re-apply is an in-place working-set write that relies on the
         # lock. The plugin reconcile, which rewrites rows from that working set, checks
         # again before its commit.
@@ -883,6 +941,10 @@ class RestoreBackup:
                 server_id=server_id,
                 server=server,
             )
+        await lock.ensure_held()
+        async with self.uow:
+            await self.uow.servers.set_restore_incomplete(server_id, False)
+            await self.uow.commit()
 
     async def _mark_health(
         self, lock: HeldLifecycleLock, backup_id: BackupId, health: BackupHealth
@@ -966,6 +1028,37 @@ class RestoreBackup:
                 extra={"server_id": str(server_id.value)},
             )
             raise WorkingSetSeedFailedError(str(server_id.value)) from exc
+
+
+@dataclass(frozen=True)
+class FinishInterruptedRestores:
+    """Finish the restores a killed API left (:meth:`RestoreBackup.finish`).
+
+    Run once at the API's start. A server whose steps fail stays marked, and its own
+    next start runs them again.
+    """
+
+    uow: UnitOfWork
+    finish: Callable[[CommunityId, ServerId], Awaitable[None]]
+
+    async def __call__(self) -> None:
+        try:
+            async with self.uow:
+                servers = await self.uow.servers.list_all()
+        except Exception:  # noqa: BLE001 - each server's start finishes its own
+            _LOG.exception("could not look up the servers with an unfinished restore")
+            return
+        for server in servers:
+            if not server.restore_incomplete:
+                continue
+            try:
+                await self.finish(server.community_id, server.id)
+            except Exception:  # noqa: BLE001 - the server's next start tries again
+                _LOG.exception(
+                    "could not finish an interrupted backup restore; the server's "
+                    "next start tries again",
+                    extra={"server_id": str(server.id.value)},
+                )
 
 
 @dataclass(frozen=True)
