@@ -1537,27 +1537,23 @@ def _with_orphans(
     blocked: set[int],
     requirers: dict[tuple[DependencyKind, str], set[str | None]],
 ) -> set[int]:
-    """``blocked`` with every entry that only blocked imports require."""
+    """``blocked`` with every entry that only blocked imports require.
 
-    blocked = set(blocked)
-    while True:
-        added_ids = {
-            added_id
-            for idx, entry in enumerate(entries)
-            if idx not in blocked and (added_id := _entry_added_id(entry)) is not None
-        }
-        orphans = {
-            idx
-            for idx, entry in enumerate(entries)
-            if idx not in blocked
-            and not any(
-                req is None or req in added_ids
-                for req in requirers[(entry.kind, entry.dep_identifier)]
-            )
-        }
-        if not orphans:
-            return blocked
-        blocked |= orphans
+    What is left is reached from an installed plugin through imports that are left: two
+    imports that need each other do not keep each other in the plan.
+    """
+
+    left: set[int] = set()
+    present: set[str | None] = {None}
+    while more := {
+        idx
+        for idx, entry in enumerate(entries)
+        if idx not in blocked | left
+        and requirers[(entry.kind, entry.dep_identifier)] & present
+    }:
+        left |= more
+        present |= {_entry_added_id(entries[idx]) for idx in more}
+    return set(range(len(entries))) - left
 
 
 def _clashing_imports(
