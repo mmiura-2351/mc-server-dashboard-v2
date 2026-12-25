@@ -88,12 +88,16 @@ describe("actionApplies", () => {
     expect(actionApplies("restart", "crashed")).toBe(false);
   });
 
-  it("neither stop nor restart applies while transitional", () => {
-    for (const action of ["stop", "restart"] as const) {
-      expect(actionApplies(action, "starting")).toBe(false);
-      expect(actionApplies(action, "stopping")).toBe(false);
-      expect(actionApplies(action, "restarting")).toBe(false);
+  // The API's stop reads the intent and the assignment, never the observed
+  // state, so a server that is still starting can be stopped.
+  it("offers only stop while transitional under a running intent with a worker (#5767)", () => {
+    for (const state of ["starting", "stopping", "restarting"] as const) {
+      expect(actionApplies("stop", state, "running", true)).toBe(true);
+      expect(actionApplies("restart", state, "running", true)).toBe(false);
+      expect(actionApplies("stop", state, "stopped", true)).toBe(false);
+      expect(actionApplies("restart", state, "stopped", true)).toBe(false);
     }
+    expect(startRefusal("running", true)).toBe("invalid_transition");
   });
 
   // The Worker holds no live instance for a crashed server, so the API refuses
@@ -137,9 +141,8 @@ describe("actionApplies", () => {
 
   // Under a running intent no Worker holds yet (the reconciler still owes its
   // placement), the API withdraws the intent on a stop. Not while the server
-  // still reads running: the stopped intent would keep reading running with no
-  // Worker to report otherwise, which nothing converges. Nothing applies while
-  // transitional, as elsewhere.
+  // still reads running or transitional: the stopped intent would keep that
+  // reading with no Worker to report otherwise, which nothing converges.
   it("stop under desired=running with no worker applies while at rest", () => {
     for (const state of ["stopped", "crashed", "unknown"] as const) {
       expect(actionApplies("stop", state, "running", false)).toBe(true);

@@ -975,7 +975,10 @@ export const en = {
   "backups.error.restoreCorrupt":
     "Not restored: this backup's data is damaged. It is now marked Damaged. To restore it anyway, accept the risk in the restore dialog.",
   "backups.error.unsettled":
-    "The server is starting or stopping — try again once it is fully stopped or running.",
+    "A backup needs the server fully stopped or running normally. Stop the server first, or try again once it has finished starting or stopping.",
+  // The same 409 server_unsettled on a create, for a server that crashed.
+  "backups.error.crashed":
+    "The server has crashed. Stop it first, then create the backup.",
   "backups.error.invalidArchive": "That file is not a valid backup archive.",
   // `_validate_backup_archive` (servers/application/backups.py) refuses both a
   // `server.properties/` directory entry and any entry stored under that path,
@@ -2576,8 +2579,6 @@ export const en = {
   "plugins.error.alreadyExists":
     "A {noun} with the same name or project is already installed.",
   "plugins.error.notStopped": "Stop the server before managing {nouns}.",
-  "plugins.error.unsettled":
-    "The server is not ready. Wait for the current operation to finish.",
   "plugins.error.busy": "Another operation is in progress. Please wait.",
   "plugins.error.invalidPath":
     "Invalid file. Only .jar files can be uploaded as {nouns}.",
