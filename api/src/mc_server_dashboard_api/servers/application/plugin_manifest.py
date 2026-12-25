@@ -209,6 +209,9 @@ class ParsedManifest:
     Forge/NeoForge ``[[mods]]`` entry after the first, whose
     ``[[dependencies.<id>]]`` join the first's in ``dependencies``.
 
+    ``aliases`` are the ids in ``provides`` that a Fabric or Quilt jar's own descriptor
+    declares. ``None`` for another loader's jar, which does not tell them apart.
+
     ``provided_versions`` maps the jar's own id and each id in ``provides`` to the
     versions declared for it: Fabric ``version``, Quilt ``quilt_loader.version``,
     the Forge/NeoForge ``[[mods]]`` entry's ``version``, whose
@@ -223,6 +226,7 @@ class ParsedManifest:
 
     mod_identifier: str
     provides: list[str] = field(default_factory=list)
+    aliases: list[str] | None = None
     provided_versions: dict[str, list[str]] = field(default_factory=dict)
     mc_versions: list[str] = field(default_factory=list)
     dependencies: list[dict[str, object]] = field(default_factory=list)
@@ -588,6 +592,7 @@ def _parse_fabric(raw: str) -> ParsedManifest | None:
     return ParsedManifest(
         mod_identifier=mod_id,
         provides=provides,
+        aliases=provides,
         provided_versions=_versions(data.get("version"), mod_id, provides),
         mc_versions=_fabric_mc_versions(depends.get("minecraft")),
         dependencies=dependencies,
@@ -641,6 +646,7 @@ def _parse_quilt(raw: str) -> ParsedManifest | None:
     return ParsedManifest(
         mod_identifier=mod_id,
         provides=provides,
+        aliases=provides,
         provided_versions=_versions(loader.get("version"), mod_id, provides),
         mc_versions=mc_versions,
         dependencies=dependencies,
@@ -878,8 +884,8 @@ def stored_manifest(manifest: ParsedManifest) -> ParsedManifest:
     otherwise ``provides``, ``dependencies`` and ``mc_versions`` within their caps
     (:func:`_kept_provides`, :func:`_kept_dependencies`,
     :func:`capped_dependencies`, :func:`_kept_mc_versions`), and
-    ``provided_versions`` within its budget (:func:`_within_budget`), with no
-    entry for an id left out of ``provides``.
+    ``provided_versions`` within its budget (:func:`_within_budget`). Neither it nor
+    ``aliases`` has an id left out of ``provides``.
     """
 
     if kept_mod_identifier(manifest.mod_identifier) is None:
@@ -895,6 +901,8 @@ def stored_manifest(manifest: ParsedManifest) -> ParsedManifest:
         replace(
             manifest,
             provides=provides,
+            aliases=manifest.aliases
+            and [pid for pid in manifest.aliases if pid not in left_out],
             provided_versions={
                 pid: versions
                 for pid, versions in manifest.provided_versions.items()

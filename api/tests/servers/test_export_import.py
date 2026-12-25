@@ -2219,6 +2219,7 @@ def _plugin(
         updated_at=_NOW,
         mod_identifier=mod_identifier,
         provides=["fabric-api-base"],
+        aliases=["fabric-api-base"],
         provided_versions={mod_identifier: ["1.0.0"], "fabric-api-base": ["1.0.0"]},
         dependencies=[
             {
@@ -2332,6 +2333,7 @@ async def test_import_recreates_plugin_records_from_metadata() -> None:
     assert p.source is PluginSource.MODRINTH
     assert p.source_project_id == "proj-1"
     assert p.provides == ["fabric-api-base"]
+    assert p.aliases == ["fabric-api-base"]
     assert p.provided_versions == {
         "fabric-api": ["1.0.0"],
         "fabric-api-base": ["1.0.0"],

@@ -145,7 +145,9 @@ class ProvidedSet:
     A plugin provides its own ``mod_identifier`` and each id in its ``provides``
     list, at the versions its ``provided_versions`` entry lists.
     An id several copies provide, a library nested in several jars say, keeps
-    every copy's version. It maps to ``None`` when its version is
+    every copy's version. One that an enabled plugin's jar declares as an alias
+    (``aliases``) has that jar's version alone: Fabric Loader always loads the jar, and
+    no separate copy in its place. It maps to ``None`` when its version is
     unknown (:func:`add_copy`). A plugin with no parsed ``mod_identifier`` (no
     recognized manifest) provides nothing."""
     project_ids: frozenset[str]
@@ -288,6 +290,7 @@ def loaded_together(
 def provided_set(plugins: list[ServerPlugin]) -> ProvidedSet:
     """The ids and project ids ``plugins`` provide (see :class:`ProvidedSet`)."""
 
+    held = {pid for plugin in plugins if plugin.enabled for pid in plugin.aliases or ()}
     versions: dict[str, dict[str, None] | None] = {}
     enabled_versions: dict[str, dict[str, None] | None] = {}
     disabled_by_id: dict[str, dict[str, dict[str, None] | None]] = {}
@@ -301,6 +304,10 @@ def provided_set(plugins: list[ServerPlugin]) -> ProvidedSet:
             continue
         for pid in (plugin.mod_identifier, *plugin.provides):
             copy = plugin.provided_versions.get(pid)
+            if pid in held:
+                if not plugin.enabled or pid not in (plugin.aliases or ()):
+                    continue
+                copy = plugin.provided_versions.get(plugin.mod_identifier)
             add_copy(versions, pid, copy)
             if plugin.enabled:
                 add_copy(enabled_versions, pid, copy)

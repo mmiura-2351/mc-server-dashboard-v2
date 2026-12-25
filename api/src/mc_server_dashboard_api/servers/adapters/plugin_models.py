@@ -93,6 +93,10 @@ class ServerPluginModel(Base):
     # list.
     mod_identifier: Mapped[str | None] = mapped_column(String, nullable=True)
     provides: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    # The ids in provides that a Fabric or Quilt jar's own descriptor declares, not a
+    # nested mod's. NULL, a row written before the column or another loader's jar, does
+    # not tell them apart.
+    aliases: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
     # {id: [version, ...]} for the jar's own id and each id in provides, the versions
     # the jar and its nested mods declare. Nullable like the columns around it; the
     # repository maps NULL to an empty object, which means every version unknown.

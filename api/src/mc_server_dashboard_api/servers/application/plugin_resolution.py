@@ -32,7 +32,8 @@ Classification of each required dependency:
 * ``needs_client_side`` -- the same for a requirer that players load, and a ``server``
   plugin (``server_providers``).
 * ``needs_other_version`` -- Modrinth has a version in range, but the mod is
-  installed only at others, and apply would refuse the import beside them. The entry
+  installed only at others, and apply would refuse the import beside them, or the
+  loader would, beside a jar that declares the mod in its ``provides``. The entry
   names the copies (``out_of_range_providers``); the user updates or replaces one.
 * ``needs_import`` -- the id is missing from (or unsatisfiable by) the installed
   set, and Modrinth has a version compatible with the server's loader, MC
@@ -910,6 +911,36 @@ def _copies_of_project(
     ]
 
 
+def _holders(
+    plugins: list[ServerPlugin],
+    dep: _FrontierDep,
+    unmet: list[_Need],
+    range_loader: str,
+) -> list[ServerPlugin]:
+    """The plugins whose jar holds a manifest dep at a version ``unmet`` cannot use.
+
+    An enabled jar holds the ids that it declares as its ``aliases``: the loader loads
+    no separate copy of one beside it.
+    """
+
+    holders = {
+        plugin.id
+        for loaded, needs in (
+            (server_side(plugins), [need for need in unmet if need.on_server]),
+            (player_side(plugins), [need for need in unmet if need.on_player]),
+        )
+        for plugin in loaded
+        if needs
+        and not dep.is_catalog_edge
+        and plugin.enabled
+        and dep.identifier in (plugin.aliases or ())
+        and not provided_set([plugin]).satisfies(
+            dep.identifier, _ranges(needs), range_loader
+        )
+    }
+    return [plugin for plugin in plugins if plugin.id in holders]
+
+
 @dataclass(frozen=True)
 class _Missing:
     """A dep that the installed plugins do not meet, before its version is picked."""
@@ -920,6 +951,8 @@ class _Missing:
     found: _Found | None
     copies: list[ServerPlugin]
     """The installed copies of the project found."""
+    holders: list[ServerPlugin]
+    """The plugins that keep a separate copy of the dep out (:func:`_holders`)."""
     ranges: list[str]
     """What a version must be in to stand in for ``copies``: the ranges that no
     other installed plugin meets."""
@@ -997,13 +1030,14 @@ def _missing_entry(
         return _move_entry(dep, to_move)
     if will_import is None:
         return dep.entry("unresolvable")
-    if not copies:
+    in_the_way = [*copies, *(p for p in missing.holders if p not in copies)]
+    if not in_the_way:
         return dep.entry("needs_import", will_import=will_import)
     # An import cannot stand beside a copy: the user puts it in the copy's place.
     # That helps only where the copy's jar provides the dep.
     outside = [
         plugin
-        for plugin in copies
+        for plugin in in_the_way
         if dep.identifier in (plugin.mod_identifier, *plugin.provides)
         and not provided_set([plugin]).satisfies(
             dep.identifier, missing.ranges, range_loader
@@ -1219,7 +1253,7 @@ async def resolve_closure(
                 ]
                 if not impossible:
                     # A plugin of one side is in each: does moving one meet the rest?
-                    rest = _Missing(dep, dep_needs, unmet, found, copies, [], [])
+                    rest = _Missing(dep, dep_needs, unmet, found, copies, [], [], [])
                     to_move = _to_move(rest, plugins, plugins, range_loader)
                     break
                 left_out = sorted({*left_out, *impossible})
@@ -1253,7 +1287,16 @@ async def resolve_closure(
                 )
             dep = replace(dep, version_range=_joined(ranges))
             level.append(
-                _Missing(dep, dep_needs, unmet, found, copies, ranges, left_out)
+                _Missing(
+                    dep,
+                    dep_needs,
+                    unmet,
+                    found,
+                    copies,
+                    _holders(plugins, dep, unmet, range_loader),
+                    ranges,
+                    left_out,
+                )
             )
 
         for item in level:

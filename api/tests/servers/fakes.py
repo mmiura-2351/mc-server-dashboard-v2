@@ -1881,6 +1881,7 @@ class FakePluginRepository(PluginRepository):
         return replace(
             plugin,
             provides=deepcopy(plugin.provides),
+            aliases=deepcopy(plugin.aliases),
             provided_versions=deepcopy(plugin.provided_versions),
             dependencies=deepcopy(plugin.dependencies),
             mc_versions=deepcopy(plugin.mc_versions),

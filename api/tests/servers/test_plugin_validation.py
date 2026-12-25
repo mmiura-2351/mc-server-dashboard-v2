@@ -17,7 +17,7 @@ import io
 import json
 import uuid
 import zipfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
@@ -36,6 +36,11 @@ from mc_server_dashboard_api.servers.application.plugin_validation import (
     validate_plugin_set,
 )
 from mc_server_dashboard_api.servers.application.version_range import MAX_RANGE_CHARS
+from mc_server_dashboard_api.servers.domain.catalog_provider import (
+    CatalogFile,
+    CatalogProject,
+    CatalogVersion,
+)
 from mc_server_dashboard_api.servers.domain.plugin import (
     LoaderType,
     PluginId,
@@ -349,13 +354,16 @@ class TestVersionUnsatisfied:
         assert result.conflicts == []
 
 
-def _fabric_jar(mod_id: str, version: str, *nested: bytes) -> bytes:
+def _fabric_jar(
+    mod_id: str, version: str, *nested: bytes, provides: Sequence[str] = ()
+) -> bytes:
     """A Fabric jar of ``mod_id`` at ``version`` that nests the jars ``nested``."""
 
     jars = {f"META-INF/jars/nested-{i}.jar": jar for i, jar in enumerate(nested)}
     manifest = {
         "id": mod_id,
         "version": version,
+        "provides": list(provides),
         "jars": [{"file": path} for path in jars],
     }
     return _jar({"fabric.mod.json": json.dumps(manifest), **jars})
@@ -366,6 +374,7 @@ def _row(jar: bytes) -> ServerPlugin:
 
     meta = parse_manifest(jar, server_type="fabric")
     plugin = _plugin(mod_identifier=meta.mod_identifier, provides=meta.provides)
+    plugin.aliases = meta.aliases
     plugin.provided_versions = meta.provided_versions
     return plugin
 
@@ -559,6 +568,79 @@ class TestCopiesOfOneId:
 
         assert result.missing_deps == []
         assert result.version_unsatisfied == []
+
+    @pytest.mark.parametrize(
+        ("bundle", "status"),
+        [
+            # What Fabric Loader 0.16.9 does with lib 1.0.0 beside bundle: it refuses
+            # to start, or it loads lib in place of the nested copy.
+            pytest.param(
+                _fabric_jar("bundle", "2.0.0", provides=["lib"]),
+                "needs_other_version",
+                id="declared",
+            ),
+            pytest.param(
+                _fabric_jar("bundle", "2.0.0", _fabric_jar("lib", "2.0.0")),
+                "needs_import",
+                id="nested",
+            ),
+        ],
+    )
+    async def test_a_separate_copy_does_not_replace_an_alias_of_a_jar(
+        self, bundle: bytes, status: str
+    ) -> None:
+        old = _plugin(mod_identifier="old", dependencies=[_needs("lib", "<2.0.0")])
+        lib = _plugin(mod_identifier="lib", version="1.0.0")
+        catalog = FakeCatalogProvider()
+        project = CatalogProject(
+            project_id="LIB",
+            slug="lib",
+            title="Lib",
+            description="",
+            body="",
+            author=None,
+            icon_url=None,
+            downloads=0,
+            categories=[],
+            game_versions=["1.21"],
+            loaders=["fabric"],
+        )
+        version = CatalogVersion(
+            version_id="LIB1",
+            version_number="1.0.0",
+            name="Lib 1.0.0",
+            game_versions=["1.21"],
+            loaders=["fabric"],
+            files=[
+                CatalogFile(
+                    url="https://cdn.modrinth.com/data/lib.jar",
+                    filename="lib.jar",
+                    size=1,
+                    sha512="",
+                    primary=True,
+                )
+            ],
+            date_published="2024-01-15T12:00:00Z",
+        )
+        catalog.seed_project(project, versions=[version])
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.21",
+            plugins=[old, _row(bundle)],
+            catalog=catalog,
+        )
+        with_lib = validate_plugin_set(
+            server_type="fabric", mc_version="1.21", plugins=[old, _row(bundle), lib]
+        )
+
+        held = status == "needs_other_version"
+        assert [(e.status, e.out_of_range_providers) for e in plan.entries] == [
+            (status, ("bundle",) if held else ())
+        ]
+        assert [
+            (f.mod_id, f.present_version) for f in with_lib.version_unsatisfied
+        ] == ([("old", "2.0.0")] if held else [])
 
     @pytest.mark.parametrize(
         ("with_lib_jar", "conflicts"),

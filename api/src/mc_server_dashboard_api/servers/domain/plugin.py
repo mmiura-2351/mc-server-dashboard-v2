@@ -144,6 +144,11 @@ class ServerPlugin:
     validator reads these to surface missing required deps, conflicts, and MC-version
     mismatch.
 
+    ``aliases`` are the ids in ``provides`` that a Fabric or Quilt jar's own
+    descriptor declares, not a nested mod's. The loader loads no separate copy of one.
+    ``None`` does not tell them apart: another loader's jar, or a row written before the
+    field.
+
     ``provided_versions`` maps ``mod_identifier`` and each id in
     ``provides`` to the versions declared for it, parsed at ingest: the jar's,
     and that of each nested mod that also provides it, each listed once.
@@ -192,6 +197,7 @@ class ServerPlugin:
     updated_at: dt.datetime
     mod_identifier: str | None = None
     provides: list[str] = field(default_factory=list)
+    aliases: list[str] | None = None
     provided_versions: dict[str, list[str]] = field(default_factory=dict)
     dependencies: list[dict[str, object]] = field(default_factory=list)
     mc_versions: list[str] = field(default_factory=list)
