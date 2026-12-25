@@ -14,6 +14,7 @@
 import { ApiError, CREDENTIAL_REQUIRED_FOR_BODY } from "../api/client.ts";
 import type { TranslationKey } from "../i18n/index.ts";
 import { FileTooLargeToEditError, UnencodableTextError } from "./fileText.ts";
+import { refusedByProxy } from "./unanswered.ts";
 
 export interface FileErrorPresentation {
   key: TranslationKey;
@@ -37,6 +38,10 @@ export function fileOperationErrorPresentation(
   }
   if (!(error instanceof ApiError)) {
     return { key: "files.error.generic" };
+  }
+
+  if (refusedByProxy(error.status, error.reason)) {
+    return { key: "common.uploadRefusedByProxy" };
   }
 
   switch (error.status) {
