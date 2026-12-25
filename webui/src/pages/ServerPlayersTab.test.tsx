@@ -560,6 +560,36 @@ describe("ServerPlayersTab Sessions view (issue #961)", () => {
     expect(await screen.findByText("Player0")).toBeInTheDocument();
   });
 
+  it("keeps Previous on a later page that cannot be loaded (#5716)", async () => {
+    const full = Array.from({ length: 20 }, (_, i) =>
+      session({ id: `sess-${i}`, username: `Player${i}` }),
+    );
+    routeGet({});
+    const other = mockApi.get.getMockImplementation() as (
+      path: string,
+    ) => Promise<unknown>;
+    mockApi.get.mockImplementation((path: string) => {
+      if (!path.includes("/sessions")) return other(path);
+      return path.includes("offset=0")
+        ? Promise.resolve({ sessions: full })
+        : Promise.reject(new ApiError(500, {}));
+    });
+    renderTab();
+    await openPlayers();
+    await screen.findByText("Player0");
+    const next = screen.getByRole("button", { name: t("sessions.next") });
+    await waitFor(() => expect(next).toBeEnabled());
+    fireEvent.click(next);
+
+    expect(
+      await screen.findByText(t("sessions.loadError")),
+    ).toBeInTheDocument();
+    const previous = screen.getByRole("button", { name: t("sessions.prev") });
+    await waitFor(() => expect(previous).toBeEnabled());
+    fireEvent.click(previous);
+    expect(await screen.findByText("Player0")).toBeInTheDocument();
+  });
+
   it("shows active for a session without an end time", async () => {
     routeGet({ sessions: [session({ ended_at: null })] });
     renderTab();
