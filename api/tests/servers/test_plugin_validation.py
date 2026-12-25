@@ -38,6 +38,7 @@ from mc_server_dashboard_api.servers.application.version_range import MAX_RANGE_
 from mc_server_dashboard_api.servers.domain.plugin import (
     LoaderType,
     PluginId,
+    PluginSide,
     PluginSource,
     ServerPlugin,
 )
@@ -572,6 +573,71 @@ class TestConflicts:
         assert len(result.conflicts) == 1
         assert result.conflicts[0].mod_id == "optifabric"
         assert result.conflicts[0].conflicts_with == "sodium"
+
+    @pytest.mark.parametrize("on_modrinth", [False, True])
+    @pytest.mark.parametrize(
+        ("breaker", "target", "conflicts"),
+        [
+            pytest.param(("both", False), ("both", True), False, id="breaker-disabled"),
+            pytest.param(("both", True), ("both", False), False, id="target-disabled"),
+            pytest.param(("server", True), ("client", True), False, id="apart"),
+            pytest.param(("client", True), ("both", True), True, id="on-players"),
+            pytest.param(("server", True), ("both", True), True, id="on-the-server"),
+        ],
+    )
+    def test_plugins_conflict_only_where_both_load(
+        self,
+        breaker: tuple[PluginSide, bool],
+        target: tuple[PluginSide, bool],
+        conflicts: bool,
+        on_modrinth: bool,
+    ) -> None:
+        srv = _plugin(
+            mod_identifier="srv", dependencies=[] if on_modrinth else [_breaks("x", "")]
+        )
+        if on_modrinth:
+            srv = replace(
+                srv,
+                source=PluginSource.MODRINTH,
+                source_project_id="SRV",
+                catalog_dependencies=[{"project_id": "X", "incompatible": True}],
+            )
+        x = replace(_plugin(mod_identifier="x"), source_project_id="X")
+        result = validate_plugin_set(
+            server_type="fabric",
+            mc_version="1.21",
+            plugins=[
+                replace(srv, side=breaker[0], enabled=breaker[1]),
+                replace(x, side=target[0], enabled=target[1]),
+            ],
+        )
+
+        assert [(c.mod_id, c.conflicts_with) for c in result.conflicts] == (
+            [("srv", "x")] if conflicts else []
+        )
+
+    @pytest.mark.parametrize(
+        ("side", "enabled"),
+        [
+            pytest.param("both", False, id="disabled"),
+            pytest.param("client", True, id="client"),
+        ],
+    )
+    def test_a_copy_that_the_server_does_not_load_hides_no_conflict(
+        self, side: PluginSide, enabled: bool
+    ) -> None:
+        srv = _plugin(mod_identifier="srv", dependencies=[_breaks("lib", "<2.0.0")])
+        old = _plugin(mod_identifier="lib", version="1.0.0")
+        new = _plugin(mod_identifier="lib", version="2.0.0")
+        result = validate_plugin_set(
+            server_type="fabric",
+            mc_version="1.21",
+            plugins=[srv, old, replace(new, side=side, enabled=enabled)],
+        )
+
+        assert [(c.mod_id, c.conflicts_with) for c in result.conflicts] == [
+            ("srv", "lib")
+        ]
 
     def test_marked_conflict_absent_is_not_flagged(self) -> None:
         optifabric = _plugin(
