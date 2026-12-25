@@ -15,6 +15,7 @@ adapter's per-operation ``client_factory()`` usage.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 from collections.abc import AsyncGenerator, AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager, suppress
@@ -43,6 +44,12 @@ from mc_server_dashboard_api.storage.domain.errors import (
 # Stream/multipart chunk size: 8 MiB respects the S3 5 MiB minimum for non-final
 # multipart parts while keeping per-call memory bounded.
 _PART = 8 * 1024 * 1024
+
+# How a folder listing asks each folder in it for a key (``list_level``): this many keys
+# a request, this many requests at once, and up to this many folders.
+_FOLDER_PROBE_KEYS = 10
+_FOLDER_PROBE_CONCURRENCY = 8
+_MAX_FOLDER_PROBES = 100
 
 # The transport failures: the request never got a usable HTTP response back
 # (connection refused, connect/read timeout, connection closed). ``ConnectionError``
@@ -124,6 +131,14 @@ def _unencodable(key: str) -> ObjectKeyUnencodableError:
     """
 
     return ObjectKeyUnencodableError(f"object key {key!r} is not UTF-8")
+
+
+def _s3_object(entry: dict[str, Any]) -> S3Object:
+    # S3 ``LastModified`` is a timezone-aware datetime (UTC); the JAR-pool GC safety
+    # window reads it through S3Object.
+    return S3Object(
+        key=entry["Key"], size=entry["Size"], last_modified=entry["LastModified"]
+    )
 
 
 class _Aioboto3S3Client:
@@ -349,21 +364,59 @@ class _Aioboto3S3Client:
                 async for page in paginator.paginate(
                     Bucket=self._bucket, Prefix=prefix
                 ):
-                    for entry in page.get("Contents", []):
-                        # S3 ``LastModified`` is a timezone-aware datetime (UTC); the
-                        # JAR-pool GC safety window reads it through S3Object.
-                        out.append(
-                            S3Object(
-                                key=entry["Key"],
-                                size=entry["Size"],
-                                last_modified=entry["LastModified"],
-                            )
-                        )
+                    out += [_s3_object(e) for e in page.get("Contents", [])]
             except ClientError as exc:
                 if _is_no_such_bucket(exc):
                     return []
                 raise
         return out
+
+    async def list_level(self, prefix: str) -> list[S3Object]:
+        # A bucketless store reads as empty and an outage is typed, as for
+        # ``list_objects``.
+        paginator = self._client.get_paginator("list_objects_v2")
+        level: list[S3Object] = []
+        folders: list[str] = []
+        with _translating_backend_faults("list", prefix):
+            try:
+                async for page in paginator.paginate(
+                    Bucket=self._bucket, Prefix=prefix, Delimiter="/"
+                ):
+                    level += [_s3_object(e) for e in page.get("Contents", [])]
+                    folders += [e["Prefix"] for e in page.get("CommonPrefixes", [])]
+            except ClientError as exc:
+                if _is_no_such_bucket(exc):
+                    return []
+                raise
+        # SeaweedFS lists a folder whose keys were all deleted too (seen on 4.57), so
+        # each one is asked for a key. With many of them the plain scan is cheaper.
+        if len(folders) > _MAX_FOLDER_PROBES:
+            return await self.list_objects(prefix)
+        sem = asyncio.Semaphore(_FOLDER_PROBE_CONCURRENCY)
+
+        async def probe(folder: str) -> S3Object | None:
+            async with sem:
+                return await self._first_object(folder)
+
+        probes = [asyncio.create_task(probe(folder)) for folder in folders]
+        try:
+            found = await asyncio.gather(*probes)
+        finally:
+            # None goes on past a failed one: the caller closes the client then.
+            for task in probes:
+                task.cancel()
+            await asyncio.gather(*probes, return_exceptions=True)
+        return level + [obj for obj in found if obj is not None]
+
+    async def _first_object(self, prefix: str) -> S3Object | None:
+        """The lowest object below ``prefix``. A small page mostly shows it, and can
+        miss one behind deleted keys (:meth:`first_key`), so an empty one is not
+        trusted."""
+
+        entry = await self._first_entry(prefix, MaxKeys=_FOLDER_PROBE_KEYS)
+        if entry is None:
+            entry = await self._first_entry(prefix)
+        return None if entry is None else _s3_object(entry)
 
     async def first_key(
         self, prefix: str, *, start_after: str | None = None
@@ -375,17 +428,26 @@ class _Aioboto3S3Client:
         # key followed. A truncated page without a key is followed too: it shows
         # nothing. A bucketless store holds nothing; an outage is
         # typed, as for ``list_objects``.
-        request: dict[str, str] = {"Bucket": self._bucket, "Prefix": prefix}
-        if start_after is not None:
-            request["StartAfter"] = start_after
+        entry = await self._first_entry(
+            prefix, **({} if start_after is None else {"StartAfter": start_after})
+        )
+        if entry is None:
+            return None
+        key: str = entry["Key"]
+        return key
+
+    async def _first_entry(self, prefix: str, **limits: Any) -> dict[str, Any] | None:
+        """The first ``Contents`` entry below ``prefix``, following empty pages."""
+
+        request = {"Bucket": self._bucket, "Prefix": prefix, **limits}
         with _translating_backend_faults("list", prefix):
             try:
                 while True:
                     page = await self._client.list_objects_v2(**request)
                     contents = page.get("Contents")
                     if contents:
-                        key: str = contents[0]["Key"]
-                        return key
+                        entry: dict[str, Any] = contents[0]
+                        return entry
                     if not page.get("IsTruncated"):
                         return None
                     request = {
