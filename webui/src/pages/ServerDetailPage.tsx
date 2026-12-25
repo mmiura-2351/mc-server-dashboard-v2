@@ -1908,6 +1908,21 @@ function settingsFields(server: ServerResponse) {
 
 type SettingsFields = ReturnType<typeof settingsFields>;
 
+// Whether `key` is the same in both. The order of the config keys is left out: a
+// save's answer has the order it was sent in, and a later read the database's.
+function sameField(
+  key: keyof SettingsFields,
+  a: SettingsFields,
+  b: SettingsFields,
+): boolean {
+  if (key !== "rows") {
+    return a[key] === b[key];
+  }
+  const byKey = (rows: ConfigRow[]) =>
+    [...rows].sort((x, y) => (x.key < y.key ? -1 : x.key > y.key ? 1 : 0));
+  return sameJson(byKey(a.rows), byKey(b.rows));
+}
+
 function Settings({
   server,
   communityId,
@@ -2103,14 +2118,14 @@ function Settings({
       cpuAllocation,
     };
     const changed = (key: keyof SettingsFields) =>
-      !sameJson(next[key], before[key]);
+      !sameField(key, next, before);
     // The change is the save's own, not one made elsewhere that its answer
     // carries too, and the field was typed over since.
     const typedSince = (key: keyof SettingsFields) =>
       own !== null &&
-      !sameJson(own.sent[key], before[key]) &&
-      sameJson(next[key], own.saved[key]) &&
-      !sameJson(typed[key], own.sent[key]);
+      !sameField(key, own.sent, before) &&
+      sameField(key, next, own.saved) &&
+      !sameField(key, typed, own.sent);
     const takeOver = (key: keyof SettingsFields) =>
       changed(key) && !typedSince(key);
     if (takeOver("name")) {

@@ -3483,6 +3483,29 @@ describe("ServerDetailPage settings", () => {
     expect(screen.getByDisplayValue("4096")).toBeInTheDocument();
   });
 
+  it("keeps what is typed when only the order of the config keys changes (#5655)", async () => {
+    const srv = { name: "old-name" };
+    routeGet({ srv: { ...srv, config: { pvp: "on", difficulty: "hard" } } });
+    const { queryClient } = renderPage();
+    await screen.findByText("old-name");
+    openSettings();
+    fireEvent.change(screen.getByDisplayValue("hard"), {
+      target: { value: "typed" },
+    });
+
+    routeGet({
+      srv: {
+        ...srv,
+        cpu_millis: 1500,
+        config: { difficulty: "hard", pvp: "on", resolved_jar_sha256: "aa" },
+      },
+    });
+    await act(() => queryClient.invalidateQueries());
+
+    expect(await screen.findByDisplayValue("1500")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("typed")).toBeInTheDocument();
+  });
+
   it("keeps what is typed while a save runs (#5655)", async () => {
     routeGet({ srv: { name: "old-name" } });
     let answer = (_server: unknown) => {};
