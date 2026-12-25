@@ -1328,6 +1328,8 @@ export const en = {
   // 409 server_busy: refused without being applied, so the remedy is to retry.
   "files.error.serverBusy":
     "Another change to this server is in progress. Try again in a moment.",
+  "files.error.fileInTheWay":
+    "A file is in the way: the path needs a folder where there is a file.",
   "files.error.nameTaken": "A file or folder with that name already exists.",
   "files.error.conflict":
     "The operation could not be completed due to a conflict.",

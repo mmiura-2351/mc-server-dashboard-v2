@@ -1014,6 +1014,8 @@ export const ja: Record<TranslationKey, string> = {
     "現在、確認中のアーカイブのアップロードが多すぎます。何も展開されていません。しばらくしてから再度お試しください。",
   "files.error.serverBusy":
     "このサーバーでは別の変更が進行中です。しばらくしてからもう一度お試しください。",
+  "files.error.fileInTheWay":
+    "パスの途中でフォルダーが必要な場所にファイルがあるため、操作を完了できません。",
   "files.error.nameTaken":
     "同じ名前のファイルまたはフォルダーがすでに存在します。",
   "files.error.conflict": "競合が発生したため、操作を完了できませんでした。",

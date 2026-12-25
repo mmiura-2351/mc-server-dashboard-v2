@@ -105,6 +105,7 @@ import {
   subscribeStoredFiles,
 } from "./storedFiles.ts";
 import { useFileBrowserParams } from "./urlState.ts";
+import { useMountedRef } from "./useMountedRef.ts";
 import { type NavState, useNavHistory } from "./useNavHistory.ts";
 
 /** Convert a version ID ({ns_timestamp:020d}-{hex8}) to a Date. */
@@ -4318,28 +4319,33 @@ function MkdirDialog({
 }) {
   const { showToast } = useToast();
   const [name, setName] = useState("");
-  // Another name is the remedy, so the dialog stays with the one typed.
-  const [taken, setTaken] = useState(false);
+  const mounted = useMountedRef();
+  // The path refused because its name is taken. Another name is the remedy, so
+  // the dialog stays, and says so for as long as the field names that path.
+  const [taken, setTaken] = useState<string | null>(null);
+  const path = joinPath(dir, name.trim());
 
   const create = useMutation({
-    mutationFn: () =>
+    mutationFn: (path: string) =>
       api.post(
         `${apiPath(
           "/api/communities/{community_id}/servers/{server_id}/files/directories",
           { community_id: communityId, server_id: serverId },
-        )}?path=${encodeURIComponent(joinPath(dir, name.trim()))}` as never,
+        )}?path=${encodeURIComponent(path)}` as never,
       ),
     onSuccess: () => {
       showToast(t("files.folderCreated"), "success");
       onCreated();
     },
-    onError: (error) => {
-      if (isNameTaken(error)) {
-        setTaken(true);
-        return;
+    onError: (error, path) => {
+      if (!isNameTaken(error)) {
+        onClose();
+        onError(error);
+      } else if (mounted.current) {
+        setTaken(path);
+      } else {
+        showToast(t("files.error.nameTaken"), "error");
       }
-      onClose();
-      onError(error);
     },
   });
 
@@ -4347,15 +4353,12 @@ function MkdirDialog({
     <PromptDialog
       title={t("files.newFolder")}
       label={t("files.folderName")}
-      error={taken ? t("files.error.nameTaken") : undefined}
+      error={taken === path ? t("files.error.nameTaken") : undefined}
       value={name}
-      onChange={(value) => {
-        setName(value);
-        setTaken(false);
-      }}
+      onChange={setName}
       confirmLabel={t("files.create")}
       busy={create.isPending}
-      onConfirm={() => create.mutate()}
+      onConfirm={() => create.mutate(path)}
       onClose={onClose}
     />
   );
@@ -4381,8 +4384,10 @@ function RenameDialog({
 }) {
   const { showToast } = useToast();
   const [name, setName] = useState(path.split("/").at(-1) ?? path);
+  const mounted = useMountedRef();
+  const to = joinPath(parentDir(path), name.trim());
   // As in MkdirDialog.
-  const [nameTaken, setNameTaken] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
 
   // A name left as it was renames the path onto itself, which changes nothing.
   const taken = ({ from, to }: { from: string; to: string }) =>
@@ -4401,12 +4406,14 @@ function RenameDialog({
       onRenamed(taken(move));
     },
     onError: (error, move) => {
-      if (isNameTaken(error)) {
-        setNameTaken(true);
-        return;
+      if (!isNameTaken(error)) {
+        onClose();
+        onError(error, taken(move));
+      } else if (mounted.current) {
+        setRefused(move.to);
+      } else {
+        showToast(t("files.error.nameTaken"), "error");
       }
-      onClose();
-      onError(error, taken(move));
     },
   });
 
@@ -4414,18 +4421,15 @@ function RenameDialog({
     <PromptDialog
       title={t("files.rename")}
       label={t("files.newName")}
-      error={nameTaken ? t("files.error.nameTaken") : undefined}
+      error={refused === to ? t("files.error.nameTaken") : undefined}
       value={name}
-      onChange={(value) => {
-        setName(value);
-        setNameTaken(false);
-      }}
+      onChange={setName}
       confirmLabel={t("files.rename")}
       busy={rename.isPending}
       onConfirm={() =>
         rename.mutate({
           from: path,
-          to: joinPath(parentDir(path), name.trim()),
+          to,
         })
       }
       onClose={onClose}

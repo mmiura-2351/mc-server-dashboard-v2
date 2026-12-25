@@ -125,9 +125,9 @@ describe("fileOperationErrorPresentation", () => {
       { key: "common.serverAssigned" },
     ],
     [
-      "names a taken destination",
+      "says that a file is in the way of the path",
       new ApiError(409, { reason: "destination_exists" }),
-      { key: "files.error.nameTaken" },
+      { key: "files.error.fileInTheWay" },
     ],
     [
       "maps an otherwise unclassified conflict",

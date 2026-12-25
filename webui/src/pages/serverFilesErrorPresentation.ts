@@ -59,8 +59,10 @@ export function fileOperationErrorPresentation(
         // remedy.
         case "deletion_incomplete":
           return { key: "common.deletionIncomplete" };
+        // A save, a rollback or an upload whose path lies below a file. Rename
+        // and New folder, for which it means a taken name, word it themselves.
         case "destination_exists":
-          return { key: "files.error.nameTaken" };
+          return { key: "files.error.fileInTheWay" };
         default:
           return { key: "files.error.conflict" };
       }

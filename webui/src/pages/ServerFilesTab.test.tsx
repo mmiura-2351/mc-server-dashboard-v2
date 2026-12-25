@@ -1139,7 +1139,7 @@ describe("ServerFilesTab operations", () => {
     });
   });
 
-  it.each([
+  describe.each([
     ["Rename", "files.contextMenu.rename", "files.newName", "files.rename"],
     [
       "New folder",
@@ -1148,31 +1148,71 @@ describe("ServerFilesTab operations", () => {
       "files.create",
     ],
   ] as const)(
-    "keeps the %s dialog on a taken name, and says so until it changes (#5727)",
-    async (_dialog, menuItem, label, confirm) => {
-      routeGet({
-        detail: server(),
-        list: listing([{ name: "old.txt", kind: "file" }]),
-      });
-      mockApi.post.mockRejectedValue(
-        new ApiError(409, { reason: "destination_exists" }),
-      );
-      renderPage();
-      await openFiles();
-      const row = (await screen.findByText(/old\.txt/)).closest("li");
-      fireEvent.contextMenu(row as HTMLElement, { clientX: 1, clientY: 2 });
-      fireEvent.click(screen.getByRole("menuitem", { name: t(menuItem) }));
-      const dialog = within(screen.getByRole("dialog"));
-      const input = dialog.getByLabelText(t(label));
-      fireEvent.change(input, { target: { value: "taken" } });
-      fireEvent.click(dialog.getByRole("button", { name: t(confirm) }));
+    "%s to a taken name (#5727)",
+    (_dialog, menuItem, label, confirm) => {
+      // Sends the name "taken", and returns the refusal that answers it.
+      async function sendTaken() {
+        routeGet({
+          detail: server(),
+          list: listing([{ name: "old.txt", kind: "file" }]),
+        });
+        let refuse = () => {};
+        mockApi.post.mockImplementation(
+          () =>
+            new Promise((_resolve, reject) => {
+              refuse = () =>
+                reject(new ApiError(409, { reason: "destination_exists" }));
+            }),
+        );
+        renderPage();
+        await openFiles();
+        const row = (await screen.findByText(/old\.txt/)).closest("li");
+        fireEvent.contextMenu(row as HTMLElement, { clientX: 1, clientY: 2 });
+        fireEvent.click(screen.getByRole("menuitem", { name: t(menuItem) }));
+        const dialog = within(screen.getByRole("dialog"));
+        const input = dialog.getByLabelText(t(label));
+        fireEvent.change(input, { target: { value: "taken" } });
+        fireEvent.click(dialog.getByRole("button", { name: t(confirm) }));
+        await waitFor(() => expect(mockApi.post).toHaveBeenCalled());
+        return { dialog, input, refuse: () => act(async () => refuse()) };
+      }
 
-      expect(
-        await dialog.findByText(t("files.error.nameTaken")),
-      ).toBeInTheDocument();
-      expect(input).toHaveValue("taken");
-      fireEvent.change(input, { target: { value: "free" } });
-      expect(dialog.queryByText(t("files.error.nameTaken"))).toBeNull();
+      it("keeps the dialog and says so until the name changes", async () => {
+        const { dialog, input, refuse } = await sendTaken();
+        await refuse();
+
+        expect(
+          await dialog.findByText(t("files.error.nameTaken")),
+        ).toBeInTheDocument();
+        expect(input).toHaveValue("taken");
+        fireEvent.change(input, { target: { value: "free" } });
+        expect(dialog.queryByText(t("files.error.nameTaken"))).toBeNull();
+      });
+
+      it("says nothing of a name typed since the request", async () => {
+        const { dialog, input, refuse } = await sendTaken();
+        fireEvent.change(input, { target: { value: "free" } });
+        await refuse();
+
+        await waitFor(() =>
+          expect(
+            dialog.getByRole("button", { name: t(confirm) }),
+          ).toBeEnabled(),
+        );
+        expect(screen.queryByText(t("files.error.nameTaken"))).toBeNull();
+      });
+
+      it("says so in a toast once the dialog is closed", async () => {
+        const { dialog, refuse } = await sendTaken();
+        fireEvent.click(
+          dialog.getByRole("button", { name: t("common.cancel") }),
+        );
+        await refuse();
+
+        expect(
+          await screen.findByText(t("files.error.nameTaken")),
+        ).toBeInTheDocument();
+      });
     },
   );
 
