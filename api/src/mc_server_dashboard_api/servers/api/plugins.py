@@ -413,6 +413,7 @@ class ResolutionEntryResponse(BaseModel):
     conflicting: bool
     disabled_providers: list[str]
     client_providers: list[str]
+    server_providers: list[str]
     out_of_range_providers: list[str]
     exclusive_ranges: bool
 
@@ -448,6 +449,7 @@ class ResolutionPlanResponse(BaseModel):
                     conflicting=e.conflicting,
                     disabled_providers=list(e.disabled_providers),
                     client_providers=list(e.client_providers),
+                    server_providers=list(e.server_providers),
                     out_of_range_providers=list(e.out_of_range_providers),
                     exclusive_ranges=e.exclusive_ranges,
                 )
@@ -784,6 +786,9 @@ async def resolve_plugin_dependencies(
     * ``needs_server_side`` -- a plugin on the server or an import requires it, and
       the copy to use is a ``client`` plugin, which is not on the server;
       ``client_providers`` names each. Nothing is imported beside it.
+    * ``needs_client_side`` -- the same for a requirer that players load and a
+      ``server`` plugin, which the client modpack leaves out; ``server_providers``
+      names each.
     * ``needs_other_version`` -- the mod is installed, but only at versions outside
       the range; ``out_of_range_providers`` names each. Nothing is imported beside it.
     * ``needs_import`` -- a Modrinth project@version to install

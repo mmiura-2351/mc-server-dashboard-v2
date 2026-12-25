@@ -9,6 +9,7 @@ import { Modal } from "../components/Modal.tsx";
 import { SimpleConfirmDialog } from "../components/SimpleConfirmDialog.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { type TranslationKey, t } from "../i18n/index.ts";
+import { refetchCapabilities } from "../permissions/capabilities.ts";
 import {
   COMMUNITY_PERMISSION_FAMILIES,
   type CommunityPermissionCode,
@@ -17,6 +18,7 @@ import type { Can } from "../permissions/useCan.ts";
 import {
   isPermissionCeiling,
   useOnForbidden,
+  useOnForbiddenRead,
 } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
 import { useOnItemGone } from "./useOnItemGone.ts";
@@ -48,6 +50,8 @@ export function CommunityRolesTab({
   const invalidateRoles = () => {
     queryClient.invalidateQueries({ queryKey: rolesKeys.list(communityId) });
     queryClient.invalidateQueries({ queryKey: membersKeys.list(communityId) });
+    // The caller may hold the role.
+    void refetchCapabilities(queryClient, communityId);
   };
 
   const roles = useQuery({
@@ -60,6 +64,7 @@ export function CommunityRolesTab({
         { signal },
       ),
   });
+  useOnForbiddenRead(roles);
 
   const remove = useMutation({
     mutationFn: (role: RoleResponse) =>
@@ -254,6 +259,8 @@ function RoleEditor({
       queryClient.invalidateQueries({
         queryKey: membersKeys.list(communityId),
       });
+      // The caller may hold the role.
+      void refetchCapabilities(queryClient, communityId);
       onClose();
     },
     onError: (err) => {

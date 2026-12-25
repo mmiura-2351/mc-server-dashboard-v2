@@ -6,6 +6,7 @@ import { ApiError } from "../api/client.ts";
 import { setAccessToken } from "../auth/tokenStore.ts";
 import { ToastProvider } from "../components/Toast.tsx";
 import { t } from "../i18n/index.ts";
+import { capabilitiesKey } from "../permissions/capabilities.ts";
 import type { Can } from "../permissions/useCan.ts";
 import { CommunitySettingsPage } from "./CommunitySettingsPage.tsx";
 
@@ -306,6 +307,27 @@ describe("CommunityMembersTab", () => {
         { body: JSON.stringify({ role_ids: [], expected_role_ids: ["r1"] }) },
       );
     });
+  });
+
+  it("reads the caller's permissions again after a change of their own roles (#5671)", async () => {
+    routeGet({ members: [member()], roles: [role()] });
+    const listed = mockApi.get.getMockImplementation();
+    mockApi.get.mockImplementation((path: string) =>
+      path === "/api/users/me"
+        ? Promise.resolve({ id: "u1", username: "alice" })
+        : listed?.(path),
+    );
+    mockApi.put.mockResolvedValue(undefined);
+    const { queryClient } = renderPage();
+    queryClient.setQueryData(capabilitiesKey(CID), {});
+    await screen.findByText("Owner");
+    fireEvent.click(unassignButton("Owner"));
+
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryState(capabilitiesKey(CID))?.isInvalidated,
+      ).toBe(true),
+    );
   });
 
   // A swap is one PUT, with no list read behind it.

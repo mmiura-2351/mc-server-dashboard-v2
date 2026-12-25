@@ -2179,7 +2179,8 @@ export const ja: Record<TranslationKey, string> = {
   "plugins.resolve.needsServerSideHeading":
     "クライアント専用でインストール済み",
   "plugins.resolve.needsServerSideItem":
-    "{plugin} — 一覧の動作環境を「サーバー」か「両方」にしてください。",
+    "{plugin} — 一覧の動作環境を「両方」にしてください。",
+  "plugins.resolve.needsClientSideHeading": "サーバー専用でインストール済み",
   "plugins.resolve.needsOtherVersionHeading":
     "インストール済みのバージョンが範囲外",
   "plugins.resolve.needsOtherVersionItem":

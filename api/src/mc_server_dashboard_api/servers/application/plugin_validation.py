@@ -12,8 +12,9 @@ Five finding kinds:
   list. An enabled plugin's dependency that only disabled plugins provide is
   listed too, with ``disabled`` set: a disabled jar is ``<name>.jar.disabled``,
   which the loader does not load. A disabled plugin's own requirements are judged
-  against every plugin, enabled or not. Only a ``client`` plugin's dependency is
-  met by a ``client`` plugin, whose jar is not on the server.
+  against every plugin, enabled or not. A dependency has to be met wherever its
+  plugin loads: on the server, where a ``client`` plugin's jar is not, and on players'
+  machines, where a ``server`` plugin's is not. A ``both`` plugin loads in both.
 * ``missing_catalog_deps`` -- a required **Modrinth catalog** dependency of a
   Modrinth-sourced plugin whose project is not present anywhere in the set.
   Catalog deps live in a different namespace from manifest deps: they are keyed
@@ -24,7 +25,7 @@ Five finding kinds:
   metadata, so the manifest-driven ``missing_deps`` cannot find these. As for
   ``missing_deps``, only an enabled plugin meets an enabled plugin's catalog
   dependency, one only disabled plugins meet is listed with ``disabled`` set, and
-  a ``client`` plugin meets a ``client`` plugin's only.
+  it has to be met wherever its plugin loads.
 * ``version_unsatisfied`` -- the dependency's target id **is** present, but no
   version a copy of it declares (``provided_versions``) satisfies the required
   ``version_range``. A loader loads one copy of an id, so it is listed too, with
@@ -61,6 +62,7 @@ from mc_server_dashboard_api.servers.application.catalog_deps import (
     catalog_dep_slugs,
     incompatible_catalog_deps,
     loaded_together,
+    player_side,
     provided_set,
     provides_dependency,
     required_catalog_deps,
@@ -183,11 +185,12 @@ def validate_plugin_set(
     """The checklist for a server's installed plugin set."""
 
     loader = _loader_dialect(server_type)
-    provided = provided_set(plugins)
     on_server = provided_set(server_side(plugins))
+    on_player = provided_set(player_side(plugins))
 
-    def provided_to(plugin: ServerPlugin) -> ProvidedSet:
-        return provided if plugin.side == "client" else on_server
+    def provided_to(plugin: ServerPlugin) -> list[ProvidedSet]:
+        places = [on_server] if plugin.side != "client" else []
+        return places + ([on_player] if plugin.side != "server" else [])
 
     missing_deps, version_unsatisfied = _required_dep_findings(
         plugins, provided_to, loader
@@ -196,7 +199,7 @@ def validate_plugin_set(
     listed |= {(f.mod_id, f.depends_on) for f in version_unsatisfied}
     version_unsatisfied += [
         finding
-        for finding in _exclusive_ranges(plugins, on_server, provided, loader)
+        for finding in _exclusive_ranges(plugins, on_server, on_player, loader)
         if (finding.mod_id, finding.depends_on) not in listed
     ]
     return PluginValidation(
@@ -210,12 +213,13 @@ def validate_plugin_set(
 
 def _required_dep_findings(
     plugins: list[ServerPlugin],
-    provided_to: Callable[[ServerPlugin], ProvidedSet],
+    provided_to: Callable[[ServerPlugin], list[ProvidedSet]],
     loader: str,
 ) -> tuple[list[MissingDependency], list[VersionUnsatisfied]]:
     """Split required-dependency problems into absent vs present-but-out-of-range.
 
-    ``provided_to`` gives the set that can meet a plugin's requirements.
+    ``provided_to`` gives, for each place a plugin loads, the set that can meet its
+    requirements there. The first place where one is not met is the finding.
     """
 
     missing: list[MissingDependency] = []
@@ -223,8 +227,18 @@ def _required_dep_findings(
     for plugin in plugins:
         if not plugin.mod_identifier:
             continue
-        provided = provided_to(plugin)
         for target, version_range in _requirements(plugin):
+            provided = next(
+                (
+                    place
+                    for place in provided_to(plugin)
+                    if (plugin.enabled and target not in place.enabled_ids)
+                    or not place.satisfies(target, [version_range], loader)
+                ),
+                None,
+            )
+            if provided is None:
+                continue
             # An enabled plugin's dependency that only disabled plugins provide
             # is missing, and its range is not compared.
             only_disabled = plugin.enabled and target not in provided.enabled_ids
@@ -237,8 +251,6 @@ def _required_dep_findings(
                         disabled=target in provided.versions,
                     )
                 )
-                continue
-            if provided.satisfies(target, [version_range], loader):
                 continue
             unsatisfied.append(
                 VersionUnsatisfied(
@@ -268,7 +280,7 @@ def _requirements(plugin: ServerPlugin) -> list[tuple[str, str]]:
 def _exclusive_ranges(
     plugins: list[ServerPlugin],
     on_server: ProvidedSet,
-    everywhere: ProvidedSet,
+    on_player: ProvidedSet,
     loader: str,
 ) -> list[VersionUnsatisfied]:
     """Flag the requirements that are met by different copies of one id only.
@@ -280,7 +292,7 @@ def _exclusive_ranges(
 
     findings: dict[VersionUnsatisfied, None] = {}
     for loaded, provided in zip(
-        loaded_together(plugins), (on_server, everywhere), strict=True
+        loaded_together(plugins), (on_server, on_player), strict=True
     ):
         # Per id, each requirer's range with the versions of the copies in it.
         requirers: dict[str, list[tuple[str, str, set[str]]]] = {}
@@ -316,7 +328,8 @@ def _exclusive_ranges(
 
 
 def _missing_catalog_deps(
-    plugins: list[ServerPlugin], provided_to: Callable[[ServerPlugin], ProvidedSet]
+    plugins: list[ServerPlugin],
+    provided_to: Callable[[ServerPlugin], list[ProvidedSet]],
 ) -> list[MissingCatalogDependency]:
     """Flag each required Modrinth catalog dep no installed project covers.
 
@@ -328,12 +341,19 @@ def _missing_catalog_deps(
     slugs = catalog_dep_slugs(plugins)
     findings: list[MissingCatalogDependency] = []
     for plugin in plugins:
-        provided = provided_to(plugin)
         for dep in required_catalog_deps(plugin):
             project_slugs = slugs.get(dep.project_id, ())
-            if provides_dependency(
-                provided, dep.project_id, project_slugs, enabled=plugin.enabled
-            ):
+            provided = next(
+                (
+                    place
+                    for place in provided_to(plugin)
+                    if not provides_dependency(
+                        place, dep.project_id, project_slugs, enabled=plugin.enabled
+                    )
+                ),
+                None,
+            )
+            if provided is None:
                 continue
             findings.append(
                 MissingCatalogDependency(

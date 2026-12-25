@@ -2640,7 +2640,8 @@ export const en = {
   "plugins.resolve.needsEnableItem": "{plugin} — enable it in the list.",
   "plugins.resolve.needsServerSideHeading": "Installed for the client only",
   "plugins.resolve.needsServerSideItem":
-    "{plugin} — set Runs on to Server or Both in the list.",
+    "{plugin} — set Runs on to Both in the list.",
+  "plugins.resolve.needsClientSideHeading": "Installed for the server only",
   "plugins.resolve.needsOtherVersionHeading": "Installed at the wrong version",
   "plugins.resolve.needsOtherVersionItem":
     "{plugin} — {dependency} must be {range}. Update or replace it in the list.",

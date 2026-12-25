@@ -9,8 +9,12 @@ import { Modal } from "../components/Modal.tsx";
 import { SimpleConfirmDialog } from "../components/SimpleConfirmDialog.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { type TranslationKey, t } from "../i18n/index.ts";
+import { refetchCapabilities } from "../permissions/capabilities.ts";
 import type { Can } from "../permissions/useCan.ts";
-import { useOnForbidden } from "../permissions/useOnForbidden.ts";
+import {
+  useOnForbidden,
+  useOnForbiddenRead,
+} from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
 import { useOnItemGone } from "./useOnItemGone.ts";
 
@@ -56,6 +60,7 @@ export function CommunityMembersTab({
         { signal },
       ),
   });
+  useOnForbiddenRead(members);
 
   // Role choices for the role picker, which only a caller who can both read and
   // manage roles sees.
@@ -70,6 +75,7 @@ export function CommunityMembersTab({
       ),
     enabled: canReadRoles && canManageRoles,
   });
+  useOnForbiddenRead(roles);
 
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
@@ -216,6 +222,7 @@ function MemberRow({
   const onForbidden = useOnForbidden();
   const onItemGone = useOnItemGone(communityId);
   const queryClient = useQueryClient();
+  const { data: me } = useCurrentUser();
   // The picker's unapplied choices, by role id; null while it is closed. A role
   // it does not name is as the member holds it, so a list that refetches under
   // an open picker changes what it shows, and Apply starts from that.
@@ -252,6 +259,12 @@ function MemberRow({
       await queryClient.cancelQueries({ queryKey: listKey });
       showRoles(to);
       return { reading };
+    },
+    onSuccess: () => {
+      // The page's controls follow the caller's own roles.
+      if (member.user_id === me?.id) {
+        void refetchCapabilities(queryClient, communityId);
+      }
     },
     onError: (error) => {
       // The members' list is read again below.
