@@ -1129,6 +1129,7 @@ export const ja: Record<TranslationKey, string> = {
   "sessions.loadError":
     "セッションを読み込めませんでした。更新してみてください。",
   "sessions.empty": "まだセッションの記録はありません。",
+  "sessions.noMore": "これ以上セッションはありません。",
   "sessions.col.source": "ソース",
   "sessions.col.hostname": "ホスト名",
   "sessions.col.playerIp": "IPアドレス（申告値）",

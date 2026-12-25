@@ -333,6 +333,7 @@ function SessionsView({
 
   const sessions: GameSessionResponse[] = query.data?.sessions ?? [];
   const hasPrev = offset > 0;
+  // The answer carries no total, so the page after a full last one is empty.
   const hasNext = sessions.length === SESSIONS_PAGE_SIZE;
 
   return (
@@ -344,42 +345,46 @@ function SessionsView({
            refetch keeps `data`, so the cached list keeps rendering. */
       queryState.kind === "error" ? (
         <p className="field-error">{t("sessions.loadError")}</p>
-      ) : sessions.length === 0 ? (
-        <p className="sub">{t("sessions.empty")}</p>
       ) : (
         <>
-          <table className="sessions-table">
-            <thead>
-              <tr>
-                <th>{t("sessions.col.source")}</th>
-                <th>{t("sessions.col.hostname")}</th>
-                <th>{t("sessions.col.playerIp")}</th>
-                <th>{t("sessions.col.username")}</th>
-                <th>{t("sessions.col.start")}</th>
-                <th>{t("sessions.col.end")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sessions.map((s) => (
-                <tr key={s.id}>
-                  <td>{sourceCell(s.source)}</td>
-                  <td>{s.hostname ?? t("sessions.valueUnknown")}</td>
-                  <td>{s.player_ip ?? t("sessions.valueUnknown")}</td>
-                  <td>{s.username ?? t("sessions.valueUnknown")}</td>
-                  <td>
-                    {s.started_at !== null
-                      ? formatDateTime(s.started_at)
-                      : t("sessions.valueUnknown")}
-                  </td>
-                  <td>
-                    {s.ended_at !== null
-                      ? formatDateTime(s.ended_at)
-                      : t("sessions.active")}
-                  </td>
+          {sessions.length === 0 ? (
+            <p className="sub">
+              {t(hasPrev ? "sessions.noMore" : "sessions.empty")}
+            </p>
+          ) : (
+            <table className="sessions-table">
+              <thead>
+                <tr>
+                  <th>{t("sessions.col.source")}</th>
+                  <th>{t("sessions.col.hostname")}</th>
+                  <th>{t("sessions.col.playerIp")}</th>
+                  <th>{t("sessions.col.username")}</th>
+                  <th>{t("sessions.col.start")}</th>
+                  <th>{t("sessions.col.end")}</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {sessions.map((s) => (
+                  <tr key={s.id}>
+                    <td>{sourceCell(s.source)}</td>
+                    <td>{s.hostname ?? t("sessions.valueUnknown")}</td>
+                    <td>{s.player_ip ?? t("sessions.valueUnknown")}</td>
+                    <td>{s.username ?? t("sessions.valueUnknown")}</td>
+                    <td>
+                      {s.started_at !== null
+                        ? formatDateTime(s.started_at)
+                        : t("sessions.valueUnknown")}
+                    </td>
+                    <td>
+                      {s.ended_at !== null
+                        ? formatDateTime(s.ended_at)
+                        : t("sessions.active")}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
           {(hasPrev || hasNext) && (
             <div className="pagination">
               <button

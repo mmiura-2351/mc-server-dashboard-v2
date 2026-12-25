@@ -19,6 +19,7 @@ import {
   useOnForbidden,
 } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
+import { useOnItemGone } from "./useOnItemGone.ts";
 
 type RoleResponse = components["schemas"]["RoleResponse"];
 
@@ -37,6 +38,7 @@ export function CommunityRolesTab({
   const canManage = can("role:manage");
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
+  const onItemGone = useOnItemGone(communityId);
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState<RoleResponse | "new" | null>(null);
   const [deleting, setDeleting] = useState<RoleResponse | null>(null);
@@ -74,12 +76,13 @@ export function CommunityRolesTab({
     },
     onError: (error) => {
       setDeleting(null);
-      if (onForbidden(error)) {
-        return;
-      }
-      if (error instanceof ApiError && error.reason === "not_found") {
-        showToast(t("communitySettings.roles.gone"), "error");
-        invalidateRoles();
+      if (
+        onForbidden(error) ||
+        onItemGone(error, "communitySettings.roles.gone", [
+          rolesKeys.list(communityId),
+          membersKeys.list(communityId),
+        ])
+      ) {
         return;
       }
       showToast(t("communitySettings.roles.deleteError"), "error");
@@ -211,6 +214,7 @@ function RoleEditor({
 }) {
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
+  const onItemGone = useOnItemGone(communityId);
   const queryClient = useQueryClient();
   const [name, setName] = useState(role?.name ?? "");
   const [selected, setSelected] = useState<Set<string>>(
@@ -262,16 +266,11 @@ function RoleEditor({
       // The role being edited is gone, so no Save can succeed.
       if (
         role !== null &&
-        err instanceof ApiError &&
-        err.reason === "not_found"
+        onItemGone(err, "communitySettings.roles.gone", [
+          rolesKeys.list(communityId),
+          membersKeys.list(communityId),
+        ])
       ) {
-        showToast(t("communitySettings.roles.gone"), "error");
-        queryClient.invalidateQueries({
-          queryKey: rolesKeys.list(communityId),
-        });
-        queryClient.invalidateQueries({
-          queryKey: membersKeys.list(communityId),
-        });
         onClose();
         return;
       }
