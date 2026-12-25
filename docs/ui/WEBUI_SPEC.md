@@ -2383,9 +2383,9 @@ backend support; the tab body also self-guards with an "unsupported" notice).
 - **Database outages.** A 503 `database_unavailable`, which any request can
   answer while the API's database is down ([`AUTH_API.md`](../app/AUTH_API.md)
   Section 2), has one shared message that names the database and asks to try
-  again shortly. The Files, Players, Plugins and Backups tabs, whose bare 503
-  names the server agent, and the lifecycle toasts map it by reason first, so
-  the agent is not blamed; elsewhere it takes the page's generic message. The
+  again shortly. The Files, Players and Backups tabs, whose bare 503 names the
+  server agent, and the lifecycle toasts map it by reason first, so the agent is
+  not blamed, and the Plugins tab maps it too; elsewhere it takes the page's generic message. The
   client adds no retry of its own: a query retries a 5xx as any query does.
 - **Toast timing.** An error toast stays until it is dismissed or the session
   ends (Section 7.1), since many errors name a remedy to act on. Any other

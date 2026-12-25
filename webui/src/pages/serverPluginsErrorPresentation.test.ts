@@ -126,9 +126,14 @@ describe("pluginErrorPresentation", () => {
       "common.lifecycleLockLost",
     ],
     [
-      "maps a reason-less 503 by status",
+      "names the missing jar cache of a storage backend without one (#5730)",
+      new ApiError(503, { reason: "plugin_cache_store_unavailable" }),
+      "plugins.error.noCacheStore",
+    ],
+    [
+      "blames no cause for a 503 it does not know (#5730)",
       new ApiError(503, {}),
-      "plugins.error.workerUnavailable",
+      "plugins.error.generic",
     ],
     [
       "falls back for an unknown reason",
