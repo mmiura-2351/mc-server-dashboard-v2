@@ -30,6 +30,7 @@ repeat finishes the change or answers a 404 or a 409 that shows what stands.
 from __future__ import annotations
 
 import abc
+import contextlib
 import enum
 import uuid
 from collections.abc import AsyncIterator, Callable, Sequence
@@ -130,8 +131,32 @@ class ArchiveTally:
     size: int
 
 
+class FileSearchView(abc.ABC):
+    """What a file search reads (:meth:`FileStore.open_search_view`).
+
+    Each method answers, and raises, as the store's method of its name.
+    """
+
+    @abc.abstractmethod
+    async def list_dir(self, rel_path: str) -> list[FileEntry]: ...
+
+    @abc.abstractmethod
+    async def read_file(self, rel_path: str) -> bytes: ...
+
+
 class FileStore(abc.ABC):
     """Port: the file layer's seam to the authoritative-copy file store."""
+
+    def open_search_view(
+        self, *, community_id: CommunityId, server_id: ServerId
+    ) -> contextlib.AbstractAsyncContextManager[FileSearchView]:
+        """Open a read-only view for a walk that reads thousands of files.
+
+        The default asks this store for each call. An adapter may share what the calls
+        have in common.
+        """
+
+        return contextlib.nullcontext(_StoreSearchView(self, community_id, server_id))
 
     @abc.abstractmethod
     def validate_rel_path(self, rel_path: str) -> str:
@@ -469,3 +494,26 @@ class FileStore(abc.ABC):
         :class:`FileAlreadyExistsError` when a file now occupies a component the
         path needs as a directory.
         """
+
+
+class _StoreSearchView(FileSearchView):
+    def __init__(
+        self, store: FileStore, community_id: CommunityId, server_id: ServerId
+    ) -> None:
+        self._store = store
+        self._community_id = community_id
+        self._server_id = server_id
+
+    async def list_dir(self, rel_path: str) -> list[FileEntry]:
+        return await self._store.list_dir(
+            community_id=self._community_id,
+            server_id=self._server_id,
+            rel_path=rel_path,
+        )
+
+    async def read_file(self, rel_path: str) -> bytes:
+        return await self._store.read_file(
+            community_id=self._community_id,
+            server_id=self._server_id,
+            rel_path=rel_path,
+        )

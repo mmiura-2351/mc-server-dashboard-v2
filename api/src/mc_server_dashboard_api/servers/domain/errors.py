@@ -182,6 +182,10 @@ class RetiredConfigKeyError(ServerError):
     """
 
 
+class ServerConfigChangedError(ServerError):
+    """A config edit started from a config the server no longer has."""
+
+
 class ServerNotStoppedError(ServerError):
     """An operation requiring a fully stopped server ran against a live one.
 

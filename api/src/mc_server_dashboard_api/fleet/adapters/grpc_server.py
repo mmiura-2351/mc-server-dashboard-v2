@@ -247,7 +247,7 @@ def _keepalive_options(heartbeat_timeout: dt.timedelta) -> list[tuple[str, int]]
         ("grpc.http2.max_pings_without_data", 0),
         # Permit the Worker's client-side keepalive (see _MIN_PING_INTERVAL_MS).
         # permit_without_calls covers the Worker's
-        # PermitWithoutStream pings between Session streams (reconnect backoff).
+        # PermitWithoutStream pings on a connection whose Session is not open.
         ("grpc.http2.min_ping_interval_without_data_ms", _MIN_PING_INTERVAL_MS),
         ("grpc.keepalive_permit_without_calls", 1),
     ]

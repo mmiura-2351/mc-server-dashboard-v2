@@ -2816,6 +2816,7 @@ describe("ServerDetailPage settings", () => {
       name: "renamed",
       game_port: 25570,
       config: { motd: "bye" },
+      expected_config: { motd: "hi" },
     });
   });
 
@@ -2844,8 +2845,9 @@ describe("ServerDetailPage settings", () => {
     );
 
     await waitFor(() => expect(mockApi.patch).toHaveBeenCalled());
-    expect(JSON.parse(mockApi.patch.mock.calls[0][1].body)).toEqual({
-      config: { motd: "§aSakura §6SMP§r\n§7open daily", "white-list": true },
+    expect(JSON.parse(mockApi.patch.mock.calls[0][1].body).config).toEqual({
+      motd: "§aSakura §6SMP§r\n§7open daily",
+      "white-list": true,
     });
   });
 
@@ -2897,8 +2899,8 @@ describe("ServerDetailPage settings", () => {
       );
 
       await waitFor(() => expect(mockApi.patch).toHaveBeenCalled());
-      expect(JSON.parse(mockApi.patch.mock.calls[0][1].body)).toEqual({
-        config: { motd },
+      expect(JSON.parse(mockApi.patch.mock.calls[0][1].body).config).toEqual({
+        motd,
       });
     },
   );
@@ -2932,8 +2934,8 @@ describe("ServerDetailPage settings", () => {
       );
 
       await waitFor(() => expect(mockApi.patch).toHaveBeenCalled());
-      expect(JSON.parse(mockApi.patch.mock.calls[0][1].body)).toEqual({
-        config: { "level-seed": seed },
+      expect(JSON.parse(mockApi.patch.mock.calls[0][1].body).config).toEqual({
+        "level-seed": seed,
       });
     },
   );
@@ -2964,6 +2966,7 @@ describe("ServerDetailPage settings", () => {
     const [, init] = mockApi.patch.mock.calls[0];
     expect(JSON.parse(init.body)).toEqual({
       config: { motd: "hi", snapshot_interval_seconds: 900 },
+      expected_config: { motd: "hi", snapshot_interval_seconds: 600 },
     });
   });
 
@@ -3473,6 +3476,50 @@ describe("ServerDetailPage settings", () => {
     expect(
       screen.getByRole("button", { name: t("serverDetail.settings.save") }),
     ).toBeDisabled();
+  });
+
+  it("loads the values someone else saved when a save is refused for them (#5818)", async () => {
+    const srv = { observed_state: "stopped" };
+    const old = { ...srv, config: { difficulty: "easy" }, cpu_millis: null };
+    routeGet({ srv: old });
+    renderPage();
+    await screen.findByText("survival");
+    openSettings();
+    fireEvent.change(
+      screen.getByLabelText(t("serverDetail.settings.cpuAllocation")),
+      { target: { value: "1500" } },
+    );
+
+    routeGet({ srv: { ...old, config: { difficulty: "hard" } } });
+    mockApi.patch.mockRejectedValueOnce(
+      new ApiError(409, { reason: "config_changed" }),
+    );
+    const save = screen.getByRole("button", {
+      name: t("serverDetail.settings.save"),
+    });
+    fireEvent.click(save);
+
+    expect(
+      await screen.findByText(t("serverDetail.error.configChanged")),
+    ).toBeInTheDocument();
+    expect(await screen.findByDisplayValue("hard")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("1500")).toBeInTheDocument();
+
+    mockApi.patch.mockResolvedValueOnce(server(srv));
+    fireEvent.click(save);
+    await waitFor(() => expect(mockApi.patch).toHaveBeenCalledTimes(2));
+    expect(
+      mockApi.patch.mock.calls.map(([, init]) => JSON.parse(init.body)),
+    ).toEqual([
+      {
+        config: { difficulty: "easy", cpu_millis: 1500 },
+        expected_config: { difficulty: "easy" },
+      },
+      {
+        config: { difficulty: "hard", cpu_millis: 1500 },
+        expected_config: { difficulty: "hard" },
+      },
+    ]);
   });
 
   it("re-syncs form fields when the server prop changes (#1212)", async () => {

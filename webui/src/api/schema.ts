@@ -1047,6 +1047,15 @@ export interface paths {
          *     system-written ``resolved_jar_*`` ones, which keep the row's values (DATABASE.md
          *     Section 7).
          *
+         *     **A concurrent edit.** ``expected_config`` is the ``config`` the caller last read,
+         *     sent beside the new one. When the server holds another config by now, and not the
+         *     one asked for either, the whole edit is refused, 409 ``config_changed`` with nothing
+         *     changed, so it does not undo the edit that made it so: read the server again and
+         *     start from what it holds. The system-written ``resolved_jar_*`` keys are left out of
+         *     the comparison, and numbers are compared as doubles. Without ``expected_config`` the
+         *     config is replaced whatever it holds. ``expected_config`` without ``config`` is a
+         *     422 validation error.
+         *
          *     **Error precedence.** Validation runs first: config-bounds (``config_too_large`` /
          *     ``config_invalid_shape`` / ``config_null_value``), a retired config key
          *     (``retired_config_key``), the cadence-override floor/maximum/shape
@@ -2262,8 +2271,8 @@ export interface paths {
          *
          *     At rest only (Section 6.9): a running server is 409 ``server_unsettled``, as the
          *     search reads the authoritative Storage copy, which is only well-defined at rest.
-         *     ``by`` must be ``name`` or ``content`` (else 422). Results are bounded;
-         *     ``truncated`` flags a clipped result.
+         *     ``by`` must be ``name`` or ``content`` (else 422). Results, the files scanned and
+         *     the time taken are bounded; ``truncated`` flags a clipped result.
          */
         post: operations["search_files_api_communities__community_id__servers__server_id__files_search_post"];
         delete?: never;
@@ -2361,12 +2370,12 @@ export interface paths {
          *     members are admitted, and the last one wins.
          *
          *     **The archive is read before the server is locked.** With ``extract=true`` the
-         *     archive is read, and each member judged by its own path, before the server's
-         *     lifecycle lock is taken, so no lifecycle operation on the server waits while it is
-         *     read. A refusal from that read comes ahead of a 409 ``server_unsettled``,
-         *     ``server_assigned`` or ``server_busy``. The checks against the stored files
-         *     (``platform_managed_key``, and a member landing on a directory or below a file)
-         *     still come after them.
+         *     archive is read, and each member judged by its own path and against the members
+         *     before it, before the server's lifecycle lock is taken, so no lifecycle operation on
+         *     the server waits while it is read. A refusal from that read comes ahead of a 409
+         *     ``server_unsettled``, ``server_assigned`` or ``server_busy``. The checks against the
+         *     stored files (``platform_managed_key``, and a member landing on a directory or below
+         *     a file that the store holds) still come after them.
          *
          *     **Only a few archive uploads at a time.** With ``extract=true`` this route, the
          *     backup upload, the server import and the creation from a modpack validate on one
@@ -5632,6 +5641,10 @@ export interface components {
         UpdateServerRequest: {
             /** Config */
             config?: unknown;
+            /** Expected Config */
+            expected_config?: {
+                [key: string]: unknown;
+            } | null;
             /** Game Port */
             game_port?: number | null;
             /** Memory Limit Mb */

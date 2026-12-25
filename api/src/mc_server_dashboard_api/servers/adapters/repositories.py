@@ -40,6 +40,7 @@ from mc_server_dashboard_api.servers.adapters.integrity import (
     translate_integrity_error,
 )
 from mc_server_dashboard_api.servers.adapters.models import ServerModel
+from mc_server_dashboard_api.servers.domain.config_bounds import level_seed_as_text
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.memory_limit import (
     effective_memory_limit_mb,
@@ -73,7 +74,8 @@ def _to_server(row: ServerModel) -> Server:
         mc_edition=row.mc_edition,
         mc_version=row.mc_version,
         server_type=ServerType(row.server_type),
-        config=dict(row.config),
+        # A row can hold a seed stored as a number; no client is handed one.
+        config=level_seed_as_text(dict(row.config)),
         game_port=row.game_port,
         bedrock_port=row.bedrock_port,
         slug=row.slug,

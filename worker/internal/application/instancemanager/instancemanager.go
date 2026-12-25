@@ -2906,7 +2906,7 @@ const (
 )
 
 // worldProgress is the probe a graceful stop's wait polls
-// (InstanceSpec.WorldProgress): the count, total size and newest mtime of the
+// (InstanceSpec.WorldProgress): the count, total size and mtimes of the
 // working set's .mca files. It comes from the settle-wait's own scan, so it reads
 // metadata alone and walks a running server's tree the way that scan does, and an
 // incomplete or failed scan is an error the driver counts as no write.
@@ -2932,6 +2932,7 @@ func worldProgressOf(scan func(root string) (regionState, error), root string) f
 		for _, f := range state {
 			p.Files++
 			p.Bytes += f.size
+			p.MtimeSum += f.modTime.UnixNano()
 			if f.modTime.After(p.Newest) {
 				p.Newest = f.modTime
 			}

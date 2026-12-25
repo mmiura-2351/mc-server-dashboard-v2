@@ -395,6 +395,20 @@ async def _states(subscription: EventSubscription) -> list[tuple[str | None, obj
     ]
 
 
+async def test_the_bus_knows_a_server_ran_once_its_worker_reported_it_running(
+    world: _World,
+) -> None:
+    # What a scheduled action waits for after an API restart, over the real writers.
+    worker = uuid.uuid4()
+    server = await world.server("survival", worker=worker)
+    ran = []
+    for state in ("stopped", "starting", "running", "crashed"):
+        assert await world.report(server, worker, state)
+        ran.append(world.bus.has_run(str(server.id.value)))
+
+    assert ran == [False, False, True, True]
+
+
 async def test_worker_report_publishes_its_frame_after_commit(world: _World) -> None:
     worker = uuid.uuid4()
     server = await world.server("survival", worker=worker)

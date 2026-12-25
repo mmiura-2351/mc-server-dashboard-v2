@@ -3197,6 +3197,30 @@ async def test_a_write_in_progress_lists_only_the_names_held_before(
     )
 
 
+async def test_the_search_view_answers_as_the_store_does(
+    harness: StorageHarness,
+) -> None:
+    community, server = new_scope()
+    async with harness.storage.open_search_view(community, server) as view:
+        assert await view.list_dir(RelPath(".")) == []
+    await harness.publish(
+        community,
+        server,
+        {"a.txt": b"a", "world/level.dat": b"bb", "world/data/r.json": b"ccc"},
+    )
+    await harness.storage.make_dir(community, server, RelPath("world/empty"))
+
+    async with harness.storage.open_search_view(community, server) as view:
+        for path in map(RelPath, (".", "world", "world/data", "world/empty")):
+            listed = await harness.storage.list_dir(community, server, path)
+            assert await view.list_dir(path) == listed
+        assert await view.read_file(RelPath("world/data/r.json")) == b"ccc"
+        with pytest.raises(NotFoundError):
+            await view.list_dir(RelPath("gone"))
+        with pytest.raises(NotFoundError):
+            await view.read_file(RelPath("world/gone.txt"))
+
+
 async def test_a_255_byte_name_is_written_on_both_backends(
     harness: StorageHarness,
 ) -> None:

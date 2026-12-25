@@ -84,13 +84,14 @@ succeeds (204) rather than 422.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Coroutine
 from contextlib import nullcontext
 from pathlib import PurePosixPath
-from typing import Annotated
+from typing import Annotated, Any
 from urllib.parse import quote
 
 from fastapi import (
@@ -174,6 +175,7 @@ from mc_server_dashboard_api.servers.application.files import (
     RenameFile,
     RollbackFile,
     SearchFiles,
+    SearchResult,
     WriteFile,
     file_download_grant_resource,
 )
@@ -958,12 +960,12 @@ async def upload_file(
     members are admitted, and the last one wins.
 
     **The archive is read before the server is locked.** With ``extract=true`` the
-    archive is read, and each member judged by its own path, before the server's
-    lifecycle lock is taken, so no lifecycle operation on the server waits while it is
-    read. A refusal from that read comes ahead of a 409 ``server_unsettled``,
-    ``server_assigned`` or ``server_busy``. The checks against the stored files
-    (``platform_managed_key``, and a member landing on a directory or below a file)
-    still come after them.
+    archive is read, and each member judged by its own path and against the members
+    before it, before the server's lifecycle lock is taken, so no lifecycle operation on
+    the server waits while it is read. A refusal from that read comes ahead of a 409
+    ``server_unsettled``, ``server_assigned`` or ``server_busy``. The checks against the
+    stored files (``platform_managed_key``, and a member landing on a directory or below
+    a file that the store holds) still come after them.
 
     **Only a few archive uploads at a time.** With ``extract=true`` this route, the
     backup upload, the server import and the creation from a modpack validate on one
@@ -1696,11 +1698,39 @@ async def make_directory(
     await _record_file(recorder, ops.FILE_MKDIR, authorized, community_id, server_id)
 
 
+async def _while_connected(
+    request: Request, work: Coroutine[Any, Any, SearchResult]
+) -> SearchResult:
+    """The result of ``work``, which is cancelled when the client disconnects.
+
+    A disconnect is no fault here, so it leaves as an answer that nobody reads, not
+    as a ``ClientDisconnect``, which the server would log with its traceback.
+    """
+
+    async def disconnected() -> None:
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+
+    task = asyncio.create_task(work)
+    gone = asyncio.create_task(disconnected())
+    try:
+        await asyncio.wait({task, gone}, return_when=asyncio.FIRST_COMPLETED)
+        if not task.done():
+            raise problem(status.HTTP_400_BAD_REQUEST, "client_disconnected")
+        return task.result()
+    finally:
+        gone.cancel()
+        if not task.done():
+            task.cancel()
+            await asyncio.wait({task})
+
+
 @router.post("/communities/{community_id}/servers/{server_id}/files/search")
 async def search_files(
     community_id: uuid.UUID,
     server_id: uuid.UUID,
     body: SearchRequest,
+    request: Request,
     authorized: Annotated[
         AuthUser,
         Depends(
@@ -1718,17 +1748,20 @@ async def search_files(
 
     At rest only (Section 6.9): a running server is 409 ``server_unsettled``, as the
     search reads the authoritative Storage copy, which is only well-defined at rest.
-    ``by`` must be ``name`` or ``content`` (else 422). Results are bounded;
-    ``truncated`` flags a clipped result.
+    ``by`` must be ``name`` or ``content`` (else 422). Results, the files scanned and
+    the time taken are bounded; ``truncated`` flags a clipped result.
     """
 
     try:
-        result = await use_case(
-            community_id=CommunityId(community_id),
-            server_id=ServerId(server_id),
-            query=body.query,
-            by=body.by,
-            max_results=body.max_results,
+        result = await _while_connected(
+            request,
+            use_case(
+                community_id=CommunityId(community_id),
+                server_id=ServerId(server_id),
+                query=body.query,
+                by=body.by,
+                max_results=body.max_results,
+            ),
         )
     except ServerNotFoundError as exc:
         raise _not_found() from exc

@@ -59,6 +59,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     PortRangeExhaustedError,
     RetiredConfigKeyError,
     ServerAssignedError,
+    ServerConfigChangedError,
     ServerCreationIncompleteError,
     ServerDeleteIncompleteError,
     ServerFileNotFoundError,
@@ -1431,6 +1432,52 @@ async def test_update_edits_name_and_config_while_at_rest() -> None:
     assert updated.config == {"motd": "bye"}
     assert updated.updated_at == _LATER
     assert uow.commits == 1
+
+
+_SEED = 1234567890123456789
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected", "refused"),
+    [
+        # Another edit came between the caller's read and its save.
+        ({"difficulty": "hard", "a": 1}, {"difficulty": "easy", "a": 1}, True),
+        ({"difficulty": "easy", "white-list": True}, {"difficulty": "easy"}, True),
+        ({"white-list": True}, {"white-list": 1}, True),
+        ({"difficulty": "easy"}, {"difficulty": "easy"}, False),
+        # A start wrote its JAR keys in between.
+        ({"a": 1, "resolved_jar_sha256": "bb"}, {"a": 1}, False),
+        # The retry of an edit that committed.
+        ({"cpu_millis": 1500}, {"difficulty": "easy"}, False),
+        # A browser reads the number as a double.
+        ({"level-seed": _SEED}, {"level-seed": 1234567890123456800}, False),
+    ],
+)
+async def test_a_config_edit_that_started_from_another_config_is_refused(
+    stored: dict[str, Any], expected: dict[str, Any], refused: bool
+) -> None:
+    uow = FakeUnitOfWork()
+    community = CommunityId(uuid.uuid4())
+    server = _server(community_id=community)
+    server.config = stored
+    uow.servers.seed(server)
+
+    async def save() -> Server:
+        return await _updater(uow)(
+            community_id=community,
+            server_id=server.id,
+            name="creative",
+            config={"cpu_millis": 1500},
+            expected_config=expected,
+        )
+
+    if refused:
+        with pytest.raises(ServerConfigChangedError):
+            await save()
+        assert uow.commits == 0
+        assert uow.servers.by_id[server.id].config == stored
+    else:
+        assert (await save()).config["cpu_millis"] == 1500
 
 
 async def test_update_accepts_snapshot_interval_override_at_or_above_floor() -> None:
