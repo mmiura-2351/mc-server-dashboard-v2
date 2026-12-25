@@ -416,7 +416,9 @@ async def test_set_member_roles_from_a_stale_set_is_rejected() -> None:
     membership = uow._membership_for(user, community.id)
     first = uow.add_role(user, community.id, {Permission("server:read")})
     meanwhile = uow.add_role(user, community.id, {Permission("server:read")})
-    wanted = uow.add_role(actor, community.id, {Permission("server:read")})
+    wanted = uow.add_role(
+        actor, community.id, {Permission("role:manage"), Permission("server:read")}
+    )
 
     with pytest.raises(MemberRolesChangedError):
         await SetMemberRoles(uow=uow)(

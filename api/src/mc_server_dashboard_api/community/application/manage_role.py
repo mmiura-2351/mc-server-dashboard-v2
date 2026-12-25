@@ -190,9 +190,9 @@ class UpdateRole:
             validated = None
             if permissions is not None:
                 validated = _validate_permissions(permissions)
+                check_gate(ceiling, _ROLE_MANAGE)
                 if role.permissions not in (validated, expected_permissions):
                     raise RolePermissionsChangedError(str(role_id.value))
-                check_gate(ceiling, _ROLE_MANAGE)
                 check_permission_ceiling(ceiling, validated - role.permissions)
             # Write only the supplied columns, so an edit cannot restore
             # a column it read before a concurrent edit of it committed.
