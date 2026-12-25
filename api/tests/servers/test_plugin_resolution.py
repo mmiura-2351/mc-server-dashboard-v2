@@ -9,12 +9,14 @@ blocking, and the plan/apply use cases.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import hashlib
 import io
 import json
 import uuid
 import zipfile
+from collections import Counter
 from dataclasses import replace
 from typing import Any
 
@@ -38,6 +40,7 @@ from mc_server_dashboard_api.servers.domain.catalog_provider import (
     CatalogDependency,
     CatalogFile,
     CatalogProject,
+    CatalogSearchResponse,
     CatalogVersion,
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
@@ -1535,6 +1538,60 @@ class TestResolveCatalogDeps:
 
         assert [e.disabled_providers for e in plan.entries] == [("lib",)]
         assert set(tried) == {"lib"}
+
+    async def test_lookups_run_side_by_side_and_none_twice(self) -> None:
+        in_flight, most, calls = 0, 0, Counter[tuple[str, str]]()
+
+        class _Counted(FakeCatalogProvider):
+            async def _count(self, method: str, target: str) -> None:
+                nonlocal in_flight, most
+                calls[method, target] += 1
+                in_flight += 1
+                most = max(most, in_flight)
+                await asyncio.sleep(0)
+                in_flight -= 1
+
+            async def search(self, **kwargs: Any) -> CatalogSearchResponse:
+                await self._count("search", kwargs["query"])
+                return await super().search(**kwargs)
+
+            async def get_project(self, project_id_or_slug: str) -> CatalogProject:
+                await self._count("project", project_id_or_slug)
+                return await super().get_project(project_id_or_slug)
+
+            async def list_versions(
+                self, project_id_or_slug: str, **kwargs: Any
+            ) -> list[CatalogVersion]:
+                await self._count("versions", project_id_or_slug)
+                return await super().list_versions(project_id_or_slug, **kwargs)
+
+        catalog = _Counted()
+        names = [f"lib-{i}" for i in range(12)]
+        for name in names:
+            catalog.seed_project(
+                _project(project_id=f"P-{name}", slug=name),
+                [_version(version_id=f"v-{name}", version_number="2.0.0")],
+            )
+        server = _server()
+        # The first library is needed by its mod id and by its Modrinth project.
+        app = replace(
+            _plugin(
+                server_id=server.id,
+                mod_identifier="app",
+                dependencies=[_dep(name) for name in names],
+            ),
+            catalog_dependencies=[
+                {"project_id": "P-lib-0", "required": True, "slug": None, "title": None}
+            ],
+        )
+
+        plan = await resolve_closure(
+            server_type="fabric", mc_version="1.20.4", plugins=[app], catalog=catalog
+        )
+
+        assert {e.status for e in plan.entries} == {"needs_import"}
+        assert max(n for (method, _), n in calls.items() if method == "versions") == 1
+        assert most == 5
 
     @pytest.mark.parametrize("order", [1, -1], ids=["old-first", "app-first"])
     async def test_a_disabled_requirers_range_does_not_replace_a_copy_to_enable(
