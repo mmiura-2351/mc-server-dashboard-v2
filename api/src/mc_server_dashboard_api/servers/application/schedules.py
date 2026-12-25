@@ -400,9 +400,10 @@ class UpdateSchedule:
     A partial (PATCH) edit: a field left unset (``None``) keeps its current value;
     ``warning_steps=[]`` clears the steps. The action itself is immutable, so the
     write gate always checks the *existing* action's permission. The entity is
-    rebuilt via :func:`dataclasses.replace` so its invariants re-run, and
-    ``next_run_at`` is recomputed when the result is enabled (``None`` when
-    disabled).
+    rebuilt via :func:`dataclasses.replace` so its invariants re-run.
+    ``next_run_at`` is recomputed when the edit changes the cadence, the timezone or
+    ``enabled`` (``None`` when disabled). Any other edit keeps it, so an occurrence
+    due and still waiting for the runner is not dropped.
     """
 
     uow: UnitOfWork
@@ -430,6 +431,16 @@ class UpdateSchedule:
                 self.uow, community_id, server_id, schedule_id
             )
             await _authorize_write(authorize, existing.action)
+            backup = existing.action is ScheduleAction.BACKUP
+            if backup:
+                await self.uow.servers.lock(server_id)
+            # Read again under the row lock: the runner may have advanced the
+            # schedule since, and writing the occurrence it ran back would run it
+            # a second time.
+            locked = await self.uow.schedules.lock(schedule_id)
+            if locked is None:
+                raise ScheduleNotFoundError(str(schedule_id.value))
+            existing = locked
             cadence = existing.cadence
             if cron is not None or interval_seconds is not None:
                 cadence = Cadence(cron=cron, interval_seconds=interval_seconds)
@@ -469,12 +480,16 @@ class UpdateSchedule:
                     self.uow, server_id, updated.name, exclude_id=schedule_id
                 )
             if new_enabled:
-                updated = replace(
-                    updated, next_run_at=_next_run_at(updated, now, self.calculator)
+                keeps_timing = existing.enabled and (
+                    (updated.cadence, updated.timezone)
+                    == (existing.cadence, existing.timezone)
                 )
-            backup = updated.action is ScheduleAction.BACKUP
-            if backup:
-                await self.uow.servers.lock(server_id)
+                updated = replace(
+                    updated,
+                    next_run_at=existing.next_run_at
+                    if keeps_timing
+                    else _next_run_at(updated, now, self.calculator),
+                )
             await self.uow.schedules.update(updated)
             if backup:
                 # Live tabs follow whether the server has an enabled backup

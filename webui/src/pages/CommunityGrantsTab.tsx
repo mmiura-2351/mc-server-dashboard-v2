@@ -17,6 +17,7 @@ import type { Can } from "../permissions/useCan.ts";
 import {
   isPermissionCeiling,
   useOnForbidden,
+  useOnForbiddenRead,
 } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
 import { useOnItemGone } from "./useOnItemGone.ts";
@@ -127,6 +128,7 @@ export function CommunityGrantsTab({
       return api.get(url, { signal });
     },
   });
+  useOnForbiddenRead(grants);
 
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();

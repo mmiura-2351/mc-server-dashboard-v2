@@ -1049,7 +1049,9 @@ memory, so an API restart may send the notice once more.
 until the final snapshot settles, and an archive taken before then would lack
 that snapshot (REQUIREMENTS.md Section 6.9). A due `backup` occurrence on such a
 server is deferred: no run row, `next_run_at` stays, and each tick tries it
-again. One INFO line marks the start of the deferral.
+again. One INFO line marks the start of the deferral. An edit that changes
+neither the cadence, the timezone nor `enabled`, such as a rename, keeps
+`next_run_at`, so it does not drop an occurrence that is due or deferred.
 
 The deferral is bounded by `reconciler.grace_seconds` (Section 5.6), because the
 row can stay held for as long as the Worker refuses the snapshot. The grace
