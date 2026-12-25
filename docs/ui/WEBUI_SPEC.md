@@ -2199,7 +2199,7 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   While not at rest, or at rest with a Worker still assigned, a notice names
   which, and all install / enable / disable / update / remove / side /
   resolve controls are disabled; a server-busy API reason (e.g.
-  `server_not_stopped`) surfaces as an error toast.
+  `server_unsettled`) surfaces as an error toast.
 - Permission gating (7.3): the tab body needs `plugin:read` (a member without it
   sees a short notice); every mutation control — install, enable / disable,
   update, remove, side, and Resolve — needs `plugin:manage`, and the per-row
