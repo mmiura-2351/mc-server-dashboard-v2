@@ -2499,6 +2499,9 @@ export interface paths {
          *     * ``needs_server_side`` -- a plugin on the server or an import requires it, and
          *       the copy to use is a ``client`` plugin, which is not on the server;
          *       ``client_providers`` names each. Nothing is imported beside it.
+         *     * ``needs_client_side`` -- the same for a requirer that players load and a
+         *       ``server`` plugin, which the client modpack leaves out; ``server_providers``
+         *       names each.
          *     * ``needs_other_version`` -- the mod is installed, but only at versions outside
          *       the range; ``out_of_range_providers`` names each. Nothing is imported beside it.
          *     * ``needs_import`` -- a Modrinth project@version to install
@@ -5101,6 +5104,8 @@ export interface components {
             required_by: string | null;
             /** Required Range */
             required_range: string;
+            /** Server Providers */
+            server_providers: string[];
             /** Status */
             status: string;
             will_import: components["schemas"]["WillImportResponse"] | null;
