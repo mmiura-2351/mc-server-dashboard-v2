@@ -330,7 +330,7 @@ class ClientPack:
     member beside the content address of its bytes."""
 
     index: bytes
-    embedded: list[tuple[str, str]]
+    embedded: list[tuple[str, str | None]]
 
 
 def write_client_pack(
@@ -352,7 +352,7 @@ def write_client_pack(
     """
 
     files: list[dict[str, object]] = []
-    embedded: list[tuple[str, str]] = []
+    embedded: list[tuple[str, str | None]] = []
     for jar in jars:
         env, folder = _CLIENT_SIDES[jar.plugin.side]
         sha512 = jar.plugin.checksum_sha512

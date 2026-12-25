@@ -1652,11 +1652,11 @@ async def download_client_modpack(
 
     A jar the modpack needs that is missing from the content-addressed cache answers
     ``409`` ``plugin_jar_missing``, and a cache outage ``503`` ``storage_unavailable``
-    -- both for the first jar, which the ``GET`` opens before the headers. Nothing
+    -- both before the headers: the ``GET`` looks for every jar first. Nothing
     changes either way; removing the plugin and installing it again restores its jar.
-    The probe opens no jar, so it answers neither.
+    The probe looks for no jar, so it answers neither.
 
-    A later jar missing or unreachable is met with the body already flowing: the
+    A jar that goes missing or unreachable later is met with the body flowing: the
     connection closes before the zip's final chunk, so the client sees an
     incomplete transfer rather than a complete ``mods.zip``.
     """
@@ -1671,15 +1671,14 @@ async def download_client_modpack(
     except UnsupportedPluginServerTypeError as exc:
         raise _unprocessable("unsupported_server_type") from exc
     if request.method != "HEAD":
-        # Begin the zip while a status can still be chosen: the first jar is opened on
-        # the stream's first iteration. An outage on a later jar aborts the download —
-        # the status is committed by then.
+        # Begin the zip while a status can still be chosen: every jar is looked for,
+        # and the first is opened, on the stream's first iteration. An outage on a
+        # later jar aborts the download — the status is committed by then.
         try:
             stream = await started(stream)
         except PluginCacheBlobNotFoundError as exc:
             # A plugin row whose cached jar is gone: the same 409
-            # the enable / disable / side routes answer for it. A missing later jar
-            # aborts the transfer, as an outage there does.
+            # the enable / disable / side routes answer for it.
             raise _jar_missing() from exc
         except PluginCacheStorageUnavailableError as exc:
             raise _service_unavailable("storage_unavailable") from exc
@@ -1761,10 +1760,10 @@ async def download_client_mrpack(
     The ``GET`` begins the pack before the headers, as the ``mods.zip`` download
     does, so these answer a status and no pack: ``502``
     ``catalog_upstream_failed`` when the Modrinth lookup fails, ``503``
-    ``catalog_unavailable`` when the loader version cannot be resolved, and, for
-    the first embedded jar, ``409`` ``plugin_jar_missing`` and ``503``
-    ``storage_unavailable``. A later embedded jar missing or unreachable closes
-    the connection before the pack's final chunk.
+    ``catalog_unavailable`` when the loader version cannot be resolved, ``409``
+    ``plugin_jar_missing`` when the cache lacks an embedded jar, and ``503``
+    ``storage_unavailable`` when it is down. An embedded jar that goes missing or
+    unreachable later closes the connection before the pack's final chunk.
 
     **Probe**: a ``HEAD`` answers with the ``GET``'s headers and no body. It
     resolves no loader, looks nothing up and opens no jar. Neither declares a

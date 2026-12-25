@@ -1451,6 +1451,10 @@ class _SpilledBytes:
         self._member = member
         self._read = 0
 
+    def seek(self, offset: int) -> int:
+        self._read = offset
+        return offset
+
     def read(self, size: int = -1) -> bytes:
         left = self._member.size - self._read
         wanted = left if size < 0 else min(size, left)

@@ -64,16 +64,14 @@ import logging
 import tarfile
 import uuid
 from collections.abc import (
-    AsyncGenerator,
     AsyncIterator,
     Awaitable,
     Callable,
     Mapping,
 )
-from contextlib import aclosing
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
-from typing import IO, BinaryIO, cast
+from typing import IO, BinaryIO
 
 from mc_server_dashboard_api.archive_member import (
     MAX_SERVER_PROPERTIES_BYTES,
@@ -111,6 +109,7 @@ from mc_server_dashboard_api.servers.application.platform_properties import (
     read_properties,
 )
 from mc_server_dashboard_api.servers.application.plugin_cache import (
+    holds_blob,
     ingest_into_cache,
 )
 from mc_server_dashboard_api.servers.application.plugin_manifest import (
@@ -159,7 +158,6 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidFilePathError,
     InvalidRetentionPolicyError,
     LifecycleLockLostError,
-    PluginCacheBlobNotFoundError,
     PluginCacheStorageUnavailableError,
     PluginReconcileIncompleteError,
     RestoredPropertiesTooLargeError,
@@ -1300,18 +1298,12 @@ async def _reconcile_plugins(
 
 
 async def _holds_blob(cache: PluginCacheStore, sha256: str) -> bool:
-    """Whether ``cache`` holds the blob ``sha256``, read to its first chunk only.
+    """Whether ``cache`` can serve the blob ``sha256``."""
 
-    A blob the cache does not hold, or cannot serve, is not held.
-    """
-
-    blob = cast("AsyncGenerator[bytes, None]", cache.open(sha256))
     try:
-        async with aclosing(blob):
-            await anext(blob, b"")
-    except (PluginCacheBlobNotFoundError, PluginCacheStorageUnavailableError):
+        return await holds_blob(cache, sha256)
+    except PluginCacheStorageUnavailableError:
         return False
-    return True
 
 
 async def _read_listed_jar(
