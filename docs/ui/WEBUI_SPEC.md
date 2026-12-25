@@ -2161,7 +2161,7 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   button beside it saves the same mods as `<server name>.mrpack`
   (`GET …/client-mods/mrpack`, #4990), with the same size cap and error toasts.
   A `503 catalog_unavailable`, the loader version the route could not resolve,
-  has its own toast rather than the Worker one. Either download answers
+  has its own toast. Either download answers
   `404 not_found` both when the server is gone and when the caller is no longer
   a member of its community, without telling them apart (REQUIREMENTS.md
   Section 6.4). Its toast says the server no longer exists or the user no
@@ -2385,9 +2385,9 @@ backend support; the tab body also self-guards with an "unsupported" notice).
 - **Database outages.** A 503 `database_unavailable`, which any request can
   answer while the API's database is down ([`AUTH_API.md`](../app/AUTH_API.md)
   Section 2), has one shared message that names the database and asks to try
-  again shortly. The Files, Players, Plugins and Backups tabs, whose bare 503
-  names the server agent, and the lifecycle toasts map it by reason first, so
-  the agent is not blamed; elsewhere it takes the page's generic message. The
+  again shortly. The Files, Players and Backups tabs, whose bare 503 names the
+  server agent, and the lifecycle toasts map it by reason first, so the agent is
+  not blamed, and the Plugins tab maps it too; elsewhere it takes the page's generic message. The
   client adds no retry of its own: a query retries a 5xx as any query does.
 - **Toast timing.** An error toast stays until it is dismissed or the session
   ends (Section 7.1), since many errors name a remedy to act on. Any other

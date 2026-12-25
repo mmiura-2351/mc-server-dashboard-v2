@@ -2141,8 +2141,8 @@ export const ja: Record<TranslationKey, string> = {
     "このサーバーはもう存在しないか、アクセスできなくなっています。",
   "plugins.error.jarMissing":
     "{noun}の保存済みファイルが見つかりません。{noun}を削除して、もう一度インストールしてください。",
-  "plugins.error.workerUnavailable":
-    "サーバーエージェントが切断されています。しばらくしてから再度お試しください。",
+  "plugins.error.noCacheStore":
+    "このダッシュボードのストレージには{noun}のキャッシュがないため、{nouns}のインストール・変更・ダウンロードはできません。プラットフォーム管理者に相談してください。",
   "plugins.error.storageUnavailable":
     "現在ストレージを利用できないため、操作を完了できませんでした。しばらくしてから再度お試しください。",
   "plugins.error.uploadBusy":
