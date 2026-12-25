@@ -1241,6 +1241,9 @@ export const ja: Record<TranslationKey, string> = {
     "backup_interval_hours は廃止されました。この上書きを削除し、サーバーの作成後に「スケジュール」で定期バックアップを設定してください。",
   "serverCreate.error.catalog_unavailable":
     "バージョンカタログに接続できないため、バージョンを確認できませんでした。しばらくしてからもう一度お試しください。",
+  // 507: the API's temporary directory is full.
+  "serverCreate.error.insufficient_storage":
+    "プラットフォームの一時ディスク領域が不足しているため、サーバーは作成されませんでした。プラットフォーム管理者に空き容量の確保を依頼してください。",
   "serverCreate.error.invalid_snapshot_interval":
     "snapshot_interval_seconds はこのフォームでは設定できません。この上書きを削除し、サーバーの作成後に「設定」で設定してください。",
   "serverCreate.genericError":
@@ -1724,6 +1727,7 @@ export const ja: Record<TranslationKey, string> = {
   "communitySettings.groups.nameEmpty": "グループ名を入力してください。",
   "communitySettings.groups.errNameTaken":
     "この名前のグループはすでに存在します。",
+  "communitySettings.groups.errInvalidName": "その名前は使用できません。",
   "communitySettings.groups.created": "グループを作成しました。",
   "communitySettings.groups.renameDialogTitle": "グループ名を変更",
   "communitySettings.groups.renameSubmit": "名前を保存",
@@ -2005,6 +2009,7 @@ export const ja: Record<TranslationKey, string> = {
 
   "admin.audit.filterCommunity": "コミュニティ",
   "admin.audit.filterCommunityAll": "すべてのコミュニティ",
+  "admin.audit.filterCommunityUnlisted": "一覧にないコミュニティ: {id}",
   "admin.audit.colCommunity": "コミュニティ",
   "admin.audit.communitiesTruncated":
     "{total} 件中、最初の {n} 件のコミュニティを表示しています。",

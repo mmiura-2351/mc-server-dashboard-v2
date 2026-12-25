@@ -79,6 +79,13 @@ export function AdminAuditPage() {
   const [urlFilters, applyFilters] = useFilterParams(FILTER_KEYS);
   const filters: AdminAuditFilters = { ...EMPTY, ...urlFilters };
   const [draft, setDraft] = useState<AdminAuditFilters>(filters);
+  // The community filtered by when the picker does not list it: a deleted one,
+  // or one past its page. Without an option it would show "All communities".
+  const unlistedCommunity =
+    communitiesQuery.isPending ||
+    communities?.some((c) => c.id === filters.community) === true
+      ? ""
+      : filters.community;
   // Page offset lives in `?offset=N` so Back restores the prior page.
   const [offset, setOffset] = useOffsetParam();
   const [actorError, setActorError] = useState(false);
@@ -131,6 +138,13 @@ export function AdminAuditPage() {
             }
           >
             <option value="">{t("admin.audit.filterCommunityAll")}</option>
+            {unlistedCommunity !== "" && (
+              <option value={unlistedCommunity}>
+                {t("admin.audit.filterCommunityUnlisted", {
+                  id: unlistedCommunity,
+                })}
+              </option>
+            )}
             {(communities ?? []).map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
