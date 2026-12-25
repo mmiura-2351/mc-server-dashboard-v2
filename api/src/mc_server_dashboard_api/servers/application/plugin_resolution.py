@@ -22,12 +22,15 @@ Classification of each required dependency:
   (``disabled_providers``); the user enables one, and apply never imports the dep.
   A disabled plugin's own requirements are judged against every plugin, enabled or
   not, as the validator judges them.
-  A plugin with side ``client`` meets only another ``client`` plugin's dep, as in
-  the validator: its jar is not on the server.
+  A dep has to be met wherever its requirer loads, as in the validator: a ``client``
+  plugin's jar is not on the server, and a ``server`` plugin's not on players'
+  machines. A ``both`` requirer loads in both.
 * ``needs_server_side`` -- a plugin on the server, or an import, requires the dep,
   and a ``client`` plugin is a copy of the mod to import, which apply would refuse
   beside it, or provides the dep when there is nothing to import. The entry names
-  those plugins (``client_providers``); the user sets the side of one.
+  those plugins (``client_providers``); the user sets the side of one to ``both``.
+* ``needs_client_side`` -- the same for a requirer that players load, and a ``server``
+  plugin (``server_providers``).
 * ``needs_other_version`` -- Modrinth has a version in range, but the mod is
   installed only at others, and apply would refuse the import beside them. The entry
   names the copies (``out_of_range_providers``); the user updates or replaces one.
@@ -78,6 +81,7 @@ from mc_server_dashboard_api.servers.application.catalog_deps import (
     has_catalog_project,
     incompatible_catalog_deps,
     loaded_together,
+    player_side,
     provided_set,
     provides_dependency,
     required_catalog_deps,
@@ -125,6 +129,7 @@ ResolutionStatus = Literal[
     "already_satisfied",
     "needs_enable",
     "needs_server_side",
+    "needs_client_side",
     "needs_other_version",
     "needs_import",
     "unresolvable",
@@ -168,6 +173,8 @@ class WillImport:
     on_server: bool = False
     """Whether a plugin on the server, or an import that goes there, requires it.
     Apply then installs it as ``both`` if ``side`` is ``client``."""
+    on_player: bool = False
+    """The same for players' machines, and a ``side`` of ``server``."""
 
 
 @dataclass(frozen=True)
@@ -221,7 +228,10 @@ class ResolutionEntry:
     provide it: enabling one meets the dep."""
     client_providers: tuple[str, ...] = ()
     """For a ``needs_server_side`` dep, the display names of the ``client`` plugins
-    that hold it: a side of ``server`` or ``both`` puts the jar on the server."""
+    that hold it: a side of ``both`` puts the jar on the server."""
+    server_providers: tuple[str, ...] = ()
+    """For a ``needs_client_side`` dep, the display names of the ``server`` plugins
+    that hold it: a side of ``both`` puts the jar in the client modpack."""
     out_of_range_providers: tuple[str, ...] = ()
     """For a ``needs_other_version`` dep, the display names of the installed copies
     whose version is not in ``required_range``."""
@@ -418,7 +428,9 @@ class _Found:
             version_id=version.version_id,
             slug=self.project.slug,
             version_number=version.version_number,
-            side=side_from_modrinth(self.project.client_side, self.project.server_side),
+            side="server"
+            if range_loader == "paper"
+            else side_from_modrinth(self.project.client_side, self.project.server_side),
         )
 
 
@@ -528,6 +540,8 @@ class _FrontierDep:
     """The id whose resolution surfaced this edge (``None`` at depth 0)."""
     slugs: tuple[str, ...] = ()
     """Every slug the installed plugins' catalog deps store for the project."""
+    on_player: bool = True
+    """For an import's edge, whether that import goes to players' machines."""
 
     @property
     def is_catalog_edge(self) -> bool:
@@ -554,6 +568,7 @@ class _FrontierDep:
         will_import: WillImport | None = None,
         disabled_providers: tuple[str, ...] = (),
         client_providers: tuple[str, ...] = (),
+        server_providers: tuple[str, ...] = (),
         out_of_range_providers: tuple[str, ...] = (),
     ) -> ResolutionEntry:
         """The plan entry that classifies the edge as ``status``."""
@@ -568,6 +583,7 @@ class _FrontierDep:
             required_by=self.required_by,
             disabled_providers=disabled_providers,
             client_providers=client_providers,
+            server_providers=server_providers,
             out_of_range_providers=out_of_range_providers,
         )
 
@@ -602,8 +618,7 @@ def _frontier_from_plugin(
 
 def _catalog_frontier(
     plugins: list[ServerPlugin],
-    provided: ProvidedSet,
-    on_server: ProvidedSet,
+    installed: _Installed,
     manifest_frontier: list[_FrontierDep],
 ) -> list[_FrontierDep]:
     """Depth-0 frontier entries for installed Modrinth plugins' catalog deps.
@@ -618,11 +633,9 @@ def _catalog_frontier(
     captured the same ``project_id`` is skipped, so a project needed via both a
     manifest dep and a catalog dep is planned once. For an enabled plugin's dep,
     only an enabled plugin counts as installed: one only disabled plugins have is
-    queued, and the walk classifies it ``needs_enable`` by the slugs it carries. A
-    ``client`` plugin's dep is looked up in ``provided``, any other's in
-    ``on_server``. A
-    project is matched by every slug any plugin stored for it, so which plugin
-    comes first changes nothing.
+    queued, and the walk classifies it ``needs_enable`` by the slugs it carries. It
+    has to be installed wherever the dep's plugin loads. A project is matched by every
+    slug any plugin stored for it, so which plugin comes first changes nothing.
     """
 
     slugs = catalog_dep_slugs(plugins)
@@ -633,11 +646,11 @@ def _catalog_frontier(
         for dep in required_catalog_deps(plugin):
             project_slugs = slugs.get(dep.project_id, ())
             if (
-                has_catalog_project(
-                    provided if plugin.side == "client" else on_server,
-                    dep.project_id,
-                    project_slugs,
-                    enabled=plugin.enabled,
+                all(
+                    has_catalog_project(
+                        provided, dep.project_id, project_slugs, enabled=plugin.enabled
+                    )
+                    for provided in installed.to(_need_of(plugin))
                 )
                 or dep.project_id in manifest_project_ids
                 or dep.project_id in seen
@@ -659,19 +672,25 @@ def _catalog_frontier(
 
 @dataclass(frozen=True)
 class _Installed:
-    """What a set of plugins provides to its ``client`` plugins, and to the others."""
+    """What a set of plugins provides, in all and in each place."""
 
     everywhere: ProvidedSet
     on_server: ProvidedSet
+    on_player: ProvidedSet
 
     @classmethod
     def of(cls, plugins: list[ServerPlugin]) -> _Installed:
-        return cls(provided_set(plugins), provided_set(server_side(plugins)))
+        return cls(
+            provided_set(plugins),
+            provided_set(server_side(plugins)),
+            provided_set(player_side(plugins)),
+        )
 
-    def to(self, need: _Need) -> ProvidedSet:
-        """The plugins that can meet ``need``."""
+    def to(self, need: _Need) -> list[ProvidedSet]:
+        """What can meet ``need`` in each place that its requirer loads."""
 
-        return self.on_server if need.on_server else self.everywhere
+        places = [self.on_server] if need.on_server else []
+        return places + ([self.on_player] if need.on_player else [])
 
 
 @dataclass(frozen=True)
@@ -681,15 +700,21 @@ class _Need:
     enabled: bool
     """Whether only an enabled provider counts: the requirer is enabled."""
     on_server: bool
-    """Whether a ``client`` provider does not count: the requirer is not ``client``."""
+    """Whether the requirer loads on the server: it is not ``client``."""
     on_player: bool
-    """Whether the requirer loads on a player's machine too: it is not ``server``."""
+    """Whether the requirer loads on a player's machine: it is not ``server``."""
     version_range: str = ""
 
 
-#: An import is enabled once installed, and is planned for the server. Its deps are
-#: catalog ones, which carry no range.
-_IMPORT_NEED = _Need(enabled=True, on_server=True, on_player=True)
+def _need_of(plugin: ServerPlugin, version_range: str = "") -> _Need:
+    """What ``plugin`` needs of a dep it requires in ``version_range``."""
+
+    return _Need(
+        plugin.enabled,
+        on_server=plugin.side != "client",
+        on_player=plugin.side != "server",
+        version_range=version_range,
+    )
 
 
 def _needs(
@@ -703,15 +728,10 @@ def _needs(
 
     needs: dict[tuple[DependencyKind, str], list[_Need]] = {}
     for plugin in sorted(plugins, key=lambda p: not p.enabled):
-        on_server, on_player = plugin.side != "client", plugin.side != "server"
         for edge in _frontier_from_plugin(plugin, depth=0, required_by=None):
-            needs.setdefault(edge.key, []).append(
-                _Need(plugin.enabled, on_server, on_player, edge.version_range)
-            )
+            needs.setdefault(edge.key, []).append(_need_of(plugin, edge.version_range))
         for dep in required_catalog_deps(plugin):
-            needs.setdefault(("catalog", dep.project_id), []).append(
-                _Need(plugin.enabled, on_server, on_player)
-            )
+            needs.setdefault(("catalog", dep.project_id), []).append(_need_of(plugin))
     return needs
 
 
@@ -756,7 +776,10 @@ def _unmet_needs(
     """
 
     def has(need: _Need, *, enabled: bool) -> bool:
-        return _has_dep(installed.to(need), dep, project, enabled=enabled)
+        return all(
+            _has_dep(provided, dep, project, enabled=enabled)
+            for provided in installed.to(need)
+        )
 
     if all(has(need, enabled=False) for need in needs) and not all(
         has(need, enabled=True) for need in needs if need.enabled
@@ -786,19 +809,22 @@ def _not_provided(
     any_enabled = any(need.enabled for need in needs)
 
     def is_met(need: _Need) -> bool:
-        provided = installed.to(need)
-        if not _has_dep(provided, dep, project, enabled=False):
+        places = installed.to(need)
+        if not all(_has_dep(place, dep, project, enabled=False) for place in places):
             return False
         if dep.is_catalog_edge or (any_enabled and not need.enabled):
             return True
-        return provided.satisfies(dep.identifier, [need.version_range], range_loader)
+        return all(
+            place.satisfies(dep.identifier, [need.version_range], range_loader)
+            for place in places
+        )
 
     unmet = [need for need in needs if not is_met(need)]
     if not dep.is_catalog_edge:
         enabled = [need for need in needs if need.enabled]
         for provided, together in (
             (installed.on_server, [need for need in enabled if need.on_server]),
-            (installed.everywhere, [need for need in enabled if need.on_player]),
+            (installed.on_player, [need for need in enabled if need.on_player]),
         ):
             ranges = [need.version_range for need in together]
             if together and not provided.satisfies(
@@ -838,16 +864,13 @@ def _installed_entry(
     """
 
     disabled_providers: tuple[str, ...] = ()
-    # The plugins on the server first: one of them meets every need.
-    for provided, server in (
-        (installed.on_server, True),
-        (installed.everywhere, False),
+    for provided, together in (
+        (installed.on_server, [need for need in needs if need.on_server]),
+        (installed.on_player, [need for need in needs if need.on_player]),
     ):
         if disabled_providers or not any(
-            need.enabled
-            and need.on_server is server
-            and not _has_dep(provided, dep, project, enabled=True)
-            for need in needs
+            need.enabled and not _has_dep(provided, dep, project, enabled=True)
+            for need in together
         ):
             continue
         if not dep.is_catalog_edge:
@@ -905,14 +928,14 @@ def _to_move(
     plugins: list[ServerPlugin],
     range_loader: str,
 ) -> list[ServerPlugin]:
-    """The ``client`` plugins among ``candidates`` that meet every need of the dep
-    once on the server, each by itself."""
+    """The ``client`` and ``server`` plugins among ``candidates`` that meet every need
+    of the dep once their side is ``both``, each by itself."""
 
     dep = missing.dep
     project = missing.found.project if missing.found else None
 
     def meets_all(plugin: ServerPlugin) -> bool:
-        if plugin.side != "client" or not _has_dep(
+        if plugin.side == "both" or not _has_dep(
             provided_set([plugin]), dep, project, enabled=False
         ):
             return False
@@ -925,6 +948,17 @@ def _to_move(
         )
 
     return [plugin for plugin in candidates if meets_all(plugin)]
+
+
+def _move_entry(dep: _FrontierDep, to_move: list[ServerPlugin]) -> ResolutionEntry:
+    """The entry for a dep that one of ``to_move`` meets once its side is ``both``.
+
+    The ``client`` ones are named if there are any: the server comes first.
+    """
+
+    if names := _names([plugin for plugin in to_move if plugin.side == "client"]):
+        return dep.entry("needs_server_side", client_providers=names)
+    return dep.entry("needs_client_side", server_providers=_names(to_move))
 
 
 def _missing_entry(
@@ -946,12 +980,15 @@ def _missing_entry(
     if (
         not to_move
         and will_import is not None
-        and _unmet_on_server(missing, plugins, range_loader)
-        and not server_side(copies)
+        and not (
+            server_side(copies)
+            if _unmet_on_server(missing, plugins, range_loader)
+            else player_side(copies)
+        )
     ):
         to_move = copies
     if to_move:
-        return dep.entry("needs_server_side", client_providers=_names(to_move))
+        return _move_entry(dep, to_move)
     if will_import is None:
         return dep.entry("unresolvable")
     if not copies:
@@ -970,7 +1007,7 @@ def _missing_entry(
         # Nor can it replace one: what is left is to move another plugin.
         to_move = _to_move(missing, plugins, plugins, range_loader)
         if to_move:
-            return dep.entry("needs_server_side", client_providers=_names(to_move))
+            return _move_entry(dep, to_move)
         return dep.entry("unresolvable")
     return dep.entry("needs_other_version", out_of_range_providers=_names(outside))
 
@@ -1110,13 +1147,18 @@ async def resolve_closure(
     frontier: list[_FrontierDep] = []
     for plugin in plugins:
         frontier.extend(_frontier_from_plugin(plugin, depth=0, required_by=None))
-    frontier.extend(
-        _catalog_frontier(plugins, installed.everywhere, installed.on_server, frontier)
-    )
+    frontier.extend(_catalog_frontier(plugins, installed, frontier))
 
     while frontier:
         next_frontier: list[_FrontierDep] = []
         level: list[ResolutionEntry | _Missing] = []
+        # An import is enabled once installed, and is planned for the server. Its deps
+        # are catalog ones, which carry no range.
+        import_needs = {
+            (dep.key, _Need(True, on_server=True, on_player=dep.on_player))
+            for dep in frontier
+            if dep.depth > 0
+        }
         for dep in frontier:
             requirers.setdefault(dep.key, set()).add(dep.required_by)
             if dep.key in visited:
@@ -1124,8 +1166,7 @@ async def resolve_closure(
             visited.add(dep.key)
 
             dep_needs = list(needs.get(dep.key, ()))
-            if dep.depth > 0:
-                dep_needs.append(_IMPORT_NEED)
+            dep_needs += [need for key, need in import_needs if key == dep.key]
             unmet = _unmet_needs(dep, dep_needs, installed, range_loader)
             if not unmet:
                 level.append(_installed_entry(dep, dep_needs, installed))
@@ -1169,7 +1210,7 @@ async def resolve_closure(
                     )
                 ]
                 if not impossible:
-                    # A ``client`` plugin is in each: does moving one meet the rest?
+                    # A plugin of one side is in each: does moving one meet the rest?
                     rest = _Missing(dep, dep_needs, unmet, found, copies, [], [])
                     to_move = _to_move(rest, plugins, plugins, range_loader)
                     break
@@ -1183,10 +1224,7 @@ async def resolve_closure(
             if to_move or not unmet:
                 if to_move:
                     moved = replace(dep, version_range=_joined(_ranges(unmet)))
-                    names = _names(to_move)
-                    level.append(
-                        moved.entry("needs_server_side", client_providers=names)
-                    )
+                    level.append(_move_entry(moved, to_move))
                 else:
                     entry = _installed_entry(dep, dep_needs, installed)
                     if entry.status == "needs_enable":
@@ -1250,6 +1288,8 @@ async def resolve_closure(
                     loader=loader,
                     mc_version=mc_version,
                     depth=entry.depth + 1,
+                    on_player=entry.will_import.side != "server"
+                    or any(need.on_player for need in item.needs),
                 )
                 next_frontier.extend(child_frontier)
                 import_incompatible_edges.extend(child_incompatible)
@@ -1284,6 +1324,7 @@ async def _frontier_from_will_import(
     loader: str,
     mc_version: str,
     depth: int,
+    on_player: bool,
 ) -> tuple[list[_FrontierDep], list[tuple[str, str]]]:
     """A ``will_import`` version's required deps (as frontier) and incompatible edges.
 
@@ -1315,6 +1356,7 @@ async def _frontier_from_will_import(
                     project_id=cdep.project_id,
                     depth=depth,
                     required_by=will.slug,
+                    on_player=on_player,
                 )
             )
         elif cdep.dependency_type == _INCOMPATIBLE_DEP_TYPE and cdep.project_id:
@@ -1322,16 +1364,24 @@ async def _frontier_from_will_import(
     return frontier, incompatible
 
 
-def _needed_on_server(
+@dataclass(frozen=True)
+class _Needed:
+    """The slugs of the imports that are needed in each place."""
+
+    on_server: set[str]
+    on_player: set[str]
+
+
+def _needed(
     entries: list[ResolutionEntry],
     needs: dict[tuple[DependencyKind, str], list[_Need]],
     requirers: dict[tuple[DependencyKind, str], set[str | None]],
     blocked: set[int],
-) -> set[str]:
-    """The slugs of the imports that are needed on the server.
+) -> _Needed:
+    """Where each import is needed.
 
-    An import needed by a ``client`` plugin alone goes where Modrinth says, and so
-    decides where the imports it requires are needed. A ``blocked`` one goes nowhere.
+    An import goes where Modrinth says, and where it is needed besides, and so decides
+    where the imports it requires are needed. A ``blocked`` one goes nowhere.
     """
 
     imports = [
@@ -1339,23 +1389,29 @@ def _needed_on_server(
         for idx, entry in enumerate(entries)
         if (will := entry.will_import) is not None
     ]
-    needed = {
-        will.slug
-        for _, will, key in imports
-        if any(need.on_server for need in needs.get(key, ()))
-    }
-    placed: set[str] = set()
-    while (
-        on_server := {
-            will.slug
-            for idx, will, _ in imports
-            if idx not in blocked and (will.side != "client" or will.slug in needed)
-        }
-        - placed
-    ):
-        placed |= on_server
-        needed |= {will.slug for _, will, key in imports if requirers[key] & on_server}
-    return needed
+
+    def in_place(needed: set[str], other_side: PluginSide) -> set[str]:
+        placed: set[str] = set()
+        while (
+            there := {
+                will.slug
+                for idx, will, _ in imports
+                if idx not in blocked
+                and (will.side != other_side or will.slug in needed)
+            }
+            - placed
+        ):
+            placed |= there
+            needed |= {will.slug for _, will, key in imports if requirers[key] & there}
+        return needed
+
+    direct = [
+        (will.slug, need) for _, will, key in imports for need in needs.get(key, ())
+    ]
+    return _Needed(
+        in_place({slug for slug, need in direct if need.on_server}, "client"),
+        in_place({slug for slug, need in direct if need.on_player}, "server"),
+    )
 
 
 def _block_and_prune(
@@ -1390,22 +1446,21 @@ def _block_and_prune(
     the other imports go, which can change conflict detection for other mods, so this
     iterates to a fixpoint. Returns the entries with ``blocked`` set on every
     conflicting/orphaned one, ``conflicting`` on every conflicting one, and
-    ``on_server`` on each import that is needed there.
+    ``on_server`` and ``on_player`` on each import that is needed there.
     """
 
     on_server, on_player = loaded_together(plugins)
 
-    def clashing(blocked: set[int], needed: set[str]) -> set[int]:
-        """The imports that conflict where they go, when ``needed`` are the slugs
-        needed on the server."""
+    def clashing(blocked: set[int], needed: _Needed) -> set[int]:
+        """The imports that conflict where they go."""
 
         off_server, off_player = set(blocked), set(blocked)
         for idx, entry in enumerate(entries):
             if (will := entry.will_import) is None:
                 continue
-            if will.side == "client" and will.slug not in needed:
+            if will.side == "client" and will.slug not in needed.on_server:
                 off_server.add(idx)
-            if will.side == "server":
+            if will.side == "server" and will.slug not in needed.on_player:
                 off_player.add(idx)
         return {
             idx
@@ -1423,20 +1478,27 @@ def _block_and_prune(
     blocked = _with_orphans(entries, set(), requirers)
     conflicting: set[int] = set()
     while True:
-        needed = _needed_on_server(entries, needs, requirers, blocked)
+        needed = _needed(entries, needs, requirers, blocked)
         found = clashing(blocked, needed)
         if not found:
             break
-        # One may be on the server only for others that are blocked with it. It is
-        # judged again without them.
+        # One may be in a place only for others that are blocked with it. It is judged
+        # again without them.
         gone = _with_orphans(entries, blocked | found, requirers)
-        without = _needed_on_server(entries, needs, requirers, gone)
+        without = _needed(entries, needs, requirers, gone)
         found = found & clashing(blocked, without) or found
         conflicting |= found
         blocked = _with_orphans(entries, blocked | found, requirers)
 
     entries = [
-        replace(entry, will_import=replace(will, on_server=will.slug in needed))
+        replace(
+            entry,
+            will_import=replace(
+                will,
+                on_server=will.slug in needed.on_server,
+                on_player=will.slug in needed.on_player,
+            ),
+        )
         if (will := entry.will_import) is not None
         else entry
         for entry in entries
@@ -1650,6 +1712,7 @@ def _replace_entry_blocked(
         conflicting=conflicting,
         disabled_providers=entry.disabled_providers,
         client_providers=entry.client_providers,
+        server_providers=entry.server_providers,
         out_of_range_providers=entry.out_of_range_providers,
         exclusive_ranges=entry.exclusive_ranges,
     )
@@ -1771,6 +1834,7 @@ class ApplyPluginResolution:
                     installed_by=applied_by,
                     refuse_installed_mod_id=True,
                     on_server=wi.on_server,
+                    on_player=wi.on_player,
                 )
             except (
                 CatalogUpstreamFailedError,

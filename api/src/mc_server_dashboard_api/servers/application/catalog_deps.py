@@ -10,7 +10,9 @@ both namespaces: the manifest ids with their versions, and the catalog project
 ids, each also as the subset an enabled plugin provides. The validator, the
 resolver and the Dependencies expander all read it. The validator and the resolver
 judge a ``server`` or ``both`` plugin's requirements against the plugins
-:func:`server_side` keeps, since a ``client`` plugin's jar is not on the server.
+:func:`server_side` keeps, since a ``client`` plugin's jar is not on the server, and a
+``client`` or ``both`` plugin's against those :func:`player_side` keeps, since the
+client modpack leaves a ``server`` plugin out.
 
 A required catalog dep is satisfied when some installed plugin has a matching
 ``source_project_id``, or when the dep project's id, or its slug as any
@@ -230,6 +232,12 @@ def server_side(plugins: list[ServerPlugin]) -> list[ServerPlugin]:
     return [plugin for plugin in plugins if plugin.side != "client"]
 
 
+def player_side(plugins: list[ServerPlugin]) -> list[ServerPlugin]:
+    """The plugins whose side is not ``server``: those the client modpack carries."""
+
+    return [plugin for plugin in plugins if plugin.side != "server"]
+
+
 def loaded_together(
     plugins: list[ServerPlugin],
 ) -> tuple[list[ServerPlugin], list[ServerPlugin]]:
@@ -240,7 +248,7 @@ def loaded_together(
     """
 
     enabled = [plugin for plugin in plugins if plugin.enabled]
-    return server_side(enabled), [p for p in enabled if p.side != "server"]
+    return server_side(enabled), player_side(enabled)
 
 
 def provided_set(plugins: list[ServerPlugin]) -> ProvidedSet:

@@ -1164,6 +1164,14 @@ function PluginResolveModal({
         .flatMap((e) => e.client_providers),
     ),
   ];
+  // Installed, but left out of the client modpack: likewise once each.
+  const toClientSide = [
+    ...new Set(
+      entries
+        .filter((e) => e.status === "needs_client_side" && !e.blocked)
+        .flatMap((e) => e.server_providers),
+    ),
+  ];
   const wrongVersion = entries.filter(
     (e) => e.status === "needs_other_version" && !e.blocked,
   );
@@ -1187,6 +1195,7 @@ function PluginResolveModal({
             unresolvable.length === 0 &&
             toEnable.length === 0 &&
             toServerSide.length === 0 &&
+            toClientSide.length === 0 &&
             wrongVersion.length === 0 && (
               <p className="field-hint">{t("plugins.resolve.nothing")}</p>
             )}
@@ -1284,6 +1293,22 @@ function PluginResolveModal({
               <ul>
                 {toServerSide.map((label) => (
                   <li key={`server-side-${label}`} className="field-hint warn">
+                    {t("plugins.resolve.needsServerSideItem").replace(
+                      "{plugin}",
+                      () => label,
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {toClientSide.length > 0 && (
+            <section>
+              <h4>{t("plugins.resolve.needsClientSideHeading")}</h4>
+              <ul>
+                {toClientSide.map((label) => (
+                  <li key={`client-side-${label}`} className="field-hint warn">
                     {t("plugins.resolve.needsServerSideItem").replace(
                       "{plugin}",
                       () => label,

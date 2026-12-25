@@ -1145,35 +1145,43 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("names a client-side plugin that must be put on the server", async () => {
-    mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
-    mockApi.post.mockResolvedValue({
-      entries: ["fabric-api", "P7dR8mSH"].map((dep_identifier) => ({
-        dep_identifier,
-        required_range: "",
-        status: "needs_server_side",
-        will_import: null,
-        depth: 0,
-        required_by: null,
-        blocked: false,
-        disabled_providers: [],
-        client_providers: ["Fabric API"],
-      })),
-      validation: EMPTY_VALIDATION,
-    });
-    renderTab();
+  it.each([
+    ["needs_server_side", "Installed for the client only"],
+    ["needs_client_side", "Installed for the server only"],
+  ])(
+    "names a plugin that must be put on both sides: %s",
+    async (status, heading) => {
+      mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
+      mockApi.post.mockResolvedValue({
+        entries: ["fabric-api", "P7dR8mSH"].map((dep_identifier) => ({
+          dep_identifier,
+          required_range: "",
+          status,
+          will_import: null,
+          depth: 0,
+          required_by: null,
+          blocked: false,
+          disabled_providers: [],
+          client_providers:
+            status === "needs_server_side" ? ["Fabric API"] : [],
+          server_providers:
+            status === "needs_client_side" ? ["Fabric API"] : [],
+        })),
+        validation: EMPTY_VALIDATION,
+      });
+      renderTab();
 
-    fireEvent.click(await screen.findByText("Resolve dependencies"));
+      fireEvent.click(await screen.findByText("Resolve dependencies"));
 
-    expect(
-      await screen.findAllByText(
-        "Fabric API — set Runs on to Server or Both in the list.",
-      ),
-    ).toHaveLength(1);
-    expect(
-      screen.queryByText(t("plugins.resolve.nothing")),
-    ).not.toBeInTheDocument();
-  });
+      expect(await screen.findByText(heading)).toBeInTheDocument();
+      expect(
+        screen.getAllByText("Fabric API — set Runs on to Both in the list."),
+      ).toHaveLength(1);
+      expect(
+        screen.queryByText(t("plugins.resolve.nothing")),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it("shows the range of a requirer no version meets beside the import", async () => {
     mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });

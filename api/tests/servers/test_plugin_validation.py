@@ -478,6 +478,39 @@ class TestCopiesOfOneId:
             ("old", True),
         ]
 
+    @pytest.mark.parametrize("on_modrinth", [False, True])
+    @pytest.mark.parametrize(
+        ("side", "provides", "missing"),
+        [
+            ("client", ["lib"], True),
+            ("both", ["lib"], True),
+            ("server", ["lib"], False),
+            ("client", ["bundle", "lib"], True),
+        ],
+        ids=["client", "both", "server", "nested"],
+    )
+    def test_a_server_plugin_is_not_there_for_players(
+        self, side: PluginSide, provides: list[str], missing: bool, on_modrinth: bool
+    ) -> None:
+        app = _plugin(
+            mod_identifier="app",
+            dependencies=[] if on_modrinth else [_needs("lib", "")],
+        )
+        if on_modrinth:
+            app = replace(
+                app,
+                source=PluginSource.MODRINTH,
+                catalog_dependencies=[{"project_id": "lib", "required": True}],
+            )
+        lib = _plugin(mod_identifier=provides[0], provides=provides[1:])
+        result = validate_plugin_set(
+            server_type="fabric",
+            mc_version="1.21",
+            plugins=[replace(app, side=side), replace(lib, side="server")],
+        )
+
+        assert len(result.missing_deps + result.missing_catalog_deps) == missing
+
     def test_requirers_that_load_apart_may_have_a_copy_each(self) -> None:
         old = _plugin(mod_identifier="old", dependencies=[_needs("lib", "<2.0.0")])
         new = _plugin(mod_identifier="new", dependencies=[_needs("lib", ">=2.0.0")])
