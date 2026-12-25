@@ -1416,8 +1416,35 @@ class TestResolveCatalogDeps:
                 for dep in ("fabric-api", "P7dR8mSH")
             }
 
+    @pytest.mark.parametrize(
+        ("enabled_side", "disabled", "named"),
+        [
+            pytest.param(
+                "both",
+                [("1.5.0", "both"), ("2.0.0", "both")],
+                ["lib 2.0.0"],
+                id="on-both",
+            ),
+            # The server's one disabled copy is not in the range.
+            pytest.param(
+                "server",
+                [("1.5.0", "both"), ("3.0.0", "client")],
+                ["lib 3.0.0"],
+                id="for-players-only",
+            ),
+            pytest.param(
+                "both",
+                [("2.0.0", "server"), ("3.0.0", "client")],
+                ["lib 2.0.0", "lib 3.0.0"],
+                id="one-for-each-place",
+            ),
+        ],
+    )
     async def test_a_disabled_copy_in_range_is_enabled_beside_one_that_is_not(
         self,
+        enabled_side: PluginSide,
+        disabled: list[tuple[str, PluginSide]],
+        named: list[str],
     ) -> None:
         server = _server()
         app = _plugin(
@@ -1426,18 +1453,17 @@ class TestResolveCatalogDeps:
             dependencies=[_dep("lib", version_range=">=2.0.0")],
         )
         libs = [
-            _plugin(
-                server_id=server.id,
-                mod_identifier="lib",
-                version=version,
-                display_name=f"lib {version}",
-                enabled=enabled,
+            replace(
+                _plugin(
+                    server_id=server.id,
+                    mod_identifier="lib",
+                    version=version,
+                    display_name=f"lib {version}",
+                    enabled=version == "1.0.0",
+                ),
+                side=side,
             )
-            for version, enabled in (
-                ("1.0.0", True),
-                ("1.5.0", False),
-                ("2.0.0", False),
-            )
+            for version, side in [("1.0.0", enabled_side), *disabled]
         ]
 
         plan = await resolve_closure(
@@ -1448,7 +1474,7 @@ class TestResolveCatalogDeps:
         )
 
         assert [(e.status, e.disabled_providers) for e in plan.entries] == [
-            ("needs_enable", ("lib 2.0.0",))
+            ("needs_enable", tuple(named))
         ]
 
     @pytest.mark.parametrize("order", [1, -1], ids=["old-first", "app-first"])

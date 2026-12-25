@@ -864,28 +864,42 @@ def _installed_entry(
     ``needs_enable`` when the enabled requirers are not met by an enabled copy.
     """
 
-    disabled_providers: tuple[str, ...] = ()
+    # For each place that no enabled copy meets, the plugins to enable.
+    in_range: list[tuple[str, ...]] = []
+    out_of_range: list[str] = []
     for provided, together in (
         (installed.on_server, [need for need in needs if need.on_server]),
         (installed.on_player, [need for need in needs if need.on_player]),
     ):
         ranges = [need.version_range for need in together if need.enabled]
-        if disabled_providers or not ranges:
+        if not ranges:
             continue
-        if not dep.is_catalog_edge:
-            if not provided.satisfies(
-                dep.identifier, ranges, range_loader, enabled=True
-            ):
-                disabled_providers = provided.disabled_in(
-                    dep.identifier, ranges, range_loader
+        if dep.is_catalog_edge:
+            if _has_dep(provided, dep, project, enabled=True):
+                continue
+            names = provided.disabled_providers(dep.identifier, dep.slugs)
+            if project is not None:
+                names += provided.disabled_providers(
+                    project.project_id, (project.slug,)
                 )
-            continue
-        if _has_dep(provided, dep, project, enabled=True):
-            continue
-        names = provided.disabled_providers(dep.identifier, dep.slugs)
-        if project is not None:
-            names += provided.disabled_providers(project.project_id, (project.slug,))
-        disabled_providers = tuple(dict.fromkeys(names))
+        else:
+            if provided.satisfies(dep.identifier, ranges, range_loader, enabled=True):
+                continue
+            names = provided.disabled_in(dep.identifier, ranges, range_loader)
+            out_of_range += provided.disabled_by_id.get(dep.identifier, ())
+        if names:
+            in_range.append(names)
+    # One that is in range in each of those places does for all of them.
+    everywhere = [
+        name
+        for name in dict.fromkeys(name for names in in_range for name in names)
+        if all(name in names for names in in_range)
+    ]
+    disabled_providers = tuple(
+        dict.fromkeys(
+            everywhere or [name for names in in_range for name in names] or out_of_range
+        )
+    )
     return dep.entry(
         "needs_enable" if disabled_providers else "already_satisfied",
         disabled_providers=disabled_providers,
