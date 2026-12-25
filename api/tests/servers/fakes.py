@@ -60,6 +60,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandStatus,
     ControlPlane,
     FileEdit,
+    NoWorkerState,
     PinnedWorkerState,
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
@@ -2600,6 +2601,8 @@ class FakeControlPlane(ControlPlane):
         # The edits each start and restart carried, in dispatch order.
         self.start_edits: list[tuple[FileEdit, ...]] = []
         self.restart_edits: list[tuple[FileEdit, ...]] = []
+        # What an unpinned placement answers while ``place_to`` is ``None``.
+        self.no_worker_state = NoWorkerState.NOT_CONNECTED
 
     async def place(
         self,
@@ -2608,7 +2611,7 @@ class FakeControlPlane(ControlPlane):
         memory_limit_mb: int | None = None,
         committed_by_worker: dict[WorkerId, CommittedResources] | None = None,
         pinned_worker_id: WorkerId | None = None,
-    ) -> WorkerId | PinnedWorkerState | None:
+    ) -> WorkerId | PinnedWorkerState | NoWorkerState:
         # Record the resource-aware placement inputs so a test can assert the use case
         # summed the committed accounting and forwarded the request's memory; the
         # placement decision itself stays the configured stub. Record the reservation so
@@ -2617,8 +2620,9 @@ class FakeControlPlane(ControlPlane):
         self.place_committed_by_worker = committed_by_worker or {}
         if pinned_worker_id is not None and pinned_worker_id in self._pin_refusals:
             return self._pin_refusals[pinned_worker_id]
-        if self._place_to is not None:
-            self.reserved.append((self._place_to, server_id))
+        if self._place_to is None:
+            return self.no_worker_state
+        self.reserved.append((self._place_to, server_id))
         return self._place_to
 
     def is_worker_connected(self, *, worker_id: WorkerId) -> bool:
@@ -2827,7 +2831,7 @@ class PlacementSequenceControlPlane(FakeControlPlane):
         memory_limit_mb: int | None = None,
         committed_by_worker: dict[WorkerId, CommittedResources] | None = None,
         pinned_worker_id: WorkerId | None = None,
-    ) -> WorkerId | PinnedWorkerState | None:
+    ) -> WorkerId | PinnedWorkerState | NoWorkerState:
         chosen = await super().place(
             server_id=server_id,
             memory_limit_mb=memory_limit_mb,

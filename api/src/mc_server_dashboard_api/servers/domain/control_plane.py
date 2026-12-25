@@ -136,6 +136,28 @@ class PinnedWorkerState(enum.Enum):
     FULL = "full"
 
 
+class NoWorkerState(enum.Enum):
+    """Why no Worker can take a server that is not pinned.
+
+    The value is the ``worker_state`` member of a start's 503
+    ``no_eligible_worker`` (AUTH_API.md Section 2). It is about the Workers that have
+    registered with this API process so far, so any of these clears once one that
+    can take the server connects, as after an API restart.
+    """
+
+    # No Worker takes placements: none has finished registering with this API
+    # process, or their sessions are gone.
+    NOT_CONNECTED = "not_connected"
+    # The same, but one or more connected Workers are drained.
+    DRAINING = "draining"
+    # Every Worker that takes placements is at its advertised server cap, and one or
+    # more would have the memory the server declares with nothing running.
+    AT_SERVER_CAP = "at_server_cap"
+    # One or more have a free slot, but none of those the memory the server
+    # declares. Or none would have it with nothing running, whatever their slots.
+    INSUFFICIENT_MEMORY = "insufficient_memory"
+
+
 class HeldServerWorkerNotConnectedError(WorkerUnavailableError):
     """A stop of a server held by a refused final snapshot found its Worker gone.
 
@@ -320,8 +342,8 @@ class ControlPlane(abc.ABC):
         memory_limit_mb: int | None,
         committed_by_worker: dict[WorkerId, CommittedResources],
         pinned_worker_id: WorkerId | None = None,
-    ) -> WorkerId | PinnedWorkerState | None:
-        """Choose an eligible Worker, or ``None`` if none.
+    ) -> WorkerId | PinnedWorkerState | NoWorkerState:
+        """Choose an eligible Worker, or say why there is none.
 
         Resource-aware placement: ``memory_limit_mb`` is the server's memory request
         (``None`` = unset, not memory-gated), and ``committed_by_worker`` is the
@@ -338,14 +360,15 @@ class ControlPlane(abc.ABC):
         the lifecycle commit) or release it (:meth:`release_reservation` if the
         commit is lost).
 
-        ``None`` is the typed no-eligible-worker outcome (FR-WRK-3); the use case
-        maps it to a transport error rather than treating placement failure as
-        an exception. No reservation is made when ``None`` is returned.
+        A :class:`NoWorkerState` is the typed no-eligible-worker outcome (FR-WRK-3),
+        and says why; the use case maps it to a transport error rather than treating
+        placement failure as an exception. No reservation is made then.
 
         ``pinned_worker_id`` is the server's pin. When it is set,
         only that Worker is considered, in the same await-free section, and a
         :class:`PinnedWorkerState` says why it cannot take the server; nothing
-        is reserved then either. ``None`` is never returned for a pinned server.
+        is reserved then either. A :class:`NoWorkerState` is never returned for a
+        pinned server.
         """
 
     @abc.abstractmethod
