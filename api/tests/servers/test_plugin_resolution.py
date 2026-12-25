@@ -2257,6 +2257,83 @@ class TestResolveIncompatibleCatalogEdges:
             "b": (True, True),
         }
 
+    @pytest.mark.parametrize(
+        ("side", "other"),
+        [
+            pytest.param("server", "client", id="on-the-server"),
+            pytest.param("client", "server", id="on-players-machines"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        "needed",
+        [
+            # Only x puts q in the place where brk breaks it. x and y rule each other
+            # out, so q is not there.
+            pytest.param("q", id="needed-elsewhere"),
+            # Nothing but x needs q, so q is there with a conflict or not at all: it
+            # does not count against z.
+            pytest.param("z", id="needed-by-x-alone"),
+        ],
+    )
+    async def test_an_import_in_place_only_for_another_is_judged_with_that_one(
+        self, needed: str, side: PluginSide, other: PluginSide
+    ) -> None:
+        server = _server()
+        installed: list[tuple[str, PluginSide, dict[str, object]]] = [
+            ("brk", side, _dep("q", conflict=True)),
+            ("m0", "both", _dep("x")),
+            ("m1", "both", _dep("y")),
+            ("m2", other, _dep(needed)),
+        ]
+        plugins = [
+            replace(
+                _plugin(server_id=server.id, mod_identifier=mod_id, dependencies=[dep]),
+                side=runs_on,
+            )
+            for mod_id, runs_on, dep in installed
+        ]
+        catalog = FakeCatalogProvider()
+        for slug, target, dependency_type in (
+            ("x", "Q", "required"),
+            ("y", "X", "incompatible"),
+            ("z", "Q", "incompatible"),
+            ("q", None, ""),
+        ):
+            catalog.seed_project(
+                replace(
+                    _project(project_id=slug.upper(), slug=slug),
+                    client_side="unsupported"
+                    if (slug, side) == ("q", "client")
+                    else "required",
+                    server_side="unsupported"
+                    if (slug, side) == ("q", "server")
+                    else "required",
+                ),
+                versions=[
+                    _version(
+                        version_id=slug,
+                        dependencies=[
+                            CatalogDependency(
+                                version_id=None,
+                                project_id=target,
+                                dependency_type=dependency_type,
+                            )
+                        ]
+                        if target
+                        else [],
+                    )
+                ],
+            )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=plugins,
+            catalog=catalog,
+        )
+
+        assert [e.dep_identifier for e in plan.entries if not e.blocked] == [needed]
+
     @pytest.mark.parametrize("on_modrinth", [False, True])
     @pytest.mark.parametrize(
         ("side", "enabled", "client_side", "server_side", "blocked"),
