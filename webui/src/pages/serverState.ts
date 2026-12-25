@@ -37,9 +37,10 @@ export function normalizeState(state: string): ObservedState {
 }
 
 /**
- * Whether a state is mid-transition (pill blinks; stop and restart held). Start
- * is not held by it: the API's start guard does not read the observed state
- * (see {@link startRefusal}).
+ * Whether a state is mid-transition. The pill blinks, and restart is held, as
+ * is stop except where {@link actionApplies} offers it. Start is not held by
+ * it: the API's start guard does not read the observed state (see
+ * {@link startRefusal}).
  */
 export function isTransitional(state: ObservedState): boolean {
   return state === "starting" || state === "stopping" || state === "restarting";
@@ -310,24 +311,29 @@ export function startRefusal(
 }
 
 /**
- * Whether stop or restart applies to the current observed state. While
- * transitional, neither applies; otherwise both need a running server. Start
- * has its own rule, {@link startRefusal}.
+ * Whether stop or restart applies to the current observed state. Start has its
+ * own rule, {@link startRefusal}.
  *
- * Under a running intent, stop also applies to a crashed or unknown server, and
- * restart to an unknown one. Restart does not apply to a crashed one: the
+ * Under a running intent with a Worker `assigned`, stop applies whatever the
+ * server reads, since the API's stop does not read the observed state: a server
+ * still starting, which can take a whole Forge install, one stopping for a
+ * restart, a crashed or unknown one, and a stopped one. That last is a start
+ * its Worker kept without launching it: Start is refused there, and the stop is
+ * how the operator gives the start up. The API stops it on the Worker and
+ * releases the server.
+ *
+ * With no Worker `assigned` (a start the reconciler has yet to place) stop
+ * applies to a stopped, crashed or unknown server: the API withdraws the
+ * intent, with no Worker to tell. Not to a running or transitional one: the
+ * stopped intent would keep that reading, with no Worker to report otherwise,
+ * and nothing converges that.
+ *
+ * Restart applies to a running or unknown server. Not to a crashed one: the
  * Worker holds no live instance, so the API refuses it (409
- * `server_not_running`). With no Worker `assigned` (a start the reconciler has
- * yet to place) stop applies to a stopped, crashed or unknown server: the API
- * withdraws the intent, with no Worker to tell. Not to a running one: the
- * stopped intent would keep reading running, with no Worker to report
- * otherwise, and nothing converges that. With a Worker `assigned` stop also
- * applies to a stopped server: a start that Worker kept without launching it
- * reads stopped there, Start is refused, and the stop is how the operator gives
- * the start up. The API stops it on the Worker and releases the server.
+ * `server_not_running`).
  *
  * Under a stopped intent, stop applies exactly while a Worker is still
- * `assigned`: the API then runs the convergence the reconciler would (a drain
+ * `assigned` and the server is not transitional: the API then runs the convergence the reconciler would (a drain
  * still running, or a stop left half-done), and refuses it with no Worker.
  * Restart never applies there: the API restarts only under a running intent and
  * refuses a stopped one (409 `invalid_transition`), even while the process
@@ -340,6 +346,9 @@ export function actionApplies(
   desired?: string,
   assigned?: boolean,
 ): boolean {
+  if (action === "stop" && desired === "running" && assigned === true) {
+    return true;
+  }
   if (isTransitional(state)) {
     return false;
   }
@@ -357,9 +366,6 @@ export function actionApplies(
   }
   if (desired === "running" && state === "crashed") {
     return action === "stop";
-  }
-  if (desired === "running" && state === "stopped") {
-    return action === "stop" && assigned === true;
   }
   return state === "running";
 }
