@@ -722,6 +722,25 @@ describe("Step 2 — resource allocation (#715)", () => {
     ).toBeInTheDocument();
   });
 
+  it("names the operator's maximum beside a default, too (#5675)", async () => {
+    mockApi.get.mockImplementation((path: string) => {
+      if (path === "/api/meta") {
+        return Promise.resolve(
+          meta({ default_memory_limit_mb: 2048, max_memory_limit_mb: 4096 }),
+        );
+      }
+      return defaultGet(path);
+    });
+    renderPage();
+    await reachConfigStep();
+    const field = screen.getByLabelText(t("serverCreate.memoryLimitLabel"));
+    await waitFor(() => expect(field).toHaveValue(2048));
+    fireEvent.change(field, { target: { value: "8192" } });
+    expect(screen.getByText(/leave blank for the default/)).toHaveTextContent(
+      "between 512 and 4096 MiB",
+    );
+  });
+
   // A blank field takes the operator default at create when one is set, else
   // runs under the operator max, else with no limit. The placeholder and hint
   // say which.
