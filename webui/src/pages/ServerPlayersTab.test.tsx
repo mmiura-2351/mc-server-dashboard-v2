@@ -375,6 +375,30 @@ describe("ServerPlayersTab", () => {
     ).toBeInTheDocument();
   });
 
+  it("says that a deleted group is gone and stops offering it (#5714)", async () => {
+    routeGet({
+      attached: [],
+      community: [group({ id: "g2", name: "Builders" })],
+    });
+    mockApi.put.mockImplementation(() => {
+      routeGet({ attached: [], community: [] });
+      return Promise.reject(new ApiError(404, { reason: "not_found" }));
+    });
+    renderTab();
+    await openPlayers();
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("players.attach") }),
+    );
+
+    expect(
+      await screen.findByText(t("communitySettings.groups.attachmentGone")),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText(t("players.attachNoGroups")),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Builders")).not.toBeInTheDocument();
+  });
+
   it("routes a 403 on detach through onForbidden (named-permission toast)", async () => {
     routeGet({
       attached: [group({ id: "g1", name: "Admins" })],
