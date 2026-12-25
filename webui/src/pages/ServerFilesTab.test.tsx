@@ -6847,15 +6847,17 @@ describe("ServerFilesTab overwrite confirmation", () => {
     );
   }
 
-  it("lists a file a running drop stored, and asks before an upload replaces it (#5626)", async () => {
-    await openReadme();
+  it("lists a file a running drop stored, and asks before an upload replaces it, whatever listing lands meanwhile (#5626)", async () => {
+    const { queryClient } = await openReadme();
     await dropWithOneStored();
-
+    // A read sent before the file was stored answers without it.
+    await act(() =>
+      queryClient.invalidateQueries({ queryKey: ["files", "list"] }),
+    );
     expect(
-      [...document.querySelectorAll(".file-tree button.file-name")].map((row) =>
-        row.getAttribute("title"),
-      ),
-    ).toEqual(["a.zip", "new.txt", "readme.txt"]);
+      await screen.findByRole("button", { name: /new\.txt/ }),
+    ).toBeInTheDocument();
+
     menuItem("a.zip", "files.contextMenu.upload");
     fireEvent.change(screen.getByLabelText(t("files.contextMenu.upload")), {
       target: { files: [new File(["2"], "new.txt")] },
@@ -6864,6 +6866,44 @@ describe("ServerFilesTab overwrite confirmation", () => {
       await screen.findByText(t("files.overwrite.body", { name: "new.txt" })),
     ).toBeInTheDocument();
     expect(mockPostFormWithProgress).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks before a second drop merges into a folder a running drop is filling (#5626)", async () => {
+    await openReadme();
+    mockPostFormWithProgress.mockReturnValue(new Promise(() => {}));
+    const drop = () => {
+      const folder = new MockDataTransfer();
+      let read = false;
+      folder.addFile(new File([], ""), {
+        isFile: false,
+        isDirectory: true,
+        name: "my-folder",
+        createReader: () => ({
+          readEntries: (cb) => {
+            const entry = {
+              isFile: true,
+              isDirectory: false,
+              name: "aa.txt",
+              file: (resolve: (f: File) => void) =>
+                resolve(new File(["a"], "aa.txt")),
+            };
+            const entries = read ? [] : [entry];
+            read = true;
+            cb(entries);
+          },
+        }),
+      });
+      fireEvent.drop(document.querySelector(".file-tree") as HTMLElement, {
+        dataTransfer: folder,
+      });
+    };
+    drop();
+    await waitFor(() => expect(mockPostFormWithProgress).toHaveBeenCalled());
+
+    drop();
+    expect(
+      await screen.findByText(t("files.overwrite.body", { name: "my-folder" })),
+    ).toBeInTheDocument();
   });
 
   it("asks before a running paste replaces a file a drop stored meanwhile (#5626)", async () => {

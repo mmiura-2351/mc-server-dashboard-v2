@@ -585,15 +585,64 @@ export function ServerFilesTab({
     );
   };
 
+  // What the drops and pastes of this tab have stored, by path. A batch reads the
+  // listing again only when it ends, and a read sent before that may answer
+  // without a file stored since. So these are listed too, and the overwrite
+  // checks count them, until a read sent after their batch ended has answered.
+  const storedRef = useRef(new Map<string, StoredEntry>());
+  const [storedVersion, setStoredVersion] = useState(0);
+  const storedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const addStored = useCallback((path: string, entry: StoredEntry) => {
+    storedRef.current.set(path, entry);
+    // The list is drawn again for many small files at once, not for each.
+    storedTimer.current ??= setTimeout(() => {
+      storedTimer.current = null;
+      setStoredVersion((version) => version + 1);
+    }, 200);
+  }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: storedVersion stands for the content of storedRef
+  const withStored = useCallback(
+    (listing: DirListing): DirListing => {
+      const entries = new Map(listing.entries.map((e) => [e.name, e]));
+      let added = false;
+      for (const [path, { kind, size }] of storedRef.current) {
+        const name = path.split("/").at(-1) ?? path;
+        if (joinPath(dir, name) !== path) continue;
+        if (kind === "directory" && entries.has(name)) continue;
+        entries.set(name, { name, kind, size });
+        added = true;
+      }
+      if (!added) return listing;
+      // In the API's order.
+      return {
+        ...listing,
+        entries: [...entries.values()].sort((a, b) =>
+          a.name < b.name ? -1 : 1,
+        ),
+      };
+    },
+    [dir, storedVersion],
+  );
+
   const listKey = fileListKey(communityId, server.id, dir);
   const listing = useQuery({
     queryKey: listKey,
     enabled: canRead && !held,
-    queryFn: ({ signal }) =>
-      api.get(
+    queryFn: async ({ signal }) => {
+      const ended = [...storedRef.current].filter(([, e]) => e.batch.ended);
+      const answer = (await api.get(
         `${filesBase(communityId, server.id)}?path=${encodeURIComponent(dir)}&list=true` as never,
         { signal },
-      ) as Promise<DirListing>,
+      )) as DirListing;
+      for (const [path, entry] of ended) {
+        if (parentDir(path) === dir && storedRef.current.get(path) === entry) {
+          storedRef.current.delete(path);
+          setStoredVersion((version) => version + 1);
+        }
+      }
+      return answer;
+    },
+    select: withStored,
   });
   const listingState = classifyQueryResult(listing);
 
@@ -698,6 +747,10 @@ export function ServerFilesTab({
     setDeletedHits((hits) => [...hits, ...paths]);
     const taken = (p: string) =>
       paths.some((path) => p === path || p.startsWith(`${path}/`));
+    for (const path of storedRef.current.keys()) {
+      if (taken(path)) storedRef.current.delete(path);
+    }
+    setStoredVersion((version) => version + 1);
     setSelected((current) => new Set([...current].filter((p) => !taken(p))));
     if (openFile !== null && taken(openFile)) {
       guardedClose();
@@ -736,26 +789,26 @@ export function ServerFilesTab({
     [queryClient, communityId, serverId],
   );
 
-  // Called as each file of a drop or a paste is stored. The listing is read again
-  // only when all of them are, and until then an upload over this one has to ask
-  // too, so it is listed at once, in the API's order.
-  const onStored = useCallback(
-    (folder: string, { name, size }: File) => {
-      queryClient.setQueryData<DirListing>(
-        fileListKey(communityId, serverId, folder),
-        (listing) =>
-          listing && {
-            ...listing,
-            entries: [
-              ...listing.entries.filter((e) => e.name !== name),
-              { name, kind: "file" as const, size },
-            ].sort((a, b) => (a.name < b.name ? -1 : 1)),
-          },
-      );
-      const path = joinPath(folder, name);
-      onWritten((written) => written === path);
-    },
-    [queryClient, communityId, serverId, onWritten],
+  /** Whether `folder` holds a `name` of that kind. `entries` is its listing as
+   * the caller saw it, for when it is no longer cached. */
+  const exists = useCallback(
+    (
+      folder: string,
+      name: string,
+      kind: StoredEntry["kind"],
+      entries: DirEntry[],
+    ) =>
+      storedRef.current.get(joinPath(folder, name))?.kind === kind ||
+      (
+        queryClient.getQueryData<DirListing>(
+          fileListKey(communityId, serverId, folder),
+        )?.entries ?? entries
+      ).some(
+        (e) =>
+          e.name === name &&
+          (e.kind === "directory") === (kind === "directory"),
+      ),
+    [queryClient, communityId, serverId],
   );
 
   const [uploadPreparing, setUploadPreparing] = useState(false);
@@ -982,14 +1035,9 @@ export function ServerFilesTab({
       // A dropped folder with the name of one in the current listing asks
       // before its files are merged into it.
       if (droppedDirs.length > 0) {
-        const existingDirNames = new Set(
-          listingEntries
-            .filter((e) => e.kind === "directory")
-            .map((e) => e.name),
-        );
         const conflictingFolders = droppedDirs
           .map((d) => d.name)
-          .filter((name) => existingDirNames.has(name));
+          .filter((name) => exists(dir, name, "directory", listingEntries));
 
         if (conflictingFolders.length > 0) {
           setUploadPreparing(false);
@@ -1021,12 +1069,9 @@ export function ServerFilesTab({
       // Ask about each file that lands in the current directory over one of its
       // name. Files inside a dropped folder are not checked one by one: the
       // check above asks about the folder as a whole.
-      const existingNames = new Set(
-        listingEntries.filter((e) => e.kind !== "directory").map((e) => e.name),
-      );
       const rootConflicts = filesToUpload.filter(
         ({ file, targetDir }) =>
-          targetDir === dir && existingNames.has(file.name),
+          targetDir === dir && exists(dir, file.name, "file", listingEntries),
       );
       const hasMultipleConflicts = rootConflicts.length > 1;
       let overwriteAll = false;
@@ -1034,7 +1079,10 @@ export function ServerFilesTab({
       const skippedFiles = new Set<File>();
 
       for (const { file, targetDir } of filesToUpload) {
-        if (targetDir === dir && existingNames.has(file.name)) {
+        if (
+          targetDir === dir &&
+          exists(dir, file.name, "file", listingEntries)
+        ) {
           if (skipAll) {
             skippedFiles.add(file);
             continue;
@@ -1073,6 +1121,14 @@ export function ServerFilesTab({
         return;
       }
 
+      const stored: StoredBatch = { ended: false };
+      // The folder on screen is listed already. The ones above `path` are created
+      // with it.
+      const addStoredFolder = (path: string) => {
+        for (let p = path; p !== dir; p = parentDir(p)) {
+          addStored(p, { kind: "directory", size: 0, batch: stored });
+        }
+      };
       // The folders are created only now, so an answer that sends nothing leaves
       // the server as it was.
       const hasDirectories = droppedDirs.length > 0;
@@ -1088,6 +1144,7 @@ export function ServerFilesTab({
                 { community_id: communityId, server_id: serverId },
               )}?path=${encodeURIComponent(dirPath)}` as never,
             );
+            addStoredFolder(dirPath);
           } catch {
             // An existing folder is no error here. A failure that matters
             // fails the uploads into the folder too, and they report it.
@@ -1157,7 +1214,10 @@ export function ServerFilesTab({
           );
           cumulativeLoaded += requestBytes;
           uploaded++;
-          onStored(targetDir, file);
+          addStoredFolder(targetDir);
+          const path = joinPath(targetDir, file.name);
+          addStored(path, { kind: "file", size: file.size, batch: stored });
+          onWritten((written) => written === path);
         } catch (error) {
           if (!isUploadAbortError(error)) onErrorRef.current(error);
           break;
@@ -1175,6 +1235,7 @@ export function ServerFilesTab({
           "success",
         );
       }
+      stored.ended = true;
       if (uploaded > 0 || hasDirectories) refetchListRef.current();
     },
     [
@@ -1183,8 +1244,10 @@ export function ServerFilesTab({
       communityId,
       serverId,
       showToast,
-      onStored,
+      onWritten,
       askOverwrite,
+      exists,
+      addStored,
     ],
   );
 
@@ -1287,18 +1350,13 @@ export function ServerFilesTab({
       showToast(t("files.error.folderNotListed"), "error");
       return;
     }
-    // Looked up for each file: a drop beside this paste may store one meanwhile.
-    const exists = (name: string) =>
-      (
-        queryClient.getQueryData<DirListing>(
-          fileListKey(communityId, serverId, dir),
-        ) ?? listing.data
-      )?.entries.some((e) => e.kind !== "directory" && e.name === name);
+    const { entries } = listing.data;
+    const stored: StoredBatch = { ended: false };
     const total = clipboard.length;
     let pasted = 0;
     for (const srcPath of clipboard) {
       const name = srcPath.split("/").at(-1) ?? srcPath;
-      if (exists(name)) {
+      if (exists(dir, name, "file", entries)) {
         const { action } = await askOverwrite(name);
         if (action === "cancel") break; // what is pasted already stays
         if (action === "skip") continue;
@@ -1329,7 +1387,9 @@ export function ServerFilesTab({
           ),
         );
         pasted++;
-        onStored(dir, file);
+        const path = joinPath(dir, name);
+        addStored(path, { kind: "file", size: file.size, batch: stored });
+        onWritten((written) => written === path);
       } catch (error) {
         if (isUploadAbortError(error)) break; // what is pasted already stays
         if (error instanceof DownloadTooLargeError) {
@@ -1344,6 +1404,7 @@ export function ServerFilesTab({
         }
       }
     }
+    stored.ended = true;
     if (pasted > 0) {
       showToast(
         total === 1
@@ -1656,10 +1717,8 @@ export function ServerFilesTab({
               }}
               onPaste={() => void pasteFilesRef.current()}
               onBeforeUpload={async (fileName) => {
-                const exists = (listing.data?.entries ?? []).some(
-                  (e) => e.kind !== "directory" && e.name === fileName,
-                );
-                if (!exists) return true;
+                const entries = listing.data?.entries ?? [];
+                if (!exists(dir, fileName, "file", entries)) return true;
                 const { action } = await askOverwrite(fileName);
                 return action === "overwrite";
               }}
@@ -1832,6 +1891,18 @@ export function ServerFilesTab({
       )}
     </section>
   );
+}
+
+/** A drop or a paste of files. */
+interface StoredBatch {
+  ended: boolean;
+}
+
+/** A file that a batch stored, or a folder that it created. */
+interface StoredEntry {
+  kind: "file" | "directory";
+  size: number;
+  batch: StoredBatch;
 }
 
 interface OverwriteAnswer {
