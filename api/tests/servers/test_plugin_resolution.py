@@ -599,7 +599,8 @@ async def test_a_plugin_set_is_not_checked_on_the_event_loop(
     )
 
     assert len(threads) == 3
-    assert threading.main_thread() not in threads
+    # Nor on the default executor, which every storage call shares.
+    assert all(thread.name.startswith("plugin-check") for thread in threads)
 
 
 class TestResolvePluginDependencies:

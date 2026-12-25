@@ -36,6 +36,7 @@ from mc_server_dashboard_api.servers.application.plugin_manifest import (
 )
 from mc_server_dashboard_api.servers.application.plugin_validation import (
     PluginValidation,
+    run_plugin_check,
     validate_plugin_set,
 )
 from mc_server_dashboard_api.servers.application.spooled_upload import (
@@ -614,7 +615,7 @@ class ValidatePluginSet:
             content_dir_for_server_type(server.server_type)
             plugins = await self.uow.plugins.list_for_server(server_id)
         # In a thread, so that a costly set does not hold the event loop.
-        return await asyncio.to_thread(
+        return await run_plugin_check(
             validate_plugin_set,
             server_type=server.server_type.value,
             mc_version=server.mc_version,

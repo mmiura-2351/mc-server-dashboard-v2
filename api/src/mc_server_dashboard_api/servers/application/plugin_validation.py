@@ -57,8 +57,12 @@ Pure: no I/O. The use case calls it and attaches the result.
 
 from __future__ import annotations
 
+import asyncio
+import functools
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from typing import TypeVar
 
 from mc_server_dashboard_api.servers.application.catalog_deps import (
     ProvidedSet,
@@ -184,6 +188,30 @@ class PluginValidation:
     version_unsatisfied: list[VersionUnsatisfied] = field(default_factory=list)
     conflicts: list[Conflict] = field(default_factory=list)
     mc_mismatch: list[McMismatch] = field(default_factory=list)
+
+
+# The checks of a crafted plugin set can take many seconds each. On asyncio's shared
+# default executor, a few of them would take every worker from the storage calls and all
+# else that runs there. One thread: the checks are pure Python, so a second one would
+# finish no more of them, and would slow the event loop.
+_PLUGIN_CHECK_EXECUTOR = ThreadPoolExecutor(
+    max_workers=1, thread_name_prefix="plugin-check"
+)
+
+_T = TypeVar("_T")
+
+
+async def run_plugin_check(
+    func: Callable[..., _T], /, *args: object, **kwargs: object
+) -> _T:
+    """Run a check of a plugin set, or a step of Resolve, on a pool of its own.
+
+    A cancelled call stops waiting at once. One already running runs on to its end.
+    """
+
+    return await asyncio.get_running_loop().run_in_executor(
+        _PLUGIN_CHECK_EXECUTOR, functools.partial(func, *args, **kwargs)
+    )
 
 
 def validate_plugin_set(

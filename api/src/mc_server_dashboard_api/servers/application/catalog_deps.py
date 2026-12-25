@@ -112,8 +112,9 @@ MAX_VERSIONS_PER_ID = 8
 
 # The dependency ranges and Minecraft versions of one server are compared up to this
 # many characters in all, each text on one id counted once. A compare takes up to a
-# microsecond a character for each of the id's versions, so this bounds a check to
-# about a second. A range takes some 8 characters, and a mod has a handful.
+# microsecond a character for each of the id's versions, so comparing them all once
+# takes about half a second. The rest of a check is not bounded by this: it also grows
+# with the ids that the plugins provide. Two large real packs take about 4,000.
 MAX_SERVER_RANGE_CHARS = 64 * 1024
 
 

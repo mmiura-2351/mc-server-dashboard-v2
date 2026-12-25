@@ -99,6 +99,7 @@ from mc_server_dashboard_api.servers.application.plugin_validation import (
     PluginValidation,
     _loader_dialect,
     met_breaks,
+    run_plugin_check,
     validate_plugin_set,
 )
 from mc_server_dashboard_api.servers.application.version_range import (
@@ -1354,7 +1355,7 @@ async def resolve_closure(
     )
     located: dict[tuple[DependencyKind, str], _Found] | None = None
     while True:
-        step = await asyncio.to_thread(_next_step, walk, located)
+        step = await run_plugin_check(_next_step, walk, located)
         if isinstance(step, ResolutionPlan):
             return step
         located = await _find_projects(
