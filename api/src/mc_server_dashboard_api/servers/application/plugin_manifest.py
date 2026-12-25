@@ -209,6 +209,11 @@ class ParsedManifest:
     Forge/NeoForge ``[[mods]]`` entry after the first, whose
     ``[[dependencies.<id>]]`` join the first's in ``dependencies``.
 
+    ``aliases`` maps a mod in a Fabric or Quilt jar, the jar's own or a nested one, to
+    the ids that its descriptor declares, if it declares any. ``None`` is not known:
+    another loader's jar, one for clients or for servers only, or one whose copies of
+    one mod declare different ids.
+
     ``provided_versions`` maps the jar's own id and each id in ``provides`` to the
     versions declared for it: Fabric ``version``, Quilt ``quilt_loader.version``,
     the Forge/NeoForge ``[[mods]]`` entry's ``version``, whose
@@ -223,6 +228,7 @@ class ParsedManifest:
 
     mod_identifier: str
     provides: list[str] = field(default_factory=list)
+    aliases: dict[str, list[str]] | None = None
     provided_versions: dict[str, list[str]] = field(default_factory=dict)
     mc_versions: list[str] = field(default_factory=list)
     dependencies: list[dict[str, object]] = field(default_factory=list)
@@ -529,15 +535,21 @@ def _with_nested(
     provides = list(manifest.provides)
     listed = {manifest.mod_identifier, *provides}
     versions: dict[str, dict[str, None] | None] = {}
+    declared: dict[str, set[frozenset[str]]] = {}
     for mod in (manifest, *nested):
+        declared.setdefault(mod.mod_identifier, set()).add(frozenset(mod.provides))
         for pid in (mod.mod_identifier, *mod.provides):
             if pid not in listed:
                 listed.add(pid)
                 provides.append(pid)
             add_copy(versions, pid, mod.provided_versions.get(pid))
+    aliases = {pid: sorted(*ids) for pid, ids in declared.items() if len(ids) == 1}
     return replace(
         manifest,
         provides=provides,
+        aliases={pid: ids for pid, ids in aliases.items() if ids}
+        if manifest.aliases is not None and len(aliases) == len(declared)
+        else None,
         provided_versions={
             pid: list(known) for pid, known in versions.items() if known is not None
         },
@@ -585,13 +597,17 @@ def _parse_fabric(raw: str) -> ParsedManifest | None:
         )
 
     provides = _str_list(data.get("provides"))
+    side = _fabric_side(data.get("environment"))
+    aliases = {mod_id: provides} if provides else {}
     return ParsedManifest(
         mod_identifier=mod_id,
         provides=provides,
+        # The loader skips a jar outside its environment, whatever side it is set to.
+        aliases=aliases if side == "both" else None,
         provided_versions=_versions(data.get("version"), mod_id, provides),
         mc_versions=_fabric_mc_versions(depends.get("minecraft")),
         dependencies=dependencies,
-        side=_fabric_side(data.get("environment")),
+        side=side,
     )
 
 
@@ -641,6 +657,7 @@ def _parse_quilt(raw: str) -> ParsedManifest | None:
     return ParsedManifest(
         mod_identifier=mod_id,
         provides=provides,
+        aliases={mod_id: provides} if provides else {},
         provided_versions=_versions(loader.get("version"), mod_id, provides),
         mc_versions=mc_versions,
         dependencies=dependencies,
@@ -878,8 +895,8 @@ def stored_manifest(manifest: ParsedManifest) -> ParsedManifest:
     otherwise ``provides``, ``dependencies`` and ``mc_versions`` within their caps
     (:func:`_kept_provides`, :func:`_kept_dependencies`,
     :func:`capped_dependencies`, :func:`_kept_mc_versions`), and
-    ``provided_versions`` within its budget (:func:`_within_budget`), with no
-    entry for an id left out of ``provides``.
+    ``provided_versions`` within its budget (:func:`_within_budget`). Neither it nor
+    ``aliases`` has an id left out of ``provides``.
     """
 
     if kept_mod_identifier(manifest.mod_identifier) is None:
@@ -895,6 +912,7 @@ def stored_manifest(manifest: ParsedManifest) -> ParsedManifest:
         replace(
             manifest,
             provides=provides,
+            aliases=_kept_aliases(manifest.aliases, left_out),
             provided_versions={
                 pid: versions
                 for pid, versions in manifest.provided_versions.items()
@@ -904,6 +922,20 @@ def stored_manifest(manifest: ParsedManifest) -> ParsedManifest:
             mc_versions=_kept_mc_versions(manifest.mc_versions, jar=jar),
         )
     )
+
+
+def _kept_aliases(
+    aliases: dict[str, list[str]] | None, left_out: set[str]
+) -> dict[str, list[str]] | None:
+    """``aliases`` without the ids ``left_out``, or ``None``, not known, when it takes
+    more than ``_MAX_PROVIDES_BYTES``."""
+
+    if aliases is None or len(json.dumps(aliases)) > _MAX_PROVIDES_BYTES:
+        return None
+    return {
+        mod_id: [pid for pid in ids if pid not in left_out]
+        for mod_id, ids in aliases.items()
+    }
 
 
 def _jar_name(mod_identifier: str | None) -> str:

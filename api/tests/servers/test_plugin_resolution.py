@@ -1647,6 +1647,56 @@ class TestResolveCatalogDeps:
             for e in plan.entries
         ] == [("needs_server_side", ("Client lib",), ())]
 
+    @pytest.mark.parametrize("version", ["1.0.0", "3.0.0"])
+    async def test_a_jar_that_holds_a_dep_is_replaced_by_one_for_all_beside_it(
+        self, version: str
+    ) -> None:
+        # bundle declares lib. No one version of it does for both cli and srv.
+        server = _server()
+        requirers: list[tuple[str, PluginSide, str]] = [
+            ("cli", "client", ">=2.0.0"),
+            ("srv", "server", "<2.0.0"),
+        ]
+        cli, srv = (
+            replace(
+                _plugin(
+                    server_id=server.id,
+                    mod_identifier=mod_id,
+                    dependencies=[_dep("lib", version_range=version_range)],
+                ),
+                side=side,
+            )
+            for mod_id, side, version_range in requirers
+        )
+        bundle = replace(
+            _plugin(
+                server_id=server.id,
+                mod_identifier="bundle",
+                version=version,
+                provides=["lib"],
+            ),
+            aliases={"bundle": ["lib"]},
+        )
+        catalog = FakeCatalogProvider()
+        catalog.seed_project(
+            _project(project_id="LIB", slug="lib"),
+            versions=[
+                _version(version_id=number, version_number=number)
+                for number in ("1.0.0", "3.0.0")
+            ],
+        )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=[cli, srv, bundle],
+            catalog=catalog,
+        )
+
+        assert [
+            (e.status, e.required_range, e.exclusive_ranges) for e in plan.entries
+        ] == [("unresolvable", "<2.0.0 & >=2.0.0", True)]
+
     @pytest.mark.parametrize("break_range", [">=2.0.0", ">=3.0.0"])
     @pytest.mark.parametrize(
         ("mod_id", "version", "state", "status"),

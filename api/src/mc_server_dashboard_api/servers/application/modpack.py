@@ -893,6 +893,7 @@ def _row(
         updated_at=now,
         mod_identifier=jar.manifest.mod_identifier or None,
         provides=jar.manifest.provides,
+        aliases=jar.manifest.aliases,
         provided_versions=jar.manifest.provided_versions,
         dependencies=jar.manifest.dependencies,
         mc_versions=jar.manifest.mc_versions,

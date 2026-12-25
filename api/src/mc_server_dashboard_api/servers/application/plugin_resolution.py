@@ -32,7 +32,8 @@ Classification of each required dependency:
 * ``needs_client_side`` -- the same for a requirer that players load, and a ``server``
   plugin (``server_providers``).
 * ``needs_other_version`` -- Modrinth has a version in range, but the mod is
-  installed only at others, and apply would refuse the import beside them. The entry
+  installed only at others, and apply would refuse the import beside them, or the
+  loader would, beside a jar that holds the mod's id (``aliases``). The entry
   names the copies (``out_of_range_providers``); the user updates or replaces one.
 * ``needs_import`` -- the id is missing from (or unsatisfiable by) the installed
   set, and Modrinth has a version compatible with the server's loader, MC
@@ -912,6 +913,33 @@ def _copies_of_project(
     ]
 
 
+def _holders(
+    plugins: list[ServerPlugin],
+    dep: _FrontierDep,
+    unmet: list[_Need],
+    installed: _Installed,
+    range_loader: str,
+) -> list[ServerPlugin]:
+    """The plugins that hold a manifest dep at versions ``unmet`` cannot use.
+
+    The loader loads no separate copy of the dep beside one (``ProvidedSet.held_by``).
+    """
+
+    if dep.is_catalog_edge:
+        return []
+    holders = {
+        plugin_id
+        for provided, needs in (
+            (installed.on_server, [need for need in unmet if need.on_server]),
+            (installed.on_player, [need for need in unmet if need.on_player]),
+        )
+        if needs
+        and not provided.satisfies(dep.identifier, _ranges(needs), range_loader)
+        for plugin_id in provided.held_by.get(dep.identifier, ())
+    }
+    return [plugin for plugin in plugins if plugin.id in holders]
+
+
 @dataclass(frozen=True)
 class _Missing:
     """A dep that the installed plugins do not meet, before its version is picked."""
@@ -922,6 +950,8 @@ class _Missing:
     found: _Found | None
     copies: list[ServerPlugin]
     """The installed copies of the project found."""
+    holders: list[ServerPlugin]
+    """The plugins that keep a separate copy of the dep out (:func:`_holders`)."""
     ranges: list[str]
     """What a version must be in to stand in for ``copies``: the ranges that no
     other installed plugin meets."""
@@ -999,13 +1029,14 @@ def _missing_entry(
         return _move_entry(dep, to_move)
     if will_import is None:
         return dep.entry("unresolvable")
-    if not copies:
+    in_the_way = [*copies, *(p for p in missing.holders if p not in copies)]
+    if not in_the_way:
         return dep.entry("needs_import", will_import=will_import)
     # An import cannot stand beside a copy: the user puts it in the copy's place.
     # That helps only where the copy's jar provides the dep.
     outside = [
         plugin
-        for plugin in copies
+        for plugin in in_the_way
         if dep.identifier in (plugin.mod_identifier, *plugin.provides)
         and not provided_set([plugin]).satisfies(
             dep.identifier, missing.ranges, range_loader
@@ -1319,7 +1350,7 @@ async def resolve_closure(
                 ]
                 if not impossible:
                     # A plugin of one side is in each: does moving one meet the rest?
-                    rest = _Missing(dep, dep_needs, unmet, found, copies, [], [])
+                    rest = _Missing(dep, dep_needs, unmet, found, copies, [], [], [])
                     to_move = _to_move(rest, plugins, plugins, range_loader)
                     break
                 left_out = sorted({*left_out, *impossible})
@@ -1347,13 +1378,32 @@ async def resolve_closure(
                 if copies
                 else unmet
             )
+            holders = _holders(plugins, dep, unmet, installed, range_loader)
+            if found is not None and holders:
+                # A new version of a holder meets every requirer that loads beside it.
+                beside = [
+                    need
+                    for need in dep_needs
+                    if (need.on_server and server_side(holders))
+                    or (need.on_player and player_side(holders))
+                ]
+                ranges = sorted({*ranges, *_ranges(beside)})
             if found is not None:
                 project_ranges.setdefault(found.project.project_id, set()).update(
                     ranges
                 )
             dep = replace(dep, version_range=_joined(ranges))
             level.append(
-                _Missing(dep, dep_needs, unmet, found, copies, ranges, left_out)
+                _Missing(
+                    dep,
+                    dep_needs,
+                    unmet,
+                    found,
+                    copies,
+                    holders,
+                    ranges,
+                    left_out,
+                )
             )
 
         for item in level:
