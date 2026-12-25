@@ -490,6 +490,7 @@ def test_an_upstream_failure_answers_a_status_and_no_pack(
 def test_an_embedded_jar_missing_from_the_cache_is_409() -> None:
     env = _env()
     _mod(env, 1, "own.jar", b"own-bytes", side="client", cached=False)
+    _mod(env, 0, "held.jar", b"held-bytes", side="both")
 
     resp = _client(env).get(env.url)
 

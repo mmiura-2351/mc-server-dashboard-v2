@@ -108,8 +108,8 @@ class DownloadClientMrpack:
     and looks each client jar's SHA-512 up on the catalog, in bulk; neither is
     stored, so each download runs both. A jar the catalog hosts is listed in
     the index (:func:`.mrpack.write_client_pack`), and the others are read from
-    the cache into the pack, the index last. So the loader, the lookup and the
-    first embedded jar all fail before the stream's first chunk:
+    the cache into the pack, the index last. So the loader, the lookup and an
+    embedded jar the cache lacks all fail before the stream's first chunk:
     :class:`~.version_validator.CatalogUnavailableError`,
     :class:`CatalogUpstreamFailedError` and the cache's errors.
     """
