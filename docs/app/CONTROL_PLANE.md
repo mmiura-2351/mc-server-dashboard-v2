@@ -1782,7 +1782,7 @@ events such as a heartbeat).
 |---|---|---|
 | `StatusChange` | Observed server-state transition; the Worker reports observed state, the API holds desired state. Carries a free-text `detail` and, for a crash the Worker can explain, a typed `crash_reason` (below). | FR-SRV-4, FR-MON-1 |
 | `LogLine` | One line of server console output (stdout/stderr). | FR-MON-2 |
-| `Metrics` | Basic runtime metrics (CPU, memory, player count, and the connected players' names; best-effort). Both come from the server's `list` reply. `player_names` is set, empty when nobody is online, only when the names split on `, ` into exactly `player_count` names of 1 to 128 bytes of UTF-8 without a control character; it then holds the first 100. Otherwise it is unset and the count is sent alone. | FR-MON-3 |
+| `Metrics` | Basic runtime metrics (CPU, memory, player count, and the connected players' names; best-effort). Both come from the server's `list` reply, or, where a plugin on a Paper server replaced that command with a reply the Worker reads no count in (EssentialsX), from `minecraft:list`, the vanilla command. `player_names` is set, empty when nobody is online, only when the names split on `, ` into exactly `player_count` names of 1 to 128 bytes of UTF-8 without a control character; it then holds the first 100. Otherwise it is unset and the count is sent alone. | FR-MON-3 |
 | `Heartbeat` | Periodic liveness signal. | FR-WRK-2 |
 
 `CrashReason` classifies a `CRASHED` transition, so a client can show a specific
