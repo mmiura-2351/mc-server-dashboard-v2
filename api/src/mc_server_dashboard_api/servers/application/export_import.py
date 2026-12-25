@@ -295,7 +295,7 @@ _NO_SERVER_YET = ServerId(uuid.UUID(int=0))
 _EXPORT_TRIMS: tuple[dict[str, object], ...] = (
     {"provided_versions": {}, "aliases": None},
     {"dependencies": [], "mc_versions": []},
-    {"mod_identifier": None, "provides": [], "mod_sides": {}},
+    {"mod_identifier": None, "provides": [], "mod_sides": None},
 )
 
 # The values each enum field of an exported plugin entry may hold, when present: the
@@ -1428,9 +1428,10 @@ class ImportServer:
             )
         ):
             raise InvalidExportMetadataError("plugin aliases has the wrong shape")
-        sides = raw.get("mod_sides", {})
-        if not isinstance(sides, dict) or not all(
-            side in get_args(PluginSide) for side in sides.values()
+        sides = raw.get("mod_sides")
+        if sides is not None and not (
+            isinstance(sides, dict)
+            and all(side in get_args(PluginSide) for side in sides.values())
         ):
             raise InvalidExportMetadataError("plugin mod_sides has the wrong shape")
         versions = raw.get("provided_versions", {})
@@ -2322,7 +2323,7 @@ def _deserialize_plugin(
             mod_identifier=raw.get("mod_identifier") or "",  # type: ignore[arg-type]
             provides=raw.get("provides", []),  # type: ignore[arg-type]
             aliases=raw.get("aliases"),  # type: ignore[arg-type]
-            mod_sides=raw.get("mod_sides", {}),  # type: ignore[arg-type]
+            mod_sides=raw.get("mod_sides"),  # type: ignore[arg-type]
             provided_versions=raw.get("provided_versions", {}),  # type: ignore[arg-type]
             mc_versions=raw.get("mc_versions", []),  # type: ignore[arg-type]
             dependencies=raw.get("dependencies", []),  # type: ignore[arg-type]

@@ -5,8 +5,8 @@ than the jar's ``environment``. Fabric Loader skips a mod outside its own enviro
 the jar's or a nested one, before it reads the jars nested in it, so ``mod_sides`` keeps
 what each mod says.
 
-Existing rows keep NULL, read as no exclusion, until their jar is ingested again. No
-backfill: the jars are in the plugin cache, which a migration does not read.
+Existing rows keep NULL, not known, until their jar is ingested again. No backfill: the
+jars are in the plugin cache, which a migration does not read.
 
 Revision ID: 0064_plugin_mod_sides
 Revises: 0063_plugin_aliases

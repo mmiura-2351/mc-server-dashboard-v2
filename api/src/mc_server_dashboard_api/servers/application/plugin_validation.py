@@ -69,6 +69,7 @@ from mc_server_dashboard_api.servers.application.catalog_deps import (
     loads_on_server,
     player_side,
     provided_set,
+    provided_together,
     provides_dependency,
     required_catalog_deps,
     server_side,
@@ -431,14 +432,16 @@ def _conflicts(plugins: list[ServerPlugin], loader: str) -> list[Conflict]:
     places = [
         (
             {plugin.id for plugin in loaded},
-            met_breaks(loaded, provided_set(loaded), loader),
+            met_breaks(loaded, provided, loader),
             {
                 plugin.source_project_id: _name(plugin)
                 for plugin in loaded
                 if plugin.source_project_id is not None
             },
         )
-        for loaded in loaded_together(plugins)
+        for loaded, provided in zip(
+            loaded_together(plugins), provided_together(plugins), strict=True
+        )
     ]
     findings: list[Conflict] = []
     for plugin in plugins:

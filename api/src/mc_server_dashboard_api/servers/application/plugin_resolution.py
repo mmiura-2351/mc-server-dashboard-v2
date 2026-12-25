@@ -86,6 +86,7 @@ from mc_server_dashboard_api.servers.application.catalog_deps import (
     loads_on_server,
     player_side,
     provided_set,
+    provided_together,
     provides_dependency,
     required_catalog_deps,
     server_side,
@@ -1101,8 +1102,10 @@ def _leaves_break(
     def met(plugins: list[ServerPlugin]) -> set[tuple[int, tuple[str, str]]]:
         return {
             (place, edge)
-            for place, loaded in enumerate(loaded_together(plugins))
-            for edge in met_breaks(loaded, provided_set(loaded), range_loader)
+            for place, (loaded, provided) in enumerate(
+                zip(loaded_together(plugins), provided_together(plugins), strict=True)
+            )
+            for edge in met_breaks(loaded, provided, range_loader)
         }
 
     after = [changed if other is plugin else other for other in plugins]
@@ -1612,6 +1615,7 @@ def _block_and_prune(
 
     on_server, on_player = loaded_together(plugins)
     installed_projects = provided_set(on_server + on_player).project_ids
+    from_server, from_player = provided_together(plugins)
     with_installed = [
         edge
         for edge in import_incompatible_edges
@@ -1633,10 +1637,14 @@ def _block_and_prune(
                 off_player.add(idx)
         return {
             idx
-            for loaded, absent in ((on_server, off_server), (on_player, off_player))
+            for loaded, provided, absent in (
+                (on_server, from_server, off_server),
+                (on_player, from_player, off_player),
+            )
             for idx in _clashing_imports(
                 entries,
                 loaded=loaded,
+                provided=provided,
                 absent=absent,
                 range_loader=range_loader,
                 mc_version=mc_version,
@@ -1721,6 +1729,7 @@ def _clashing_imports(
     entries: list[ResolutionEntry],
     *,
     loaded: list[ServerPlugin],
+    provided: ProvidedSet,
     absent: set[int],
     range_loader: str,
     mc_version: str,
@@ -1728,10 +1737,10 @@ def _clashing_imports(
 ) -> set[int]:
     """The imports that conflict in a place that has the installed plugins ``loaded``.
 
+    ``provided`` is what they provide there (:func:`provided_together`).
     ``absent`` are the entries whose import is blocked or does not go there.
     """
 
-    provided = provided_set(loaded)
     present, unread_ids = _present_set(entries, provided, absent, mc_version)
     met = met_breaks(loaded, present, range_loader)
     conflict_ids = {

@@ -168,7 +168,8 @@ class ServerPlugin:
     ``mod_sides`` maps each mod in a Fabric jar, its own and the nested ones, to the
     side that its ``environment`` names, and is empty when all are for both. ``side``
     can differ from the jar's: Modrinth or a user sets it. The loader skips a mod
-    outside its environment, with what it nests.
+    outside its environment, with what it nests. ``None`` is not known: another loader's
+    jar, or a row written before the field.
 
     ``catalog_dependencies`` are the **required** and **incompatible** Modrinth
     catalog dependencies of a Modrinth-sourced plugin, captured at ingest from the
@@ -207,7 +208,7 @@ class ServerPlugin:
     dependencies: list[dict[str, object]] = field(default_factory=list)
     mc_versions: list[str] = field(default_factory=list)
     side: PluginSide = "both"
-    mod_sides: dict[str, PluginSide] = field(default_factory=dict)
+    mod_sides: dict[str, PluginSide] | None = None
     catalog_dependencies: list[dict[str, object]] = field(default_factory=list)
 
 
