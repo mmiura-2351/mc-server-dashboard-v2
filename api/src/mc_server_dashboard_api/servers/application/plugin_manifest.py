@@ -214,7 +214,8 @@ class ParsedManifest:
     another loader's jar, or one whose copies of one mod declare different ids.
 
     ``mod_sides`` maps each mod in a Fabric jar, its own and the nested ones, to its
-    side (:func:`_fabric_side`). It is empty when all are for both.
+    side (:func:`_fabric_side`). It is empty when all are for both, and ``None``, not
+    known, for another loader's jar.
 
     ``provided_versions`` maps the jar's own id and each id in ``provides`` to the
     versions declared for it: Fabric ``version``, Quilt ``quilt_loader.version``,
@@ -231,7 +232,7 @@ class ParsedManifest:
     mod_identifier: str
     provides: list[str] = field(default_factory=list)
     aliases: dict[str, list[str]] | None = None
-    mod_sides: dict[str, PluginSide] = field(default_factory=dict)
+    mod_sides: dict[str, PluginSide] | None = None
     provided_versions: dict[str, list[str]] = field(default_factory=dict)
     mc_versions: list[str] = field(default_factory=list)
     dependencies: list[dict[str, object]] = field(default_factory=list)
@@ -926,7 +927,9 @@ def stored_manifest(manifest: ParsedManifest) -> ParsedManifest:
             manifest,
             provides=provides,
             aliases=_kept_aliases(manifest.aliases, left_out),
-            mod_sides={
+            mod_sides=None
+            if manifest.mod_sides is None
+            else {
                 pid: side
                 for pid, side in manifest.mod_sides.items()
                 if pid in (manifest.mod_identifier, *provides)
