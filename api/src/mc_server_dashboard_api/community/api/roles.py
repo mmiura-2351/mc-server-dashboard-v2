@@ -11,7 +11,7 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from mc_server_dashboard_api.audit.domain import operations as ops
 from mc_server_dashboard_api.audit.domain.events import AuditEvent, Outcome
@@ -33,6 +33,7 @@ from mc_server_dashboard_api.community.domain.errors import (
     PresetRoleNotEditableError,
     RoleAlreadyExistsError,
     RoleNotFoundError,
+    RolePermissionsChangedError,
     UnknownPermissionError,
 )
 from mc_server_dashboard_api.community.domain.value_objects import (
@@ -62,8 +63,23 @@ class CreateRoleRequest(BaseModel):
 
 
 class UpdateRoleRequest(BaseModel):
+    """A new name, a new permission set, or both; what is left out is kept.
+
+    ``permissions`` replaces the whole set, so it needs ``expected_permissions``,
+    the set the caller last read. When the role holds another set by now, the
+    edit is refused (409 ``permissions_changed``) rather than undo the edit that
+    made it so. One without the other is a 422 validation error.
+    """
+
     name: str | None = Field(default=None, min_length=1)
     permissions: list[str] | None = None
+    expected_permissions: list[str] | None = None
+
+    @model_validator(mode="after")
+    def _expected_with_permissions(self) -> "UpdateRoleRequest":
+        if (self.permissions is None) != (self.expected_permissions is None):
+            raise ValueError("provide permissions and expected_permissions together")
+        return self
 
 
 class RoleResponse(BaseModel):
@@ -181,6 +197,11 @@ async def update_role(
                 if body.permissions is None
                 else _parse_permissions(body.permissions)
             ),
+            expected_permissions=(
+                None
+                if body.expected_permissions is None
+                else _parse_permissions(body.expected_permissions)
+            ),
         )
     except RoleNotFoundError as exc:
         raise _not_found() from exc
@@ -188,6 +209,8 @@ async def update_role(
         raise _not_found() from exc
     except PresetRoleNotEditableError as exc:
         raise problem(status.HTTP_409_CONFLICT, "preset_role") from exc
+    except RolePermissionsChangedError as exc:
+        raise problem(status.HTTP_409_CONFLICT, "permissions_changed") from exc
     except RoleAlreadyExistsError as exc:
         raise problem(status.HTTP_409_CONFLICT, "name_taken") from exc
     except InvalidRoleNameError as exc:

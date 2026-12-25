@@ -426,6 +426,7 @@ async def _update_role(world: _World, uow: SqlAlchemyUnitOfWork) -> object:
         role_id=world.ops,
         actor_id=world.manager,
         permissions={_STOP, _START},
+        expected_permissions={_STOP},
     )
 
 
@@ -457,6 +458,7 @@ async def _remove_start_from_role(world: _World, uow: SqlAlchemyUnitOfWork) -> N
         role_id=world.managers,
         actor_id=world.owner,
         permissions={_ROLE_MANAGE, _GRANT_MANAGE, _STOP},
+        expected_permissions={_ROLE_MANAGE, _GRANT_MANAGE, _STOP, _START},
     )
 
 
@@ -485,6 +487,7 @@ async def _add_delete_to_starters(world: _World, uow: SqlAlchemyUnitOfWork) -> N
         role_id=world.starters,
         actor_id=world.owner,
         permissions={_START, _DELETE},
+        expected_permissions={_START},
     )
 
 
@@ -611,6 +614,7 @@ async def test_conferral_admitted_before_its_gate_is_revoked_is_refused(
         role_id=world.managers,
         actor_id=world.owner,
         permissions={_ROLE_MANAGE, _GRANT_MANAGE, _STOP, _START} - {gate},
+        expected_permissions={_ROLE_MANAGE, _GRANT_MANAGE, _STOP, _START},
     )
     before = await _conferred_rows(engine)
 
@@ -926,6 +930,7 @@ async def test_managers_editing_each_others_roles_do_not_deadlock(
             role_id=co_managers.id,
             actor_id=world.manager,
             permissions={_ROLE_MANAGE, _START, _STOP},
+            expected_permissions={_ROLE_MANAGE, _START},
         )
     )
     await pause.reached.wait()
@@ -936,6 +941,7 @@ async def test_managers_editing_each_others_roles_do_not_deadlock(
             role_id=world.managers,
             actor_id=co_manager,
             permissions={_ROLE_MANAGE, _GRANT_MANAGE, _STOP, _START},
+            expected_permissions={_ROLE_MANAGE, _GRANT_MANAGE, _STOP, _START},
         )
     )
     await _await_settled(world.engine, second, pid)
