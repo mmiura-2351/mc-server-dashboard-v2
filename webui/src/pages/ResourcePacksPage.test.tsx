@@ -12,7 +12,9 @@ import {
   _resetForTesting as resetUploadProgress,
   useUploadProgress,
 } from "../components/useUploadProgress.ts";
+import { en } from "../i18n/en.ts";
 import { t } from "../i18n/index.ts";
+import { ja } from "../i18n/ja.ts";
 import {
   installMockXhrUpload,
   reportUploadProgress,
@@ -106,6 +108,8 @@ interface MockOverrides {
   listError?: boolean;
   uploadError?: boolean;
   uploadHeld?: boolean;
+  uploadRefusal?: readonly [status: number, reason: string];
+  gone?: boolean;
   uploadStorageUnavailable?: boolean;
   uploadInvalidFilename?: boolean;
   uploadInvalidDisplayName?: boolean;
@@ -116,7 +120,7 @@ interface MockOverrides {
 
 function signedIn(overrides: MockOverrides = {}) {
   const user = overrides.user ?? ADMIN;
-  const packs = overrides.packs ?? PACKS;
+  let packs = overrides.packs ?? PACKS;
 
   fetchMock.mockImplementation(
     (input: RequestInfo | URL, init?: RequestInit) => {
@@ -130,6 +134,12 @@ function signedIn(overrides: MockOverrides = {}) {
       if (url.endsWith("/me/permissions"))
         return Promise.resolve(jsonResponse({}));
 
+      // Another user deletes the pack once the list is read.
+      if (overrides.gone && url.startsWith("/api/resource-packs/rp1")) {
+        packs = { resource_packs: PACKS.resource_packs.slice(1) };
+        return Promise.resolve(errorResponse(404, "not_found"));
+      }
+
       if (url === "/api/resource-packs" && method === "GET") {
         return Promise.resolve(
           overrides.listError ? errorResponse(503) : jsonResponse(packs),
@@ -138,6 +148,9 @@ function signedIn(overrides: MockOverrides = {}) {
 
       if (url === "/api/resource-packs" && method === "POST") {
         if (overrides.uploadHeld) return new Promise(() => {});
+        if (overrides.uploadRefusal !== undefined) {
+          return Promise.resolve(errorResponse(...overrides.uploadRefusal));
+        }
         if (overrides.uploadStorageUnavailable) {
           return Promise.resolve(errorResponse(503, "storage_unavailable"));
         }
@@ -518,6 +531,79 @@ describe("resource packs library", () => {
       screen.queryByText(t("resourcePacks.error.uploadFailed")),
     ).not.toBeInTheDocument();
   });
+
+  it.each([
+    [422, "invalid_resource_pack", "resourcePacks.error.invalidPack"],
+    [422, "filename_not_zip", "resourcePacks.error.notZip"],
+    [507, "insufficient_storage", "common.insufficientStorage"],
+    [503, "resource_pack_store_unavailable", "resourcePacks.error.noStore"],
+    [413, "credential_required_for_body", "login.sessionExpired"],
+  ] as const)(
+    "names the cause of an upload's %i %s (#5728)",
+    async (status, reason, key) => {
+      signedIn({ uploadRefusal: [status, reason] });
+      renderApp({ path: "/resource-packs" });
+      fireEvent.click(
+        await screen.findByRole("button", { name: t("resourcePacks.upload") }),
+      );
+      fireEvent.change(await screen.findByRole("textbox"), {
+        target: { value: "My Pack" },
+      });
+      fireEvent.change(screen.getByLabelText(t("common.chooseFile")), {
+        target: { files: [new File(["content"], "pack.zip")] },
+      });
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: t("resourcePacks.uploadDialog.submit"),
+        }),
+      );
+
+      expect(await screen.findByText(t(key))).toBeInTheDocument();
+    },
+  );
+
+  // The API refuses all of these with the one reason.
+  it.each([
+    ["en", en],
+    ["ja", ja],
+  ] as const)(
+    "names each limit an invalid pack can break (%s)",
+    (_language, messages) => {
+      for (const limit of ["ZIP", "pack.mcmeta", "10,000", "512 MiB"]) {
+        expect(messages["resourcePacks.error.invalidPack"]).toContain(limit);
+      }
+    },
+  );
+
+  it.each(["delete", "download"] as const)(
+    "says that a pack is gone and drops its row on a %s of it (#5728)",
+    async (action) => {
+      signedIn({ gone: true });
+      renderApp({ path: "/resource-packs" });
+      await screen.findByText("Faithful");
+      fireEvent.click(
+        screen.getAllByRole("button", {
+          name: t(`resourcePacks.${action}`),
+        })[0],
+      );
+      if (action === "delete") {
+        fireEvent.change(await screen.findByPlaceholderText("Faithful"), {
+          target: { value: "Faithful" },
+        });
+        fireEvent.click(
+          screen.getByRole("button", {
+            name: t("resourcePacks.deleteDialog.confirm"),
+          }),
+        );
+      }
+
+      expect(
+        await screen.findByText(t("resourcePacks.error.gone")),
+      ).toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByText("Faithful")).toBeNull());
+      expect(screen.getByText("Sphax")).toBeInTheDocument();
+    },
+  );
 
   it("names the storage outage when a download answers 503 storage_unavailable", async () => {
     signedIn({ downloadStorageUnavailable: true });

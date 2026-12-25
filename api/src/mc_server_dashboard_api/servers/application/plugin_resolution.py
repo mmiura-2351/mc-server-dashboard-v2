@@ -1483,24 +1483,36 @@ def _block_and_prune(
             )
         }
 
+    def only_for_others(idx: int, blocked: set[int], clashes: set[int]) -> bool:
+        """Whether the import is not in the plan once the other ``clashes`` are gone."""
+
+        added_id = _entry_added_id(entries[idx])
+        same = {i for i, e in enumerate(entries) if _entry_added_id(e) == added_id}
+        return same <= _with_orphans(entries, blocked | (clashes - same), requirers)
+
     blocked = _with_orphans(entries, set(), requirers)
     conflicting: set[int] = set()
     while True:
         needed = _needed(entries, needs, requirers, blocked)
-        # What an installed plugin rules out goes first: it is blocked whatever else
-        # is, so it blocks no other import.
-        import_edges = with_installed
-        found = clashing(blocked, needed, import_edges)
-        if not found:
-            import_edges = import_incompatible_edges
-            found = clashing(blocked, needed, import_edges)
-        if not found:
+        clashes = clashing(blocked, needed, import_incompatible_edges)
+        if not clashes:
             break
         # One may be in a place only for others that are blocked with it. It is judged
         # again without them.
-        gone = _with_orphans(entries, blocked | found, requirers)
+        gone = _with_orphans(entries, blocked | clashes, requirers)
         without = _needed(entries, needs, requirers, gone)
-        found = found & clashing(blocked, without, import_edges) or found
+        # What an installed plugin rules out goes first: it is blocked whatever else
+        # is, so it blocks no other import.
+        found = (
+            clashing(blocked, without, with_installed)
+            or {
+                idx
+                for idx in clashing(blocked, needed, with_installed)
+                if only_for_others(idx, blocked, clashes)
+            }
+            or clashes & clashing(blocked, without, import_incompatible_edges)
+            or clashes
+        )
         conflicting |= found
         blocked = _with_orphans(entries, blocked | found, requirers)
 
@@ -1525,27 +1537,23 @@ def _with_orphans(
     blocked: set[int],
     requirers: dict[tuple[DependencyKind, str], set[str | None]],
 ) -> set[int]:
-    """``blocked`` with every entry that only blocked imports require."""
+    """``blocked`` with every entry that only blocked imports require.
 
-    blocked = set(blocked)
-    while True:
-        added_ids = {
-            added_id
-            for idx, entry in enumerate(entries)
-            if idx not in blocked and (added_id := _entry_added_id(entry)) is not None
-        }
-        orphans = {
-            idx
-            for idx, entry in enumerate(entries)
-            if idx not in blocked
-            and not any(
-                req is None or req in added_ids
-                for req in requirers[(entry.kind, entry.dep_identifier)]
-            )
-        }
-        if not orphans:
-            return blocked
-        blocked |= orphans
+    What is left is reached from an installed plugin through imports that are left: two
+    imports that need each other do not keep each other in the plan.
+    """
+
+    left: set[int] = set()
+    present: set[str | None] = {None}
+    while more := {
+        idx
+        for idx, entry in enumerate(entries)
+        if idx not in blocked | left
+        and requirers[(entry.kind, entry.dep_identifier)] & present
+    }:
+        left |= more
+        present |= {_entry_added_id(entries[idx]) for idx in more}
+    return set(range(len(entries))) - left
 
 
 def _clashing_imports(

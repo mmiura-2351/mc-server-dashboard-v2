@@ -154,6 +154,10 @@ export const en = {
   // (409 deletion_incomplete): deleting it again is the only remedy.
   "common.deletionIncomplete":
     "This server's deletion did not finish, so it cannot be changed or started. Delete it again.",
+  // A 507 `insufficient_storage`: the API's temporary disk has no room for the
+  // upload.
+  "common.insufficientStorage":
+    "The platform has no temporary disk space left for this, so nothing was stored. Ask a platform administrator to free some space.",
   // The same hold once the Worker refused the final snapshot BUSY or
   // UNAVAILABLE: the server stays held, with no bound, until a retry of the
   // snapshot succeeds. A stop the Worker refused over a leftover records
@@ -475,6 +479,7 @@ export const en = {
   // Server detail page (WEBUI_SPEC.md 6.4 / 6.9).
   "serverDetail.loading": "Loading server…",
   "serverDetail.loadError": "Could not load this server. Try refreshing.",
+  "serverDetail.noRead": "You do not have permission to view this server.",
   "serverDetail.notFound.title": "Server not found",
   "serverDetail.notFound.body":
     "This server does not exist or you are not a member of its community.",
@@ -2710,11 +2715,17 @@ export const en = {
   "resourcePacks.error.uploadFailed": "Could not upload the resource pack.",
   "resourcePacks.error.invalidFilename":
     "This file name cannot be used for a resource pack. Rename the file so its name has no control characters, / or \\, and is not too long, then upload it again.",
+  "resourcePacks.error.notZip": "A resource pack's file name must end in .zip.",
+  "resourcePacks.error.invalidPack":
+    "That file was refused as a resource pack. It must be a ZIP file that can be read, with a valid pack.mcmeta, at most 10,000 files and folders, and at most 512 MiB when unpacked.",
   "resourcePacks.error.invalidDisplayName":
     "This display name cannot be used. Enter a name of up to 200 characters with no control characters.",
   "resourcePacks.error.deleteFailed": "Could not delete the resource pack.",
   "resourcePacks.error.inUse":
     "This resource pack is assigned to one or more servers and cannot be deleted.",
+  "resourcePacks.error.gone": "That resource pack no longer exists.",
+  "resourcePacks.error.noStore":
+    "This dashboard's storage cannot hold resource packs. Ask a platform administrator.",
   "resourcePacks.error.downloadFailed": "Could not download the resource pack.",
   "resourcePacks.error.storageUnavailable":
     "Resource pack storage is unavailable right now. Please try again shortly.",
@@ -2745,6 +2756,8 @@ export const en = {
   "serverDetail.resourcePack.unassigned": "Resource pack unassigned.",
   "serverDetail.resourcePack.assignError":
     "Could not assign the resource pack.",
+  "serverDetail.resourcePack.gone":
+    "The resource pack or the server no longer exists, or the pack is no longer assigned.",
   "serverDetail.resourcePack.unassignError":
     "Could not unassign the resource pack.",
   "serverDetail.resourcePack.storageUnavailable":
