@@ -154,6 +154,10 @@ export const en = {
   // (409 deletion_incomplete): deleting it again is the only remedy.
   "common.deletionIncomplete":
     "This server's deletion did not finish, so it cannot be changed or started. Delete it again.",
+  // A 507 `insufficient_storage`: the API's temporary disk has no room for the
+  // upload.
+  "common.insufficientStorage":
+    "The platform has no temporary disk space left for this, so nothing was stored. Ask a platform administrator to free some space.",
   // The same hold once the Worker refused the final snapshot BUSY or
   // UNAVAILABLE: the server stays held, with no bound, until a retry of the
   // snapshot succeeds. A stop the Worker refused over a leftover records
@@ -2706,11 +2710,17 @@ export const en = {
   "resourcePacks.error.uploadFailed": "Could not upload the resource pack.",
   "resourcePacks.error.invalidFilename":
     "This file name cannot be used for a resource pack. Rename the file so its name has no control characters, / or \\, and is not too long, then upload it again.",
+  "resourcePacks.error.notZip": "A resource pack's file name must end in .zip.",
+  "resourcePacks.error.invalidPack":
+    "That file is not a valid resource pack. It must be a ZIP file that can be read and has a pack.mcmeta file.",
   "resourcePacks.error.invalidDisplayName":
     "This display name cannot be used. Enter a name of up to 200 characters with no control characters.",
   "resourcePacks.error.deleteFailed": "Could not delete the resource pack.",
   "resourcePacks.error.inUse":
     "This resource pack is assigned to one or more servers and cannot be deleted.",
+  "resourcePacks.error.gone": "That resource pack no longer exists.",
+  "resourcePacks.error.noStore":
+    "This dashboard's storage cannot hold resource packs. Ask a platform administrator.",
   "resourcePacks.error.downloadFailed": "Could not download the resource pack.",
   "resourcePacks.error.storageUnavailable":
     "Resource pack storage is unavailable right now. Please try again shortly.",
