@@ -934,6 +934,9 @@ function RestoreDialog({
           ? (`${restorePath}?force=true` as typeof restorePath)
           : restorePath,
       ),
+    // The Bedrock address in the page header follows the restored plugins. A
+    // restore that answers with an error may have published too.
+    onSettled: invalidateServer,
     onSuccess: () => {
       showToast(t("backups.restored"), "success");
       onDone();

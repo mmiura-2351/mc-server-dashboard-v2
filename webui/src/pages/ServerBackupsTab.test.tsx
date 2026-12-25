@@ -1088,6 +1088,38 @@ describe("ServerBackupsTab restore (at-rest-only two-step)", () => {
     },
   );
 
+  it("reads the server again after a restore, so the header follows the restored plugins (#5656)", async () => {
+    const stopped = {
+      observed_state: "stopped",
+      desired_state: "stopped",
+      assigned_worker_id: null,
+    };
+    routeGet({
+      srv: { ...stopped, bedrock_address: "mc.example", bedrock_port: 19132 },
+    });
+    mockApi.post.mockImplementation(() => {
+      routeGet({ srv: { ...stopped, bedrock_address: null } });
+      return Promise.resolve();
+    });
+    await openBackups();
+    expect(screen.getByText(/mc\.example:19132/)).toBeInTheDocument();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("backups.restore") }),
+    );
+    fireEvent.change(
+      screen.getByPlaceholderText(t("backups.restoreDialog.phrase")),
+      { target: { value: "RESTORE" } },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("backups.restoreDialog.confirm") }),
+    );
+
+    await waitFor(() =>
+      expect(screen.queryByText(/mc\.example:19132/)).toBeNull(),
+    );
+  });
+
   // The API refuses an unverified backup whose world is corrupt and marks it
   // quarantined, and ?force=true restores it anyway.
   it("re-reads the list and offers the forced restore when the backup is corrupt", async () => {
