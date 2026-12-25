@@ -90,6 +90,9 @@ export const ja: Record<TranslationKey, string> = {
   "register.success": "アカウントを作成しました。サインインしてください。",
   "register.genericError":
     "アカウントを作成できませんでした。もう一度お試しください。",
+  "register.registrationDisabled": "新規登録は受け付けていません。",
+  "register.registrationThrottled":
+    "登録の試行回数が多すぎます。時間をおいてから再度お試しください。",
   "register.errPasswordMismatch": "パスワードが一致しません。",
   "register.reason.too_short": "パスワードが短すぎます。",
   "register.reason.too_long_for_bcrypt": "パスワードが長すぎます。",
