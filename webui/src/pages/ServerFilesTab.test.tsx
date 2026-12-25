@@ -2525,6 +2525,37 @@ describe("ServerFilesTab search", () => {
     await screen.findByText(t("files.search.emptyTruncated"));
   });
 
+  // 100 results are the most a search asks for. With fewer, it stopped at the file
+  // or the time limit, and a narrower query shows no more.
+  it.each([
+    [100, "files.search.truncated"],
+    [1, "files.search.partial"],
+  ] as const)(
+    "words a cut search with %s results as %s (#5824)",
+    async (found, key) => {
+      routeGet({ detail: server(), list: listing([]) });
+      mockApi.post.mockResolvedValue({
+        paths: Array.from({ length: found }, (_, n) => `notes-${n}.txt`),
+        truncated: true,
+      });
+      renderPage();
+      await openFiles();
+      await screen.findByText(t("files.empty"));
+
+      fireEvent.change(screen.getByLabelText(t("files.search.label")), {
+        target: { value: "notes" },
+      });
+      fireEvent.click(
+        screen.getByRole("button", { name: t("files.search.submit") }),
+      );
+
+      expect(await screen.findByText(t(key))).toBeInTheDocument();
+      expect(
+        document.querySelectorAll(".files-search .field-hint"),
+      ).toHaveLength(1);
+    },
+  );
+
   it("searches by content and encodes a path with a space/ampersand hit", async () => {
     routeGet({ detail: server(), list: listing([]) });
     mockApi.post.mockResolvedValue({

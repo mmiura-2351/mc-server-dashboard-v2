@@ -1451,7 +1451,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   rename, delete; search box (`files/search`). Every delete, rename or move
   of the tab, one that may have landed included, drops what it took, and the
   hits under a folder it took, from the search results until the next
-  search. A hit can still outlive its file, which another user or the server
+  search. A search that its file or time limit ended (Section 2.3) says that it
+  did not cover every file; only one cut at the 100 results it asks for says to
+  narrow it (#5824). A hit can still outlive its file, which another user or the server
   removed: a read that fails, its 404 included, keeps the viewer's head with
   the path and close above the message (#5309). An upload is never extracted:
   the context menu of a file whose name ends in `.zip` has an "Extract here"
