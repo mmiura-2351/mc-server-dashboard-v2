@@ -2093,6 +2093,8 @@ export const en = {
     "Pick a member, a server, and at least one permission.",
   "communitySettings.grants.createError":
     "Could not create the grant. Please try again.",
+  "communitySettings.grants.targetGone":
+    "The member or the server no longer exists.",
   "communitySettings.grants.errGrantExists":
     "This member already has a grant on this server. Revoke it first to grant different permissions.",
 

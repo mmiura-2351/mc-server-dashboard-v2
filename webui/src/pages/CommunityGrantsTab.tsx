@@ -309,6 +309,7 @@ function CreateGrantDialog({
 }) {
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
+  const onItemGone = useOnItemGone(communityId);
   const queryClient = useQueryClient();
   const [userId, setUserId] = useState("");
   const [serverId, setServerId] = useState("");
@@ -350,6 +351,16 @@ function CreateGrantDialog({
         if (!isPermissionCeiling(err)) {
           close();
         }
+        return;
+      }
+      if (
+        onItemGone(err, "communitySettings.grants.targetGone", [
+          membersKeys.list(communityId),
+          ["communities", communityId, "servers"],
+          ["communities", communityId, "grants"],
+        ])
+      ) {
+        close();
         return;
       }
       setError(t(createErrorMessage(err)));

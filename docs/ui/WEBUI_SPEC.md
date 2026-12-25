@@ -1889,6 +1889,7 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 - An action on a role, member, grant or group that another member has already
   removed (404 `not_found`) says that it no longer exists, closes the dialog of
   that item, and reads the list again (#5670), as in the Schedules tab (6.13).
+  So does a new grant whose member or server is gone (#5731).
   The API answers the same 404 to a caller who is out of the community, so the
   page reads `GET /communities` before it says so. When the community is no
   longer in that list, the page says "not found" instead (#5703).
