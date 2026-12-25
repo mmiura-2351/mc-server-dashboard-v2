@@ -2217,13 +2217,14 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   - **4403 / 4404 mid-stream** (a grant or permission revoked, the member
     removed, the server or community deleted): not an auth problem, so no
     refresh, and every reconnect would be refused at the handshake. The
-    client stops reconnecting for good and resets the page's resource query —
+    client stops reconnecting and resets the page's resource query —
     the server detail, or the dashboard's servers list (refetching the
     communities list too, which drops a community the user left) — so the
     page shows its own no-access / not-found state instead of a cached copy.
+    It connects again once a read of that resource succeeds, which says that
+    the user has access again (#5510, #5629).
     The dashboard treats a 403 or a 404 on its servers list as the same loss,
-    since the API runs the same two checks for both, and connects again once a
-    read of that list succeeds (#5510).
+    since the API runs the same two checks for both.
   - **1013** (Try Again Later: the API's database could not answer, Section
     2.6) and any other close: an ordinary backoff reconnect with the same token.
   - **Repeated failed handshakes.** A handshake the API refuses reaches the
@@ -2755,7 +2756,12 @@ backend support; the tab body also self-guards with an "unsupported" notice).
 
 ### 7.5 i18n & theming
 - All strings through a `t('key')` dictionary; English and Japanese are
-  provided (#502), each a dictionary with the same keys.
+  provided (#502), each a dictionary with the same keys. A switch turns the
+  page on screen into the new language and keeps its state: what is typed or
+  open stays, and a create or a delete still running ends as it would have
+  without the switch (#5630). A toast already showing keeps the language it was
+  raised in, and so does an error already shown in a form, until the next
+  submit.
   Dark theme via CSS custom properties (a light theme later is a
   token swap, not a rewrite).
 
