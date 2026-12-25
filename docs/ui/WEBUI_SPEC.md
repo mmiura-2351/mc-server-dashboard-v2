@@ -982,7 +982,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 ## 6. Screen specs
 
 ### 6.1 Login / Register
-- Login: username + password → store token pair; on 401 show inline error
+- Login: username + password → keep the access token in memory, the refresh
+  token in its httpOnly cookie (7.1); on 401 show inline error
   (brute-force lockout surfaces as a generic failure — do not leak detail).
 - Register: username / email / password + client-side strength hints
   mirroring FR-AUTH-4 (min length, no username/email inside password);
@@ -1403,7 +1404,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 - Full log stream (stdout/stderr color-keyed), follow-mode toggle, text
   filter, clear.
 - RCON input (`POST …/command`) with local history (↑/↓); command + `output`
-  echoed into the stream view, distinct styling. A command past 1,446 UTF-8
+  echoed into the stream view, distinct styling. One command runs at a time:
+  until its answer, the input keeps the focus and takes the next line, and
+  Enter and Send do nothing (#5654). A command past 1,446 UTF-8
   bytes disables Send and shows the limit beside the input (Section 2.3,
   "Console lines").
 - Disabled with hint when server not running.
@@ -2457,8 +2460,8 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   An error may show a line under its message: an API
   `detail`, the API's own English text, shown as it is, marked as English and
   never translated. Only the Files and Backups `invalid_archive` toasts, the
-  JAR GC's `store_not_owned` toast and the dashboard's schedule notices carry
-  one (6.6, 6.7, 6.12, 6.13). An error
+  Backups `backup_unreadable` toast, the JAR GC's `store_not_owned` toast and
+  the dashboard's schedule notices carry one (6.6, 6.7, 6.12, 6.13). An error
   counts as raised again only with the same line. A
   toast is at most 32rem wide, never wider than the screen less 2rem, and its
   message wraps anywhere; the stack is at most the

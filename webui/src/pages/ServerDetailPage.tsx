@@ -1574,7 +1574,9 @@ function Console({
 
   const submit = () => {
     const line = command.trim();
-    if (line.length === 0 || commandTooLong) {
+    // One command at a time. The input stays enabled meanwhile, since a disabled
+    // one loses the focus, and keeps the next line for an Enter after the answer.
+    if (line.length === 0 || commandTooLong || send.isPending) {
       return;
     }
     history.current = [...history.current, line];
@@ -1663,7 +1665,7 @@ function Console({
           <input
             type="text"
             value={command}
-            disabled={!running || send.isPending}
+            disabled={!running}
             placeholder={
               running
                 ? t("serverDetail.console.commandPlaceholder")
