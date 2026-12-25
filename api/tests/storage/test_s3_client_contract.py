@@ -239,6 +239,28 @@ async def test_a_backslash_is_an_ordinary_key_character(
     assert listed == sorted(prefix + name for name in bodies)
 
 
+@pytest.mark.parametrize("folders", [3, 120], ids=["probed", "scanned"])
+async def test_a_level_has_its_objects_and_the_folders_that_hold_one(
+    s3: tuple[S3Client, str, StoreClock, bool], folders: int
+) -> None:
+    # SeaweedFS goes on listing a folder whose keys were all deleted.
+    client, prefix, _, _ = s3
+    kept = ["a.txt", "a/deep/er/1", "a-b/1"]
+    gone = [f"gone/{i}" for i in range(12)]
+    many = [f"d{i:03}/f" for i in range(folders)]
+    await asyncio.gather(
+        *(client.put_object(prefix + name, b"x") for name in [*kept, *gone, *many])
+    )
+    await asyncio.gather(*(client.delete_object(prefix + name) for name in gone))
+
+    level = [obj.key[len(prefix) :] for obj in await client.list_level(prefix)]
+
+    assert {name.partition("/")[0] for name in level} == {
+        name.partition("/")[0] for name in [*kept, *many]
+    }
+    assert await client.list_level(prefix + "gone/") == []
+
+
 async def test_a_key_that_is_not_utf8_is_refused_and_stores_nothing(
     s3: tuple[S3Client, str, StoreClock, bool],
 ) -> None:

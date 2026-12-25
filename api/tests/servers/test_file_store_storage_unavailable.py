@@ -217,7 +217,7 @@ async def test_dir_zip_outage_while_listing_a_subdirectory_aborts_the_zip() -> N
     rig = await _published()
     # The requested root lists fine; only the walk's descent into ``world`` fails.
     rig.faults.when = lambda op, key: (
-        op == "list_objects" and "/snapshots/" in key and key.endswith("/world/")
+        op == "list_level" and "/snapshots/" in key and key.endswith("/world/")
     )
 
     with pytest.raises(ServerFileStorageUnavailableError):

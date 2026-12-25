@@ -196,19 +196,15 @@ class ProvidedSet:
     def disabled_in(
         self, mod_id: str, ranges: Iterable[str], loader: str
     ) -> tuple[str, ...]:
-        """The display names of the disabled plugins to enable for ``mod_id``.
-
-        Those with a copy in all of ``ranges``, or every one that provides it when
-        none has.
-        """
+        """The display names of the disabled plugins with a copy of ``mod_id`` in all
+        of ``ranges``."""
 
         required = tuple(ranges)
-        disabled = self.disabled_by_id.get(mod_id, {})
         return tuple(
             name
-            for name, versions in disabled.items()
+            for name, versions in self.disabled_by_id.get(mod_id, {}).items()
             if _one_is_in(versions, required, loader)
-        ) or tuple(disabled)
+        )
 
     def met_breaks(
         self,

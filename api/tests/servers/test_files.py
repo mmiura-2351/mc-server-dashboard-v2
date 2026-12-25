@@ -45,7 +45,7 @@ from collections.abc import (
 from collections.abc import Set as AbstractSet
 from dataclasses import replace
 from pathlib import Path
-from typing import IO, Any, BinaryIO
+from typing import IO, Any, BinaryIO, NoReturn
 
 import pytest
 
@@ -86,6 +86,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
+    ArchiveTooLargeError,
     CommandDispatchError,
     FileAlreadyExistsError,
     FileTooLargeError,
@@ -4229,6 +4230,46 @@ async def test_upload_extract_over_entry_count_cap_is_too_large() -> None:
             dir_path=".",
             filename="many.zip",
             content=io.BytesIO(archive),
+            extract=True,
+        )
+
+
+@pytest.mark.parametrize(
+    ("records", "extra"),
+    [
+        pytest.param(6, 0, id="more-records-than-the-cap"),
+        pytest.param(5, 2048, id="larger-than-the-cap-admits"),
+    ],
+)
+async def test_upload_extract_refuses_a_zip_directory_before_opening_it(
+    records: int, extra: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Opening a zip builds an entry for each record in its directory. This one is only
+    # a directory, whose end record declares one entry.
+    record = (
+        struct.pack("<4s24xHHH12x", b"PK\x01\x02", 1, extra, 0) + b"a" + b"x" * extra
+    )
+    directory = record * records
+    end = struct.pack("<4s4xHHLLH", b"PK\x05\x06", 1, 1, len(directory), 0, 0)
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    use_case = UploadFile(
+        uow=_stopped_uow(community, server_id),
+        file_store=FakeFileStore(),
+        max_entries=5,
+    )
+
+    def opened(*args: object, **kwargs: object) -> NoReturn:
+        raise AssertionError("ZipFile parsed the directory before the cap")
+
+    monkeypatch.setattr(zipfile, "ZipFile", opened)
+
+    with pytest.raises(ArchiveTooLargeError):
+        await use_case(
+            community_id=CommunityId(community),
+            server_id=ServerId(server_id),
+            dir_path=".",
+            filename="directory.zip",
+            content=io.BytesIO(directory + end),
             extract=True,
         )
 
