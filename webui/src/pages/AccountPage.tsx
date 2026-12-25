@@ -102,6 +102,8 @@ function Loaded({
 }: LoadedProps) {
   const { logout } = useSession();
   const queryClient = useQueryClient();
+  // The page goes when the session ends, so this is never taken back.
+  const [signingOut, setSigningOut] = useState(false);
 
   return (
     <div className="account">
@@ -111,7 +113,15 @@ function Loaded({
           <div className="sub">{t("account.subtitle")}</div>
         </div>
         <div className="actions">
-          <button type="button" className="btn" onClick={() => logout()}>
+          <button
+            type="button"
+            className="btn"
+            disabled={signingOut}
+            onClick={() => {
+              setSigningOut(true);
+              void logout();
+            }}
+          >
             {t("account.signOut")}
           </button>
         </div>

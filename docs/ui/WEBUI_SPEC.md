@@ -2166,7 +2166,8 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   to the caller so the user can retry. Logout and sign-in each start a new
   session epoch: a refresh or bootstrap result that crosses that boundary is
   discarded wherever it would take effect — it stores no token, sets no session
-  status, and a rejection does not log out the newer session — a 401 retry
+  status, and neither a rejection nor the late answer of a logout (#5631) logs
+  out the newer session — a 401 retry
   (REST, upload, download) happens only while the session the request was sent
   under is still current, and the single-flight mutex is scoped to one epoch.
   This is what the webui's JS guarantees: a stale response's access token is

@@ -287,6 +287,7 @@ export async function refreshForRetry(requestEpoch: number): Promise<boolean> {
  * state. The server call is best-effort — local state is reset regardless.
  */
 export async function logout(): Promise<void> {
+  const epoch = getAuthEpoch();
   try {
     await fetch("/api/auth/logout", {
       method: "POST",
@@ -296,6 +297,10 @@ export async function logout(): Promise<void> {
     });
   } catch {
     // Best-effort: a failed/blocked logout call still ends the local session.
+  }
+  // That session may have ended while the call ran, and another begun.
+  if (epoch !== getAuthEpoch()) {
+    return;
   }
   hardLogout();
 }
