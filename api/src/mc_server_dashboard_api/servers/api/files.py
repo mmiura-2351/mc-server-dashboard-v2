@@ -104,7 +104,6 @@ from fastapi import (
 )
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
-from starlette.requests import ClientDisconnect
 
 from mc_server_dashboard_api.audit.domain import operations as ops
 from mc_server_dashboard_api.audit.domain.events import AuditEvent, Outcome
@@ -1702,7 +1701,11 @@ async def make_directory(
 async def _while_connected(
     request: Request, work: Coroutine[Any, Any, SearchResult]
 ) -> SearchResult:
-    """The result of ``work``, which is cancelled when the client disconnects."""
+    """The result of ``work``, which is cancelled when the client disconnects.
+
+    A disconnect is no fault here, so it leaves as an answer that nobody reads, not
+    as a ``ClientDisconnect``, which the server would log with its traceback.
+    """
 
     async def disconnected() -> None:
         while (await request.receive())["type"] != "http.disconnect":
@@ -1713,7 +1716,7 @@ async def _while_connected(
     try:
         await asyncio.wait({task, gone}, return_when=asyncio.FIRST_COMPLETED)
         if not task.done():
-            raise ClientDisconnect()
+            raise problem(status.HTTP_400_BAD_REQUEST, "client_disconnected")
         return task.result()
     finally:
         gone.cancel()

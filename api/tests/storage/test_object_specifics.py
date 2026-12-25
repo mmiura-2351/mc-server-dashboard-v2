@@ -18,6 +18,7 @@ import io
 import json
 import logging
 import tarfile
+import threading
 import tracemalloc
 from collections.abc import AsyncGenerator, AsyncIterator, Iterator
 from contextlib import asynccontextmanager
@@ -1111,6 +1112,30 @@ async def test_a_search_view_opens_one_client_and_lists_once() -> None:
 
     assert (opened, listed) == (1, 1)
     assert storage._leases == {}
+
+
+async def test_a_search_view_lets_others_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A folder tree of 100,000 files held the event loop for over a second.
+    _, storage = _store_and_storage()
+    community, server = new_scope()
+    await _publish(storage, community, server, {"world/level": b"y"})
+    threads: list[threading.Thread] = []
+    build = object_store_mod._entries_by_dir
+
+    def recording(*args: Any) -> Any:
+        threads.append(threading.current_thread())
+        return build(*args)
+
+    monkeypatch.setattr(object_store_mod, "_entries_by_dir", recording)
+
+    async with storage.open_search_view(community, server) as view:
+        other = asyncio.create_task(asyncio.sleep(0))
+        await view.list_dir(RelPath("world"))
+        await view.list_dir(RelPath("world"))
+        assert other.done()
+
+    assert len(threads) == 1
+    assert threads[0] is not threading.main_thread()
 
 
 async def test_listing_skips_a_legacy_empty_segment_key_with_a_warning(

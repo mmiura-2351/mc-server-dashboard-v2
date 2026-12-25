@@ -2311,7 +2311,8 @@ class ObjectStorage(Storage):
             )
             try:
                 objs = await client.list_objects(_key(snapshot_prefix, ""))
-                tree = _entries_by_dir(objs, snapshot_prefix)
+                # In a thread: over the keys of a large web map it takes a second.
+                tree = await asyncio.to_thread(_entries_by_dir, objs, snapshot_prefix)
                 yield _ObjectSearchView(self, client, snapshot_prefix, tree)
             finally:
                 self._release_lease(snapshot_prefix)
@@ -3721,6 +3722,8 @@ class _ObjectSearchView(SearchView):
         entries = self._tree.get(self._storage._safe_subkey(rel_path))
         if entries is None:
             raise NotFoundError(f"directory not found: {rel_path.value!r}")
+        # The tree is in memory: without this a walk over it never lets others run.
+        await asyncio.sleep(0)
         return sorted(entries.values(), key=lambda e: e.name)
 
     async def read_file(self, rel_path: RelPath) -> bytes:

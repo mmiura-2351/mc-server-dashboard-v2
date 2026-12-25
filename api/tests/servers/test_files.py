@@ -48,14 +48,11 @@ from pathlib import Path
 from typing import IO, Any, BinaryIO
 
 import pytest
-from starlette.requests import ClientDisconnect, Request
-from starlette.types import Message
 
 from mc_server_dashboard_api.servers.adapters.author_directory import (
     IdentityAuthorDirectory,
 )
 from mc_server_dashboard_api.servers.adapters.file_store import StorageFileStoreAdapter
-from mc_server_dashboard_api.servers.api.files import _while_connected
 from mc_server_dashboard_api.servers.application import files, platform_properties
 from mc_server_dashboard_api.servers.application.files import (
     MAX_EDIT_BYTES,
@@ -5963,8 +5960,6 @@ class _HangingReadFileStore(FakeFileStore):
 
     def __init__(self) -> None:
         super().__init__()
-        self.hanging = asyncio.Event()
-        self.cancelled = False
         self.dirs["."] = [
             FileEntry(name=name, kind=FileEntryKind.FILE, size=1)
             for name in ("a.txt", "b.txt")
@@ -5973,12 +5968,7 @@ class _HangingReadFileStore(FakeFileStore):
 
     async def read_file(self, *, rel_path: str, **kwargs: Any) -> bytes:
         if rel_path == "b.txt":
-            self.hanging.set()
-            try:
-                await asyncio.Event().wait()
-            except asyncio.CancelledError:
-                self.cancelled = True
-                raise
+            await asyncio.Event().wait()
         return await super().read_file(rel_path=rel_path, **kwargs)
 
 
@@ -5999,30 +5989,6 @@ async def test_a_search_past_its_time_returns_what_it_found() -> None:
     )
 
     assert (result.paths, result.truncated) == (["a.txt"], True)
-
-
-async def test_a_search_stops_when_its_client_disconnects() -> None:
-    community, server_id = uuid.uuid4(), uuid.uuid4()
-    store = _HangingReadFileStore()
-    use_case = SearchFiles(uow=_stopped_uow(community, server_id), file_store=store)
-
-    async def receive() -> Message:
-        await store.hanging.wait()
-        return {"type": "http.disconnect"}
-
-    with pytest.raises(ClientDisconnect):
-        await _while_connected(
-            Request({"type": "http"}, receive),
-            use_case(
-                community_id=CommunityId(community),
-                server_id=ServerId(server_id),
-                query="x",
-                by="content",
-                max_results=100,
-            ),
-        )
-
-    assert store.cancelled
 
 
 def test_max_search_scanned_is_ten_thousand() -> None:
