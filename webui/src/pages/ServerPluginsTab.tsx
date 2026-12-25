@@ -106,6 +106,11 @@ function applyNoun(text: string, noun: ContentNoun): string {
     .replace(/\{Noun\}/g, noun.singularCap);
 }
 
+/** The inline text of a read that failed, worded as the tab's toasts are. */
+function readErrorText(error: unknown, noun: ContentNoun): string {
+  return applyNoun(t(pluginErrorPresentation(error, "catalog")), noun);
+}
+
 /** Map a manifest mod id to a friendly plugin name, falling back to the id. */
 function nameOfPlugin(plugins: PluginResponse[], modId: string): string {
   const match = plugins.find((p) => p.mod_identifier === modId);
@@ -612,6 +617,7 @@ export function ServerPluginsTab({
                     busy={busy}
                     communityId={communityId}
                     serverId={serverId}
+                    noun={noun}
                     onEnable={() => enableMutation.mutate(plugin)}
                     onDisable={() => disableMutation.mutate(plugin)}
                     onRemove={() => setRemoveTarget(plugin)}
@@ -708,6 +714,7 @@ function PluginRow({
   busy,
   communityId,
   serverId,
+  noun,
   onEnable,
   onDisable,
   onRemove,
@@ -723,6 +730,7 @@ function PluginRow({
   busy: boolean;
   communityId: string;
   serverId: string;
+  noun: ContentNoun;
   onEnable: () => void;
   onDisable: () => void;
   onRemove: () => void;
@@ -837,6 +845,7 @@ function PluginRow({
               communityId={communityId}
               serverId={serverId}
               pluginId={plugin.id}
+              noun={noun}
             />
           </td>
         </tr>
@@ -849,10 +858,12 @@ function DependenciesView({
   communityId,
   serverId,
   pluginId,
+  noun,
 }: {
   communityId: string;
   serverId: string;
   pluginId: string;
+  noun: ContentNoun;
 }) {
   const query = useQuery({
     queryKey: ["plugins", communityId, serverId, pluginId, "dependencies"],
@@ -879,7 +890,7 @@ function DependenciesView({
   // background refetch retains `data`, so the cached list keeps rendering
   // through transient API blips.
   if (queryState.kind === "error") {
-    return <p className="field-error">{t("plugins.error.generic")}</p>;
+    return <p className="field-error">{readErrorText(query.error, noun)}</p>;
   }
   const deps = queryState.data.dependencies;
   if (deps.length === 0) {
@@ -1176,7 +1187,9 @@ function PluginResolveModal({
           {/* A plan request that failed left no plan: say so, and keep the
               all-clear for a plan that found nothing to do. */}
           {planMutation.isError && (
-            <p className="field-error">{t("plugins.error.generic")}</p>
+            <p className="field-error">
+              {readErrorText(planMutation.error, noun)}
+            </p>
           )}
 
           {plan !== undefined &&
@@ -1491,7 +1504,9 @@ function SearchResults({
   // background refetch retains `data`, so the cached list keeps rendering
   // through transient API blips.
   if (searchState.kind === "error") {
-    return <p className="field-error">{t("plugins.error.generic")}</p>;
+    return (
+      <p className="field-error">{readErrorText(searchQuery.error, noun)}</p>
+    );
   }
   const hits = searchState.data.hits;
   if (hits.length === 0) {
@@ -1621,7 +1636,7 @@ function ProjectDetailModal({
         <p className="sub">{applyNoun(t("plugins.loading"), noun)}</p>
       )}
       {detailQuery.isError && (
-        <p className="field-error">{t("plugins.error.generic")}</p>
+        <p className="field-error">{readErrorText(detailQuery.error, noun)}</p>
       )}
       {detailQuery.data !== undefined && (
         <>

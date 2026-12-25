@@ -1352,7 +1352,7 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
 
     const dialog = screen.getByRole("dialog");
     expect(
-      await within(dialog).findByText(t("plugins.error.generic")),
+      await within(dialog).findByText(t("plugins.error.catalogUpstreamFailed")),
     ).toBeInTheDocument();
     expect(
       within(dialog).queryByText(t("plugins.resolve.nothing")),
@@ -1922,6 +1922,58 @@ describe("Modrinth modal: popular mods on initial open (issue #1351)", () => {
       expect(hits.length).toBeGreaterThanOrEqual(2);
     });
   });
+});
+
+describe("ServerPluginsTab reads while Modrinth does not answer (#5732)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it.each([
+    ["the dependencies", /\/dependencies$/, ["plugins.dependencies"]],
+    ["the catalog search", /\/catalog\/search/, ["plugins.browse"]],
+    ["a project", /\/catalog\/projects\//, ["plugins.browse", "Lithium"]],
+  ] as const)(
+    "names Modrinth where %s would show",
+    async (_read, path, clicks) => {
+      mockGets({
+        plugins: [plugin({ source: "modrinth" })],
+        validation: EMPTY_VALIDATION,
+      });
+      const listed = mockApi.get.getMockImplementation();
+      const answer = (url: string) => {
+        if (path.test(url)) {
+          return Promise.reject(
+            new ApiError(502, { reason: "catalog_upstream_failed" }),
+          );
+        }
+        return url.includes("/catalog/search")
+          ? Promise.resolve({
+              hits: [
+                {
+                  project_id: "P",
+                  title: "Lithium",
+                  icon_url: null,
+                  downloads: 1,
+                },
+              ],
+            })
+          : listed?.(url);
+      };
+      mockApi.get.mockImplementation(answer);
+      renderTab();
+      for (const click of clicks) {
+        const name = click === "Lithium" ? /Lithium/ : t(click);
+        fireEvent.click(await screen.findByRole("button", { name }));
+      }
+
+      expect(
+        await screen.findByText(t("plugins.error.catalogUpstreamFailed"), {
+          selector: ".field-error",
+        }),
+      ).toBeInTheDocument();
+    },
+  );
 });
 
 describe("Modrinth modal: installed version indicator (issue #1350)", () => {
