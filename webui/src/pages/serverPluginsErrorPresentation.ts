@@ -63,10 +63,12 @@ const PLUGIN_REASON_PRESENTATION: Record<string, TranslationKey> = {
 /**
  * What the failed operation does with a jar: installs the user's own file
  * ("upload"), moves an installed one by an enable or disable ("toggle"),
- * installs a catalog's or none ("catalog"), or downloads the server's client
- * mods as `mods.zip` or a `.mrpack` ("download").
+ * installs a catalog's or none ("catalog"), searches the catalog, reads a
+ * project or resolves the dependencies ("browse"), or downloads the server's
+ * client mods as `mods.zip` or a `.mrpack` ("download").
  */
-export type PluginJarOperation = "upload" | "toggle" | "catalog" | "download";
+export type PluginJarOperation =
+  "upload" | "toggle" | "catalog" | "browse" | "download";
 
 /**
  * Select the Plugins-tab toast key for a failed operation.
@@ -86,8 +88,8 @@ export type PluginJarOperation = "upload" | "toggle" | "catalog" | "download";
  * that points out of the server's files refuses it with `invalid_path`, which
  * that message names too.
  *
- * The client-mods downloads answer 404 `not_found` alike for a server that is
- * gone and for a caller no longer a member of its community (REQUIREMENTS.md
+ * The "browse" routes and the client-mods downloads name no installed plugin.
+ * They answer 404 `not_found` alike for a server that is gone and for a caller no longer a member of its community (REQUIREMENTS.md
  * Section 6.4), never for a mod.
  */
 export function pluginErrorPresentation(
@@ -106,7 +108,10 @@ export function pluginErrorPresentation(
   if (operation === "toggle" && error.reason === "invalid_path") {
     return "plugins.error.inTheWay";
   }
-  if (operation === "download" && error.reason === "not_found") {
+  if (
+    (operation === "browse" || operation === "download") &&
+    error.reason === "not_found"
+  ) {
     return "plugins.error.serverNotFound";
   }
   if (error.reason !== undefined) {
