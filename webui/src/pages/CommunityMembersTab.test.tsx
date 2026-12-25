@@ -403,6 +403,48 @@ describe("CommunityMembersTab", () => {
     });
   });
 
+  it("shows the community as not found once a user has removed themselves (#5628)", async () => {
+    let isMember = true;
+    mockApi.get.mockImplementation((path: string) => {
+      if (path === "/api/users/me") {
+        return Promise.resolve({ id: "u1", username: "alice" });
+      }
+      if (!isMember) {
+        return Promise.reject(new ApiError(404, { reason: "not_found" }));
+      }
+      if (path === `/api/communities/${CID}/members`) {
+        return Promise.resolve([member()]);
+      }
+      return Promise.resolve(
+        path === `/api/communities/${CID}/roles` ? [] : community(),
+      );
+    });
+    mockApi.delete.mockImplementation(() => {
+      isMember = false;
+      return Promise.resolve(undefined);
+    });
+    const { queryClient } = renderPage();
+    // The switcher's list.
+    queryClient.setQueryData(["communities"], [community()]);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: t("communitySettings.members.remove"),
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("communitySettings.members.removeConfirm"),
+      }),
+    );
+
+    expect(
+      await screen.findByText(t("community.notFound.title")),
+    ).toBeInTheDocument();
+    expect(queryClient.getQueryState(["communities"])?.isInvalidated).toBe(
+      true,
+    );
+  });
+
   it("surfaces a removal failure with the remove-specific copy", async () => {
     routeGet({ members: [member({ username: "alice" })], roles: [] });
     mockApi.delete.mockRejectedValue(new ApiError(500, {}));
