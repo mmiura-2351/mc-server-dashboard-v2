@@ -331,15 +331,11 @@ def _as_matched(
     """``plugins`` in one place, where the loader skips those that do not ``loads``.
 
     It does not read the jars nested in a skipped one. A dependency still matches such a
-    jar by its own mod id and version, unless a jar that is loaded has that id.
+    jar by its own mod id and version, unless a jar that is loaded has or declares that
+    id. One nested in such a jar may be skipped too, so its ids do not count.
     """
 
-    loaded = {
-        pid
-        for plugin in plugins
-        if plugin.enabled and loads(plugin)
-        for pid in (plugin.mod_identifier, *plugin.provides)
-    }
+    loaded = _own_ids([p for p in plugins if p.enabled and loads(p)])
     return [
         plugin
         if loads(plugin)
@@ -353,6 +349,17 @@ def _as_matched(
         )
         for plugin in plugins
     ]
+
+
+def _own_ids(plugins: list[ServerPlugin]) -> set[str]:
+    """The ids that the jars of ``plugins`` have or declare, not the nested ones'."""
+
+    return {
+        pid
+        for plugin in plugins
+        if (mod_id := plugin.mod_identifier)
+        for pid in (mod_id, *(plugin.aliases or {}).get(mod_id, ()))
+    }
 
 
 def loaded_together(
@@ -369,6 +376,46 @@ def loaded_together(
     return (
         [plugin for plugin in enabled if loads_on_server(plugin)],
         [plugin for plugin in enabled if loads_for_players(plugin)],
+    )
+
+
+def provided_together(plugins: list[ServerPlugin]) -> tuple[ProvidedSet, ProvidedSet]:
+    """What the plugins of each place in :func:`loaded_together` provide.
+
+    The loader may skip a mod nested in one of them, which a row does not tell. What
+    needs its id can then be met by a jar that is skipped as well. So the copies of such
+    an id in skipped jars are there too, for a ``breaks`` to be judged by.
+    """
+
+    def there(files: list[ServerPlugin], loaded: list[ServerPlugin]) -> ProvidedSet:
+        nested = {pid for plugin in loaded for pid in plugin.provides}
+        nested -= _own_ids(loaded)
+        ids = {plugin.id for plugin in loaded}
+        skipped = [
+            replace(
+                plugin,
+                mod_identifier=kept[0],
+                provides=kept[1:],
+                aliases={},
+                source_project_id=None,
+            )
+            for plugin in files
+            if plugin.id not in ids
+            and (
+                kept := [
+                    pid
+                    for pid in (plugin.mod_identifier, *plugin.provides)
+                    if pid in nested
+                ]
+            )
+        ]
+        return provided_set(loaded + skipped)
+
+    enabled = [plugin for plugin in plugins if plugin.enabled]
+    on_server, on_player = loaded_together(plugins)
+    return (
+        there([plugin for plugin in enabled if plugin.side != "client"], on_server),
+        there([plugin for plugin in enabled if plugin.side != "server"], on_player),
     )
 
 

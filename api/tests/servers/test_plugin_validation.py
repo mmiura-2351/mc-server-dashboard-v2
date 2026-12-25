@@ -610,6 +610,41 @@ class TestCopiesOfOneId:
         assert [f.mod_id for f in result.conflicts] == conflicts
         assert [f.depends_on for f in result.missing_deps] == missing
 
+    @pytest.mark.parametrize(
+        ("needed", "broken"),
+        [
+            pytest.param(">=3.0.0", None, id="needed"),
+            pytest.param("", "<3.0.0", id="broken"),
+        ],
+    )
+    def test_a_jar_nested_in_a_loaded_one_may_be_skipped_too(
+        self, needed: str, broken: str | None
+    ) -> None:
+        # Fabric Loader 0.16.9 starts the server: it skips both copies of lib, which are
+        # for clients only, and the 3.0.0 jar meets the dependency.
+        host = _fabric_jar(
+            "host", "1.0.0", _fabric_jar("lib", "2.0.0", environment="client")
+        )
+        app = _plugin(mod_identifier="app", dependencies=[_needs("lib", needed)])
+        picky = _plugin(
+            mod_identifier="picky",
+            dependencies=[_breaks("lib", broken)] if broken else [],
+        )
+        app.side = picky.side = "server"
+
+        result = validate_plugin_set(
+            server_type="fabric",
+            mc_version="1.21",
+            plugins=[
+                app,
+                picky,
+                _row(host),
+                _row(_fabric_jar("lib", "3.0.0", environment="client")),
+            ],
+        )
+
+        assert (result.version_unsatisfied, result.conflicts) == ([], [])
+
     @pytest.mark.parametrize("nests", [True, False], ids=["nests", "declares"])
     @pytest.mark.parametrize(
         ("environment", "app_side", "missing"),
