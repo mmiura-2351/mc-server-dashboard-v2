@@ -26,6 +26,7 @@ import {
 import { en } from "../i18n/en.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import { ja } from "../i18n/ja.ts";
+import { capabilitiesKey } from "../permissions/capabilities.ts";
 import { meta } from "../test/meta.ts";
 import { ServerCreatePage } from "./ServerCreatePage.tsx";
 
@@ -849,6 +850,27 @@ describe("create error surfacing", () => {
     expect(
       screen.getByRole("button", { name: t("serverCreate.create") }),
     ).toBeEnabled();
+  });
+
+  it("names the denied permission and refetches capabilities on a 403 submit", async () => {
+    mockApi.post.mockRejectedValue(
+      new ApiError(403, { reason: "forbidden", permission: "server:create" }),
+    );
+    const { queryClient } = renderPage();
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    await reachConfigStep();
+    fireEvent.click(
+      screen.getByRole("button", { name: t("serverCreate.create") }),
+    );
+    expect(
+      await screen.findByText(
+        t("permissions.deniedNamed", { permission: "server:create" }),
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(t("serverCreate.genericError"))).toBeNull();
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: capabilitiesKey(CID),
+    });
   });
 
   it("shows a name-field reason inline on the name field", async () => {

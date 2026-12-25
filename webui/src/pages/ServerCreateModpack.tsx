@@ -15,6 +15,7 @@ import { useToast } from "../components/Toast.tsx";
 import { UploadProgressList } from "../components/UploadProgress.tsx";
 import { startUpload } from "../components/useUploadProgress.ts";
 import { t } from "../i18n/index.ts";
+import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
 import { MemoryLimitField, useMemoryLimit } from "./CreateMemoryLimitField.tsx";
 import {
@@ -70,6 +71,7 @@ type Pick =
 export function ModpackForm({ communityId }: { communityId: string }) {
   const { openServer, fieldError } = useCreateOutcome(communityId);
   const { showToast } = useToast();
+  const onForbidden = useOnForbidden();
   const [source, setSource] = useState<Source>("search");
   const [searchInput, setSearchInput] = useState("");
   const [projectId, setProjectId] = useState<string | null>(null);
@@ -172,7 +174,10 @@ export function ModpackForm({ communityId }: { communityId: string }) {
         setSubmitting(false);
         return;
       }
-      if (!surfaceFieldValidationError(err, showNameError)) {
+      if (
+        !onForbidden(err) &&
+        !surfaceFieldValidationError(err, showNameError)
+      ) {
         const problem = err instanceof ApiError ? err : undefined;
         const { target, key, params } = serverModpackErrorPresentation(
           problem?.status,

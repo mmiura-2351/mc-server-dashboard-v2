@@ -10,8 +10,9 @@
  * A structural `validation_error` on `name` (or, on the new-server tab, on
  * `game_port`) is worded by its validator type (`fieldErrorsFromValidation`),
  * not by a reason this mapper knows, so the component surfaces it before asking
- * this mapper (`surfaceFieldValidationError`). The page has no 403 glue:
- * `server:create` gates the whole page.
+ * this mapper (`surfaceFieldValidationError`). A 403 is absent too: the
+ * component passes it to `useOnForbidden` first, which names the denied
+ * permission and refetches capabilities, since the gate may be stale.
  */
 
 import { ApiError, CREDENTIAL_REQUIRED_FOR_BODY } from "../api/client.ts";
