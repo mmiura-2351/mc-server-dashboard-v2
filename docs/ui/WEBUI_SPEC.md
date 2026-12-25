@@ -1736,6 +1736,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 ### 6.8 Server detail — Players
 - Attached groups (`GET …/{sid}/groups`) with kind badges; attach/detach
   pickers from community groups; inline link to the community Groups tab.
+  Without `group:read` the tab says so in their place.
+- Sessions (`GET …/{sid}/sessions`), for holders of `session:read`, whether or
+  not the groups can be read ([RELAY.md](../app/RELAY.md) Section 15).
 
 ### 6.9 Server detail — Settings
 - Rename, game-port edit (with availability check), `config` key/value
