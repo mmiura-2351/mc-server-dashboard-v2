@@ -1038,16 +1038,22 @@ server is not deleted (Section 10). The manifest columns
 writes NULL to `mod_identifier` when the jar carried no recognized manifest, or
 only one whose id is past its cap (#5010).
 
-In `aliases` and `mod_sides`, NULL means not known, and an ingest writes it,
-for a Paper jar among others: their entries above list the cases. An empty object
-there is known: no mod in the jar declares an alias, or each is for both sides. The
-repository returns the NULL as it is.
+In `aliases` and `mod_sides`, NULL means not known. A row written before the column
+was added holds it, but an ingest writes it too: for a jar whose `mod_identifier` it
+stores as NULL, whatever the server's loader, and in the cases that the two entries
+above give, a Paper jar among them. So a NULL there does not mean that a re-install
+would fill it in. An empty object is known: no mod that the ingest read declares an
+alias, or each is for both sides. The repository returns the NULL as it is, and an
+update of the row keeps it.
 
 To each of the other JSON columns, an ingest writes an empty list (an empty object
-for `provided_versions`) for metadata it did not produce. Such a column holds NULL
-only on a row written before it was added (`0021`, `0023`, `0057`), until the jar is
-re-ingested (a re-install, an update, or a restore that finds the jar changed picks
-the metadata up), and the repository maps that NULL to an empty list or object.
+for `provided_versions`) for metadata it did not produce, and never NULL. A NULL
+there is from before the column was added (`0021`, `0023`, `0057`). The repository
+maps it to an empty list or object, and any update of the row writes that back:
+enable, disable and a side change do so without reading the jar. So on a row that
+old, an empty value does not show that the jar declares nothing. A re-install, an
+update of the plugin, or a restore that finds the jar changed reads the jar again
+and picks the metadata up; a restore does not pick up `catalog_dependencies`.
 
 An ingest or an import stores at most 64 KiB of
 `provided_versions`, measured as JSON (#4901): it keeps the ids in order,
