@@ -1403,7 +1403,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 - Full log stream (stdout/stderr color-keyed), follow-mode toggle, text
   filter, clear.
 - RCON input (`POST …/command`) with local history (↑/↓); command + `output`
-  echoed into the stream view, distinct styling. A command past 1,446 UTF-8
+  echoed into the stream view, distinct styling. One command runs at a time:
+  until its answer, the input keeps the focus and takes the next line, and
+  Enter and Send do nothing (#5654). A command past 1,446 UTF-8
   bytes disables Send and shows the limit beside the input (Section 2.3,
   "Console lines").
 - Disabled with hint when server not running.
