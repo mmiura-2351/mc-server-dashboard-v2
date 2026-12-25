@@ -119,8 +119,14 @@ describe("backupErrorPresentation", () => {
     );
   });
 
+  it("names the upload limit for the API's own 413", () => {
+    expect(backupErrorPresentation(413, "file_too_large")).toBe(
+      "backups.error.tooLarge",
+    );
+  });
+
   it.each([
-    [413, "backups.error.tooLarge"],
+    [413, "common.uploadRefusedByProxy"],
     [503, "backups.error.workerUnavailable"],
   ] as const)("maps a reasonless %i by status", (status, key) => {
     expect(backupErrorPresentation(status, undefined)).toBe(key);

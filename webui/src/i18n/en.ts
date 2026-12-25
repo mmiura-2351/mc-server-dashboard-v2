@@ -136,6 +136,9 @@ export const en = {
   "common.fieldError.badFormat": "This is not in the expected format.",
   "common.fieldError.invalid": "This value is not valid.",
   "common.nameTooLong": "A name can be at most {max} characters.",
+  // A 413 with no problem body: a proxy in front of the API refused the body.
+  "common.uploadRefusedByProxy":
+    "The upload was refused as too large before it reached the dashboard. A proxy in front of the dashboard, such as a tunnel, limits the size of uploads.",
   // A 503 `database_unavailable`, which any request can answer while the API's
   // database is down.
   "common.databaseUnavailable":
@@ -1702,10 +1705,10 @@ export const en = {
   // import finished, so there is nothing to open or delete.
   "serverCreate.import.error.seed_failed_deleted":
     "The server was created, but it was deleted before the import finished, so nothing is left. Import it again.",
-  // A server folder or world from elsewhere has its jars read whole, so each is
-  // held to the plugin cap.
   "serverCreate.import.error.noAnswer":
     "No answer came back, so the import may still be running: a large archive can take several minutes. Check the server list before you try again.",
+  // A server folder or world from elsewhere has its jars read whole, so each is
+  // held to the plugin cap.
   "serverCreate.import.tooLarge":
     "That archive is too large to import. An import takes a server whose files, with the archive's export_metadata.json, total at most 8 GiB and number fewer than 10,000, and whose server.properties stays at most 4 MiB with the new server's port and RCON settings written to it. A server folder or world from elsewhere may also hold no jar over 512 MiB in its mods/ or plugins/ folder.",
   // Modpack tab. The server takes the pack's type and version; the loader build

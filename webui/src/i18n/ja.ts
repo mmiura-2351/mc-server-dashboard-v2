@@ -128,6 +128,8 @@ export const ja: Record<TranslationKey, string> = {
   "common.fieldError.badFormat": "形式が正しくありません。",
   "common.fieldError.invalid": "値が正しくありません。",
   "common.nameTooLong": "名前は{max}文字までです。",
+  "common.uploadRefusedByProxy":
+    "アップロードが大きすぎるため、ダッシュボードに届く前に拒否されました。トンネルなど、ダッシュボードの手前にあるプロキシがアップロードのサイズを制限しています。",
   "common.databaseUnavailable":
     "現在、ダッシュボードのデータベースを利用できません。しばらくしてから再度お試しください。",
   "common.lifecycleLockLost":

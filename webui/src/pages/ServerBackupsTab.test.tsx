@@ -1374,9 +1374,8 @@ describe("ServerBackupsTab permission gating", () => {
     });
   }
 
-  it("names the upload limit on a reasonless 413 upload", async () => {
-    // A proxy's body-size refusal carries no problem+json reason, so only the
-    // status can name it.
+  it("says a reasonless 413 upload was refused before it reached the dashboard (#5752)", async () => {
+    // A proxy's body-size refusal carries no problem+json reason.
     routeGet();
     mockPostFormWithProgress.mockRejectedValue(new ApiError(413, undefined));
     await openBackups();
@@ -1388,7 +1387,7 @@ describe("ServerBackupsTab permission gating", () => {
     fireEvent.change(input, { target: { files: [file] } });
 
     expect(
-      await screen.findByText(t("backups.error.tooLarge")),
+      await screen.findByText(t("common.uploadRefusedByProxy")),
     ).toBeInTheDocument();
   });
 

@@ -89,10 +89,14 @@ describe("serverImportErrorPresentation", () => {
     },
   );
 
-  it("names the archive size limit for a 413", () => {
-    expect(serverImportErrorPresentation(413, undefined)).toEqual({
+  // A 413 with no problem body is a proxy's cap, not the API's.
+  it.each([
+    ["file_too_large", "serverCreate.import.tooLarge"],
+    [undefined, "common.uploadRefusedByProxy"],
+  ] as const)("answers a 413 with reason %s (#5752)", (reason, key) => {
+    expect(serverImportErrorPresentation(413, reason)).toEqual({
       target: "toast",
-      key: "serverCreate.import.tooLarge",
+      key,
     });
   });
 
