@@ -1205,14 +1205,18 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   the server reads no transitional state (starting, stopping or restarting) — a
   drained server still running, or a stop left half-done — since the API then
   converges it at once, and refuses it with no Worker assigned. Under a running
+  intent with a Worker assigned, Stop is offered whatever the server reads,
+  since the API's stop does not read the observed state. So a server still
+  starting offers Stop, and only Stop: a Forge or NeoForge first start reads
+  starting for its whole install. Under a running
   intent with no Worker assigned — a start the reconciler has yet to place —
   Stop is offered while the server reads stopped, crashed or unknown, since the
   API then withdraws the intent with no Worker to tell. It is not offered while
-  the server reads running: the stopped intent would keep reading running with
-  no Worker to report otherwise, which nothing converges. Under a running
-  intent with a Worker assigned, Stop is also offered while the server reads
-  stopped: a start that Worker kept without launching it (refused `BUSY`,
-  `UNAVAILABLE` or `EXPIRED`, or left unanswered) reads so, Start is refused
+  the server reads running or a transitional state: the stopped intent would
+  keep that reading with no Worker to report otherwise, which nothing
+  converges. A server that reads stopped under a running intent with a Worker
+  assigned is a start that Worker kept without launching it (refused `BUSY`,
+  `UNAVAILABLE` or `EXPIRED`, or left unanswered): Start is refused
   there, and Stop is how the operator gives the start up. The API stops it on
   the Worker and releases the server (#3923). Start follows the
   API's start guard exactly, which reads the intent and the assignment and
