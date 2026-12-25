@@ -4,9 +4,10 @@ Opening an archive with :class:`zipfile.ZipFile` builds a ``ZipInfo`` for every
 record in its central directory, seconds of work for a crafted archive of hundreds
 of MiB. An entry cap checked on ``infolist()`` fires only after all of that, so
 the jar and resource-pack readers check theirs with :func:`has_more_entries_than`
-before they open the archive. So does the server import, whose archive may hold
-8 GiB, after it has held the directory's size, which :func:`directory_bytes` reads
-from the end record, to what its members may take.
+before they open the archive. So do the server import, whose archive may hold
+8 GiB, the creation from a modpack and the files upload's extract, with
+:func:`has_a_costly_directory`, which first holds the directory's size, as the end
+record gives it, to what its members may take.
 
 ``ZipFile`` takes the directory's size and location from the end-of-central-
 directory record and parses every record in those bytes. It never reads the
@@ -57,6 +58,13 @@ _UNLIMITED_METHODS = frozenset({zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA})
 # A local file header: the lengths of the name and the extra field that follow
 # its 30 fixed bytes. The member's compressed data follows them.
 _LOCAL_HEADER = struct.Struct("<26xHH")
+
+# What one member adds to the archive the export writes, at most, beyond its own bytes:
+# its name twice, in its local header and in its directory record, each at most 847
+# bytes (the member-name rule), the fixed fields and zip64 extras of both, its data
+# descriptor, and the 5 bytes of the deflate block its last bytes start: 1,847 bytes.
+# The end records add 98 bytes once, which the rest of the 2 KiB covers.
+MEMBER_ZIP_BYTES = 2 * 1024
 
 # How many compressed bytes an inflating read takes from the archive at a time.
 _COMPRESSED_CHUNK = 64 * 1024
@@ -186,6 +194,23 @@ def has_more_entries_than(archive: BinaryIO, cap: int) -> bool:
             return True
         walked += _RECORD_BYTES + name + extra + comment
     return False
+
+
+def has_a_costly_directory(archive: BinaryIO, max_entries: int) -> bool:
+    """Whether ``archive``'s directory is larger than ``max_entries`` members'.
+
+    Opening a zip reads its central directory whole and builds an entry for each record
+    in it, before any cap on the members can be checked: a crafted directory of
+    2,000,000 records in 90 MiB measured 7.3 s and 692 MiB, and the cost grows with its
+    size. So a reader asks this before it opens an archive that may be large: a
+    directory is costly when it takes more than :data:`MEMBER_ZIP_BYTES` for each member
+    the cap admits, or holds more records than the cap. ``archive`` is an archive
+    :func:`zipfile.is_zipfile` accepts.
+    """
+
+    return directory_bytes(
+        archive
+    ) > max_entries * MEMBER_ZIP_BYTES or has_more_entries_than(archive, max_entries)
 
 
 def open_member(
