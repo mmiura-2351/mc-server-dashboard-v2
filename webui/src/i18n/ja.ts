@@ -565,7 +565,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.error.retiredConfigKey":
     "backup_interval_hours は廃止されました。定期バックアップは「スケジュール」で設定してください。",
   "serverDetail.error.invalidMemoryLimit":
-    "メモリ上限は 512〜1048576 MiB の整数である必要があります。",
+    "メモリ上限は 512 MiB 以上で、この環境で許可された最大値以下の整数である必要があります。",
   "serverDetail.error.invalidCpuAllocation":
     "CPU割り当ては 100〜128000 ミリコアの整数である必要があります。",
   "serverDetail.error.configTooLarge":
@@ -1187,7 +1187,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.memoryLimitHint":
     "このサーバーに割り当てるメモリの上限（MiB）。空欄にすると既定値を使用します。",
   "serverCreate.memoryLimitRange":
-    "512〜1048576 MiB の整数を入力するか、空欄にして既定値を使用してください。",
+    "512〜{max} MiB の整数を入力するか、空欄にして既定値を使用してください。",
   "serverCreate.cpuAllocationLabel": "CPU割り当て（ミリコア）",
   "serverCreate.cpuAllocationDefault": "自動",
   "serverCreate.cpuAllocationHint":
@@ -1220,7 +1220,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.error.unknown_version":
     "そのバージョンはこの種類では利用できません。",
   "serverCreate.error.invalid_memory_limit":
-    "メモリ上限は 512〜1048576 MiB の整数で指定してください。",
+    "メモリ上限は 512 MiB 以上で、この環境で許可された最大値以下の整数で指定してください。",
   "serverCreate.error.invalid_cpu_allocation":
     "CPU割り当ては 100〜128000 ミリコアの整数で指定してください。",
   "serverCreate.error.invalid_slug":
@@ -1241,6 +1241,9 @@ export const ja: Record<TranslationKey, string> = {
     "backup_interval_hours は廃止されました。この上書きを削除し、サーバーの作成後に「スケジュール」で定期バックアップを設定してください。",
   "serverCreate.error.catalog_unavailable":
     "バージョンカタログに接続できないため、バージョンを確認できませんでした。しばらくしてからもう一度お試しください。",
+  // 507: the API's temporary directory is full.
+  "serverCreate.error.insufficient_storage":
+    "プラットフォームの一時ディスク領域が不足しているため、サーバーは作成されませんでした。プラットフォーム管理者に空き容量の確保を依頼してください。",
   "serverCreate.error.invalid_snapshot_interval":
     "snapshot_interval_seconds はこのフォームでは設定できません。この上書きを削除し、サーバーの作成後に「設定」で設定してください。",
   "serverCreate.genericError":
@@ -1577,6 +1580,8 @@ export const ja: Record<TranslationKey, string> = {
   "communitySettings.roles.errNameTaken": "その名前はすでに使用されています。",
   "communitySettings.roles.errInvalidName": "その名前は使用できません。",
   "communitySettings.roles.errPreset": "プリセットロールは変更できません。",
+  "communitySettings.roles.errChanged":
+    "他のユーザーがこのロールの権限を変更しました。キャンセルしてから、もう一度ロールを編集してください。",
   "communitySettings.roles.errGeneric":
     "ロールを保存できませんでした。もう一度お試しください。",
   "communitySettings.roles.deleteError":
@@ -1713,6 +1718,7 @@ export const ja: Record<TranslationKey, string> = {
   "communitySettings.groups.nameEmpty": "グループ名を入力してください。",
   "communitySettings.groups.errNameTaken":
     "この名前のグループはすでに存在します。",
+  "communitySettings.groups.errInvalidName": "その名前は使用できません。",
   "communitySettings.groups.created": "グループを作成しました。",
   "communitySettings.groups.renameDialogTitle": "グループ名を変更",
   "communitySettings.groups.renameSubmit": "名前を保存",
@@ -1994,6 +2000,7 @@ export const ja: Record<TranslationKey, string> = {
 
   "admin.audit.filterCommunity": "コミュニティ",
   "admin.audit.filterCommunityAll": "すべてのコミュニティ",
+  "admin.audit.filterCommunityUnlisted": "一覧にないコミュニティ: {id}",
   "admin.audit.colCommunity": "コミュニティ",
   "admin.audit.communitiesTruncated":
     "{total} 件中、最初の {n} 件のコミュニティを表示しています。",
