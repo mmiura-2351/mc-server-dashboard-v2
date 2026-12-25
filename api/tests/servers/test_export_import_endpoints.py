@@ -683,16 +683,23 @@ def test_export_past_the_import_caps_is_409_and_audits_denied(
     uow.servers.seed(server)
     store = FakeFileStore()
     store.files.update(files)
-    caps = {"max_entries": 2, "max_decompressed_bytes": 4096}
     recorder = RecordingAuditRecorder()
     if route == "export":
         export = ExportServer(
-            uow=uow, clock=ServersFakeClock(_NOW), file_store=store, **caps
+            uow=uow,
+            clock=ServersFakeClock(_NOW),
+            file_store=store,
+            max_entries=2,
+            max_decompressed_bytes=4096,
         )
         app = _app(member=True, allow=True, export=export, recorder=recorder)
     else:
         resolve = ResolveServerExport(
-            uow=uow, clock=ServersFakeClock(_NOW), file_store=store, **caps
+            uow=uow,
+            clock=ServersFakeClock(_NOW),
+            file_store=store,
+            max_entries=2,
+            max_decompressed_bytes=4096,
         )
         app = _app(member=True, allow=True, resolve_export=resolve, recorder=recorder)
     client = _client(app)

@@ -3650,8 +3650,9 @@ past 2 GiB, in zip64 form; before, the download broke off at such a file, and
 so did a folder download.
 
 An export carries the working set's files, the server's type and version, its
-`config` settings and backup retention policy, its plugin rows (below), and
-its schedules when the exporter may read them.
+`config` settings and backup retention policy, its plugin rows (below), the
+jars of its client-only mods, and its schedules when the exporter may read
+them.
 
 The new server's `config` is the source's (issue #4988): `memory_limit_mb`,
 `cpu_millis`, `snapshot_interval_seconds` and the server.properties overrides,
@@ -3706,6 +3707,9 @@ A server made by import does not get these from the source server:
   `server.properties`);
 - whether each schedule is enabled, its author and its run history (above);
 - backups;
+- the jar of a client-only mod when the source's plugin cache no longer holds it,
+  for which the export logs a `WARNING` naming the row by its id, or when the
+  importing deployment has no plugin cache (the `fs` storage backend);
 - empty directories: the archive holds files only;
 - a file or directory whose own name carries a C0 control character or DEL, a
   directory with everything below it. The API's reads refuse such a path, so
@@ -3749,6 +3753,12 @@ an export: the import reads the server from that folder
 | `backup_retention` | the server's backup retention policy (`{"keep_last": N}` or `{"daily": D, "weekly": W, "monthly": M}`), or `null`; optional |
 | `schedules`   | the server's schedules, each with the fields of a schedule create's request (`name`, `action`, `cron`, `interval_seconds`, `timezone`, `command`, `warning_steps`, `only_when_running`) and `enabled`; written only for an exporter who holds `schedule:read`; optional, `[]` when absent. The import reads no other field, `enabled` included |
 | `plugins`     | the server's plugin and mod rows (file path, name, source, version, checksums, enabled state, metadata); import creates a row for each |
+
+A client-only mod's jar is no file of the working set: it is in the plugin
+cache only. The archive carries it as `export_client_mods/<jar name>`, and the
+import stores it in its deployment's plugin cache, not in the new working set.
+A working-set file of such a name is left out, as an `export_metadata.json` is.
+These members count toward the limits of 10,000 members and 8 GiB.
 
 On import the `format` field must equal `1`, and `server_type` / `mc_version` are
 re-validated against the version catalog (the same check `create` runs), so an
