@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -225,6 +226,40 @@ describe("AdminUsersPage", () => {
     fireEvent.click(screen.getByText("router-back"));
     fireEvent.click(screen.getByText("router-back"));
     expect(await screen.findByText("user0")).toBeInTheDocument();
+  });
+
+  it("opens the page that was gone once it has a row again (#5680)", async () => {
+    let total = 51;
+    mockApi.get.mockImplementation((path: string) => {
+      const offset = Number(
+        new URL(path, "http://x").searchParams.get("offset"),
+      );
+      const rows = Math.max(0, Math.min(50, total - offset));
+      return Promise.resolve(
+        listResponse({
+          total,
+          offset,
+          users: Array.from({ length: rows }, (_, i) =>
+            user({ id: `u${offset + i}`, username: `user${offset + i}` }),
+          ),
+        }),
+      );
+    });
+    const { queryClient } = renderPage("/admin/users?offset=50");
+    await screen.findByText("user50");
+    const read = () =>
+      act(() => queryClient.invalidateQueries({ queryKey: ["users", "list"] }));
+    // The last page loses its only row, then gets one again.
+    total = 50;
+    await read();
+    await screen.findByText("user0");
+    total = 51;
+    await read();
+    const next = screen.getByRole("button", { name: t("admin.users.next") });
+    await waitFor(() => expect(next).toBeEnabled());
+    fireEvent.click(next);
+
+    expect(await screen.findByText("user50")).toBeInTheDocument();
   });
 
   it("deactivates an active user via POST .../deactivate", async () => {

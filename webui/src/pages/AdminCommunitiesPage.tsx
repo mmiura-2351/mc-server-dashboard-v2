@@ -74,11 +74,7 @@ export function AdminCommunitiesPage() {
     queryFn: ({ signal }) => api.get(communitiesUrl(offset), { signal }),
     placeholderData: keepPreviousData,
   });
-  useLastPageWithRows(
-    communities.isPlaceholderData ? undefined : communities.data?.total,
-    PAGE_SIZE,
-    [offset, setOffset],
-  );
+  useLastPageWithRows(communities, PAGE_SIZE, [offset, setOffset]);
   const communitiesState = classifyQueryResult(communities);
 
   const invalidate = () => {

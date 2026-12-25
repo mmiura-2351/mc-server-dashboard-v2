@@ -122,11 +122,7 @@ export function AdminUsersPage() {
     queryFn: ({ signal }) => api.get(usersUrl(offset), { signal }),
     placeholderData: keepPreviousData,
   });
-  useLastPageWithRows(
-    usersQuery.isPlaceholderData ? undefined : usersQuery.data?.total,
-    PAGE_SIZE,
-    [offset, setOffset],
-  );
+  useLastPageWithRows(usersQuery, PAGE_SIZE, [offset, setOffset]);
   const usersState = classifyQueryResult(usersQuery);
 
   const invalidate = () => {

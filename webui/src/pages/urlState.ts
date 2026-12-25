@@ -88,14 +88,16 @@ export function useOffsetParam(): [
 
 /**
  * Leave a page past the end of the list, as when its last row was deleted, for
- * the last page that has rows. `total` is the list's length as the read of the
- * current page answered it, undefined until it has.
+ * the last page that has rows. `query` reads the current page; while it runs,
+ * its data is another page's or an older read's, whose total says nothing about
+ * this page now.
  */
 export function useLastPageWithRows(
-  total: number | undefined,
+  query: { isFetching: boolean; data: { total: number } | undefined },
   pageSize: number,
   [offset, setOffset]: ReturnType<typeof useOffsetParam>,
 ): void {
+  const total = query.isFetching ? undefined : query.data?.total;
   useEffect(() => {
     if (total !== undefined && offset > 0 && offset >= total) {
       setOffset(Math.floor(Math.max(0, total - 1) / pageSize) * pageSize, {
