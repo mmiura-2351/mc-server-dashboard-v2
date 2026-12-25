@@ -50,6 +50,7 @@ import { isModLoader } from "./serverType.ts";
 
 type ServerResponse = components["schemas"]["ServerResponse"];
 type PluginResponse = components["schemas"]["PluginResponse"];
+type PluginListResponse = components["schemas"]["PluginListResponse"];
 type PluginUpdateInfoResponse =
   components["schemas"]["PluginUpdateInfoResponse"];
 type CatalogSearchResultResponse =
@@ -182,21 +183,38 @@ export function ServerPluginsTab({
   const onError = (error: unknown) => showError(error, "catalog");
   const onToggleError = (error: unknown) => showError(error, "toggle");
 
-  const refresh = () => {
-    queryClient.invalidateQueries({
-      queryKey: pluginsKey(communityId, serverId),
-    });
-    queryClient.invalidateQueries({
-      queryKey: pluginUpdatesKey(communityId, serverId),
-    });
-    queryClient.invalidateQueries({
-      queryKey: pluginValidationKey(communityId, serverId),
-    });
-    // The server read's Bedrock address follows the enabled Geyser copies, and
-    // the page header renders it.
+  // The server read's Bedrock address follows the enabled Geyser copies, and
+  // the page header renders it.
+  const refreshServer = () =>
     queryClient.invalidateQueries({
       queryKey: serverKey(communityId, serverId),
     });
+  const refresh = () => {
+    // The list's key is a prefix of the updates', the validation's and the
+    // dependencies' keys, so this reads each of them again.
+    queryClient.invalidateQueries({
+      queryKey: pluginsKey(communityId, serverId),
+    });
+    refreshServer();
+  };
+  // An enable or disable answers with the plugin as the list holds it. The
+  // updates and the dependencies are the same for an enabled and a disabled
+  // plugin, and reading them asks the catalog, so they are not read again.
+  const showToggled = (toggled: PluginResponse) => {
+    const listKey = pluginsKey(communityId, serverId);
+    queryClient.setQueryData<PluginListResponse>(
+      listKey,
+      (list) =>
+        list && {
+          ...list,
+          plugins: list.plugins.map((p) => (p.id === toggled.id ? toggled : p)),
+        },
+    );
+    queryClient.invalidateQueries({ queryKey: listKey, exact: true });
+    queryClient.invalidateQueries({
+      queryKey: pluginValidationKey(communityId, serverId),
+    });
+    refreshServer();
   };
 
   const listQuery = useQuery({
@@ -257,9 +275,9 @@ export function ServerPluginsTab({
           },
         ),
       ),
-    onSuccess: () => {
+    onSuccess: (toggled) => {
       showToast(tn("plugins.enabled"), "success");
-      refresh();
+      showToggled(toggled);
     },
     onError: onToggleError,
   });
@@ -276,9 +294,9 @@ export function ServerPluginsTab({
           },
         ),
       ),
-    onSuccess: () => {
+    onSuccess: (toggled) => {
       showToast(tn("plugins.disabled"), "success");
-      refresh();
+      showToggled(toggled);
     },
     onError: onToggleError,
   });

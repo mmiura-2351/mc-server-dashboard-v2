@@ -1,5 +1,4 @@
 import {
-  hashKey,
   useIsMutating,
   useMutation,
   useQuery,
@@ -77,6 +76,7 @@ import {
 import { isModLoader } from "./serverType.ts";
 import { handleTabKeyDown, panelId, tabId, useTabHash } from "./urlState.ts";
 import { serversKey } from "./useCommunityEvents.ts";
+import { useGone } from "./useGone.ts";
 import { useLifecycleMutation } from "./useLifecycleMutation.ts";
 import { useMountedRef } from "./useMountedRef.ts";
 import {
@@ -177,42 +177,6 @@ function deleteKey(communityId: string, serverId: string) {
   return ["servers", "delete", communityId, serverId];
 }
 
-/**
- * Whether the last answered read of the server said that it is gone (404). It
- * holds until a read succeeds: through a failure of another kind, a live frame
- * written to the cached server, and a reset of the query.
- */
-function useServerGone(communityId: string, serverId: string): boolean {
-  const queryClient = useQueryClient();
-  const [gone, setGone] = useState(() =>
-    isNotFound(
-      queryClient.getQueryState(serverKey(communityId, serverId))?.error,
-    ),
-  );
-  const goneRef = useRef(gone);
-  useEffect(() => {
-    // A read that changes nothing sets no state.
-    const update = (next: boolean) => {
-      if (next === goneRef.current) return;
-      goneRef.current = next;
-      setGone(next);
-    };
-    const hash = hashKey(serverKey(communityId, serverId));
-    return queryClient.getQueryCache().subscribe((event) => {
-      if (event.type !== "updated" || event.query.queryHash !== hash) return;
-      const { action } = event;
-      if (action.type === "error" && isNotFound(action.error)) update(true);
-      // `manual` marks a write to the cache, not a read.
-      if (action.type === "success" && !action.manual) update(false);
-    });
-  }, [queryClient, communityId, serverId]);
-  return gone;
-}
-
-function isNotFound(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 404;
-}
-
 export function ServerDetailPage() {
   const { cid, sid } = useParams();
   if (cid === undefined || sid === undefined) {
@@ -232,7 +196,6 @@ function Loaded({
   serverId: string;
 }) {
   const can = useCan();
-  const queryClient = useQueryClient();
   // The header's incomplete-creation notice, which Start and both Exports name
   // as their reason.
   const creationNoticeId = useId();
@@ -256,25 +219,16 @@ function Loaded({
     ),
   });
 
-  const gone = useServerGone(communityId, serverId);
   const deleting =
     useIsMutating({ mutationKey: deleteKey(communityId, serverId) }) > 0;
+  // A deleted server, or one of a community the user is no longer in. A read
+  // during a delete from this page may find the server gone first: the page then
+  // stays as it is until the delete leaves it.
+  const notFound = useGone(serverKey(communityId, serverId), {
+    unless: deleting,
+  });
 
   const queryState = classifyQueryResult(query);
-
-  // A deleted server, or one of a community the user is no longer in, whatever
-  // is cached of it. A read during a delete from this page may find the server
-  // gone first: the page then stays as it is until the delete leaves it.
-  const notFound = gone && !deleting;
-  // Drop the cached copy, so a later visit does not show it either. A live
-  // frame patches only a cached server, so it brings none back.
-  useEffect(() => {
-    if (!notFound) return;
-    queryClient
-      .getQueryCache()
-      .find({ queryKey: serverKey(communityId, serverId) })
-      ?.setState({ data: undefined });
-  }, [notFound, queryClient, communityId, serverId]);
 
   if (notFound) {
     return (

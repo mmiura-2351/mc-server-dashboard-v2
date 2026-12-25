@@ -104,7 +104,6 @@ from mc_server_dashboard_api.servers.domain.errors import (
     FileTooLargeError,
     InvalidFilePathError,
     PluginAlreadyExistsError,
-    PluginClientOnlyError,
     PluginJarNameTakenError,
     ServerNotFoundError,
 )
@@ -1706,8 +1705,8 @@ class ApplyPluginResolution:
     ``needs_import`` and this refusal is what keeps one copy.
 
     A dep of a plugin on the server is installed there even if Modrinth marks its
-    project as unsupported on servers. When the jar itself says that it is for
-    clients only, it is not installed, and the dep is listed in ``failed``.
+    project as unsupported on servers, and even if the jar itself says that it is
+    for clients only.
 
     A per-dep Modrinth lookup/install failure is isolated: that dep's id is added
     to the returned ``failed`` list and the remaining deps still apply. The
@@ -1750,9 +1749,8 @@ class ApplyPluginResolution:
             seen_versions.add(wi.version_id)
             # Per-dep isolation covers install failures (catalog unreachable,
             # bad/oversized/tampered jar, an id already installed at this path,
-            # a jar whose mod id an installed plugin has, a jar for clients only
-            # that a server plugin needs, something that is not the dep's jar at
-            # its name).
+            # a jar whose mod id an installed plugin has, something that is not
+            # the dep's jar at its name).
             # The lifecycle gate errors (``ServerFilesUnsettledError`` /
             # ``ServerAssignedError`` / ``ServerBusyError``) from the install are
             # NOT swallowed -- they must abort the whole apply with a 409.
@@ -1777,7 +1775,6 @@ class ApplyPluginResolution:
                 InvalidFilePathError,
                 FileTooLargeError,
                 PluginAlreadyExistsError,
-                PluginClientOnlyError,
                 PluginJarNameTakenError,
             ) as exc:
                 failed.append(entry.dep_identifier)

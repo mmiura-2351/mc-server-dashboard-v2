@@ -2368,11 +2368,11 @@ class TestApplyPluginResolution:
         assert by_id["fabric-api"].status == "already_satisfied"
 
     @pytest.mark.parametrize(
-        ("requirer_side", "environment", "installs", "fails"),
+        ("requirer_side", "environment", "installs"),
         [
-            ("server", "*", {"lib": "both", "deep": "both"}, []),
-            ("server", "client", {}, ["lib"]),
-            ("client", "client", {"lib": "client", "deep": "client"}, []),
+            ("server", "*", {"lib": "both", "deep": "both"}),
+            ("server", "client", {"lib": "both", "deep": "both"}),
+            ("client", "client", {"lib": "client", "deep": "client"}),
         ],
     )
     async def test_a_dependency_marked_server_unsupported_goes_where_it_is_needed(
@@ -2380,7 +2380,6 @@ class TestApplyPluginResolution:
         requirer_side: PluginSide,
         environment: str,
         installs: dict[str, str],
-        fails: list[str],
     ) -> None:
         # Modrinth marks lib and deep, which lib needs, as unsupported on servers.
         server = _server()
@@ -2421,9 +2420,8 @@ class TestApplyPluginResolution:
         )(community_id=_COMMUNITY, server_id=server.id, applied_by=uuid.uuid4())
 
         assert {p.mod_identifier: p.side for p in installed} == installs
-        assert failed == fails
-        # Success is reported only when nothing is missing.
-        assert bool(plan.validation.missing_deps) == bool(failed)
+        assert failed == []
+        assert plan.validation.missing_deps == []
 
     async def test_a_dependency_on_fabric_installs_fabric_api(self) -> None:
         manifest = parse_manifest(
