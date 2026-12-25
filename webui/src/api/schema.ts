@@ -2272,7 +2272,8 @@ export interface paths {
          *     At rest only (Section 6.9): a running server is 409 ``server_unsettled``, as the
          *     search reads the authoritative Storage copy, which is only well-defined at rest.
          *     ``by`` must be ``name`` or ``content`` (else 422). Results, the files scanned and
-         *     the time taken are bounded; ``truncated`` flags a clipped result.
+         *     the time taken are bounded; ``truncated`` flags a clipped result, and
+         *     ``stopped_by`` names the limit it met: ``results``, ``files`` or ``time``.
          */
         post: operations["search_files_api_communities__community_id__servers__server_id__files_search_post"];
         delete?: never;
@@ -5351,10 +5352,15 @@ export interface components {
             /** Query */
             query: string;
         };
-        /** SearchResponse */
+        /**
+         * SearchResponse
+         * @description ``stopped_by`` names the limit that ended a ``truncated`` search, else null.
+         */
         SearchResponse: {
             /** Paths */
             paths: string[];
+            /** Stopped By */
+            stopped_by: ("results" | "files" | "time") | null;
             /** Truncated */
             truncated: boolean;
         };
