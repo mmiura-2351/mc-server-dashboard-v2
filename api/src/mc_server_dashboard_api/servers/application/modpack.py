@@ -917,6 +917,7 @@ def _row(
         dependencies=jar.manifest.dependencies,
         mc_versions=jar.manifest.mc_versions,
         side=jar.side,
+        mod_sides=jar.manifest.mod_sides,
         catalog_dependencies=[]
         if match is None
         else _stored_dependencies(match, projects),

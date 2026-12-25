@@ -547,6 +547,7 @@ class InstallFromCatalog:
                     dependencies=manifest.dependencies,
                     mc_versions=manifest.mc_versions,
                     side=side,
+                    mod_sides=manifest.mod_sides,
                     catalog_dependencies=catalog_dependencies,
                 )
                 bedrock_port = server.bedrock_port
@@ -901,6 +902,7 @@ class UpdatePlugin:
                     dependencies=manifest.dependencies,
                     mc_versions=manifest.mc_versions,
                     side=plugin.side,
+                    mod_sides=manifest.mod_sides,
                     catalog_dependencies=catalog_dependencies,
                 )
                 await self.uow.plugins.update(updated_plugin)

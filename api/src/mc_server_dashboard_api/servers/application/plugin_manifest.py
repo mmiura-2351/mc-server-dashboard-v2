@@ -219,8 +219,11 @@ class ParsedManifest:
 
     ``aliases`` maps a mod in a Fabric or Quilt jar, the jar's own or a nested one, to
     the ids that its descriptor declares, if it declares any. ``None`` is not known:
-    another loader's jar, one for clients or for servers only, or one whose copies of
-    one mod declare different ids.
+    another loader's jar, or one whose copies of one mod declare different ids.
+
+    ``mod_sides`` maps each mod in a Fabric jar, its own and the nested ones, to its
+    side (:func:`_fabric_side`). It is empty when all are for both, and ``None``, not
+    known, for another loader's jar.
 
     ``provided_versions`` maps the jar's own id and each id in ``provides`` to the
     versions declared for it: Fabric ``version``, Quilt ``quilt_loader.version``,
@@ -237,6 +240,7 @@ class ParsedManifest:
     mod_identifier: str
     provides: list[str] = field(default_factory=list)
     aliases: dict[str, list[str]] | None = None
+    mod_sides: dict[str, PluginSide] | None = None
     provided_versions: dict[str, list[str]] = field(default_factory=dict)
     mc_versions: list[str] = field(default_factory=list)
     dependencies: list[dict[str, object]] = field(default_factory=list)
@@ -497,7 +501,11 @@ def _nested_mod(
             mod = _parse_fabric(manifest)
             if mod is None:
                 return []
-            return [mod, *_nested_mods(inner, manifest, budget, depth=depth + 1)]
+            nested = _nested_mods(inner, manifest, budget, depth=depth + 1)
+            if mod.side != "both":
+                # Where the loader skips the mod, it does not read what the mod nests.
+                nested = [replace(other, side=mod.side) for other in nested]
+            return [mod, *nested]
     except InvalidModJarError:
         return []
     except _ZIP_READ_ERRORS:
@@ -553,13 +561,22 @@ def _with_nested(
                 listed.add(pid)
                 provides.append(pid)
             add_copy(versions, pid, mod.provided_versions.get(pid))
+    sides: dict[str, set[PluginSide]] = {}
+    for mod in nested:
+        sides.setdefault(mod.mod_identifier, set()).add(mod.side)
+    sides[manifest.mod_identifier] = {manifest.side}
+    # A mod with copies for different sides counts on both.
+    mod_sides: dict[str, PluginSide] = {
+        pid: "both" if more else side for pid, (side, *more) in sides.items()
+    }
     aliases = {pid: sorted(*ids) for pid, ids in declared.items() if len(ids) == 1}
     return replace(
         manifest,
         provides=provides,
         aliases={pid: ids for pid, ids in aliases.items() if ids}
-        if manifest.aliases is not None and len(aliases) == len(declared)
+        if len(aliases) == len(declared)
         else None,
+        mod_sides=mod_sides if set(mod_sides.values()) != {"both"} else {},
         provided_versions={
             pid: list(known) for pid, known in versions.items() if known is not None
         },
@@ -607,17 +624,14 @@ def _parse_fabric(raw: str) -> ParsedManifest | None:
         )
 
     provides = _str_list(data.get("provides"))
-    side = _fabric_side(data.get("environment"))
-    aliases = {mod_id: provides} if provides else {}
     return ParsedManifest(
         mod_identifier=mod_id,
         provides=provides,
-        # The loader skips a jar outside its environment, whatever side it is set to.
-        aliases=aliases if side == "both" else None,
+        aliases={mod_id: provides} if provides else {},
         provided_versions=_versions(data.get("version"), mod_id, provides),
         mc_versions=_fabric_mc_versions(depends.get("minecraft")),
         dependencies=dependencies,
-        side=side,
+        side=_fabric_side(data.get("environment")),
     )
 
 
@@ -942,6 +956,13 @@ def stored_manifest(manifest: ParsedManifest) -> ParsedManifest:
             manifest,
             provides=provides,
             aliases=_kept_aliases(manifest.aliases, left_out),
+            mod_sides=None
+            if manifest.mod_sides is None
+            else {
+                pid: side
+                for pid, side in manifest.mod_sides.items()
+                if pid in (manifest.mod_identifier, *provides)
+            },
             provided_versions={
                 pid: versions
                 for pid, versions in manifest.provided_versions.items()

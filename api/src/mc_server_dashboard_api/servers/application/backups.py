@@ -1237,6 +1237,7 @@ async def _reconcile_plugins(
                 plugin.dependencies = manifest.dependencies
                 plugin.mc_versions = manifest.mc_versions
                 plugin.side = manifest.side
+                plugin.mod_sides = manifest.mod_sides
             except Exception:  # noqa: BLE001
                 pass
             if was_client and plugin.side != "client":
@@ -1426,6 +1427,7 @@ async def _ingest_ghost(
         dependencies=manifest.dependencies,
         mc_versions=manifest.mc_versions,
         side=manifest.side,
+        mod_sides=manifest.mod_sides,
     )
     await uow.plugins.add(plugin)
     return plugin

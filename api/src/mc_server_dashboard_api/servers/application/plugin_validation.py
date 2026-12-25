@@ -14,7 +14,8 @@ Five finding kinds:
   which the loader does not load. A disabled plugin's own requirements are judged
   against every plugin, enabled or not. A dependency has to be met wherever its
   plugin loads: on the server, where a ``client`` plugin's jar is not, and on players'
-  machines, where a ``server`` plugin's is not. A ``both`` plugin loads in both.
+  machines, where a ``server`` plugin's is not. A ``both`` plugin loads in both. Where
+  a jar's own ``environment`` excludes it, the plugin does not load, whatever its side.
 * ``missing_catalog_deps`` -- a required **Modrinth catalog** dependency of a
   Modrinth-sourced plugin whose project is not present anywhere in the set.
   Catalog deps live in a different namespace from manifest deps: they are keyed
@@ -64,8 +65,11 @@ from mc_server_dashboard_api.servers.application.catalog_deps import (
     catalog_dep_slugs,
     incompatible_catalog_deps,
     loaded_together,
+    loads_for_players,
+    loads_on_server,
     player_side,
     provided_set,
+    provided_together,
     provides_dependency,
     required_catalog_deps,
     server_side,
@@ -191,8 +195,8 @@ def validate_plugin_set(
     on_player = provided_set(player_side(plugins))
 
     def provided_to(plugin: ServerPlugin) -> list[ProvidedSet]:
-        places = [on_server] if plugin.side != "client" else []
-        return places + ([on_player] if plugin.side != "server" else [])
+        places = [on_server] if loads_on_server(plugin) else []
+        return places + ([on_player] if loads_for_players(plugin) else [])
 
     missing_deps, version_unsatisfied = _required_dep_findings(
         plugins, provided_to, loader
@@ -428,14 +432,16 @@ def _conflicts(plugins: list[ServerPlugin], loader: str) -> list[Conflict]:
     places = [
         (
             {plugin.id for plugin in loaded},
-            met_breaks(loaded, provided_set(loaded), loader),
+            met_breaks(loaded, provided, loader),
             {
                 plugin.source_project_id: _name(plugin)
                 for plugin in loaded
                 if plugin.source_project_id is not None
             },
         )
-        for loaded in loaded_together(plugins)
+        for loaded, provided in zip(
+            loaded_together(plugins), provided_together(plugins), strict=True
+        )
     ]
     findings: list[Conflict] = []
     for plugin in plugins:

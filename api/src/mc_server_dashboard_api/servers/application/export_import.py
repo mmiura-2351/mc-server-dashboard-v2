@@ -292,7 +292,7 @@ _NO_SERVER_YET = ServerId(uuid.UUID(int=0))
 _EXPORT_TRIMS: tuple[dict[str, object], ...] = (
     {"provided_versions": {}, "aliases": None},
     {"dependencies": [], "mc_versions": []},
-    {"mod_identifier": None, "provides": []},
+    {"mod_identifier": None, "provides": [], "mod_sides": None},
 )
 
 # The values each enum field of an exported plugin entry may hold, when present: the
@@ -320,6 +320,7 @@ _PLUGIN_STORED_FIELDS = (
     *_PLUGIN_TEXT_FIELDS,
     "provides",
     "aliases",
+    "mod_sides",
     "provided_versions",
     "dependencies",
     "mc_versions",
@@ -1418,6 +1419,12 @@ class ImportServer:
             )
         ):
             raise InvalidExportMetadataError("plugin aliases has the wrong shape")
+        sides = raw.get("mod_sides")
+        if sides is not None and not (
+            isinstance(sides, dict)
+            and all(side in get_args(PluginSide) for side in sides.values())
+        ):
+            raise InvalidExportMetadataError("plugin mod_sides has the wrong shape")
         versions = raw.get("provided_versions", {})
         if not isinstance(versions, dict) or not all(
             isinstance(copies, list)
@@ -2171,6 +2178,7 @@ def _serialize_plugin(plugin: ServerPlugin) -> dict[str, object]:
         "dependencies": plugin.dependencies,
         "mc_versions": plugin.mc_versions,
         "side": plugin.side,
+        "mod_sides": plugin.mod_sides,
         "catalog_dependencies": plugin.catalog_dependencies,
     }
 
@@ -2299,7 +2307,7 @@ def _deserialize_plugin(
     within the same caps, and with ``dependencies`` cut to their first entries. An entry
     whose ``mod_identifier`` is longer than a parsed jar keeps is stored as an install
     of that jar is, identity-less: with no id, ``provides``, ``aliases``,
-    ``provided_versions``, ``dependencies`` or ``mc_versions``, as
+    ``mod_sides``, ``provided_versions``, ``dependencies`` or ``mc_versions``, as
     :meth:`ParsedManifest.empty` has them. Its other fields, ``side`` and the catalog's
     among them, are kept as exported, so the export of a server whose row holds such an
     id still imports. The row has neither hash: :meth:`ImportServer._import_plugins`
@@ -2312,6 +2320,7 @@ def _deserialize_plugin(
             mod_identifier=raw.get("mod_identifier") or "",  # type: ignore[arg-type]
             provides=raw.get("provides", []),  # type: ignore[arg-type]
             aliases=raw.get("aliases"),  # type: ignore[arg-type]
+            mod_sides=raw.get("mod_sides"),  # type: ignore[arg-type]
             provided_versions=raw.get("provided_versions", {}),  # type: ignore[arg-type]
             mc_versions=raw.get("mc_versions", []),  # type: ignore[arg-type]
             dependencies=raw.get("dependencies", []),  # type: ignore[arg-type]
@@ -2344,5 +2353,6 @@ def _deserialize_plugin(
         dependencies=manifest.dependencies,
         mc_versions=manifest.mc_versions,
         side=raw.get("side", "both"),  # type: ignore[arg-type]
+        mod_sides=manifest.mod_sides,
         catalog_dependencies=raw.get("catalog_dependencies", []),  # type: ignore[arg-type]
     )

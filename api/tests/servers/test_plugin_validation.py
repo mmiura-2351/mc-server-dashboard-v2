@@ -386,6 +386,7 @@ def _row(jar: bytes) -> ServerPlugin:
         dependencies=meta.dependencies,
     )
     plugin.aliases = meta.aliases
+    plugin.mod_sides = meta.mod_sides
     plugin.provided_versions = meta.provided_versions
     return plugin
 
@@ -581,6 +582,167 @@ class TestCopiesOfOneId:
         assert result.version_unsatisfied == []
 
     @pytest.mark.parametrize(
+        ("side", "conflicts", "missing"),
+        [
+            pytest.param("server", [], [], id="on-the-server"),
+            # A player's machine loads it.
+            pytest.param(
+                "both", ["picky", "bundle"], ["absent"], id="on-players-machines-too"
+            ),
+        ],
+    )
+    def test_a_jar_does_not_load_outside_its_environment(
+        self, side: PluginSide, conflicts: list[str], missing: list[str]
+    ) -> None:
+        # picky breaks bundle, and bundle breaks picky and needs a mod nobody has. On a
+        # server Fabric Loader 0.16.9 starts, since bundle is for clients only.
+        picky = _plugin(mod_identifier="picky", dependencies=[_breaks("bundle", "*")])
+        bundle = _plugin(
+            mod_identifier="bundle",
+            dependencies=[_breaks("picky", "*"), _needs("absent", "")],
+        )
+        bundle.side, bundle.mod_sides = side, {"bundle": "client"}
+
+        result = validate_plugin_set(
+            server_type="fabric", mc_version="1.21", plugins=[picky, bundle]
+        )
+
+        assert [f.mod_id for f in result.conflicts] == conflicts
+        assert [f.depends_on for f in result.missing_deps] == missing
+
+    @pytest.mark.parametrize(
+        ("needed", "broken"),
+        [
+            pytest.param(">=3.0.0", None, id="needed"),
+            pytest.param("", "<3.0.0", id="broken"),
+        ],
+    )
+    def test_a_jar_nested_in_a_loaded_one_may_be_skipped_too(
+        self, needed: str, broken: str | None
+    ) -> None:
+        # Fabric Loader 0.16.9 starts the server: it skips both copies of lib, which are
+        # for clients only, and the 3.0.0 jar meets the dependency.
+        host = _fabric_jar(
+            "host", "1.0.0", _fabric_jar("lib", "2.0.0", environment="client")
+        )
+        app = _plugin(mod_identifier="app", dependencies=[_needs("lib", needed)])
+        picky = _plugin(
+            mod_identifier="picky",
+            dependencies=[_breaks("lib", broken)] if broken else [],
+        )
+        app.side = picky.side = "server"
+
+        result = validate_plugin_set(
+            server_type="fabric",
+            mc_version="1.21",
+            plugins=[
+                app,
+                picky,
+                _row(host),
+                _row(_fabric_jar("lib", "3.0.0", environment="client")),
+            ],
+        )
+
+        assert (result.version_unsatisfied, result.conflicts) == ([], [])
+
+    @pytest.mark.parametrize(
+        ("needed", "broken"),
+        [
+            pytest.param("<2.0.0", None, id="needed"),
+            pytest.param("", ">=3.0.0", id="broken"),
+        ],
+    )
+    def test_a_jar_of_unknown_side_does_not_stand_in_for_a_skipped_one(
+        self, needed: str, broken: str | None
+    ) -> None:
+        # Fabric Loader 0.16.9 starts the server: it skips each lib, and the nested one
+        # meets the dependency. The row of lib 3.0.0 is from before sides were stored.
+        old = _row(_fabric_jar("lib", "3.0.0", environment="client"))
+        old.aliases = old.mod_sides = None
+        host = _fabric_jar(
+            "host", "1.0.0", _fabric_jar("lib", "1.0.0", environment="client")
+        )
+        skipped = _fabric_jar("lib", "1.0.0", environment="client")
+        app = _plugin(mod_identifier="app", dependencies=[_needs("lib", needed)])
+        picky = _plugin(
+            mod_identifier="picky",
+            dependencies=[_breaks("lib", broken)] if broken else [],
+        )
+        app.side = picky.side = "server"
+
+        result = validate_plugin_set(
+            server_type="fabric",
+            mc_version="1.21",
+            plugins=[app, picky, old, _row(skipped if broken else host)],
+        )
+
+        assert (result.version_unsatisfied, result.conflicts) == ([], [])
+
+    @pytest.mark.parametrize("beside", [True, False])
+    def test_a_skipped_nested_mod_does_not_provide_what_it_declares(
+        self, beside: bool
+    ) -> None:
+        # Fabric Loader 0.16.9 starts the server only with the lib nested beside bundle.
+        nested = [
+            _fabric_jar("bundle", "2.0.0", provides=["lib"], environment="client"),
+            *([_fabric_jar("lib", "2.0.0")] if beside else []),
+        ]
+        app = _plugin(mod_identifier="app", dependencies=[_needs("lib", "")])
+        app.side = "server"
+
+        result = validate_plugin_set(
+            server_type="fabric",
+            mc_version="1.21",
+            plugins=[app, _row(_fabric_jar("host", "1.0.0", *nested))],
+        )
+
+        assert [f.depends_on for f in result.missing_deps] == (
+            [] if beside else ["lib"]
+        )
+
+    @pytest.mark.parametrize("nests", [True, False], ids=["nests", "declares"])
+    @pytest.mark.parametrize(
+        ("environment", "app_side", "missing"),
+        [
+            pytest.param("client", "server", ["lib"], id="client-jar-on-the-server"),
+            pytest.param("server", "client", ["lib"], id="server-jar-on-the-client"),
+            pytest.param("client", "client", [], id="client-jar-on-the-client"),
+            pytest.param("*", "both", [], id="jar-for-both"),
+        ],
+    )
+    async def test_a_jar_outside_its_environment_provides_its_own_id_alone(
+        self, environment: str, app_side: PluginSide, missing: list[str], nests: bool
+    ) -> None:
+        app = _plugin(
+            mod_identifier="app",
+            dependencies=[_needs("bundle", ""), _needs("lib", "")],
+        )
+        app.side = app_side
+        jar = _fabric_jar(
+            "bundle",
+            "1.0.0",
+            *([_fabric_jar("lib", "1.0.0")] if nests else []),
+            provides=[] if nests else ["lib"],
+            environment=environment,
+        )
+        plugins = [app, _row(jar)]
+
+        result = validate_plugin_set(
+            server_type="fabric", mc_version="1.21", plugins=plugins
+        )
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.21",
+            plugins=plugins,
+            catalog=FakeCatalogProvider(),
+        )
+
+        assert [f.depends_on for f in result.missing_deps] == missing
+        assert [
+            e.dep_identifier for e in plan.entries if e.status != "already_satisfied"
+        ] == missing
+
+    @pytest.mark.parametrize(
         ("bundle", "status"),
         [
             # What Fabric Loader 0.16.9 does with lib 1.0.0 beside bundle: it refuses
@@ -607,6 +769,7 @@ class TestCopiesOfOneId:
         self, bundle: bytes, status: str
     ) -> None:
         old = _plugin(mod_identifier="old", dependencies=[_needs("lib", "<2.0.0")])
+        old.side = "server"
         lib = _plugin(mod_identifier="lib", version="1.0.0")
         catalog = FakeCatalogProvider()
         project = CatalogProject(
