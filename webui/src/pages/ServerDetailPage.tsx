@@ -241,6 +241,11 @@ function Loaded({
   if (queryState.kind === "pending") {
     return <p className="sub">{t("serverDetail.loading")}</p>;
   }
+  // As on the dashboard: a refresh does not help a member without
+  // `server:read`.
+  if (query.error instanceof ApiError && query.error.status === 403) {
+    return <p className="sub">{t("serverDetail.noRead")}</p>;
+  }
   // Any other error only when there is nothing to show: a failed refetch keeps
   // `data`, so the cached page keeps rendering, and the degraded pill already
   // says that live updates are down.
