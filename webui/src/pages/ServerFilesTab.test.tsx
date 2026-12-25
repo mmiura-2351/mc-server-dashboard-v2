@@ -7339,6 +7339,34 @@ describe("ServerFilesTab overwrite confirmation", () => {
     },
   );
 
+  it("takes no answer from the later clicks of a double-click (#5649)", async () => {
+    await openReadme();
+    const endFirst = await pasteUpToTheNextQuestion();
+    await endFirst();
+    await screen.findByText(t("files.overwrite.body", { name: "a.zip" }));
+
+    // The first click was on the dialog in front, which it closed.
+    for (const button of [
+      screen.getByRole("button", { name: t("files.overwrite.overwrite") }),
+      screen.getByRole("button", { name: t("files.overwrite.skip") }),
+      screen.getByRole("button", { name: t("common.cancel") }),
+      screen.getByTestId("modal-backdrop"),
+    ]) {
+      fireEvent.click(button, { detail: 2 });
+    }
+    expect(
+      screen.getByText(t("files.overwrite.body", { name: "a.zip" })),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.overwrite.overwrite") }),
+      { detail: 1 },
+    );
+    await waitFor(() =>
+      expect(mockPostFormWithProgress).toHaveBeenCalledTimes(2),
+    );
+  });
+
   it("keeps a question about the draft that a read made moot while a paste's waits (#5644)", async () => {
     const { editor, queryClient } = await openReadme();
     fireEvent.change(editor, { target: { value: "DRAFT" } });

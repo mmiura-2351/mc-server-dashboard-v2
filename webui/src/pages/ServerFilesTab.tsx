@@ -4488,44 +4488,55 @@ function OverwriteConfirmDialog({
 }) {
   const [applyAll, setApplyAll] = useState(false);
 
+  // The question may open under a double-click whose first click closed the dialog
+  // in front. The browser counts the clicks of one run, so a later one is not an
+  // answer.
+  const ignoreRepeatedClick = (event: React.MouseEvent) => {
+    if (event.detail > 1 && (event.target as Element).closest("button")) {
+      event.stopPropagation();
+    }
+  };
+
   return (
-    <Modal
-      open
-      title={t("files.overwrite.title")}
-      onClose={onCancel}
-      footer={
-        <>
-          <button type="button" className="btn ghost" onClick={onCancel}>
-            {t("common.cancel")}
-          </button>
-          <button
-            type="button"
-            className="btn"
-            onClick={() => onSkip(applyAll)}
-          >
-            {t("files.overwrite.skip")}
-          </button>
-          <button
-            type="button"
-            className="btn primary"
-            onClick={() => onOverwrite(applyAll)}
-          >
-            {t("files.overwrite.overwrite")}
-          </button>
-        </>
-      }
-    >
-      <p>{t("files.overwrite.body", { name: fileName })}</p>
-      {showApplyAll && (
-        <label className="field">
-          <input
-            type="checkbox"
-            checked={applyAll}
-            onChange={(e) => setApplyAll(e.target.checked)}
-          />
-          {t("files.overwrite.applyAll")}
-        </label>
-      )}
-    </Modal>
+    <div onClickCapture={ignoreRepeatedClick}>
+      <Modal
+        open
+        title={t("files.overwrite.title")}
+        onClose={onCancel}
+        footer={
+          <>
+            <button type="button" className="btn ghost" onClick={onCancel}>
+              {t("common.cancel")}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => onSkip(applyAll)}
+            >
+              {t("files.overwrite.skip")}
+            </button>
+            <button
+              type="button"
+              className="btn primary"
+              onClick={() => onOverwrite(applyAll)}
+            >
+              {t("files.overwrite.overwrite")}
+            </button>
+          </>
+        }
+      >
+        <p>{t("files.overwrite.body", { name: fileName })}</p>
+        {showApplyAll && (
+          <label className="field">
+            <input
+              type="checkbox"
+              checked={applyAll}
+              onChange={(e) => setApplyAll(e.target.checked)}
+            />
+            {t("files.overwrite.applyAll")}
+          </label>
+        )}
+      </Modal>
+    </div>
   );
 }
