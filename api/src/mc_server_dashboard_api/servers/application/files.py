@@ -38,6 +38,7 @@ from its stored size before reading it. A larger file is downloaded instead.
 from __future__ import annotations
 
 import asyncio
+import errno
 import gzip
 import logging
 import lzma
@@ -49,7 +50,7 @@ import uuid
 import zipfile
 import zlib
 from collections.abc import AsyncGenerator, AsyncIterator, Iterator
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
 from typing import IO, BinaryIO, Final, cast
@@ -101,6 +102,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     FileAlreadyExistsError,
     FileOriginNotRecordedError,
     FileTooLargeError,
+    InsufficientStorageError,
     InvalidFilePathError,
     ServerFileNotFoundError,
     ServerFileStorageUnavailableError,
@@ -1310,6 +1312,35 @@ def _validate_archive(
         pass
 
 
+# The errnos of a full disk and of a full quota.
+_FULL_DISK_ERRNOS = frozenset({errno.ENOSPC, errno.EDQUOT})
+
+
+@contextmanager
+def refuse_full_temp_dir(request: str, step: str) -> Iterator[None]:
+    """Answer a full temporary directory in the block: the errnos of a full disk or
+    quota are :class:`InsufficientStorageError`, with a ``WARNING`` naming the errno
+    and the directory.
+
+    The block must write to the temporary directory alone: a full store is not
+    answered so.
+    """
+
+    try:
+        yield
+    except OSError as exc:
+        if exc.errno not in _FULL_DISK_ERRNOS:
+            raise
+        _LOG.warning(
+            "%s refused: %s %s into %s",
+            request,
+            errno.errorcode[exc.errno],
+            step,
+            tempfile.gettempdir(),
+        )
+        raise InsufficientStorageError(str(exc)) from exc
+
+
 @dataclass(frozen=True)
 class SpilledMember:
     """An archive member in an :class:`ArchiveSpill`: its path, and where its
@@ -1751,7 +1782,10 @@ class UploadFile:
                             member.size,
                         )
 
-                await run_archive_validation(judged_entries, spill)
+                with refuse_full_temp_dir(
+                    "files upload extract", "spilling the archive's members"
+                ):
+                    await run_archive_validation(judged_entries, spill)
             # Hold the per-server lifecycle lock across the at-rest check and the
             # (multi-file) republish so a concurrent start cannot race the upload
             # writing into the authoritative copy.
