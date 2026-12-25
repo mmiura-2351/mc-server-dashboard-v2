@@ -2294,6 +2294,8 @@ export const ja: Record<TranslationKey, string> = {
     "リソースパックの割り当てを解除しました。",
   "serverDetail.resourcePack.assignError":
     "リソースパックを割り当てできませんでした。",
+  "serverDetail.resourcePack.gone":
+    "リソースパックかサーバーがもう存在しないか、パックの割り当てがすでに解除されています。",
   "serverDetail.resourcePack.unassignError":
     "リソースパックの割り当てを解除できませんでした。",
   "serverDetail.resourcePack.storageUnavailable":

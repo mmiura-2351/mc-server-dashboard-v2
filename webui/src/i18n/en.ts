@@ -2755,6 +2755,8 @@ export const en = {
   "serverDetail.resourcePack.unassigned": "Resource pack unassigned.",
   "serverDetail.resourcePack.assignError":
     "Could not assign the resource pack.",
+  "serverDetail.resourcePack.gone":
+    "The resource pack or the server no longer exists, or the pack is no longer assigned.",
   "serverDetail.resourcePack.unassignError":
     "Could not unassign the resource pack.",
   "serverDetail.resourcePack.storageUnavailable":

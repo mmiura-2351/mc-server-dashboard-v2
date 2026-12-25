@@ -764,6 +764,57 @@ describe("ServerResourcePackSection — a server the stop still holds", () => {
     ).not.toBeInTheDocument();
   });
 
+  it.each(
+    (["assign", "unassign"] as const).flatMap((action) =>
+      (
+        [
+          [409, "server_busy", "serverDetail.error.serverBusy"],
+          [409, "deletion_incomplete", "common.deletionIncomplete"],
+          [404, "not_found", "serverDetail.resourcePack.gone"],
+        ] as const
+      ).map((refusal) => [action, ...refusal] as const),
+    ),
+  )(
+    "names the cause of an %s's %i %s (#5729)",
+    async (action, status, reason, key) => {
+      routeGet({ assignment: action === "assign" ? null : ASSIGNMENT });
+      const refuse = () => {
+        // What a 404 found gone is gone from the next reads too.
+        if (status === 404) routeGet({ assignment: null, packs: [] });
+        return Promise.reject(new ApiError(status, { reason }));
+      };
+      mockApi.post.mockImplementation(refuse);
+      mockApi.delete.mockImplementation(refuse);
+      await openSettings();
+      if (action === "assign") {
+        fireEvent.click(
+          await screen.findByRole("button", {
+            name: t("serverDetail.resourcePack.assign"),
+          }),
+        );
+        fireEvent.change(await screen.findByRole("combobox"), {
+          target: { value: PACK.id },
+        });
+        fireEvent.click(dialogSubmit());
+      } else {
+        fireEvent.click(
+          await screen.findByRole("button", {
+            name: t("serverDetail.resourcePack.remove"),
+          }),
+        );
+        fireEvent.click(removeConfirm());
+      }
+
+      expect(await screen.findByText(t(key))).toBeInTheDocument();
+      if (status === 404) {
+        await waitFor(() =>
+          expect(screen.queryByText(/My Texture Pack/)).toBeNull(),
+        );
+        if (action === "assign") expect(dialogSubmit()).toBeDisabled();
+      }
+    },
+  );
+
   // The cache showed the server released when the API found it assigned: the
   // toast names the release, not stopping the server.
   it.each([
