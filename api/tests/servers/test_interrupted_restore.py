@@ -7,9 +7,12 @@ server.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
+import io
 import json
 import uuid
+import zipfile
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -27,7 +30,10 @@ from mc_server_dashboard_api.servers.domain.backup import (
     BackupSource,
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
-from mc_server_dashboard_api.servers.domain.errors import WorkingSetSeedFailedError
+from mc_server_dashboard_api.servers.domain.errors import (
+    PortRangeExhaustedError,
+    WorkingSetSeedFailedError,
+)
 from mc_server_dashboard_api.servers.domain.groups import (
     GroupId,
     GroupKind,
@@ -41,6 +47,7 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     PluginSource,
     ServerPlugin,
 )
+from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     DesiredState,
@@ -95,6 +102,7 @@ class _World:
             file_store=self.files,
             cache=FakePluginCacheStore(),
             clock=FakeClock(_NOW),
+            bedrock_port_range=PortRange(start=19132, end=19132),
         )
 
     async def restore_and_kill(self) -> None:
@@ -229,6 +237,37 @@ async def test_a_start_that_cannot_finish_a_killed_restore_is_refused() -> None:
 
     with pytest.raises(WorkingSetSeedFailedError):
         await world.start_server(fails)
+
+    assert world.control_plane.dispatched == []
+    server = world.uow.servers.by_id[world.server_id]
+    assert server.restore_incomplete is True
+    assert server.desired_state is DesiredState.STOPPED
+
+
+async def test_a_start_that_finds_no_bedrock_port_for_a_killed_restore_says_so() -> (
+    None
+):
+    world = _World()
+    await world.restore_and_kill()
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as jar:
+        jar.writestr(
+            "fabric.mod.json",
+            json.dumps({"schemaVersion": 1, "id": "geyser-fabric", "version": "1"}),
+        )
+    world.files.files["mods/geyser.jar"] = buf.getvalue()
+    # The window's one port is another server's.
+    other = dataclasses.replace(
+        world.uow.servers.by_id[world.server_id],
+        id=ServerId.new(),
+        name=ServerName("other"),
+        bedrock_port=19132,
+        restore_incomplete=False,
+    )
+    world.uow.servers.seed(other)
+
+    with pytest.raises(PortRangeExhaustedError):
+        await world.start_server()
 
     assert world.control_plane.dispatched == []
     server = world.uow.servers.by_id[world.server_id]

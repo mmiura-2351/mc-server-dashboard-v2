@@ -79,6 +79,7 @@ import {
 } from "./fileText.ts";
 import {
   fileChangeErrorPresentation,
+  fileExtractErrorPresentation,
   fileListErrorPresentation,
   fileOperationErrorPresentation,
   fileReadErrorPresentation,
@@ -104,6 +105,7 @@ import {
   storedFilesOf,
   subscribeStoredFiles,
 } from "./storedFiles.ts";
+import { watchBody } from "./unanswered.ts";
 import { useFileBrowserParams } from "./urlState.ts";
 import { useMountedRef } from "./useMountedRef.ts";
 import { type NavState, useNavHistory } from "./useNavHistory.ts";
@@ -1784,6 +1786,7 @@ export function ServerFilesTab({
                   refetchList();
                   onWritten((path) => dir === "" || path.startsWith(`${dir}/`));
                 };
+                const body = watchBody(file.size);
                 trackUpload(file, (onProgress, signal) =>
                   postFormWithProgress(
                     `${apiPath(
@@ -1791,7 +1794,7 @@ export function ServerFilesTab({
                       { community_id: communityId, server_id: serverId },
                     )}?path=${encodeURIComponent(dir)}&extract=true` as never,
                     form,
-                    onProgress,
+                    body.watch(onProgress),
                     signal,
                   ),
                 ).then(
@@ -1801,7 +1804,12 @@ export function ServerFilesTab({
                   },
                   (error) => {
                     if (isUploadAbortError(error)) return;
-                    onError(error);
+                    const unanswered = fileExtractErrorPresentation(
+                      error,
+                      body.sent,
+                    );
+                    if (unanswered === undefined) onError(error);
+                    else showToast(t(unanswered.key), "error");
                     // The members before the failure are written.
                     readAgain();
                   },

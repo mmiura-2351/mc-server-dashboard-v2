@@ -1456,7 +1456,11 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   the path and close above the message (#5309). An upload is never extracted:
   the context menu of a file whose name ends in `.zip` has an "Extract here"
   item, which extracts it into the current folder
-  (`…/files/upload?extract=true`).
+  (`…/files/upload?extract=true`). One that no answer came back for, as in 6.3's
+  import, says that the files may still be being extracted, and to reload the page
+  and check the folder before trying again: the API runs an extract to its end, and
+  until then refuses other changes to the server. One cut off before the whole
+  archive was sent says to try again (#5823).
 - A file over 4 MiB does not open, running or stopped: both reads are capped
   there (Section 2.3, #5044). The viewer keeps its head, with the path,
   Download, History, Delete and close, and in place of the editor says to
@@ -2811,6 +2815,11 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   `storage_unavailable` too (#4758): its message names the export instead,
   saying the storage is unavailable so the export could not be prepared
   (#4885).
+- **A start with no free Bedrock port says so** (#5828). When one of those
+  restore steps finds every Bedrock port in use for a restored Geyser, the start
+  answers `503 bedrock_port_range_exhausted`, not `seed_failed`. The message
+  says that nothing was started, and to remove Geyser from a server that does
+  not need it or ask a platform administrator to add Bedrock ports.
 - **An export the import would refuse** (#5025), a
   `409 export_metadata_too_large` from either Export's grant mint, gets its
   own message on both Exports, the header's and the danger zone's, instead of

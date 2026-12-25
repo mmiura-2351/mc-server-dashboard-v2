@@ -14,7 +14,7 @@
 import { ApiError, CREDENTIAL_REQUIRED_FOR_BODY } from "../api/client.ts";
 import type { TranslationKey } from "../i18n/index.ts";
 import { FileTooLargeToEditError, UnencodableTextError } from "./fileText.ts";
-import { refusedByProxy } from "./unanswered.ts";
+import { gotNoAnswer, refusedByProxy } from "./unanswered.ts";
 
 export interface FileErrorPresentation {
   key: TranslationKey;
@@ -213,6 +213,24 @@ export function fileChangeErrorPresentation(
     error.status === 503 &&
     error.reason === "storage_unavailable"
     ? { key: "files.error.storageMayHaveApplied" }
+    : undefined;
+}
+
+/**
+ * Select the toast a failed extract shows in place of the operation's, or
+ * `undefined` when it shows the operation's. The API runs an extract to its end
+ * once it has the whole archive, so one that no answer came back for may still
+ * be running. `bodySent` is false for an upload no progress event reported as
+ * whole.
+ */
+export function fileExtractErrorPresentation(
+  error: unknown,
+  bodySent: boolean,
+): FileErrorPresentation | undefined {
+  return error instanceof ApiError &&
+    bodySent &&
+    gotNoAnswer(error.status, error.reason)
+    ? { key: "files.error.extractNoAnswer" }
     : undefined;
 }
 

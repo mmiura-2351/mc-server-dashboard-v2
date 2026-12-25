@@ -27,7 +27,7 @@ import {
   type MockInstance,
   vi,
 } from "vitest";
-import { ApiError } from "../api/client.ts";
+import { ApiError, type UploadProgress } from "../api/client.ts";
 import { DownloadTooLargeError } from "../api/download.ts";
 import { MAX_EDIT_BYTES } from "../api/limits.ts";
 import type { components } from "../api/schema.ts";
@@ -4106,6 +4106,39 @@ describe("ServerFilesTab error presentation glue", () => {
       screen.queryByText(t("files.error.invalidInput")),
     ).not.toBeInTheDocument();
   });
+
+  // A proxy's own error page, such as the tunnel's 524, and a lost connection.
+  it.each([
+    [524, 9, "files.error.extractNoAnswer"],
+    [0, 9, "files.error.extractNoAnswer"],
+    // Cut off before the whole archive was sent, so nothing was extracted.
+    [0, 5, "files.error.generic"],
+  ] as const)(
+    "answers an extract that ends in status %s after %s of 9 bytes with %s (#5823)",
+    async (status, sent, key) => {
+      routeGet({
+        detail: server(),
+        list: listing([{ name: "world.zip", kind: "file" }]),
+      });
+      mockPostFormWithProgress.mockImplementation(
+        async (_url: string, _form: FormData, onProgress: UploadProgress) => {
+          onProgress(sent, 9);
+          throw new ApiError(status, undefined);
+        },
+      );
+      renderPage();
+      await openFiles();
+
+      fireEvent.contextMenu(await screen.findByText(/world\.zip/));
+      fireEvent.click(
+        screen.getByRole("menuitem", {
+          name: t("files.contextMenu.extractHere"),
+        }),
+      );
+
+      expect(await screen.findByText(t(key))).toBeInTheDocument();
+    },
+  );
 
   it("shows the API's detail under the invalid-archive message (#3892)", async () => {
     // A refused extract can name the header limit it hit in its `detail`, which
