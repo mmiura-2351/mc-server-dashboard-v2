@@ -1076,7 +1076,11 @@ bar, like an org switcher). Admin pages appear only for platform admins.
    on a jar (#4988). An import
    answering 503 `upload_busy` (too many archive uploads being checked at
    once, #3912) created nothing; its message asks the user to try again
-   shortly.
+   shortly. An import that no answer came back for (a lost connection, or a
+   proxy's error page such as the tunnel's 524 after 125 seconds) says that it
+   may still be running and to check the server list before trying again: the
+   API runs an import to its end. One whose upload stopped before the whole
+   archive was sent says to try again (#5751).
    A create or import answering 503 `seed_failed` did create the server, but
    its creation did not finish (Section 2.3, "A lost lifecycle lock"). The
    create's message says the server was created but cannot be started, and
@@ -1673,6 +1677,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   (#3892). In the
   second case the API does not mark the backup, so the list read again still
   offers its restore.
+- A create, a restore or a whole upload that no answer came back for, as in
+  6.3's import, says that the backup may still be being saved or restored, and
+  to check the list or the server's files before trying again. An upload cut
+  off before its whole body was sent says to try again (#5751).
 - A download, delete or restore answering 404 `not_found` (the backup is
   gone, such as one a keep-last prune deleted after the list was read) says
   the backup no longer exists, closes the restore dialog, and reads the list

@@ -12,6 +12,7 @@
 import { CREDENTIAL_REQUIRED_FOR_BODY } from "../api/client.ts";
 import type { TranslationKey } from "../i18n/index.ts";
 import { type FinalSnapshotRefusal, serverAssignedKey } from "./serverState.ts";
+import { gotNoAnswer } from "./unanswered.ts";
 
 /**
  * Select the Backups-tab message for a failed operation or load. `fallback` is
@@ -154,13 +155,16 @@ export function backupErrorDetail(
  *
  * A 500 `working_set_corrupt` means the backup's world is damaged: it was not
  * restored, the API marked it quarantined, and only the forced restore takes
- * it.
+ * it. A restore no answer came back for may still be running.
  */
 export function backupRestoreErrorPresentation(
   status: number | undefined,
   reason: string | undefined,
   detail?: string,
 ): TranslationKey {
+  if (gotNoAnswer(status, reason)) {
+    return "backups.error.restoreNoAnswer";
+  }
   if (reason === "server_not_stopped") {
     return "backups.error.notStopped";
   }
