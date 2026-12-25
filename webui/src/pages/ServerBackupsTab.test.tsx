@@ -380,6 +380,32 @@ describe("ServerBackupsTab create / upload / download / delete", () => {
     expect(create).toHaveAccessibleDescription(t("common.serverAssigned"));
   });
 
+  it.each([
+    ["crashed", "backups.error.crashed"],
+    ["starting", "backups.error.unsettled"],
+  ] as const)(
+    "words a create refused server_unsettled for a %s server (#5768)",
+    async (observed_state, message) => {
+      routeGet({
+        srv: {
+          observed_state,
+          desired_state: "running",
+          assigned_worker_id: "worker-a",
+        },
+      });
+      mockApi.post.mockRejectedValue(
+        new ApiError(409, { reason: "server_unsettled" }),
+      );
+      await openBackups();
+
+      fireEvent.click(
+        await screen.findByRole("button", { name: t("backups.create") }),
+      );
+
+      expect(await screen.findByText(t(message))).toBeInTheDocument();
+    },
+  );
+
   it("uploads a chosen file via multipart with progress", async () => {
     routeGet();
     mockPostFormWithProgress.mockResolvedValue(backup());

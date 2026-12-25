@@ -17,9 +17,10 @@ describe("pluginErrorPresentation", () => {
       "plugins.error.notStopped",
     ],
     [
-      "maps server_unsettled",
+      // A running or crashed server answers this too, so it asks for the stop.
+      "maps server_unsettled to the stop it needs (#5768)",
       new ApiError(409, { reason: "server_unsettled" }),
-      "plugins.error.unsettled",
+      "plugins.error.notStopped",
     ],
     [
       "maps server_busy",
