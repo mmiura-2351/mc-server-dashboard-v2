@@ -289,13 +289,14 @@ _NO_SERVER_YET = ServerId(uuid.UUID(int=0))
 # What the export's plugin entries give up, step by step, while its descriptor is past
 # ``_MAX_METADATA_BYTES`` (``_fitted_plugin_entries``). Each step is taken by every
 # entry it changes before the next one starts. First the versions of the ids an entry
-# provides: the copy reads them as unknown, so no range finding is made on them. Then
+# provides, with its aliases, which matter only with the versions: the copy reads them
+# as unknown, so no range finding is made on them. Then
 # its dependencies and Minecraft versions, with the findings they made. Last its ids: in
 # the copy, a catalog dependency the source met through one of them reads as missing,
 # and what matches a row by its mod id, Geyser detection among it, no longer matches
 # this one.
 _EXPORT_TRIMS: tuple[dict[str, object], ...] = (
-    {"provided_versions": {}},
+    {"provided_versions": {}, "aliases": None},
     {"dependencies": [], "mc_versions": []},
     {"mod_identifier": None, "provides": []},
 )
@@ -324,6 +325,7 @@ _PLUGIN_TEXT_FIELDS = (
 _PLUGIN_STORED_FIELDS = (
     *_PLUGIN_TEXT_FIELDS,
     "provides",
+    "aliases",
     "provided_versions",
     "dependencies",
     "mc_versions",
@@ -1419,6 +1421,15 @@ class ImportServer:
                 isinstance(item, item_type) for item in items
             ):
                 raise InvalidExportMetadataError(f"plugin {key} has the wrong shape")
+        aliases = raw.get("aliases")
+        if aliases is not None and not (
+            isinstance(aliases, dict)
+            and all(
+                isinstance(ids, list) and all(isinstance(pid, str) for pid in ids)
+                for ids in aliases.values()
+            )
+        ):
+            raise InvalidExportMetadataError("plugin aliases has the wrong shape")
         versions = raw.get("provided_versions", {})
         if not isinstance(versions, dict) or not all(
             isinstance(copies, list)
@@ -2167,6 +2178,7 @@ def _serialize_plugin(plugin: ServerPlugin) -> dict[str, object]:
         "enabled": plugin.enabled,
         "mod_identifier": plugin.mod_identifier,
         "provides": plugin.provides,
+        "aliases": plugin.aliases,
         "provided_versions": plugin.provided_versions,
         "dependencies": plugin.dependencies,
         "mc_versions": plugin.mc_versions,
@@ -2298,11 +2310,12 @@ def _deserialize_plugin(
     fields are stored as an ingest stores a parsed jar's (:func:`stored_manifest`):
     within the same caps, and with ``dependencies`` cut to their first entries. An entry
     whose ``mod_identifier`` is longer than a parsed jar keeps is stored as an install
-    of that jar is, identity-less: with no id, ``provides``, ``provided_versions``,
-    ``dependencies`` or ``mc_versions``, as :meth:`ParsedManifest.empty` has them. Its
-    other fields, ``side`` and the catalog's among them, are kept as exported, so the
-    export of a server whose row holds such an id still imports. The row has neither
-    hash: :meth:`ImportServer._import_plugins` takes them from the jar.
+    of that jar is, identity-less: with no id, ``provides``, ``aliases``,
+    ``provided_versions``, ``dependencies`` or ``mc_versions``, as
+    :meth:`ParsedManifest.empty` has them. Its other fields, ``side`` and the catalog's
+    among them, are kept as exported, so the export of a server whose row holds such an
+    id still imports. The row has neither hash: :meth:`ImportServer._import_plugins`
+    takes them from the jar.
     """
 
     filename = str(raw["filename"])
@@ -2310,6 +2323,7 @@ def _deserialize_plugin(
         ParsedManifest(
             mod_identifier=raw.get("mod_identifier") or "",  # type: ignore[arg-type]
             provides=raw.get("provides", []),  # type: ignore[arg-type]
+            aliases=raw.get("aliases"),  # type: ignore[arg-type]
             provided_versions=raw.get("provided_versions", {}),  # type: ignore[arg-type]
             mc_versions=raw.get("mc_versions", []),  # type: ignore[arg-type]
             dependencies=raw.get("dependencies", []),  # type: ignore[arg-type]
@@ -2337,6 +2351,7 @@ def _deserialize_plugin(
         updated_at=now,
         mod_identifier=manifest.mod_identifier or None,
         provides=manifest.provides,
+        aliases=manifest.aliases,
         provided_versions=manifest.provided_versions,
         dependencies=manifest.dependencies,
         mc_versions=manifest.mc_versions,

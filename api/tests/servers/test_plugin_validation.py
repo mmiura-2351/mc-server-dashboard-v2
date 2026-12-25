@@ -17,7 +17,7 @@ import io
 import json
 import uuid
 import zipfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
@@ -36,6 +36,11 @@ from mc_server_dashboard_api.servers.application.plugin_validation import (
     validate_plugin_set,
 )
 from mc_server_dashboard_api.servers.application.version_range import MAX_RANGE_CHARS
+from mc_server_dashboard_api.servers.domain.catalog_provider import (
+    CatalogFile,
+    CatalogProject,
+    CatalogVersion,
+)
 from mc_server_dashboard_api.servers.domain.plugin import (
     LoaderType,
     PluginId,
@@ -349,13 +354,23 @@ class TestVersionUnsatisfied:
         assert result.conflicts == []
 
 
-def _fabric_jar(mod_id: str, version: str, *nested: bytes) -> bytes:
+def _fabric_jar(
+    mod_id: str,
+    version: str,
+    *nested: bytes,
+    provides: Sequence[str] = (),
+    depends: Mapping[str, str] | None = None,
+    environment: str = "*",
+) -> bytes:
     """A Fabric jar of ``mod_id`` at ``version`` that nests the jars ``nested``."""
 
     jars = {f"META-INF/jars/nested-{i}.jar": jar for i, jar in enumerate(nested)}
     manifest = {
         "id": mod_id,
         "version": version,
+        "provides": list(provides),
+        "environment": environment,
+        "depends": depends or {},
         "jars": [{"file": path} for path in jars],
     }
     return _jar({"fabric.mod.json": json.dumps(manifest), **jars})
@@ -365,7 +380,12 @@ def _row(jar: bytes) -> ServerPlugin:
     """The row an upload of ``jar`` records, its ids read by the real parser."""
 
     meta = parse_manifest(jar, server_type="fabric")
-    plugin = _plugin(mod_identifier=meta.mod_identifier, provides=meta.provides)
+    plugin = _plugin(
+        mod_identifier=meta.mod_identifier,
+        provides=meta.provides,
+        dependencies=meta.dependencies,
+    )
+    plugin.aliases = meta.aliases
     plugin.provided_versions = meta.provided_versions
     return plugin
 
@@ -559,6 +579,214 @@ class TestCopiesOfOneId:
 
         assert result.missing_deps == []
         assert result.version_unsatisfied == []
+
+    @pytest.mark.parametrize(
+        ("bundle", "status"),
+        [
+            # What Fabric Loader 0.16.9 does with lib 1.0.0 beside bundle: it refuses
+            # to start, or it loads lib in place of the nested copy.
+            pytest.param(
+                _fabric_jar("bundle", "2.0.0", provides=["lib"]),
+                "needs_other_version",
+                id="declared",
+            ),
+            pytest.param(
+                _fabric_jar("bundle", "2.0.0", _fabric_jar("lib", "2.0.0")),
+                "needs_import",
+                id="nested",
+            ),
+            # On a server it skips such a jar, whatever side the plugin is set to.
+            pytest.param(
+                _fabric_jar("bundle", "2.0.0", provides=["lib"], environment="client"),
+                "needs_import",
+                id="declared-for-clients-only",
+            ),
+        ],
+    )
+    async def test_a_separate_copy_does_not_replace_an_alias_of_a_jar(
+        self, bundle: bytes, status: str
+    ) -> None:
+        old = _plugin(mod_identifier="old", dependencies=[_needs("lib", "<2.0.0")])
+        lib = _plugin(mod_identifier="lib", version="1.0.0")
+        catalog = FakeCatalogProvider()
+        project = CatalogProject(
+            project_id="LIB",
+            slug="lib",
+            title="Lib",
+            description="",
+            body="",
+            author=None,
+            icon_url=None,
+            downloads=0,
+            categories=[],
+            game_versions=["1.21"],
+            loaders=["fabric"],
+        )
+        version = CatalogVersion(
+            version_id="LIB1",
+            version_number="1.0.0",
+            name="Lib 1.0.0",
+            game_versions=["1.21"],
+            loaders=["fabric"],
+            files=[
+                CatalogFile(
+                    url="https://cdn.modrinth.com/data/lib.jar",
+                    filename="lib.jar",
+                    size=1,
+                    sha512="",
+                    primary=True,
+                )
+            ],
+            date_published="2024-01-15T12:00:00Z",
+        )
+        catalog.seed_project(project, versions=[version])
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.21",
+            plugins=[old, _row(bundle)],
+            catalog=catalog,
+        )
+        with_lib = validate_plugin_set(
+            server_type="fabric", mc_version="1.21", plugins=[old, _row(bundle), lib]
+        )
+
+        held = status == "needs_other_version"
+        assert [(e.status, e.out_of_range_providers) for e in plan.entries] == [
+            (status, ("bundle",) if held else ())
+        ]
+        assert [
+            (f.mod_id, f.present_version) for f in with_lib.version_unsatisfied
+        ] == ([("old", "2.0.0")] if held else [])
+
+    @pytest.mark.parametrize("with_coroutil", [True, False])
+    def test_a_nested_copy_of_a_jar_brings_its_alias(self, with_coroutil: bool) -> None:
+        # The descriptors of three 1.19.2 mods, as far as they matter here. Fabric
+        # Loader 0.16.9 loads the Fabric API that CoroUtil nests, and refuses the other
+        # two without CoroUtil.
+        def fabric_api(version: str) -> bytes:
+            return _fabric_jar("fabric-api", version, provides=["fabric"])
+
+        jars = [
+            fabric_api("0.76.1+1.19.2"),
+            _fabric_jar("melody", "1.0.1", depends={"fabric": ">=0.77.0"}),
+        ]
+        if with_coroutil:
+            jars.append(
+                _fabric_jar(
+                    "coroutil",
+                    "1.19.2-1.3.6",
+                    fabric_api("0.77.0+1.19.2"),
+                    _fabric_jar(
+                        "forgeconfigapiport", "4.2.11", depends={"fabric": ">=0.55.1"}
+                    ),
+                    depends={"fabric-api": "*"},
+                )
+            )
+        result = validate_plugin_set(
+            server_type="fabric",
+            mc_version="1.19.2",
+            plugins=[_row(jar) for jar in jars],
+        )
+
+        assert result.missing_deps == []
+        assert [(f.mod_id, f.depends_on) for f in result.version_unsatisfied] == (
+            [] if with_coroutil else [("melody", "fabric")]
+        )
+
+    @pytest.mark.parametrize("requirer_enabled", [True, False])
+    async def test_a_disabled_copy_of_the_jar_that_holds_an_id_can_be_enabled(
+        self, requirer_enabled: bool
+    ) -> None:
+        # Fabric Loader 0.16.9 loads Fabric API 0.77.0 once it is enabled beside 0.76.1.
+        # The disabled jar of another mod that provides the id does not help.
+        old, new = (
+            _row(_fabric_jar("fabric-api", version, provides=["fabric"]))
+            for version in ("0.76.1+1.19.2", "0.77.0+1.19.2")
+        )
+        other = _row(_fabric_jar("fabric", "0.78.0"))
+        melody = _row(_fabric_jar("melody", "1.0.1", depends={"fabric": ">=0.77.0"}))
+        new.enabled = other.enabled = False
+        new.display_name, other.display_name = "Fabric API 0.77.0", "other"
+        melody.enabled = requirer_enabled
+        plugins = [old, new, other, melody]
+
+        result = validate_plugin_set(
+            server_type="fabric", mc_version="1.19.2", plugins=plugins
+        )
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.19.2",
+            plugins=plugins,
+            catalog=FakeCatalogProvider(),
+        )
+
+        assert [f.mod_id for f in result.version_unsatisfied] == (
+            ["melody"] if requirer_enabled else []
+        )
+        assert [(e.status, e.disabled_providers) for e in plan.entries] == [
+            ("needs_enable", ("Fabric API 0.77.0",))
+            if requirer_enabled
+            else ("already_satisfied", ())
+        ]
+
+    @pytest.mark.parametrize("lib_enabled", [True, False])
+    async def test_a_disabled_copy_that_no_longer_declares_an_id_frees_it(
+        self, lib_enabled: bool
+    ) -> None:
+        # Once bundle 2.0.0 is enabled, the loader loads it, and lib beside it. Neither
+        # disabled jar is enough alone, but a disabled plugin is judged against both.
+        new = _row(_fabric_jar("new", "1.0.0", depends={"lib": ">=2.0.0"}))
+        lib = _row(_fabric_jar("lib", "2.0.0"))
+        bundle = _row(_fabric_jar("bundle", "2.0.0"))
+        bundle.enabled, bundle.display_name = False, "bundle 2.0.0"
+        new.enabled = lib.enabled = lib_enabled
+        plugins = [
+            new,
+            _row(_fabric_jar("bundle", "1.0.0", provides=["lib"])),
+            lib,
+            bundle,
+        ]
+
+        result = validate_plugin_set(
+            server_type="fabric", mc_version="1.21", plugins=plugins
+        )
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.21",
+            plugins=plugins,
+            catalog=FakeCatalogProvider(),
+        )
+
+        assert [f.mod_id for f in result.version_unsatisfied] == (
+            ["new"] if lib_enabled else []
+        )
+        assert [(e.status, e.disabled_providers) for e in plan.entries] == [
+            ("needs_enable", ("bundle 2.0.0",))
+            if lib_enabled
+            else ("already_satisfied", ())
+        ]
+
+    @pytest.mark.parametrize("declares", [True, False])
+    def test_an_alias_is_held_when_every_copy_of_the_jar_declares_it(
+        self, declares: bool
+    ) -> None:
+        # Fabric Loader 0.16.9 loads the nested bundle, and lib beside it, when that
+        # bundle does not declare lib.
+        nested = _fabric_jar("bundle", "1.5.0", provides=["lib"] if declares else [])
+        jars = [
+            _fabric_jar("new", "1.0.0", depends={"lib": ">=2.0.0"}),
+            _fabric_jar("bundle", "1.0.0", provides=["lib"]),
+            _fabric_jar("host", "1.0.0", nested),
+            _fabric_jar("lib", "2.0.0"),
+        ]
+        result = validate_plugin_set(
+            server_type="fabric", mc_version="1.21", plugins=[_row(jar) for jar in jars]
+        )
+
+        assert [f.mod_id for f in result.version_unsatisfied] == (
+            ["new"] if declares else []
+        )
 
     @pytest.mark.parametrize(
         ("with_lib_jar", "conflicts"),

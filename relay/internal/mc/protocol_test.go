@@ -213,6 +213,25 @@ func TestReadLoginStartOverlongName(t *testing.T) {
 	}
 }
 
+// The 16-character limit counts UTF-16 code units, not UTF-8 bytes.
+func TestReadLoginStartNonASCIIName(t *testing.T) {
+	for name, want := range map[string]string{
+		"さくらんぼ太郎":           "さくらんぼ太郎",
+		"Александр_01":      "Александр_01",
+		"さくらさくらさくらさくらさくらさ":  "さくらさくらさくらさくらさくらさ",
+		"さくらさくらさくらさくらさくらさく": "",
+	} {
+		raw := buildPacket(0x00, appendString(nil, name))
+		ls, err := ReadLoginStart(bufio.NewReader(bytes.NewReader(raw)), 578)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ls.Name != want {
+			t.Errorf("name %q recorded as %q, want %q", name, ls.Name, want)
+		}
+	}
+}
+
 func TestVarIntRoundTrip(t *testing.T) {
 	for _, v := range []int32{0, 1, 127, 128, 255, 25565, 2147483647, -1} {
 		enc := appendVarInt(nil, v)
