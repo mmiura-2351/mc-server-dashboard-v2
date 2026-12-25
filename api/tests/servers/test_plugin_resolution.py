@@ -2235,6 +2235,80 @@ class TestResolveIncompatibleCatalogEdges:
             ("needs_import", blocked, blocked)
         ]
 
+    @pytest.mark.parametrize(
+        ("needed", "breaks", "conflicting", "offered"),
+        [
+            # A blocked x, or mid for the lack of x, no longer needs a on the server.
+            pytest.param(
+                ["X"], ["x", "a"], ["X"], ["A"], id="its-requirer-is-blocked-too"
+            ),
+            pytest.param(
+                ["TOP"], ["top", "a"], ["TOP"], ["A"], id="its-requirer-is-an-orphan"
+            ),
+            pytest.param(["X"], ["a"], ["A"], ["X"], id="still-needed-there"),
+        ],
+    )
+    async def test_an_import_is_judged_where_it_goes_once_others_are_blocked(
+        self,
+        needed: list[str],
+        breaks: list[str],
+        conflicting: list[str],
+        offered: list[str],
+    ) -> None:
+        # Modrinth has a for clients only. A client plugin needs it, and so do the
+        # imports x and mid, which go to the server. top needs mid.
+        server = _server()
+        installed: list[tuple[str, PluginSide, list[str], list[str]]] = [
+            ("app", "server", needed, []),
+            ("cli", "client", ["A"], []),
+            ("brk", "server", [], breaks),
+        ]
+        plugins = [
+            replace(
+                _plugin(
+                    server_id=server.id,
+                    mod_identifier=mod_id,
+                    source=PluginSource.MODRINTH,
+                    source_project_id=mod_id.upper(),
+                    catalog_dependencies=[_catalog_dep(dep) for dep in deps],
+                    dependencies=[_dep(target, conflict=True) for target in broken],
+                ),
+                side=side,
+            )
+            for mod_id, side, deps, broken in installed
+        ]
+        catalog = FakeCatalogProvider()
+        for slug, deps in (("x", ["A"]), ("top", ["MID"]), ("mid", ["A"]), ("a", [])):
+            catalog.seed_project(
+                replace(
+                    _project(project_id=slug.upper(), slug=slug),
+                    server_side="unsupported" if slug == "a" else "required",
+                ),
+                versions=[
+                    _version(
+                        version_id=slug,
+                        dependencies=[
+                            CatalogDependency(
+                                version_id=None,
+                                project_id=dep,
+                                dependency_type="required",
+                            )
+                            for dep in deps
+                        ],
+                    )
+                ],
+            )
+
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.20.4",
+            plugins=plugins,
+            catalog=catalog,
+        )
+
+        assert [e.dep_identifier for e in plan.entries if e.conflicting] == conflicting
+        assert [e.dep_identifier for e in plan.entries if not e.blocked] == offered
+
     async def test_incompatible_target_absent_does_not_block(self) -> None:
         # "rei" requires ARCH and declares ARCH incompatible with RIVAL, but RIVAL
         # is not installed, so the incompatible edge is inert: ARCH still imports.
