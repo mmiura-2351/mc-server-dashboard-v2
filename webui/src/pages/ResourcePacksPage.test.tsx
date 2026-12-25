@@ -562,7 +562,7 @@ describe("resource packs library", () => {
     },
   );
 
-  // The API refuses all of these with the one reason (#5728).
+  // The API refuses all of these with the one reason.
   it.each([
     ["en", en],
     ["ja", ja],
