@@ -65,8 +65,8 @@ concurrency and feature fit, not scale. The API is a single instance
 (NFR-SCALE-1), but it serves concurrent requests and a long-lived Worker control
 stream that writes observed state (FR-SRV-4) while user requests mutate desired
 state; SQLite's single-writer lock makes that contention awkward. PostgreSQL also
-gives first-class `timestamptz`, native `uuid`, partial/expression indexes (partial
-ones on the refresh-token and schedule paths, an expression one on
+gives first-class `timestamptz`, native `uuid`, partial/expression indexes (a
+partial one on the schedule path, an expression one on
 `lower(username)`), and `ON DELETE` cascade semantics
 the model relies on. The operational cost is one managed process, acceptable at
 this scale and implied in any case by a server-side deployment. Because
