@@ -744,7 +744,12 @@ export function ServerFilesTab({
   const [overwritePrompts, setOverwritePrompts] = useState<OverwritePrompt[]>(
     [],
   );
-  const overwritePrompt = overwritePrompts[0] ?? null;
+  // Not while the viewer's question about the draft is on screen: that one stays
+  // until its answer, so a click meant for it never lands on Overwrite.
+  const [draftQuestionOpen, setDraftQuestionOpen] = useState(false);
+  const overwritePrompt = draftQuestionOpen
+    ? null
+    : (overwritePrompts[0] ?? null);
   const overwritePromptId = useRef(0);
   const askOverwrite = useCallback(
     (fileName: string, showApplyAll = false) =>
@@ -1702,6 +1707,7 @@ export function ServerFilesTab({
               onError={onError}
               onChangeError={onChangeError}
               onDraftChange={setHasDraft}
+              onQuestionOpenChange={setDraftQuestionOpen}
               copy={copy}
               otherDialogOpen={
                 discardConfirmOpen ||
@@ -2659,6 +2665,7 @@ function Viewer({
   onError,
   onChangeError,
   onDraftChange,
+  onQuestionOpenChange,
   copy,
   otherDialogOpen,
 }: {
@@ -2682,6 +2689,8 @@ function Viewer({
   /** A failed rollback: it may have landed. */
   onChangeError: (error: unknown, refresh?: () => void) => void;
   onDraftChange: (hasDraft: boolean) => void;
+  /** Told whether the question about the draft is on screen. */
+  onQuestionOpenChange: (open: boolean) => void;
   /** The copy the API serves the reads from. With none a read is refused. The
    * tab reads again when the copy changes. */
   copy: "live" | "stored" | null;
@@ -2801,6 +2810,12 @@ function Viewer({
       question = "changed";
     }
   }
+  const questionOpen = question !== null && !historyOpen && !otherDialogOpen;
+  useEffect(() => {
+    if (!questionOpen) return;
+    onQuestionOpenChange(true);
+    return () => onQuestionOpenChange(false);
+  }, [questionOpen, onQuestionOpenChange]);
   const discardDraft = () => {
     setDraft(null);
     if (question === "unread") {
@@ -3056,7 +3071,7 @@ function Viewer({
         />
       )}
       <SimpleConfirmDialog
-        open={question !== null && !historyOpen && !otherDialogOpen}
+        open={questionOpen}
         title={t(
           question === "unread"
             ? "files.unreadUnderDraft.title"

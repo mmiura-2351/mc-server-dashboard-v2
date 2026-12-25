@@ -6973,6 +6973,50 @@ describe("ServerFilesTab overwrite confirmation", () => {
     ).toBeInTheDocument();
   });
 
+  it("keeps an open question about the draft on screen until its answer when a paste asks (#5627)", async () => {
+    const { editor, queryClient } = await openReadme();
+    fireEvent.change(editor, { target: { value: "DRAFT" } });
+    for (const name of ["readme.txt", "a.zip"]) {
+      fireEvent.click(screen.getByRole("checkbox", { name }));
+    }
+    const store = mockPostFormWithProgress.getMockImplementation();
+    let sendFirst = () => {};
+    mockPostFormWithProgress
+      .mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => {
+          sendFirst = resolve;
+        });
+        await store?.();
+      })
+      .mockImplementationOnce(() => new Promise(() => {}));
+    fireEvent.keyDown(document, { key: "c", ctrlKey: true });
+    await screen.findByText(t("files.copied"));
+    fireEvent.keyDown(document, { key: "v", ctrlKey: true });
+    await overwrite();
+    await waitFor(() =>
+      expect(mockPostFormWithProgress).toHaveBeenCalledTimes(1),
+    );
+    act(() => {
+      queryClient.setQueryData(["files", "content", CID, SID, "readme.txt"], {
+        path: "readme.txt",
+        content_base64: encodeUtf8Base64("theirs"),
+      });
+    });
+    await screen.findByText(t("files.changed.title"));
+
+    // The paste reaches a.zip, which exists.
+    sendFirst();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.getByText(t("files.changed.title"))).toBeInTheDocument();
+    expect(screen.queryByText(t("files.overwrite.title"))).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    expect(
+      await screen.findByText(t("files.overwrite.body", { name: "a.zip" })),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  });
+
   // Opens the Version history of a drafted readme.txt, and its rollback confirm,
   // while an upload replaces the file.
   async function openRollbackDuringUpload() {
