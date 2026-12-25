@@ -211,8 +211,8 @@ def _changed_config_keys(current: dict[str, Any], incoming: dict[str, Any]) -> s
 def _same_as_read(stored: Any, read: Any) -> bool:
     """Whether ``read`` is the JSON value ``stored`` as a client read it.
 
-    Numbers are compared as doubles, which is how a browser reads them: it sends back a
-    64-bit seed stored as a number rounded.
+    Numbers are compared as doubles, which is how a browser reads them: it sends back
+    any key's integer above 2^53 rounded.
     """
 
     if isinstance(stored, dict) and isinstance(read, dict):
