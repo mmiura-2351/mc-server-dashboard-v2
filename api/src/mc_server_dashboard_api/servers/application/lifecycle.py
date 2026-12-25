@@ -191,6 +191,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     LifecycleTransitionConflictError,
     NoEligibleWorkerError,
     PinnedWorkerUnavailableError,
+    PortRangeExhaustedError,
     ServerBusyError,
     ServerCreationIncompleteError,
     ServerFileNotFoundError,
@@ -2091,14 +2092,21 @@ class StartServer:
 
         A step that fails refuses the start as an owed player file that cannot be
         written does (:class:`WorkingSetSeedFailedError`): nothing has started, and the
-        next start runs them again. The lifecycle lock's own refusals stay as they are.
+        next start runs them again. The lifecycle lock's own refusals stay as they are,
+        and so does :class:`PortRangeExhaustedError`, a restored Geyser that finds no
+        free Bedrock port: no retry clears it while every port is held.
         """
 
         if self.finish_restore is None:
             return
         try:
             await self.finish_restore(community_id, server_id)
-        except (ServerNotFoundError, ServerBusyError, LifecycleLockLostError):
+        except (
+            ServerNotFoundError,
+            ServerBusyError,
+            LifecycleLockLostError,
+            PortRangeExhaustedError,
+        ):
             raise
         except Exception as exc:
             _LOG.warning(

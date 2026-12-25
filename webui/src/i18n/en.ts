@@ -412,6 +412,10 @@ export const en = {
     "Could not start: the storage that holds the server's files is unavailable right now, so nothing was started. Try again shortly. If it keeps failing, ask a platform administrator to check the storage.",
   "dashboard.lifecycle.seedFailed":
     "Could not start: the server's files could not be brought up to date, so nothing was started. Try again shortly. If it keeps failing, ask a platform administrator to check the storage.",
+  // 503 bedrock_port_range_exhausted on start: an interrupted restore brought
+  // Geyser back, and every Bedrock port is in use.
+  "dashboard.lifecycle.noBedrockPort":
+    "Could not start: this server has Geyser, and no Bedrock port is free for it, so nothing was started. Remove Geyser from a server that does not need it, or ask a platform administrator to add Bedrock ports.",
   // 503 worker_unavailable on stop / restart: the dispatch timed out or its
   // session dropped AFTER the intent was committed, so nothing was undone and
   // the outcome is simply unknown (a graceful stop can outlive the dispatch
