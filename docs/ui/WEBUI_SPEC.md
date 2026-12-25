@@ -1573,7 +1573,11 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   While that folder's listing is loading or has failed, what it would replace is
   not known, so it uploads nothing and says so (#5571). A paste, a drop and an
   upload may run at once: each question is asked in turn, and its answer counts
-  only for the one that asked (#5574).
+  only for the one that asked (#5574). Each shows a progress bar of its
+  own with the file's name, and its Cancel stops that upload alone (#5625). The
+  files of a drop share one bar, and a paste shows one for each file in turn;
+  Cancel there also stops the files not yet sent. Every page that uploads shows
+  the bars of all uploads still being sent, whichever page started them.
 - "Move to…" and the bulk move take the destination as a path from the
   server's top-level folder, with or without a leading `/`. A `/` alone is that
   folder, and both dialogs say so under the field (#5462). An item already in
@@ -1810,7 +1814,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   username (`POST …/members {username}` — no-match is a 422
   `user_not_found` rejection, same as an unknown `user_id`, already-member is
   409 `already_member`); role chips editable inline; remove with confirm
-  (explains grant/role revocation). A chip's × removes that role. The `+` opens
+  (explains grant/role revocation). A user who removes themselves then sees the
+  community as not found, and the switcher drops it (#5628). A chip's × removes that role. The `+` opens
   a menu that checks the roles the member holds; toggling them changes nothing
   until **Apply**, and `+` again closes it without one. Either way a change is
   one `PUT …/members/{uid}/roles`, a swap of two roles included (#4097). The row
@@ -2183,7 +2188,7 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   newer session is at worst signed out, never authenticated as the previous user
   (AUTH_API.md Section 4). When a session ends, by a logout or an expiry,
   nothing of it shows or acts any more (#5586): the query cache and the toasts
-  are emptied, an upload still being sent is cancelled, and the answer of a
+  are emptied, every upload still being sent is cancelled, and the answer of a
   request still in flight is dropped, a failure included, so it shows no toast,
   opens no page and writes nothing to the cache. So is other work a page still
   waits for: a bulk download whose ZIP is being built is not saved, and a

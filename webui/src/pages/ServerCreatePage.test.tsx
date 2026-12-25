@@ -20,6 +20,7 @@ import { ApiError } from "../api/client.ts";
 import { ToastProvider } from "../components/Toast.tsx";
 import {
   _resetForTesting as resetUploadProgress,
+  startUpload,
   useUploadProgress,
 } from "../components/useUploadProgress.ts";
 import { en } from "../i18n/en.ts";
@@ -1247,10 +1248,10 @@ describe("import tab", () => {
       expect(lastPath).toBe(`/communities/${CID}/servers/s-imported`);
     });
 
-    // The shared upload-progress singleton must be idle after a successful
-    // import — otherwise other upload surfaces show a stale progress bar.
+    // The shared list of uploads must be empty after a successful import —
+    // otherwise other upload surfaces show a stale progress bar.
     const { result } = renderHook(() => useUploadProgress());
-    expect(result.current.active).toBe(false);
+    expect(result.current).toEqual([]);
   });
 
   it("shows the chosen filename after selecting a file", async () => {
@@ -1411,9 +1412,9 @@ describe("import tab", () => {
     );
     expect(cancel()).toBeNull();
     // The store withholds it too, so no other surface offers it.
-    expect(
-      renderHook(() => useUploadProgress()).result.current.cancel,
-    ).toBeUndefined();
+    expect(renderHook(() => useUploadProgress()).result.current).toMatchObject([
+      { cancel: undefined },
+    ]);
 
     respond({ id: "s-imported" });
     await waitFor(() => {
@@ -1421,15 +1422,12 @@ describe("import tab", () => {
     });
   });
 
-  // The bar is one shared store, so another surface's upload shows here too.
+  // The uploads are one shared store, so another surface's shows here too.
   // The form hides Cancel for any upload whose body is sent.
   it("offers no Cancel on another upload's bar once its body is sent (#4996)", async () => {
     resetUploadProgress();
-    const { result } = renderHook(() => useUploadProgress());
-    act(() => {
-      result.current.start(1000);
-      result.current.onProgress(1000, 1000);
-    });
+    const upload = startUpload("b.tar.gz", 1000);
+    upload.onProgress(1000, 1000);
     renderPage(`/communities/${CID}/servers/new#import`);
 
     expect(await screen.findByRole("progressbar")).toHaveAttribute(
@@ -1440,7 +1438,7 @@ describe("import tab", () => {
       screen.queryByRole("button", { name: t("common.cancel") }),
     ).toBeNull();
 
-    act(() => result.current.reset());
+    act(() => upload.end());
   });
 });
 

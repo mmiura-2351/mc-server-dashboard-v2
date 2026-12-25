@@ -6,6 +6,7 @@ describe("UploadProgress", () => {
   it("renders an accessible progress bar with the current percentage", () => {
     render(
       <UploadProgress
+        name="a.zip"
         loaded={512}
         total={1024}
         percent={50}
@@ -22,6 +23,7 @@ describe("UploadProgress", () => {
   it("shows the percentage, transferred bytes, and elapsed time", () => {
     render(
       <UploadProgress
+        name="a.zip"
         loaded={512}
         total={1024}
         percent={50}
@@ -36,7 +38,13 @@ describe("UploadProgress", () => {
 
   it("fills the bar to the given percentage", () => {
     render(
-      <UploadProgress loaded={768} total={1024} percent={75} elapsedMs={0} />,
+      <UploadProgress
+        name="a.zip"
+        loaded={768}
+        total={1024}
+        percent={75}
+        elapsedMs={0}
+      />,
     );
 
     const fill = screen
@@ -48,6 +56,7 @@ describe("UploadProgress", () => {
   it("renders a cancel button when onCancel is provided", () => {
     render(
       <UploadProgress
+        name="a.zip"
         loaded={512}
         total={1024}
         percent={50}
@@ -63,6 +72,7 @@ describe("UploadProgress", () => {
     const onCancel = vi.fn();
     render(
       <UploadProgress
+        name="a.zip"
         loaded={512}
         total={1024}
         percent={50}
@@ -79,6 +89,7 @@ describe("UploadProgress", () => {
   it("does not render a cancel button when onCancel is omitted", () => {
     render(
       <UploadProgress
+        name="a.zip"
         loaded={512}
         total={1024}
         percent={50}
