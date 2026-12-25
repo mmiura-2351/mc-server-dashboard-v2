@@ -804,6 +804,8 @@ export const en = {
   // and actions-bar surfaces via the lifecycle mapping, so it names no single
   // action.
   "serverDetail.error.unsettled": "The server must be stopped for this action.",
+  "serverDetail.error.configChanged":
+    "Someone else has changed this server's settings, so nothing was saved. The form now loads their values. Check it, then save again.",
   // 409 server_busy on a save or delete: another operation held the server past
   // the wait, and this one was refused without being applied.
   "serverDetail.error.serverBusy":

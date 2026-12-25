@@ -1047,6 +1047,15 @@ export interface paths {
          *     system-written ``resolved_jar_*`` ones, which keep the row's values (DATABASE.md
          *     Section 7).
          *
+         *     **A concurrent edit.** ``expected_config`` is the ``config`` the caller last read,
+         *     sent beside the new one. When the server holds another config by now, and not the
+         *     one asked for either, the whole edit is refused, 409 ``config_changed`` with nothing
+         *     changed, so it does not undo the edit that made it so: read the server again and
+         *     start from what it holds. The system-written ``resolved_jar_*`` keys are left out of
+         *     the comparison, and numbers are compared as doubles. Without ``expected_config`` the
+         *     config is replaced whatever it holds. ``expected_config`` without ``config`` is a
+         *     422 validation error.
+         *
          *     **Error precedence.** Validation runs first: config-bounds (``config_too_large`` /
          *     ``config_invalid_shape`` / ``config_null_value``), a retired config key
          *     (``retired_config_key``), the cadence-override floor/maximum/shape
@@ -5632,6 +5641,10 @@ export interface components {
         UpdateServerRequest: {
             /** Config */
             config?: unknown;
+            /** Expected Config */
+            expected_config?: {
+                [key: string]: unknown;
+            } | null;
             /** Game Port */
             game_port?: number | null;
             /** Memory Limit Mb */

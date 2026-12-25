@@ -564,6 +564,8 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.error.notStopped":
     "この変更を行う前にサーバーを停止してください。",
   "serverDetail.error.unsettled": "この操作にはサーバーの停止が必要です。",
+  "serverDetail.error.configChanged":
+    "他のユーザーがこのサーバーの設定を変更したため、何も保存されていません。変更後の値をフォームに読み込みます。内容を確認してから、もう一度保存してください。",
   "serverDetail.error.serverBusy":
     "このサーバーでは別の操作が実行中のため、何も変更されていません。しばらくしてからもう一度お試しください。",
   "serverDetail.error.invalidServerName":

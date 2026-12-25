@@ -40,7 +40,7 @@ from fastapi import (
     status,
 )
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from mc_server_dashboard_api.audit.domain import operations as ops
 from mc_server_dashboard_api.audit.domain.events import AuditEvent, Outcome
@@ -213,6 +213,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     RetiredConfigKeyError,
     ServerAssignedError,
     ServerBusyError,
+    ServerConfigChangedError,
     ServerCreationIncompleteError,
     ServerDeleteIncompleteError,
     ServerFileNotFoundError,
@@ -306,6 +307,10 @@ class CreateServerRequest(BaseModel):
 class UpdateServerRequest(BaseModel):
     name: str | None = None
     config: Any = None
+    # The ``config`` the caller last read, which its new one started from: 409
+    # ``config_changed`` when the server holds another one by now. Omitted (None), the
+    # config is replaced whatever it holds. Needs ``config``.
+    expected_config: dict[str, Any] | None = None
     # Optional new game port. Omitted (None) leaves the port
     # unchanged; supplied, it is validated against the range (422 out of range)
     # and the taken set (409 taken), at rest only, and rewritten into
@@ -324,6 +329,12 @@ class UpdateServerRequest(BaseModel):
     # every other key; 422 ``memory_limit_requires_config`` when ``config`` is
     # omitted.
     memory_limit_mb: int | None = None
+
+    @model_validator(mode="after")
+    def _expected_with_config(self) -> UpdateServerRequest:
+        if self.expected_config is not None and self.config is None:
+            raise ValueError("provide expected_config only with config")
+        return self
 
 
 class ServerWorkerBody(BaseModel):
@@ -1600,6 +1611,15 @@ async def update_server(
     system-written ``resolved_jar_*`` ones, which keep the row's values (DATABASE.md
     Section 7).
 
+    **A concurrent edit.** ``expected_config`` is the ``config`` the caller last read,
+    sent beside the new one. When the server holds another config by now, and not the
+    one asked for either, the whole edit is refused, 409 ``config_changed`` with nothing
+    changed, so it does not undo the edit that made it so: read the server again and
+    start from what it holds. The system-written ``resolved_jar_*`` keys are left out of
+    the comparison, and numbers are compared as doubles. Without ``expected_config`` the
+    config is replaced whatever it holds. ``expected_config`` without ``config`` is a
+    422 validation error.
+
     **Error precedence.** Validation runs first: config-bounds (``config_too_large`` /
     ``config_invalid_shape`` / ``config_null_value``), a retired config key
     (``retired_config_key``), the cadence-override floor/maximum/shape
@@ -1676,6 +1696,7 @@ async def update_server(
             server_id=ServerId(server_id),
             name=body.name,
             config=config,
+            expected_config=body.expected_config,
             game_port=body.game_port,
             slug=body.slug,
             authorize=authz.authorize,
@@ -1686,6 +1707,8 @@ async def update_server(
         raise _forbidden(exc.permission) from exc
     except ServerNotFoundError as exc:
         raise _not_found() from exc
+    except ServerConfigChangedError as exc:
+        raise _conflict("config_changed") from exc
     except ServerNotStoppedError as exc:
         await _record_denied(
             recorder, ops.SERVER_UPDATE, authorized, community_id, server_id
