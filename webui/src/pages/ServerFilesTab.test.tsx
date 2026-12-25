@@ -288,6 +288,7 @@ function renderFilesTab(
 // refetches out from under the test.
 let restoreWs: () => void;
 beforeEach(() => {
+  resetUploadProgress();
   // Vitest's object-URL adapter relies on jsdom Blob internals that changed in
   // jsdom 30.1. These tests inspect ZIP bytes without browser downloads.
   vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:fake");
@@ -4477,7 +4478,7 @@ describe("ServerFilesTab drag-and-drop upload", () => {
     // between two yields.
     await new Promise((r) => setTimeout(r, 0));
 
-    // The oversized file is filtered out before progress.start(), so no bar
+    // The oversized file is filtered out before the upload starts, so no bar
     // appears.
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
 
@@ -4491,6 +4492,7 @@ describe("ServerFilesTab drag-and-drop upload", () => {
   type HeldRequest = {
     send: (loaded: number, total: number) => void;
     done: () => void;
+    signal: AbortSignal;
   };
   // Hold each drop request until the test settles it; an abort rejects it as
   // the real client does.
@@ -4507,7 +4509,7 @@ describe("ServerFilesTab drag-and-drop upload", () => {
           signal.addEventListener("abort", () =>
             fail(new DOMException("The operation was aborted.", "AbortError")),
           );
-          requests.push({ send, done });
+          requests.push({ send, done, signal });
         }),
     );
     return requests;
@@ -4626,6 +4628,54 @@ describe("ServerFilesTab drag-and-drop upload", () => {
     expect(await screen.findByText(/b\.txt/)).toBeInTheDocument();
     expect(screen.getByText(/a\.txt/)).toBeInTheDocument();
     expect(mockPostFormWithProgress).toHaveBeenCalledTimes(2);
+  });
+
+  // An archive replaces files in the folder, so the viewer reads again when its
+  // extract is answered, whatever becomes of another upload.
+  it("cancels the upload its Cancel is shown for, beside an extract whose body is sent (#5625)", async () => {
+    const routes = {
+      detail: server(),
+      list: listing([
+        { name: "a.txt", kind: "file" },
+        { name: "world.zip", kind: "file" },
+      ]),
+      content: { path: "a.txt", content_base64: btoa("old") },
+    };
+    routeGet(routes);
+    const requests = holdRequests();
+    renderPage();
+    await openFiles();
+    fireEvent.click(await screen.findByText(/a\.txt/));
+    await screen.findByDisplayValue("old");
+    fireEvent.drop(document.querySelector(".file-tree") as HTMLElement, {
+      dataTransfer: dataTransfer([new File(["hello"], "large.bin")]),
+    });
+    await waitFor(() => expect(requests).toHaveLength(1));
+    act(() => requests[0].send(100, 1000));
+    fireEvent.contextMenu(screen.getByText(/world\.zip/));
+    fireEvent.click(
+      screen.getByRole("menuitem", {
+        name: t("files.contextMenu.extractHere"),
+      }),
+    );
+    await waitFor(() => expect(requests).toHaveLength(2));
+    act(() => requests[1].send(300, 300));
+
+    expect(
+      screen
+        .getAllByRole("progressbar")
+        .map((bar) => bar.getAttribute("aria-valuenow")),
+    ).toEqual(["10", "100"]);
+    const cancel = screen.getByRole("button", { name: t("common.cancel") });
+    expect(cancel).toHaveAccessibleDescription("large.bin");
+    fireEvent.click(cancel);
+    expect(requests.map(({ signal }) => signal.aborted)).toEqual([true, false]);
+    expect(screen.getAllByRole("progressbar")).toHaveLength(1);
+
+    routes.content = { path: "a.txt", content_base64: btoa("extracted") };
+    await act(async () => requests[1].done());
+    expect(await screen.findByDisplayValue("extracted")).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).toBeNull();
   });
 
   // The files before the refused one are stored, so the list shows them, beside
@@ -5087,6 +5137,31 @@ describe("ServerFilesTab bulk operations", () => {
 
     expect(createObjectURL).not.toHaveBeenCalled();
     expect(document.querySelector(".toast")).toBeNull();
+  });
+
+  it("cancels a paste still being sent when the session ends (#5625)", async () => {
+    routeGet({
+      detail: server(),
+      list: listing([{ name: "a.txt", kind: "file" }]),
+    });
+    mockDownload.fetchFileBlob.mockResolvedValue(new Blob(["A"]));
+    mockPostFormWithProgress.mockReturnValue(new Promise(() => {}));
+    renderPage();
+    await openFiles();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "a.txt" }));
+    fireEvent.keyDown(document, { key: "c", ctrlKey: true });
+    fireEvent.keyDown(document, { key: "v", ctrlKey: true });
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: t("files.overwrite.overwrite"),
+      }),
+    );
+    await waitFor(() => expect(mockPostFormWithProgress).toHaveBeenCalled());
+
+    act(() => hardLogout());
+
+    const signal = mockPostFormWithProgress.mock.calls[0][3] as AbortSignal;
+    expect(signal?.aborted).toBe(true);
   });
 
   it("uploads no dropped folder still being read when the session ended (#5586)", async () => {

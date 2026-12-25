@@ -1189,6 +1189,7 @@ export const en = {
   "files.editorLabel": "File contents",
   "files.upload": "Upload",
   "files.upload.preparing": "Preparing upload…",
+  "files.upload.batch": "{count} files",
   "files.extractZip": "Extract ZIP",
   "files.newFolder": "New folder",
   "files.folderName": "Folder name",

@@ -55,8 +55,8 @@ import { getToastZone, Modal, topmostDialog } from "../components/Modal.tsx";
 import { clampPopoverOffset, VIEWPORT_MARGIN } from "../components/Popover.tsx";
 import { SimpleConfirmDialog } from "../components/SimpleConfirmDialog.tsx";
 import { useToast } from "../components/Toast.tsx";
-import { UploadProgress } from "../components/UploadProgress.tsx";
-import { useUploadProgress } from "../components/useUploadProgress.ts";
+import { UploadProgressList } from "../components/UploadProgress.tsx";
+import { startUpload, trackUpload } from "../components/useUploadProgress.ts";
 import { humanizeBytes, shortId } from "../format.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
@@ -736,7 +736,6 @@ export function ServerFilesTab({
     [queryClient, communityId, serverId],
   );
 
-  const progress = useUploadProgress();
   const [uploadPreparing, setUploadPreparing] = useState(false);
 
   // The overwrite prompts not answered yet, the first one on screen. A paste, a
@@ -772,25 +771,24 @@ export function ServerFilesTab({
     mutationFn: ({ file, dir }: { file: File; dir: string }) => {
       const form = new FormData();
       form.append("file", file);
-      const signal = progress.start(file.size);
-      return postFormWithProgress(
-        `${apiPath(
-          "/api/communities/{community_id}/servers/{server_id}/files/upload",
-          { community_id: communityId, server_id: serverId },
-        )}?path=${encodeURIComponent(dir)}&extract=false` as never,
-        form,
-        progress.onProgress,
-        signal,
+      return trackUpload(file, (onProgress, signal) =>
+        postFormWithProgress(
+          `${apiPath(
+            "/api/communities/{community_id}/servers/{server_id}/files/upload",
+            { community_id: communityId, server_id: serverId },
+          )}?path=${encodeURIComponent(dir)}&extract=false` as never,
+          form,
+          onProgress,
+          signal,
+        ),
       );
     },
     onSuccess: (_data, { file, dir }) => {
-      progress.reset();
       showToast(t("files.uploaded"), "success");
       refetchList();
       onWritten((path) => path === joinPath(dir, file.name));
     },
     onError: (error) => {
-      progress.reset();
       if (isUploadAbortError(error)) return;
       onError(error);
     },
@@ -1085,7 +1083,13 @@ export function ServerFilesTab({
         0,
       );
       setUploadPreparing(false);
-      const signal = progress.start(unsentBytes);
+      const batch = startUpload(
+        approvedFiles.length === 1
+          ? approvedFiles[0].file.name
+          : t("files.upload.batch", { count: approvedFiles.length }),
+        unsentBytes,
+      );
+      const { signal } = batch;
       // Yield so React commits the progress bar before the uploads start.
       await new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -1122,7 +1126,7 @@ export function ServerFilesTab({
             (loaded, size) => {
               if (size > 0) requestBytes = size;
               bodySent = loaded >= requestBytes;
-              progress.onProgress(
+              batch.onProgress(
                 fileBaseLoaded + loaded,
                 fileBaseLoaded + requestBytes + laterBytes,
               );
@@ -1141,8 +1145,7 @@ export function ServerFilesTab({
         }
       }
 
-      // Cancel has reset the bar already, and another upload may hold it now.
-      if (!signal.aborted) progress.reset();
+      batch.end();
       if (uploaded === total) {
         showToast(
           total === 1
@@ -1159,7 +1162,6 @@ export function ServerFilesTab({
       communityId,
       serverId,
       showToast,
-      progress,
       onWritten,
       askOverwrite,
     ],
@@ -1292,18 +1294,22 @@ export function ServerFilesTab({
         const file = new File([blob], name);
         const form = new FormData();
         form.append("file", file);
-        await postFormWithProgress(
-          `${apiPath(
-            "/api/communities/{community_id}/servers/{server_id}/files/upload",
-            { community_id: communityId, server_id: serverId },
-          )}?path=${encodeURIComponent(dir)}&extract=false` as never,
-          form,
-          () => {},
+        await trackUpload(file, (onProgress, signal) =>
+          postFormWithProgress(
+            `${apiPath(
+              "/api/communities/{community_id}/servers/{server_id}/files/upload",
+              { community_id: communityId, server_id: serverId },
+            )}?path=${encodeURIComponent(dir)}&extract=false` as never,
+            form,
+            onProgress,
+            signal,
+          ),
         );
         pasted++;
         const path = joinPath(dir, name);
         onWritten((written) => written === path);
       } catch (error) {
+        if (isUploadAbortError(error)) break; // what is pasted already stays
         if (error instanceof DownloadTooLargeError) {
           showToast(
             t("files.error.downloadTooLarge", {
@@ -1571,18 +1577,10 @@ export function ServerFilesTab({
           onMoveTo={moveFiles}
         />
       </div>
-      {uploadPreparing && !progress.active && (
+      {uploadPreparing && (
         <div className="upload-preparing">{t("files.upload.preparing")}</div>
       )}
-      {progress.active && (
-        <UploadProgress
-          loaded={progress.loaded}
-          total={progress.total}
-          percent={progress.percent}
-          elapsedMs={progress.elapsedMs}
-          onCancel={progress.cancel}
-        />
-      )}
+      <UploadProgressList />
       <div className={`file-layout${openFile !== null ? " two-pane" : ""}`}>
         {/* biome-ignore lint/a11y/noStaticElementInteractions: drop zone uses drag events only; keyboard upload is via the Files menu, which Shift+F10 or the ContextMenu key opens on a row's focused control, and an empty folder's message button opens */}
         <div
@@ -1646,29 +1644,28 @@ export function ServerFilesTab({
               onExtract={(file) => {
                 const form = new FormData();
                 form.append("file", file);
-                const signal = progress.start(file.size);
                 // The archive's members are not known here: any file in the
                 // folder or below it may be one.
                 const readAgain = () => {
                   refetchList();
                   onWritten((path) => dir === "" || path.startsWith(`${dir}/`));
                 };
-                postFormWithProgress(
-                  `${apiPath(
-                    "/api/communities/{community_id}/servers/{server_id}/files/upload",
-                    { community_id: communityId, server_id: serverId },
-                  )}?path=${encodeURIComponent(dir)}&extract=true` as never,
-                  form,
-                  progress.onProgress,
-                  signal,
+                trackUpload(file, (onProgress, signal) =>
+                  postFormWithProgress(
+                    `${apiPath(
+                      "/api/communities/{community_id}/servers/{server_id}/files/upload",
+                      { community_id: communityId, server_id: serverId },
+                    )}?path=${encodeURIComponent(dir)}&extract=true` as never,
+                    form,
+                    onProgress,
+                    signal,
+                  ),
                 ).then(
                   () => {
-                    progress.reset();
                     showToast(t("files.uploaded"), "success");
                     readAgain();
                   },
                   (error) => {
-                    progress.reset();
                     if (isUploadAbortError(error)) return;
                     onError(error);
                     // The members before the failure are written.

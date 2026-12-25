@@ -35,9 +35,9 @@ import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { ResizableTable } from "../components/ResizableColumns.tsx";
 import { useToast } from "../components/Toast.tsx";
-import { UploadProgress } from "../components/UploadProgress.tsx";
+import { UploadProgressList } from "../components/UploadProgress.tsx";
 import { useServerToast } from "../components/useServerToast.ts";
-import { useUploadProgress } from "../components/useUploadProgress.ts";
+import { trackUpload } from "../components/useUploadProgress.ts";
 import { formatDateTime, humanizeBytes, shortId } from "../format.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
@@ -103,7 +103,6 @@ export function ServerBackupsTab({
     null,
   );
   const [deleteTarget, setDeleteTarget] = useState<BackupResponse | null>(null);
-  const progress = useUploadProgress();
 
   const canRead = can("backup:read", { serverId });
   const canCreate = can("backup:create", { serverId });
@@ -211,24 +210,23 @@ export function ServerBackupsTab({
     mutationFn: (file: File) => {
       const form = new FormData();
       form.append("file", file);
-      const signal = progress.start(file.size);
-      return postFormWithProgress(
-        apiPath(
-          "/api/communities/{community_id}/servers/{server_id}/backups/upload",
-          { community_id: communityId, server_id: serverId },
+      return trackUpload(file, (onProgress, signal) =>
+        postFormWithProgress(
+          apiPath(
+            "/api/communities/{community_id}/servers/{server_id}/backups/upload",
+            { community_id: communityId, server_id: serverId },
+          ),
+          form,
+          onProgress,
+          signal,
         ),
-        form,
-        progress.onProgress,
-        signal,
       );
     },
     onSuccess: () => {
-      progress.reset();
       showToast(t("backups.uploaded"), "success");
       refresh();
     },
     onError: (error) => {
-      progress.reset();
       if (isUploadAbortError(error)) return;
       onError(error);
     },
@@ -414,15 +412,7 @@ export function ServerBackupsTab({
         </div>
       )}
 
-      {progress.active && (
-        <UploadProgress
-          loaded={progress.loaded}
-          total={progress.total}
-          percent={progress.percent}
-          elapsedMs={progress.elapsedMs}
-          onCancel={progress.cancel}
-        />
-      )}
+      <UploadProgressList />
 
       <div className="card backups-table">
         <ResizableTable storageKey="mcsd.colw.backups" className="data">

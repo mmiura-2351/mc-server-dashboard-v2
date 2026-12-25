@@ -12,8 +12,8 @@ import { apiPath } from "../api/path.ts";
 import { FilePicker } from "../components/FilePicker.tsx";
 import { MotdEditor } from "../components/MotdEditor.tsx";
 import { useToast } from "../components/Toast.tsx";
-import { UploadProgress } from "../components/UploadProgress.tsx";
-import { useUploadProgress } from "../components/useUploadProgress.ts";
+import { UploadProgressList } from "../components/UploadProgress.tsx";
+import { trackUpload } from "../components/useUploadProgress.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import { MOTD_KEY } from "../motd.ts";
 import { useActiveCommunity } from "../permissions/ActiveCommunityProvider.tsx";
@@ -873,7 +873,6 @@ function ImportForm({ communityId }: { communityId: string }) {
   const [submitting, setSubmitting] = useState(false);
   const [nameError, setNameError] = useState<string | undefined>();
   const nameOk = nameFits(name);
-  const progress = useUploadProgress();
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -897,20 +896,19 @@ function ImportForm({ communityId }: { communityId: string }) {
         form.append("mc_version", choice.version);
       }
     }
-    const signal = progress.start(file.size);
     try {
-      const server = await postFormWithProgress(
-        apiPath("/api/communities/{community_id}/servers/import", {
-          community_id: communityId,
-        }),
-        form,
-        progress.onProgress,
-        signal,
+      const server = await trackUpload(file, (onProgress, signal) =>
+        postFormWithProgress(
+          apiPath("/api/communities/{community_id}/servers/import", {
+            community_id: communityId,
+          }),
+          form,
+          onProgress,
+          signal,
+        ),
       );
-      progress.reset();
       openCreated(server.id, name);
     } catch (err) {
-      progress.reset();
       if (isUploadAbortError(err)) {
         setSubmitting(false);
         return;
@@ -993,15 +991,7 @@ function ImportForm({ communityId }: { communityId: string }) {
           onSelect={setFile}
         />
       </div>
-      {progress.active && (
-        <UploadProgress
-          loaded={progress.loaded}
-          total={progress.total}
-          percent={progress.percent}
-          elapsedMs={progress.elapsedMs}
-          onCancel={progress.cancel}
-        />
-      )}
+      <UploadProgressList />
       <div className="wizard-foot">
         <button
           type="submit"

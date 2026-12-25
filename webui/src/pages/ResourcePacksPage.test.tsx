@@ -13,7 +13,10 @@ import {
   useUploadProgress,
 } from "../components/useUploadProgress.ts";
 import { t } from "../i18n/index.ts";
-import { installMockXhrUpload } from "../test/mockXhrUpload.ts";
+import {
+  installMockXhrUpload,
+  reportUploadProgress,
+} from "../test/mockXhrUpload.ts";
 import { renderApp } from "../test/render.tsx";
 
 // Resource packs library page. Driven through the real router + providers via
@@ -331,10 +334,10 @@ describe("resource packs library", () => {
 
     await screen.findByText(t("resourcePacks.uploaded"));
 
-    // The shared upload-progress singleton must be idle after a successful
-    // upload — otherwise other upload surfaces show a stale progress bar.
+    // The shared list of uploads must be empty after a successful upload —
+    // otherwise other upload surfaces show a stale progress bar.
     const { result } = renderHook(() => useUploadProgress());
-    expect(result.current.active).toBe(false);
+    expect(result.current).toEqual([]);
   });
 
   // Once its body is sent the API stores the pack even if the client goes, so
@@ -366,16 +369,15 @@ describe("resource packs library", () => {
         "button",
         { name: t("common.cancel") },
       );
-    const { result } = renderHook(() => useUploadProgress());
 
-    act(() => result.current.onProgress(999, 1000));
+    act(() => reportUploadProgress(999, 1000));
     expect(cancel()).toBeInTheDocument();
 
-    act(() => result.current.onProgress(1000, 1000));
+    act(() => reportUploadProgress(1000, 1000));
     expect(bar).toHaveAttribute("aria-valuenow", "100");
     expect(cancel()).toBeNull();
 
-    act(() => result.current.reset());
+    act(() => resetUploadProgress());
   });
 
   it("shows an error toast when upload fails", async () => {
