@@ -1422,6 +1422,7 @@ export const en = {
 
   // Players tab — attached op/whitelist groups (WEBUI_SPEC.md 6.8).
   "players.heading": "Applied groups",
+  "players.noRead": "You do not have permission to view groups.",
   "players.loading": "Loading groups…",
   "players.loadError": "Could not load groups. Try refreshing.",
   "players.empty": "No groups are applied to this server yet.",
