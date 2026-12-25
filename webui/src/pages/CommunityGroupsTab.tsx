@@ -42,6 +42,9 @@ function groupErrorMessage(error: unknown): TranslationKey {
     if (error.reason === "group_name_exists") {
       return "communitySettings.groups.errNameTaken";
     }
+    if (error.reason === "invalid_group_name") {
+      return "communitySettings.groups.errInvalidName";
+    }
     if (error.reason === "invalid_player") {
       return "communitySettings.groups.errInvalidPlayer";
     }

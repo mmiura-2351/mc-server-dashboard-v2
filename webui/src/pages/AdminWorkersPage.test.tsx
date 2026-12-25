@@ -233,6 +233,44 @@ describe("admin workers page", () => {
     });
   });
 
+  it("keeps another Worker's dialog open when the cancelled one is answered (#5678)", async () => {
+    signedIn();
+    const routed = fetchMock.getMockImplementation();
+    let answer: (value: Response) => void = () => {};
+    fetchMock.mockImplementation(
+      (input: RequestInfo | URL, init?: RequestInit) =>
+        String(input) === "/api/workers/worker-a/drain"
+          ? new Promise<Response>((resolve) => {
+              answer = resolve;
+            })
+          : routed?.(input, init),
+    );
+    renderApp({ path: "/admin/workers" });
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("admin.workers.drain") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("admin.workers.drainConfirm") }),
+    );
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([url]) => String(url).endsWith("/drain")),
+      ).toBe(true),
+    );
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    fireEvent.click(
+      screen.getByRole("button", { name: t("admin.workers.undrain") }),
+    );
+    answer(jsonResponse({ servers_stopped: 0 }));
+
+    expect(
+      await screen.findByText(t("admin.workers.drained")),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(t("admin.workers.undrainDialogBody")),
+    ).toBeInTheDocument();
+  });
+
   it("shows convergence warning in the drain confirm dialog", async () => {
     signedIn();
 

@@ -190,15 +190,15 @@ export function AdminCommunitiesPage() {
         </button>
       </div>
 
-      <ProvisionDialog
-        open={provisionOpen}
-        onClose={() => setProvisionOpen(false)}
-        onProvisioned={() => {
-          setProvisionOpen(false);
-          showToast(t("admin.communities.provisioned"), "success");
-          invalidate();
-        }}
-      />
+      {provisionOpen && (
+        <ProvisionDialog
+          onClose={() => setProvisionOpen(false)}
+          onProvisioned={() => {
+            showToast(t("admin.communities.provisioned"), "success");
+            invalidate();
+          }}
+        />
+      )}
 
       <ConfirmDialog
         open={deleteTarget !== null}
@@ -588,13 +588,14 @@ function provisionErrorMessage(error: unknown): string {
   return t("admin.communities.errGeneric");
 }
 
+// Mounted for one opening: its state starts empty, and an answer that comes after
+// it is closed leaves the dialog opened next alone.
 function ProvisionDialog({
-  open,
   onClose,
   onProvisioned,
 }: {
-  open: boolean;
   onClose: () => void;
+  /** The community was created, whether or not this dialog is still open. */
   onProvisioned: () => void;
 }) {
   const [name, setName] = useState("");
@@ -610,25 +611,12 @@ function ProvisionDialog({
       api.get("/api/admin/users?limit=100&offset=0" as "/api/admin/users", {
         signal,
       }),
-    enabled: open,
   });
-
-  const close = () => {
-    setName("");
-    setOwnerId("");
-    setError(null);
-    onClose();
-  };
 
   const provision = useMutation({
     mutationFn: (body: { name: string; owner_user_id: string }) =>
       api.post("/api/communities", { body: JSON.stringify(body) }),
-    onSuccess: () => {
-      setName("");
-      setOwnerId("");
-      setError(null);
-      onProvisioned();
-    },
+    onSuccess: onProvisioned,
     onError: (err) => {
       setError(provisionErrorMessage(err));
     },
@@ -649,7 +637,11 @@ function ProvisionDialog({
       return;
     }
     setError(null);
-    provision.mutate({ name: trimmed, owner_user_id: ownerId });
+    provision.mutate(
+      { name: trimmed, owner_user_id: ownerId },
+      // Called only while this dialog is open.
+      { onSuccess: onClose },
+    );
   };
 
   const userList: AdminUserResponse[] = users.data?.users ?? [];
@@ -658,12 +650,12 @@ function ProvisionDialog({
 
   return (
     <Modal
-      open={open}
+      open
       title={t("admin.communities.dialogTitle")}
-      onClose={close}
+      onClose={onClose}
       footer={
         <>
-          <button type="button" className="btn ghost" onClick={close}>
+          <button type="button" className="btn ghost" onClick={onClose}>
             {t("common.cancel")}
           </button>
           <button
