@@ -2122,6 +2122,7 @@ export const en = {
   "communitySettings.groups.nameEmpty": "Enter a group name.",
   "communitySettings.groups.errNameTaken":
     "A group with this name already exists.",
+  "communitySettings.groups.errInvalidName": "That name is not allowed.",
   "communitySettings.groups.created": "Group created.",
   "communitySettings.groups.renameDialogTitle": "Rename group",
   "communitySettings.groups.renameSubmit": "Save name",

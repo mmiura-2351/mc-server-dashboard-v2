@@ -1715,6 +1715,7 @@ export const ja: Record<TranslationKey, string> = {
   "communitySettings.groups.nameEmpty": "グループ名を入力してください。",
   "communitySettings.groups.errNameTaken":
     "この名前のグループはすでに存在します。",
+  "communitySettings.groups.errInvalidName": "その名前は使用できません。",
   "communitySettings.groups.created": "グループを作成しました。",
   "communitySettings.groups.renameDialogTitle": "グループ名を変更",
   "communitySettings.groups.renameSubmit": "名前を保存",
