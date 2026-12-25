@@ -53,6 +53,7 @@ type Op<P extends keyof paths, M extends string> = M extends keyof paths[P]
 interface ProblemDetails {
   reason?: string;
   permission?: string;
+  permissions?: string[];
   key?: string;
   worker_state?: string;
   detail?: string;
@@ -82,6 +83,15 @@ function readProblemString(
   return undefined;
 }
 
+/** The `permissions` list of a 403 `permission_ceiling` body. */
+function readPermissions(body: unknown): string[] | undefined {
+  if (typeof body !== "object" || body === null) {
+    return undefined;
+  }
+  const value = (body as ProblemDetails).permissions;
+  return Array.isArray(value) ? value : undefined;
+}
+
 export class ApiError extends Error {
   /** RFC 9457 `reason` extension member, when the body is problem+json. */
   readonly reason: string | undefined;
@@ -90,6 +100,12 @@ export class ApiError extends Error {
    * (AUTH_API.md 2). Undefined when the body carries none.
    */
   readonly permission: string | undefined;
+  /**
+   * The `permissions` extension member of a 403 `permission_ceiling`: the codes
+   * the refused change would confer and the caller does not hold. Undefined when
+   * the body carries none.
+   */
+  readonly permissions: string[] | undefined;
   /**
    * The `key` extension member naming the platform-managed `server.properties`
    * key a 422 `platform_managed_key` refusal was raised for; undefined on other
@@ -127,6 +143,7 @@ export class ApiError extends Error {
     this.name = "ApiError";
     this.reason = readProblemString(body, "reason");
     this.permission = readProblemString(body, "permission");
+    this.permissions = readPermissions(body);
     this.key = readProblemString(body, "key");
     this.workerState = readProblemString(body, "worker_state");
     this.detail = readProblemString(body, "detail");
