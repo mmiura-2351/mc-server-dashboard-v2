@@ -7,6 +7,7 @@ import {
 import { act, render } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "../api/client.ts";
 import { clearAccessToken, setAccessToken } from "../auth/tokenStore.ts";
 import { installMockWebSocket, MockWebSocket } from "../test/mockWebSocket.ts";
 import { stampedQueryFn } from "./restReads.ts";
@@ -878,6 +879,36 @@ describe("useServerEvents", () => {
       expect(MockWebSocket.instances).toHaveLength(1);
     },
   );
+
+  it("connects again once a read of the server succeeds after access was lost (#5629)", async () => {
+    const { queryClient } = setup();
+    act(() => MockWebSocket.last().open());
+    act(() => MockWebSocket.last().serverClose(4404));
+    const read = (queryFn: () => Promise<unknown>) =>
+      act(async () => {
+        await queryClient
+          .fetchQuery({
+            queryKey: serverKey(CID, SID),
+            queryFn: stampedQueryFn(queryFn),
+          })
+          .catch(() => {});
+      });
+
+    await read(() => Promise.reject(new ApiError(404, undefined)));
+    expect(MockWebSocket.instances).toHaveLength(1);
+
+    await read(() => Promise.resolve({ id: SID, observed_state: "stopped" }));
+    expect(MockWebSocket.instances).toHaveLength(2);
+    act(() => {
+      MockWebSocket.last().open();
+      MockWebSocket.last().message(frame("status", { state: "running" }));
+    });
+    expect(queryClient.getQueryData(serverKey(CID, SID))).toMatchObject({
+      observed_state: "running",
+    });
+    // The lines logged meanwhile are lost.
+    expect(logs).toEqual([{ id: expect.any(Number), kind: "gap" }]);
+  });
 
   it("appends local RCON echoes into the buffer", () => {
     setup();
