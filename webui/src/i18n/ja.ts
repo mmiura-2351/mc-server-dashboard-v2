@@ -1099,6 +1099,7 @@ export const ja: Record<TranslationKey, string> = {
   "files.overwrite.multipleFolders": "{count} 個のフォルダ",
 
   "players.heading": "適用中のグループ",
+  "players.noRead": "グループを表示する権限がありません。",
   "players.loading": "グループを読み込んでいます…",
   "players.loadError": "グループを読み込めませんでした。更新してみてください。",
   "players.empty": "このサーバーにはまだグループが適用されていません。",

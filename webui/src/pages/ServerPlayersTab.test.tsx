@@ -466,6 +466,39 @@ describe("ServerPlayersTab Sessions view (issue #961)", () => {
     expect(screen.queryByText(t("sessions.heading"))).not.toBeInTheDocument();
   });
 
+  it("shows the sessions and names the missing permission without group:read (#5709)", async () => {
+    mockCan = (code: string) => !code.startsWith("group:");
+    routeGet({
+      sessions: [session()],
+      attachedError: new ApiError(403, {
+        reason: "forbidden",
+        permission: "group:read",
+      }),
+    });
+    renderTab();
+    await openPlayers();
+
+    expect(await screen.findByText("Alice")).toBeInTheDocument();
+    expect(screen.getByText(t("players.noRead"))).toBeInTheDocument();
+    expect(screen.queryByText(t("players.loadError"))).not.toBeInTheDocument();
+    expect(mockApi.get).not.toHaveBeenCalledWith(
+      `/api/communities/${CID}/servers/${SID}/groups`,
+      expect.anything(),
+    );
+  });
+
+  it("shows the sessions when the groups cannot be loaded (#5709)", async () => {
+    routeGet({
+      sessions: [session()],
+      attachedError: new ApiError(500, {}),
+    });
+    renderTab();
+    await openPlayers();
+
+    expect(await screen.findByText("Alice")).toBeInTheDocument();
+    expect(screen.getByText(t("players.loadError"))).toBeInTheDocument();
+  });
+
   it("shows the empty state when there are no sessions", async () => {
     routeGet({ sessions: [] });
     renderTab();

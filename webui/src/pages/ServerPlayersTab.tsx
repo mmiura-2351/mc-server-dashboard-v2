@@ -54,15 +54,33 @@ function playerErrorMessage(error: unknown): TranslationKey {
   return "players.error.generic";
 }
 
+interface PlayersTabProps {
+  communityId: string;
+  serverId: string;
+  can: Can;
+}
+
+// The groups and the sessions each follow their own read permission.
 export function ServerPlayersTab({
   communityId,
   serverId,
   can,
-}: {
-  communityId: string;
-  serverId: string;
-  can: Can;
-}) {
+}: PlayersTabProps) {
+  return (
+    <section className="players">
+      {can("group:read") ? (
+        <GroupsView communityId={communityId} serverId={serverId} can={can} />
+      ) : (
+        <p className="sub">{t("players.noRead")}</p>
+      )}
+      {can("session:read") && (
+        <SessionsView communityId={communityId} serverId={serverId} />
+      )}
+    </section>
+  );
+}
+
+function GroupsView({ communityId, serverId, can }: PlayersTabProps) {
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
   const queryClient = useQueryClient();
@@ -179,7 +197,7 @@ export function ServerPlayersTab({
   const busy = attach.isPending || detach.isPending;
 
   return (
-    <section className="players">
+    <>
       <div className="card">
         <h2>{t("players.heading")}</h2>
         {attachedGroups.length === 0 ? (
@@ -250,11 +268,7 @@ export function ServerPlayersTab({
           {t("players.manageLink")}
         </Link>
       </p>
-
-      {can("session:read") && (
-        <SessionsView communityId={communityId} serverId={serverId} />
-      )}
-    </section>
+    </>
   );
 }
 
