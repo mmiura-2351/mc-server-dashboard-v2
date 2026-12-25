@@ -32,7 +32,7 @@ from __future__ import annotations
 import abc
 import enum
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass
 from typing import BinaryIO
 
@@ -40,6 +40,25 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     ServerId,
 )
+
+
+@dataclass(frozen=True)
+class StreamedContent:
+    """The content of an export's entry that is read as the zip is written.
+
+    ``open`` starts the read, and yields ``size`` bytes.
+    """
+
+    size: int
+    open: Callable[[], AsyncIterator[bytes]]
+
+    def __len__(self) -> int:
+        return self.size
+
+
+# An entry an export adds to the working set's files: its name in the zip, and its bytes
+# or where they are read from.
+type ExportEntry = tuple[str, bytes | StreamedContent]
 
 
 class FileEntryKind(enum.Enum):
@@ -369,14 +388,15 @@ class FileStore(abc.ABC):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        extra: list[tuple[str, bytes]],
+        extra: Sequence[ExportEntry],
     ) -> AsyncIterator[bytes]:
-        """Stream a zip of a subtree plus ``extra`` in-memory entries.
+        """Stream a zip of a subtree plus the ``extra`` entries.
 
         Like :meth:`download_dir` (same incremental, bounded-memory streaming sink),
-        but each ``(arcname, bytes)`` in ``extra`` is appended to the zip after the
-        subtree's files. The whole-server export uses this to carry an
-        ``export_metadata.json`` descriptor alongside the working set in one stream.
+        but each entry in ``extra`` is appended to the zip after the subtree's files,
+        a :class:`StreamedContent` read a chunk at a time as it is written. The
+        whole-server export uses this to carry an ``export_metadata.json`` descriptor
+        and the client-only mods' jars alongside the working set in one stream.
         A member the import would refuse or never publish is left out, with a
         warning logged: one at, or under, a working-set root name
         carrying the Worker's generation-marker prefix, and one at the name of an
@@ -390,7 +410,7 @@ class FileStore(abc.ABC):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        extra: list[tuple[str, bytes]],
+        extra: Sequence[ExportEntry],
         max_members: int,
         max_bytes: int,
     ) -> ArchiveTally:
