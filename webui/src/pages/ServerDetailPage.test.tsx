@@ -5709,6 +5709,42 @@ describe("ServerDetailPage Console tab", () => {
     );
   });
 
+  it("keeps the focus in the input while a command runs, and sends the next one after it (#5654)", async () => {
+    let answer = (_answer: { output: string }) => {};
+    mockApi.post.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    mockApi.post.mockResolvedValue({ output: "ok" });
+    await openConsole({ observed_state: "running" });
+    const input = screen.getByPlaceholderText(
+      t("serverDetail.console.commandPlaceholder"),
+    );
+    const enter = (line: string) => {
+      fireEvent.change(input, { target: { value: line } });
+      fireEvent.keyDown(input, { key: "Enter" });
+    };
+    input.focus();
+    enter("list");
+    await waitFor(() => expect(mockApi.post).toHaveBeenCalledTimes(1));
+    expect(input).toBeEnabled();
+    expect(input).toHaveFocus();
+
+    enter("say hi");
+    expect(input).toHaveValue("say hi");
+    expect(mockApi.post).toHaveBeenCalledTimes(1);
+
+    await act(async () => answer({ output: "" }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: t("serverDetail.console.send") }),
+      ).toBeEnabled(),
+    );
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(mockApi.post).toHaveBeenCalledTimes(2));
+  });
+
   it("refuses a command past the length limit before sending it", async () => {
     await openConsole({ observed_state: "running" });
 
