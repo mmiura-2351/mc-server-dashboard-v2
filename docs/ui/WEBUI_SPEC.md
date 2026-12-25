@@ -2005,9 +2005,10 @@ numbers): the UI for the general scheduler.
   empty name, or one the API trims to nothing (#4517), and a warning step
   with an empty message or an offset that is not a whole number from 1 to
   120 (#4781, #4853).
-  An edit sends
-  the name only when it changed, so a schedule stored with a longer name can
-  still have its other fields edited.
+  An edit sends only the fields the user changed, so it does not write an old
+  value back over a change made since the dialog opened, such as another
+  member's disabling of the schedule (#5710). A schedule stored with a longer
+  name can likewise still have its other fields edited.
 - Retention step (create only, #4084): a `backup` action on a server with no
   retention policy adds a retention select, keep-last-N prefilled with 7
   (editable; a whole number from 1 to 10,000, checked before anything is sent)
