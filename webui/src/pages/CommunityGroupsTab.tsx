@@ -11,7 +11,10 @@ import { SimpleConfirmDialog } from "../components/SimpleConfirmDialog.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
-import { useOnForbidden } from "../permissions/useOnForbidden.ts";
+import {
+  useOnForbidden,
+  useOnForbiddenRead,
+} from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult, type QueryResultState } from "../queryState.ts";
 import { useOnItemGone } from "./useOnItemGone.ts";
 
@@ -106,6 +109,7 @@ export function CommunityGroupsTab({
         { signal },
       ),
   });
+  useOnForbiddenRead(groups);
 
   // Feeds the attach picker and the attached servers' names. The API gates it on
   // `server:read`, so a member without it sends no request: the picker says so,
@@ -121,6 +125,7 @@ export function CommunityGroupsTab({
       ),
     enabled: canReadServers,
   });
+  useOnForbiddenRead(servers);
 
   const invalidateGroups = () =>
     queryClient.invalidateQueries({ queryKey: groupsKeys.list(communityId) });
@@ -349,6 +354,7 @@ function GroupDetail({
         { signal },
       ),
   });
+  useOnForbiddenRead(attachedServers);
 
   const removePlayer = useMutation({
     mutationFn: (uuid: string) =>
