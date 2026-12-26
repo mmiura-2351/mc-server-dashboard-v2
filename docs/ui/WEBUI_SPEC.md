@@ -809,6 +809,18 @@ family is unsupported on `vanilla` servers (422 `unsupported_server_type`).
 | GET | `…/{sid}/catalog/projects/{id_or_slug}` | Fetch a catalog project's detail + its server-compatible versions (`plugin:read`). `id_or_slug` is 1 to 64 characters, or a `422` (`validation_error`) before Modrinth is asked (#5089). An unknown project is 404 `catalog_project_not_found`, catalog upstream failure 502 `catalog_upstream_failed`. |
 | POST | `…/{sid}/catalog/install` | Install a plugin/mod from the catalog by `project_id` + `version_id` (`plugin:manage`). Returns `201`; a missing project is 404 `catalog_project_not_found`, checksum drift 502 `checksum_mismatch`, and a duplicate 409 `plugin_already_exists`: the same file name, or any version of a project the server already has from the catalog, except against a row kept from before #4738 (below). `project_id` may be the project's id or its slug, 1 to 64 characters, or a `422` (`validation_error`) before Modrinth is asked (#5089); the row records the canonical id, so the two name one project (#4738). A row from an install by slug made before #4738 holds the slug: an install that names that slug is refused against it, but one that names the project's canonical id still passes and adds a second row, as before the fix. The catalog's file name is installed as its basename, with each character the upload rule refuses (a control character, a line or paragraph separator, a lone surrogate or a Unicode noncharacter) replaced by `_`. A name the plugin upload's rule still refuses after that, one over 246 bytes in UTF-8, is a 422 `invalid_filename`, with nothing downloaded or written (#3957, #3988); the Plugins tab's toast for it names the catalog's file, which the user cannot rename, rather than asking for a renamed upload. The project's title becomes the display name, which the user did not type, so one the display-name rule refuses is made to fit it rather than refused (#3988): it is stripped, each character the rule refuses is replaced by `_`, it is cut to 200 characters, and a blank one, or one that shows as empty (#4002), gives way to the file's name less `.jar`. Each dependency project's title, which labels the dependency, is fitted the same way; one with nothing left to show is stored as no title, and the label falls back to the project's slug, then its id (#4002). |
 
+**An interrupted restore or plugin change** (#5850). Install, catalog install,
+update, enable, disable, side, remove and `…/plugins/resolve/apply` first finish
+the steps that an interrupted backup restore or plugin change left on the
+server, as a start does ([`DATABASE.md`](../app/DATABASE.md) Section 7). When
+they cannot, they answer `503 seed_failed`, or
+`503 bedrock_port_range_exhausted` when a restored Geyser finds no free Bedrock
+port, and `409 server_busy` while another operation holds the server. Nothing
+else was changed then. The Plugins tab's message for `seed_failed` says that an
+earlier restore or change was interrupted and could not be finished. A finished
+restore can replace the plugins that the page lists, so a request for one that
+is gone is `404 not_found`, and the tab reads its list again.
+
 **Storage outages.** A plugin's jar is first resolved through the
 content-addressed jar cache, then recorded, then written into the working set.
 An outage of the cache answers **503 `storage_unavailable`** on the routes that

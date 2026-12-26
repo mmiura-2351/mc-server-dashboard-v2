@@ -3039,6 +3039,7 @@ def get_install_plugin(
     request: Request,
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
     cache: Annotated[PluginCacheStore, Depends(get_plugin_cache_store)],
+    restore_backup: Annotated[RestoreBackup, Depends(get_restore_backup)],
 ) -> InstallPlugin:
     """Assemble the :class:`InstallPlugin` use case (plugin:manage)."""
 
@@ -3049,6 +3050,7 @@ def get_install_plugin(
         cache=cache,
         clock=ServersSystemClock(),
         lifecycle_lock=get_lifecycle_lock(request),
+        finish=restore_backup.finish,
         bedrock_port_range=_bedrock_port_range(request),
     )
 
@@ -3056,6 +3058,7 @@ def get_install_plugin(
 def get_remove_plugin(
     request: Request,
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
+    restore_backup: Annotated[RestoreBackup, Depends(get_restore_backup)],
 ) -> RemovePlugin:
     """Assemble the :class:`RemovePlugin` use case (plugin:manage)."""
 
@@ -3065,6 +3068,7 @@ def get_remove_plugin(
         file_store=file_store,
         clock=ServersSystemClock(),
         lifecycle_lock=get_lifecycle_lock(request),
+        finish=restore_backup.finish,
     )
 
 
@@ -3072,6 +3076,7 @@ def get_toggle_plugin(
     request: Request,
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
     cache: Annotated[PluginCacheStore, Depends(get_plugin_cache_store)],
+    restore_backup: Annotated[RestoreBackup, Depends(get_restore_backup)],
 ) -> TogglePlugin:
     """Assemble the :class:`TogglePlugin` use case (plugin:manage)."""
 
@@ -3082,6 +3087,7 @@ def get_toggle_plugin(
         cache=cache,
         clock=ServersSystemClock(),
         lifecycle_lock=get_lifecycle_lock(request),
+        finish=restore_backup.finish,
     )
 
 
@@ -3089,6 +3095,7 @@ def get_set_plugin_side(
     request: Request,
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
     cache: Annotated[PluginCacheStore, Depends(get_plugin_cache_store)],
+    restore_backup: Annotated[RestoreBackup, Depends(get_restore_backup)],
 ) -> SetPluginSide:
     """Assemble the :class:`SetPluginSide` use case (plugin:manage)."""
 
@@ -3099,6 +3106,7 @@ def get_set_plugin_side(
         cache=cache,
         clock=ServersSystemClock(),
         lifecycle_lock=get_lifecycle_lock(request),
+        finish=restore_backup.finish,
     )
 
 
@@ -3195,6 +3203,7 @@ def get_install_from_catalog(
     catalog: Annotated[CatalogProvider, Depends(get_catalog_provider)],
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
     cache: Annotated[PluginCacheStore, Depends(get_plugin_cache_store)],
+    restore_backup: Annotated[RestoreBackup, Depends(get_restore_backup)],
 ) -> InstallFromCatalog:
     """Assemble :class:`InstallFromCatalog` (plugin:manage)."""
 
@@ -3206,6 +3215,7 @@ def get_install_from_catalog(
         cache=cache,
         clock=ServersSystemClock(),
         lifecycle_lock=get_lifecycle_lock(request),
+        finish=restore_backup.finish,
         bedrock_port_range=_bedrock_port_range(request),
     )
 
@@ -3237,6 +3247,7 @@ def get_apply_plugin_resolution(
         uow=ServersUnitOfWork(session_factory),
         catalog=catalog,
         install_from_catalog=install_from_catalog,
+        finish=install_from_catalog.finish,
     )
 
 
@@ -3351,6 +3362,7 @@ def get_update_plugin(
     catalog: Annotated[CatalogProvider, Depends(get_catalog_provider)],
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
     cache: Annotated[PluginCacheStore, Depends(get_plugin_cache_store)],
+    restore_backup: Annotated[RestoreBackup, Depends(get_restore_backup)],
 ) -> UpdatePlugin:
     """Assemble :class:`UpdatePlugin` (plugin:manage)."""
 
@@ -3362,6 +3374,7 @@ def get_update_plugin(
         cache=cache,
         clock=ServersSystemClock(),
         lifecycle_lock=get_lifecycle_lock(request),
+        finish=restore_backup.finish,
     )
 
 

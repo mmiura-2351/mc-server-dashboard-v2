@@ -81,6 +81,11 @@ describe("pluginErrorPresentation", () => {
       "plugins.error.bedrockPortRangeExhausted",
     ],
     [
+      "maps seed_failed",
+      new ApiError(503, { reason: "seed_failed" }),
+      "plugins.error.seedFailed",
+    ],
+    [
       // A 503 that blames no server agent.
       "maps upload_busy",
       new ApiError(503, { reason: "upload_busy" }),

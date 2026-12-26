@@ -131,6 +131,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerPartlyDeletedError,
     UnsupportedPluginServerTypeError,
     UploadBusyError,
+    WorkingSetSeedFailedError,
 )
 from mc_server_dashboard_api.servers.domain.plugin import (
     PluginId,
@@ -563,6 +564,10 @@ async def install_plugin(
     uploads at a time between them, apart from the archive uploads' four. One past that
     is 503 ``upload_busy``, refused after the two names are checked and before the
     upload is read, with nothing installed; sending it again shortly is the remedy.
+
+    The steps an interrupted backup restore or plugin change left are finished first.
+    When they cannot be, the answer is 503 ``seed_failed``, or 503
+    ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
     """
 
     form = uploaded_form(request, _PluginUploadForm)
@@ -642,6 +647,9 @@ async def install_plugin(
             target_type=ops.TARGET_SERVER,
         )
         raise _conflict("deletion_incomplete") from exc
+    except WorkingSetSeedFailedError as exc:
+        # The steps an interrupted restore or plugin change left could not be run.
+        raise _service_unavailable("seed_failed") from exc
     except ServerBusyError as exc:
         await _record_plugin_failure(
             recorder,
@@ -846,6 +854,10 @@ async def apply_plugin_resolution(
     never installed. A store outage stops the apply with ``503``
     ``storage_unavailable``: each dep it reached is installed whole or taken back, so a
     repeat plans again from what stands and installs the rest.
+
+    The steps an interrupted backup restore or plugin change left are finished first.
+    When they cannot be, the answer is 503 ``seed_failed``, or 503
+    ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
     """
 
     committed: list[ServerPlugin] = []
@@ -907,6 +919,12 @@ async def apply_plugin_resolution(
     except ServerPartlyDeletedError as exc:
         await record_refusal()
         raise _conflict("deletion_incomplete") from exc
+    except WorkingSetSeedFailedError as exc:
+        # The steps an interrupted restore or plugin change left could not be run.
+        raise _service_unavailable("seed_failed") from exc
+    except PortRangeExhaustedError as exc:
+        # One of those steps: a restored Geyser finds no free Bedrock port.
+        raise _service_unavailable("bedrock_port_range_exhausted") from exc
     except ServerBusyError as exc:
         await record_refusal()
         raise _conflict("server_busy") from exc
@@ -1024,7 +1042,13 @@ async def update_plugin(
     use_case: Annotated[UpdatePlugin, Depends(get_update_plugin)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> PluginResponse:
-    """Execute a plugin update to a specific version (plugin:manage)."""
+    """Execute a plugin update to a specific version (plugin:manage).
+
+    The steps an interrupted backup restore or plugin change left are finished first.
+    When they cannot be, the answer is 503 ``seed_failed``, or 503
+    ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
+    A plugin that the finished restore does not hold is 404 ``not_found``.
+    """
 
     try:
         plugin = await use_case(
@@ -1075,6 +1099,12 @@ async def update_plugin(
             recorder, ops.PLUGIN_UPDATE, authorized, community_id, plugin_id
         )
         raise _conflict("deletion_incomplete") from exc
+    except WorkingSetSeedFailedError as exc:
+        # The steps an interrupted restore or plugin change left could not be run.
+        raise _service_unavailable("seed_failed") from exc
+    except PortRangeExhaustedError as exc:
+        # One of those steps: a restored Geyser finds no free Bedrock port.
+        raise _service_unavailable("bedrock_port_range_exhausted") from exc
     except ServerBusyError as exc:
         await _record_plugin_failure(
             recorder, ops.PLUGIN_UPDATE, authorized, community_id, plugin_id
@@ -1182,6 +1212,11 @@ async def remove_plugin(
     answers ``204``; otherwise it answers ``503`` ``storage_unavailable`` with the
     plugin still listed and its jar in place, or already gone when the delete landed and
     the read-back failed too, so the request is safe to send again.
+
+    The steps an interrupted backup restore or plugin change left are finished first.
+    When they cannot be, the answer is 503 ``seed_failed``, or 503
+    ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
+    A plugin that the finished restore does not hold is 404 ``not_found``.
     """
 
     try:
@@ -1211,6 +1246,12 @@ async def remove_plugin(
             recorder, ops.PLUGIN_REMOVE, authorized, community_id, plugin_id
         )
         raise _conflict("deletion_incomplete") from exc
+    except WorkingSetSeedFailedError as exc:
+        # The steps an interrupted restore or plugin change left could not be run.
+        raise _service_unavailable("seed_failed") from exc
+    except PortRangeExhaustedError as exc:
+        # One of those steps: a restored Geyser finds no free Bedrock port.
+        raise _service_unavailable("bedrock_port_range_exhausted") from exc
     except ServerBusyError as exc:
         await _record_plugin_failure(
             recorder, ops.PLUGIN_REMOVE, authorized, community_id, plugin_id
@@ -1268,6 +1309,11 @@ async def enable_plugin(
     state: the plugin list shows it, the working set holds no file for the plugin, and
     repeating the request is a no-op. Removing the plugin and installing it again
     restores its jar.
+
+    The steps an interrupted backup restore or plugin change left are finished first.
+    When they cannot be, the answer is 503 ``seed_failed``, or 503
+    ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
+    A plugin that the finished restore does not hold is 404 ``not_found``.
     """
 
     try:
@@ -1307,6 +1353,12 @@ async def enable_plugin(
             recorder, ops.PLUGIN_ENABLE, authorized, community_id, plugin_id
         )
         raise _conflict("deletion_incomplete") from exc
+    except WorkingSetSeedFailedError as exc:
+        # The steps an interrupted restore or plugin change left could not be run.
+        raise _service_unavailable("seed_failed") from exc
+    except PortRangeExhaustedError as exc:
+        # One of those steps: a restored Geyser finds no free Bedrock port.
+        raise _service_unavailable("bedrock_port_range_exhausted") from exc
     except ServerBusyError as exc:
         await _record_plugin_failure(
             recorder, ops.PLUGIN_ENABLE, authorized, community_id, plugin_id
@@ -1378,6 +1430,11 @@ async def disable_plugin(
     state: the plugin list shows it, the working set holds no file for the plugin, and
     repeating the request is a no-op. Removing the plugin and installing it again
     restores its jar.
+
+    The steps an interrupted backup restore or plugin change left are finished first.
+    When they cannot be, the answer is 503 ``seed_failed``, or 503
+    ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
+    A plugin that the finished restore does not hold is 404 ``not_found``.
     """
 
     try:
@@ -1417,6 +1474,12 @@ async def disable_plugin(
             recorder, ops.PLUGIN_DISABLE, authorized, community_id, plugin_id
         )
         raise _conflict("deletion_incomplete") from exc
+    except WorkingSetSeedFailedError as exc:
+        # The steps an interrupted restore or plugin change left could not be run.
+        raise _service_unavailable("seed_failed") from exc
+    except PortRangeExhaustedError as exc:
+        # One of those steps: a restored Geyser finds no free Bedrock port.
+        raise _service_unavailable("bedrock_port_range_exhausted") from exc
     except ServerBusyError as exc:
         await _record_plugin_failure(
             recorder, ops.PLUGIN_DISABLE, authorized, community_id, plugin_id
@@ -1491,6 +1554,11 @@ async def set_plugin_side(
     side: the plugin list shows it, the working set holds no file for the plugin, and
     repeating the request is a no-op. Removing the plugin and installing it again
     restores its jar.
+
+    The steps an interrupted backup restore or plugin change left are finished first.
+    When they cannot be, the answer is 503 ``seed_failed``, or 503
+    ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
+    A plugin that the finished restore does not hold is 404 ``not_found``.
     """
 
     try:
@@ -1532,6 +1600,12 @@ async def set_plugin_side(
             recorder, ops.PLUGIN_SET_SIDE, authorized, community_id, plugin_id
         )
         raise _conflict("deletion_incomplete") from exc
+    except WorkingSetSeedFailedError as exc:
+        # The steps an interrupted restore or plugin change left could not be run.
+        raise _service_unavailable("seed_failed") from exc
+    except PortRangeExhaustedError as exc:
+        # One of those steps: a restored Geyser finds no free Bedrock port.
+        raise _service_unavailable("bedrock_port_range_exhausted") from exc
     except ServerBusyError as exc:
         await _record_plugin_failure(
             recorder, ops.PLUGIN_SET_SIDE, authorized, community_id, plugin_id
