@@ -2301,6 +2301,15 @@ for any new code is in place before the worker starts emitting it.
 >   # expect: your own public address, not 10.61.47.2
 >   ```
 
+> **Upgrading past issue #5753: assign a resource pack that has a prompt
+> again.** Before that version the prompt was written to `server.properties` in
+> a form Minecraft cannot parse, so players see no prompt. The upgrade does not
+> rewrite the line, and neither does a start or a settings save. It affects each
+> server whose pack was assigned with a prompt before the upgrade. To fix one,
+> stop the server, open its Settings tab, and under **Resource pack** press
+> **Change**, then **Assign**: the dialog opens with the current pack and
+> prompt. A backup restore on the new version fixes the line too.
+
 **Automated path:** `make update` (`scripts/update.sh`) resolves the ref to
 deploy, refuses it when it would roll the stack back ("Rolling back a release"
 below), runs the preflight against it, moves the checkout there, detects which
