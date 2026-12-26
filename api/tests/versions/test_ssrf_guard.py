@@ -138,6 +138,15 @@ async def test_rejects_host_the_idna_codec_refuses() -> None:
         )
 
 
+async def test_rejects_host_with_a_control_character() -> None:
+    """The resolver would read the name up to the NUL and check another host."""
+    with pytest.raises(BlockedHostError, match="invalid host"):
+        await assert_url_allowed(
+            "https://example.com\x00.x/server.jar",
+            _resolver=_resolver_for("93.184.216.34"),
+        )
+
+
 async def test_allows_a_label_host() -> None:
     """The ASCII A-label form of an internationalised host is accepted as-is."""
     result = await assert_url_allowed(

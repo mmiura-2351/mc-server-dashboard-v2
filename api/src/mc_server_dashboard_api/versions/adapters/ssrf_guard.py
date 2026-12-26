@@ -93,6 +93,10 @@ async def assert_url_allowed(
     # resolution, Host, and SNI never disagree on how a U-label is encoded.
     if not hostname.isascii():
         raise BlockedHostError(f"host must be ASCII (IDNA A-label form): {url}")
+    if not hostname.isprintable():
+        # The resolver reads a name up to a NUL, so the address checked would be that of
+        # another name than the one in the Host header and SNI.
+        raise BlockedHostError(f"invalid host name: {hostname!r}")
     try:
         hostname.encode("idna")
     except UnicodeError as exc:
