@@ -520,6 +520,38 @@ async def test_the_session_kept_by_revoke_others_outlives_the_other_devices_refr
     await _assert_ended_without_a_theft_response(refresh, rotated.refresh_token)
 
 
+@pytest.mark.parametrize("named_by", ["token", "session_id"])
+@pytest.mark.parametrize("past_grace", [True, False])
+async def test_a_thief_cannot_hide_a_reuse_by_revoking_the_other_sessions(
+    engine: AsyncEngine, named_by: str, past_grace: bool
+) -> None:
+    # The thief copies the victim's token, refreshes first and keeps that session.
+    user = await _seed_user(engine)
+    clock = FakeClock(dt.datetime.now(tz=dt.timezone.utc))
+    victims, _, refresh = await _two_devices(engine, user, clock)
+    thiefs = (await refresh(refresh_token=victims)).refresh_token
+    factory = create_session_factory(engine)
+    async with SqlAlchemyUnitOfWork(factory) as uow:
+        stored = await uow.refresh_tokens.get_by_token_hash(
+            _tokens().hash_refresh_token(thiefs)
+        )
+    assert stored is not None
+
+    await RevokeOtherSessions(
+        uow=SqlAlchemyUnitOfWork(factory), tokens=_tokens(), clock=clock
+    )(
+        user_id=user.id,
+        current_refresh_token=thiefs if named_by == "token" else None,
+        keep_session_id=stored.chain_id if named_by == "session_id" else None,
+    )
+
+    if past_grace:
+        clock.set(clock.now() + _REUSE_GRACE + dt.timedelta(seconds=1))
+    with pytest.raises(RefreshTokenReuseError):
+        await refresh(refresh_token=victims)
+    await _assert_ended_without_a_theft_response(refresh, thiefs)
+
+
 async def test_a_locked_out_login_is_not_reported_as_the_argon2_flake(
     engine: AsyncEngine,
 ) -> None:

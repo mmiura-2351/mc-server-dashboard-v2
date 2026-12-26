@@ -20,7 +20,8 @@ from mc_server_dashboard_api.identity.domain.community_ownership import (
     CommunityOwnership,
 )
 from mc_server_dashboard_api.identity.domain.entities import (
-    REVOKED_ROTATED,
+    REVOKED_ROTATED_UNGRACED,
+    ROTATED_CAUSES,
     RefreshToken,
     User,
 )
@@ -259,7 +260,7 @@ class FakeRefreshTokenRepository(RefreshTokenRepository):
                 continue
             if token.revoked_at is None:
                 self.by_hash[token_hash] = _with_revoked(token, revoked_at, reason)
-            elif token.revoked_reason == REVOKED_ROTATED:
+            elif token.revoked_reason in ROTATED_CAUSES:
                 # COALESCE semantics: keep the rotation time, drop the grace.
                 self.by_hash[token_hash] = _with_revoked(
                     token, token.revoked_at, reason
@@ -280,7 +281,7 @@ class FakeRefreshTokenRepository(RefreshTokenRepository):
                 continue
             if token.revoked_at is None:
                 self.by_hash[token_hash] = _with_revoked(token, revoked_at, reason)
-            elif token.revoked_reason == REVOKED_ROTATED:
+            elif token.revoked_reason in ROTATED_CAUSES:
                 # Re-stamp rotated predecessors so the grace
                 # window no longer admits them. Preserve the
                 # original revoked_at (COALESCE semantics).
@@ -328,21 +329,27 @@ class FakeRefreshTokenRepository(RefreshTokenRepository):
         revoked_at: dt.datetime,
         reason: str,
     ) -> None:
+        kept = self.by_hash.get(keep_token_hash) if keep_token_hash else None
+        kept_chains = {keep_session_id, kept.chain_id if kept else None}
         for token_hash, token in list(self.by_hash.items()):
             if token.user_id != user_id:
                 continue
             if keep_token_hash is not None and token_hash == keep_token_hash:
                 continue
-            if token.chain_id == keep_session_id:
-                continue
             if token.revoked_at is None:
+                if token.chain_id == keep_session_id:
+                    continue
                 self.by_hash[token_hash] = _with_revoked(token, revoked_at, reason)
-            elif token.revoked_reason == REVOKED_ROTATED:
+            elif token.revoked_reason in ROTATED_CAUSES:
                 # Re-stamp rotated predecessors so the grace window no longer
                 # admits them. Preserve the original revoked_at
                 # (COALESCE semantics).
                 self.by_hash[token_hash] = _with_revoked(
-                    token, token.revoked_at, reason
+                    token,
+                    token.revoked_at,
+                    REVOKED_ROTATED_UNGRACED
+                    if token.chain_id in kept_chains
+                    else reason,
                 )
 
     async def delete_expired(self, *, now: dt.datetime, limit: int) -> int:

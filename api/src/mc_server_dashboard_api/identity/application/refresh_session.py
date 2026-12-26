@@ -20,7 +20,9 @@ unknown one is, however recent the revocation, and revokes nothing. Its session 
 ended on purpose, and a device left open goes on presenting it; taking that for theft
 would end the sessions begun since. Gracing it would let an attacker re-present the
 successor a revocation had just ended and get a new pair. A token that was rotated
-before such a revocation is covered too, because the revocation re-stamps it.
+before such a revocation is covered too, because the revocation re-stamps it. The
+session that "revoke all other sessions" keeps is still alive, so its own rotated tokens
+lose the grace alone and stay a sign of theft.
 
 The presented token is read under its owner's session lock, so a rotation
 serializes with a logout and with every bulk revocation of the user's sessions: a
@@ -41,7 +43,9 @@ from mc_server_dashboard_api.identity.domain.clock import Clock
 from mc_server_dashboard_api.identity.domain.entities import (
     REVOKED_FAMILY,
     REVOKED_ROTATED,
+    REVOKED_ROTATED_UNGRACED,
     REVOKED_SUPERSEDED,
+    ROTATED_CAUSES,
     RefreshToken,
 )
 from mc_server_dashboard_api.identity.domain.errors import (
@@ -84,17 +88,18 @@ class RefreshSession:
                 raise InvalidRefreshTokenError
             if (
                 stored.revoked_at is not None
-                and stored.revoked_reason != REVOKED_ROTATED
+                and stored.revoked_reason not in ROTATED_CAUSES
             ):
                 # Its session was ended on purpose, so re-presenting it is no sign
                 # of theft and must not end the user's other sessions.
                 raise InvalidRefreshTokenError
-            if (
-                stored.revoked_at is not None
-                and now - stored.revoked_at > self.reuse_grace
+            if stored.revoked_at is not None and (
+                stored.revoked_reason == REVOKED_ROTATED_UNGRACED
+                or now - stored.revoked_at > self.reuse_grace
             ):
                 # Not a concurrent refresh: a rotated token re-presented past the
-                # window. Treat it as theft and revoke the whole family.
+                # window, or one that has none. Treat it as theft and revoke the
+                # whole family.
                 await self.uow.refresh_tokens.revoke_all_for_user(
                     stored.user_id, revoked_at=now, reason=REVOKED_FAMILY
                 )

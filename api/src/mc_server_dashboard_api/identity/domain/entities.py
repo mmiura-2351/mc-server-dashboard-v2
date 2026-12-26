@@ -54,6 +54,14 @@ class User:
 # by re-presenting a just-revoked successor. For the same reason a revocation
 # re-stamps the ``ROTATED`` predecessors of the sessions it ends to its own cause.
 REVOKED_ROTATED = "rotated"
+# A ``ROTATED`` predecessor of the session that "revoke all other sessions" kept. Its
+# session is alive, so its reuse is still theft: were it a plain invalid token, a thief
+# who refreshed first could hide from the victim's next refresh by keeping their own
+# session. It is never graced, so one stolen just before the call cannot be traded for
+# a new pair after it.
+REVOKED_ROTATED_UNGRACED = "rotated_ungraced"
+# The causes that a revocation re-stamps when it ends the session.
+ROTATED_CAUSES = (REVOKED_ROTATED, REVOKED_ROTATED_UNGRACED)
 # The theft response, and a deletion of the user, whose rows go with it. Rows from
 # before ``PASSWORD_CHANGE`` and ``DEACTIVATED`` existed hold it for those too.
 REVOKED_FAMILY = "family"

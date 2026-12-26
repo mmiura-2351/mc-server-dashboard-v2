@@ -569,11 +569,11 @@ window** disambiguates (`auth.token.refresh_reuse_grace_seconds`, default
 | Presented token | Within grace window | Outside window / any time |
 |---|---|---|
 | rotated predecessor (revoked by rotation) | `200` + fresh pair, **family intact** | `401`, **whole family revoked** + `auth:refresh_reuse` DENIED audit event |
+| rotated token of a session kept by "revoke all others" (`rotated_ungraced`, Section 7) | `401`, **whole family revoked** + `auth:refresh_reuse` DENIED audit event | same |
 | token revoked for any other cause | `401` (no family action, not audited) | same |
 | unknown / expired token | `401` (no family action, not audited) | same |
 
-Only a *rotation*-revoked predecessor is ever graced, and only one is ever taken
-for theft. A token revoked for any other cause — a password change
+Only a rotated predecessor is ever graced or taken for theft. A token revoked for any other cause — a password change
 (`password_change`), a deactivation (`deactivated`), a logout (`logout`), a
 session revoke (`user_revoked`, Section 7), the theft response (`family`) or a
 cookie that lost to a body token (`superseded`, Section 3) — is a plain `401`
@@ -583,8 +583,11 @@ for theft would end the sessions begun since (issue #5705). It is not graced
 either, so an attacker cannot escape a revocation by re-presenting a just-revoked
 successor. Each such revocation re-stamps the rotated predecessors of the
 sessions it ends to its own cause, so none of those is graced or taken for theft
-afterwards. The grace-window predecessor is **not** re-revoked,
-so repeated reuse cannot roll the window forward and keep a leaked token alive.
+afterwards. The session that "revoke all others" keeps is still alive, so its
+rotated predecessors only lose the grace (`rotated_ungraced`): a reuse of one is
+theft at any time. Otherwise a thief who refreshed first could keep that session
+and have the victim's next refresh answered as an ordinary sign-out. The
+grace-window predecessor is **not** re-revoked, so repeated reuse cannot roll the window forward and keep a leaked token alive.
 
 **Logout revokes the rotation chain.** Every refresh token belongs to the
 *rotation chain* its login started; a rotation's successor joins the presented
@@ -783,7 +786,10 @@ next refresh is a plain `401`, which ends no other session (Section 4).
 keeps the caller's **current** session alive and revokes the rest, also stamping
 `revoked_reason = 'user_revoked'`. The kept session outlives the other devices'
 next refreshes, which are plain `401`s (Section 4); it keeps its refresh token, so
-the response sets no cookie. The caller names the session to keep in an
+the response sets no cookie. The kept session's own rotated tokens become
+`rotated_ungraced` in both ways below: one that is presented again, even within
+the grace window, is taken for theft and ends every session (Section 4). The
+caller names the session to keep in an
 optional JSON body, in one of two ways:
 
 - `{ "refresh_token": "<secret>" }` — the session's refresh token. Only the row
@@ -793,7 +799,7 @@ optional JSON body, in one of two ways:
   the spared token is still active, so the refresh that waited rotates it and its
   new token stays valid.
 - `{ "keep_session_id": "<id>" }` — a session `id` from **List**. The whole
-  session is kept, tokens a refresh minted after the listing included. An `id`
+  session is kept, a token a refresh minted after the listing included. An `id`
   that is unknown, malformed, or owned by another user keeps nothing.
 
 With neither, the current session cannot be identified, so **all** the caller's
