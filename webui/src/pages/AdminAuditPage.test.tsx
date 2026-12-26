@@ -1,4 +1,10 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearAccessToken } from "../auth/tokenStore.ts";
 import { t } from "../i18n/index.ts";
@@ -377,6 +383,40 @@ describe("AdminAuditPage", () => {
     expect(auditCalls().length).toBe(before);
   });
 
+  it("filters by an entry's operation from its row, with the keyboard", async () => {
+    const entry = record({ operation: "member:add" });
+    signedInAs(ADMIN, [entry]);
+    renderApp({ path: `/admin/audit?community=${COMMUNITY.id}` });
+
+    // Enter on a focused button is a click.
+    const press = (name: string) => {
+      const button = screen.getByRole("button", { name });
+      button.focus();
+      expect(button).toHaveFocus();
+      fireEvent.click(button);
+    };
+    await screen.findByText(t("communitySettings.audit.op.member:add"));
+    press(
+      t("communitySettings.audit.details", {
+        time: new Date(entry.created_at).toLocaleString(),
+      }),
+    );
+    expect(screen.getByText("member:add")).toBeInTheDocument();
+    press(t("communitySettings.audit.filterByOperation"));
+
+    await waitFor(() => {
+      const url = new URL(auditCalls().at(-1) as string, "http://x");
+      expect(url.searchParams.get("operation")).toBe("member:add");
+      expect(url.searchParams.get("community")).toBe(COMMUNITY.id);
+    });
+    // The row can be gone from the filtered list, so focus goes to the filter.
+    const input = screen.getByLabelText(
+      t("communitySettings.audit.filterOperation"),
+    );
+    expect(input).toHaveValue("member:add");
+    expect(input).toHaveFocus();
+  });
+
   it("restores filters from the URL query string on load (deep link / reload)", async () => {
     signedInAs(ADMIN, [record()]);
     const ACTOR = "22222222-2222-2222-2222-222222222222";
@@ -428,6 +468,35 @@ describe("AdminAuditPage", () => {
     await waitFor(() =>
       expect(auditCalls().at(-1)).not.toContain("community="),
     );
+  });
+
+  it("keeps the focus on Next, ignoring it while a page loads (#5874)", async () => {
+    signedInAs(
+      ADMIN,
+      Array.from({ length: 50 }, (_, i) => record({ id: `a${i}` })),
+    );
+    renderApp({ path: "/admin/audit" });
+    const next = await screen.findByRole("button", {
+      name: t("communitySettings.audit.next"),
+    });
+    await waitFor(() => expect(next).toBeEnabled());
+
+    act(() => next.focus());
+    for (const offset of ["50", "100", "150"]) {
+      fireEvent.click(next);
+      // The browser takes the focus off a natively disabled control.
+      expect(next).toHaveAttribute("aria-disabled", "true");
+      expect(next).toBeEnabled();
+      fireEvent.click(next);
+      await waitFor(() => expect(next).not.toHaveAttribute("aria-disabled"));
+      const url = new URL(auditCalls().at(-1) as string, "http://x");
+      expect(url.searchParams.get("offset")).toBe(offset);
+    }
+    expect(next).toHaveFocus();
+    // Once the focus leaves it, it is natively disabled like any other.
+    fireEvent.click(next);
+    act(() => next.blur());
+    expect(next).toBeDisabled();
   });
 
   it("pages forward with an increased offset", async () => {

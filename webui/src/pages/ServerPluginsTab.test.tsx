@@ -615,6 +615,23 @@ describe("ServerPluginsTab side + client modpack (issue #1308)", () => {
     expect(select.value).toBe("client");
   });
 
+  it("keeps the focus on the side control, held while it is sent (#5874)", async () => {
+    mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
+    mockApi.post.mockReturnValue(new Promise(() => {}));
+    renderTab();
+    const side = await screen.findByLabelText(t("plugins.side.label"));
+
+    act(() => side.focus());
+    fireEvent.change(side, { target: { value: "server" } });
+    await waitFor(() => expect(side).toHaveAttribute("aria-disabled", "true"));
+    // The browser takes the focus off a natively disabled control.
+    expect(side).toBeEnabled();
+    // Each opens the list or changes the value, unless it is prevented.
+    expect(fireEvent.mouseDown(side)).toBe(false);
+    expect(fireEvent.keyDown(side, { key: "ArrowDown" })).toBe(false);
+    expect(fireEvent.keyDown(side, { key: "Tab" })).toBe(true);
+  });
+
   it("posts the side override on change", async () => {
     mockApi.post.mockResolvedValue({});
     mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
@@ -2599,6 +2616,44 @@ describe("ServerPluginsTab remove confirmation dialog (#1353)", () => {
         "This will permanently remove this mod from the server.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("keeps the focus on Remove while it runs, then moves it to the next row (#5874)", async () => {
+    const rows = [
+      plugin({ id: "p1", display_name: "Sodium" }),
+      plugin({ id: "p2", display_name: "Lithium" }),
+    ];
+    mockGets({ plugins: rows, validation: EMPTY_VALIDATION });
+    let answer!: (value: unknown) => void;
+    mockApi.delete.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    renderTab();
+    await screen.findByText("Sodium");
+    const [first, second] = screen.getAllByRole("button", {
+      name: t("plugins.remove"),
+    });
+
+    act(() => first.focus());
+    fireEvent.click(first);
+    const confirm = within(screen.getByRole("dialog")).getByRole("button", {
+      name: t("plugins.removeDialog.confirm"),
+    });
+    act(() => confirm.focus());
+    fireEvent.click(confirm);
+    // The closed dialog hands it back, though the request disabled it.
+    await waitFor(() => expect(first).toHaveAttribute("aria-disabled", "true"));
+    expect(first).toBeEnabled();
+    expect(first).toHaveFocus();
+
+    mockGets({ plugins: rows.slice(1), validation: EMPTY_VALIDATION });
+    await act(async () => answer(undefined));
+    await waitFor(() =>
+      expect(screen.queryByText("Sodium")).not.toBeInTheDocument(),
+    );
+    expect(second).toHaveFocus();
   });
 
   it("does not call the delete API until confirmed", async () => {

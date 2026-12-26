@@ -10,6 +10,7 @@ import {
 import { MAX_NAME_LENGTH, nameFits, serverNameBlank } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema.ts";
+import { ActionButton } from "../components/ActionControl.tsx";
 import { FieldError, fieldErrorProps } from "../components/FieldError.tsx";
 import { FilePicker } from "../components/FilePicker.tsx";
 import { useToast } from "../components/Toast.tsx";
@@ -309,7 +310,7 @@ export function ModpackForm({ communityId }: { communityId: string }) {
       )}
 
       <div className="wizard-foot">
-        <button
+        <ActionButton
           type="button"
           className="btn primary"
           disabled={
@@ -322,7 +323,7 @@ export function ModpackForm({ communityId }: { communityId: string }) {
           onClick={onCreate}
         >
           {submitting ? t("serverCreate.creating") : t("serverCreate.create")}
-        </button>
+        </ActionButton>
       </div>
     </div>
   );

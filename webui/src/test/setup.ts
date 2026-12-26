@@ -5,10 +5,3 @@ import { configure } from "@testing-library/dom";
 // async-util timeout causes spurious waitFor/findByRole failures. 30 s still
 // catches a genuine hang.
 configure({ asyncUtilTimeout: 30_000 });
-
-// jsdom has no scrollIntoView, which browsers and happy-dom do. The toast
-// stack calls it on every raised toast, so the files pinned to jsdom would
-// throw on any toast without this no-op.
-if (typeof Element !== "undefined" && !Element.prototype.scrollIntoView) {
-  Element.prototype.scrollIntoView = () => {};
-}

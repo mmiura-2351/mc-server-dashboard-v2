@@ -1469,7 +1469,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   until its answer, the input keeps the focus and takes the next line, and
   Enter and Send do nothing (#5654). A command past 1,446 UTF-8
   bytes disables Send and shows the limit beside the input (Section 2.3,
-  "Console lines").
+  "Console lines"). A command that fails has its reason in the stream view under
+  the echoed command, and in an error toast, which a screen reader announces
+  (#5890).
 - Disabled with hint when server not running.
 
 ### 6.6 Server detail — Files
@@ -1975,7 +1977,12 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   The API answers the same 404 to a caller who is out of the community, so the
   page reads `GET /communities` before it says so. When the community is no
   longer in that list, the page says "not found" instead (#5703).
-- **Audit**: filterable table (operation, actor, since/until, paging).
+- **Audit**: filterable table (operation, actor, since/until, paging). The
+  table names the actor and the operation, while their filters take the user id
+  and the operation code. A row's time is a button that opens the row's details:
+  both values as text, each with a button that applies it as the filter, beside
+  the other filters applied. Focus then goes to that filter's input. An entry of
+  the system has no actor to filter by (#5889).
 - **General**: rename (a name over 100 characters shows an inline error and
   holds Save, #4521); delete (typed confirm; admin/owner only). A delete
   refused with 409 `community_has_servers` shows "delete this community's
@@ -2066,7 +2073,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   store_not_owned` says nothing was deleted and gives the steps of
   [`STORAGE.md`](../app/STORAGE.md) Section 4.3 under their preconditions, with
   the API's `detail` under it (#3887).
-- **Audit**: global log with community filter added.
+- **Audit**: global log with community filter added. The rows open and filter
+  as on the community's Audit tab (6.10).
 
 ### 6.13 Server detail — Schedules
 
@@ -2517,6 +2525,18 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   order and at least 24×24 px, and Escape dismisses the toast whose button has
   focus. The button is described by its toast's message, so it reads as more
   than "Close", the name the modal's backdrop shares.
+- **Control focus.** A page control that becomes disabled while it holds the
+  focus, as while the request it sent runs, keeps the focus: it is
+  `aria-disabled` and ignores its use, and becomes natively disabled only once
+  the focus leaves it. So the next Tab goes on from it, and it can be pressed
+  again as soon as it is ready. `ActionControl.tsx` has the button, the checkbox
+  and the select that do this, in a dialog's list too, as the Stop of a server
+  in the admin Servers dialog. A dialog's own submit button is not one: it hands
+  the focus to the dialog, or closes it (Modal focus, below). A dialog that
+  closes hands the focus back to the control that opened it, also when its
+  request has just disabled that control. A plugin row that goes while it holds
+  the focus hands it to the next row's Remove, else the one before, else the
+  toolbar.
 - **Modal focus.** While a modal is open, Tab keeps focus in the topmost
   dialog and the toast stack. A Tab that lands focus anywhere else, such as
   the page behind or a dialog below, is pulled back by the topmost dialog to
@@ -2614,7 +2634,9 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   message wraps anywhere; the stack is at most the
   screen's height less 2rem and scrolls beyond that, so every toast stays
   reachable on a phone. A toast raised, or raised again, scrolls into view,
-  unless keyboard focus is in the stack.
+  unless keyboard focus is in the stack. Only the stack scrolls, by its own
+  scroll position: `scrollIntoView` would make Chromium go on from the toast at
+  the next Tab, not from where the user was.
 - **Lifecycle toasts.** A toast from a start, stop or restart names the
   server it is about, as "alpha: <message>", with the 403 denial among them:
   the dashboard rows can act on several servers at once, and the detail

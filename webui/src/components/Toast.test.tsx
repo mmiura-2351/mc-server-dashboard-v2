@@ -418,50 +418,59 @@ describe("Toast", () => {
     expect(screen.queryByText("Saved")).not.toBeInTheDocument();
   });
 
-  it("scrolls a raised toast into view", () => {
+  // A stack 100 px high that shows one toast: happy-dom has no layout. The
+  // toast at `index` stands at 100 * index, less what the stack is scrolled by.
+  function layOutStack() {
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: Element) {
+        const zone = this.closest(".toast-zone");
+        const index = [...(zone?.children ?? [])].indexOf(this);
+        const top = index === -1 ? 0 : 100 * index - (zone?.scrollTop ?? 0);
+        return new DOMRect(0, top, 0, 100);
+      },
+    );
+  }
+  function stackScroll() {
+    return document.querySelector(".toast-zone")?.scrollTop;
+  }
+
+  it("scrolls the stack alone to a raised toast (#5874)", () => {
+    layOutStack();
+    // Chromium's next Tab would go on from the element this is called on.
     const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
     renderToasts();
     show("Failed 1", "error");
+    expect(stackScroll()).toBe(0);
     show("Failed 2", "error");
-
-    expect(scroll).toHaveBeenLastCalledWith({ block: "nearest" });
-    expect(scroll.mock.contexts.at(-1)).toBe(
-      screen.getByText("Failed 2").closest(".toast"),
-    );
+    expect(stackScroll()).toBe(100);
 
     show("Failed 1", "error");
-    expect(scroll.mock.contexts.at(-1)).toBe(
-      screen.getByText("Failed 1").closest(".toast"),
-    );
-  });
-
-  it("does not scroll a raised toast into view while keyboard focus is in the stack", () => {
-    keyboardFocus();
-    const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
-    renderToasts();
-    show("Failed 1", "error");
-    act(() => screen.getByRole("button", { name: "Close" }).focus());
-    scroll.mockClear();
-
-    show("Failed 2", "error");
-    show("Failed 1", "error");
-
+    expect(stackScroll()).toBe(0);
     expect(scroll).not.toHaveBeenCalled();
   });
 
-  it("scrolls a raised toast into view while focus a click left is in the stack", () => {
-    pointerFocus();
-    const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+  it("does not scroll a raised toast into view while keyboard focus is in the stack", () => {
+    layOutStack();
+    keyboardFocus();
     renderToasts();
     show("Failed 1", "error");
-    act(() => dismissButton("Failed 1").focus());
-    scroll.mockClear();
+    act(() => screen.getByRole("button", { name: "Close" }).focus());
 
     show("Failed 2", "error");
 
-    expect(scroll.mock.contexts.at(-1)).toBe(
-      screen.getByText("Failed 2").closest(".toast"),
-    );
+    expect(stackScroll()).toBe(0);
+  });
+
+  it("scrolls a raised toast into view while focus a click left is in the stack", () => {
+    layOutStack();
+    pointerFocus();
+    renderToasts();
+    show("Failed 1", "error");
+    act(() => dismissButton("Failed 1").focus());
+
+    show("Failed 2", "error");
+
+    expect(stackScroll()).toBe(100);
   });
 
   it("dismisses only the focused toast on Escape", () => {

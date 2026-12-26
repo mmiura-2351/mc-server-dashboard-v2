@@ -6,6 +6,7 @@ import { ApiError, api } from "../api/client.ts";
 import { attachmentsKeys, groupsKeys } from "../api/communityQueryKeys.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
+import { ActionButton } from "../components/ActionControl.tsx";
 import { QueryStatus } from "../components/QueryStatus.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { formatDateTime } from "../format.ts";
@@ -230,14 +231,14 @@ function GroupsView({ communityId, serverId, can }: PlayersTabProps) {
                 group={group}
                 action={
                   canManage ? (
-                    <button
+                    <ActionButton
                       type="button"
                       className="btn sm danger"
                       disabled={busy}
                       onClick={() => detach.mutate(group)}
                     >
                       {t("players.detach")}
-                    </button>
+                    </ActionButton>
                   ) : null
                 }
               />
@@ -270,14 +271,14 @@ function GroupsView({ communityId, serverId, can }: PlayersTabProps) {
                   key={group.id}
                   group={group}
                   action={
-                    <button
+                    <ActionButton
                       type="button"
                       className="btn sm"
                       disabled={busy}
                       onClick={() => attach.mutate(group)}
                     >
                       {t("players.attach")}
-                    </button>
+                    </ActionButton>
                   }
                 />
               ))}
@@ -412,22 +413,22 @@ function SessionsView({
       {/* Outside the states above, so that no page is a dead end. */}
       {(hasPrev || hasNext) && (
         <div className="pagination">
-          <button
+          <ActionButton
             type="button"
             className="btn sm"
             disabled={!hasPrev || query.isFetching}
             onClick={() => setOffset(Math.max(0, offset - SESSIONS_PAGE_SIZE))}
           >
             {t("sessions.prev")}
-          </button>
-          <button
+          </ActionButton>
+          <ActionButton
             type="button"
             className="btn sm"
             disabled={!hasNext || query.isFetching}
             onClick={() => setOffset(offset + SESSIONS_PAGE_SIZE)}
           >
             {t("sessions.next")}
-          </button>
+          </ActionButton>
         </div>
       )}
     </div>

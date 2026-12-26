@@ -16,6 +16,7 @@ import { ApiError, api } from "../api/client.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
 import { useCurrentUser } from "../auth/useCurrentUser.ts";
+import { ActionButton } from "../components/ActionControl.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { shortId, workerLoad } from "../format.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
@@ -171,7 +172,7 @@ function WorkerPin({
           {t(holdReason)}
         </p>
       )}
-      <button
+      <ActionButton
         type="button"
         className="btn primary"
         disabled={
@@ -181,7 +182,7 @@ function WorkerPin({
         onClick={() => apply.mutate(selected === "" ? null : selected)}
       >
         {t("serverDetail.worker.apply")}
-      </button>
+      </ActionButton>
     </div>
   );
 }

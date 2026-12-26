@@ -6,6 +6,7 @@ import { attachmentsKeys, groupsKeys } from "../api/communityQueryKeys.ts";
 import { MAX_NAME_LENGTH, nameFits } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
+import { ActionButton } from "../components/ActionControl.tsx";
 import {
   FieldError,
   type FormError,
@@ -477,14 +478,14 @@ function GroupDetail({
                 player={player}
                 action={
                   canManage ? (
-                    <button
+                    <ActionButton
                       type="button"
                       className="btn sm danger"
                       disabled={removePlayer.isPending}
                       onClick={() => setRemovingPlayer(player)}
                     >
                       {t("communitySettings.groups.removePlayer")}
-                    </button>
+                    </ActionButton>
                   ) : null
                 }
               />
@@ -521,14 +522,14 @@ function GroupDetail({
                     )}
                 </span>
                 {canManage && (
-                  <button
+                  <ActionButton
                     type="button"
                     className="btn sm danger"
                     disabled={serverBusy}
                     onClick={() => detach.mutate(serverId)}
                   >
                     {t("communitySettings.groups.detach")}
-                  </button>
+                  </ActionButton>
                 )}
               </li>
             ))}
@@ -557,14 +558,14 @@ function GroupDetail({
                 {candidates.map((server) => (
                   <li className="server-row" key={server.id}>
                     <span className="server-name">{server.name}</span>
-                    <button
+                    <ActionButton
                       type="button"
                       className="btn sm"
                       disabled={serverBusy}
                       onClick={() => attach.mutate(server.id)}
                     >
                       {t("communitySettings.groups.attach")}
-                    </button>
+                    </ActionButton>
                   </li>
                 ))}
               </ul>
@@ -797,14 +798,14 @@ function AddPlayerForm({
           }
         />
       </label>
-      <button
+      <ActionButton
         type="button"
         className="btn"
         disabled={username.trim().length === 0 || lookUp.isPending}
         onClick={lookUpPlayer}
       >
         {t("communitySettings.groups.lookUp")}
-      </button>
+      </ActionButton>
       <label className="field">
         {t("communitySettings.groups.uuidLabel")}
         <input
@@ -818,14 +819,14 @@ function AddPlayerForm({
           }
         />
       </label>
-      <button
+      <ActionButton
         type="button"
         className="btn"
         disabled={add.isPending}
         onClick={submit}
       >
         {t("communitySettings.groups.addPlayer")}
-      </button>
+      </ActionButton>
       {error !== null && <FieldError id={errorId}>{error.message}</FieldError>}
     </div>
   );

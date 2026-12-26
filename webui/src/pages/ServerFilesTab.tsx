@@ -52,6 +52,7 @@ import { MAX_EDIT_BYTES } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
 import { whileSessionLasts } from "../auth/sessionEnd.ts";
+import { ActionButton } from "../components/ActionControl.tsx";
 import { FieldError, fieldErrorProps } from "../components/FieldError.tsx";
 import { isComposing } from "../components/isComposing.ts";
 import { getToastZone, Modal, topmostDialog } from "../components/Modal.tsx";
@@ -2137,13 +2138,13 @@ function SearchBox({
           />
           {t("files.search.byContent")}
         </label>
-        <button
+        <ActionButton
           type="submit"
           className="btn sm"
           disabled={query.trim().length === 0 || search.isPending}
         >
           {t("files.search.submit")}
-        </button>
+        </ActionButton>
       </form>
       {search.isError && (
         <p className="field-error">{t("files.search.error")}</p>
@@ -3132,7 +3133,7 @@ function Viewer({
             </button>
           )}
           {isText && canEdit && (
-            <button
+            <ActionButton
               type="button"
               className="btn sm primary"
               disabled={
@@ -3150,7 +3151,7 @@ function Viewer({
               }
             >
               {t("files.save")}
-            </button>
+            </ActionButton>
           )}
           {canEdit && (
             <button
@@ -4226,7 +4227,7 @@ function Toolbar({
         )}
         {selected.size > 0 && (
           <>
-            <button
+            <ActionButton
               type="button"
               className="btn sm danger"
               disabled={running || held || bulkBusy}
@@ -4234,8 +4235,8 @@ function Toolbar({
               onClick={() => setBulkDeleting(Array.from(selected))}
             >
               {t("files.bulk.delete")}
-            </button>
-            <button
+            </ActionButton>
+            <ActionButton
               type="button"
               className="btn sm"
               disabled={running || bulkBusy}
@@ -4243,8 +4244,8 @@ function Toolbar({
               onClick={() => void bulkDownload()}
             >
               {t("files.bulk.download")}
-            </button>
-            <button
+            </ActionButton>
+            <ActionButton
               type="button"
               className="btn sm"
               disabled={running || held || bulkBusy}
@@ -4252,7 +4253,7 @@ function Toolbar({
               onClick={() => setBulkMoving(Array.from(selected))}
             >
               {t("files.bulk.move")}
-            </button>
+            </ActionButton>
             {bulkProgress !== null && (
               <span className="bulk-progress">{bulkProgress}</span>
             )}

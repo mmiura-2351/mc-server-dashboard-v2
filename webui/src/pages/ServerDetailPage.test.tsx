@@ -1139,7 +1139,11 @@ describe("ServerDetailPage lifecycle controls", () => {
     );
     // Held, and shown stopping, until the stop answers.
     expect(statePill()).toBe(t("dashboard.state.stopping"));
-    expect(screen.getByRole("button", { name: /Stop/ })).toBeDisabled();
+    // The closed menu gave it the focus, which it keeps.
+    expect(screen.getByRole("button", { name: /Stop/ })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
 
     act(() => rejectPost(new ApiError(409, { reason: "worker_busy" })));
 
@@ -6036,7 +6040,7 @@ describe("ServerDetailPage Console tab", () => {
     expect(input).toHaveValue(line);
   });
 
-  it("names the cause of a failed command in the transcript", async () => {
+  it("names the cause of a failed command in the transcript and in one alert", async () => {
     mockApi.post.mockRejectedValue(
       new ApiError(503, { reason: "worker_unavailable" }),
     );
@@ -6050,11 +6054,9 @@ describe("ServerDetailPage Console tab", () => {
       screen.getByRole("button", { name: t("serverDetail.console.send") }),
     );
 
-    expect(
-      await screen.findByText(
-        t("serverDetail.console.error.workerUnavailable"),
-      ),
-    ).toBeInTheDocument();
+    const message = t("serverDetail.console.error.workerUnavailable");
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(message);
   });
 
   it("recalls the last command with ArrowUp", async () => {
