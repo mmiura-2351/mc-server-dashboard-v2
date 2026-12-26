@@ -91,7 +91,7 @@ export function ModpackForm({ communityId }: { communityId: string }) {
   // A search result goes as soon as it is picked, and Back to search as soon as
   // it is pressed. What shows the search or the pack's versions takes the focus
   // from them, and stays.
-  const packRef = useRef<HTMLDivElement>(null);
+  const packRef = useRef<HTMLFieldSetElement>(null);
   const showProject = (next: string | null) => {
     packRef.current?.focus();
     setProjectId(next);
@@ -235,7 +235,12 @@ export function ModpackForm({ communityId }: { communityId: string }) {
       </div>
 
       {source === "search" ? (
-        <div ref={packRef} tabIndex={-1}>
+        <fieldset
+          ref={packRef}
+          aria-label={t("serverCreate.tab.modpack")}
+          tabIndex={-1}
+          className="focus-group modpack-pick"
+        >
           {projectId === null ? (
             <ModpackSearch
               communityId={communityId}
@@ -255,7 +260,7 @@ export function ModpackForm({ communityId }: { communityId: string }) {
               }}
             />
           )}
-        </div>
+        </fieldset>
       ) : (
         <div className="field">
           <label htmlFor="modpack-file">

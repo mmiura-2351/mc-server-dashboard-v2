@@ -1627,12 +1627,17 @@ describe("modpack tab (#4987)", () => {
     const hit = await screen.findByRole("button", { name: /Cobble Pack/ });
     act(() => hit.focus());
     fireEvent.click(hit);
+    const region = screen.getByRole("group", {
+      name: t("serverCreate.tab.modpack"),
+    });
+    expect(region).toHaveFocus();
 
     const versions = await screen.findByRole("radiogroup", {
       name: /Cobble Pack/,
     });
-    expect(document.body).not.toHaveFocus();
-    expect(document.activeElement).toContainElement(versions);
+    expect(region).toHaveFocus();
+    expect(region).toHaveAccessibleName(t("serverCreate.tab.modpack"));
+    expect(region).toContainElement(versions);
 
     const back = screen.getByRole("button", { name: t("plugins.search.back") });
     act(() => back.focus());
@@ -1640,8 +1645,9 @@ describe("modpack tab (#4987)", () => {
     const search = await screen.findByLabelText(
       t("serverCreate.modpack.searchLabel"),
     );
-    expect(document.body).not.toHaveFocus();
-    expect(document.activeElement).toContainElement(search);
+    expect(region).toHaveFocus();
+    expect(region).toHaveAccessibleName(t("serverCreate.tab.modpack"));
+    expect(region).toContainElement(search);
   });
 
   it("announces what a search and a pack's versions came to (#5891)", async () => {

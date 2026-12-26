@@ -1236,7 +1236,7 @@ function PluginResolveModal({
   const runPlan = planMutation.mutate;
   // Retry goes as soon as it is pressed. What shows the plan takes the focus
   // from it, and stays.
-  const planRef = useRef<HTMLDivElement>(null);
+  const planRef = useRef<HTMLFieldSetElement>(null);
   const retryPlan = () => {
     planRef.current?.focus();
     runPlan();
@@ -1331,7 +1331,12 @@ function PluginResolveModal({
 
   return (
     <Modal open={true} title={t("plugins.resolve.title")} onClose={onClose}>
-      <div ref={planRef} tabIndex={-1} className="plugins-resolve-plan">
+      <fieldset
+        ref={planRef}
+        aria-label={t("plugins.resolve.plan")}
+        tabIndex={-1}
+        className="focus-group plugins-resolve-plan"
+      >
         {/* A failed plan is announced by its toast. */}
         {!planMutation.isError && (
           <QueryStatus hidden={plan !== undefined && summary.length > 0}>
@@ -1547,7 +1552,7 @@ function PluginResolveModal({
             </div>
           </div>
         )}
-      </div>
+      </fieldset>
     </Modal>
   );
 }

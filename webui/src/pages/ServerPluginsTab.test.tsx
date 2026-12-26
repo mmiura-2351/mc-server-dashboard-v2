@@ -997,12 +997,17 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
     });
     act(() => retry.focus());
     fireEvent.click(retry);
+    const region = screen.getByRole("group", {
+      name: t("plugins.resolve.plan"),
+    });
+    expect(region).toHaveFocus();
 
     const heading = await screen.findByRole("heading", {
       name: t("plugins.resolve.importsHeading"),
     });
-    expect(document.body).not.toHaveFocus();
-    expect(document.activeElement).toContainElement(heading);
+    expect(region).toHaveFocus();
+    expect(region).toHaveAccessibleName(t("plugins.resolve.plan"));
+    expect(region).toContainElement(heading);
   });
 
   it("refetches the list after an apply a storage outage stopped (#3317)", async () => {

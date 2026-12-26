@@ -2542,7 +2542,8 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   the focus hands it to the next row's Remove, else the one before, else the
   toolbar. The resolve dialog's Retry hands it to the region that shows the
   plan. A picked modpack in the create wizard and its "Back to search" hand it
-  to the region that shows the versions or the search.
+  to the region that shows the versions or the search. Each region is a
+  group with a name that stays as its content changes.
 - **Modal focus.** While a modal is open, Tab keeps focus in the topmost
   dialog and the toast stack. A Tab that lands focus anywhere else, such as
   the page behind or a dialog below, is pulled back by the topmost dialog to
