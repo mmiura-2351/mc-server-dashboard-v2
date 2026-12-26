@@ -975,6 +975,7 @@ class _FailingWriteStore(FakeFileStore):
         rel_path: str,
         content: bytes | BinaryIO,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         if rel_path == self.fail_at:
             raise OSError("forced storage write failure")
@@ -984,6 +985,7 @@ class _FailingWriteStore(FakeFileStore):
             rel_path=rel_path,
             content=content,
             origin=origin,
+            keep_version=keep_version,
         )
 
 

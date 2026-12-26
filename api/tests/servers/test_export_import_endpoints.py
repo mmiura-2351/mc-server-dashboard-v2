@@ -1944,6 +1944,7 @@ class _FailingWorldWriteStore(FakeFileStore):
         rel_path: str,
         content: bytes | BinaryIO,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         if rel_path.startswith("world/"):
             raise RuntimeError("forced storage write failure")
@@ -1953,6 +1954,7 @@ class _FailingWorldWriteStore(FakeFileStore):
             rel_path=rel_path,
             content=content,
             origin=origin,
+            keep_version=keep_version,
         )
 
 
@@ -2056,6 +2058,7 @@ class _ClientJarRemovalOutageStore(FakeFileStore):
         server_id: ServerId,
         rel_path: str,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         raise ServerFileStorageUnavailableError(rel_path)
 

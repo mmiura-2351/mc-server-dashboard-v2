@@ -605,8 +605,25 @@ async def write_file(
         )
         raise _service_unavailable("lifecycle_lock_lost") from exc
     except WorkerUnavailableError as exc:
+        # The Worker writes before it answers, so the edit may stand.
+        await _record_file_failure(
+            recorder,
+            ops.FILE_WRITE,
+            authorized,
+            community_id,
+            server_id,
+            outcome=Outcome.ERROR,
+        )
         raise _service_unavailable("worker_unavailable") from exc
     except CommandDispatchError as exc:
+        await _record_file_failure(
+            recorder,
+            ops.FILE_WRITE,
+            authorized,
+            community_id,
+            server_id,
+            outcome=Outcome.ERROR,
+        )
         raise _conflict("command_failed") from exc
     except FileOriginNotRecordedError as exc:
         # The Worker applied the edit, then recording its user hit a store outage.
@@ -1830,7 +1847,8 @@ async def _record_file_failure(
     """Record a failed file op, targeting the server.
 
     A refusal (server unsettled or busy) is DENIED; a lifecycle lock lost before
-    the write it guards is an ERROR.
+    the write it guards, or a live edit the Worker failed or never answered, is an
+    ERROR.
     """
 
     await recorder.record(

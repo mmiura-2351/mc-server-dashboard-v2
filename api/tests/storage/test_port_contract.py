@@ -3105,6 +3105,23 @@ async def test_write_file_overwrites_and_retains_prior_version(
 
 # 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
+async def test_a_jar_is_replaced_and_deleted_with_no_version_kept(
+    harness: StorageHarness,
+) -> None:
+    community, server = new_scope()
+    jar = RelPath("mods/a.jar")
+    await harness.publish(community, server, {"mods/a.jar": b"v1", "cfg": b"c"})
+
+    await harness.storage.write_file(community, server, jar, b"v2", keep_version=False)
+    assert await harness.storage.read_file(community, server, jar) == b"v2"
+    await harness.storage.delete_file(community, server, jar, keep_version=False)
+
+    assert not await harness.storage.path_exists(community, server, jar)
+    assert await harness.storage.list_file_versions(community, server, jar) == []
+
+
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
+@pytest.mark.timeout(12 * 10 + 30)
 @pytest.mark.parametrize("published", [True, False], ids=["published", "unpublished"])
 async def test_write_file_writes_a_file_read_to_its_end(
     harness: StorageHarness, published: bool
