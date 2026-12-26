@@ -88,12 +88,13 @@ export function ModpackForm({ communityId }: { communityId: string }) {
   const [nameError, setNameError] = useState<string | undefined>();
   const nameOk = nameFits(name);
 
-  // A search result goes as soon as it is picked. What shows the pack's
-  // versions in its place takes the focus from it, and stays.
+  // A search result goes as soon as it is picked, and Back to search as soon as
+  // it is pressed. What shows the search or the pack's versions takes the focus
+  // from them, and stays.
   const packRef = useRef<HTMLDivElement>(null);
-  const pickProject = (picked: string) => {
+  const showProject = (next: string | null) => {
     packRef.current?.focus();
-    setProjectId(picked);
+    setProjectId(next);
   };
 
   const pick: Pick | null =
@@ -240,7 +241,7 @@ export function ModpackForm({ communityId }: { communityId: string }) {
               communityId={communityId}
               input={searchInput}
               setInput={setSearchInput}
-              onSelect={pickProject}
+              onSelect={showProject}
             />
           ) : (
             <ModpackVersions
@@ -249,7 +250,7 @@ export function ModpackForm({ communityId }: { communityId: string }) {
               versionId={versionId}
               onPick={setVersionId}
               onBack={() => {
-                setProjectId(null);
+                showProject(null);
                 setVersionId(null);
               }}
             />

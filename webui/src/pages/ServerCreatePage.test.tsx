@@ -1618,7 +1618,7 @@ describe("modpack tab (#4987)", () => {
     });
   });
 
-  it("moves the focus from a picked pack to its versions (#5909)", async () => {
+  it("moves the focus from a picked pack to its versions, and back (#5909)", async () => {
     renderPage(`/communities/${CID}/servers/new#modpack`);
     fireEvent.change(
       await screen.findByLabelText(t("serverCreate.modpack.searchLabel")),
@@ -1633,6 +1633,15 @@ describe("modpack tab (#4987)", () => {
     });
     expect(document.body).not.toHaveFocus();
     expect(document.activeElement).toContainElement(versions);
+
+    const back = screen.getByRole("button", { name: t("plugins.search.back") });
+    act(() => back.focus());
+    fireEvent.click(back);
+    const search = await screen.findByLabelText(
+      t("serverCreate.modpack.searchLabel"),
+    );
+    expect(document.body).not.toHaveFocus();
+    expect(document.activeElement).toContainElement(search);
   });
 
   it("announces what a search and a pack's versions came to (#5891)", async () => {
