@@ -573,13 +573,13 @@ message CommandResult {
 }
 
 // FileListing is the directory listing returned for a ListFiles command.
-// Entries are unordered, as the directory read returned them.
+// Entries are sorted by name, in the byte order of the name on the Worker's disk.
 message FileListing {
   // entries are the directory's immediate children (not recursive).
   repeated FileEntry entries = 1;
 
   // truncated is true when the directory held more than the Worker's per-listing
-  // cap and entries was clipped to that cap. The browse view shows a partial
+  // cap and entries was clipped to the first of them by name. The browse view shows a partial
   // listing rather than refusing an enormous directory.
   bool truncated = 2;
 }
