@@ -117,7 +117,7 @@ community picks. It forwards none of these:
 The forwarded keys are `server.host`, `server.http_port`,
 `server.public_base_url`, `server.data_plane_base_url`,
 `control.worker_credential`, `control.tls.insecure`, `database.url`,
-`database.password`,
+`database.user`, `database.password`, `database.name`,
 `storage.backend`, `storage.version_retention`, `storage.fs.root`,
 `storage.object.endpoint`, `storage.object.bucket`,
 `storage.object.access_key`, `storage.object.secret_key`,
@@ -129,8 +129,9 @@ The forwarded keys are `server.host`, `server.http_port`,
 `relay.base_domain`, `relay.bedrock_enabled`, `relay.session_retention_days`,
 `ports.range_start`, `ports.range_end`, `webui.dist_dir`, and every key of
 `snapshot.*`, `reconciler.*`, `memory_limit.*`, `log.*`, `metrics.*` and
-`docs.*`. Seven of them are pinned, so their `MCD_API_*` name in `.env` changes
-nothing: `database.url` and `database.password` (from the `POSTGRES_*` values),
+`docs.*`. Nine of them are pinned, so their `MCD_API_*` name in `.env` changes
+nothing: `database.url`, `database.user`, `database.password` and `database.name`
+(the last three from the `POSTGRES_*` values),
 `webui.dist_dir`, `storage.fs.root`, `storage.object.endpoint`,
 `storage.object.seaweedfs_volume_url` and `control.tls.insecure`.
 `api/tests/test_compose_api_env_allow_list.py` holds both lists and fails when
@@ -162,10 +163,12 @@ services:
 
 A startup configuration error (a required key missing, an unknown adapter name,
 a malformed value) is **fatal**: the service fails fast at boot rather than
-starting in a half-configured state. The API also rejects an unknown key in the
-config file, with one deliberate asymmetry: an unrecognised `MCD_API_*`
-environment variable is silently ignored, because the environment is shared and
-may legitimately carry unrelated prefixed names.
+starting in a half-configured state. The API also rejects an unknown key, in the
+config file and in an environment variable that names a section of the tables
+below: `MCD_API_SERVER__TYPO` stops it with `server.typo: Extra inputs are not
+permitted`. Any other `MCD_API_*` variable, such as `MCD_API_TYPO` or
+`MCD_API_NOSUCH__KEY`, is ignored, because the environment is shared and may
+legitimately carry unrelated prefixed names.
 
 The API's outbound catalog fetches — the Minecraft version manifests and server
 JARs (Mojang, PaperMC, Fabric, Forge) and the plugin catalogs (Modrinth,
@@ -219,7 +222,7 @@ The secret-bearing settings are:
   `database.password`,
   `storage.object.access_key`, `storage.object.secret_key`,
   `auth.token.signing_key`, and `relay.credential`.
-- **Worker:** `api.credential` and the reserved `api.tls.client_key_file`.
+- **Worker:** `api.credential` and `api.tls.client_key_file`.
 - **Relay:** `api.credential` and `tunnel.tls.key_file` (see
   [`RELAY.md`](RELAY.md) Section 13).
 
@@ -372,7 +375,9 @@ it.
 | Key | Default | Secret | Meaning |
 |---|---|---|---|
 | `database.url` | *required* | secret | Connection string for the persistence adapter (may embed credentials). Model owned by DATABASE.md. |
-| `database.password` | — | secret | Password of the `database.url` user, as typed: the API percent-encodes it into the URL. Used only when the URL has no password of its own; one written in the URL must be percent-encoded. Compose passes `POSTGRES_PASSWORD` here. |
+| `database.user` | — | | Database user, as typed: the API percent-encodes it into the URL. Used only when the URL names no user. Compose passes `POSTGRES_USER` here. |
+| `database.password` | — | secret | Password of the database user, as typed: the API percent-encodes it into the URL. Used only when the URL has no password of its own; one written in the URL must be percent-encoded. The user must then be named in the URL, before its host, or in `database.user`, or the API refuses to start. Compose passes `POSTGRES_PASSWORD` here. |
+| `database.name` | — | | Database name, as typed: the API percent-encodes it into the URL. Used only when the URL names no database. Compose passes `POSTGRES_DB` here. |
 | `database.pool_size` | `5` | | Number of permanent connections SQLAlchemy keeps open. Must be positive. Mirrors SQLAlchemy's own default, so an untuned deployment behaves as SQLAlchemy does out of the box. |
 | `database.max_overflow` | `10` | | Maximum extra connections SQLAlchemy opens above `pool_size` under burst load, returned to the pool when idle. Must be non-negative; `0` disables overflow. Mirrors SQLAlchemy's own default. |
 | `database.pool_timeout_seconds` | `10` | | Seconds a request may wait for a pool connection while all `pool_size + max_overflow` of them are in use, before it fails. Protects against an exhausted pool, its connections hung on a stalled database or busy with other work: the wait fails as an outage, which answers `503 database_unavailable` and holds a Worker's report (CONTROL_PLANE.md Section 4.2), instead of waiting out SQLAlchemy's hidden 30 s default. The wait adds to the two bounds below. Worst case, a checkout waits this long for a connection, then up to `connect_timeout_seconds` to open a new one, or up to `statement_timeout_seconds` for the ping that checks a pooled one, twice that on a connection gone silent. A lifecycle-gated operation checks out one connection for its lock and one for each transaction of its unit of work (below), so it can wait more than twice. With the defaults, a request on a pool that stays exhausted answers `503` after 10 s. A server create or import that meets an exhausted pool at the write that ends the creation waits about four times that, about 40 s, while it holds the new server's lifecycle lock: that write is tried up to three times in all after a transient failure such as this wait running out (DATABASE.md Section 7), and the row is then read once more to see whether the server still exists (issue #4416). The request then answers `503 seed_failed`, the server left unable to start. A start of that server is refused meanwhile. The short default has a cost: a burst that keeps every connection busy for longer than this is refused `503` rather than waited out. If requests answer `503` under load, raise the pool (`pool_size` / `max_overflow`, sized as below) first and this timeout second. Must be positive. Applies to the API's engines and to the operator commands. Migrations open a single connection, so they never wait. |
@@ -1228,8 +1233,8 @@ can run**, and **where its scratch space is**.
 | `api.credential` | *required* | secret | The Worker's credential for authenticating to the API (REQUIREMENTS.md NFR-SEC-1, FR-WRK-1). Printable ASCII characters only, like `control.worker_credential` (Section 5.1). |
 | `api.tls.ca_file` | *required¹* | | Path to the CA bundle used to verify the API's control-channel TLS (REQUIREMENTS.md NFR-SEC-1). |
 | `api.tls.insecure` | `false` | | When `true`, dial the control channel in plaintext (no TLS); the Worker logs a `WARN` at startup. Use it for local development, or on a private network whose only members are first-party services. The latter is the shipped compose stack's posture, where the Worker dials `api:50051` on `mcsd`. Never for a Worker on another host (CONTROL_PLANE.md Section 2, DEPLOYMENT.md Section 8, SECURITY.md Section 6). Required to opt out of TLS when `api.tls.ca_file` is unset. |
-| `api.tls.client_cert_file` | — | | **Reserved; not implemented.** Path to the Worker's client certificate for an mTLS control channel. The API does not verify client certificates (server-side TLS only; `api.credential` authenticates the Worker), so this key is reserved, unused; it is documented so the config shape admits mTLS without renaming. Must be set together with `api.tls.client_key_file` (or neither); a half-configured pair fails config validation, naming the missing half. |
-| `api.tls.client_key_file` | — | secret | **Reserved; not implemented.** Path to the Worker's client private key (mTLS). Reserved, unused (see `api.tls.client_cert_file`). |
+| `api.tls.client_cert_file` | — | | Path to the client certificate the Worker offers when it dials the API over TLS, on the control channel and for data-plane transfers. The API does not verify client certificates (server-side TLS only; `api.credential` authenticates the Worker), so the pair matters only to a TLS-terminating proxy in front of it that asks for one. Read at startup when `api.tls.ca_file` is set: the Worker refuses to start on a pair it cannot read. Must be set together with `api.tls.client_key_file` (or neither); a half-configured pair fails config validation, naming the missing half. |
+| `api.tls.client_key_file` | — | secret | Path to the private key of that certificate (see `api.tls.client_cert_file`). |
 | `worker.id` | *(auto)* | | Stable identifier the Worker registers under. **Must be a UUID**: the API persists a server's assigned worker as a UUID column, so registration rejects a non-UUID id with `INVALID_ARGUMENT` (and the Worker fails config load if an explicit `worker.id` is not a UUID). The API accepts any spelling Python's `uuid.UUID` parses (uppercase, no hyphens, braces, a `urn:uuid:` prefix) and canonicalises it to the lowercase-hyphenated form at registration, so the Worker still matches its stored assignments and drain (issue #3542); the shipped Worker itself accepts an explicit `worker.id` only in the 36-character hyphenated form (either case). When unset, the Worker generates a UUIDv4 on first boot, persists it at `<worker.scratch_dir>/worker-id` (mode `0600`), and reuses it on later restarts so identity stays stable. A Worker that loses its persisted id (a wiped scratch dir) registers as a brand-new Worker. Rows still assigned to the old id stay assigned to a Worker that never reconnects: the disconnect marks them `unknown` (a crashed one stays `crashed`), and nothing re-places them. Move each with a stop and then a start (Section 5.6, "A Worker that never reconnects"); the start places it on another Worker, except a server pinned to the old id, whose start is refused until a platform admin changes its pin. |
 
 ¹ `api.tls.ca_file` is required **unless** `api.tls.insecure=true`; a blank value
