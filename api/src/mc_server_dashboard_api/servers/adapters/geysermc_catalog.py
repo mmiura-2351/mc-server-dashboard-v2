@@ -15,6 +15,7 @@ bounded redirects, download size cap).
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, BinaryIO
 from urllib.parse import urlparse
 
@@ -46,6 +47,10 @@ _BASE_URL = "https://download.geysermc.org/v2"
 _HOST = "download.geysermc.org"
 _METADATA_TIMEOUT = httpx2.Timeout(15.0)
 _DOWNLOAD_TIMEOUT = httpx2.Timeout(120.0)
+# A whole request, redirects included. The timeouts above start again with each byte, so
+# they never end one that the source keeps answering slowly.
+_METADATA_DEADLINE_SECONDS = 30.0
+_DOWNLOAD_DEADLINE_SECONDS = 600.0
 _MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024  # 512 MiB
 _MAX_JSON_BYTES = 1 * 1024 * 1024  # 1 MiB (build metadata is tiny)
 _MAX_REDIRECTS = 5
@@ -195,11 +200,14 @@ class GeyserMcCatalog(CatalogProvider):
         logical_url = url
         pinned = await pin_download_url(logical_url, _ALLOWED_DOWNLOAD_HOSTS)
         try:
-            async with httpx2.AsyncClient(
-                timeout=_DOWNLOAD_TIMEOUT,
-                headers=self._headers(),
-                trust_env=False,
-            ) as client:
+            async with (
+                asyncio.timeout(_DOWNLOAD_DEADLINE_SECONDS),
+                httpx2.AsyncClient(
+                    timeout=_DOWNLOAD_TIMEOUT,
+                    headers=self._headers(),
+                    trust_env=False,
+                ) as client,
+            ):
                 for _ in range(_MAX_REDIRECTS):
                     async with client.stream(
                         "GET",
@@ -237,6 +245,10 @@ class GeyserMcCatalog(CatalogProvider):
             raise CatalogUpstreamFailedError(str(exc)) from exc
         except httpx2.TransportError as exc:
             raise CatalogUpstreamFailedError(str(exc)) from exc
+        except TimeoutError as exc:
+            raise CatalogUpstreamFailedError(
+                f"download not finished within {_DOWNLOAD_DEADLINE_SECONDS:g} s"
+            ) from exc
 
     async def download_file_to(
         self, url: str, out: BinaryIO, *, max_bytes: int
@@ -299,11 +311,14 @@ class GeyserMcCatalog(CatalogProvider):
         logical_url = f"{self._base_url}{path}"
         pinned = await pin_download_url(logical_url, _ALLOWED_DOWNLOAD_HOSTS)
         try:
-            async with httpx2.AsyncClient(
-                timeout=_METADATA_TIMEOUT,
-                headers=self._headers(),
-                trust_env=False,
-            ) as client:
+            async with (
+                asyncio.timeout(_METADATA_DEADLINE_SECONDS),
+                httpx2.AsyncClient(
+                    timeout=_METADATA_TIMEOUT,
+                    headers=self._headers(),
+                    trust_env=False,
+                ) as client,
+            ):
                 for _ in range(_MAX_REDIRECTS):
                     async with client.stream(
                         "GET",
@@ -341,3 +356,7 @@ class GeyserMcCatalog(CatalogProvider):
             raise CatalogUpstreamFailedError(str(exc)) from exc
         except (httpx2.TransportError, ValueError) as exc:
             raise CatalogUpstreamFailedError(str(exc)) from exc
+        except TimeoutError as exc:
+            raise CatalogUpstreamFailedError(
+                f"request not finished within {_METADATA_DEADLINE_SECONDS:g} s"
+            ) from exc

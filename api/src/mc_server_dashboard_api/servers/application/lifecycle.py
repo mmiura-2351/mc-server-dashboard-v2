@@ -760,10 +760,12 @@ class StartServer:
 
     Ensure-on-start (FR-VER-3): before placement, the resolved server JAR is made
     present in the content-addressed pool and its content key recorded on the
-    server. The ensure runs inside the lifecycle lock and transaction and after
-    the EULA and owed player-file writes, so a download/verify failure fails the
-    start with no Worker placed and no desired-state flip. The working set keeps
-    the EULA and player-file writes made before it.
+    server. A download can take minutes, so the ensure runs under neither the
+    lifecycle lock nor a transaction. The start therefore checks the server twice,
+    each time under the lock: before the ensure, so that a start it must refuse
+    downloads nothing, and after it, as the server may have changed meanwhile. A
+    download/verify failure fails the start with no Worker placed and no
+    desired-state flip. The working set keeps the EULA write made before it.
     """
 
     uow: UnitOfWork
@@ -826,54 +828,16 @@ class StartServer:
             await finish_owed_steps(
                 self.finish_restore, community_id=community_id, server_id=server_id
             )
-        # An at-rest-gated operation (restore, delete, file edit) holds the same lock
-        # for its whole check-mutate-commit, so this start cannot flip
-        # desired=running into the middle of a Storage mutation. The lock is held
-        # only across the flip+commit: once the intent is durable the gated ops see
-        # desired=running and 409, so the slow network launch needs no lock.
         async with self.lifecycle_lock.hold(server_id) as lock, self.uow:
-            server = await _load(self.uow, community_id, server_id)
-            owed = await unfinished(self.uow, server)
-            if owed is Unfinished.CREATION:
-                # A create seed or import that failed or was interrupted: the
-                # working set is only what it wrote, so a hydrate would launch that.
-                # Refused before the EULA write below. Every other start path needs
-                # desired=running, which only this flip sets, so this is the one
-                # check.
-                raise ServerCreationIncompleteError(str(server_id.value))
-            if server.deletion_incomplete:
-                # A delete got past its prune and the row stayed: the working set is
-                # only the kept final.tar.gz, and a launch would make a new one that
-                # the retried delete packs over it.
-                raise ServerPartlyDeletedError(str(server_id.value))
-            if server.working_set_torn_worker_id is not None:
-                # A Worker holds the working set torn: it would refuse the launch,
-                # and another Worker would boot the store's copy and leave the set
-                # behind. Refused whatever the server's pin, before anything is
-                # written or placed. A mark written after this read is met at the
-                # flip.
-                raise WorkingSetTornError(str(server_id.value))
-            if server.desired_state is DesiredState.RUNNING:
-                raise InvalidLifecycleTransitionError(str(server_id.value))
-            if server.assigned_worker_id is not None:
-                # A stop still holds the assignment for its final snapshot. Refuse
-                # now, with the conflict the unassigned-only compare-and-set below
-                # would answer, instead of carrying on to it: the snapshot's
-                # deferred clear takes no lifecycle lock, so it can release the row
-                # while this start provisions its JAR, and the compare-and-set would
-                # then succeed for a start that skipped the owed player-file
-                # regeneration below, launching the stale file.
-                raise LifecycleTransitionConflictError(str(server_id.value))
-            if owed is Unfinished.STEPS:
-                # A restore or a plugin change left its steps since the read above: the
-                # files are not what the server is meant to launch.
-                raise WorkingSetSeedFailedError(str(server_id.value))
-            # The EULA write and the owed player-group files below are in-place
-            # working-set writes.
-            await lock.ensure_held()
+            server = await self._load_startable(community_id, server_id)
+            # The server is stopped, and no other start can commit while the lock is
+            # held: a stop counted from here on is one of a start made during the
+            # ensure below.
+            stops_before = self.stop_intents.current(server_id)
             # EULA gate: starting without acceptance would crash the Minecraft
             # process immediately ("You need to agree to the EULA").
             if accept_eula:
+                await lock.ensure_held()
                 # eula.txt: a fixed root name the member-name rule admits, so this
                 # write does not ask it.
                 await self.file_store.write_file(
@@ -884,6 +848,29 @@ class StartServer:
                 )
             else:
                 await self._check_eula(community_id, server_id)
+        # The ensure resolves the latest build from the catalog and downloads only
+        # when the source fingerprint changed.
+        provisioned = await self._ensure_jar(server)
+        jar_for = (server.server_type, server.mc_version)
+
+        # An at-rest-gated operation (restore, delete, file edit) holds the same lock
+        # for its whole check-mutate-commit, so this start cannot flip
+        # desired=running into the middle of a Storage mutation. The lock is held
+        # only across the flip+commit: once the intent is durable the gated ops see
+        # desired=running and 409, so the slow network launch needs no lock.
+        async with self.lifecycle_lock.hold(server_id) as lock, self.uow:
+            server = await self._load_startable(community_id, server_id)
+            if (
+                server.server_type,
+                server.mc_version,
+            ) != jar_for or self.stop_intents.current(server_id) != stops_before:
+                # During the ensure, either an update gave the server another type or
+                # version, so the JAR is not its own, or another start ran and was
+                # stopped, and that stop is newer than this start.
+                raise LifecycleTransitionConflictError(str(server_id.value))
+            await self._check_eula(community_id, server_id)
+            # The owed player-group files below are in-place working-set writes.
+            await lock.ensure_held()
             # Make the player-group file changes this server is owed: an OP /
             # whitelist change made while it ran could not be written then, and a
             # hydrate only ships what the store holds. The lifecycle lock is held,
@@ -901,13 +888,10 @@ class StartServer:
                 community_id=community_id,
                 server_id=server_id,
             )
-            # The ensure resolves the latest build from the catalog and downloads only
-            # when the source fingerprint changed.
             # The JAR-change check below compares the resolved JAR with the one last
             # known to be on the Worker, not with the recorded key: a start records
             # that before its hydrate, which may fail or be skipped.
             delivered_key = server.config.get(JAR_DELIVERED_CONFIG_FIELD)
-            provisioned = await self._ensure_jar(server)
             worker_id = await self._place(server)
             server.desired_state = DesiredState.RUNNING
             server.assigned_worker_id = worker_id
@@ -926,8 +910,7 @@ class StartServer:
             # on an ambiguous commit failure is safe: if the commit actually landed,
             # the committed count undercounts by one until the reconnect rebuild.
             try:
-                # The flip assumes the at-rest row this start read under the lock,
-                # and the JAR provisioning above can be slow.
+                # The flip assumes the at-rest row this start read under the lock.
                 await lock.ensure_held()
                 # From the count read to the commit (``start_intent_lock.py``): a
                 # failed start's revert holds the same lock from its check to its
@@ -942,9 +925,9 @@ class StartServer:
                     stop_intent_count = self.stop_intents.current(server_id)
                     # The torn mark again, under the row's lock: a Worker's
                     # registration may have marked the server since the read above,
-                    # while the JAR was ensured, and the compare-and-set below does
-                    # not look at the mark. Nothing is placed or dispatched, but the
-                    # EULA and the owed player-group files above may be written.
+                    # and the compare-and-set below does not look at the mark.
+                    # Nothing is placed or dispatched, but the EULA and the owed
+                    # player-group files above may be written.
                     torn = await self.uow.servers.lock_working_set_torn(server_id)
                     if torn is not None:
                         raise WorkingSetTornError(str(server_id.value))
@@ -1227,20 +1210,19 @@ class StartServer:
           the SAME Worker.
         """
 
+        # The JAR first, under neither the lifecycle lock nor a transaction, with the
+        # row checked before and after, as in ``__call__``.
+        async with self.uow:
+            server = await self._load_orphan(community_id, server_id)
+        provisioned = await self._ensure_jar(server)
+        jar_for = (server.server_type, server.mc_version)
+
         async with self.lifecycle_lock.hold(server_id) as lock, self.uow:
-            server = await _load(self.uow, community_id, server_id)
-            if (
-                server.desired_state is not DesiredState.RUNNING
-                or server.assigned_worker_id is not None
-            ):
-                # Not an orphan (already assigned, or no longer desired-running):
-                # nothing for this path to reconcile.
-                raise InvalidLifecycleTransitionError(str(server_id.value))
-            if server.working_set_torn_worker_id is not None:
-                # Held until a platform admin clears it, as in ``__call__``. The
-                # reconciler selects no marked row; this covers a mark written since
-                # it read the row, and the flip covers one written after this read.
-                raise WorkingSetTornError(str(server_id.value))
+            server = await self._load_orphan(community_id, server_id)
+            if (server.server_type, server.mc_version) != jar_for:
+                # Stopped, updated and started again meanwhile: a later tick ensures
+                # the JAR it now needs.
+                raise LifecycleTransitionConflictError(str(server_id.value))
             # Make the owed player-group file changes first, as ``__call__`` does: this
             # path always hydrates, so the store is what gets launched. No Worker
             # holds an unassigned server, so no snapshot can publish over the write.
@@ -1257,7 +1239,6 @@ class StartServer:
                 community_id=community_id,
                 server_id=server_id,
             )
-            provisioned = await self._ensure_jar(server)
             worker_id = await self._place(server)
             server.assigned_worker_id = worker_id
             config = {**server.config, JAR_KEY_CONFIG_FIELD: provisioned.key}
@@ -2092,6 +2073,69 @@ class StartServer:
                 str(server.id.value), worker_state=placed
             )
         return placed
+
+    async def _load_startable(
+        self, community_id: CommunityId, server_id: ServerId
+    ) -> Server:
+        """The server, for a start of it; raises the refusal when it must not start.
+
+        Called under the lifecycle lock and inside the unit of work.
+        """
+
+        server = await _load(self.uow, community_id, server_id)
+        owed = await unfinished(self.uow, server)
+        if owed is Unfinished.CREATION:
+            # A create seed or import that failed or was interrupted: the working set
+            # is only what it wrote, so a hydrate would launch that. Every other
+            # start path needs desired=running, which only a start's flip sets, so
+            # this is the one check.
+            raise ServerCreationIncompleteError(str(server_id.value))
+        if server.deletion_incomplete:
+            # A delete got past its prune and the row stayed: the working set is only
+            # the kept final.tar.gz, and a launch would make a new one that the
+            # retried delete packs over it.
+            raise ServerPartlyDeletedError(str(server_id.value))
+        if server.working_set_torn_worker_id is not None:
+            # A Worker holds the working set torn: it would refuse the launch, and
+            # another Worker would boot the store's copy and leave the set behind.
+            # Refused whatever the server's pin, before anything is written or
+            # placed. A mark written after this read is met at the flip.
+            raise WorkingSetTornError(str(server_id.value))
+        if server.desired_state is DesiredState.RUNNING:
+            raise InvalidLifecycleTransitionError(str(server_id.value))
+        if server.assigned_worker_id is not None:
+            # A stop still holds the assignment for its final snapshot. Refuse now,
+            # with the conflict the flip's unassigned-only compare-and-set would
+            # answer, instead of carrying on to it: the snapshot's deferred clear
+            # takes no lifecycle lock, so it can release the row before the
+            # compare-and-set, which would then succeed for a start that skipped the
+            # owed player-file regeneration, launching the stale file.
+            raise LifecycleTransitionConflictError(str(server_id.value))
+        if owed is Unfinished.STEPS:
+            # A restore or a plugin change left its steps since the start ran the
+            # ones it found: the files are not what the server is meant to launch.
+            raise WorkingSetSeedFailedError(str(server_id.value))
+        return server
+
+    async def _load_orphan(
+        self, community_id: CommunityId, server_id: ServerId
+    ) -> Server:
+        """The server, for the reconciler to place; raises when it must not be."""
+
+        server = await _load(self.uow, community_id, server_id)
+        if (
+            server.desired_state is not DesiredState.RUNNING
+            or server.assigned_worker_id is not None
+        ):
+            # Not an orphan (already assigned, or no longer desired-running): nothing
+            # to reconcile.
+            raise InvalidLifecycleTransitionError(str(server_id.value))
+        if server.working_set_torn_worker_id is not None:
+            # Held until a platform admin clears it, as in ``_load_startable``. The
+            # reconciler selects no marked row; this covers a mark written since it
+            # read the row, and the flip covers one written after this read.
+            raise WorkingSetTornError(str(server_id.value))
+        return server
 
     async def _check_eula(self, community_id: CommunityId, server_id: ServerId) -> None:
         """Verify the server reads eula.txt as accepted; raise if missing or unsigned.

@@ -41,6 +41,10 @@ from mc_server_dashboard_api.servers.domain.errors import (
 _BASE_URL = "https://api.modrinth.com/v2"
 _METADATA_TIMEOUT = httpx2.Timeout(15.0)
 _DOWNLOAD_TIMEOUT = httpx2.Timeout(120.0)
+# A whole request, redirects included. The timeouts above start again with each byte, so
+# they never end one that the source keeps answering slowly.
+_METADATA_DEADLINE_SECONDS = 30.0
+_DOWNLOAD_DEADLINE_SECONDS = 600.0
 _MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024  # 512 MiB
 _MAX_JSON_BYTES = 10 * 1024 * 1024  # 10 MiB
 _MAX_REDIRECTS = 5
@@ -250,11 +254,14 @@ class ModrinthCatalog(CatalogProvider):
         logical_url = url
         pinned = await pin_download_url(logical_url, _ALLOWED_DOWNLOAD_HOSTS)
         try:
-            async with httpx2.AsyncClient(
-                timeout=_DOWNLOAD_TIMEOUT,
-                headers=self._headers(),
-                trust_env=False,
-            ) as client:
+            async with (
+                asyncio.timeout(_DOWNLOAD_DEADLINE_SECONDS),
+                httpx2.AsyncClient(
+                    timeout=_DOWNLOAD_TIMEOUT,
+                    headers=self._headers(),
+                    trust_env=False,
+                ) as client,
+            ):
                 for _ in range(_MAX_REDIRECTS):
                     async with client.stream(
                         "GET",
@@ -291,6 +298,10 @@ class ModrinthCatalog(CatalogProvider):
             raise CatalogUpstreamFailedError(str(exc)) from exc
         except httpx2.TransportError as exc:
             raise CatalogUpstreamFailedError(str(exc)) from exc
+        except TimeoutError as exc:
+            raise CatalogUpstreamFailedError(
+                f"download not finished within {_DOWNLOAD_DEADLINE_SECONDS:g} s"
+            ) from exc
 
     async def _resolve_author(self, team_id: str | None) -> str | None:
         """Resolve a project's author to its team owner's username.
@@ -344,12 +355,15 @@ class ModrinthCatalog(CatalogProvider):
         body: Any = None,
     ) -> Any:
         try:
-            async with httpx2.AsyncClient(
-                base_url=self._base_url,
-                timeout=_METADATA_TIMEOUT,
-                headers=self._headers(),
-                trust_env=False,
-            ) as client:
+            async with (
+                asyncio.timeout(_METADATA_DEADLINE_SECONDS),
+                httpx2.AsyncClient(
+                    base_url=self._base_url,
+                    timeout=_METADATA_TIMEOUT,
+                    headers=self._headers(),
+                    trust_env=False,
+                ) as client,
+            ):
                 async with client.stream(
                     method, path, params=params, json=body
                 ) as response:
@@ -372,6 +386,10 @@ class ModrinthCatalog(CatalogProvider):
             raise CatalogUpstreamFailedError(str(exc)) from exc
         except (httpx2.TransportError, ValueError) as exc:
             raise CatalogUpstreamFailedError(str(exc)) from exc
+        except TimeoutError as exc:
+            raise CatalogUpstreamFailedError(
+                f"request not finished within {_METADATA_DEADLINE_SECONDS:g} s"
+            ) from exc
 
     @staticmethod
     def _parse_search(data: Any, *, limit: int, offset: int) -> CatalogSearchResponse:
