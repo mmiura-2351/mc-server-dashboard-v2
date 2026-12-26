@@ -537,29 +537,37 @@ fi
 # have changed between majors, so an allowlist of them would widen silently. The
 # two statements are identified by name, and the count is asserted -- a dump this
 # script cannot read exactly is a dump it must not guess at.
+#
+# pg_dumpall writes a name bare, or in double quotes when it needs them, with a
+# double quote inside doubled. Which one it takes depends on its keyword list, so
+# either form is looked for: a name that needs quotes never appears without them.
+quoted_user="\"${pg_db_user//\"/\"\"}\""
+quoted_name="\"${pg_db_name//\"/\"\"}\""
 role_stmt="CREATE ROLE ${pg_db_user};"
-role_lines="$(grep -c -x -F -- "$role_stmt" "$backup" || true)"
+quoted_role_stmt="CREATE ROLE ${quoted_user};"
+role_lines="$(grep -c -x -F -e "$role_stmt" -e "$quoted_role_stmt" -- "$backup" || true)"
 if [ "$role_lines" != "1" ]; then
 	die_recoverable "expected exactly one '${role_stmt}' line in ${backup}, found ${role_lines}. Refusing to restore a dump whose bootstrap role this script cannot identify."
 fi
 # Counted, not merely detected, so this refuses on an ambiguous dump exactly as
 # the role check above does. pg_dumpall emits at most one CREATE DATABASE per
 # database, so anything above 1 means this script is misreading the file.
-createdb_lines="$(awk -v db="$pg_db_name" '$1 == "CREATE" && $2 == "DATABASE" && $3 == db { n++ } END { print n + 0 }' "$backup")"
+createdb_lines="$(BARE="CREATE DATABASE ${pg_db_name} WITH " QUOTED="CREATE DATABASE ${quoted_name} WITH " \
+	awk 'index($0, ENVIRON["BARE"]) == 1 || index($0, ENVIRON["QUOTED"]) == 1 { n++ } END { print n + 0 }' "$backup")"
 if [ "$createdb_lines" -gt 1 ]; then
 	die_recoverable "found ${createdb_lines} 'CREATE DATABASE ${pg_db_name}' statements in ${backup}; expected 0 or 1. Refusing to guess which one the restore should make room for."
 fi
 if [ "$createdb_lines" -eq 1 ]; then
 	say "dropping the empty '${pg_db_name}' this image's initdb just created, so the dump recreates it as it was..."
 	pg_docker docker compose exec -T db psql -v ON_ERROR_STOP=1 -U "$pg_db_user" -d postgres \
-		-c "DROP DATABASE IF EXISTS ${pg_db_name}" ||
+		-c "DROP DATABASE IF EXISTS ${quoted_name}" ||
 		die_recoverable "could not drop the freshly created '${pg_db_name}'."
 fi
 
 restore_log="$out_dir/restore.log"
 say "restoring the dump into the new cluster (ON_ERROR_STOP=1 -- any unexpected error aborts)..."
 restore_status=0
-grep -v -x -F -- "$role_stmt" "$backup" |
+grep -v -x -F -e "$role_stmt" -e "$quoted_role_stmt" -- "$backup" |
 	pg_docker docker compose exec -T db psql -v ON_ERROR_STOP=1 -U "$pg_db_user" -d postgres 2>&1 |
 	tee "$restore_log" || restore_status=$?
 if [ "$restore_status" -ne 0 ]; then
