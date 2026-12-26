@@ -227,16 +227,18 @@ case "$1 $2" in
 						# line of its own followed by the ALTER that carries its
 						# attributes, and the app database is recreated with the
 						# old cluster's encoding and locale.
+						# MOCK_DUMP_USER and MOCK_DUMP_DB are the two names as the
+						# dump writes them, double quotes included.
+						user="${MOCK_DUMP_USER-mcsd}"
+						db="${MOCK_DUMP_DB-mcsd}"
+						createdb="CREATE DATABASE $db WITH TEMPLATE = template0 ENCODING = 'UTF8' LOCALE = 'en_US.utf8';"
 						printf -- '--\n-- PostgreSQL database cluster dump\n--\n'
-						printf 'CREATE ROLE mcsd;\n'
-						[ "${MOCK_DUMP_MODE:-ok}" = "double_role" ] && printf 'CREATE ROLE mcsd;\n'
-						printf "ALTER ROLE mcsd WITH SUPERUSER LOGIN PASSWORD 'SCRAM-SHA-256\$4096:x';\n"
+						printf 'CREATE ROLE %s;\n' "$user"
+						[ "${MOCK_DUMP_MODE:-ok}" = "double_role" ] && printf 'CREATE ROLE %s;\n' "$user"
+						printf "ALTER ROLE %s WITH SUPERUSER LOGIN PASSWORD 'SCRAM-SHA-256\$4096:x';\n" "$user"
 						printf 'CREATE ROLE reporter;\n'
-						if [ "${MOCK_DUMP_MODE:-ok}" != "no_createdb" ]; then
-							printf "CREATE DATABASE mcsd WITH TEMPLATE = template0 ENCODING = 'UTF8' LOCALE = 'en_US.utf8';\n"
-						fi
-						[ "${MOCK_DUMP_MODE:-ok}" = "double_createdb" ] &&
-							printf "CREATE DATABASE mcsd WITH TEMPLATE = template0 ENCODING = 'UTF8' LOCALE = 'en_US.utf8';\n"
+						[ "${MOCK_DUMP_MODE:-ok}" != "no_createdb" ] && printf '%s\n' "$createdb"
+						[ "${MOCK_DUMP_MODE:-ok}" = "double_createdb" ] && printf '%s\n' "$createdb"
 						printf 'COPY public.servers (id, name) FROM stdin;\n1\\talpha\n\\.\n'
 						printf -- '--\n-- PostgreSQL database cluster dump complete\n--\n\n'
 						;;
@@ -722,6 +724,30 @@ done
 	esac
 	rm -rf "$base"
 }
+
+# 9f. Names that PostgreSQL writes in double quotes.
+# pg_dumpall quotes a name with a character other than a lowercase letter, a
+# digit or `_` in it. The bootstrap role's CREATE must still be found and
+# filtered out, the database counted, and the DROP must name it in quotes.
+while IFS='|' read -r user dump_user db dump_db; do
+	base="$(make_fixture)"
+	run_upgrade "$base" MOCK_PG_VERSION=17 "MOCK_PG_USER=$user" "MOCK_DUMP_USER=$dump_user" \
+		"MOCK_PG_DB=$db" "MOCK_DUMP_DB=$dump_db" MOCK_ARGV_LOG="$base/argv.log"
+	fed="$(cat "$base/out/restore-stdin.sql" 2> /dev/null || true)"
+	if [ "$exit_code" -eq 0 ] &&
+		grep -qxF -- "DROP DATABASE IF EXISTS \"$db\"" "$base/argv.log" &&
+		! grep -qxF -- "CREATE ROLE $dump_user;" <<< "$fed" &&
+		grep -qF -- "CREATE DATABASE $dump_db WITH" <<< "$fed"; then
+		ok "quoted names: user '$user' and database '$db' upgrade"
+	else
+		fail_test "quoted names: user '$user' and database '$db', exit $exit_code -- $output -- $log"
+	fi
+	rm -rf "$base"
+done << 'NAMES'
+mcsd|mcsd|my-db|"my-db"
+us@er|"us@er"|mcsd|mcsd
+Admin|"Admin"|My Db|"My Db"
+NAMES
 
 # 10. A dirty working tree -- refuse (HEAD is not what it would deploy).
 {
