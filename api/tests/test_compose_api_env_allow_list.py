@@ -25,7 +25,9 @@ FORWARDED = frozenset(
     {
         # Pinned by the deployment: a literal value, not an .env knob.
         "MCD_API_DATABASE__URL",
+        "MCD_API_DATABASE__USER",
         "MCD_API_DATABASE__PASSWORD",
+        "MCD_API_DATABASE__NAME",
         "MCD_API_WEBUI__DIST_DIR",
         "MCD_API_CONTROL__TLS__INSECURE",
         "MCD_API_STORAGE__FS__ROOT",

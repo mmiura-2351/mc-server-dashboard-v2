@@ -1777,12 +1777,16 @@ table.data.schedules-runs td {
 }
 .plugins-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   margin-bottom: 14px;
 }
+/* A row's buttons do not shrink, so in a narrow window the table scrolls inside
+ * its card. */
 .plugins-table {
   padding: 0;
+  overflow-x: auto;
 }
 .plugins-table table.data {
   width: 100%;
@@ -1923,6 +1927,30 @@ table.data.schedules-runs td {
 }
 .plugins-search-hit:focus-visible {
   outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+/* A region that takes the focus from a control its new content replaces. A
+ * <fieldset> carries the group semantics, so reset its default chrome. */
+.focus-group {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+/* The field's margin is outside the region, so the focus ring is clear of the
+ * next field. */
+.modpack-pick {
+  margin-bottom: 12px;
+}
+.modpack-pick > * {
+  margin-bottom: 0;
+}
+/* The focus ring is inside its box, clear of the text: the dialog's body cuts
+ * off what is drawn around it. */
+.plugins-resolve-plan {
+  padding: 4px;
+}
+.plugins-resolve-plan:focus-visible {
   outline-offset: -2px;
 }
 .plugins-search-icon {

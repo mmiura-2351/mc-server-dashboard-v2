@@ -5,6 +5,9 @@ masked in any config dump; a missing required key fails fast at load.
 """
 
 import json
+import os
+import subprocess
+import sys
 from operator import attrgetter
 from pathlib import Path
 from typing import cast
@@ -912,6 +915,71 @@ def test_database_password_reaches_the_url_as_typed(
 
     assert connects_to.password == connects_with
     assert (connects_to.host, connects_to.port) == ("db", 5432)
+
+
+def test_a_database_password_without_a_user_in_the_url_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MCD_API_DATABASE__URL", "postgresql+asyncpg://db/mcsd")
+    monkeypatch.setenv("MCD_API_DATABASE__PASSWORD", "typed-password")
+
+    with pytest.raises(ValidationError) as caught:
+        load_settings(config_file=None)
+
+    assert describe_settings_error(caught.value) == (
+        "database.url: Value error, must name a user before the host, as in "
+        "user@host, or database.user must be set, when database.password is set "
+        "(1 error)"
+    )
+
+
+def test_a_database_password_with_an_empty_user_in_the_url_is_kept(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MCD_API_DATABASE__URL", "postgresql+asyncpg://@db/mcsd?user=me")
+    monkeypatch.setenv("MCD_API_DATABASE__PASSWORD", "typed-password")
+
+    url = make_url(load_settings(config_file=None).database.url)
+
+    assert (url.password, url.query["user"]) == ("typed-password", "me")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        [sys.executable, "-m", "mc_server_dashboard_api.serve"],
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+    ],
+    ids=["serve", "alembic"],
+)
+@pytest.mark.parametrize(
+    "password",
+    # What follows the ``@`` reads as a host and a port that is not a number, or as a
+    # host and a connect option.
+    ["own@S3ntinel:tail", "own@S3ntinel?tail=x"],
+    ids=["port", "option"],
+)
+def test_a_database_url_that_cannot_be_read_is_refused_without_quoting_it(
+    command: list[str], password: str
+) -> None:
+    url = f"postgresql+asyncpg://mcsd:{password}@127.0.0.1:1/mcsd"
+
+    result = subprocess.run(
+        command,
+        cwd=Path(__file__).parents[1],
+        env={**os.environ, "MCD_API_DATABASE__URL": url},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        timeout=60,
+    )
+
+    assert result.returncode == 1
+    assert result.stdout == (
+        "invalid configuration: database.url: Value error, must be a valid database "
+        "URL: percent-encode the special characters in it, such as an @ in the "
+        "password, or leave the password out and set database.password (1 error)\n"
+    )
 
 
 @pytest.mark.parametrize(

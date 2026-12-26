@@ -926,8 +926,8 @@ paths are not part of this Port.
 | `open_file_stream(community_id, server_id, rel_path) -> ReadStream` | Open a chunked read stream over one file in `current/` | The per-file analogue of `open_hydrate_source`: a large single-file download streams without buffering the whole file in RAM. Same lease contract — the live snapshot is resolved and the active-reader lease taken on the FIRST iteration, released on finish/early-close/error (Section 4.3). `NotFoundError` for a missing file or unpublished snapshot. |
 | `list_dir(community_id, server_id, rel_path) -> [entry]` | Browse a directory in `current/` | Same path validation. |
 | `open_search_view(community_id, server_id) -> view` | `list_dir` and `read_file` for a file search | Answers as those two do. The object backend holds one client, one lease and one listing of the snapshot for the whole search (issue #5790). |
-| `write_file(community_id, server_id, rel_path, bytes \| BinaryIO, origin=None)` | Edit one file in `current/`, retaining the prior version | Captures the prior content into `versions/` (Section 5) before overwriting, recording `origin` beside it when one is given. The per-file write is atomic (Section 4.4). A binary file is read once, from where it stands to its end, a chunk at a time: fs copies it into the file it stages under `incoming/`, and object uploads it in 8 MiB parts, each read off the event loop. The plugin install hands over its upload's spool so (issue #3365). Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
-| `delete_file(community_id, server_id, rel_path, origin=None)` | Delete one file from `current/`, retaining the prior content | Captures the content into `versions/` (Section 5) **before** removing, so a delete is reversible by rollback exactly like an edit, recording `origin` beside it when one is given. Missing path → `NotFoundError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
+| `write_file(community_id, server_id, rel_path, bytes \| BinaryIO, origin=None, keep_version=True)` | Edit one file in `current/`, retaining the prior version | Captures the prior content into `versions/` (Section 5) before overwriting, recording `origin` beside it when one is given; `keep_version=False` captures nothing, for a managed plugin jar. The per-file write is atomic (Section 4.4). A binary file is read once, from where it stands to its end, a chunk at a time: fs copies it into the file it stages under `incoming/`, and object uploads it in 8 MiB parts, each read off the event loop. The plugin install hands over its upload's spool so (issue #3365). Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
+| `delete_file(community_id, server_id, rel_path, origin=None, keep_version=True)` | Delete one file from `current/`, retaining the prior content | Captures the content into `versions/` (Section 5) **before** removing, so a delete is reversible by rollback exactly like an edit, recording `origin` beside it when one is given; `keep_version=False` captures nothing, for a managed plugin jar. Missing path → `NotFoundError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
 | `delete_dir(community_id, server_id, rel_path)` | Recursively delete a directory subtree from `current/` | **No** per-file version capture: file versioning (Section 5) is the fine-grained single-file mechanism, whereas whole-subtree recovery is what backups (Section 3.3) exist for; capturing a version per member of a large subtree would be a storage-amplification bomb. Missing dir → `NotFoundError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). **Not crash-atomic across the subtree:** fs uses `rmtree` (per-member unlinks); object uses a per-object delete loop. A crash mid-op leaves a partially deleted subtree at the advanced generation (Section 4.4 accepted gap). |
 | `rename_file(community_id, server_id, from_path, to_path)` | Rename/move a single file within `current/` | **No** version capture on either side: a rename does not change the content, so retaining versions would waste storage; the caller's content-addressed cache (plugin JARs) or backups cover recovery. Missing source → `NotFoundError`. A file already at the destination is replaced; a directory there → `PathOccupiedError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). Atomic on fs (`rename(2)`); on object backends it is a copy+delete pair — not crash-atomic (Section 4.4). |
 | `rename_dir(community_id, server_id, from_path, to_path)` | Rename/move a directory within `current/` | **No** per-file version capture (same reasoning as `delete_dir`). Missing source dir → `NotFoundError`. Never replaces: any entry already at the destination — a file, or a directory, empty or not — → `PathOccupiedError`, with nothing moved (issue #3030). Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). Atomic on fs (`rename(2)`); on object backends it is a per-object copy+delete loop — not crash-atomic (Section 4.4). |
@@ -1979,8 +1979,21 @@ WARN  displaced recovery tree for unknown/unassigned server found at boot; manua
    declines", below), the slot holds the set that hydrate displaced, not an older tree.
 3. **Recover the world.** Two options:
 
-   - **Repack as a new backup (recommended).** Tar the displaced tree, upload it
-     as a backup to a server (the upload-backup flow, `POST
+   - **Repack as a new backup (recommended).** Archive the displaced tree:
+
+     ```sh
+     tar czf world.tar.gz -C <scratch>/.displaced-<id> \
+       --exclude='./.mcsd_generation*' .
+     ```
+
+     A restore puts the archive's root at the server's root, so the archive holds
+     the tree's contents, not its directory: with the directory in it, the world ends
+     up one level too deep, and the next start generates a new one. The `--exclude`
+     leaves out the Worker's marker, whose name is reserved at the root (Section
+     3.4): with it, the upload is refused with `422 reserved_name`. For a working
+     set copied elsewhere, give its directory to `-C`.
+
+     Then upload `world.tar.gz` as a backup to a server (the upload-backup flow, `POST
      /api/communities/{community_id}/servers/{server_id}/backups/upload`), and restore it
      (`restore_backup`). This brings the world back into the authoritative store
      and into a new or existing server — no manual SSH to the Worker host needed
@@ -2253,7 +2266,8 @@ later refusal logs `start refused: the working set carries a torn verdict` or
 3. **Recover the world,** in one of three ways:
    - repair the archived world offline, then upload it as a backup and restore it
      (`POST /api/communities/{community_id}/servers/{server_id}/backups/upload`, then
-     `restore_backup`);
+     `restore_backup`). Pack it for the upload with the `tar` command in Section 4.6,
+     which leaves out the marker and the verdict: with either, the upload is refused;
    - restore a backup you have verified;
    - accept the store's copy as it stands, and lose what the game wrote since it was
      written. Only a sound copy recovers the server: a damaged world put in the store
@@ -2342,6 +2356,14 @@ snapshot commit and a backup restore replace `current/` without touching
 `versions/`, `rename_file` replaces a file at its destination without a
 capture, and `delete_dir`, `rename_dir` and the delete of a link capture none
 (Section 3.4).
+
+**A managed plugin jar keeps no version** (issue #5925). The plugin and catalog
+operations and the restore's plugin reconcile write and delete a jar with
+`keep_version=False`. A jar is large, the count bound never applied, since each
+version of a plugin tends to have its own file name, and a rollback of one is
+refused `content_dir_protected`. The plugin cache, while a plugin row names the
+jar, and backups cover recovery. The copies kept before this stay under
+`versions/` until the server is deleted.
 
 **Who changed the file, and how (issue #4989).** A version holds the content
 from *before* a change, so its origin is the change that replaced it. An origin
@@ -3023,8 +3045,9 @@ Reading every archive is deliberate cost: the sweep is operator-invoked only
 config knob.
 
 **Sweep exit status.** `integrity_sweep_cli` exits 0 when the pass completed, 1
-when the store could not serve an archive read (an outage, below), 2 on a bad
-argument or configuration, with one line, and 3 when the database failed or a
+when the store could not serve an archive read (an outage, below) or the owner
+marker could not be read, 2 on a bad argument or configuration or a store that is
+not this database's (below), with one line, and 3 when the database failed or a
 server's lifecycle lock was lost (DATABASE.md Section 7). The database fails when
 it refuses a connection, at the start or mid-pass, or the driver raises an error
 (SQLAlchemy `DBAPIError`, such as a dropped connection or a terminated backend).
@@ -3036,6 +3059,15 @@ logs the traceback of a 3. Any other error ends in a traceback, and Python exits
 `OSError`s the fs adapter keeps raw, a full disk for one: a refused database
 connect is an `OSError` as well, so the command tells the two apart where it
 connects, not by type.
+
+**The sweep checks whose store it reads.** A store that is not this database's
+holds none of its archives, and neither does an fs root whose mount dropped, so
+every backup would read as missing and be marked `unreadable`, which refuses its
+restore. The sweep therefore runs only while the owner marker (Section 4.3) names
+this database's installation. It checks the marker before the pass and again
+before a missing archive marks its backup, so a store that goes away mid-pass
+stops it. Either way it exits 2. A store the API did not claim (Section 4.3) is
+refused too, until it is claimed.
 
 **Dangling-row repair.** The sweep marks a row with no archive `unreadable` but
 never deletes it. `integrity_sweep_cli --delete-dangling` is the repair (issue

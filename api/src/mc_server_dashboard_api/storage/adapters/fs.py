@@ -2992,12 +2992,19 @@ class FsStorage(Storage):
         data: bytes | BinaryIO,
         *,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         await self._under_server_lock(
             community_id,
             server_id,
             functools.partial(
-                self._write_file, community_id, server_id, rel_path, data, origin
+                self._write_file,
+                community_id,
+                server_id,
+                rel_path,
+                data,
+                origin,
+                keep_version,
             ),
         )
 
@@ -3008,6 +3015,7 @@ class FsStorage(Storage):
         rel_path: RelPath,
         data: bytes | BinaryIO,
         origin: VersionOrigin | None,
+        keep_version: bool,
     ) -> None:
         # The working-set root (an empty rel_path, e.g. the file route's default
         # ``path="."``) names a directory, not a file. Writing it would target the
@@ -3060,7 +3068,7 @@ class FsStorage(Storage):
             # Capture the prior version BEFORE overwriting (Section 4.4/5), so a
             # crash mid-write leaves both the old content and the retained version
             # consistent.
-            captured = target.is_file()
+            captured = keep_version and target.is_file()
             if captured:
                 self._capture_version(community_id, server_id, rel_path, target, origin)
             self._seam.reach(PublishPhase.AFTER_VERSION_CAPTURE)
@@ -3129,12 +3137,18 @@ class FsStorage(Storage):
         rel_path: RelPath,
         *,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         await self._under_server_lock(
             community_id,
             server_id,
             functools.partial(
-                self._delete_file, community_id, server_id, rel_path, origin
+                self._delete_file,
+                community_id,
+                server_id,
+                rel_path,
+                origin,
+                keep_version,
             ),
         )
 
@@ -3144,6 +3158,7 @@ class FsStorage(Storage):
         server_id: ServerId,
         rel_path: RelPath,
         origin: VersionOrigin | None,
+        keep_version: bool,
     ) -> None:
         # Resolve ``current`` and check the precondition INSIDE the server lock:
         # the resolved snapshot dir is a concurrent commit's
@@ -3173,7 +3188,8 @@ class FsStorage(Storage):
             raise NotFoundError(f"file not found: {rel_path.value!r}")
         # Capture the content BEFORE removing it (Section 5), so a delete is
         # reversible by rollback exactly like an overwrite is.
-        self._capture_version(community_id, server_id, rel_path, target, origin)
+        if keep_version:
+            self._capture_version(community_id, server_id, rel_path, target, origin)
         self._seam.reach(PublishPhase.AFTER_VERSION_CAPTURE)
         # Authoritative edit -> bump the generation, before the
         # mutation.

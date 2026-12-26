@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import logging
+import time
 from collections.abc import AsyncGenerator, AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager, suppress
 from typing import Any
@@ -40,6 +42,13 @@ from mc_server_dashboard_api.storage.domain.errors import (
     ObjectStoreUnavailableError,
     ObjectStoreUnreachableError,
 )
+
+_logger = logging.getLogger(__name__)
+
+# A store that is down or full fails every operation until it recovers, so each
+# class of failure is logged at WARNING at most once in this many seconds.
+_FAULT_WARNING_INTERVAL_SECONDS = 30.0
+_fault_warnings: dict[tuple[str, str, str], float] = {}
 
 # Stream/multipart chunk size: 8 MiB respects the S3 5 MiB minimum for non-final
 # multipart parts while keeping per-call memory bounded.
@@ -87,6 +96,43 @@ def _is_backend_fault(exc: ClientError) -> bool:
     return isinstance(status, int) and status >= 500
 
 
+def _log_fault(exc: Exception) -> None:
+    """Log what the store answered, or how it failed to.
+
+    The error the caller gets names only our operation and key, and a route
+    answers it with a bare 503, so this line is where an operator reads the cause.
+    A failure's class is its type and, for an answer, its S3 error code and
+    operation: a message can name a key, and would be a class for each.
+    """
+
+    code = operation = ""
+    if isinstance(exc, ClientError):
+        code = str(exc.response.get("Error", {}).get("Code"))
+        operation = exc.operation_name
+    fault = (type(exc).__name__, code, operation)
+    now = time.monotonic()
+    last = _fault_warnings.get(fault)
+    if last is not None and now - last < _FAULT_WARNING_INTERVAL_SECONDS:
+        return
+    _fault_warnings[fault] = now
+    _logger.warning(
+        "object store unavailable (%s: %s): failures of this class are not logged "
+        "again for %g s",
+        type(exc).__name__,
+        str(exc).partition("\n")[0],
+        _FAULT_WARNING_INTERVAL_SECONDS,
+    )
+
+
+def _unavailable(
+    operation: str, key: str, exc: Exception
+) -> ObjectStoreUnavailableError:
+    """Log the store's fault and build the error for a caller to raise from it."""
+
+    _log_fault(exc)
+    return ObjectStoreUnavailableError(f"object store {operation} failed for {key!r}")
+
+
 @contextmanager
 def _translating_backend_faults(operation: str, key: str) -> Iterator[None]:
     """Translate a store outage into :class:`ObjectStoreUnavailableError`.
@@ -112,11 +158,10 @@ def _translating_backend_faults(operation: str, key: str) -> Iterator[None]:
         raise _unencodable(key) from exc
     except ClientError as exc:
         if _is_backend_fault(exc):
-            raise ObjectStoreUnavailableError(
-                f"object store {operation} failed for {key!r}"
-            ) from exc
+            raise _unavailable(operation, key, exc) from exc
         raise
     except _TRANSPORT_FAILURE_ERRORS as exc:
+        _log_fault(exc)
         raise ObjectStoreUnreachableError(
             f"object store {operation} failed for {key!r}"
         ) from exc
@@ -196,13 +241,9 @@ class _Aioboto3S3Client:
         except ClientError as exc:
             if not _is_backend_fault(exc):
                 raise
-            raise ObjectStoreUnavailableError(
-                f"object store put failed for {key!r}"
-            ) from exc
+            raise _unavailable("put", key, exc) from exc
         except _TRANSPORT_FAILURE_ERRORS as exc:
-            raise ObjectStoreUnavailableError(
-                f"object store put failed for {key!r}"
-            ) from exc
+            raise _unavailable("put", key, exc) from exc
 
     async def put_object_if_absent(self, key: str, body: bytes) -> bool:
         # S3 conditional write: ``If-None-Match: *`` makes the store
@@ -223,13 +264,9 @@ class _Aioboto3S3Client:
                 ) from exc
             if not _is_backend_fault(exc):
                 raise
-            raise ObjectStoreUnavailableError(
-                f"object store put failed for {key!r}"
-            ) from exc
+            raise _unavailable("put", key, exc) from exc
         except _TRANSPORT_FAILURE_ERRORS as exc:
-            raise ObjectStoreUnavailableError(
-                f"object store put failed for {key!r}"
-            ) from exc
+            raise _unavailable("put", key, exc) from exc
         return True
 
     async def upload_multipart(self, key: str, parts: AsyncIterator[bytes]) -> None:
@@ -291,13 +328,9 @@ class _Aioboto3S3Client:
         except ClientError as exc:
             if not _is_backend_fault(exc):
                 raise
-            raise ObjectStoreUnavailableError(
-                f"object store upload failed for {key!r}"
-            ) from exc
+            raise _unavailable("upload", key, exc) from exc
         except _TRANSPORT_FAILURE_ERRORS as exc:
-            raise ObjectStoreUnavailableError(
-                f"object store upload failed for {key!r}"
-            ) from exc
+            raise _unavailable("upload", key, exc) from exc
 
     async def _upload_part(
         self, key: str, upload_id: str, part_number: int, data: bytearray
@@ -652,6 +685,7 @@ async def _iter_body(body: Any) -> AsyncGenerator[bytes, None]:
                 return
             yield chunk
     except Exception as exc:
+        _log_fault(exc)
         raise ObjectStoreUnavailableError(f"object store read failed: {exc}") from exc
     finally:
         body.close()

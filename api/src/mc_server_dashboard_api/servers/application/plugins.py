@@ -154,6 +154,7 @@ async def _reconcile_working_set(
                 community_id=community_id,
                 server_id=server_id,
                 rel_path=current_path,  # type: ignore[arg-type]
+                keep_version=False,
             )
         except ServerFileNotFoundError:
             pass
@@ -169,6 +170,7 @@ async def _reconcile_working_set(
             server_id=server_id,
             rel_path=desired_path,
             content=content,
+            keep_version=False,
         )
         return
 
@@ -191,6 +193,7 @@ async def _reconcile_working_set(
             server_id=server_id,
             rel_path=desired_path,
             content=content,
+            keep_version=False,
         )
 
 
@@ -469,6 +472,7 @@ async def settle_owed_changes(
                         community_id=community_id,
                         server_id=server.id,
                         rel_path=old_path,
+                        keep_version=False,
                     )
             plugin.previous = None
             await uow.plugins.update(plugin)
@@ -518,7 +522,10 @@ async def _delete_moved_copy(
             moved_from=moved_from,
         )
         await file_store.delete_file(
-            community_id=community_id, server_id=plugin.server_id, rel_path=path
+            community_id=community_id,
+            server_id=plugin.server_id,
+            rel_path=path,
+            keep_version=False,
         )
     except (PluginJarNameTakenError, ServerFileNotFoundError):
         pass  # another file, or none
@@ -999,6 +1006,7 @@ class InstallPlugin:
                             server_id=server_id,
                             rel_path=rel_path,
                             content=content,
+                            keep_version=False,
                         )
                 return plugin
 
@@ -1088,6 +1096,7 @@ class RemovePlugin:
                 community_id=community_id,
                 server_id=server_id,
                 rel_path=rel_path,
+                keep_version=False,
             )
         except ServerFileNotFoundError:
             pass  # jar already gone
