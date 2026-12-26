@@ -442,6 +442,12 @@ class DatabaseSettings(_Section):
         if password is None:
             return value
         if url.password is None:
+            if not url.username:
+                # A URL without a user has no place for a password.
+                raise ValueError(
+                    "must name a user before the host, as in user@host, when "
+                    "database.password is set"
+                )
             url = url.set(password=password)
         return url.render_as_string(hide_password=False)
 
