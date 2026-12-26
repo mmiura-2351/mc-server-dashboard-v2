@@ -35,6 +35,7 @@ from mc_server_dashboard_api.identity.adapters.password_hasher import (
 )
 from mc_server_dashboard_api.identity.adapters.token_service import JwtTokenService
 from mc_server_dashboard_api.identity.adapters.unit_of_work import SqlAlchemyUnitOfWork
+from mc_server_dashboard_api.identity.application.change_password import ChangePassword
 from mc_server_dashboard_api.identity.application.list_sessions import ListSessions
 from mc_server_dashboard_api.identity.application.login import DummyPasswordHash, Login
 from mc_server_dashboard_api.identity.application.logout import Logout
@@ -43,13 +44,17 @@ from mc_server_dashboard_api.identity.application.restore_session import Restore
 from mc_server_dashboard_api.identity.application.revoke_other_sessions import (
     RevokeOtherSessions,
 )
-from mc_server_dashboard_api.identity.domain.entities import User
+from mc_server_dashboard_api.identity.domain.entities import RefreshToken, User
 from mc_server_dashboard_api.identity.domain.errors import (
     InvalidCredentialsError,
     InvalidRefreshTokenError,
+    RefreshTokenReuseError,
 )
+from mc_server_dashboard_api.identity.domain.password_policy import PasswordPolicy
 from mc_server_dashboard_api.identity.domain.value_objects import (
     EmailAddress,
+    RefreshTokenId,
+    RotationChainId,
     UserId,
     Username,
 )
@@ -412,6 +417,139 @@ async def test_revoke_others_keeps_a_listed_session_its_refresh_replaced(
     assert again.refresh_token != rotated.refresh_token
     with pytest.raises(InvalidRefreshTokenError):
         await refresh(refresh_token=other_device.refresh_token)
+
+
+async def _two_devices(
+    engine: AsyncEngine, user: User, clock: FakeClock
+) -> tuple[str, str, RefreshSession]:
+    """The refresh tokens of two sign-ins, and a refresh on ``clock``."""
+
+    factory = create_session_factory(engine)
+    secrets = [_tokens().issue_refresh_token() for _ in range(2)]
+    async with SqlAlchemyUnitOfWork(factory) as uow:
+        for issued in secrets:
+            await uow.refresh_tokens.add(
+                RefreshToken(
+                    id=RefreshTokenId.new(),
+                    user_id=user.id,
+                    chain_id=RotationChainId.new(),
+                    token_hash=issued.token_hash,
+                    issued_at=clock.now(),
+                    expires_at=clock.now() + _REFRESH_TTL,
+                )
+            )
+        await uow.commit()
+    refresh = RefreshSession(
+        uow=SqlAlchemyUnitOfWork(factory),
+        tokens=_tokens(),
+        clock=clock,
+        refresh_ttl=_REFRESH_TTL,
+        reuse_grace=_REUSE_GRACE,
+    )
+    return secrets[0].secret, secrets[1].secret, refresh
+
+
+async def _assert_ended_without_a_theft_response(
+    refresh: RefreshSession, secret: str
+) -> None:
+    with pytest.raises(InvalidRefreshTokenError) as exc_info:
+        await refresh(refresh_token=secret)
+    # The route audits ``auth:refresh_reuse`` for this subclass alone.
+    assert not isinstance(exc_info.value, RefreshTokenReuseError)
+
+
+async def test_a_password_changes_session_outlives_the_old_devices_refreshes(
+    engine: AsyncEngine,
+) -> None:
+    user = await _seed_user(engine)
+    clock = FakeClock(dt.datetime.now(tz=dt.timezone.utc))
+    laptop, phone, refresh = await _two_devices(engine, user, clock)
+
+    changed = await ChangePassword(
+        uow=SqlAlchemyUnitOfWork(create_session_factory(engine)),
+        hasher=Argon2PasswordHasher(),
+        clock=clock,
+        policy=PasswordPolicy(
+            min_length=12,
+            max_length=128,
+            max_bytes=None,
+            require_complexity=True,
+            complexity_classes=3,
+            check_common_list=True,
+            forbid_user_info=True,
+            forbid_simple_patterns=True,
+            common_passwords=frozenset(),
+        ),
+        tokens=_tokens(),
+        refresh_ttl=_REFRESH_TTL,
+    )(user_id=user.id, current_password=_PASSWORD, new_password="Np4@xZ#Lq9wR")
+
+    for ended in (phone, laptop):
+        await _assert_ended_without_a_theft_response(refresh, ended)
+    await refresh(refresh_token=changed.refresh_token)
+
+
+@pytest.mark.parametrize("named_by", ["token", "session_id"])
+async def test_the_session_kept_by_revoke_others_outlives_the_other_devices_refresh(
+    engine: AsyncEngine, named_by: str
+) -> None:
+    user = await _seed_user(engine)
+    clock = FakeClock(dt.datetime.now(tz=dt.timezone.utc))
+    laptop, phone, refresh = await _two_devices(engine, user, clock)
+    factory = create_session_factory(engine)
+    async with SqlAlchemyUnitOfWork(factory) as uow:
+        kept = await uow.refresh_tokens.get_by_token_hash(
+            _tokens().hash_refresh_token(laptop)
+        )
+    assert kept is not None
+
+    await RevokeOtherSessions(
+        uow=SqlAlchemyUnitOfWork(factory), tokens=_tokens(), clock=clock
+    )(
+        user_id=user.id,
+        current_refresh_token=laptop if named_by == "token" else None,
+        keep_session_id=kept.chain_id if named_by == "session_id" else None,
+    )
+
+    await _assert_ended_without_a_theft_response(refresh, phone)
+    rotated = await refresh(refresh_token=laptop)
+    # Only a rotated token reused past the grace window is theft.
+    clock.set(clock.now() + _REUSE_GRACE + dt.timedelta(seconds=1))
+    with pytest.raises(RefreshTokenReuseError):
+        await refresh(refresh_token=laptop)
+    await _assert_ended_without_a_theft_response(refresh, rotated.refresh_token)
+
+
+@pytest.mark.parametrize("named_by", ["token", "session_id"])
+@pytest.mark.parametrize("past_grace", [True, False])
+async def test_a_thief_cannot_hide_a_reuse_by_revoking_the_other_sessions(
+    engine: AsyncEngine, named_by: str, past_grace: bool
+) -> None:
+    # The thief copies the victim's token, refreshes first and keeps that session.
+    user = await _seed_user(engine)
+    clock = FakeClock(dt.datetime.now(tz=dt.timezone.utc))
+    victims, _, refresh = await _two_devices(engine, user, clock)
+    thiefs = (await refresh(refresh_token=victims)).refresh_token
+    factory = create_session_factory(engine)
+    async with SqlAlchemyUnitOfWork(factory) as uow:
+        stored = await uow.refresh_tokens.get_by_token_hash(
+            _tokens().hash_refresh_token(thiefs)
+        )
+    assert stored is not None
+
+    await RevokeOtherSessions(
+        uow=SqlAlchemyUnitOfWork(factory), tokens=_tokens(), clock=clock
+    )(
+        user_id=user.id,
+        current_refresh_token=thiefs if named_by == "token" else None,
+        keep_session_id=stored.chain_id if named_by == "session_id" else None,
+    )
+
+    if past_grace:
+        clock.set(clock.now() + _REUSE_GRACE + dt.timedelta(seconds=1))
+    with pytest.raises(RefreshTokenReuseError):
+        await refresh(refresh_token=victims)
+    await _assert_ended_without_a_theft_response(refresh, thiefs)
 
 
 async def test_a_locked_out_login_is_not_reported_as_the_argon2_flake(

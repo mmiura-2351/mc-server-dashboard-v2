@@ -156,9 +156,9 @@ class _PausingRefreshTokenRepository(SqlAlchemyRefreshTokenRepository):
         await self._pause.hold()
 
     async def revoke_all_for_user(
-        self, user_id: UserId, *, revoked_at: dt.datetime
+        self, user_id: UserId, *, revoked_at: dt.datetime, reason: str
     ) -> None:
-        await super().revoke_all_for_user(user_id, revoked_at=revoked_at)
+        await super().revoke_all_for_user(user_id, revoked_at=revoked_at, reason=reason)
         await self._pause.hold()
 
     async def revoke_all_for_user_except(
@@ -425,6 +425,17 @@ async def _assert_refused(engine: AsyncEngine, outcome: object) -> None:
 _Revocation = Callable[[SqlAlchemyUnitOfWork, UserId], Coroutine[Any, Any, object]]
 
 
+# The session a password change starts for the client that made it.
+_CHANGED = "changed"
+
+
+class _ChangeTokens(FakeTokenService):
+    def issue_refresh_token(self) -> IssuedRefreshToken:
+        return IssuedRefreshToken(
+            secret=_CHANGED, token_hash=self.hash_refresh_token(_CHANGED)
+        )
+
+
 async def _change_password(uow: SqlAlchemyUnitOfWork, user: UserId) -> None:
     policy = PasswordPolicy(
         min_length=12,
@@ -438,7 +449,12 @@ async def _change_password(uow: SqlAlchemyUnitOfWork, user: UserId) -> None:
         common_passwords=frozenset(),
     )
     await ChangePassword(
-        uow=uow, hasher=StubHasher(), clock=FakeClock(_NOW), policy=policy
+        uow=uow,
+        hasher=StubHasher(),
+        clock=FakeClock(_NOW),
+        policy=policy,
+        tokens=_ChangeTokens(),
+        refresh_ttl=_REFRESH_TTL,
     )(user_id=user, current_password="Wm7!qz#Lp2vT", new_password="Np4@xZ#Lq9wR")
 
 
@@ -464,9 +480,9 @@ async def _revoke_other_sessions(uow: SqlAlchemyUnitOfWork, user: UserId) -> Non
     )(user_id=user, current_refresh_token=_OTHER_DEVICE)
 
 
-# (revocation, the sessions it spares).
+# (revocation, the sessions it spares or starts).
 _REVOCATIONS: list[tuple[_Revocation, set[str]]] = [
-    (_change_password, set()),
+    (_change_password, {_CHANGED}),
     (_deactivate, set()),
     (_admin_delete, set()),
     (_theft_response, set()),
@@ -737,15 +753,20 @@ async def _sign_in(uow: SqlAlchemyUnitOfWork) -> object:
 
 # The revocations that end every session because the credentials behind them
 # stopped holding.
-_CREDENTIAL_REVOCATIONS = [_change_password, _deactivate, _admin_delete]
+# With each, the sessions it starts.
+_CREDENTIAL_REVOCATIONS: list[tuple[_Revocation, set[str]]] = [
+    (_change_password, {_CHANGED}),
+    (_deactivate, set()),
+    (_admin_delete, set()),
+]
 _CREDENTIAL_REVOCATION_IDS = ["change-password", "deactivate", "admin-delete"]
 
 
 @pytest.mark.parametrize(
-    "revoke", _CREDENTIAL_REVOCATIONS, ids=_CREDENTIAL_REVOCATION_IDS
+    ("revoke", "started"), _CREDENTIAL_REVOCATIONS, ids=_CREDENTIAL_REVOCATION_IDS
 )
 async def test_revocation_racing_a_paused_login_revokes_its_session(
-    engine: AsyncEngine, revoke: _Revocation
+    engine: AsyncEngine, revoke: _Revocation, started: set[str]
 ) -> None:
     # The login has checked the credentials and is about to store its session
     # when the revocation starts. Had the revocation not waited for it, it would
@@ -758,15 +779,15 @@ async def test_revocation_racing_a_paused_login_revokes_its_session(
     signed_in, _ = await _interleave(engine, _sign_in, revocation)
 
     assert isinstance(signed_in, LoginResult)
-    assert await _active_secrets(engine, user) == set()
+    assert await _active_secrets(engine, user) == started
     await _assert_refused(engine, signed_in.pair)
 
 
 @pytest.mark.parametrize(
-    "revoke", _CREDENTIAL_REVOCATIONS, ids=_CREDENTIAL_REVOCATION_IDS
+    ("revoke", "started"), _CREDENTIAL_REVOCATIONS, ids=_CREDENTIAL_REVOCATION_IDS
 )
 async def test_login_racing_a_paused_revocation_is_refused(
-    engine: AsyncEngine, revoke: _Revocation
+    engine: AsyncEngine, revoke: _Revocation, started: set[str]
 ) -> None:
     # The revocation has changed the user and revoked their sessions but not
     # committed when the login checks the old credentials. Had the login not
@@ -780,7 +801,7 @@ async def test_login_racing_a_paused_revocation_is_refused(
     _, login_outcome = await _interleave(engine, revocation, _sign_in)
 
     assert isinstance(login_outcome, InvalidCredentialsError)
-    assert await _active_secrets(engine, user) == set()
+    assert await _active_secrets(engine, user) == started
 
 
 # (the both-transports refresh's body token, the seeded user's sessions it

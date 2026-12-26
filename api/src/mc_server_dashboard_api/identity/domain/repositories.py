@@ -275,17 +275,17 @@ class RefreshTokenRepository(abc.ABC):
 
     @abc.abstractmethod
     async def revoke_all_for_user(
-        self, user_id: UserId, *, revoked_at: dt.datetime
+        self, user_id: UserId, *, revoked_at: dt.datetime, reason: str
     ) -> None:
-        """Revoke every still-active token of ``user_id`` (family revoke).
+        """Revoke every still-active token of ``user_id``.
 
         Takes the user's session lock first, so the revocation also covers a
         successor that a concurrent rotation is minting.
 
-        Stamps ``revoked_reason = 'family'``, so none of the revoked tokens is
+        Stamps ``reason`` (a ``REVOKED_*`` code), so none of the revoked tokens is
         graceable in the reuse window. Already-revoked ``'rotated'`` predecessors
-        are re-stamped to ``'family'`` too, keeping their ``revoked_at``, so the
-        grace no longer covers them either.
+        are re-stamped to it too, keeping their ``revoked_at``, so the grace no longer
+        covers them either.
         """
 
     @abc.abstractmethod
@@ -343,10 +343,10 @@ class RefreshTokenRepository(abc.ABC):
 
         Takes the user's session lock first, like :meth:`revoke_all_for_user`.
 
-        Also re-stamps any already-revoked ``'rotated'`` predecessors to
-        ``reason``, keeping their ``revoked_at``, so the reuse grace window no
-        longer covers them. A session kept by token hash is no exception: its own
-        rotated predecessors are re-stamped too.
+        Also re-stamps any already-revoked ``'rotated'`` predecessors, keeping their
+        ``revoked_at``, so the reuse grace window no longer covers them: those of the
+        ended sessions to ``reason``, and the kept session's own to
+        ``'rotated_ungraced'``, so that a reuse of one is still taken for theft.
 
         The session to keep can be identified two ways (at most one should be set):
 
@@ -356,7 +356,7 @@ class RefreshTokenRepository(abc.ABC):
         - ``keep_session_id`` — the id of the session to spare, its rotation
           chain's, for clients that know their session id but cannot present the
           refresh token (the SPA, whose cookie is confined to ``/api/auth``). The
-          whole chain is spared, tokens a rotation minted after the listing
+          chain's active tokens are spared, one a rotation minted after the listing
           included. A chain that is not the user's matches none of their rows, so
           it spares nothing.
 
