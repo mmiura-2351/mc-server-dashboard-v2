@@ -79,10 +79,10 @@ contract and is not modelled in the `.proto`.
 server-side TLS only: the API presents a certificate the Worker verifies, and the
 shared credential authenticates the Worker. Client-certificate (mTLS) verification is
 not implemented; the API's `control.tls.client_ca_file` is a reserved placeholder
-that keeps the config shape forward-compatible. The Worker's side is live: with
-`api.tls.client_cert_file` / `api.tls.client_key_file` set, it loads the pair at
-startup and presents it to whatever asks for one, such as a TLS-terminating proxy
-(CONFIGURATION.md Sections 5.1, 6.1).
+that keeps the config shape forward-compatible. The Worker's side is live: when
+`api.tls.ca_file` is set, it loads `api.tls.client_cert_file` /
+`api.tls.client_key_file` at startup, if given, and presents the pair to whatever
+asks for one, such as a TLS-terminating proxy (CONFIGURATION.md Sections 5.1, 6.1).
 
 ### Deployment posture
 

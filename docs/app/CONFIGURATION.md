@@ -219,7 +219,7 @@ The secret-bearing settings are:
 - **API:** `control.worker_credential`, `control.tls.key_file`, `database.url`,
   `storage.object.access_key`, `storage.object.secret_key`,
   `auth.token.signing_key`, and `relay.credential`.
-- **Worker:** `api.credential` and the reserved `api.tls.client_key_file`.
+- **Worker:** `api.credential` and `api.tls.client_key_file`.
 - **Relay:** `api.credential` and `tunnel.tls.key_file` (see
   [`RELAY.md`](RELAY.md) Section 13).
 
