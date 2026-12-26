@@ -106,6 +106,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerPropertiesMissingError,
     UnknownServerTypeError,
     UnsupportedEditionError,
+    WorkingSetSeedFailedError,
 )
 from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
     HeldLifecycleLock,
@@ -1345,6 +1346,29 @@ def test_update_with_a_platform_managed_override_is_422_naming_the_key() -> None
     assert resp.json()["reason"] == "platform_managed_key"
     assert resp.json()["key"] == "server-port"
     assert uow.commits == 0
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (WorkingSetSeedFailedError("s", committed=False), "seed_failed"),
+        (PortRangeExhaustedError(), "bedrock_port_range_exhausted"),
+    ],
+)
+def test_update_that_cannot_finish_a_restore_is_503_and_not_audited(
+    error: Exception, reason: str
+) -> None:
+    recorder = RecordingAuditRecorder()
+    app = _app(
+        member=True, allow=True, update=_FakeUseCase(error=error), recorder=recorder
+    )
+    resp = _client(app).patch(
+        f"/api/communities/{uuid.uuid4()}/servers/{uuid.uuid4()}",
+        json={"config": {"zz": "ok"}},
+    )
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == reason
+    assert recorder.events == []
 
 
 def test_update_whose_rewrite_an_older_java_misreads_is_422() -> None:

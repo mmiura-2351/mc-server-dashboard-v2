@@ -13,6 +13,10 @@ describe("serverSettingsErrorPresentation", () => {
     // A save or delete that waited out the lifecycle lock behind another
     // operation: refused unapplied, so the remedy is a retry.
     ["server_busy", "serverDetail.error.serverBusy"],
+    // A save that could not write the server's files, or finish an interrupted
+    // restore first.
+    ["seed_failed", "serverDetail.error.seedFailed"],
+    ["bedrock_port_range_exhausted", "serverDetail.error.noBedrockPort"],
     ["port_taken", "serverDetail.error.portTaken"],
     ["port_out_of_range", "serverDetail.error.portOutOfRange"],
     ["invalid_snapshot_interval", "serverDetail.error.invalidSnapshotInterval"],

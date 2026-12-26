@@ -401,7 +401,15 @@ overrides only when it changes them or equals the stored one, so the repeat
 does not write them when a save in between changed only other `config` keys,
 such as the memory limit. It cannot remove an
 override the failed request removed, as the stored config no longer names that
-key: delete its line in the Files tab. These statuses hold on both storage
+key: delete its line in the Files tab. A `config` that writes overrides first
+finishes the steps an interrupted backup restore or plugin change left
+(DATABASE.md Section 7, `restore_incomplete`, #5863). The overrides then follow
+the restored file, so a tab that still shows the old ones gets `409
+config_changed`. When the steps cannot be finished, the answer is 503
+`seed_failed` too, or 503 `bedrock_port_range_exhausted` when a restored Geyser
+finds no free Bedrock port, and nothing of the edit has changed. A `config` that
+changes only other keys, such as the memory limit, does not wait for the steps.
+The Settings tab has a toast for each of the two. These statuses hold on both storage
 backends: the object backend reports a store that fails to answer as an outage,
 and the filesystem backend a transient device or mount fault, such as `EIO` or
 a stale network mount. A standing fault of the store's filesystem, such as a

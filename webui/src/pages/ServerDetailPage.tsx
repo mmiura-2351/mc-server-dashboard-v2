@@ -2196,7 +2196,11 @@ function Settings({
   const exportMutation = useMutation({
     mutationFn: exportViaGrant(communityId, server),
     onSuccess: () => showToast(t("serverDetail.exportStarted"), "success"),
-    onError,
+    // The 503s of a save are worded for the save.
+    onError: (error) =>
+      error instanceof ApiError && error.status === 503
+        ? showToast(t(exportErrorMessage(error)), "error")
+        : onError(error),
   });
 
   const checkPort = async () => {

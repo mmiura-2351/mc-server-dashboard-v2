@@ -121,12 +121,17 @@ class WorkingSetSeedFailedError(ServerError):
     ``server_deleted`` says a create or import found that row gone
     after the failure: once its lifecycle lock is lost, a delete can take the
     lock and remove the server, which leaves nothing to open.
+    ``committed`` is false where an operation could not finish the steps an interrupted
+    restore or plugin change left: it is refused before it changed anything of its own.
     """
 
-    def __init__(self, server_id: str, *, server_deleted: bool = False) -> None:
+    def __init__(
+        self, server_id: str, *, server_deleted: bool = False, committed: bool = True
+    ) -> None:
         super().__init__(server_id)
         self.server_id = server_id
         self.server_deleted = server_deleted
+        self.committed = committed
 
 
 class CreationWithoutBedrockPortError(WorkingSetSeedFailedError):

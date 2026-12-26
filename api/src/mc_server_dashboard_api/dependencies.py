@@ -1995,6 +1995,7 @@ def get_enabled_backup_schedules(connection: HTTPConnection) -> EnabledBackupSch
 def get_update_server(
     request: Request,
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
+    restore_backup: Annotated[RestoreBackup, Depends(get_restore_backup)],
 ) -> UpdateServer:
     """Assemble the :class:`UpdateServer` use case (server:update).
 
@@ -2020,6 +2021,7 @@ def get_update_server(
         lifecycle_lock=get_lifecycle_lock(request),
         max_memory_limit_mb=settings.memory_limit.max_mb,
         public_base_url=settings.server.public_base_url or "",
+        finish=restore_backup.finish,
     )
 
 
