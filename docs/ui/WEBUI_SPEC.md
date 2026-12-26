@@ -2493,10 +2493,11 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   `aria-required`. A field whose `<label>` also wraps its error has an
   `aria-label`, or the error would become part of the field's name. The shared
   piece is `FieldError.tsx`.
-- **Outcome of a read.** The Browse Modrinth dialog, the Dependencies panel, the
-  dependency plan and the audit log each have a `role="status"` line that stays
-  mounted from the loading text to the outcome: empty, or a count, visually
-  hidden where the page itself shows what was found. The list is no live region.
+- **Outcome of a read.** The Browse Modrinth dialog, the wizard's
+  modpack search, the Dependencies panel, the dependency plan and the audit log
+  each have a `role="status"` line that stays mounted from the loading text to
+  the outcome: empty, or a count, visually hidden where the page itself shows
+  what was found. The list is no live region.
   Their load error is a `role="alert"`; the plan's is not, because its toast
   announces it. The shared piece is `QueryStatus.tsx`.
 - **Database outages.** A 503 `database_unavailable`, which any request can
