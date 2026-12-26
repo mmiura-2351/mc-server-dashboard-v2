@@ -11,7 +11,7 @@
 # `webui/` while the python stages copy from `api/`.
 
 # uv binary, copied from the official image (pinned tag).
-FROM ghcr.io/astral-sh/uv:0.13.15 AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 
 # Webui: build the SPA into /webui/dist. Node major matches webui/.nvmrc (24);
 # npm is pinned to webui/package.json engines (11.13.0).
