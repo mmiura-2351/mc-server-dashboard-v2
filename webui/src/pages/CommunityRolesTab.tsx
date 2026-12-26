@@ -1,10 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { ApiError, api } from "../api/client.ts";
 import { membersKeys, rolesKeys } from "../api/communityQueryKeys.ts";
 import { MAX_NAME_LENGTH, nameFits } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
+import {
+  FieldError,
+  type FormError,
+  fieldErrorProps,
+} from "../components/FieldError.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { SimpleConfirmDialog } from "../components/SimpleConfirmDialog.tsx";
 import { useToast } from "../components/Toast.tsx";
@@ -225,7 +230,8 @@ function RoleEditor({
   const [selected, setSelected] = useState<Set<string>>(
     () => new Set(role?.permissions ?? []),
   );
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<FormError<"name"> | null>(null);
+  const errorId = useId();
 
   const save = useMutation({
     mutationFn: (body: {
@@ -287,7 +293,14 @@ function RoleEditor({
           queryKey: rolesKeys.list(communityId),
         });
       }
-      setError(t(saveErrorMessage(err)));
+      setError({
+        message: t(saveErrorMessage(err)),
+        fields:
+          err instanceof ApiError &&
+          (err.reason === "name_taken" || err.reason === "invalid_name")
+            ? ["name"]
+            : [],
+      });
     },
   });
 
@@ -320,7 +333,10 @@ function RoleEditor({
   const submit = () => {
     const trimmed = name.trim();
     if (trimmed.length === 0) {
-      setError(t("communitySettings.roles.nameEmpty"));
+      setError({
+        message: t("communitySettings.roles.nameEmpty"),
+        fields: ["name"],
+      });
       return;
     }
     // An edit sends only what it changed. A role stored with a name the rule
@@ -332,7 +348,10 @@ function RoleEditor({
       selected.size !== role.permissions.length ||
       role.permissions.some((code) => !selected.has(code));
     if (sendName && !nameFits(trimmed)) {
-      setError(t("common.nameTooLong", { max: MAX_NAME_LENGTH }));
+      setError({
+        message: t("common.nameTooLong", { max: MAX_NAME_LENGTH }),
+        fields: ["name"],
+      });
       return;
     }
     if (!sendName && !sendPermissions) {
@@ -379,6 +398,8 @@ function RoleEditor({
         {t("communitySettings.roles.nameLabel")}
         <input
           type="text"
+          aria-required
+          {...fieldErrorProps(error?.fields.includes("name") && errorId)}
           value={name}
           placeholder={t("communitySettings.roles.namePlaceholder")}
           onChange={(e) => setName(e.target.value)}
@@ -422,7 +443,7 @@ function RoleEditor({
         })}
       </div>
 
-      {error !== null && <span className="field-error">{error}</span>}
+      {error !== null && <FieldError id={errorId}>{error.message}</FieldError>}
     </Modal>
   );
 }

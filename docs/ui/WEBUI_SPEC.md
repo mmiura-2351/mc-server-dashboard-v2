@@ -2473,6 +2473,13 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   `permission` and `worker_state` members are enumerated in
   [`AUTH_API.md`](../app/AUTH_API.md) Section 2.
 - API error surfaced via toast + inline field errors (422 `errors` list).
+- **Inline form errors.** An inline error is a `role="alert"`, so a screen
+  reader announces it when it appears. Each field it is about has `aria-invalid`
+  and names the error in `aria-describedby`; an error no field can mend, such as
+  an outage, is tied to none. A field the API requires has `required` or
+  `aria-required`. A field whose `<label>` also wraps its error has an
+  `aria-label`, or the error would become part of the field's name. The shared
+  piece is `FieldError.tsx`.
 - **Database outages.** A 503 `database_unavailable`, which any request can
   answer while the API's database is down ([`AUTH_API.md`](../app/AUTH_API.md)
   Section 2), has one shared message that names the database and asks to try
