@@ -5,12 +5,16 @@ masked in any config dump; a missing required key fails fast at load.
 """
 
 import json
+import os
+import subprocess
+import sys
 from operator import attrgetter
 from pathlib import Path
 from typing import cast
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import make_url
 
 from mc_server_dashboard_api.config import (
     Settings,
@@ -889,6 +893,96 @@ def test_blank_database_url_fails_fast(
 
 
 @pytest.mark.parametrize(
+    ("url", "password", "connects_with"),
+    [
+        ("postgresql+asyncpg://mcsd@db:5432/mcsd", "P@ss%41w0rd", "P@ss%41w0rd"),
+        ("postgresql+asyncpg://mcsd@db:5432/mcsd", "Ab+cd/ef==", "Ab+cd/ef=="),
+        ("postgresql+asyncpg://mcsd:own@db:5432/mcsd", "P@ss%41w0rd", "own"),
+        ("postgresql+asyncpg://mcsd@db:5432/mcsd", "", None),
+    ],
+    ids=["reserved_characters", "base64", "url_has_its_own", "blank"],
+)
+def test_database_password_reaches_the_url_as_typed(
+    monkeypatch: pytest.MonkeyPatch,
+    url: str,
+    password: str,
+    connects_with: str | None,
+) -> None:
+    monkeypatch.setenv("MCD_API_DATABASE__URL", url)
+    monkeypatch.setenv("MCD_API_DATABASE__PASSWORD", password)
+
+    connects_to = make_url(load_settings(config_file=None).database.url)
+
+    assert connects_to.password == connects_with
+    assert (connects_to.host, connects_to.port) == ("db", 5432)
+
+
+def test_a_database_password_without_a_user_in_the_url_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MCD_API_DATABASE__URL", "postgresql+asyncpg://db/mcsd")
+    monkeypatch.setenv("MCD_API_DATABASE__PASSWORD", "typed-password")
+
+    with pytest.raises(ValidationError) as caught:
+        load_settings(config_file=None)
+
+    assert describe_settings_error(caught.value) == (
+        "database.url: Value error, must name a user before the host, as in "
+        "user@host, or database.user must be set, when database.password is set "
+        "(1 error)"
+    )
+
+
+def test_a_database_password_with_an_empty_user_in_the_url_is_kept(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MCD_API_DATABASE__URL", "postgresql+asyncpg://@db/mcsd?user=me")
+    monkeypatch.setenv("MCD_API_DATABASE__PASSWORD", "typed-password")
+
+    url = make_url(load_settings(config_file=None).database.url)
+
+    assert (url.password, url.query["user"]) == ("typed-password", "me")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        [sys.executable, "-m", "mc_server_dashboard_api.serve"],
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+    ],
+    ids=["serve", "alembic"],
+)
+@pytest.mark.parametrize(
+    "password",
+    # What follows the ``@`` reads as a host and a port that is not a number, or as a
+    # host and a connect option.
+    ["own@S3ntinel:tail", "own@S3ntinel?tail=x"],
+    ids=["port", "option"],
+)
+def test_a_database_url_that_cannot_be_read_is_refused_without_quoting_it(
+    command: list[str], password: str
+) -> None:
+    url = f"postgresql+asyncpg://mcsd:{password}@127.0.0.1:1/mcsd"
+
+    result = subprocess.run(
+        command,
+        cwd=Path(__file__).parents[1],
+        env={**os.environ, "MCD_API_DATABASE__URL": url},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        timeout=60,
+    )
+
+    assert result.returncode == 1
+    assert result.stdout == (
+        "invalid configuration: database.url: Value error, must be a valid database "
+        "URL: percent-encode the special characters in it, such as an @ in the "
+        "password, or leave the password out and set database.password (1 error)\n"
+    )
+
+
+@pytest.mark.parametrize(
     ("section", "field"),
     [
         pytest.param("auth.token", "signing_key", id="token-signing-key"),
@@ -941,6 +1035,7 @@ def test_relay_values_load_from_environment(monkeypatch: pytest.MonkeyPatch) -> 
 
 _SECRET_PATHS = {
     ("database", "url"),
+    ("database", "password"),
     ("control", "worker_credential"),
     ("control", "tls", "key_file"),
     ("storage", "object", "access_key"),
@@ -981,6 +1076,7 @@ def test_masked_dump_recursively_matches_settings(
     sentinels = ["hunter2pw"]
     if with_secrets:
         secrets = {
+            "MCD_API_DATABASE__PASSWORD": "database-password-sentinel",
             "MCD_API_CONTROL__WORKER_CREDENTIAL": "worker-secret-sentinel",
             "MCD_API_CONTROL__TLS__KEY_FILE": "/private/key-sentinel",
             "MCD_API_STORAGE__OBJECT__ACCESS_KEY": "access-key-sentinel",
@@ -1369,6 +1465,71 @@ def test_memory_limit_default_equal_to_max_is_accepted(
     settings = load_settings(config_file=cfg)
     assert settings.memory_limit.default_mb == 4096
     assert settings.memory_limit.max_mb == 4096
+
+
+@pytest.mark.parametrize(
+    ("section", "key", "value"),
+    [
+        ("server", "public_base_url", "mc.example.com"),
+        ("server", "public_base_url", "http//mc.example.com"),
+        ("server", "public_base_url", "https://mc.example.com/dashboard"),
+        ("server", "public_base_url", "https://mc.example.com:99999"),
+        ("server", "data_plane_base_url", "10.0.0.5:8000"),
+        ("server", "data_plane_base_url", "api:8000"),
+        ("server", "data_plane_base_url", "not a url"),
+        ("relay", "base_domain", "*.mc.example.com"),
+        ("relay", "base_domain", "https://mc.example.com"),
+        ("relay", "base_domain", "mc.example.com:25565"),
+        ("control", "worker_credential", "合言葉"),
+        ("relay", "credential", "pässwörd"),
+    ],
+)
+def test_an_address_or_credential_that_cannot_work_is_refused_by_name(
+    monkeypatch: pytest.MonkeyPatch, section: str, key: str, value: str
+) -> None:
+    monkeypatch.setenv(f"MCD_API_{section}__{key}".upper(), value)
+
+    with pytest.raises(ValidationError) as excinfo:
+        load_settings(None)
+
+    line = describe_settings_error(excinfo.value)
+    assert line.startswith(f"{section}.{key}: ")
+    if "credential" in key:
+        assert value not in line
+
+
+@pytest.mark.parametrize(
+    ("section", "key", "value", "loaded"),
+    [
+        (
+            "server",
+            "public_base_url",
+            "https://mc.example.com/",
+            "https://mc.example.com",
+        ),
+        ("server", "data_plane_base_url", "http://api:8000", "http://api:8000"),
+        (
+            "server",
+            "data_plane_base_url",
+            "http://[fd00::5]:8000",
+            "http://[fd00::5]:8000",
+        ),
+        ("relay", "base_domain", ".mc.example.com", "mc.example.com"),
+        ("relay", "base_domain", "MC.Example.com.", "MC.Example.com"),
+    ],
+)
+def test_an_address_loads_as_an_origin_or_a_bare_hostname(
+    monkeypatch: pytest.MonkeyPatch,
+    section: str,
+    key: str,
+    value: str,
+    loaded: str,
+) -> None:
+    monkeypatch.setenv(f"MCD_API_{section}__{key}".upper(), value)
+
+    settings = getattr(load_settings(None), section)
+
+    assert getattr(settings, key) == loaded
 
 
 def test_effective_data_plane_base_url_falls_back_to_public_base_url(

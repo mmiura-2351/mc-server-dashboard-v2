@@ -2401,6 +2401,36 @@ for any new code is in place before the worker starts emitting it.
 >   The backup and restore cannot bring back its client-only mods, whose jars
 >   are not in the folder.
 
+> **Upgrading past issue #5896: check the addresses and credentials in `.env`
+> before the update.** From that version the API, the Worker and the relay
+> refuse to start on one that cannot work. Before, they started and a feature
+> failed later. Three shapes that can work today are refused too: a base URL
+> with a path, behind a proxy that strips it; a hostname with non-ASCII letters;
+> and a gRPC endpoint with no port, which meant port 443, or with a gRPC scheme
+> such as `dns:///`.
+>
+> | Setting in `.env` | Refused | Write it as |
+> |---|---|---|
+> | `MCD_API_SERVER__PUBLIC_BASE_URL`, `MCD_API_SERVER__DATA_PLANE_BASE_URL` | no `http://` or `https://`; a path, such as `https://example.com/mc`; a user name, a query or a port outside 1 to 65535 | `https://mc.example.com` or `http://10.0.0.5:8000`: the scheme, the host and, if needed, the port. Serve the API at the root of a hostname, not under a path |
+> | `MCD_API_RELAY__BASE_DOMAIN` | a scheme, a port, or the `*.` of the DNS record | `mc.example.com` |
+> | `MCD_RELAY_TUNNEL_PUBLIC_ENDPOINT` | no port, no host, a scheme, or a port outside 1 to 65535 | `relay:25665` or `relay.example.com:25665` |
+> | `MCD_API_CONTROL__WORKER_CREDENTIAL`, `MCD_API_RELAY__CREDENTIAL` | any character that is not printable ASCII | a new secret from `openssl rand -base64 48` |
+>
+> A Worker or a relay with an environment of its own, as on another host, has two
+> more: `MCD_WORKER_API_GRPC_ENDPOINT` and `MCD_RELAY_API_GRPC_ENDPOINT` follow
+> the rule of the tunnel endpoint (`api.example.com:50051`, or
+> `api.example.com:443` for one that had no port), and its
+> `API_CREDENTIAL` must be the API's value. In every hostname, write non-ASCII
+> letters in the `xn--` form. A trailing slash on a base URL, and a dot before or
+> after the base domain, need no edit: the API drops them.
+>
+> If a service does not start after the update, its log names the setting by its
+> key and says what shape it takes, for example `invalid configuration:
+> server.public_base_url: Value error, must be an origin, http(s)://host[:port]
+> with no path`. The key `server.public_base_url` is
+> `MCD_API_SERVER__PUBLIC_BASE_URL` in `.env`. Correct it there, and run the same
+> `make update` again.
+
 **Automated path:** `make update` (`scripts/update.sh`) resolves the ref to
 deploy, refuses it when it would roll the stack back ("Rolling back a release"
 below), runs the preflight against it, moves the checkout there, detects which

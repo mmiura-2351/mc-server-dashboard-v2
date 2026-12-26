@@ -9,6 +9,8 @@ loader raises rather than starting half-configured.
 
 from __future__ import annotations
 
+import ipaddress
+import re
 import tomllib
 from ipaddress import IPv4Network, IPv6Network, ip_network
 from pathlib import Path
@@ -19,6 +21,7 @@ from pydantic import (
     ConfigDict,
     Field,
     ValidationError,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -27,6 +30,8 @@ from pydantic_settings import (
     PydanticBaseSettingsSource,
     SettingsConfigDict,
 )
+from sqlalchemy import make_url
+from sqlalchemy.exc import ArgumentError
 
 from mc_server_dashboard_api.fleet.domain.control_plane import EXPIRY_MARGIN_SECONDS
 from mc_server_dashboard_api.identity.domain.password_policy import PRESETS
@@ -67,6 +72,76 @@ def _require_nonblank(value: str) -> str:
 
     if not value.strip():
         raise ValueError("must not be blank")
+    return value
+
+
+# A hostname as a client can look it up: dot-separated ASCII labels, an underscore
+# allowed as in a compose service name.
+_LABEL = r"[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?"
+_HOSTNAME = re.compile(rf"{_LABEL}(?:\.{_LABEL})*")
+_ORIGIN = re.compile(
+    rf"(?i:https?)://(?:{_HOSTNAME.pattern}\.?|\[(?P<ipv6>[^\]]+)\])"
+    r"(?::(?P<port>[0-9]{1,5}))?"
+)
+
+
+def _origin(value: str | None) -> str | None:
+    """Hold a base URL to an origin, which the API's paths are appended to.
+
+    A trailing slash means the same and is dropped, as ``scripts/deploy.sh`` drops it.
+    """
+
+    value = _blank_to_none(value)
+    if value is None:
+        return None
+    origin = value.removesuffix("/")
+    match = _ORIGIN.fullmatch(origin)
+    if (
+        match is None
+        or not 1 <= int(match["port"] or 80) <= 65535
+        or (match["ipv6"] is not None and not _is_ipv6(match["ipv6"]))
+    ):
+        raise ValueError(
+            "must be an origin, http(s)://host[:port] with no path, such as "
+            "https://mc.example.com"
+        )
+    return origin
+
+
+def _is_ipv6(value: str) -> bool:
+    try:
+        ipaddress.IPv6Address(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _bare_hostname(value: str | None) -> str | None:
+    """Hold the routing domain to a hostname, without a leading or trailing dot.
+
+    The relay learns the value from here, so the rule for the dots has one place.
+    """
+
+    value = _blank_to_none(value)
+    if value is None:
+        return None
+    hostname = value.removeprefix(".").removesuffix(".")
+    if _HOSTNAME.fullmatch(hostname) is None:
+        raise ValueError(
+            "must be a hostname alone, such as mc.example.com: no scheme, port or "
+            "wildcard"
+        )
+    return hostname
+
+
+def _metadata_secret(value: str | None) -> str | None:
+    """Refuse a credential that gRPC metadata cannot carry."""
+
+    value = _blank_to_none(value)
+    if value is not None and not (value.isascii() and value.isprintable()):
+        raise ValueError(
+            "must hold printable ASCII characters only: gRPC metadata carries no other"
+        )
     return value
 
 
@@ -122,6 +197,8 @@ class ServerSettings(_Section):
     # Worker's working-set upload bypasses the edge rather than hairpinning
     # through it and 413ing.
     data_plane_base_url: str | None = None
+
+    _origins = field_validator("public_base_url", "data_plane_base_url")(_origin)
 
     @property
     def effective_data_plane_base_url(self) -> str | None:
@@ -215,7 +292,7 @@ class ControlSettings(_Section):
     # A blank ``${MCD_API_CONTROL__WORKER_CREDENTIAL}`` arrives as "" rather than
     # unset; collapse it to None so the app factory's fail-fast (control enabled
     # without a credential) treats a blank as missing.
-    _blank_credential = field_validator("worker_credential")(_blank_to_none)
+    _credential = field_validator("worker_credential")(_metadata_secret)
 
     @field_validator(
         "command_timeout_seconds",
@@ -306,8 +383,16 @@ class DocsSettings(_Section):
 
 
 class DatabaseSettings(_Section):
-    """Persistence (CONFIGURATION.md Section 5.2). ``url`` is a secret."""
+    """Persistence (CONFIGURATION.md Section 5.2).
 
+    ``url`` and ``password`` are secrets. Loading puts ``user``, ``password`` and
+    ``name`` in ``url``, which is all that a connection needs.
+    """
+
+    # Declared before ``url``, whose validator reads them.
+    user: str | None = None
+    password: str | None = None
+    name: str | None = None
     url: str
     # Connection-pool sizing. The defaults are SQLAlchemy's own.
     pool_size: int = Field(default=5, gt=0)
@@ -330,6 +415,46 @@ class DatabaseSettings(_Section):
     # ``${MCD_API_DATABASE__URL}`` interpolation) passes the presence check but
     # boots an engine that cannot connect. Reject it at load.
     _nonblank_url = field_validator("url")(_require_nonblank)
+    _blank_parts = field_validator("user", "password", "name")(_blank_to_none)
+
+    @field_validator("url")
+    @classmethod
+    def _add_parts(cls, value: str, info: ValidationInfo) -> str:
+        try:
+            url = make_url(value)
+            # The first ``@`` after the password's ``:`` ends the password, so with
+            # one more the rest of it reads as a host, a database or a connect
+            # option, and an error from the connection could name it.
+            rest = value.partition("://")[2].partition(":")[2].partition("@")[2]
+            readable = url.password is None or "@" not in rest
+        except (ArgumentError, ValueError):
+            # A port that is not a number is a plain ``ValueError``.
+            readable = False
+        if not readable:
+            # Raised out here, so not chained: the error above can quote the URL, the
+            # password included.
+            raise ValueError(
+                "must be a valid database URL: percent-encode the special characters "
+                "in it, such as an @ in the password, or leave the password out and "
+                "set database.password"
+            )
+        # compose cannot percent-encode the values it is given, so it passes them
+        # apart from the URL. What the URL itself holds wins.
+        user = None if url.username else info.data.get("user")
+        password = None if url.password is not None else info.data.get("password")
+        name = None if url.database else info.data.get("name")
+        if password is not None and url.username is None and user is None:
+            # A URL without a user has no place for a password. An empty one, as in
+            # ``@host``, has: the user can then come from ``?user=`` or ``PGUSER``.
+            raise ValueError(
+                "must name a user before the host, as in user@host, or database.user "
+                "must be set, when database.password is set"
+            )
+        if user is None and password is None and name is None:
+            return value
+        # ``set`` leaves a part given as ``None`` as it is.
+        url = url.set(username=user, password=password, database=name)
+        return url.render_as_string(hide_password=False)
 
     @model_validator(mode="after")
     def _enforce_lifecycle_lock_headroom(self) -> DatabaseSettings:
@@ -722,7 +847,8 @@ class RelaySettings(_Section):
     # A blank ``${MCD_API_RELAY__CREDENTIAL}`` / ``BASE_DOMAIN`` arrives as ""
     # rather than unset; collapse it to None so the app factory's fail-fast (relay
     # enabled without a credential or base domain) treats a blank as missing.
-    _blank_values = field_validator("credential", "base_domain")(_blank_to_none)
+    _credential = field_validator("credential")(_metadata_secret)
+    _base_domain = field_validator("base_domain")(_bare_hostname)
 
 
 class WebuiSettings(_Section):
@@ -986,11 +1112,11 @@ class AuthSettings(_Section):
 class Settings(BaseSettings):
     """The fully-resolved configuration injected into the wiring layer."""
 
-    # Known, deliberate asymmetry: ``extra="forbid"`` fails fast on unknown TOML
-    # keys, but unknown ``MCD_API_*`` env vars are silently ignored — env sources
-    # in pydantic-settings only feed declared fields, so stray env vars never
-    # reach this check. Accepted: the environment is shared and may legitimately
-    # carry unrelated ``MCD_API_*``-prefixed names.
+    # ``extra="forbid"`` fails fast on unknown TOML keys. The env source feeds
+    # only declared fields, so an ``MCD_API_*`` name that is under none of them is
+    # silently ignored: the environment is shared and may legitimately carry
+    # unrelated names. One under a known section reaches that section's own
+    # ``extra="forbid"`` and is fatal.
     model_config = SettingsConfigDict(
         env_prefix="MCD_API_",
         env_nested_delimiter="__",
@@ -1064,8 +1190,10 @@ class Settings(BaseSettings):
             relay["credential"] = _MASK
         database = self.database.model_dump()
         # The database URL carries the DB password (CONFIGURATION.md Section
-        # 5.2); mask it but keep the non-secret pool-sizing fields.
+        # 5.2); mask both but keep the non-secret pool-sizing fields.
         database["url"] = _MASK
+        if database["password"] is not None:
+            database["password"] = _MASK
         return {
             "server": self.server.model_dump(),
             "control": control,

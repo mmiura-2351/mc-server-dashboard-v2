@@ -2197,7 +2197,10 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   version, source badge (`modrinth` / `local`), status pill
   (enabled / disabled), size, and — for mod loaders only — a **Side** column
   (`both` / `server` / `client`), editable with `plugin:manage`
-  (`POST …/plugins/{id}/side`). An empty list shows a "none installed" row.
+  (`POST …/plugins/{id}/side`). A side picked there is sent by an **Apply**
+  button, which the row shows while the pick differs from the saved side: an
+  arrow key on the closed select changes the pick at every press (#5888). The
+  focus then goes back to the select. An empty list shows a "none installed" row.
 - Per-row actions (`plugin:manage`): enable / disable
   (`POST …/plugins/{id}/enable` · `/disable`), update to the offered catalog
   version (`POST …/plugins/{id}/update`), remove (`DELETE …/plugins/{id}`, plain
@@ -2537,7 +2540,10 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   closes hands the focus back to the control that opened it, also when its
   request has just disabled that control. A plugin row that goes while it holds
   the focus hands it to the next row's Remove, else the one before, else the
-  toolbar.
+  toolbar. The resolve dialog's Retry hands it to the region that shows the
+  plan. A picked modpack in the create wizard and its "Back to search" hand it
+  to the region that shows the versions or the search. Each region is a
+  group with a name that stays as its content changes.
 - **Modal focus.** While a modal is open, Tab keeps focus in the topmost
   dialog and the toast stack. A Tab that lands focus anywhere else, such as
   the page behind or a dialog below, is pulled back by the topmost dialog to

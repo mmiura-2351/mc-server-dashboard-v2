@@ -225,20 +225,27 @@ export function ServerPluginsTab({
     });
     refreshServer();
   };
-  // An enable or disable answers with the plugin as the list holds it. The
-  // updates and the dependencies are the same for an enabled and a disabled
-  // plugin, and reading them asks the catalog, so they are not read again.
-  const showToggled = (toggled: PluginResponse) => {
-    const listKey = pluginsKey(communityId, serverId);
+  // An enable, a disable and a side change answer with the plugin as the list
+  // holds it, so the row shows the change before the list is read again.
+  const storeInList = (answered: PluginResponse) =>
     queryClient.setQueryData<PluginListResponse>(
-      listKey,
+      pluginsKey(communityId, serverId),
       (list) =>
         list && {
           ...list,
-          plugins: list.plugins.map((p) => (p.id === toggled.id ? toggled : p)),
+          plugins: list.plugins.map((p) =>
+            p.id === answered.id ? answered : p,
+          ),
         },
     );
-    queryClient.invalidateQueries({ queryKey: listKey, exact: true });
+  // The updates and the dependencies are the same for an enabled and a disabled
+  // plugin, and reading them asks the catalog, so they are not read again.
+  const showToggled = (toggled: PluginResponse) => {
+    storeInList(toggled);
+    queryClient.invalidateQueries({
+      queryKey: pluginsKey(communityId, serverId),
+      exact: true,
+    });
     queryClient.invalidateQueries({
       queryKey: pluginValidationKey(communityId, serverId),
     });
@@ -390,8 +397,11 @@ export function ServerPluginsTab({
         ),
         { body: JSON.stringify({ side }) },
       ),
-    onSuccess: () => {
+    onSuccess: (updated) => {
       showToast(tn("plugins.sideUpdated"), "success");
+      // The pick equals the saved side from here on, so Apply goes at once and
+      // a second click on it sends nothing.
+      storeInList(updated);
       refresh();
     },
     onError,
@@ -791,6 +801,15 @@ function PluginRow({
   onSetSide: (side: string) => void;
 }) {
   const [depsOpen, setDepsOpen] = useState(false);
+  // The side picked and not applied yet. An arrow key on the closed select
+  // changes its value at every press, so a change alone sends nothing.
+  const [sideChoice, setSideChoice] = useState<string | null>(null);
+  const side = sideChoice ?? plugin.side;
+  const sideRef = useRef<HTMLSelectElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new saved side, applied here or elsewhere, ends the choice.
+  useEffect(() => {
+    setSideChoice(null);
+  }, [plugin.side]);
   const rowRef = useRef<HTMLTableRowElement>(null);
 
   // A removed row that holds the focus, as after its own Remove, names where it
@@ -844,17 +863,34 @@ function PluginRow({
         {showSide && (
           <td>
             {canManage ? (
-              <ActionSelect
-                className="plugins-side-select"
-                aria-label={t("plugins.side.label")}
-                value={plugin.side}
-                disabled={busy || !serverAtRest}
-                onChange={(e) => onSetSide(e.target.value)}
-              >
-                <option value="both">{t("plugins.side.both")}</option>
-                <option value="server">{t("plugins.side.server")}</option>
-                <option value="client">{t("plugins.side.client")}</option>
-              </ActionSelect>
+              <div className="plugins-side">
+                <ActionSelect
+                  ref={sideRef}
+                  className="plugins-side-select"
+                  aria-label={t("plugins.side.label")}
+                  value={side}
+                  disabled={busy || !serverAtRest}
+                  onChange={(e) => setSideChoice(e.target.value)}
+                >
+                  <option value="both">{t("plugins.side.both")}</option>
+                  <option value="server">{t("plugins.side.server")}</option>
+                  <option value="client">{t("plugins.side.client")}</option>
+                </ActionSelect>
+                {side !== plugin.side && (
+                  <ActionButton
+                    type="button"
+                    className="btn sm primary"
+                    disabled={busy || !serverAtRest}
+                    onClick={() => {
+                      // This button goes once the side is saved.
+                      sideRef.current?.focus();
+                      onSetSide(side);
+                    }}
+                  >
+                    {t("plugins.side.apply")}
+                  </ActionButton>
+                )}
+              </div>
             ) : (
               <span className="badge">{sideLabel(plugin.side)}</span>
             )}
@@ -1198,6 +1234,13 @@ function PluginResolveModal({
   });
 
   const runPlan = planMutation.mutate;
+  // Retry goes as soon as it is pressed. What shows the plan takes the focus
+  // from it, and stays.
+  const planRef = useRef<HTMLFieldSetElement>(null);
+  const retryPlan = () => {
+    planRef.current?.focus();
+    runPlan();
+  };
   useEffect(() => {
     runPlan();
   }, [runPlan]);
@@ -1288,210 +1331,228 @@ function PluginResolveModal({
 
   return (
     <Modal open={true} title={t("plugins.resolve.title")} onClose={onClose}>
-      {/* A failed plan is announced by its toast. */}
-      {!planMutation.isError && (
-        <QueryStatus hidden={plan !== undefined && summary.length > 0}>
-          {plan === undefined
-            ? t("plugins.resolve.loading")
-            : summary.length === 0
-              ? t("plugins.resolve.nothing")
-              : summary
-                  .map(([heading, count]) => `${t(heading)}: ${count}`)
-                  .join(", ")}
-        </QueryStatus>
-      )}
-      {!planMutation.isPending && (
-        <div className="plugins-resolve">
-          {/* A plan request that failed left no plan: say so, and keep the
+      <fieldset
+        ref={planRef}
+        aria-label={t("plugins.resolve.plan")}
+        tabIndex={-1}
+        className="focus-group plugins-resolve-plan"
+      >
+        {/* A failed plan is announced by its toast. */}
+        {!planMutation.isError && (
+          <QueryStatus hidden={plan !== undefined && summary.length > 0}>
+            {plan === undefined
+              ? t("plugins.resolve.loading")
+              : summary.length === 0
+                ? t("plugins.resolve.nothing")
+                : summary
+                    .map(([heading, count]) => `${t(heading)}: ${count}`)
+                    .join(", ")}
+          </QueryStatus>
+        )}
+        {!planMutation.isPending && (
+          <div className="plugins-resolve">
+            {/* A plan request that failed left no plan: say so, and keep the
               all-clear for a plan that found nothing to do. */}
-          {planMutation.isError && (
-            <p className="field-error">
-              {readErrorText(planMutation.error, noun, "browse")}
-            </p>
-          )}
+            {planMutation.isError && (
+              <p className="field-error">
+                {readErrorText(planMutation.error, noun, "browse")}
+              </p>
+            )}
 
-          {imports.length > 0 && (
-            <section>
-              <h4>{t("plugins.resolve.importsHeading")}</h4>
-              <ul>
-                {imports.map((e) => (
-                  <li key={`import-${e.kind}-${e.dep_identifier}`}>
-                    {t("plugins.resolve.importItem")
-                      .replace("{dependency}", () =>
-                        dependencyLabel(sharedIds, e, e.dep_identifier),
-                      )
-                      .replace("{project}", () => e.will_import?.slug ?? "")
-                      .replace(
-                        "{version}",
-                        () => e.will_import?.version_number ?? "",
-                      )}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
+            {imports.length > 0 && (
+              <section>
+                <h4>{t("plugins.resolve.importsHeading")}</h4>
+                <ul>
+                  {imports.map((e) => (
+                    <li key={`import-${e.kind}-${e.dep_identifier}`}>
+                      {t("plugins.resolve.importItem")
+                        .replace("{dependency}", () =>
+                          dependencyLabel(sharedIds, e, e.dep_identifier),
+                        )
+                        .replace("{project}", () => e.will_import?.slug ?? "")
+                        .replace(
+                          "{version}",
+                          () => e.will_import?.version_number ?? "",
+                        )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
 
-          {conflicts.length > 0 && (
-            <section>
-              <h4>{t("plugins.resolve.conflictsHeading")}</h4>
-              <ul>
-                {conflicts.map((e) => (
-                  <li
-                    key={`conflict-${e.kind}-${e.dep_identifier}`}
-                    className="field-error"
-                  >
-                    {applyNoun(t("plugins.resolve.conflictItem"), noun).replace(
-                      "{dependency}",
-                      () =>
+            {conflicts.length > 0 && (
+              <section>
+                <h4>{t("plugins.resolve.conflictsHeading")}</h4>
+                <ul>
+                  {conflicts.map((e) => (
+                    <li
+                      key={`conflict-${e.kind}-${e.dep_identifier}`}
+                      className="field-error"
+                    >
+                      {applyNoun(
+                        t("plugins.resolve.conflictItem"),
+                        noun,
+                      ).replace("{dependency}", () =>
                         dependencyLabel(
                           sharedIds,
                           e,
                           e.will_import?.slug ?? e.dep_identifier,
                         ),
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-
-          {unresolvable.length > 0 && (
-            <section>
-              <h4>{t("plugins.resolve.unresolvableHeading")}</h4>
-              <ul>
-                {unresolvable.map((e) => (
-                  <li
-                    key={`unresolvable-${e.kind}-${e.dep_identifier}`}
-                    className="field-hint warn"
-                  >
-                    {t(
-                      e.required_range === ""
-                        ? "plugins.resolve.unresolvableItem"
-                        : e.exclusive_ranges
-                          ? "plugins.resolve.exclusiveRangesItem"
-                          : "plugins.resolve.unresolvableRangeItem",
-                    )
-                      .replace("{dependency}", () =>
-                        dependencyLabel(sharedIds, e, e.dep_identifier),
-                      )
-                      .replace("{range}", () => e.required_range)}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-
-          {toEnable.length > 0 && (
-            <section>
-              <h4>{t("plugins.resolve.needsEnableHeading")}</h4>
-              <ul>
-                {toEnable.map((label) => (
-                  <li key={`enable-${label}`} className="field-hint warn">
-                    {t("plugins.resolve.needsEnableItem").replace(
-                      "{plugin}",
-                      () => label,
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-
-          {toServerSide.length > 0 && (
-            <section>
-              <h4>{t("plugins.resolve.needsServerSideHeading")}</h4>
-              <ul>
-                {toServerSide.map((label) => (
-                  <li key={`server-side-${label}`} className="field-hint warn">
-                    {t("plugins.resolve.needsServerSideItem").replace(
-                      "{plugin}",
-                      () => label,
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-
-          {toClientSide.length > 0 && (
-            <section>
-              <h4>{t("plugins.resolve.needsClientSideHeading")}</h4>
-              <ul>
-                {toClientSide.map((label) => (
-                  <li key={`client-side-${label}`} className="field-hint warn">
-                    {t("plugins.resolve.needsServerSideItem").replace(
-                      "{plugin}",
-                      () => label,
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-
-          {wrongVersion.length > 0 && (
-            <section>
-              <h4>{t("plugins.resolve.needsOtherVersionHeading")}</h4>
-              <ul>
-                {wrongVersion.map((e) => (
-                  <li
-                    key={`version-${e.kind}-${e.dep_identifier}`}
-                    className="field-hint warn"
-                  >
-                    {t("plugins.resolve.needsOtherVersionItem")
-                      .replace("{plugin}", () =>
-                        e.out_of_range_providers.join(", "),
-                      )
-                      .replace("{dependency}", () =>
-                        dependencyLabel(sharedIds, e, e.dep_identifier),
-                      )
-                      .replace("{range}", () => e.required_range)}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-
-          {satisfied.length > 0 && (
-            <section>
-              <h4>{t("plugins.resolve.satisfiedHeading")}</h4>
-              <ul>
-                {satisfied.map((e) => (
-                  <li
-                    key={`satisfied-${e.kind}-${e.dep_identifier}`}
-                    className="sub"
-                  >
-                    {t("plugins.resolve.satisfiedItem").replace(
-                      "{dependency}",
-                      () =>
-                        dependencyLabel(sharedIds, e, nameOf(e.dep_identifier)),
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-
-          <div className="plugins-resolve-actions">
-            <button type="button" className="btn" onClick={onClose}>
-              {t("plugins.resolve.cancel")}
-            </button>
-            {planMutation.isError && (
-              <button type="button" className="btn" onClick={() => runPlan()}>
-                {t("plugins.resolve.retry")}
-              </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
             )}
-            <button
-              type="button"
-              className="btn primary"
-              disabled={busy || !serverAtRest || imports.length === 0}
-              onClick={() => applyMutation.mutate()}
-            >
-              {t("plugins.resolve.apply")}
-            </button>
+
+            {unresolvable.length > 0 && (
+              <section>
+                <h4>{t("plugins.resolve.unresolvableHeading")}</h4>
+                <ul>
+                  {unresolvable.map((e) => (
+                    <li
+                      key={`unresolvable-${e.kind}-${e.dep_identifier}`}
+                      className="field-hint warn"
+                    >
+                      {t(
+                        e.required_range === ""
+                          ? "plugins.resolve.unresolvableItem"
+                          : e.exclusive_ranges
+                            ? "plugins.resolve.exclusiveRangesItem"
+                            : "plugins.resolve.unresolvableRangeItem",
+                      )
+                        .replace("{dependency}", () =>
+                          dependencyLabel(sharedIds, e, e.dep_identifier),
+                        )
+                        .replace("{range}", () => e.required_range)}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {toEnable.length > 0 && (
+              <section>
+                <h4>{t("plugins.resolve.needsEnableHeading")}</h4>
+                <ul>
+                  {toEnable.map((label) => (
+                    <li key={`enable-${label}`} className="field-hint warn">
+                      {t("plugins.resolve.needsEnableItem").replace(
+                        "{plugin}",
+                        () => label,
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {toServerSide.length > 0 && (
+              <section>
+                <h4>{t("plugins.resolve.needsServerSideHeading")}</h4>
+                <ul>
+                  {toServerSide.map((label) => (
+                    <li
+                      key={`server-side-${label}`}
+                      className="field-hint warn"
+                    >
+                      {t("plugins.resolve.needsServerSideItem").replace(
+                        "{plugin}",
+                        () => label,
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {toClientSide.length > 0 && (
+              <section>
+                <h4>{t("plugins.resolve.needsClientSideHeading")}</h4>
+                <ul>
+                  {toClientSide.map((label) => (
+                    <li
+                      key={`client-side-${label}`}
+                      className="field-hint warn"
+                    >
+                      {t("plugins.resolve.needsServerSideItem").replace(
+                        "{plugin}",
+                        () => label,
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {wrongVersion.length > 0 && (
+              <section>
+                <h4>{t("plugins.resolve.needsOtherVersionHeading")}</h4>
+                <ul>
+                  {wrongVersion.map((e) => (
+                    <li
+                      key={`version-${e.kind}-${e.dep_identifier}`}
+                      className="field-hint warn"
+                    >
+                      {t("plugins.resolve.needsOtherVersionItem")
+                        .replace("{plugin}", () =>
+                          e.out_of_range_providers.join(", "),
+                        )
+                        .replace("{dependency}", () =>
+                          dependencyLabel(sharedIds, e, e.dep_identifier),
+                        )
+                        .replace("{range}", () => e.required_range)}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {satisfied.length > 0 && (
+              <section>
+                <h4>{t("plugins.resolve.satisfiedHeading")}</h4>
+                <ul>
+                  {satisfied.map((e) => (
+                    <li
+                      key={`satisfied-${e.kind}-${e.dep_identifier}`}
+                      className="sub"
+                    >
+                      {t("plugins.resolve.satisfiedItem").replace(
+                        "{dependency}",
+                        () =>
+                          dependencyLabel(
+                            sharedIds,
+                            e,
+                            nameOf(e.dep_identifier),
+                          ),
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            <div className="plugins-resolve-actions">
+              <button type="button" className="btn" onClick={onClose}>
+                {t("plugins.resolve.cancel")}
+              </button>
+              {planMutation.isError && (
+                <button type="button" className="btn" onClick={retryPlan}>
+                  {t("plugins.resolve.retry")}
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn primary"
+                disabled={busy || !serverAtRest || imports.length === 0}
+                onClick={() => applyMutation.mutate()}
+              >
+                {t("plugins.resolve.apply")}
+              </button>
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </fieldset>
     </Modal>
   );
 }

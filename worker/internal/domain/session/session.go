@@ -496,7 +496,7 @@ func (r *Runner) handle(ctx context.Context, cmd Command) outcome {
 			"command_id", cmd.CommandID,
 			"server_id", cmd.ServerID,
 			"kind", cmd.Kind,
-			"error_code", result.ErrorCode,
+			"error_code", result.ErrorCode.String(),
 			"error_message", CappedForLog(result.ErrorMessage),
 		}
 		if ctx.Err() != nil {

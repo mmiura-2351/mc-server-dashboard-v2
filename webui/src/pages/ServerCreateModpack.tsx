@@ -88,6 +88,15 @@ export function ModpackForm({ communityId }: { communityId: string }) {
   const [nameError, setNameError] = useState<string | undefined>();
   const nameOk = nameFits(name);
 
+  // A search result goes as soon as it is picked, and Back to search as soon as
+  // it is pressed. What shows the search or the pack's versions takes the focus
+  // from them, and stays.
+  const packRef = useRef<HTMLFieldSetElement>(null);
+  const showProject = (next: string | null) => {
+    packRef.current?.focus();
+    setProjectId(next);
+  };
+
   const pick: Pick | null =
     source === "search"
       ? projectId !== null && versionId !== null
@@ -226,25 +235,32 @@ export function ModpackForm({ communityId }: { communityId: string }) {
       </div>
 
       {source === "search" ? (
-        projectId === null ? (
-          <ModpackSearch
-            communityId={communityId}
-            input={searchInput}
-            setInput={setSearchInput}
-            onSelect={setProjectId}
-          />
-        ) : (
-          <ModpackVersions
-            communityId={communityId}
-            projectId={projectId}
-            versionId={versionId}
-            onPick={setVersionId}
-            onBack={() => {
-              setProjectId(null);
-              setVersionId(null);
-            }}
-          />
-        )
+        <fieldset
+          ref={packRef}
+          aria-label={t("serverCreate.tab.modpack")}
+          tabIndex={-1}
+          className="focus-group modpack-pick"
+        >
+          {projectId === null ? (
+            <ModpackSearch
+              communityId={communityId}
+              input={searchInput}
+              setInput={setSearchInput}
+              onSelect={showProject}
+            />
+          ) : (
+            <ModpackVersions
+              communityId={communityId}
+              projectId={projectId}
+              versionId={versionId}
+              onPick={setVersionId}
+              onBack={() => {
+                showProject(null);
+                setVersionId(null);
+              }}
+            />
+          )}
+        </fieldset>
       ) : (
         <div className="field">
           <label htmlFor="modpack-file">
