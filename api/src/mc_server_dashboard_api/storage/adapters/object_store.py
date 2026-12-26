@@ -2309,7 +2309,7 @@ class ObjectStorage(Storage):
                 key = _key(snapshot_prefix, sub)
                 if await client.head_object(key) is not None:
                     return True
-                return await client.first_key(key + "/") is not None
+                return await _holds_a_key(client, key + "/")
             finally:
                 self._release_lease(snapshot_prefix)
 
@@ -2381,7 +2381,7 @@ class ObjectStorage(Storage):
                 # ``config`` write where ``config/...`` objects exist would create a
                 # file/prefix collision. The fs backend raises IsADirectoryError here;
                 # match it with the invalid-path refusal.
-                if await client.first_key(key + "/") is not None:
+                if await _holds_a_key(client, key + "/"):
                     raise PathIsADirectoryError(
                         f"rel_path names a directory, not a file: {rel_path.value!r}"
                     )
@@ -2408,6 +2408,8 @@ class ObjectStorage(Storage):
                 # PUT the new object, then re-write the pointer so the published state
                 # stays named explicitly; the pointer PUT is the atomic point
                 # (Section 4.4).
+                if not captured:
+                    await _forget_removed_folder(client, key)
                 await _put_file(client, key, data)
                 self._seam.reach(PublishPhase.AFTER_FILE_TEMP_WRITE)
                 await client.put_object(
@@ -2570,7 +2572,7 @@ class ObjectStorage(Storage):
                 # A directory already at the destination is in the way: the copy
                 # would put a file key beside its prefix, where
                 # fs refuses the rename with EISDIR. The same 409 as fs.
-                if await client.first_key(dst_key + "/") is not None:
+                if await _holds_a_key(client, dst_key + "/"):
                     raise PathOccupiedError(
                         f"rel_path {to_path.value!r} is blocked by an existing entry"
                     )
@@ -2585,6 +2587,9 @@ class ObjectStorage(Storage):
                     self._server_prefix(community_id, server_id),
                     API_EDIT_PUBLISHER,
                 )
+                # A file there is replaced, so no folder was removed there.
+                if await client.head_object(dst_key) is None:
+                    await _forget_removed_folder(client, dst_key)
                 await client.copy_object(src_key, dst_key)
                 await client.delete_object(src_key)
                 await client.put_object(
@@ -2621,7 +2626,7 @@ class ObjectStorage(Storage):
                 await _refuse_file_in_the_way(client, snapshot_prefix, to_sub, to_path)
                 # So is a directory at the destination, empty or not:
                 # the copy loop would merge the source into it.
-                if await client.first_key(dst_dir) is not None:
+                if await _holds_a_key(client, dst_dir):
                     raise PathOccupiedError(
                         f"rel_path {to_path.value!r} is blocked by an existing entry"
                     )
@@ -2634,7 +2639,12 @@ class ObjectStorage(Storage):
                 )
                 # Per-object copy+delete loop — not crash-atomic.
                 for obj in objs:
-                    await client.copy_object(obj.key, dst_dir + obj.key[len(src_dir) :])
+                    if obj.key.endswith("/"):
+                        # :func:`_forget_removed_folder` left it: no file's key.
+                        continue
+                    dst_key = dst_dir + obj.key[len(src_dir) :]
+                    await _forget_removed_folder(client, dst_key)
+                    await client.copy_object(obj.key, dst_key)
                 for obj in objs:
                     await client.delete_object(obj.key)
                 await client.put_object(
@@ -3006,6 +3016,43 @@ async def _delete_prefix(client: S3Client, prefix: str) -> None:
         await client.delete_object(obj.key)
 
 
+async def _forget_removed_folder(client: S3Client, key: str) -> None:
+    """Keep SeaweedFS from deleting the file about to be stored at the new ``key``.
+
+    Its EmptyFolderCleaner removes a folder whose last key is gone, in the background
+    and by its path alone, minutes later. It queues a folder a second time when it
+    removes a folder below it. A file stored at that path in between is deleted as if it
+    were the empty folder, with nothing reported. Only the creation of a folder takes
+    the path out of the queue, so an empty one is made there and removed before the file
+    is stored. That creation counts only where no folder stands, and the emptied one can
+    still be there, so it is removed first.
+
+    Undocumented behaviour, read in the source of SeaweedFS 4.57 and measured on it.
+    ``test_a_file_at_a_removed_folders_path_is_kept`` checks it on the live store. Any
+    other S3 store takes the three requests for an empty object that comes and goes. A
+    snapshot's and a restore's keys are under a prefix of their own, never used before,
+    and need none of this.
+
+    An outage or a kill between the last two requests leaves the empty folder. No file's
+    key ends in ``/``, so the readers pass over it (:func:`_named`,
+    :func:`_holds_a_key`), and the next write of the file removes it.
+    """
+
+    folder = key + "/"
+    await client.delete_object(folder)
+    try:
+        await client.put_object(folder, b"")
+    finally:
+        await client.delete_object(folder)
+
+
+async def _holds_a_key(client: S3Client, folder: str) -> bool:
+    """Whether the store holds a key below ``folder``, which ends in ``/``, besides the
+    one :func:`_forget_removed_folder` can leave for the folder itself."""
+
+    return await client.first_key(folder, start_after=folder) is not None
+
+
 async def _refuse_file_in_the_way(
     client: S3Client, snapshot_prefix: str, dir_sub: str, rel_path: RelPath
 ) -> None:
@@ -3086,12 +3133,15 @@ def _named(objs: list[S3Object], prefix: str, where: str) -> list[tuple[str, S3O
     """Each object below ``prefix`` with the name its key holds.
 
     A key whose escapes are not canonical names nothing the adapter wrote, so it
-    is left out of the ``where`` with a warning, as a non-canonical name is.
+    is left out of the ``where`` with a warning, as a non-canonical name is. An empty
+    folder that :func:`_forget_removed_folder` left is no file, and is left out too.
     """
 
     named: list[tuple[str, S3Object]] = []
     for obj in objs:
         rest = obj.key[len(prefix) :]
+        if rest.endswith("/"):
+            continue
         name = unescape_key_name(rest) if _escapes(obj.key) else rest
         if name is None:
             _LOG.warning(
