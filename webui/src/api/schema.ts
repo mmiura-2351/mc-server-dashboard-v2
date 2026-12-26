@@ -1713,6 +1713,13 @@ export interface paths {
          *     a running server is 409 ``server_unsettled`` (the authoritative copy is only
          *     well-defined at rest). A server whose create seed or import did not finish is 409
          *     ``creation_incomplete``: its archive would import as a whole server that can start.
+         *
+         *     The steps an interrupted backup restore or plugin change left are finished first, as
+         *     a start finishes them, since the plugin rows would not match the files. A failure
+         *     there is a start's 503 ``seed_failed``, or 503 ``bedrock_port_range_exhausted`` when
+         *     a restored Geyser finds no free Bedrock port. While another operation holds the
+         *     server it is 409 ``server_busy``.
+         *
          *     The zip carries the working set plus an ``export_metadata.json`` descriptor, which
          *     holds the server's ``config``, less the keys only a start writes, and its
          *     ``backup_retention``. It holds the server's schedules, which an import creates
@@ -1772,6 +1779,13 @@ export interface paths {
          *     a running server is 409 ``server_unsettled`` (the authoritative copy is only
          *     well-defined at rest). A server whose create seed or import did not finish is 409
          *     ``creation_incomplete``: its archive would import as a whole server that can start.
+         *
+         *     The steps an interrupted backup restore or plugin change left are finished first, as
+         *     a start finishes them, since the plugin rows would not match the files. A failure
+         *     there is a start's 503 ``seed_failed``, or 503 ``bedrock_port_range_exhausted`` when
+         *     a restored Geyser finds no free Bedrock port. While another operation holds the
+         *     server it is 409 ``server_busy``.
+         *
          *     The zip carries the working set plus an ``export_metadata.json`` descriptor, which
          *     holds the server's ``config``, less the keys only a start writes, and its
          *     ``backup_retention``. It holds the server's schedules, which an import creates
@@ -1852,7 +1866,9 @@ export interface paths {
          *     the server. It also counts the zip's members, so one past the import's archive caps
          *     is the download's 409 ``export_too_many_files`` or ``export_too_large``. The count
          *     lists the working set, which the zip does first, so a store outage is the download's
-         *     503 ``storage_unavailable``.
+         *     503 ``storage_unavailable``. The steps an interrupted backup restore or plugin
+         *     change left are finished here, with the same 409 ``server_busy``, 503
+         *     ``seed_failed`` and 503 ``bedrock_port_range_exhausted``.
          *
          *     Nothing is audited on success: bytes leave the system at redemption, which
          *     records ``server:export`` with this same subject as actor.

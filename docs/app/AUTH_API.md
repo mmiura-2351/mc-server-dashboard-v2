@@ -537,7 +537,11 @@ builds the export's `export_metadata.json`, so one the import would refuse is
 than the import re-creates is 409 `export_too_many_schedules` (issue #4988),
 and its listing counts the
 files the export would write, so an archive past the import's caps is 409
-`export_too_many_files` or `export_too_large` (issue #4988). Issuance is
+`export_too_many_files` or `export_too_large` (issue #4988). Before that, the
+export mint finishes the steps an interrupted backup restore or plugin change
+left, as a server start does, and answers its 503 `seed_failed` or
+`bedrock_port_range_exhausted` when it cannot, or 409 `server_busy` while
+another operation holds the server (issue #5846). Issuance is
 not audited on success: bytes leave the system at redemption, which records the
 download's own operation with the grant's subject as actor. A mint that *fails*
 its pre-flight does record the DENIED row the download would have recorded —

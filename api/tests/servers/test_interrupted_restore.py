@@ -22,6 +22,10 @@ from mc_server_dashboard_api.servers.application.backups import (
     FinishInterruptedRestores,
     RestoreBackup,
 )
+from mc_server_dashboard_api.servers.application.export_import import (
+    EXPORT_METADATA_FILENAME,
+    ExportServer,
+)
 from mc_server_dashboard_api.servers.application.lifecycle import StartServer
 from mc_server_dashboard_api.servers.domain.backup import (
     Backup,
@@ -77,6 +81,25 @@ _MALLORY = uuid.uuid4()
 
 class _Killed(BaseException):
     """The API process ends here."""
+
+
+async def exported_plugins(
+    uow: FakeUnitOfWork,
+    files: FakeFileStore,
+    server_id: ServerId,
+    finish: Callable[[CommunityId, ServerId], Awaitable[None]],
+    community_id: CommunityId = _COMMUNITY,
+) -> tuple[list[str], list[str]]:
+    """The jars an export's descriptor lists, and those its archive holds."""
+
+    export = await ExportServer(
+        uow=uow, clock=FakeClock(_NOW), file_store=files, finish=finish
+    )(community_id=community_id, server_id=server_id)
+    content = b"".join([chunk async for chunk in export.stream])
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        listed = json.loads(archive.read(EXPORT_METADATA_FILENAME))["plugins"]
+        held = [name for name in archive.namelist() if name.startswith("mods/")]
+    return [entry["rel_path"] for entry in listed], held
 
 
 class _KilledAfterThePublish(FakeBackupArchiveStore):
@@ -226,6 +249,18 @@ async def test_a_server_started_before_the_api_finished_its_restore_finishes_it(
     server = world.uow.servers.by_id[world.server_id]
     assert server.restore_incomplete is False
     assert server.desired_state is DesiredState.RUNNING
+
+
+async def test_an_export_finishes_a_killed_restore_first() -> None:
+    world = _World()
+    await world.restore_and_kill()
+
+    rows, jars = await exported_plugins(
+        world.uow, world.files, world.server_id, world.restore.finish
+    )
+
+    assert rows == jars == ["mods/oldmod.jar"]
+    assert world.uow.servers.by_id[world.server_id].restore_incomplete is False
 
 
 async def test_a_start_that_cannot_finish_a_killed_restore_is_refused() -> None:
