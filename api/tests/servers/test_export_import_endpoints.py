@@ -18,7 +18,7 @@ import zipfile
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from pathlib import Path
-from typing import BinaryIO, cast
+from typing import Any, BinaryIO, cast
 
 import httpx2
 import pytest
@@ -88,6 +88,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidExportMetadataError,
     InvalidFilePathError,
     PortAlreadyTakenError,
+    PortRangeExhaustedError,
     ServerAssignedError,
     ServerFileNotFoundError,
     ServerFileStorageUnavailableError,
@@ -522,6 +523,51 @@ def test_export_of_a_server_whose_creation_did_not_finish_is_409_and_exports_not
     assert [(e.operation, e.outcome) for e in recorder.events] == [
         (ops.SERVER_EXPORT, Outcome.DENIED)
     ]
+
+
+@pytest.mark.parametrize("route", ["export", "download-grant"])
+@pytest.mark.parametrize(
+    ("failure", "status", "reason"),
+    [
+        (None, 409, "server_busy"),
+        (OSError("the store is down"), 503, "seed_failed"),
+        (PortRangeExhaustedError("19132"), 503, "bedrock_port_range_exhausted"),
+    ],
+)
+def test_an_export_that_cannot_finish_an_interrupted_restore_is_refused(
+    route: str, failure: Exception | None, status: int, reason: str
+) -> None:
+    community = uuid.uuid4()
+    server = _server_entity(community_id=community)
+    server.restore_incomplete = True
+    uow = ServersFakeUnitOfWork()
+    uow.servers.seed(server)
+
+    async def finish(community_id: ServersCommunityId, server_id: ServerId) -> None:
+        # With no failure, the mark is set again by the time the rows are read.
+        if failure is not None:
+            raise failure
+
+    parts: dict[str, Any] = {
+        "uow": uow,
+        "clock": ServersFakeClock(_NOW),
+        "file_store": FakeFileStore(),
+        "finish": finish,
+    }
+    app = _app(
+        member=True,
+        allow=True,
+        export=ExportServer(**parts),
+        resolve_export=ResolveServerExport(**parts),
+    )
+    client = _client(app)
+
+    if route == "export":
+        resp = client.get(_export_url(community, server.id.value), headers=_bearer())
+    else:
+        resp = _mint(client, community, server.id.value)
+
+    assert (resp.status_code, resp.json()["reason"]) == (status, reason)
 
 
 @pytest.mark.parametrize("route", ["export", "download-grant"])

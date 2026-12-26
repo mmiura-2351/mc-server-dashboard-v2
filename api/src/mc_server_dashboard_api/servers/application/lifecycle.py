@@ -111,7 +111,7 @@ import datetime as dt
 import logging
 import math
 import uuid
-from collections.abc import Awaitable, Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import AsyncExitStack, contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 
@@ -153,6 +153,12 @@ from mc_server_dashboard_api.servers.application.stop_intents import (
 from mc_server_dashboard_api.servers.application.unannounced_refusals import (
     UnannouncedRefusals,
 )
+from mc_server_dashboard_api.servers.application.unfinished import (
+    FinishOwedSteps,
+    Unfinished,
+    finish_owed_steps,
+    unfinished,
+)
 from mc_server_dashboard_api.servers.application.unrecorded_stops import (
     UnrecordedStops,
 )
@@ -187,12 +193,9 @@ from mc_server_dashboard_api.servers.domain.errors import (
     EulaNotAcceptedError,
     FinalSnapshotRefusedError,
     InvalidLifecycleTransitionError,
-    LifecycleLockLostError,
     LifecycleTransitionConflictError,
     NoEligibleWorkerError,
     PinnedWorkerUnavailableError,
-    PortRangeExhaustedError,
-    ServerBusyError,
     ServerCreationIncompleteError,
     ServerFileNotFoundError,
     ServerNotFoundError,
@@ -801,7 +804,7 @@ class StartServer:
     # (``RestoreBackup.finish``).
     # ``None`` only at the call sites (unit tests) with no restore: a marked server is
     # then refused.
-    finish_restore: Callable[[CommunityId, ServerId], Awaitable[None]] | None = None
+    finish_restore: FinishOwedSteps | None = None
 
     async def __call__(
         self,
@@ -818,9 +821,11 @@ class StartServer:
         # holds it.
         async with self.uow:
             server = await _load(self.uow, community_id, server_id)
-            unfinished = await self._is_unfinished(server)
-        if unfinished:
-            await self._finish_restore(community_id, server_id)
+            owed = await unfinished(self.uow, server)
+        if owed is Unfinished.STEPS:
+            await finish_owed_steps(
+                self.finish_restore, community_id=community_id, server_id=server_id
+            )
         # An at-rest-gated operation (restore, delete, file edit) holds the same lock
         # for its whole check-mutate-commit, so this start cannot flip
         # desired=running into the middle of a Storage mutation. The lock is held
@@ -828,7 +833,8 @@ class StartServer:
         # desired=running and 409, so the slow network launch needs no lock.
         async with self.lifecycle_lock.hold(server_id) as lock, self.uow:
             server = await _load(self.uow, community_id, server_id)
-            if server.creation_incomplete:
+            owed = await unfinished(self.uow, server)
+            if owed is Unfinished.CREATION:
                 # A create seed or import that failed or was interrupted: the
                 # working set is only what it wrote, so a hydrate would launch that.
                 # Refused before the EULA write below. Every other start path needs
@@ -858,10 +864,9 @@ class StartServer:
                 # then succeed for a start that skipped the owed player-file
                 # regeneration below, launching the stale file.
                 raise LifecycleTransitionConflictError(str(server_id.value))
-            if await self._is_unfinished(server):
-                # A restore or a plugin change left its steps since the read above, or
-                # nothing here can run them: the files are not what the server is meant
-                # to launch.
+            if owed is Unfinished.STEPS:
+                # A restore or a plugin change left its steps since the read above: the
+                # files are not what the server is meant to launch.
                 raise WorkingSetSeedFailedError(str(server_id.value))
             # The EULA write and the owed player-group files below are in-place
             # working-set writes.
@@ -2087,46 +2092,6 @@ class StartServer:
                 str(server.id.value), worker_state=placed
             )
         return placed
-
-    async def _is_unfinished(self, server: Server) -> bool:
-        """Whether a killed restore or plugin change left steps on the server."""
-
-        return (
-            server.restore_incomplete
-            or server.id in await self.uow.plugins.servers_with_owed_changes()
-        )
-
-    async def _finish_restore(
-        self, community_id: CommunityId, server_id: ServerId
-    ) -> None:
-        """Run the steps an interrupted restore or plugin change left before the start.
-
-        A step that fails refuses the start as an owed player file that cannot be
-        written does (:class:`WorkingSetSeedFailedError`): nothing has started, and the
-        next start runs them again. The lifecycle lock's own refusals stay as they are,
-        and so does :class:`PortRangeExhaustedError`, a restored Geyser that finds no
-        free Bedrock port: no retry clears it while every port is held.
-        """
-
-        if self.finish_restore is None:
-            return
-        try:
-            await self.finish_restore(community_id, server_id)
-        except (
-            ServerNotFoundError,
-            ServerBusyError,
-            LifecycleLockLostError,
-            PortRangeExhaustedError,
-        ):
-            raise
-        except Exception as exc:
-            _LOG.warning(
-                "finishing an interrupted backup restore or plugin change before the "
-                "start failed; the start is refused",
-                extra={"server_id": str(server_id.value)},
-                exc_info=True,
-            )
-            raise WorkingSetSeedFailedError(str(server_id.value)) from exc
 
     async def _check_eula(self, community_id: CommunityId, server_id: ServerId) -> None:
         """Verify the server reads eula.txt as accepted; raise if missing or unsigned.

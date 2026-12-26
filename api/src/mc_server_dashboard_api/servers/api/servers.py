@@ -1268,6 +1268,13 @@ async def export_server(
     a running server is 409 ``server_unsettled`` (the authoritative copy is only
     well-defined at rest). A server whose create seed or import did not finish is 409
     ``creation_incomplete``: its archive would import as a whole server that can start.
+
+    The steps an interrupted backup restore or plugin change left are finished first, as
+    a start finishes them, since the plugin rows would not match the files. A failure
+    there is a start's 503 ``seed_failed``, or 503 ``bedrock_port_range_exhausted`` when
+    a restored Geyser finds no free Bedrock port. While another operation holds the
+    server it is 409 ``server_busy``.
+
     The zip carries the working set plus an ``export_metadata.json`` descriptor, which
     holds the server's ``config``, less the keys only a start writes, and its
     ``backup_retention``. It holds the server's schedules, which an import creates
@@ -1338,6 +1345,9 @@ async def export_server(
                 recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
             )
         raise _conflict("deletion_incomplete") from exc
+    except ServerBusyError as exc:
+        # A restore or a plugin change holds the lock, or began since.
+        raise _conflict("server_busy") from exc
     except ServerFilesUnsettledError as exc:
         if not probing:
             await _record_denied(
@@ -1380,6 +1390,12 @@ async def export_server(
                 recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
             )
         raise _conflict("export_too_large") from exc
+    except WorkingSetSeedFailedError as exc:
+        # The steps an interrupted restore or plugin change left could not be run.
+        raise _service_unavailable("seed_failed") from exc
+    except PortRangeExhaustedError as exc:
+        # One of those steps: a restored Geyser finds no free Bedrock port.
+        raise _service_unavailable("bedrock_port_range_exhausted") from exc
     except ServerFileNotFoundError as exc:
         # The count of the zip's members lists the working set.
         raise _not_found() from exc
@@ -1487,7 +1503,9 @@ async def issue_export_download_grant(
     the server. It also counts the zip's members, so one past the import's archive caps
     is the download's 409 ``export_too_many_files`` or ``export_too_large``. The count
     lists the working set, which the zip does first, so a store outage is the download's
-    503 ``storage_unavailable``.
+    503 ``storage_unavailable``. The steps an interrupted backup restore or plugin
+    change left are finished here, with the same 409 ``server_busy``, 503
+    ``seed_failed`` and 503 ``bedrock_port_range_exhausted``.
 
     Nothing is audited on success: bytes leave the system at redemption, which
     records ``server:export`` with this same subject as actor.
@@ -1515,6 +1533,8 @@ async def issue_export_download_grant(
             recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
         )
         raise _conflict("deletion_incomplete") from exc
+    except ServerBusyError as exc:
+        raise _conflict("server_busy") from exc
     except ServerFilesUnsettledError as exc:
         await _record_denied(
             recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
@@ -1550,6 +1570,12 @@ async def issue_export_download_grant(
             recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
         )
         raise _conflict("export_too_large") from exc
+    except WorkingSetSeedFailedError as exc:
+        # The steps an interrupted restore or plugin change left could not be run.
+        raise _service_unavailable("seed_failed") from exc
+    except PortRangeExhaustedError as exc:
+        # One of those steps: a restored Geyser finds no free Bedrock port.
+        raise _service_unavailable("bedrock_port_range_exhausted") from exc
     except ServerFileNotFoundError as exc:
         raise _not_found() from exc
     except ServerFileStorageUnavailableError as exc:

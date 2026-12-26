@@ -98,6 +98,12 @@ from mc_server_dashboard_api.servers.application.spooled_upload import (
     hexdigest_off_loop,
     size_of,
 )
+from mc_server_dashboard_api.servers.application.unfinished import (
+    FinishOwedSteps,
+    Unfinished,
+    finish_owed_steps,
+    unfinished,
+)
 from mc_server_dashboard_api.servers.application.zip_entries import (
     MEMBER_ZIP_BYTES,
     directory_bytes,
@@ -138,6 +144,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     PluginReconcileIncompleteError,
     PortAlreadyTakenError,
     PortRangeExhaustedError,
+    ServerBusyError,
     ServerCreationIncompleteError,
     ServerFileStorageUnavailableError,
     ServerFilesUnsettledError,
@@ -665,6 +672,46 @@ def export_download_grant_resource(
     return f"server-export:{community_id}:{server_id}"
 
 
+async def _read_whole(
+    uow: UnitOfWork,
+    finish: FinishOwedSteps | None,
+    *,
+    community_id: CommunityId,
+    server_id: ServerId,
+    with_schedules: bool,
+) -> tuple[Server, list[ServerPlugin], list[Schedule] | None]:
+    """The rows of an export, once they match the working set.
+
+    The steps an interrupted restore or plugin change left are run first with
+    ``finish``, under the lifecycle lock, as a start runs them, and the rows are read
+    again. If another change is under way by then it is :class:`ServerBusyError`. A
+    creation that did not end is :class:`ServerCreationIncompleteError`, and a server
+    not at rest :class:`ServerFilesUnsettledError`.
+    """
+
+    finished = False
+    while True:
+        async with uow:
+            server = await _load(uow, community_id, server_id)
+            plugins = await uow.plugins.list_for_server(server_id)
+            schedules = (
+                await uow.schedules.list_for_server(server_id)
+                if with_schedules
+                else None
+            )
+            owed = await unfinished(uow, server)
+        if owed is Unfinished.CREATION:
+            raise ServerCreationIncompleteError(str(server_id.value))
+        if not server.is_quiescent():
+            raise server.not_quiescent_error(ServerFilesUnsettledError)
+        if owed is None:
+            return server, plugins, schedules
+        if finished:
+            raise ServerBusyError(str(server_id.value))
+        await finish_owed_steps(finish, community_id=community_id, server_id=server_id)
+        finished = True
+
+
 @dataclass(frozen=True)
 class ResolveServerExport:
     """Pre-flight the export a download grant is about to be minted for.
@@ -690,6 +737,9 @@ class ResolveServerExport:
     download's :class:`ServerFileStorageUnavailableError` here too. It lists, and reads
     no file: beginning the zip reads its first member's bytes. The caps are the
     import's, fields so a test can inject small ones.
+
+    The steps an interrupted restore or plugin change left are finished first here too
+    (:func:`_read_whole`).
     """
 
     uow: UnitOfWork
@@ -698,6 +748,7 @@ class ResolveServerExport:
     cache: PluginCacheStore | None = None
     max_decompressed_bytes: int = MAX_DECOMPRESSED_BYTES
     max_entries: int = MAX_ARCHIVE_ENTRIES
+    finish: FinishOwedSteps | None = None
 
     async def __call__(
         self,
@@ -706,18 +757,13 @@ class ResolveServerExport:
         server_id: ServerId,
         with_schedules: bool = False,
     ) -> None:
-        async with self.uow:
-            server = await _load(self.uow, community_id, server_id)
-            plugins = await self.uow.plugins.list_for_server(server_id)
-            schedules = (
-                await self.uow.schedules.list_for_server(server_id)
-                if with_schedules
-                else None
-            )
-        if server.creation_incomplete:
-            raise ServerCreationIncompleteError(str(server_id.value))
-        if not server.is_quiescent():
-            raise server.not_quiescent_error(ServerFilesUnsettledError)
+        server, plugins, schedules = await _read_whole(
+            self.uow,
+            self.finish,
+            community_id=community_id,
+            server_id=server_id,
+            with_schedules=with_schedules,
+        )
         metadata_bytes, _trims = _export_descriptor(
             server, plugins, schedules, now=self.clock.now()
         )
@@ -766,7 +812,10 @@ class ExportServer:
     A server whose create seed or import did not finish is
     :class:`ServerCreationIncompleteError`: its working set is only what was written,
     and its archive would import as a whole server that can start. The flag is only ever
-    cleared, so a read without the lifecycle lock is enough.
+    cleared, so a read without the lifecycle lock is enough. The steps an interrupted
+    restore or plugin change left are finished first (:func:`_read_whole`), as the
+    archive would pair the old plugin rows with the new files, and nothing would ever
+    repair the imported copy.
 
     A descriptor past the ``_MAX_METADATA_BYTES`` the import reads gives up fields of
     its largest plugin entries, a warning for each, until it fits
@@ -791,6 +840,7 @@ class ExportServer:
     cache: PluginCacheStore | None = None
     max_decompressed_bytes: int = MAX_DECOMPRESSED_BYTES
     max_entries: int = MAX_ARCHIVE_ENTRIES
+    finish: FinishOwedSteps | None = None
 
     async def __call__(
         self,
@@ -799,18 +849,13 @@ class ExportServer:
         server_id: ServerId,
         with_schedules: bool = False,
     ) -> ServerExport:
-        async with self.uow:
-            server = await _load(self.uow, community_id, server_id)
-            plugins = await self.uow.plugins.list_for_server(server_id)
-            schedules = (
-                await self.uow.schedules.list_for_server(server_id)
-                if with_schedules
-                else None
-            )
-        if server.creation_incomplete:
-            raise ServerCreationIncompleteError(str(server_id.value))
-        if not server.is_quiescent():
-            raise server.not_quiescent_error(ServerFilesUnsettledError)
+        server, plugins, schedules = await _read_whole(
+            self.uow,
+            self.finish,
+            community_id=community_id,
+            server_id=server_id,
+            with_schedules=with_schedules,
+        )
 
         metadata_bytes, trims = _export_descriptor(
             server, plugins, schedules, now=self.clock.now()

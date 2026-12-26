@@ -511,10 +511,20 @@ const EXPORT_409_MESSAGE: Record<string, TranslationKey> = {
   export_too_large: "serverDetail.exportTooLarge",
 };
 
+// The 503s of an export that a start answers too, worded for the export.
+const EXPORT_503_MESSAGE: Record<string, TranslationKey> = {
+  storage_unavailable: "serverDetail.exportStorageUnavailable",
+  // The mint first finishes the steps an interrupted backup restore or plugin
+  // change left, as a start does.
+  seed_failed: "serverDetail.exportSeedFailed",
+  bedrock_port_range_exhausted: "serverDetail.exportNoBedrockPort",
+};
+
 /**
  * The toast for a failed header Export, whose grant mint lists the server's
  * files: a store outage there is 503 `storage_unavailable`. That reason is
- * worded for a start above, so the export names itself. The mint also builds
+ * worded for a start above, so the export names itself, as it does for the
+ * steps it finishes first (`EXPORT_503_MESSAGE`). The mint also builds
  * the archive's descriptor and counts its files, and an archive the import
  * would refuse is a 409 only an export answers (`EXPORT_409_MESSAGE`). Every
  * other refusal of the mint keeps the shared mapping.
@@ -523,9 +533,10 @@ export function exportErrorMessage(error: unknown): TranslationKey {
   if (
     error instanceof ApiError &&
     error.status === 503 &&
-    error.reason === "storage_unavailable"
+    error.reason !== undefined &&
+    error.reason in EXPORT_503_MESSAGE
   ) {
-    return "serverDetail.exportStorageUnavailable";
+    return EXPORT_503_MESSAGE[error.reason];
   }
   if (
     error instanceof ApiError &&
