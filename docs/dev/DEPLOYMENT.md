@@ -776,6 +776,14 @@ raised on the `UploadPart` operation (a multipart part that could not land):
 docker compose logs api | grep InternalError
 ```
 
+```text
+object store unavailable (ClientError: An error occurred (InternalError) when calling the UploadPart operation (reached max retries: 4): We encountered an internal error, please try again.): failures of this class are not logged again for 30 s
+```
+
+The API logs each class of store failure at most once every 30 seconds, whatever
+failed: a snapshot, a backup or a file write. A store that does not answer reads
+`EndpointConnectionError` or `ReadTimeoutError` there instead.
+
 **Measure the garbage.** From the SeaweedFS shell, `volume.list` reports
 per-volume byte counts. Read each volume's `DeletedByteCount`
 (deleted-but-not-yet-reclaimed bytes — the vacuum backlog) against its total

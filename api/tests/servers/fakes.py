@@ -369,6 +369,9 @@ class FakeFileStore(FileStore):
         # The origin each capturing call was handed, in call order:
         # write_file, delete_file, rollback and record_origin.
         self.origins: list[VersionOrigin | None] = []
+        # The path of each file whose prior content write_file or delete_file kept
+        # as a version, in call order.
+        self.kept_versions: list[str] = []
         # When set, write_file raises to exercise the create seed-failure path:
         # the committed row stays, surfaced as a mapped 503.
         self._fail_write = fail_write
@@ -503,6 +506,7 @@ class FakeFileStore(FileStore):
         rel_path: str,
         content: bytes | BinaryIO,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         self.events.append((server_id, "write-file"))
         self.origins.append(origin)
@@ -518,6 +522,8 @@ class FakeFileStore(FileStore):
             raise InvalidFilePathError(rel_path)
         if self._fail_write:
             raise RuntimeError("forced storage write failure")
+        if keep_version and path in self._files():
+            self.kept_versions.append(path)
         # Onto the seeded entry when one exists, under the canonical path when
         # none does -- never beside it under the caller's spelling.
         self.files[self._files().get(path, path)] = content
@@ -553,6 +559,7 @@ class FakeFileStore(FileStore):
         server_id: ServerId,
         rel_path: str,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         self.events.append((server_id, "delete-file"))
         self.origins.append(origin)
@@ -564,6 +571,8 @@ class FakeFileStore(FileStore):
         key = self._files().get(_canonical(rel_path))
         if key is None:
             raise ServerFileNotFoundError(str(server_id.value))
+        if keep_version:
+            self.kept_versions.append(_canonical(rel_path))
         del self.files[key]
 
     def _existing_subtree(

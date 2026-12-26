@@ -185,9 +185,13 @@ async def login(
             username=body.username, password=body.password, ip=client_ip
         )
     except InvalidCredentialsError as exc:
-        await recorder.record(
-            AuditEvent(operation=ops.AUTH_LOGIN, outcome=Outcome.DENIED)
-        )
+        # A lockout or the IP throttle refuses before it judges the password, as
+        # cheaply as a client can ask, and nothing deletes an audit row. So only a
+        # judged login adds one, at a rate the brute-force limits bound.
+        if exc.retry_after is None:
+            await recorder.record(
+                AuditEvent(operation=ops.AUTH_LOGIN, outcome=Outcome.DENIED)
+            )
         raise _unauthorized(retry_after=exc.retry_after) from exc
     except PasswordVerificationUnavailableError as exc:
         # The password was never judged (the hasher itself failed): a

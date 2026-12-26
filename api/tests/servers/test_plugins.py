@@ -1226,6 +1226,8 @@ async def test_remove_plugin_deletes_file_and_record() -> None:
     await uc(community_id=_COMMUNITY, server_id=server.id, plugin_id=p.id)
     assert p.id not in uow.plugins.by_id
     assert "mods/test.jar" not in fs.files
+    # No route restores a managed jar, so no copy of it is kept.
+    assert fs.kept_versions == []
 
 
 async def test_remove_plugin_not_found() -> None:

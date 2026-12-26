@@ -590,10 +590,10 @@ class WorkerMessage(_message.Message):
     COMMAND_RESULT_FIELD_NUMBER: _builtins.int
     EVENT_FIELD_NUMBER: _builtins.int
     correlation_id: _builtins.str
-    """correlation_id ties a flow together end to end (REQUIREMENTS.md NFR-OBS-1).
+    """correlation_id pairs a message with its answer (CONTROL_PLANE.md Section 3).
     For a command_result it MUST equal the originating ApiCommand.command_id so
     the API can match a result to its command. For unsolicited events it is a
-    fresh id the API can log and trace.
+    fresh id, which the API neither reads nor logs.
     """
     @_builtins.property
     def emitted_at(self) -> _timestamp_pb2.Timestamp:
@@ -643,9 +643,9 @@ class ApiMessage(_message.Message):
     REGISTER_ACK_FIELD_NUMBER: _builtins.int
     API_COMMAND_FIELD_NUMBER: _builtins.int
     correlation_id: _builtins.str
-    """correlation_id traces the flow (REQUIREMENTS.md NFR-OBS-1). For a command it
-    is the same value as the command's command_id; for register_ack it echoes
-    the Register message's correlation_id.
+    """correlation_id pairs a message with its answer (CONTROL_PLANE.md Section 3).
+    For a command it is the same value as the command's command_id; for
+    register_ack it echoes the Register message's correlation_id.
     """
     @_builtins.property
     def sent_at(self) -> _timestamp_pb2.Timestamp:

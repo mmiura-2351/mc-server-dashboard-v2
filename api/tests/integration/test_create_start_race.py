@@ -156,6 +156,7 @@ class _ParkingFileStore(StorageFileStoreAdapter):
         rel_path: str,
         content: bytes | BinaryIO,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         if rel_path == self._park_at and not self.parked.is_set():
             self.server_id = server_id
@@ -167,6 +168,7 @@ class _ParkingFileStore(StorageFileStoreAdapter):
             rel_path=rel_path,
             content=content,
             origin=origin,
+            keep_version=keep_version,
         )
 
 
@@ -185,6 +187,7 @@ class _FailingFileStore(StorageFileStoreAdapter):
         rel_path: str,
         content: bytes | BinaryIO,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         if rel_path == self._fail_at:
             raise OSError("forced storage write failure")
@@ -194,6 +197,7 @@ class _FailingFileStore(StorageFileStoreAdapter):
             rel_path=rel_path,
             content=content,
             origin=origin,
+            keep_version=keep_version,
         )
 
 
