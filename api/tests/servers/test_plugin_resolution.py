@@ -14,6 +14,7 @@ import datetime as dt
 import hashlib
 import io
 import json
+import threading
 import uuid
 import zipfile
 from collections import Counter
@@ -22,7 +23,10 @@ from typing import Any
 
 import pytest
 
-from mc_server_dashboard_api.servers.application import plugin_resolution
+from mc_server_dashboard_api.servers.application import (
+    plugin_resolution,
+    plugin_validation,
+)
 from mc_server_dashboard_api.servers.application.catalog import InstallFromCatalog
 from mc_server_dashboard_api.servers.application.plugin_manifest import parse_manifest
 from mc_server_dashboard_api.servers.application.plugin_resolution import (
@@ -35,6 +39,7 @@ from mc_server_dashboard_api.servers.application.plugin_resolution import (
 from mc_server_dashboard_api.servers.application.plugin_validation import (
     validate_plugin_set,
 )
+from mc_server_dashboard_api.servers.application.plugins import ValidatePluginSet
 from mc_server_dashboard_api.servers.application.version_range import MAX_RANGE_CHARS
 from mc_server_dashboard_api.servers.domain.catalog_provider import (
     CatalogDependency,
@@ -571,6 +576,31 @@ def _seed(uow: FakeUnitOfWork, server: Server, *plugins: ServerPlugin) -> None:
     uow.servers.seed(server)
     for plugin in plugins:
         uow.plugins.seed(plugin)
+
+
+async def test_a_plugin_set_is_not_checked_on_the_event_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    threads: list[threading.Thread] = []
+
+    def recorded(plugins: list[ServerPlugin]) -> list[ServerPlugin]:
+        threads.append(threading.current_thread())
+        return plugins
+
+    monkeypatch.setattr(plugin_resolution, "bounded_ranges", recorded)
+    monkeypatch.setattr(plugin_validation, "bounded_ranges", recorded)
+    server = _server()
+    uow = FakeUnitOfWork()
+    _seed(uow, server, _plugin(server_id=server.id, mod_identifier="mod-a"))
+
+    await ValidatePluginSet(uow)(community_id=server.community_id, server_id=server.id)
+    await ResolvePluginDependencies(uow, FakeCatalogProvider())(
+        community_id=server.community_id, server_id=server.id
+    )
+
+    assert len(threads) == 3
+    # Nor on the default executor, which every storage call shares.
+    assert all(thread.name.startswith("plugin-check") for thread in threads)
 
 
 class TestResolvePluginDependencies:

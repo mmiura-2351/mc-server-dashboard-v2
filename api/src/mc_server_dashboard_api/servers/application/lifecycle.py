@@ -797,7 +797,8 @@ class StartServer:
     # own runs and is placed under, and which caps a stored limit above it.
     # ``None``: no ceiling, so a server with no limit runs with none.
     max_memory_limit_mb: int | None = None
-    # Runs the steps an interrupted backup restore left (``RestoreBackup.finish``).
+    # Runs the steps an interrupted restore or plugin change left
+    # (``RestoreBackup.finish``).
     # ``None`` only at the call sites (unit tests) with no restore: a marked server is
     # then refused.
     finish_restore: Callable[[CommunityId, ServerId], Awaitable[None]] | None = None
@@ -817,7 +818,8 @@ class StartServer:
         # holds it.
         async with self.uow:
             server = await _load(self.uow, community_id, server_id)
-        if server.restore_incomplete:
+            unfinished = await self._is_unfinished(server)
+        if unfinished:
             await self._finish_restore(community_id, server_id)
         # An at-rest-gated operation (restore, delete, file edit) holds the same lock
         # for its whole check-mutate-commit, so this start cannot flip
@@ -856,9 +858,10 @@ class StartServer:
                 # then succeed for a start that skipped the owed player-file
                 # regeneration below, launching the stale file.
                 raise LifecycleTransitionConflictError(str(server_id.value))
-            if server.restore_incomplete:
-                # A restore left its steps since the read above, or nothing here can run
-                # them: the files are not what the server is meant to launch.
+            if await self._is_unfinished(server):
+                # A restore or a plugin change left its steps since the read above, or
+                # nothing here can run them: the files are not what the server is meant
+                # to launch.
                 raise WorkingSetSeedFailedError(str(server_id.value))
             # The EULA write and the owed player-group files below are in-place
             # working-set writes.
@@ -2085,10 +2088,18 @@ class StartServer:
             )
         return placed
 
+    async def _is_unfinished(self, server: Server) -> bool:
+        """Whether a killed restore or plugin change left steps on the server."""
+
+        return (
+            server.restore_incomplete
+            or server.id in await self.uow.plugins.servers_with_owed_changes()
+        )
+
     async def _finish_restore(
         self, community_id: CommunityId, server_id: ServerId
     ) -> None:
-        """Run the steps an interrupted backup restore left before the server starts.
+        """Run the steps an interrupted restore or plugin change left before the start.
 
         A step that fails refuses the start as an owed player file that cannot be
         written does (:class:`WorkingSetSeedFailedError`): nothing has started, and the
@@ -2110,8 +2121,8 @@ class StartServer:
             raise
         except Exception as exc:
             _LOG.warning(
-                "finishing an interrupted backup restore before the start failed; the "
-                "start is refused",
+                "finishing an interrupted backup restore or plugin change before the "
+                "start failed; the start is refused",
                 extra={"server_id": str(server_id.value)},
                 exc_info=True,
             )

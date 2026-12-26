@@ -312,7 +312,7 @@ async def test_install_from_catalog_happy_path() -> None:
     assert plugin.checksum_sha512 == hashlib.sha512(content).hexdigest()
     # File was written to the store.
     assert "mods/fabric-api-0.92.0.jar" in fs.files
-    assert uow.commits == 1
+    assert uow.commits == 2
 
 
 # The project's title becomes the display name, which the user did not type, so a title
@@ -1870,7 +1870,7 @@ async def test_update_plugin_same_filename() -> None:
     assert result.version_number == "0.93.0"
     assert result.checksum_sha512 == hashlib.sha512(new_content).hexdigest()
     assert "mods/fabric-api-0.92.0.jar" in fs.files
-    assert uow.commits == 1
+    assert uow.commits == 2
 
 
 async def test_update_plugin_reparses_manifest() -> None:
@@ -2421,7 +2421,7 @@ async def test_update_plugin_geyser_reresolves_latest() -> None:
     assert result.sha256 == hashlib.sha256(new_content).hexdigest()
     assert result.checksum_sha512 is None
     assert "plugins/floodgate-spigot.jar" in fs.files
-    assert uow.commits == 1
+    assert uow.commits == 2
 
 
 async def test_update_plugin_rel_path_collision() -> None:
