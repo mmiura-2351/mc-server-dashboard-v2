@@ -1577,6 +1577,7 @@ function Console({
   // here instead, and keep the line so it can be shortened.
   const commandBytes = utf8ByteLength(command.trim());
   const commandTooLong = commandBytes > MAX_CONSOLE_LINE_BYTES;
+  const tooLongId = useId();
 
   const submit = () => {
     const line = command.trim();
@@ -1670,6 +1671,7 @@ function Console({
         <div className="console-input">
           <input
             type="text"
+            {...fieldErrorProps(commandTooLong && tooLongId)}
             value={command}
             disabled={!running}
             placeholder={
@@ -1696,12 +1698,12 @@ function Console({
         </div>
       )}
       {canCommand && commandTooLong && (
-        <p className="field-error" role="alert">
+        <FieldError id={tooLongId} as="p">
           {t("serverDetail.console.tooLong", {
             max: MAX_CONSOLE_LINE_BYTES,
             size: commandBytes,
           })}
-        </p>
+        </FieldError>
       )}
       {canCommand && !running && (
         <p className="field-hint">{t("serverDetail.console.notRunning")}</p>
@@ -1936,7 +1938,7 @@ function Settings({
   const [slugError, setSlugError] = useState<string | null>(null);
   const nameErrorId = useId();
   const slugErrorId = useId();
-  const portErrorId = useId();
+  const portHintId = useId();
   const memoryLimitErrorId = useId();
   const cpuAllocationErrorId = useId();
   const [port, setPort] = useState(initial.port);
@@ -2309,8 +2311,9 @@ function Settings({
                   // A check that failed says nothing about the port.
                   (portHint === "serverDetail.port.taken" ||
                     portHint === "serverDetail.port.outOfRange") &&
-                    portErrorId,
+                    portHintId,
                 )}
+                aria-describedby={portHint !== null ? portHintId : undefined}
                 value={port}
                 disabled={!canUpdate}
                 onChange={(e) => setPort(e.target.value)}
@@ -2318,10 +2321,12 @@ function Settings({
               />
               {portHint === "serverDetail.port.available" ||
               portHint === "serverDetail.port.current" ? (
-                <span className="field-hint ok">{t(portHint)}</span>
+                <span id={portHintId} className="field-hint ok">
+                  {t(portHint)}
+                </span>
               ) : (
                 portHint !== null && (
-                  <FieldError id={portErrorId}>{t(portHint)}</FieldError>
+                  <FieldError id={portHintId}>{t(portHint)}</FieldError>
                 )
               )}
             </label>

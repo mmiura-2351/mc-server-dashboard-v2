@@ -590,6 +590,16 @@ describe("ServerSchedulesTab create/edit dialog", () => {
         (call) => !(call[0] as string).includes("/preview"),
       ),
     ).toEqual([]);
+
+    // The mark stays on the field the error is about once it is corrected.
+    const message = screen.getByLabelText(
+      t("schedules.dialog.warning.message"),
+    );
+    fireEvent.change(message, { target: { value: "Stopping soon" } });
+    expect(message).toBeInvalid();
+    expect(
+      screen.getByLabelText(t("schedules.dialog.warning.offset")),
+    ).toBeValid();
   });
 
   // 1e21 is a whole number to JavaScript, but too large for the API's int.
@@ -1504,11 +1514,11 @@ describe("ServerSchedulesTab next-runs preview", () => {
         within(preview).getByText(t("schedules.error.invalidCron")),
       ).toBeInTheDocument();
     });
-    // The field it is about is outside the preview.
-    expect(within(preview).getByRole("alert")).toBeInTheDocument();
+    // It may be of a cron still being typed, so it only describes the field.
     const cron = screen.getByLabelText(t("schedules.dialog.cronLabel"));
-    expect(cron).toBeInvalid();
     expect(cron).toHaveAccessibleDescription(t("schedules.error.invalidCron"));
+    expect(cron).toBeValid();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });
 

@@ -15,15 +15,19 @@ export function FieldError({
   id,
   as: Tag = "span",
   className = "field-error",
+  announce = true,
   children,
 }: {
   id: string;
   as?: "span" | "p" | "div";
   className?: string;
+  /** False for one that shows while the user is still filling the form in, with
+   *  no mistake made yet. Its fields are described by it, but not invalid. */
+  announce?: boolean;
   children: ReactNode;
 }) {
   return (
-    <Tag id={id} className={className} role="alert">
+    <Tag id={id} className={className} role={announce ? "alert" : undefined}>
       {children}
     </Tag>
   );

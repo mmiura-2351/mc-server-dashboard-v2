@@ -2476,7 +2476,11 @@ backend support; the tab body also self-guards with an "unsupported" notice).
 - **Inline form errors.** An inline error is a `role="alert"`, so a screen
   reader announces it when it appears. Each field it is about has `aria-invalid`
   and names the error in `aria-describedby`; an error no field can mend, such as
-  an outage, is tied to none. A field the API requires has `required` or
+  an outage, is tied to none. One that shows while the user is still filling the
+  form in, with no mistake made yet, is no alert and marks no field as invalid:
+  it only describes its field. The schedule preview's refusal is one until the
+  submit, and so is "Select at least one day" until a day has been picked. A
+  field the API requires has `required` or
   `aria-required`. A field whose `<label>` also wraps its error has an
   `aria-label`, or the error would become part of the field's name. The shared
   piece is `FieldError.tsx`.
