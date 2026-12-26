@@ -81,7 +81,7 @@ services:
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       # `:?` rejects unset OR empty so a blank DB password (which the api's
-      # MCD_API_DATABASE__URL is built from) fails loudly rather than booting an
+      # MCD_API_DATABASE__PASSWORD is) fails loudly rather than booting an
       # unauthenticated/unconnectable DB.
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env, e.g. openssl rand -base64 32}"
       POSTGRES_DB: ${POSTGRES_DB}
@@ -111,7 +111,10 @@ services:
     logging: *bounded-logging
     command: ["alembic", "upgrade", "head"]
     environment:
-      MCD_API_DATABASE__URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      MCD_API_DATABASE__URL: postgresql+asyncpg://${POSTGRES_USER}@db:5432/${POSTGRES_DB}
+      # Apart from the URL, where an `@` or a `%XX` in it would be read as part of
+      # the URL; the API encodes it.
+      MCD_API_DATABASE__PASSWORD: "${POSTGRES_PASSWORD}"
       # The api service's game-port range and relay switch: a migration that
       # moves a server's game port picks from them, as the API's allocator does.
       MCD_API_PORTS__RANGE_START: "${MCD_API_PORTS__RANGE_START:-25565}"
@@ -410,8 +413,8 @@ services:
     environment:
       # An entry below with a LITERAL value is a pin this deployment owns, not a
       # default: setting that same MCD_API_* name in .env changes nothing,
-      # because what compose puts in the container wins. Those are DATABASE__URL
-      # (composed from the POSTGRES_* values), WEBUI__DIST_DIR and
+      # because what compose puts in the container wins. Those are DATABASE__URL and
+      # DATABASE__PASSWORD (from the POSTGRES_* values), WEBUI__DIST_DIR and
       # STORAGE__FS__ROOT (paths inside the image / the mounted volume),
       # STORAGE__OBJECT__ENDPOINT (the in-compose gateway),
       # STORAGE__OBJECT__SEAWEEDFS_VOLUME_URL (the in-compose volume server) and
@@ -422,7 +425,8 @@ services:
       # get one is the rule in CONFIGURATION.md Section 2, and
       # api/tests/test_compose_api_env_allow_list.py fails when this block and
       # that rule disagree.
-      MCD_API_DATABASE__URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      MCD_API_DATABASE__URL: postgresql+asyncpg://${POSTGRES_USER}@db:5432/${POSTGRES_DB}
+      MCD_API_DATABASE__PASSWORD: "${POSTGRES_PASSWORD}"
       # `:?` rejects unset OR empty so a blank signing key / worker credential
       # fails loudly here rather than slipping past the api's fail-fast.
       MCD_API_AUTH__TOKEN__SIGNING_KEY: "${MCD_API_AUTH__TOKEN__SIGNING_KEY:?set MCD_API_AUTH__TOKEN__SIGNING_KEY in .env, e.g. openssl rand -base64 48}"

@@ -9,10 +9,11 @@ import "strings"
 // before the domain; a raw IP, an unknown domain, or a multi-label prefix
 // returns ok=false (the caller drops it silently).
 //
-// baseDomain is matched case-insensitively and may carry a leading dot or not.
+// baseDomain is matched case-insensitively. The API, which hands it out, has
+// dropped any leading or trailing dot.
 func MatchSlug(serverAddress, baseDomain string) (slug string, ok bool) {
 	host := normalizeHost(serverAddress)
-	base := strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(baseDomain, "."), "."))
+	base := strings.ToLower(baseDomain)
 	if host == "" || base == "" {
 		return "", false
 	}
