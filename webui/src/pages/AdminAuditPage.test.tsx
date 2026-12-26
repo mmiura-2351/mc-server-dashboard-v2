@@ -328,6 +328,32 @@ describe("AdminAuditPage", () => {
     });
   });
 
+  it("announces what a filter found in one status line (#5891)", async () => {
+    signedInAs(ADMIN, [record()]);
+    renderApp({ path: "/admin/audit" });
+    const count = t("communitySettings.audit.count", { count: 1 });
+    const status = (await screen.findByText(count)).closest("p");
+    expect(status).toHaveRole("status");
+
+    signedInAs(ADMIN, []);
+    const filterBy = (operation: string) => {
+      fireEvent.change(
+        screen.getByLabelText(t("communitySettings.audit.filterOperation")),
+        { target: { value: operation } },
+      );
+      fireEvent.click(screen.getByText(t("communitySettings.audit.apply")));
+    };
+    // The second filter ends in the same words, and is announced as well.
+    for (const operation of ["server:start", "server:stop"]) {
+      filterBy(operation);
+      expect(status).toHaveTextContent(t("communitySettings.audit.loading"));
+      await waitFor(() =>
+        expect(status).toHaveTextContent(t("communitySettings.audit.empty")),
+      );
+    }
+    expect(status).toBeInTheDocument();
+  });
+
   it("rejects a non-UUID actor inline without issuing a request", async () => {
     signedInAs(ADMIN, [record()]);
 

@@ -2,6 +2,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api } from "../api/client.ts";
 import { apiPath } from "../api/path.ts";
+import { QueryStatus } from "../components/QueryStatus.tsx";
 import { t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
 import { useOnForbiddenRead } from "../permissions/useOnForbidden.ts";
@@ -126,17 +127,26 @@ function Loaded({ communityId }: { communityId: string }) {
         </button>
       </div>
 
-      {queryState.kind === "pending" ? (
-        <p className="sub">{t("communitySettings.audit.loading")}</p>
-      ) : /* Error only when there is nothing to show: a failed background
-           refetch keeps `data`, so the cached list keeps rendering. */
-      queryState.kind === "error" ? (
-        <p className="field-error">{t("communitySettings.audit.loadError")}</p>
-      ) : records.length === 0 ? (
-        <p className="sub">{t("communitySettings.audit.empty")}</p>
+      {/* Error only when there is nothing to show: a failed background refetch
+          keeps `data`, so the cached list keeps rendering. */}
+      {queryState.kind === "error" ? (
+        <p className="field-error" role="alert">
+          {t("communitySettings.audit.loadError")}
+        </p>
       ) : (
-        <AuditTable records={records} />
+        <QueryStatus
+          of={JSON.stringify([filters, offset])}
+          hidden={records.length > 0}
+        >
+          {/* The previous page stays while the next one loads. */}
+          {queryState.kind === "pending" || query.isPlaceholderData
+            ? t("communitySettings.audit.loading")
+            : records.length === 0
+              ? t("communitySettings.audit.empty")
+              : t("communitySettings.audit.count", { count: records.length })}
+        </QueryStatus>
       )}
+      {records.length > 0 && <AuditTable records={records} />}
 
       <AuditPaging
         offset={offset}

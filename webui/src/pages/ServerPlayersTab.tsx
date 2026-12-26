@@ -6,6 +6,7 @@ import { ApiError, api } from "../api/client.ts";
 import { attachmentsKeys, groupsKeys } from "../api/communityQueryKeys.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
+import { QueryStatus } from "../components/QueryStatus.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { formatDateTime } from "../format.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
@@ -196,12 +197,16 @@ function GroupsView({ communityId, serverId, can }: PlayersTabProps) {
   const attachedState = classifyQueryResult(attached);
 
   if (attachedState.kind === "pending") {
-    return <p className="sub">{t("players.loading")}</p>;
+    return <QueryStatus>{t("players.loading")}</QueryStatus>;
   }
   // Error only when there is nothing to show: a failed background refetch keeps
   // `data`, so the cached list keeps rendering.
   if (attachedState.kind === "error") {
-    return <p className="field-error">{t("players.loadError")}</p>;
+    return (
+      <p className="field-error" role="alert">
+        {t("players.loadError")}
+      </p>
+    );
   }
 
   const attachedGroups = attachedState.data;
@@ -247,9 +252,11 @@ function GroupsView({ communityId, serverId, can }: PlayersTabProps) {
           {communityState.kind === "pending" ? (
             // Until the community's groups resolve, the empty-state copy below
             // would misreport "no groups".
-            <p className="sub">{t("players.loading")}</p>
+            <QueryStatus>{t("players.loading")}</QueryStatus>
           ) : communityState.kind === "error" ? (
-            <p className="field-error">{t("players.loadError")}</p>
+            <p className="field-error" role="alert">
+              {t("players.loadError")}
+            </p>
           ) : candidates.length === 0 ? (
             <p className="sub">
               {communityGroups.length === 0
@@ -357,11 +364,13 @@ function SessionsView({
     <div className="card">
       <h2>{t("sessions.heading")}</h2>
       {queryState.kind === "pending" ? (
-        <p className="sub">{t("sessions.loading")}</p>
+        <QueryStatus>{t("sessions.loading")}</QueryStatus>
       ) : /* Error only when there is nothing to show: a failed background
            refetch keeps `data`, so the cached list keeps rendering. */
       queryState.kind === "error" ? (
-        <p className="field-error">{t("sessions.loadError")}</p>
+        <p className="field-error" role="alert">
+          {t("sessions.loadError")}
+        </p>
       ) : sessions.length === 0 ? (
         <p className="sub">
           {t(hasPrev ? "sessions.noMore" : "sessions.empty")}
