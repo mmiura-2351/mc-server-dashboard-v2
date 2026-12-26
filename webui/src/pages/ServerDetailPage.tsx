@@ -1794,15 +1794,6 @@ function cpuAllocationValid(value: string): boolean {
 interface ConfigRow {
   key: string;
   value: string;
-  // The original JSON value of this key as loaded from the server, preserved
-  // so an untouched row round-trips its exact type (e.g. an integer
-  // `snapshot_interval_seconds` stays a number) rather than being re-parsed
-  // from its display string. `undefined` for rows the user added.
-  original?: unknown;
-  // Set once the user edits this row's value, so a save reparses the string
-  // (or, for the MOTD and the level seed, sends it as text) instead of reusing
-  // `original`. A key-only rename does not set it.
-  edited?: boolean;
 }
 
 function toRows(config: Record<string, unknown>): ConfigRow[] {
@@ -1811,7 +1802,6 @@ function toRows(config: Record<string, unknown>): ConfigRow[] {
     .map(([key, value]) => ({
       key,
       value: typeof value === "string" ? value : JSON.stringify(value),
-      original: value,
     }));
 }
 
@@ -1827,20 +1817,23 @@ function systemManagedConfig(
   );
 }
 
-// The server.properties key of the world seed. The server reads it as text: a
-// whole 64-bit number is the seed, any other text is hashed into one. So it is
-// stored as text: parsed as a JavaScript number, a seed beyond 2^53 would be
-// rounded, and `1.0` would become `1`, each another world. Surrounding spaces
-// are trimmed: `Long.parseLong` refuses them, so a server that does not trim
-// the seed would hash a padded number.
+// The server.properties key of the world seed. The server reads a whole 64-bit
+// number as the seed and hashes any other text into one. Surrounding spaces are
+// trimmed: `Long.parseLong` refuses them, so a server that does not trim the
+// seed would hash a padded number.
 const LEVEL_SEED_KEY = "level-seed";
 
-// Parse a value-input string with JSON-value semantics: a valid JSON literal
-// (number / boolean / null / object / array) keeps that type, anything else
-// (including a bare word like `hard`) stays a string. So `12` round-trips as a
-// number and the API's non-bool-int cadence key (snapshot_interval_seconds) is
-// not sent as a string → no spurious 422.
-function parseConfigValue(value: string): unknown {
+// The config keys of the dashboard's own settings, which the API takes as
+// numbers. Every other key is a server.properties override, which is text.
+const NUMBER_CONFIG_KEYS = new Set([
+  "snapshot_interval_seconds",
+  MEMORY_LIMIT_KEY,
+  CPU_ALLOCATION_KEY,
+]);
+
+// The number a row of such a key holds. Text that is no JSON value is sent as
+// typed, and the API refuses it.
+function parseNumberValue(value: string): unknown {
   try {
     return JSON.parse(value);
   } catch {
@@ -1881,17 +1874,11 @@ function fromRows(rows: ConfigRow[]): Record<string, unknown> {
     if (trimmed.length === 0) {
       continue;
     }
-    // An untouched loaded row keeps its original typed value; an edited or new
-    // row is parsed from its display string, except the MOTD, whose editor's
-    // text is stored as written, and the level seed, stored as trimmed text.
-    out[trimmed] =
-      row.edited !== true && "original" in row
-        ? row.original
-        : trimmed === MOTD_KEY
-          ? row.value
-          : trimmed === LEVEL_SEED_KEY
-            ? row.value.trim()
-            : parseConfigValue(row.value);
+    out[trimmed] = NUMBER_CONFIG_KEYS.has(trimmed)
+      ? parseNumberValue(row.value)
+      : trimmed === LEVEL_SEED_KEY
+        ? row.value.trim()
+        : row.value;
   }
   return out;
 }
@@ -2503,17 +2490,8 @@ function ConfigEditor({
   serverName: string;
   onChange: (rows: ConfigRow[]) => void;
 }) {
-  // Only mark a row edited when its VALUE changes: a key-only rename must not
-  // re-parse the display string, or a stored "12" (string) would be saved as
-  // the number 12.
   const update = (i: number, patch: Partial<ConfigRow>) =>
-    onChange(
-      rows.map((r, j) =>
-        j === i
-          ? { ...r, ...patch, edited: r.edited === true || "value" in patch }
-          : r,
-      ),
-    );
+    onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   return (
     <div className="field config-editor">
       <span>{t("serverDetail.settings.config")}</span>

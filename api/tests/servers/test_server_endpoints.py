@@ -2275,11 +2275,9 @@ def test_update_at_size_bound_is_accepted(body_credential: dict[str, str]) -> No
     assert resp.status_code == 200
 
 
-# The bound holds for the config the row stores: one that is past
-# it once the memory limit is added, or once jsonb prints each 1e300 with its
-# 301 digits, is refused.
+# The bound holds for the config the row stores: one that is past it once the
+# memory limit is added is refused.
 _AT_BOUND_AS_SENT = {"k": "a" * (MAX_CONFIG_BYTES - len('{"k": ""}'))}
-_AS_JSONB_READS = {"k": [1e300] * 300}
 
 
 @pytest.mark.parametrize(
@@ -2289,7 +2287,6 @@ _AS_JSONB_READS = {"k": [1e300] * 300}
         pytest.param(
             {"config": _AT_BOUND_AS_SENT, "memory_limit_mb": 2048}, id="alias"
         ),
-        pytest.param({"config": _AS_JSONB_READS}, id="jsonb"),
     ],
 )
 def test_create_of_a_config_stored_past_the_bound_is_422_too_large(
@@ -2318,17 +2315,8 @@ def test_create_of_a_config_stored_past_the_bound_is_422_too_large(
     assert uow.servers.by_id == {}
 
 
-@pytest.mark.parametrize(
-    "fields",
-    [
-        pytest.param(
-            {"config": _AT_BOUND_AS_SENT, "memory_limit_mb": 2048}, id="alias"
-        ),
-        pytest.param({"config": _AS_JSONB_READS}, id="jsonb"),
-    ],
-)
 def test_update_to_a_config_stored_past_the_bound_is_422_too_large(
-    fields: dict[str, object], body_credential: dict[str, str]
+    body_credential: dict[str, str],
 ) -> None:
     community = uuid.uuid4()
     server = _server_entity(community_id=community)
@@ -2337,7 +2325,7 @@ def test_update_to_a_config_stored_past_the_bound_is_422_too_large(
     app = _app(member=True, allow=True, update=_real_update(uow))
     resp = _client(app).patch(
         f"/api/communities/{community}/servers/{server.id.value}",
-        json=fields,
+        json={"config": _AT_BOUND_AS_SENT, "memory_limit_mb": 2048},
         headers=body_credential,
     )
     assert resp.status_code == 422, resp.text

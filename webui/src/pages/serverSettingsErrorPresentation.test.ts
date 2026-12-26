@@ -5,8 +5,7 @@ import { describe, expect, it } from "vitest";
 import { serverSettingsErrorPresentation } from "./serverSettingsErrorPresentation.ts";
 
 describe("serverSettingsErrorPresentation", () => {
-  // Each reason names what to change. This editor reads every value as JSON, so
-  // all three config-blob rules are reachable from a row.
+  // Each reason names what to change.
   it.each([
     ["config_changed", "serverDetail.error.configChanged"],
     ["server_not_stopped", "serverDetail.error.notStopped"],

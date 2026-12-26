@@ -563,11 +563,12 @@ rather than passing through to `server.properties` — and a create/update carry
 one is rejected with `422` `retired_config_key`. The backup cadence is a
 first-class `backup` schedule (Section 8), the only cadence mechanism.
 
-**`level-seed` is text** (issue #5820). The server reads the world seed as text, and
-a browser would round one that is a JSON number above 2^53 and send it back changed.
-So a create, an update and an import store a `level-seed` sent as a number as its
-digits in a string. A number that a row already holds is read as text too, and the
-next write of the row's `config` stores it so.
+**Overrides are text** (issues #5820, #5845). Every key but `snapshot_interval_seconds`,
+`memory_limit_mb` and `cpu_millis` holds a string, as `server.properties` is text. A
+create, an update and an import store any other value as its JSON text: `true` as
+`"true"`, an object as compact JSON. What a row already holds is read as text the same
+way, and the next write of the row's `config` stores it so. So a browser, which would
+round a `level-seed` that is a JSON number above 2^53, sends back what it read.
 
 **`config` bounds.** Beyond the individual keys, the blob as a whole is bounded
 before it is staged: a create or an update carrying a `config` that breaks one of
@@ -585,7 +586,7 @@ rules: the request rule refuses it, like a NUL, as `422 validation_error`
 |---|---|---|
 | `config_invalid_shape` | The top level must be a JSON object, and the blob may not nest deeper than **8** (`MAX_CONFIG_DEPTH`). Depth counts the innermost value: a scalar is depth 1 and every enclosing object or array adds one, so a flat blob of scalar overrides is depth 2, and a blob at exactly the cap is still accepted. Every number must be finite: `NaN`, `Infinity` and `-Infinity`, and a number too large for a double such as `1e999`, are no JSON value the column stores (#4521) | Send an object rather than an array or a scalar; flatten the value that nests deeper; send a finite number |
 | `config_null_value` | No value anywhere in the blob may be JSON `null` — a `null` is never a meaningful `server.properties`-style value, and it is the shape a key-presence smuggle exploited | Give the key a real value, or remove the key |
-| `config_too_large` | The blob's JSON serialization, measured in UTF-8 bytes (not the request body), may not exceed **64 KiB** (`MAX_CONFIG_BYTES`); exactly 64 KiB is accepted. It is measured so that a server's export imports again on any deployment whose default memory limit is under 10,000,000 MiB (issue #5082): with the `memory_limit_mb` alias merged, without the system-written JAR keys the row holds, which an export leaves out (a request that sends them is measured with them), and with each number as the `jsonb` column reads it back. That column prints a number with every digit, so a float from 1e16 up reads back as an integer: `1e300` takes 301 digits. The `memory_limit_mb` entry counts as 7 digits, the built-in 1 TiB ceiling's, or as many as it has when that is more, and a blob without one counts it all the same: an import adds the deployment's default memory limit to a blob without one, and drops one the deployment refuses, and neither then changes the measure. A blob without a memory limit is therefore at most 65,508 bytes as stored. A default of 10,000,000 MiB or more has 8 digits and counts as it is: on a deployment with one, a create, or an import of a blob without a memory limit, can be refused for the digits past 7 | Shorten or remove values until the blob fits |
+| `config_too_large` | The blob's JSON serialization, measured in UTF-8 bytes (not the request body), may not exceed **64 KiB** (`MAX_CONFIG_BYTES`); exactly 64 KiB is accepted. It is measured so that a server's export imports again on any deployment whose default memory limit is under 10,000,000 MiB (issue #5082): with each override as the text it is stored as, with the `memory_limit_mb` alias merged, and without the system-written JAR keys the row holds, which an export leaves out (a request that sends them is measured with them). The `memory_limit_mb` entry counts as 7 digits, the built-in 1 TiB ceiling's, or as many as it has when that is more, and a blob without one counts it all the same: an import adds the deployment's default memory limit to a blob without one, and drops one the deployment refuses, and neither then changes the measure. A blob without a memory limit is therefore at most 65,508 bytes as stored. A default of 10,000,000 MiB or more has 8 digits and counts as it is: on a deployment with one, a create, or an import of a blob without a memory limit, can be refused for the digits past 7 | Shorten or remove values until the blob fits |
 
 **A `null` `config`, and how to clear one (issue #3063).** The two routes read
 a top-level `"config": null` differently, by owner decision. The update PATCH

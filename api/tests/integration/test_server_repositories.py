@@ -158,7 +158,7 @@ async def test_create_then_read_back(engine: AsyncEngine) -> None:
         mc_edition="java",
         mc_version="1.21.1",
         server_type="paper",
-        config={"motd": "hi", "max-players": 20},
+        config={"motd": "hi", "max-players": "20"},
     )
 
     async with ServersUnitOfWork(factory) as uow:
@@ -166,7 +166,7 @@ async def test_create_then_read_back(engine: AsyncEngine) -> None:
         listed = await uow.servers.list_for_community(CommunityId(community_id))
 
     assert loaded is not None
-    assert loaded.config == {"motd": "hi", "max-players": 20}
+    assert loaded.config == {"motd": "hi", "max-players": "20"}
     assert loaded.observed_at is None
     assert loaded.assigned_worker_id is None
     assert [s.id for s in listed] == [created.id]
@@ -385,7 +385,7 @@ def _updater(
     )
 
 
-async def test_a_level_seed_stored_as_a_number_is_read_as_text(
+async def test_an_override_stored_as_a_number_is_read_as_text(
     engine: AsyncEngine,
 ) -> None:
     community_id = await _seed_community(engine)

@@ -1052,9 +1052,8 @@ export interface paths {
          *     one asked for either, the whole edit is refused, 409 ``config_changed`` with nothing
          *     changed, so it does not undo the edit that made it so: read the server again and
          *     start from what it holds. The system-written ``resolved_jar_*`` keys are left out of
-         *     the comparison, and numbers are compared as doubles. Without ``expected_config`` the
-         *     config is replaced whatever it holds. ``expected_config`` without ``config`` is a
-         *     422 validation error.
+         *     the comparison. Without ``expected_config`` the config is replaced whatever it
+         *     holds. ``expected_config`` without ``config`` is a 422 validation error.
          *
          *     **Error precedence.** Validation runs first: config-bounds (``config_too_large`` /
          *     ``config_invalid_shape`` / ``config_null_value``), a retired config key
