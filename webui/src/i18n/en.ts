@@ -1917,6 +1917,10 @@ export const en = {
   "communitySettings.audit.colOutcome": "Outcome",
   "communitySettings.audit.colTarget": "Target",
   "communitySettings.audit.systemActor": "(system)",
+  "communitySettings.audit.details": "{time}, details",
+  "communitySettings.audit.operationCode": "Operation code",
+  "communitySettings.audit.filterByActor": "Filter by this actor",
+  "communitySettings.audit.filterByOperation": "Filter by this operation",
   "communitySettings.audit.prev": "Previous",
   "communitySettings.audit.next": "Next",
   // Human-readable labels for the audit `operation` codes (the
