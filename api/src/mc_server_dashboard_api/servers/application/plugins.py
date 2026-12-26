@@ -63,6 +63,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
 )
 from mc_server_dashboard_api.servers.domain.file_store import FileStore
 from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
+    HeldLifecycleLock,
     LifecycleLock,
     NullLifecycleLock,
 )
@@ -71,11 +72,13 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     PluginSide,
     PluginSource,
     ServerPlugin,
+    before_change,
     content_dir_for_server_type,
     current_working_set_path,
     is_geyser_plugin,
     loader_type_for_server_type,
     modrinth_loader_for_server_type,
+    row_before_change,
     sanitize_plugin_filename,
     strip_disabled_suffix,
     working_set_path,
@@ -377,6 +380,174 @@ async def undo_on_failure(
         await undo()
         await uow.commit()
         raise answer
+
+
+@contextlib.asynccontextmanager
+async def owing_files(uow: UnitOfWork, plugin: ServerPlugin) -> AsyncIterator[None]:
+    """Clear the ``previous`` of a committed ``plugin`` once the block is done.
+
+    The block runs the change's step on the jar's file. One that fails has taken the row
+    back, ``previous`` included (:func:`undo_on_failure`), except for a jar missing
+    from the cache, where the change stands. A process killed in the block leaves
+    ``previous`` set, and :func:`settle_owed_changes` ends the change.
+    """
+
+    try:
+        yield
+    except PluginCacheBlobNotFoundError:
+        await _clear_previous(uow, plugin)
+        raise
+    await _clear_previous(uow, plugin)
+
+
+async def _clear_previous(uow: UnitOfWork, plugin: ServerPlugin) -> None:
+    if plugin.previous is None:
+        return
+    plugin.previous = None
+    try:
+        await uow.plugins.update(plugin)
+        await uow.commit()
+    except Exception:
+        # The row and the file agree, so settling the change later only clears it.
+        _LOG.warning(
+            "could not record that a plugin's change is done",
+            exc_info=True,
+            extra={"server_id": str(plugin.server_id.value)},
+        )
+
+
+async def settle_owed_changes(
+    lock: HeldLifecycleLock,
+    *,
+    uow: UnitOfWork,
+    file_store: FileStore,
+    now: dt.datetime,
+    community_id: CommunityId,
+    server: Server,
+) -> None:
+    """End the plugin changes that a killed process left between row and file.
+
+    Such a plugin has its ``previous`` set. As :func:`undo_on_failure` does, this reads
+    the working set back: a change whose step landed keeps its row, and the file the
+    plugin had before is deleted; any other is taken back, an install by removing its
+    row, a move with the copy it left, so a repeat of the request converges. The plugin
+    cache is not asked.
+
+    Inside the caller's unit of work and lifecycle lock. Nothing on a server that is not
+    quiescent, whose Worker's snapshot would publish over it. A store outage raises, and
+    what is still owed stays so.
+    """
+
+    if not server.is_quiescent():
+        return
+    for plugin in await uow.plugins.list_for_server(server.id):
+        if plugin.previous is None:
+            continue
+        old = row_before_change(plugin)
+        path = current_working_set_path(plugin)
+        old_path = current_working_set_path(old) if old is not None else None
+        landed = await _step_landed(
+            file_store,
+            community_id=community_id,
+            plugin=plugin,
+            path=path,
+            old=old,
+            old_path=old_path,
+        )
+        await lock.ensure_held()
+        if landed:
+            if old_path is not None and old_path != path:
+                with contextlib.suppress(ServerFileNotFoundError):
+                    await file_store.delete_file(
+                        community_id=community_id,
+                        server_id=server.id,
+                        rel_path=old_path,
+                    )
+            plugin.previous = None
+            await uow.plugins.update(plugin)
+        elif old is not None:
+            if path is not None and path != old_path:
+                await _delete_moved_copy(
+                    file_store,
+                    community_id=community_id,
+                    plugin=plugin,
+                    path=path,
+                    moved_from=old_path,
+                )
+            await uow.plugins.update(old)
+        else:
+            await uow.plugins.delete(plugin.id)
+            if is_geyser_plugin(plugin):
+                await release_bedrock_port_if_no_geyser(uow, server=server, now=now)
+        await uow.commit()
+        _LOG.info(
+            "%s a change of plugin %r that a killed process had left unfinished",
+            "finished" if landed else "took back",
+            plugin.display_name,
+            extra={"server_id": str(server.id.value)},
+        )
+
+
+async def _delete_moved_copy(
+    file_store: FileStore,
+    *,
+    community_id: CommunityId,
+    plugin: ServerPlugin,
+    path: str,
+    moved_from: str | None,
+) -> None:
+    """Delete the copy of the jar at ``path`` that a cut-off rename left, if any.
+
+    The object backend renames by a copy and a delete.
+    """
+
+    try:
+        await refuse_what_is_in_the_way(
+            file_store,
+            community_id=community_id,
+            server_id=plugin.server_id,
+            rel_path=path,
+            sha256=plugin.sha256,
+            moved_from=moved_from,
+        )
+        await file_store.delete_file(
+            community_id=community_id, server_id=plugin.server_id, rel_path=path
+        )
+    except (PluginJarNameTakenError, ServerFileNotFoundError):
+        pass  # another file, or none
+
+
+async def _step_landed(
+    file_store: FileStore,
+    *,
+    community_id: CommunityId,
+    plugin: ServerPlugin,
+    path: str | None,
+    old: ServerPlugin | None,
+    old_path: str | None,
+) -> bool:
+    """Whether the file step of the change that ``plugin`` owes landed.
+
+    An install or an update wrote the jar at ``path``, which is told by its bytes. Any
+    other change moved, wrote or removed the same jar (:func:`reconciled`).
+    """
+
+    if path is not None and (old is None or old.sha256 != plugin.sha256):
+        return plugin.sha256 is not None and await holds_jar(
+            file_store,
+            community_id=community_id,
+            server_id=plugin.server_id,
+            rel_path=path,
+            sha256=plugin.sha256,
+        )
+    return await reconciled(
+        file_store,
+        community_id=community_id,
+        server_id=plugin.server_id,
+        clean_path=strip_disabled_suffix(plugin.rel_path),
+        current_path=old_path,
+        desired_path=path,
+    )
 
 
 async def _read_back(landed: Callable[[], Awaitable[bool]]) -> bool:
@@ -706,6 +877,14 @@ class InstallPlugin:
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
                 server = await _load(self.uow, community_id, server_id)
+                await settle_owed_changes(
+                    lock,
+                    uow=self.uow,
+                    file_store=self.file_store,
+                    now=self.clock.now(),
+                    community_id=community_id,
+                    server=server,
+                )
                 rel_path = await self._installable_path(server, filename)
                 loader_type = loader_type_for_server_type(server.server_type)
 
@@ -760,6 +939,8 @@ class InstallPlugin:
                     side=side,
                     mod_sides=manifest.mod_sides,
                 )
+                if working_set_present(enabled=True, side=side):
+                    plugin.previous = before_change(plugin, None)
                 bedrock_port = server.bedrock_port
                 await self.uow.plugins.add(plugin)
                 # A Geyser jar allocates the server's public UDP port in the same
@@ -781,23 +962,26 @@ class InstallPlugin:
                 # working-set jar with no row, and a failed write takes the row
                 # back out unless the jar landed.
                 if working_set_present(enabled=True, side=side):
-                    async with undo_on_failure(
-                        self.uow,
-                        lambda: withdraw_install(
+                    async with (
+                        owing_files(self.uow, plugin),
+                        undo_on_failure(
                             self.uow,
-                            server=server,
-                            plugin_id=plugin.id,
-                            bedrock_port=bedrock_port,
-                            now=now,
-                        ),
-                        landed=lambda: holds_jar(
-                            self.file_store,
-                            community_id=community_id,
+                            lambda: withdraw_install(
+                                self.uow,
+                                server=server,
+                                plugin_id=plugin.id,
+                                bedrock_port=bedrock_port,
+                                now=now,
+                            ),
+                            landed=lambda: holds_jar(
+                                self.file_store,
+                                community_id=community_id,
+                                server_id=server_id,
+                                rel_path=rel_path,
+                                sha256=sha256,
+                            ),
                             server_id=server_id,
-                            rel_path=rel_path,
-                            sha256=sha256,
                         ),
-                        server_id=server_id,
                     ):
                         # ``<content dir>/<filename>``: one level deep, under a
                         # name the route bounds to the plugin rule's 246 bytes,
@@ -826,7 +1010,9 @@ class InstallPlugin:
             raise server.not_quiescent_error(ServerFilesUnsettledError)
         rel_path = f"{content_dir}/{filename}"
         self.file_store.validate_rel_path(rel_path)
-        if await self.uow.plugins.get_by_rel_path(server.id, rel_path) is not None:
+        existing = await self.uow.plugins.get_by_rel_path(server.id, rel_path)
+        # A row that owes its file is settled under the lock, before the check there.
+        if existing is not None and existing.previous is None:
             raise PluginAlreadyExistsError(rel_path)
         return rel_path
 
@@ -845,6 +1031,9 @@ class RemovePlugin:
     that delete landed after all, and a repeat converges. A failed commit after the
     delete leaves the row without its jar until a repeat, which finds the jar gone
     and deletes the row.
+
+    A plugin with an owed change (:func:`settle_owed_changes`) may have the jar it had
+    before beside its own, or in place of it, so both names go.
     """
 
     uow: UnitOfWork
@@ -872,43 +1061,51 @@ class RemovePlugin:
                 if plugin is None:
                     raise PluginNotFoundError(str(plugin_id.value))
 
-                rel_path = plugin.rel_path
+                rel_paths = [plugin.rel_path]
+                if plugin.previous is not None and (old := row_before_change(plugin)):
+                    rel_paths.append(old.rel_path)
                 # The jar delete and the commit behind it rely on the lifecycle
                 # lock.
                 await lock.ensure_held()
                 # The jar goes before the row (see the docstring).
-                try:
-                    await self.file_store.delete_file(
-                        community_id=community_id,
-                        server_id=server_id,
-                        rel_path=rel_path,
-                    )
-                except ServerFileNotFoundError:
-                    pass  # jar already gone
-                except ServerFileStorageUnavailableError:
-                    if not await _read_back(
-                        lambda: reconciled(
-                            self.file_store,
-                            community_id=community_id,
-                            server_id=server_id,
-                            clean_path=rel_path,
-                            current_path=rel_path,
-                            desired_path=None,
-                        )
-                    ):
-                        raise
-                    _LOG.warning(
-                        "the store answered a plugin's jar delete with an outage, "
-                        "but the jar is gone; the removal goes on",
-                        exc_info=True,
-                        extra={"server_id": str(server_id.value)},
-                    )
+                for rel_path in dict.fromkeys(rel_paths):
+                    await self._delete_jar(community_id, server_id, rel_path)
                 await self.uow.plugins.delete(plugin_id)
                 if is_geyser_plugin(plugin):
                     await release_bedrock_port_if_no_geyser(
                         self.uow, server=server, now=self.clock.now()
                     )
                 await self.uow.commit()
+
+    async def _delete_jar(
+        self, community_id: CommunityId, server_id: ServerId, rel_path: str
+    ) -> None:
+        try:
+            await self.file_store.delete_file(
+                community_id=community_id,
+                server_id=server_id,
+                rel_path=rel_path,
+            )
+        except ServerFileNotFoundError:
+            pass  # jar already gone
+        except ServerFileStorageUnavailableError:
+            if not await _read_back(
+                lambda: reconciled(
+                    self.file_store,
+                    community_id=community_id,
+                    server_id=server_id,
+                    clean_path=rel_path,
+                    current_path=rel_path,
+                    desired_path=None,
+                )
+            ):
+                raise
+            _LOG.warning(
+                "the store answered a plugin's jar delete with an outage, "
+                "but the jar is gone; the removal goes on",
+                exc_info=True,
+                extra={"server_id": str(server_id.value)},
+            )
 
 
 @dataclass(frozen=True)
@@ -941,6 +1138,14 @@ class TogglePlugin:
                 server = await _load(self.uow, community_id, server_id)
                 if not server.is_quiescent():
                     raise server.not_quiescent_error(ServerFilesUnsettledError)
+                await settle_owed_changes(
+                    lock,
+                    uow=self.uow,
+                    file_store=self.file_store,
+                    now=self.clock.now(),
+                    community_id=community_id,
+                    server=server,
+                )
 
                 plugin = await self.uow.plugins.get_by_id(server_id, plugin_id)
                 if plugin is None:
@@ -969,6 +1174,8 @@ class TogglePlugin:
                 plugin.enabled = enable
                 plugin.rel_path = new_path if new_path is not None else clean_path
                 plugin.updated_at = self.clock.now()
+                if new_path != current_path:
+                    plugin.previous = before_change(plugin, previous)
                 await self.uow.plugins.update(plugin)
                 # The commit and the reconcile behind it rely on the lifecycle lock.
                 await lock.ensure_held()
@@ -976,18 +1183,19 @@ class TogglePlugin:
                 # After the commit, so a commit failure does not leave the file
                 # diverged from the row; a failed reconcile puts the row back
                 # unless it landed.
-                await _reconcile_or_take_back(
-                    self.uow,
-                    lambda: self.uow.plugins.update(previous),
-                    file_store=self.file_store,
-                    cache=self.cache,
-                    community_id=community_id,
-                    server_id=server_id,
-                    sha256=plugin.sha256,
-                    clean_path=clean_path,
-                    current_path=current_path,
-                    desired_path=new_path,
-                )
+                async with owing_files(self.uow, plugin):
+                    await _reconcile_or_take_back(
+                        self.uow,
+                        lambda: self.uow.plugins.update(previous),
+                        file_store=self.file_store,
+                        cache=self.cache,
+                        community_id=community_id,
+                        server_id=server_id,
+                        sha256=plugin.sha256,
+                        clean_path=clean_path,
+                        current_path=current_path,
+                        desired_path=new_path,
+                    )
                 return plugin
 
 
@@ -1033,6 +1241,14 @@ class SetPluginSide:
                     )
                 if not server.is_quiescent():
                     raise server.not_quiescent_error(ServerFilesUnsettledError)
+                await settle_owed_changes(
+                    lock,
+                    uow=self.uow,
+                    file_store=self.file_store,
+                    now=self.clock.now(),
+                    community_id=community_id,
+                    server=server,
+                )
 
                 plugin = await self.uow.plugins.get_by_id(server_id, plugin_id)
                 if plugin is None:
@@ -1065,6 +1281,8 @@ class SetPluginSide:
                     desired_path if desired_path is not None else clean_path
                 )
                 plugin.updated_at = self.clock.now()
+                if desired_path != current_path:
+                    plugin.previous = before_change(plugin, previous)
                 await self.uow.plugins.update(plugin)
                 # The commit and the reconcile behind it rely on the lifecycle lock.
                 await lock.ensure_held()
@@ -1072,18 +1290,19 @@ class SetPluginSide:
                 # After the commit, so a commit failure does not leave the file
                 # diverged from the row; a failed reconcile puts the row back
                 # unless it landed.
-                await _reconcile_or_take_back(
-                    self.uow,
-                    lambda: self.uow.plugins.update(previous),
-                    file_store=self.file_store,
-                    cache=self.cache,
-                    community_id=community_id,
-                    server_id=server_id,
-                    sha256=plugin.sha256,
-                    clean_path=clean_path,
-                    current_path=current_path,
-                    desired_path=desired_path,
-                )
+                async with owing_files(self.uow, plugin):
+                    await _reconcile_or_take_back(
+                        self.uow,
+                        lambda: self.uow.plugins.update(previous),
+                        file_store=self.file_store,
+                        cache=self.cache,
+                        community_id=community_id,
+                        server_id=server_id,
+                        sha256=plugin.sha256,
+                        clean_path=clean_path,
+                        current_path=current_path,
+                        desired_path=desired_path,
+                    )
                 return plugin
 
     async def _keep_jar(

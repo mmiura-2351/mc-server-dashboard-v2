@@ -1027,6 +1027,7 @@ by the `plugin:read` / `plugin:manage` permission codes (Appendix A).
 | `side` | text | `server` / `client` / `both` (CHECK enum). NOT NULL, server default `both` (the safe default — a `both` jar is present everywhere). Governs working-set presence: only a jar with side in {`server`, `both`} deploys to the running server; a `client`-only jar is tracked and cached but never placed. Paper plugins are always `server` (Paper/Bukkit plugins are server-side only; a Paper server accepts no other value) |
 | `mod_sides` | jsonb nullable | `{mod id: "server" / "client" / "both"}`: for each mod in a Fabric jar, its own and the nested ones, the side that its own `environment` names, read at ingest; empty when all are for both. A mod nested in one for a single side has that side, and one with copies for different sides is `both`. `side` can differ from the jar's, since Modrinth or a user sets it. Fabric Loader skips a mod outside its `environment` before it reads the jars nested in it. So where that is the jar's own mod, the plugin does not load: its `dependencies` and `breaks` do not count. What a skipped mod declares or nests does not count there either; its own id and version still meet a dependency when no mod that the loader reads has that id (#5636). NULL is not known: a row written before `0064`, until its jar is re-ingested, or a jar of another loader. Such a jar counts on both sides, but does not hide a skipped mod's id, and a `breaks` on an id that only such jars have is judged by every copy there, the skipped ones too |
 | `catalog_dependencies` | jsonb nullable | the **required** and **incompatible** Modrinth catalog dependencies of the selected version, keyed by project id: `[{project_id, required, slug, title}]` for a required one, and `incompatible` in place of `required` for the other. An incompatible one is a conflict in the checklist. A different namespace from the manifest `dependencies`, which many popular mods leave empty; local uploads carry none |
+| `previous` | jsonb nullable | what a change of the plugin still owes its file: `{"row": {field: value}}`, the values that the change replaced, or `{"row": null}` for an install (#5812). It commits with the changed row and is cleared by a commit of its own once the file step is done. NULL owes nothing. See "A change cut off by a kill" below |
 | `created_at` / `updated_at` | timestamptz | |
 
 Constraints: `UNIQUE(server_id, rel_path)` (`uq_server_plugin_server_rel`) — one
@@ -1108,6 +1109,24 @@ The one failure that is not undone is a jar missing from the content-addressed
 cache as well: no retry can bring its bytes back, so the change stands and
 enable, disable and side change answer `409 plugin_jar_missing` (#3437,
 Section 9).
+
+**A change cut off by a kill** (#5812). An API killed between the row's commit
+and the end of the file step cannot take the row back, and leaves `previous`
+set. The change is then ended as above, by what the working set holds: when the
+new jar is in place, or the move or delete is done, the row stays and the file
+that the plugin had before is deleted; otherwise the row from `previous` comes
+back, or the row of an install goes, with the Bedrock port of a Geyser. The
+plugin cache is not read, so a jar missing there changes nothing, and a catalog
+plugin keeps its source either way. The GC keeps the jar that `previous` names.
+What ends it, under the server's lifecycle lock, is whichever comes first:
+
+- the pass at the API's start, or a start of the server, which finish a restore
+  too (`restore_incomplete` above). A start that cannot do it answers
+  `503 seed_failed`;
+- the next install, update, enable, disable or side change on the server;
+- the steps after a restore's publish, before they reconcile the rows: the
+  restored files decide, and no `previous` outlives a restore;
+- an uninstall of the plugin, which deletes the jar under both names.
 
 **A removal deletes the jar first, then the row** (#3317), the reverse of the
 order above, so it never leaves a jar that no row describes. A store outage on
