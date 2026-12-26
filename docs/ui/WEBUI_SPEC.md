@@ -2197,7 +2197,10 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   version, source badge (`modrinth` / `local`), status pill
   (enabled / disabled), size, and — for mod loaders only — a **Side** column
   (`both` / `server` / `client`), editable with `plugin:manage`
-  (`POST …/plugins/{id}/side`). An empty list shows a "none installed" row.
+  (`POST …/plugins/{id}/side`). A side picked there is sent by an **Apply**
+  button, which the row shows while the pick differs from the saved side: an
+  arrow key on the closed select changes the pick at every press (#5888). The
+  focus then goes back to the select. An empty list shows a "none installed" row.
 - Per-row actions (`plugin:manage`): enable / disable
   (`POST …/plugins/{id}/enable` · `/disable`), update to the offered catalog
   version (`POST …/plugins/{id}/update`), remove (`DELETE …/plugins/{id}`, plain
@@ -2493,6 +2496,13 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   `aria-required`. A field whose `<label>` also wraps its error has an
   `aria-label`, or the error would become part of the field's name. The shared
   piece is `FieldError.tsx`.
+- **Outcome of a read.** The Browse Modrinth dialog, the wizard's
+  modpack search, the Dependencies panel, the dependency plan and the audit log
+  each have a `role="status"` line that stays mounted from the loading text to
+  the outcome: empty, or a count, visually hidden where the page itself shows
+  what was found. The list is no live region.
+  Their load error is a `role="alert"`; the plan's is not, because its toast
+  announces it. The shared piece is `QueryStatus.tsx`.
 - **Database outages.** A 503 `database_unavailable`, which any request can
   answer while the API's database is down ([`AUTH_API.md`](../app/AUTH_API.md)
   Section 2), has one shared message that names the database and asks to try

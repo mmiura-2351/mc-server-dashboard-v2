@@ -1399,6 +1399,71 @@ def test_memory_limit_default_equal_to_max_is_accepted(
     assert settings.memory_limit.max_mb == 4096
 
 
+@pytest.mark.parametrize(
+    ("section", "key", "value"),
+    [
+        ("server", "public_base_url", "mc.example.com"),
+        ("server", "public_base_url", "http//mc.example.com"),
+        ("server", "public_base_url", "https://mc.example.com/dashboard"),
+        ("server", "public_base_url", "https://mc.example.com:99999"),
+        ("server", "data_plane_base_url", "10.0.0.5:8000"),
+        ("server", "data_plane_base_url", "api:8000"),
+        ("server", "data_plane_base_url", "not a url"),
+        ("relay", "base_domain", "*.mc.example.com"),
+        ("relay", "base_domain", "https://mc.example.com"),
+        ("relay", "base_domain", "mc.example.com:25565"),
+        ("control", "worker_credential", "合言葉"),
+        ("relay", "credential", "pässwörd"),
+    ],
+)
+def test_an_address_or_credential_that_cannot_work_is_refused_by_name(
+    monkeypatch: pytest.MonkeyPatch, section: str, key: str, value: str
+) -> None:
+    monkeypatch.setenv(f"MCD_API_{section}__{key}".upper(), value)
+
+    with pytest.raises(ValidationError) as excinfo:
+        load_settings(None)
+
+    line = describe_settings_error(excinfo.value)
+    assert line.startswith(f"{section}.{key}: ")
+    if "credential" in key:
+        assert value not in line
+
+
+@pytest.mark.parametrize(
+    ("section", "key", "value", "loaded"),
+    [
+        (
+            "server",
+            "public_base_url",
+            "https://mc.example.com/",
+            "https://mc.example.com",
+        ),
+        ("server", "data_plane_base_url", "http://api:8000", "http://api:8000"),
+        (
+            "server",
+            "data_plane_base_url",
+            "http://[fd00::5]:8000",
+            "http://[fd00::5]:8000",
+        ),
+        ("relay", "base_domain", ".mc.example.com", "mc.example.com"),
+        ("relay", "base_domain", "MC.Example.com.", "MC.Example.com"),
+    ],
+)
+def test_an_address_loads_as_an_origin_or_a_bare_hostname(
+    monkeypatch: pytest.MonkeyPatch,
+    section: str,
+    key: str,
+    value: str,
+    loaded: str,
+) -> None:
+    monkeypatch.setenv(f"MCD_API_{section}__{key}".upper(), value)
+
+    settings = getattr(load_settings(None), section)
+
+    assert getattr(settings, key) == loaded
+
+
 def test_effective_data_plane_base_url_falls_back_to_public_base_url(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
