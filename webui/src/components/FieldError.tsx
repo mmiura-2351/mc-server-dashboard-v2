@@ -14,22 +14,16 @@ export interface FormError<Field extends string> {
 export function FieldError({
   id,
   as: Tag = "span",
-  className,
+  className = "field-error",
   children,
 }: {
   id: string;
-  as?: "span" | "p";
+  as?: "span" | "p" | "div";
   className?: string;
   children: ReactNode;
 }) {
   return (
-    <Tag
-      id={id}
-      className={
-        className === undefined ? "field-error" : `field-error ${className}`
-      }
-      role="alert"
-    >
+    <Tag id={id} className={className} role="alert">
       {children}
     </Tag>
   );

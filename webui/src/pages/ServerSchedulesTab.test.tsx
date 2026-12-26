@@ -1504,6 +1504,11 @@ describe("ServerSchedulesTab next-runs preview", () => {
         within(preview).getByText(t("schedules.error.invalidCron")),
       ).toBeInTheDocument();
     });
+    // The field it is about is outside the preview.
+    expect(within(preview).getByRole("alert")).toBeInTheDocument();
+    const cron = screen.getByLabelText(t("schedules.dialog.cronLabel"));
+    expect(cron).toBeInvalid();
+    expect(cron).toHaveAccessibleDescription(t("schedules.error.invalidCron"));
   });
 });
 

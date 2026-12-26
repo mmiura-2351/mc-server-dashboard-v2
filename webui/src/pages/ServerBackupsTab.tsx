@@ -906,7 +906,10 @@ function RetentionEditor({
         )}
       </p>
       {error !== null && (
-        <FieldError id={errorId} className="backups-retention-error">
+        <FieldError
+          id={errorId}
+          className="field-error backups-retention-error"
+        >
           {error.message}
         </FieldError>
       )}

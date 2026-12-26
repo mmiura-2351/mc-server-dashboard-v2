@@ -35,7 +35,11 @@ import { apiPath } from "../api/path.ts";
 import { schedulesKey } from "../api/scheduleQueryKeys.ts";
 import type { components } from "../api/schema";
 import { fieldErrorsFromValidation } from "../api/validationErrors.ts";
-import { FieldError, fieldErrorProps } from "../components/FieldError.tsx";
+import {
+  FieldError,
+  type FormError,
+  fieldErrorProps,
+} from "../components/FieldError.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { ResizableTable } from "../components/ResizableColumns.tsx";
 import { useToast } from "../components/Toast.tsx";
@@ -763,9 +767,8 @@ function ScheduleDialog({
   const commandErrorId = useId();
   const warningErrorId = useId();
   const retentionErrorId = useId();
-  const cadenceErrorProps = fieldErrorProps(
-    cadenceError !== null && cadenceErrorId,
-  );
+  const [previewError, setPreviewError] = useState<PreviewError | null>(null);
+  const previewErrorId = useId();
 
   const showWarnings = WARNING_ACTIONS.has(action);
   // When every step fits, what the API refused is the offsets together: two are
@@ -777,6 +780,15 @@ function ScheduleDialog({
     cadenceMode === "dailyWeekly" &&
     dwRepeat === "specificDays" &&
     dwDays.size === 0;
+  // The submit's own error speaks for a field that also has the preview's. With
+  // no day picked, the preview refuses the missing days, not the time.
+  const cadenceErrorProps = fieldErrorProps(
+    cadenceError !== null
+      ? cadenceErrorId
+      : previewError?.fields.includes("cadence") &&
+          !noDaysSelected &&
+          previewErrorId,
+  );
   // An edited schedule's zone may be missing from TIMEZONES, a curated short
   // list: offer the stored value too.
   const tzOptions = TIMEZONES.includes(timezone)
@@ -1323,6 +1335,9 @@ function ScheduleDialog({
         })}
         timezone={timezone}
         approximate={cadenceMode === "interval" && !editing}
+        error={previewError}
+        errorId={previewErrorId}
+        onError={setPreviewError}
       />
 
       <label className="field">
@@ -1332,7 +1347,11 @@ function ScheduleDialog({
         <select
           value={timezone}
           aria-label={t("schedules.dialog.timezoneLabel")}
-          {...fieldErrorProps(timezoneError !== null && timezoneErrorId)}
+          {...fieldErrorProps(
+            timezoneError !== null
+              ? timezoneErrorId
+              : previewError?.fields.includes("timezone") && previewErrorId,
+          )}
           onChange={(e) => setTimezone(e.target.value)}
         >
           {tzOptions.map((zone) => (
@@ -1664,6 +1683,8 @@ function formatInTimezone(iso: string, tz: string): string {
   }
 }
 
+type PreviewError = FormError<"cadence" | "timezone">;
+
 /**
  * Preview of a cadence's next occurrences (5 of them) from the preview endpoint.
  *
@@ -1676,6 +1697,9 @@ function NextRunsPreview({
   cadenceBody,
   timezone,
   approximate,
+  error,
+  errorId,
+  onError,
 }: {
   communityId: string;
   serverId: string;
@@ -1687,9 +1711,12 @@ function NextRunsPreview({
   /** Whether the list is approximate (shows the caption): an interval
    *  cadence with no schedule id to seed its jitter, as on create. */
   approximate: boolean;
+  /** The preview's refusal, held by the dialog, whose fields it is about. */
+  error: PreviewError | null;
+  errorId: string;
+  onError: (error: PreviewError | null) => void;
 }) {
   const [runs, setRuns] = useState<string[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountRef = useRef(true);
@@ -1702,7 +1729,7 @@ function NextRunsPreview({
 
     const doFetch = () => {
       setLoading(true);
-      setError(null);
+      onError(null);
       api
         .post(
           apiPath(
@@ -1724,13 +1751,22 @@ function NextRunsPreview({
           if (err instanceof ApiError) {
             switch (err.reason) {
               case "invalid_cron":
-                setError(t("schedules.error.invalidCron"));
+                onError({
+                  message: t("schedules.error.invalidCron"),
+                  fields: ["cadence"],
+                });
                 return;
               case "invalid_cadence":
-                setError(t("schedules.error.invalidCadence"));
+                onError({
+                  message: t("schedules.error.invalidCadence"),
+                  fields: ["cadence"],
+                });
                 return;
               case "invalid_timezone":
-                setError(t("schedules.error.invalidTimezone"));
+                onError({
+                  message: t("schedules.error.invalidTimezone"),
+                  fields: ["timezone"],
+                });
                 return;
             }
           }
@@ -1751,7 +1787,7 @@ function NextRunsPreview({
       }
       controller.abort();
     };
-  }, [communityId, serverId, cadenceBody]);
+  }, [communityId, serverId, cadenceBody, onError]);
 
   return (
     <div className="schedule-preview" data-testid="next-runs-preview">
@@ -1759,7 +1795,7 @@ function NextRunsPreview({
       {loading && (
         <p className="sub">{t("schedules.dialog.nextRunsLoading")}</p>
       )}
-      {error !== null && <span className="field-error">{error}</span>}
+      {error !== null && <FieldError id={errorId}>{error.message}</FieldError>}
       {runs !== null && !loading && error === null && (
         <>
           <ul className="schedule-preview-list">

@@ -1936,6 +1936,7 @@ function Settings({
   const [slugError, setSlugError] = useState<string | null>(null);
   const nameErrorId = useId();
   const slugErrorId = useId();
+  const portErrorId = useId();
   const memoryLimitErrorId = useId();
   const cpuAllocationErrorId = useId();
   const [port, setPort] = useState(initial.port);
@@ -2303,22 +2304,25 @@ function Settings({
               {t("serverDetail.settings.gamePort")}
               <input
                 type="number"
+                aria-label={t("serverDetail.settings.gamePort")}
+                {...fieldErrorProps(
+                  // A check that failed says nothing about the port.
+                  (portHint === "serverDetail.port.taken" ||
+                    portHint === "serverDetail.port.outOfRange") &&
+                    portErrorId,
+                )}
                 value={port}
                 disabled={!canUpdate}
                 onChange={(e) => setPort(e.target.value)}
                 onBlur={() => void checkPort()}
               />
-              {portHint !== null && (
-                <span
-                  className={
-                    portHint === "serverDetail.port.available" ||
-                    portHint === "serverDetail.port.current"
-                      ? "field-hint ok"
-                      : "field-error"
-                  }
-                >
-                  {t(portHint)}
-                </span>
+              {portHint === "serverDetail.port.available" ||
+              portHint === "serverDetail.port.current" ? (
+                <span className="field-hint ok">{t(portHint)}</span>
+              ) : (
+                portHint !== null && (
+                  <FieldError id={portErrorId}>{t(portHint)}</FieldError>
+                )
               )}
             </label>
           )}

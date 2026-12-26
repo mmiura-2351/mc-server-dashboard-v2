@@ -3,6 +3,11 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { ApiError, api } from "../api/client.ts";
 import { useSession } from "../auth/SessionProvider.tsx";
 import { accessTokenFromBody } from "../auth/session.ts";
+import {
+  FieldError,
+  type FormError,
+  fieldErrorProps,
+} from "../components/FieldError.tsx";
 import { PasswordInput } from "../components/PasswordInput.tsx";
 import { t } from "../i18n/index.ts";
 import { postLoginPath, safeNextPath } from "../routes.ts";
@@ -25,7 +30,7 @@ export function LoginPage() {
   const expired = searchParams.get("reason") === "expired";
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<FormError<"credentials"> | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   async function onSubmit(event: FormEvent) {
@@ -50,12 +55,20 @@ export function LoginPage() {
       // 401 is the only credential outcome; everything else is a generic fault.
       setError(
         err instanceof ApiError && err.status === 401
-          ? t("login.invalidCredentials")
-          : t("login.genericError"),
+          ? {
+              message: t("login.invalidCredentials"),
+              fields: ["credentials"],
+            }
+          : { message: t("login.genericError"), fields: [] },
       );
       setSubmitting(false);
     }
   }
+
+  // Either the username or the password is wrong; the API does not say which.
+  const credentialsErrorProps = fieldErrorProps(
+    error?.fields.includes("credentials") && "login-error",
+  );
 
   return (
     <div className="auth-wrap">
@@ -81,6 +94,7 @@ export function LoginPage() {
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             required
+            {...credentialsErrorProps}
           />
         </div>
         <div className="field">
@@ -92,11 +106,12 @@ export function LoginPage() {
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
+            {...credentialsErrorProps}
           />
           {error !== null ? (
-            <div className="error" role="alert">
-              {error}
-            </div>
+            <FieldError id="login-error" as="div" className="error">
+              {error.message}
+            </FieldError>
           ) : null}
         </div>
         <button

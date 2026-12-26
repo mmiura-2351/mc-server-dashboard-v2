@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api } from "../api/client.ts";
+import { FieldError, fieldErrorProps } from "../components/FieldError.tsx";
 import { t } from "../i18n/index.ts";
 
 // The memory-limit field of the server create forms: the new-server wizard and
@@ -120,6 +121,7 @@ export function MemoryLimitField({
       <input
         id={id}
         type="number"
+        {...fieldErrorProps(!limit.ok && `${id}-error`)}
         value={limit.value}
         placeholder={limit.placeholder}
         onChange={(e) => limit.setValue(e.target.value)}
@@ -127,9 +129,9 @@ export function MemoryLimitField({
       {limit.ok ? (
         <div className="hint">{limit.hint}</div>
       ) : (
-        <div className="error" role="alert">
+        <FieldError id={`${id}-error`} as="div" className="error">
           {limit.range}
-        </div>
+        </FieldError>
       )}
     </div>
   );
