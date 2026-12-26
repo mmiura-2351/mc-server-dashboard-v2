@@ -15,6 +15,11 @@ import { MAX_NAME_LENGTH, nameFits } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
+import {
+  FieldError,
+  type FormError,
+  fieldErrorProps,
+} from "../components/FieldError.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { ResizableTable } from "../components/ResizableColumns.tsx";
 import { useToast } from "../components/Toast.tsx";
@@ -574,19 +579,25 @@ function AdminServerRow({
 // Map a provision rejection to its inline message (communities.py). The owner
 // picker only ever sends a known id, so invalid_owner_user_id falls through to
 // the generic message.
-function provisionErrorMessage(error: unknown): string {
+function provisionError(error: unknown): FormError<"name" | "owner"> {
   if (error instanceof ApiError) {
     if (error.reason === "name_taken") {
-      return t("admin.communities.errNameTaken");
+      return { message: t("admin.communities.errNameTaken"), fields: ["name"] };
     }
     if (error.reason === "invalid_name") {
-      return t("admin.communities.errInvalidName");
+      return {
+        message: t("admin.communities.errInvalidName"),
+        fields: ["name"],
+      };
     }
     if (error.reason === "owner_not_found") {
-      return t("admin.communities.errOwnerNotFound");
+      return {
+        message: t("admin.communities.errOwnerNotFound"),
+        fields: ["owner"],
+      };
     }
   }
-  return t("admin.communities.errGeneric");
+  return { message: t("admin.communities.errGeneric"), fields: [] };
 }
 
 // Mounted for one opening: its state starts empty, and an answer that comes after
@@ -601,7 +612,8 @@ function ProvisionDialog({
 }) {
   const [name, setName] = useState("");
   const [ownerId, setOwnerId] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<FormError<"name" | "owner"> | null>(null);
+  const errorId = useId();
 
   // The provision API takes a user UUID, so the picker shows username/email and
   // submits the id. It requests one page of the most the API serves at once
@@ -619,22 +631,31 @@ function ProvisionDialog({
       api.post("/api/communities", { body: JSON.stringify(body) }),
     onSuccess: onProvisioned,
     onError: (err) => {
-      setError(provisionErrorMessage(err));
+      setError(provisionError(err));
     },
   });
 
   const submit = () => {
     const trimmed = name.trim();
     if (trimmed.length === 0) {
-      setError(t("admin.communities.errNameRequired"));
+      setError({
+        message: t("admin.communities.errNameRequired"),
+        fields: ["name"],
+      });
       return;
     }
     if (!nameFits(trimmed)) {
-      setError(t("common.nameTooLong", { max: MAX_NAME_LENGTH }));
+      setError({
+        message: t("common.nameTooLong", { max: MAX_NAME_LENGTH }),
+        fields: ["name"],
+      });
       return;
     }
     if (ownerId.length === 0) {
-      setError(t("admin.communities.errOwnerRequired"));
+      setError({
+        message: t("admin.communities.errOwnerRequired"),
+        fields: ["owner"],
+      });
       return;
     }
     setError(null);
@@ -674,6 +695,8 @@ function ProvisionDialog({
         {t("admin.communities.nameLabel")}
         <input
           type="text"
+          aria-required
+          {...fieldErrorProps(error?.fields.includes("name") && errorId)}
           value={name}
           placeholder={t("admin.communities.namePlaceholder")}
           onChange={(e) => setName(e.target.value)}
@@ -682,6 +705,8 @@ function ProvisionDialog({
       <label className="field">
         {t("admin.communities.ownerLabel")}
         <select
+          aria-required
+          {...fieldErrorProps(error?.fields.includes("owner") && errorId)}
           value={ownerId}
           disabled={users.isPending || users.isError}
           onChange={(e) => setOwnerId(e.target.value)}
@@ -708,7 +733,7 @@ function ProvisionDialog({
           {t("admin.communities.usersLoadError")}
         </span>
       )}
-      {error !== null && <span className="field-error">{error}</span>}
+      {error !== null && <FieldError id={errorId}>{error.message}</FieldError>}
     </Modal>
   );
 }

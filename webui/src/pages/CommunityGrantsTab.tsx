@@ -1,10 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { ApiError, api } from "../api/client.ts";
 import { membersKeys } from "../api/communityQueryKeys.ts";
 import { labelQueryFn } from "../api/labelQuery.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
+import {
+  FieldError,
+  type FormError,
+  fieldErrorProps,
+} from "../components/FieldError.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { SimpleConfirmDialog } from "../components/SimpleConfirmDialog.tsx";
 import { useToast } from "../components/Toast.tsx";
@@ -314,7 +319,10 @@ function CreateGrantDialog({
   const [userId, setUserId] = useState("");
   const [serverId, setServerId] = useState("");
   const [codes, setCodes] = useState<Set<string>>(new Set());
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<FormError<
+    "member" | "server" | "codes"
+  > | null>(null);
+  const errorId = useId();
 
   const close = () => {
     setUserId("");
@@ -363,7 +371,13 @@ function CreateGrantDialog({
         close();
         return;
       }
-      setError(t(createErrorMessage(err)));
+      setError({
+        message: t(createErrorMessage(err)),
+        fields:
+          err instanceof ApiError && err.reason === "grant_exists"
+            ? ["member", "server"]
+            : [],
+      });
     },
   });
 
@@ -379,8 +393,16 @@ function CreateGrantDialog({
     });
 
   const submit = () => {
-    if (userId === "" || serverId === "" || codes.size === 0) {
-      setError(t("communitySettings.grants.createIncomplete"));
+    const missing = [
+      ...(userId === "" ? (["member"] as const) : []),
+      ...(serverId === "" ? (["server"] as const) : []),
+      ...(codes.size === 0 ? (["codes"] as const) : []),
+    ];
+    if (missing.length > 0) {
+      setError({
+        message: t("communitySettings.grants.createIncomplete"),
+        fields: missing,
+      });
       return;
     }
     setError(null);
@@ -411,7 +433,12 @@ function CreateGrantDialog({
       <p>{t("communitySettings.grants.createDialogBody")}</p>
       <label className="field">
         {t("communitySettings.grants.memberLabel")}
-        <select value={userId} onChange={(e) => setUserId(e.target.value)}>
+        <select
+          aria-required
+          {...fieldErrorProps(error?.fields.includes("member") && errorId)}
+          value={userId}
+          onChange={(e) => setUserId(e.target.value)}
+        >
           <option value="">
             {t("communitySettings.grants.memberPlaceholder")}
           </option>
@@ -424,7 +451,12 @@ function CreateGrantDialog({
       </label>
       <label className="field">
         {t("communitySettings.grants.serverLabel")}
-        <select value={serverId} onChange={(e) => setServerId(e.target.value)}>
+        <select
+          aria-required
+          {...fieldErrorProps(error?.fields.includes("server") && errorId)}
+          value={serverId}
+          onChange={(e) => setServerId(e.target.value)}
+        >
           <option value="">
             {t("communitySettings.grants.serverPlaceholder")}
           </option>
@@ -441,6 +473,7 @@ function CreateGrantDialog({
           <label className="checkbox" key={code}>
             <input
               type="checkbox"
+              {...fieldErrorProps(error?.fields.includes("codes") && errorId)}
               checked={codes.has(code)}
               onChange={() => toggle(code)}
             />
@@ -448,7 +481,7 @@ function CreateGrantDialog({
           </label>
         ))}
       </fieldset>
-      {error !== null && <span className="field-error">{error}</span>}
+      {error !== null && <FieldError id={errorId}>{error.message}</FieldError>}
     </Modal>
   );
 }

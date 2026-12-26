@@ -27,6 +27,7 @@ import {
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
+import { FieldError, fieldErrorProps } from "../components/FieldError.tsx";
 import { isComposing } from "../components/isComposing.ts";
 import { Modal, topmostDialog } from "../components/Modal.tsx";
 import { MotdEditor } from "../components/MotdEditor.tsx";
@@ -1576,6 +1577,7 @@ function Console({
   // here instead, and keep the line so it can be shortened.
   const commandBytes = utf8ByteLength(command.trim());
   const commandTooLong = commandBytes > MAX_CONSOLE_LINE_BYTES;
+  const tooLongId = useId();
 
   const submit = () => {
     const line = command.trim();
@@ -1669,6 +1671,7 @@ function Console({
         <div className="console-input">
           <input
             type="text"
+            {...fieldErrorProps(commandTooLong && tooLongId)}
             value={command}
             disabled={!running}
             placeholder={
@@ -1695,12 +1698,12 @@ function Console({
         </div>
       )}
       {canCommand && commandTooLong && (
-        <p className="field-error" role="alert">
+        <FieldError id={tooLongId} as="p">
           {t("serverDetail.console.tooLong", {
             max: MAX_CONSOLE_LINE_BYTES,
             size: commandBytes,
           })}
-        </p>
+        </FieldError>
       )}
       {canCommand && !running && (
         <p className="field-hint">{t("serverDetail.console.notRunning")}</p>
@@ -1933,6 +1936,11 @@ function Settings({
   const [name, setName] = useState(initial.name);
   const [slug, setSlug] = useState(initial.slug);
   const [slugError, setSlugError] = useState<string | null>(null);
+  const nameErrorId = useId();
+  const slugErrorId = useId();
+  const portHintId = useId();
+  const memoryLimitErrorId = useId();
+  const cpuAllocationErrorId = useId();
   const [port, setPort] = useState(initial.port);
   const [rows, setRows] = useState(initial.rows);
   const [memoryLimit, setMemoryLimit] = useState(initial.memoryLimit);
@@ -2244,16 +2252,19 @@ function Settings({
           {t("serverDetail.settings.name")}
           <input
             type="text"
+            aria-label={t("serverDetail.settings.name")}
+            aria-required
+            {...fieldErrorProps(!nameOk && nameErrorId)}
             value={name}
             disabled={!canUpdate}
             onChange={(e) => setName(e.target.value)}
           />
           {!nameOk && (
-            <span className="field-error">
+            <FieldError id={nameErrorId}>
               {t("serverDetail.settings.nameTooLong", {
                 max: MAX_NAME_LENGTH,
               })}
-            </span>
+            </FieldError>
           )}
         </label>
         {server.join_hostname !== null && (
@@ -2262,6 +2273,9 @@ function Settings({
             <input
               type="text"
               aria-label={t("serverDetail.settings.slug")}
+              {...fieldErrorProps(
+                (slugError !== null || !slugOk) && slugErrorId,
+              )}
               placeholder={server.slug}
               value={slug}
               disabled={!canUpdate}
@@ -2271,11 +2285,11 @@ function Settings({
               }}
             />
             {slugError !== null ? (
-              <span className="field-error">{slugError}</span>
+              <FieldError id={slugErrorId}>{slugError}</FieldError>
             ) : !slugOk ? (
-              <span className="field-error">
+              <FieldError id={slugErrorId}>
                 {t("serverDetail.settings.slugInvalid")}
-              </span>
+              </FieldError>
             ) : (
               <span className="field-hint">
                 {t("serverDetail.settings.slugHint")}
@@ -2292,22 +2306,28 @@ function Settings({
               {t("serverDetail.settings.gamePort")}
               <input
                 type="number"
+                aria-label={t("serverDetail.settings.gamePort")}
+                {...fieldErrorProps(
+                  // A check that failed says nothing about the port.
+                  (portHint === "serverDetail.port.taken" ||
+                    portHint === "serverDetail.port.outOfRange") &&
+                    portHintId,
+                )}
+                aria-describedby={portHint !== null ? portHintId : undefined}
                 value={port}
                 disabled={!canUpdate}
                 onChange={(e) => setPort(e.target.value)}
                 onBlur={() => void checkPort()}
               />
-              {portHint !== null && (
-                <span
-                  className={
-                    portHint === "serverDetail.port.available" ||
-                    portHint === "serverDetail.port.current"
-                      ? "field-hint ok"
-                      : "field-error"
-                  }
-                >
+              {portHint === "serverDetail.port.available" ||
+              portHint === "serverDetail.port.current" ? (
+                <span id={portHintId} className="field-hint ok">
                   {t(portHint)}
                 </span>
+              ) : (
+                portHint !== null && (
+                  <FieldError id={portHintId}>{t(portHint)}</FieldError>
+                )
               )}
             </label>
           )}
@@ -2317,6 +2337,7 @@ function Settings({
           <input
             type="number"
             aria-label={t("serverDetail.settings.memoryLimit")}
+            {...fieldErrorProps(!memoryLimitOk && memoryLimitErrorId)}
             value={memoryLimit}
             disabled={!canUpdate}
             placeholder={
@@ -2337,13 +2358,13 @@ function Settings({
                   })}
             </span>
           ) : (
-            <span className="field-error">
+            <FieldError id={memoryLimitErrorId}>
               {operatorMaxMemoryLimitMb === null
                 ? t("serverDetail.settings.memoryLimitRangeNoLimit")
                 : t("serverDetail.settings.memoryLimitRangeMax", {
                     max: operatorMaxMemoryLimitMb,
                   })}
-            </span>
+            </FieldError>
           )}
         </label>
         <label className="field">
@@ -2351,6 +2372,7 @@ function Settings({
           <input
             type="number"
             aria-label={t("serverDetail.settings.cpuAllocation")}
+            {...fieldErrorProps(!cpuAllocationOk && cpuAllocationErrorId)}
             value={cpuAllocation}
             disabled={!canUpdate}
             placeholder={t("serverDetail.settings.cpuAllocationDefault")}
@@ -2361,9 +2383,9 @@ function Settings({
               {t("serverDetail.settings.cpuAllocationHint")}
             </span>
           ) : (
-            <span className="field-error">
+            <FieldError id={cpuAllocationErrorId}>
               {t("serverDetail.settings.cpuAllocationRange")}
-            </span>
+            </FieldError>
           )}
         </label>
         <ConfigEditor

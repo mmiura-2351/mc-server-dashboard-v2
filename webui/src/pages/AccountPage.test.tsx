@@ -184,6 +184,59 @@ describe("AccountPage profile", () => {
   });
 });
 
+describe("AccountPage field errors", () => {
+  it("announces an empty field's error and ties it to the field (#5873)", async () => {
+    renderPage();
+    await waitForLoaded();
+
+    const username = screen.getByLabelText(t("account.profile.username"));
+    expect(username).toBeRequired();
+    expect(username).not.toHaveAttribute("aria-invalid");
+    fireEvent.change(username, { target: { value: " " } });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("account.profile.save") }),
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      t("common.fieldError.required"),
+    );
+    expect(username).toBeInvalid();
+    expect(username).toHaveAccessibleDescription(
+      t("common.fieldError.required"),
+    );
+    // The label wraps the error, which must not join the name.
+    expect(username).toHaveAccessibleName(t("account.profile.username"));
+    expect(screen.getByLabelText(t("account.profile.email"))).toBeValid();
+  });
+
+  it("announces a refusal and ties it to the field it is about (#5873)", async () => {
+    mockApi.put.mockRejectedValue(
+      new ApiError(401, { reason: "invalid_credentials" }),
+    );
+    renderPage();
+    await waitForLoaded();
+
+    const current = screen.getByLabelText(t("account.password.current"));
+    const next = screen.getByLabelText(t("account.password.new"));
+    const confirm = screen.getByLabelText(t("account.password.confirm"));
+    fireEvent.change(current, { target: { value: "wrong" } });
+    fireEvent.change(next, { target: { value: "NewPass123!" } });
+    fireEvent.change(confirm, { target: { value: "NewPass123!" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("account.password.change") }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      t("account.error.invalid_credentials"),
+    );
+    expect(current).toBeInvalid();
+    expect(current).toHaveAccessibleDescription(
+      t("account.error.invalid_credentials"),
+    );
+    expect(next).toBeValid();
+  });
+});
+
 describe("AccountPage password", () => {
   it("blocks submission when the new passwords do not match", async () => {
     renderPage();

@@ -9,6 +9,7 @@ import {
 } from "../api/client.ts";
 import { MAX_NAME_LENGTH, nameFits, serverNameBlank } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
+import { FieldError, fieldErrorProps } from "../components/FieldError.tsx";
 import { FilePicker } from "../components/FilePicker.tsx";
 import { MotdEditor } from "../components/MotdEditor.tsx";
 import { useToast } from "../components/Toast.tsx";
@@ -554,21 +555,25 @@ function NewServerWizard({ communityId }: { communityId: string }) {
             <input
               id="name-input"
               type="text"
+              aria-required
+              {...fieldErrorProps(
+                (!nameOk || nameError !== undefined) && "name-input-error",
+              )}
               value={name}
               placeholder={t("serverCreate.namePlaceholder")}
               onChange={(e) => setName(e.target.value)}
             />
             {!nameOk ? (
-              <div className="error" role="alert">
+              <FieldError id="name-input-error" as="div" className="error">
                 {t("serverCreate.nameTooLong", {
                   max: MAX_NAME_LENGTH,
                 })}
-              </div>
+              </FieldError>
             ) : (
               nameError !== undefined && (
-                <div className="error" role="alert">
+                <FieldError id="name-input-error" as="div" className="error">
                   {nameError}
-                </div>
+                </FieldError>
               )
             )}
           </div>
@@ -579,6 +584,10 @@ function NewServerWizard({ communityId }: { communityId: string }) {
               <input
                 id="port-input"
                 type="number"
+                {...fieldErrorProps(
+                  (portError !== undefined || portCheck.refused) &&
+                    "port-input-error",
+                )}
                 value={port}
                 onChange={(e) => {
                   setPortTouched(true);
@@ -588,11 +597,11 @@ function NewServerWizard({ communityId }: { communityId: string }) {
                 onBlur={() => portCheck.check()}
               />
               {portError !== undefined ? (
-                <div className="error" role="alert">
+                <FieldError id="port-input-error" as="div" className="error">
                   {portError}
-                </div>
+                </FieldError>
               ) : (
-                <PortFeedback state={portCheck.state} />
+                <PortFeedback id="port-input-error" state={portCheck.state} />
               )}
             </div>
           )}
@@ -603,6 +612,9 @@ function NewServerWizard({ communityId }: { communityId: string }) {
               <input
                 id="slug-input"
                 type="text"
+                {...fieldErrorProps(
+                  (slugError !== undefined || !slugOk) && "slug-input-error",
+                )}
                 value={slug}
                 placeholder={t("serverCreate.slugPlaceholder")}
                 onChange={(e) => {
@@ -611,13 +623,13 @@ function NewServerWizard({ communityId }: { communityId: string }) {
                 }}
               />
               {slugError !== undefined ? (
-                <div className="error" role="alert">
+                <FieldError id="slug-input-error" as="div" className="error">
                   {slugError}
-                </div>
+                </FieldError>
               ) : !slugOk ? (
-                <div className="error" role="alert">
+                <FieldError id="slug-input-error" as="div" className="error">
                   {t("serverCreate.slugInvalid")}
-                </div>
+                </FieldError>
               ) : (
                 <div className="hint">{t("serverCreate.slugHint")}</div>
               )}
@@ -633,6 +645,9 @@ function NewServerWizard({ communityId }: { communityId: string }) {
             <input
               id="cpu-allocation-input"
               type="number"
+              {...fieldErrorProps(
+                !cpuAllocationOk && "cpu-allocation-input-error",
+              )}
               value={cpuAllocation}
               placeholder={t("serverCreate.cpuAllocationDefault")}
               onChange={(e) => setCpuAllocation(e.target.value)}
@@ -640,9 +655,13 @@ function NewServerWizard({ communityId }: { communityId: string }) {
             {cpuAllocationOk ? (
               <div className="hint">{t("serverCreate.cpuAllocationHint")}</div>
             ) : (
-              <div className="error" role="alert">
+              <FieldError
+                id="cpu-allocation-input-error"
+                as="div"
+                className="error"
+              >
                 {t("serverCreate.cpuAllocationRange")}
-              </div>
+              </FieldError>
             )}
           </div>
 
@@ -839,10 +858,15 @@ function usePortCheck(port: string) {
     }
   }
 
-  return { state, check };
+  return {
+    state,
+    // A check that failed says nothing about the port.
+    refused: state.kind === "taken" || state.kind === "out_of_range",
+    check,
+  };
 }
 
-function PortFeedback({ state }: { state: PortState }) {
+function PortFeedback({ id, state }: { id: string; state: PortState }) {
   if (state.kind === "idle") {
     return <div className="hint">{t("serverCreate.portHint")}</div>;
   }
@@ -863,9 +887,9 @@ function PortFeedback({ state }: { state: PortState }) {
         ? "serverCreate.portOutOfRange"
         : "serverCreate.portCheckFailed";
   return (
-    <div className="error" role="alert">
+    <FieldError id={id} as="div" className="error">
       {t(key)}
-    </div>
+    </FieldError>
   );
 }
 
@@ -989,16 +1013,19 @@ function ImportForm({ communityId }: { communityId: string }) {
           placeholder={t("serverCreate.namePlaceholder")}
           onChange={(e) => setName(e.target.value)}
           required
+          {...fieldErrorProps(
+            (!nameOk || nameError !== undefined) && "import-name-error",
+          )}
         />
         {!nameOk ? (
-          <div className="error" role="alert">
+          <FieldError id="import-name-error" as="div" className="error">
             {t("serverCreate.nameTooLong", { max: MAX_NAME_LENGTH })}
-          </div>
+          </FieldError>
         ) : (
           nameError !== undefined && (
-            <div className="error" role="alert">
+            <FieldError id="import-name-error" as="div" className="error">
               {nameError}
-            </div>
+            </FieldError>
           )
         )}
       </div>
