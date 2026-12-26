@@ -71,7 +71,7 @@ MAX_RANGE_CHARS = 512
 
 
 # The checklist and Resolve ask the same pair more than once.
-@lru_cache(maxsize=4096)
+@lru_cache(maxsize=16384)
 def version_satisfies(version: str, range_spec: str, loader: str) -> bool:
     """Return whether ``version`` satisfies ``range_spec`` under ``loader``.
 
@@ -101,7 +101,9 @@ def version_satisfies(version: str, range_spec: str, loader: str) -> bool:
 _PART_SPLIT = re.compile(r"[.\-]")
 
 
-def _components(version: str) -> list[object]:
+# One check compares few distinct versions with many bounds.
+@lru_cache(maxsize=4096)
+def _components(version: str) -> tuple[object, ...]:
     """Split a version into comparable components (ints where numeric).
 
     Semver ``+build`` metadata is dropped first: per semver it MUST NOT affect
@@ -114,7 +116,7 @@ def _components(version: str) -> list[object]:
         if raw == "":
             continue
         parts.append(int(raw) if raw.isdigit() else raw)
-    return parts
+    return tuple(parts)
 
 
 def compare_versions(a: str, b: str) -> int:

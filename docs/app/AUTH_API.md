@@ -230,6 +230,11 @@ branches on exactly one contract:
   would have, so the Web UI can open it (issue #4068). It is absent when a
   delete removed that server before the request ended, which leaves nothing
   to open (issue #4416). The same reason on other routes does not carry it.
+- A `409` with `reason: "plugin_jar_missing"` from a client-modpack download
+  (`GET …/client-mods/download` and `…/client-mods/mrpack`) adds a `plugins`
+  extension member: `{id, display_name}` of every plugin whose jar is missing
+  (issue #5836). The same reason on other routes, which name one plugin in
+  their path, does not carry it.
 - A `413` with `reason: "credential_required_for_body"` refuses a body past
   64 KiB that carries no valid credential: none, an invalid one, an expired
   token, or a deactivated account's ([`SECURITY.md`](SECURITY.md) Section 5).

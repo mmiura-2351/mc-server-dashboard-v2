@@ -2560,6 +2560,8 @@ export const en = {
   "plugins.downloadClientModpack": "Download client modpack",
   "plugins.downloadMrpack": "Download .mrpack",
   "plugins.updateAvailable": "Update available: ",
+  // On a row whose jar a client-mods download found missing.
+  "plugins.jarMissing": "File missing",
   // `{name}` is the plugin's display_name; `{noun}` the lowercase loader-aware
   // content noun.
   "plugins.removeDialog.title": "Remove {name}?",
@@ -2637,6 +2639,9 @@ export const en = {
   // or side change is already saved when this is answered.
   "plugins.error.jarMissing":
     "A {noun}'s stored file is missing. Remove the {noun} and install it again.",
+  // The same 409 from a client-mods download, which names them in `{names}`.
+  "plugins.error.jarsMissing":
+    "Nothing was downloaded, because the stored file is missing for: {names}. Remove each {noun} listed here and install it again.",
   "plugins.error.noCacheStore":
     "This dashboard's storage has no cache for {noun} files, so {nouns} cannot be installed, changed or downloaded. Ask a platform administrator.",
   "plugins.error.storageUnavailable":

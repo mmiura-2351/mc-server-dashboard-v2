@@ -11,12 +11,13 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    # Annotation only: control_plane imports this module.
+    # Annotation only: each of these imports this module.
     from mc_server_dashboard_api.servers.domain.control_plane import (
         CommandStatus,
         NoWorkerState,
         PinnedWorkerState,
     )
+    from mc_server_dashboard_api.servers.domain.plugin import ServerPlugin
 
 
 class ServerError(Exception):
@@ -1274,13 +1275,26 @@ class PluginCacheBlobNotFoundError(ServerError):
     optimisation there. Every other caller opens a blob a plugin
     row still references, where a miss is a storage-consistency fault (a GC race
     or an external deletion) with no local recovery. The edge answers 409
-    ``plugin_jar_missing`` for it on the client-modpack downloads, which look for
-    every jar before the headers and change nothing, and on enable / disable / side
-    change, which read the jar to reconcile the working set only after the new state is
-    committed: that state stands, the working set holds no file for the plugin, and a
-    repeat is a no-op. Removing the plugin and installing it again is the recovery in
-    both cases.
+    ``plugin_jar_missing`` for it on enable / disable / side change, which read the jar
+    to reconcile the working set only after the new state is committed: that state
+    stands, the working set holds no file for the plugin, and a repeat is a no-op.
+    Removing the plugin and installing it again is the recovery. The client-modpack
+    downloads raise :class:`PluginJarsMissingError` instead.
     """
+
+
+class PluginJarsMissingError(ServerError):
+    """The cache lacks jars that a client-modpack download holds.
+
+    ``plugins`` are the rows whose jars are missing. The edge answers 409
+    ``plugin_jar_missing`` naming them: a download looks for every jar before its
+    headers and changes nothing. Removing each plugin and installing it again restores
+    its jar.
+    """
+
+    def __init__(self, plugins: list[ServerPlugin]) -> None:
+        super().__init__(", ".join(str(plugin.id.value) for plugin in plugins))
+        self.plugins = plugins
 
 
 class PluginCacheStorageUnavailableError(ServerError):

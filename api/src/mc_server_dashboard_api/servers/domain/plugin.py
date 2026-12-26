@@ -17,9 +17,9 @@ import datetime as dt
 import enum
 import uuid
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, replace
 from pathlib import PurePosixPath
-from typing import Literal
+from typing import Any, Literal, cast
 
 from mc_server_dashboard_api.servers.domain.errors import (
     UnsupportedPluginServerTypeError,
@@ -181,6 +181,9 @@ class ServerPlugin:
     Roughly Enough Items) declare deps only in Modrinth metadata, not the jar
     manifest, so validation/resolution also evaluate these (by ``project_id``)
     for Modrinth plugins. A local upload leaves this empty.
+
+    ``previous`` is set while a committed change still owes its step on the jar's file:
+    what :func:`before_change` gives of the row as it was. ``None`` owes nothing.
     """
 
     id: PluginId
@@ -210,6 +213,39 @@ class ServerPlugin:
     side: PluginSide = "both"
     mod_sides: dict[str, PluginSide] | None = None
     catalog_dependencies: list[dict[str, object]] = field(default_factory=list)
+    previous: dict[str, object] | None = None
+
+
+def before_change(plugin: ServerPlugin, old: ServerPlugin | None) -> dict[str, object]:
+    """The ``previous`` of ``plugin``, whose row was ``old``, ``None`` for an install.
+
+    JSON: ``{"row": ...}`` with ``null``, or the old values of the fields that differ.
+    """
+
+    if old is None:
+        return {"row": None}
+    row = {
+        name: getattr(old, name)
+        for name in (f.name for f in fields(ServerPlugin) if f.name != "previous")
+        if getattr(old, name) != getattr(plugin, name)
+    }
+    if "updated_at" in row:
+        row["updated_at"] = old.updated_at.isoformat()
+    return {"row": row}
+
+
+def row_before_change(plugin: ServerPlugin) -> ServerPlugin | None:
+    """The row as it was before the change ``plugin`` still owes, ``None`` for an
+    install. The inverse of :func:`before_change`."""
+
+    if plugin.previous is None:
+        raise ValueError("the plugin owes no change")
+    row = cast("dict[str, Any] | None", plugin.previous["row"])
+    if row is None:
+        return None
+    if "updated_at" in row:
+        row = {**row, "updated_at": dt.datetime.fromisoformat(row["updated_at"])}
+    return replace(plugin, **row, previous=None)
 
 
 # Geyser detection: installing Geyser as a normal plugin IS the
