@@ -102,6 +102,20 @@ async def test_rejects_url_without_host() -> None:
         )
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.com:99999/server.jar",
+        "https://[example.com/server.jar",
+        # urlparse takes this one, and the HTTP client refuses it.
+        "https://example.com/server\x01.jar",
+    ],
+)
+async def test_rejects_malformed_url(url: str) -> None:
+    with pytest.raises(BlockedHostError, match="malformed URL"):
+        await assert_url_allowed(url, _resolver=_resolver_for("93.184.216.34"))
+
+
 async def test_rejects_non_ascii_host() -> None:
     """A non-ASCII (IDNA U-label) host is refused before resolution.
 

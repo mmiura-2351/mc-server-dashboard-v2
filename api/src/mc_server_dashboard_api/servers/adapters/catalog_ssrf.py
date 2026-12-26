@@ -27,13 +27,16 @@ async def pin_download_url(
     """Validate *url* against *allowed_hosts* and return a pinned request.
 
     Checks HTTPS scheme and hostname allowlist before delegating to
-    :func:`assert_url_allowed` for DNS resolution and IP pinning. Maps
-    :class:`BlockedHostError` to :class:`CatalogUpstreamFailedError`.
+    :func:`assert_url_allowed` for DNS resolution and IP pinning. A malformed URL and
+    :class:`BlockedHostError` become :class:`CatalogUpstreamFailedError`.
 
     *redirect* controls the error message prefix (``"redirect to ..."`` vs
     ``"download URL ..."``).
     """
-    parsed = urlparse(url)
+    try:
+        parsed = urlparse(url)
+    except ValueError as exc:
+        raise CatalogUpstreamFailedError(f"malformed URL: {url}") from exc
     if parsed.scheme != "https":
         prefix = "redirect to non-HTTPS" if redirect else "download URL must use HTTPS"
         raise CatalogUpstreamFailedError(f"{prefix}: {url}")
@@ -57,7 +60,10 @@ def next_logical_url(location: str, current_logical_url: str) -> str:
     origin; absolute locations are used as-is. The result is the next
     *logical* (hostname-bearing) URL for allowlist + pinning validation.
     """
-    parsed = urlparse(location)
-    if not parsed.scheme:
-        return urljoin(current_logical_url, location)
+    try:
+        parsed = urlparse(location)
+        if not parsed.scheme:
+            return urljoin(current_logical_url, location)
+    except ValueError as exc:
+        raise CatalogUpstreamFailedError(f"malformed redirect: {location}") from exc
     return location

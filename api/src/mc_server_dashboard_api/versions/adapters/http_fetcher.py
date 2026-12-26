@@ -75,8 +75,10 @@ class HttpxJsonFetcher(JsonFetcher):
                 ) as response:
                     _check_not_found(response)
                     response.raise_for_status()
+                    # Every text document read here is UTF-8. The charset the answer
+                    # declares is not used: it can name a codec that decodes no text.
                     body = await _read_capped(response)
-                    return body.decode(response.encoding or "utf-8", errors="replace")
+                    return body.decode("utf-8", errors="replace")
         except BlockedHostError as exc:
             raise FetchError(str(exc)) from exc
         except httpx2.HTTPError as exc:

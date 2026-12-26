@@ -28,12 +28,14 @@ import socket
 from collections.abc import Callable
 from urllib.parse import urlparse, urlunparse
 
+import httpx2
+
 
 class BlockedHostError(Exception):
     """A URL was refused by the SSRF guard.
 
-    It is not HTTPS, its host is missing, invalid or unresolvable, or an address of the
-    host is private/reserved.
+    It does not parse, it is not HTTPS, its host is missing, invalid or unresolvable, or
+    an address of the host is private/reserved.
     """
 
 
@@ -76,7 +78,11 @@ async def assert_url_allowed(
     IP so callers connect to the validated address, closing the DNS-rebinding
     TOCTOU window.
     """
-    parsed = urlparse(url)
+    try:
+        parsed = urlparse(url)
+        port = parsed.port
+    except ValueError as exc:
+        raise BlockedHostError(f"malformed URL: {url}") from exc
     if parsed.scheme != "https":
         raise BlockedHostError(f"URL must use HTTPS: {url}")
     hostname = parsed.hostname
@@ -110,9 +116,16 @@ async def assert_url_allowed(
     # Pin to the first IPv4 address; fall back to the first IPv6 if none.
     pinned_addr = next((a for a in addrs if ":" not in a), addrs[0])
     host = f"[{pinned_addr}]" if ":" in pinned_addr else pinned_addr
-    netloc = host if parsed.port is None else f"{host}:{parsed.port}"
+    netloc = host if port is None else f"{host}:{port}"
+    pinned_url = urlunparse(parsed._replace(netloc=netloc))
+    try:
+        # The client refuses some URLs that urlparse takes, such as one with a control
+        # character, and its error is no HTTPError.
+        httpx2.URL(pinned_url)
+    except httpx2.InvalidURL as exc:
+        raise BlockedHostError(f"malformed URL: {url}") from exc
     return PinnedRequest(
-        url=urlunparse(parsed._replace(netloc=netloc)),
+        url=pinned_url,
         headers={"Host": hostname},
         extensions={"sni_hostname": hostname},
     )
