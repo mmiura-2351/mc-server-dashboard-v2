@@ -2228,6 +2228,7 @@ export const ja: Record<TranslationKey, string> = {
   "plugins.resolve.action": "依存関係を解決",
   "plugins.resolve.loading": "解決プランを計算中…",
   "plugins.resolve.title": "依存関係を解決",
+  "plugins.resolve.plan": "解決プラン",
   "plugins.resolve.nothing": "必要な依存関係はすべて満たされています。",
   "plugins.resolve.importsHeading": "Modrinth からインストールします",
   "plugins.resolve.importItem": "{dependency} → {project} {version}",
