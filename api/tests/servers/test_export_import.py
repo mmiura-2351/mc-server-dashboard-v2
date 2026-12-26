@@ -1974,7 +1974,14 @@ async def test_import_publish_failure_is_seed_failed() -> None:
         # the import publish of a working-set file, so the failure exercises the
         # import publish posture rather than create's seeding posture.
         async def write_file(  # type: ignore[no-untyped-def]
-            self, *, community_id, server_id, rel_path, content, origin=None
+            self,
+            *,
+            community_id,
+            server_id,
+            rel_path,
+            content,
+            origin=None,
+            keep_version=True,
         ):
             if rel_path.startswith("world/"):
                 raise RuntimeError("forced storage write failure")
@@ -1984,6 +1991,7 @@ async def test_import_publish_failure_is_seed_failed() -> None:
                 rel_path=rel_path,
                 content=content,
                 origin=origin,
+                keep_version=keep_version,
             )
 
     failing_store = _FailWorldStore()
@@ -2018,6 +2026,7 @@ class _FailingWriteStore(FakeFileStore):
         rel_path: str,
         content: bytes | BinaryIO,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         if rel_path == self._fail_at:
             raise OSError("forced storage write failure")
@@ -2027,6 +2036,7 @@ class _FailingWriteStore(FakeFileStore):
             rel_path=rel_path,
             content=content,
             origin=origin,
+            keep_version=keep_version,
         )
 
 
@@ -2113,6 +2123,7 @@ async def test_a_cancelled_import_cannot_start() -> None:
             rel_path: str,
             content: bytes | BinaryIO,
             origin: VersionOrigin | None = None,
+            keep_version: bool = True,
         ) -> None:
             if rel_path == "world/region/r.0.0.mca":
                 parked.set()
@@ -2123,6 +2134,7 @@ async def test_a_cancelled_import_cannot_start() -> None:
                 rel_path=rel_path,
                 content=content,
                 origin=origin,
+                keep_version=keep_version,
             )
 
     store = _ParkingStore()

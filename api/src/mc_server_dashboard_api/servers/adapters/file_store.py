@@ -400,6 +400,7 @@ class StorageFileStoreAdapter(FileStore):
         rel_path: str,
         content: bytes | BinaryIO,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         community, server = _scope(community_id, server_id)
         try:
@@ -409,6 +410,7 @@ class StorageFileStoreAdapter(FileStore):
                 _rel_path(rel_path),
                 content,
                 origin=_storage_origin(origin),
+                keep_version=keep_version,
             )
         except StorageUnavailableError as exc:
             raise ServerFileStorageUnavailableError(str(server_id.value)) from exc
@@ -469,11 +471,16 @@ class StorageFileStoreAdapter(FileStore):
         server_id: ServerId,
         rel_path: str,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         community, server = _scope(community_id, server_id)
         try:
             await self._storage.delete_file(
-                community, server, _rel_path(rel_path), origin=_storage_origin(origin)
+                community,
+                server,
+                _rel_path(rel_path),
+                origin=_storage_origin(origin),
+                keep_version=keep_version,
             )
         except StorageUnavailableError as exc:
             raise ServerFileStorageUnavailableError(str(server_id.value)) from exc

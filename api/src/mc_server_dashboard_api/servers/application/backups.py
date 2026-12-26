@@ -1460,7 +1460,10 @@ async def _reconcile_plugins(
     for jar_path in client_jars:
         try:
             await file_store.delete_file(
-                community_id=community_id, server_id=server_id, rel_path=jar_path
+                community_id=community_id,
+                server_id=server_id,
+                rel_path=jar_path,
+                keep_version=False,
             )
         except ServerFileNotFoundError:
             pass

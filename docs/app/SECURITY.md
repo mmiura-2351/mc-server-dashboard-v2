@@ -284,6 +284,12 @@ length of the name's next lockout (Section 2 step 4), so deleting it would reset
 that name's back-off. The table therefore grows by one row for each distinct
 name failed `username_threshold` times.
 
+`audit_log` has no prune, so it takes a row only for a login whose password was
+judged: `auth:login` with outcome `success` or `denied`. The limits of Section 2
+bound the rate of the denied ones; with `auth.brute_force.enabled=false` nothing
+does. A login that a lockout or the per-IP throttle refuses is recorded in
+`login_attempt` alone, which the prune ages out.
+
 **Alternatives considered.**
 
 1. **In-memory store inside the API process** — counters and lockouts held in

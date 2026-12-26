@@ -2349,6 +2349,7 @@ class ObjectStorage(Storage):
         data: bytes | BinaryIO,
         *,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         sub = self._safe_subkey(rel_path)
         # The working-set root (an empty rel_path, e.g. the file route's default
@@ -2391,7 +2392,8 @@ class ObjectStorage(Storage):
                     client, snapshot_prefix, sub.rpartition("/")[0], rel_path
                 )
                 # Capture the prior version BEFORE overwriting (Section 4.4/5).
-                captured = await client.head_object(key) is not None
+                replaces = await client.head_object(key) is not None
+                captured = replaces and keep_version
                 if captured:
                     await self._capture_version(
                         client, community_id, server_id, rel_path, key, origin
@@ -2409,7 +2411,7 @@ class ObjectStorage(Storage):
                 # PUT the new object, then re-write the pointer so the published state
                 # stays named explicitly; the pointer PUT is the atomic point
                 # (Section 4.4).
-                if not captured:
+                if not replaces:
                     await _forget_removed_folder(client, key)
                 await _put_file(client, key, data)
                 self._seam.reach(PublishPhase.AFTER_FILE_TEMP_WRITE)
@@ -2476,6 +2478,7 @@ class ObjectStorage(Storage):
         rel_path: RelPath,
         *,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         sub = self._safe_subkey(rel_path)
         async with self._client_factory() as client:
@@ -2493,9 +2496,10 @@ class ObjectStorage(Storage):
                     raise NotFoundError(f"file not found: {rel_path.value!r}")
                 # Capture the content BEFORE removing it (Section 5), so a delete is
                 # reversible by rollback exactly like an overwrite is.
-                await self._capture_version(
-                    client, community_id, server_id, rel_path, key, origin
-                )
+                if keep_version:
+                    await self._capture_version(
+                        client, community_id, server_id, rel_path, key, origin
+                    )
                 self._seam.reach(PublishPhase.AFTER_VERSION_CAPTURE)
                 # Authoritative edit -> bump the generation, before the
                 # mutation.

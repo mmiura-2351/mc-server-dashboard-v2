@@ -574,6 +574,7 @@ class _MiddleFailFileStore(FakeFileStore):
         rel_path: str,
         content: bytes | BinaryIO,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         if server_id == self._fail_for:
             raise RuntimeError("forced storage write failure")

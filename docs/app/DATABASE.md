@@ -1459,7 +1459,11 @@ The activity trail (FR-AUD-1): actor, Community, operation, target, outcome,
 timestamp. Written **fire-after-commit, must-not-raise** (FR-AUD-2) by the
 `AuditWriter` Port ([`ARCHITECTURE.md`](ARCHITECTURE.md) Section 5.1) — a
 change's row is appended only after the business transaction commits, and a
-failed audit write never rolls back or raises into the operation. Append-only.
+failed audit write never rolls back or raises into the operation. Append-only,
+and nothing prunes it, so a request that a client can repeat at will without a
+credential must not add a row: a login does only when its password was judged,
+not when a lockout or the per-IP throttle refused it
+([`SECURITY.md`](SECURITY.md) Section 3).
 
 | Column | Type | Notes |
 |---|---|---|
