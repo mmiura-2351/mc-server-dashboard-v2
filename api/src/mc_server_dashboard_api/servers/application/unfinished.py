@@ -84,3 +84,37 @@ async def finish_owed_steps(
             exc_info=True,
         )
         raise WorkingSetSeedFailedError(str(server_id.value)) from exc
+
+
+async def finish_first(
+    uow: UnitOfWork,
+    finish: FinishOwedSteps | None,
+    *,
+    community_id: CommunityId,
+    server_id: ServerId,
+) -> None:
+    """Run the steps ``server_id`` owes before a plugin change reads its rows.
+
+    The rows can be another set after it: a restore's steps make them those of the
+    restored files, so a plugin the caller names may be gone. Holds no lock and no unit
+    of work once it returns; :func:`refuse_owed_steps` is the check under the lock. A
+    server that the community does not have is left to the caller's own read.
+    """
+
+    async with uow:
+        server = await uow.servers.get_by_id(server_id)
+        if server is None or server.community_id != community_id:
+            return
+        owed = await unfinished(uow, server)
+    if owed is Unfinished.STEPS:
+        await finish_owed_steps(finish, community_id=community_id, server_id=server_id)
+
+
+async def refuse_owed_steps(uow: UnitOfWork, server: Server) -> None:
+    """Under the lifecycle lock: refuse steps left since :func:`finish_first` ran.
+
+    :class:`ServerBusyError`, so that the caller repeats the request, which runs them.
+    """
+
+    if await unfinished(uow, server) is Unfinished.STEPS:
+        raise ServerBusyError(str(server.id.value))
