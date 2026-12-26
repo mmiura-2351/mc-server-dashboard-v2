@@ -499,7 +499,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.settings.configAdd": "上書きを追加",
   "serverDetail.settings.configRemove": "削除",
   "serverDetail.settings.configHint":
-    "値は入力したとおりの文字列で保存されます（motd と level-name 以外は前後の空白を除きます）。ポート、RCON、リソースパックのキーはプラットフォームが管理しているため、ここでは設定できません。サーバー停止中にこれらを変更して保存すると、すべての値が server.properties に書き込まれ、同じキーのファイル上の別の値（コンソールの /whitelist が書いた値など）は上書きされます。",
+    "値は入力したとおりの文字列で保存されます（motd と level-name 以外は前後の空白を除きます）。サーバー停止中にこれらを変更して保存すると、すべての値が server.properties に書き込まれ、同じキーのファイル上の別の値（コンソールの /whitelist が書いた値など）は上書きされます。ポート、RCON、リソースパックのキーはプラットフォームが管理しているため、ここでは設定できません。",
   "serverDetail.settings.memoryLimit": "メモリ上限（MiB）",
   "serverDetail.settings.memoryLimitPlaceholderNoLimit": "上限なし",
   "serverDetail.settings.memoryLimitHintNoLimit":
