@@ -1092,11 +1092,11 @@ class AuthSettings(_Section):
 class Settings(BaseSettings):
     """The fully-resolved configuration injected into the wiring layer."""
 
-    # Known, deliberate asymmetry: ``extra="forbid"`` fails fast on unknown TOML
-    # keys, but unknown ``MCD_API_*`` env vars are silently ignored — env sources
-    # in pydantic-settings only feed declared fields, so stray env vars never
-    # reach this check. Accepted: the environment is shared and may legitimately
-    # carry unrelated ``MCD_API_*``-prefixed names.
+    # ``extra="forbid"`` fails fast on unknown TOML keys. The env source feeds
+    # only declared fields, so an ``MCD_API_*`` name that is under none of them is
+    # silently ignored: the environment is shared and may legitimately carry
+    # unrelated names. One under a known section reaches that section's own
+    # ``extra="forbid"`` and is fatal.
     model_config = SettingsConfigDict(
         env_prefix="MCD_API_",
         env_nested_delimiter="__",

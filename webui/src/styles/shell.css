@@ -1777,12 +1777,16 @@ table.data.schedules-runs td {
 }
 .plugins-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   margin-bottom: 14px;
 }
+/* A row's buttons do not shrink, so in a narrow window the table scrolls inside
+ * its card. */
 .plugins-table {
   padding: 0;
+  overflow-x: auto;
 }
 .plugins-table table.data {
   width: 100%;

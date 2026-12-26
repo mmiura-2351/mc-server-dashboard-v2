@@ -75,12 +75,14 @@ gRPC listener. The TLS material and the Worker credential are configuration
 (CONFIGURATION.md Sections 5.1 and 6.1). Transport security sits below this
 contract and is not modelled in the `.proto`.
 
-**mTLS is reserved, not implemented.** The control channel uses server-side TLS
-only: the API presents a certificate the Worker verifies, and the shared
-credential authenticates the Worker. Client-certificate (mTLS) verification is
-not implemented; the `control.tls.client_ca_file` / `api.tls.client_cert_file` /
-`api.tls.client_key_file` keys are reserved placeholders that keep the config
-shape forward-compatible (CONFIGURATION.md Sections 5.1, 6.1).
+**mTLS is not implemented on the API's side.** The control channel uses
+server-side TLS only: the API presents a certificate the Worker verifies, and the
+shared credential authenticates the Worker. Client-certificate (mTLS) verification is
+not implemented; the API's `control.tls.client_ca_file` is a reserved placeholder
+that keeps the config shape forward-compatible. The Worker's side is live: when
+`api.tls.ca_file` is set, it loads `api.tls.client_cert_file` /
+`api.tls.client_key_file` at startup, if given, and presents the pair to whatever
+asks for one, such as a TLS-terminating proxy (CONFIGURATION.md Sections 5.1, 6.1).
 
 ### Deployment posture
 
