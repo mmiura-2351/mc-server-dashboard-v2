@@ -343,18 +343,24 @@ rm -f "$HEALTH_FILE"
 # Where Compose publishes the API, asked on every attempt; see scripts/update.sh.
 echo "deploy: waiting for API healthcheck..."
 ok=0
-for i in $(seq 1 30); do
-	if api_url="$(scripts/api_url.sh 2> /dev/null)" &&
-		curl -sf "${api_url}/api/healthz" 2> /dev/null | grep '"ok":true' > /dev/null; then
-		ok=1
-		break
+deadline=$(($(date +%s) + 60))
+while [ "$(date +%s)" -lt "$deadline" ]; do
+	health=""
+	if api_url="$(scripts/api_url.sh 2> /dev/null)"; then
+		health="$(curl -sf --max-time 3 "${api_url}/api/healthz" 2> /dev/null)" || health=""
 	fi
+	case "$health" in
+		*'"ok":true'*)
+			ok=1
+			break
+			;;
+	esac
 	sleep 2
 done
 
 if [ "$ok" -ne 1 ]; then
 	echo "failed" > "$HEALTH_FILE"
-	echo "deploy: ERROR -- API healthcheck failed after 60s${api_url:+ at ${api_url}}." >&2
+	echo "deploy: ERROR -- API healthcheck failed after 60s${api_url:+ at ${api_url}}: ${health:-no answer}." >&2
 	echo "  The stack is running ${head_sha:0:7}; that is stamped in ${STAMP_FILE} and the" >&2
 	echo "  failure in ${HEALTH_FILE}. Investigate (docker compose logs api), then re-run" >&2
 	echo "  '${rerun}' -- it will re-start and re-check without rebuilding anything." >&2

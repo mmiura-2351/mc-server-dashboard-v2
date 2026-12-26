@@ -183,7 +183,7 @@ elif [ "$last_sha" = "$head_sha" ]; then
 		echo "update: already at $head_sha -- nothing to do."
 		exit 0
 	fi
-	# The stack was started from HEAD but never answered /api/healthz. Nothing
+	# The stack was started from HEAD but never passed its healthcheck. Nothing
 	# in the tree changed, so nothing may be rebuilt; re-start and re-check it.
 	echo "update: already at ${head_sha:0:7}, but its post-deploy healthcheck never passed."
 	echo "update: nothing to rebuild -- restarting and re-verifying the running stack."
@@ -227,7 +227,7 @@ else
 		# Nothing to rebuild: the running images already match HEAD, so HEAD is
 		# what the stack was built from. Exiting here is only honest if that
 		# stack was confirmed healthy; otherwise fall through and re-verify it
-		# rather than report success over an API that never answered.
+		# rather than report success over an API that never passed.
 		if [ "$last_health" = "ok" ]; then
 			echo "update: no component changes detected -- stamping and exiting."
 			echo "$head_sha" > "$STAMP_FILE"
@@ -332,21 +332,28 @@ rm -f "$HEALTH_FILE"
 # 7. Healthcheck.
 # Polled where Compose publishes the API (scripts/api_url.sh), asked on every
 # attempt: an api container that is restarting publishes no port until it is up.
-# The body decides: the API answers 200 with `ok: false` without its database.
+# The body decides: the API answers 200 with `ok: false` without its database,
+# and may not answer at all while the database stalls, hence the bound on a probe.
 echo "update: waiting for API healthcheck..."
 ok=0
-for i in $(seq 1 30); do
-	if api_url="$(scripts/api_url.sh 2> /dev/null)" &&
-		curl -sf "${api_url}/api/healthz" 2> /dev/null | grep '"ok":true' > /dev/null; then
-		ok=1
-		break
+deadline=$(($(date +%s) + 60))
+while [ "$(date +%s)" -lt "$deadline" ]; do
+	health=""
+	if api_url="$(scripts/api_url.sh 2> /dev/null)"; then
+		health="$(curl -sf --max-time 3 "${api_url}/api/healthz" 2> /dev/null)" || health=""
 	fi
+	case "$health" in
+		*'"ok":true'*)
+			ok=1
+			break
+			;;
+	esac
 	sleep 2
 done
 
 if [ "$ok" -ne 1 ]; then
 	echo "failed" > "$HEALTH_FILE"
-	echo "update: ERROR -- API healthcheck failed after 60s${api_url:+ at ${api_url}}." >&2
+	echo "update: ERROR -- API healthcheck failed after 60s${api_url:+ at ${api_url}}: ${health:-no answer}." >&2
 	echo "  The stack is running ${head_sha:0:7}; that is stamped in ${STAMP_FILE} and the" >&2
 	echo "  failure in ${HEALTH_FILE}. Investigate (docker compose logs api), then re-run" >&2
 	echo "  '${rerun}' -- it will re-start and re-check without rebuilding anything." >&2
