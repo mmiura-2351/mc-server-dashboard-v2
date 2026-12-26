@@ -1027,8 +1027,9 @@ by the `plugin:read` / `plugin:manage` permission codes (Appendix A).
 | `dependencies` | jsonb nullable | manifest dependencies: `[{mod_identifier, version_range, required, conflict}]`. A `version_range` longer than 512 characters is unknown and is not compared: a requirement with it on a present id is met, a `breaks` with it does not fire, and Resolve choosing a catalog version to import ignores it (`version_range.MAX_RANGE_CHARS`, #4902). The checklist and Resolve compare at most 64 KiB of ranges for one server, `mc_versions` included, each distinct range on an id counted once. One past that, in the order of the plugins, is read as one that is too long, and the API logs a warning (`catalog_deps.MAX_SERVER_RANGE_CHARS`, #5801). An ingest or an import stores such a requirement with the range `""`, which any version meets as well, and leaves such a `breaks` out, as it does an entry whose `mod_identifier` is longer than 128 characters, with a warning that says how many (#5020). An ingest or an import stores at most 128 entries, and a warning says how many it left out (#4994). An ingest keeps the first in the order the parser reads them: Fabric `depends`, `recommends`, then `breaks`; Quilt `depends`, then `breaks`; Forge and NeoForge the tables of each `[[mods]]` entry in turn; Paper `depend`, then `softdepend`. An import keeps the first its export descriptor lists |
 | `mc_versions` | jsonb nullable | the declared compatible Minecraft versions. An entry longer than 512 characters is not compared and covers any server version (#4902). So does the whole list when an entry is past what is compared for one server (`dependencies`, #5801). An ingest or an import stores none, which covers any server version too, when an entry is longer or the list takes more than 4 KiB, measured as JSON, with a warning (#5020) |
 | `side` | text | `server` / `client` / `both` (CHECK enum). NOT NULL, server default `both` (the safe default — a `both` jar is present everywhere). Governs working-set presence: only a jar with side in {`server`, `both`} deploys to the running server; a `client`-only jar is tracked and cached but never placed. Paper plugins are always `server` (Paper/Bukkit plugins are server-side only; a Paper server accepts no other value) |
-| `mod_sides` | jsonb nullable | `{mod id: "server" / "client" / "both"}`: for each mod in a Fabric jar, its own and the nested ones, the side that its own `environment` names, read at ingest; empty when all are for both. A mod nested in one for a single side has that side, and one with copies for different sides is `both`. `side` can differ from the jar's, since Modrinth or a user sets it. Fabric Loader skips a mod outside its `environment` before it reads the jars nested in it. So where that is the jar's own mod, the plugin does not load: its `dependencies` and `breaks` do not count. What a skipped mod declares or nests does not count there either; its own id and version still meet a dependency when no mod that the loader reads has that id (#5636). NULL is not known: a row written before `0064`, until its jar is re-ingested, or a jar of another loader. Such a jar counts on both sides, but does not hide a skipped mod's id, and a `breaks` on an id that only such jars have is judged by every copy there, the skipped ones too |
+| `mod_sides` | jsonb nullable | `{mod id: "server" / "client" / "both"}`: for each mod in a Fabric jar, its own and the nested ones, the side that its own `environment` names, read at ingest; empty when all are for both. A mod nested in one for a single side has that side, and one with copies for different sides is `both`. `side` can differ from the jar's, since Modrinth or a user sets it. Fabric Loader skips a mod outside its `environment` before it reads the jars nested in it. So where that is the jar's own mod, the plugin does not load: its `dependencies` and `breaks` do not count. What a skipped mod declares or nests does not count there either; its own id and version still meet a dependency when no mod that the loader reads has that id (#5636). NULL is not known: a row written before `0064`, until its jar is read again, or a jar of another loader. Such a jar counts on both sides, but does not hide a skipped mod's id, and a `breaks` on an id that only such jars have is judged by every copy there, the skipped ones too |
 | `catalog_dependencies` | jsonb nullable | the **required** and **incompatible** Modrinth catalog dependencies of the selected version, keyed by project id: `[{project_id, required, slug, title}]` for a required one, and `incompatible` in place of `required` for the other. An incompatible one is a conflict in the checklist. A different namespace from the manifest `dependencies`, which many popular mods leave empty; local uploads carry none |
+| `manifest_parser` | text nullable | which parser read the manifest columns from the jar: a digest of the source of `plugin_manifest.py` and of every project module it imports (#5838). NULL is not known: a row written before `0067`, or manifest columns an import took from its archive. See "Facts an older parser read" below |
 | `previous` | jsonb nullable | what a change of the plugin still owes its file: `{"row": {field: value}}`, the values that the change replaced, or `{"row": null}` for an install (#5812). It commits with the changed row and is cleared by a commit of its own once the file step is done. NULL owes nothing. See "A change cut off by a kill" below |
 | `created_at` / `updated_at` | timestamptz | |
 
@@ -1054,9 +1055,9 @@ for `provided_versions`) for metadata it did not produce, and never NULL. A NULL
 there is from before the column was added (`0021`, `0023`, `0057`). The repository
 maps it to an empty list or object, and any update of the row writes that back:
 enable, disable and a side change do so without reading the jar. So on a row that
-old, an empty value does not show that the jar declares nothing. A re-install, an
-update of the plugin, or a restore that finds the jar changed reads the jar again
-and picks the metadata up; a restore does not pick up `catalog_dependencies`.
+old, an empty value does not show that the jar declares nothing until the jar is
+read again ("Facts an older parser read" below). That does not pick up
+`catalog_dependencies`, which a re-install or an update of the plugin does.
 
 An ingest or an import stores at most 64 KiB of
 `provided_versions`, measured as JSON (#4901): it keeps the ids in order,
@@ -1129,6 +1130,19 @@ What ends it, under the server's lifecycle lock, is whichever comes first:
 - the steps after a restore's publish, before they reconcile the rows: the
   restored files decide, and no `previous` outlives a restore;
 - an uninstall of the plugin, which deletes the jar under both names.
+
+**Facts an older parser read** (#5838). A row whose `manifest_parser` is not the
+running API's is read again from its jar, in the background, so a fix of the
+parser reaches the plugins already installed. The API's start does it for every
+server, after the pass above, and an import and a restore do it for their own
+server once they are done. One pass takes one jar at a time, from the plugin
+cache, or else, when the cache lacks it or cannot read it, from the server's
+files when the file there has the row's `checksum_sha512`. It writes the
+manifest columns and `manifest_parser` alone, without the lifecycle lock, and
+only while the row still names the same jar and owes no change (`previous`).
+`side` stays, since Modrinth or a user can have set it. A row whose jar is
+missing or cannot be read keeps its facts and its `manifest_parser`, with one
+log line per server, and the next pass tries it again.
 
 **A removal deletes the jar first, then the row** (#3317), the reverse of the
 order above, so it never leaves a jar that no row describes. A store outage on

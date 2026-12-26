@@ -559,6 +559,7 @@ class InstallFromCatalog:
                     mc_versions=manifest.mc_versions,
                     side=side,
                     mod_sides=manifest.mod_sides,
+                    manifest_parser=manifest.parser,
                     catalog_dependencies=catalog_dependencies,
                 )
                 if working_set_present(enabled=True, side=side):
@@ -927,6 +928,7 @@ class UpdatePlugin:
                     mc_versions=manifest.mc_versions,
                     side=plugin.side,
                     mod_sides=manifest.mod_sides,
+                    manifest_parser=manifest.parser,
                     catalog_dependencies=catalog_dependencies,
                 )
                 if new_path is not None:

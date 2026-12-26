@@ -86,6 +86,9 @@ from mc_server_dashboard_api.servers.application.manage_server import CreateServ
 from mc_server_dashboard_api.servers.application.plugin_cache import (
     ingest_into_cache,
 )
+from mc_server_dashboard_api.servers.application.plugin_facts import (
+    PluginFactsRefresh,
+)
 from mc_server_dashboard_api.servers.application.plugin_manifest import (
     ParsedManifest,
     stored_manifest,
@@ -1042,6 +1045,9 @@ class ImportServer:
     bedrock_port_range: PortRange | None = None
     cache: PluginCacheStore | None = None
     max_jar_bytes: int = MAX_PLUGIN_BYTES
+    # Reads the imported rows' manifest facts again: an older parser can have read
+    # those the archive carries.
+    facts: PluginFactsRefresh | None = None
 
     @property
     def max_upload_bytes(self) -> int:
@@ -1220,7 +1226,7 @@ class ImportServer:
         # The source's config and backup retention carry over, and a config value this
         # deployment refuses is dropped, not refused; its schedules are added with the
         # row.
-        return await self.create_server(
+        server = await self.create_server(
             community_id=community_id,
             name=name,
             mc_edition=metadata.mc_edition,
@@ -1235,6 +1241,9 @@ class ImportServer:
             populate=populate,
             add_plugin_rows=add_rows,
         )
+        if self.facts is not None:
+            self.facts.start(server.id)
+        return server
 
     def _checked_plugins(self, metadata: _Metadata) -> list[dict[str, object]]:
         """The exported plugin entries, each checked by :meth:`_checked_plugin`.
@@ -2412,5 +2421,6 @@ def _deserialize_plugin(
         mc_versions=manifest.mc_versions,
         side=raw.get("side", "both"),  # type: ignore[arg-type]
         mod_sides=manifest.mod_sides,
+        manifest_parser=manifest.parser,
         catalog_dependencies=raw.get("catalog_dependencies", []),  # type: ignore[arg-type]
     )

@@ -65,6 +65,7 @@ def _to_plugin(row: ServerPluginModel) -> ServerPlugin:
         side=cast(PluginSide, row.side),
         mod_sides=cast(dict[str, PluginSide] | None, row.mod_sides),
         catalog_dependencies=row.catalog_dependencies or [],
+        manifest_parser=row.manifest_parser,
         previous=row.previous,
     )
 
@@ -105,6 +106,7 @@ class SqlAlchemyPluginRepository(PluginRepository):
                 side=plugin.side,
                 mod_sides=plugin.mod_sides,
                 catalog_dependencies=plugin.catalog_dependencies,
+                manifest_parser=plugin.manifest_parser,
                 previous=plugin.previous,
             )
         )
@@ -207,6 +209,7 @@ class SqlAlchemyPluginRepository(PluginRepository):
                 side=plugin.side,
                 mod_sides=plugin.mod_sides,
                 catalog_dependencies=plugin.catalog_dependencies,
+                manifest_parser=plugin.manifest_parser,
                 previous=plugin.previous,
             )
         )
@@ -260,6 +263,33 @@ class SqlAlchemyPluginRepository(PluginRepository):
         owed = ServerPluginModel.previous.is_not(None)
         stmt = select(ServerPluginModel.server_id).where(owed).distinct()
         return {ServerId(r) for r in (await self._session.execute(stmt)).scalars()}
+
+    async def servers_with_facts_not_by(self, parser: str) -> set[ServerId]:
+        stale = ServerPluginModel.manifest_parser.is_distinct_from(parser)
+        stmt = select(ServerPluginModel.server_id).where(stale).distinct()
+        return {ServerId(r) for r in (await self._session.execute(stmt)).scalars()}
+
+    async def update_manifest_facts(self, plugin: ServerPlugin) -> None:
+        model = ServerPluginModel
+        await self._session.execute(
+            update(model)
+            .where(
+                model.id == plugin.id.value,
+                model.sha256.is_not_distinct_from(plugin.sha256),
+                model.checksum_sha512.is_not_distinct_from(plugin.checksum_sha512),
+                model.previous.is_(None),
+            )
+            .values(
+                mod_identifier=plugin.mod_identifier,
+                provides=plugin.provides,
+                aliases=plugin.aliases,
+                provided_versions=plugin.provided_versions,
+                dependencies=plugin.dependencies,
+                mc_versions=plugin.mc_versions,
+                mod_sides=plugin.mod_sides,
+                manifest_parser=plugin.manifest_parser,
+            )
+        )
 
     async def find_catalog_provenance_by_sha512(
         self, checksum_sha512: str

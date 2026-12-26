@@ -601,6 +601,7 @@ def test_restore_and_server_delete_factories_inject_the_shared_lifecycle_lock() 
                 worker_registry=None,
                 control_plane=None,
                 real_time_events=InProcessRealTimeEvents(),
+                plugin_facts=None,
             )
         )
     )
@@ -708,6 +709,7 @@ def test_create_and_import_factories_inject_the_shared_lifecycle_lock() -> None:
                 engine=engine,
                 settings=Settings(database=DatabaseSettings(url="postgresql://x/y")),
                 real_time_events=InProcessRealTimeEvents(),
+                plugin_facts=None,
             )
         )
     )

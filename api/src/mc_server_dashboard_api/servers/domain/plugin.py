@@ -182,6 +182,10 @@ class ServerPlugin:
     manifest, so validation/resolution also evaluate these (by ``project_id``)
     for Modrinth plugins. A local upload leaves this empty.
 
+    ``manifest_parser`` names the parser that read the manifest fields from the jar
+    (``manifest_parser_digest.py``). ``None`` is not known: a row written before the
+    field, or fields an export carried.
+
     ``previous`` is set while a committed change still owes its step on the jar's file:
     what :func:`before_change` gives of the row as it was. ``None`` owes nothing.
     """
@@ -213,6 +217,7 @@ class ServerPlugin:
     side: PluginSide = "both"
     mod_sides: dict[str, PluginSide] | None = None
     catalog_dependencies: list[dict[str, object]] = field(default_factory=list)
+    manifest_parser: str | None = None
     previous: dict[str, object] | None = None
 
 
