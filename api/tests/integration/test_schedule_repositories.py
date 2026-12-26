@@ -1,4 +1,4 @@
-"""Integration tests for the schedule repositories on PostgreSQL (issue #1835).
+"""Integration tests for the schedule repositories on PostgreSQL.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
 skipped otherwise (TESTING.md Section 5). The schema is created and torn down
@@ -10,6 +10,7 @@ verified (a server's schedules go with it; a schedule's runs go with it).
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import logging
 import os
@@ -60,6 +61,7 @@ from mc_server_dashboard_api.servers.application.manage_server import CreateServ
 from mc_server_dashboard_api.servers.application.schedules import (
     CreateSchedule,
     DeleteSchedule,
+    UpdateSchedule,
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.ports import PortRange
@@ -217,8 +219,8 @@ async def test_command_payload_round_trips(engine: AsyncEngine) -> None:
 
 
 async def test_backup_only_when_running_round_trips(engine: AsyncEngine) -> None:
-    # Issue #2236: the backup-only flag lives in the payload jsonb, survives a
-    # read back, and an update rewrites it.
+    # The backup-only flag lives in the payload jsonb, survives a read back, and an
+    # update rewrites it.
     server_id = await _seed_server(engine)
     factory = create_session_factory(engine)
     schedule = _schedule(server_id, only_when_running=False)
@@ -460,12 +462,11 @@ async def _insert_corrupt_row(
     action: ScheduleAction = ScheduleAction.BACKUP,
     next_run_at: dt.datetime,
 ) -> uuid.UUID:
-    """Insert a schedule row the domain cannot hydrate (issue #2150 / #1856).
+    """Insert a schedule row the domain cannot hydrate.
 
-    An ``interval_seconds`` below the domain floor bypasses ``Cadence``
-    validation only through a raw INSERT — a past migration bug or a manual DB
-    edit. The row is enabled and due, so it would poll on every tick until
-    quarantined.
+    An ``interval_seconds`` below the domain floor bypasses ``Cadence`` validation only
+    through a raw INSERT, as from a faulty migration or a manual DB edit. The row is
+    enabled and due, so it would poll on every tick until quarantined.
     """
     factory = create_session_factory(engine)
     row_id = uuid.uuid4()
@@ -499,11 +500,11 @@ async def _insert_corrupt_row(
 async def test_list_due_quarantines_a_corrupt_row(
     engine: AsyncEngine, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A corrupt due row is disabled once, dropping out of the poll (#2150).
+    """A corrupt due row is disabled once, dropping out of the poll.
 
-    Left enabled, a row that fails hydration would stay perpetually due: the
-    same warning every tick and a schedule that silently never fires. The poll
-    quarantines it (``enabled = false``) so it leaves both list methods.
+    Left enabled, a row that fails hydration would stay perpetually due: the same
+    warning every tick and a schedule that silently never fires. The poll quarantines it
+    (``enabled = false``) so it leaves both of the runner's polls.
     """
     server_id = await _seed_server(engine)
     factory = create_session_factory(engine)
@@ -536,8 +537,8 @@ async def test_list_due_quarantines_a_corrupt_row(
     assert len(quarantined) == 1
     assert str(bad_id) in quarantined[0].getMessage()
 
-    # The corrupt row is now disabled with next_run_at cleared (the disabled
-    # invariant), so it no longer matches the enabled/due predicate.
+    # The corrupt row is disabled with next_run_at cleared (the disabled invariant), so
+    # it does not match the enabled/due predicate.
     async with factory() as session:
         row = await session.get(ScheduleModel, bad_id)
     assert row is not None
@@ -558,7 +559,7 @@ async def test_list_due_quarantines_a_corrupt_row(
 async def test_list_warning_candidates_quarantines_a_corrupt_row(
     engine: AsyncEngine,
 ) -> None:
-    """The warning look-ahead also disables a corrupt row it cannot hydrate (#2150)."""
+    """The warning look-ahead also disables a corrupt row it cannot hydrate."""
     server_id = await _seed_server(engine)
     factory = create_session_factory(engine)
     until = _NOW + dt.timedelta(minutes=120)
@@ -584,13 +585,13 @@ async def test_list_warning_candidates_quarantines_a_corrupt_row(
 async def test_list_for_server_skips_a_corrupt_row(
     engine: AsyncEngine, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """The admin/UI listing omits a row it cannot hydrate instead of raising (#2712).
+    """The admin/UI listing omits a row it cannot hydrate instead of raising.
 
-    The quarantine log (#2150) tells the operator to correct or delete the row,
-    so the listing that would show it must not fail on it. The corrupt row is
-    skipped with a WARN naming its id and, unlike the runner's polls, the
-    listing stages no quarantine. The unit of work is committed here exactly so
-    that a staged disable would persist: the row is still enabled afterwards.
+    The quarantine log tells the operator to correct or delete the row, so the listing
+    that would show it must not fail on it. The corrupt row is skipped with a WARN
+    naming its id and, unlike the runner's polls, the listing stages no quarantine. The
+    unit of work is committed here exactly so that a staged disable would persist: the
+    row is still enabled afterwards.
     """
     server_id = await _seed_server(engine)
     factory = create_session_factory(engine)
@@ -619,7 +620,7 @@ async def test_list_for_server_skips_a_corrupt_row(
 
 
 async def test_get_by_id_returns_none_for_a_corrupt_row(engine: AsyncEngine) -> None:
-    """A row the domain cannot hydrate reads as absent (404), not as a 500 (#2712)."""
+    """A row the domain cannot hydrate reads as absent (404), not as a 500."""
     server_id = await _seed_server(engine)
     factory = create_session_factory(engine)
     bad_id = await _insert_corrupt_row(
@@ -631,11 +632,11 @@ async def test_get_by_id_returns_none_for_a_corrupt_row(engine: AsyncEngine) -> 
 
 
 async def test_delete_use_case_removes_a_corrupt_row(engine: AsyncEngine) -> None:
-    """The operator can delete the row the quarantine log names (#2712).
+    """The operator can delete the row the quarantine log names.
 
-    ``DeleteSchedule`` resolves existence, ownership and action through the
-    un-hydrated ``get_ref``, so deleting never depends on the domain being able
-    to load the row — delete is the one action the quarantine log asks for.
+    ``DeleteSchedule`` resolves existence, ownership and action through the un-hydrated
+    ``get_ref``, so deleting never depends on the domain being able to load the row —
+    delete is an action the quarantine log asks for.
     """
     server_id = await _seed_server(engine)
     factory = create_session_factory(engine)
@@ -721,7 +722,7 @@ async def test_advance_run_state_skips_a_disabled_schedule(
 async def test_advance_run_state_skips_when_next_run_at_moved_concurrently(
     engine: AsyncEngine,
 ) -> None:
-    """CAS guard: a concurrent PATCH that recomputed next_run_at wins (#1963)."""
+    """CAS guard: a concurrent PATCH that recomputed next_run_at wins."""
     server_id = await _seed_server(engine)
     factory = create_session_factory(engine)
     original_next = _NOW - dt.timedelta(minutes=1)
@@ -759,6 +760,60 @@ async def test_advance_run_state_skips_when_next_run_at_moved_concurrently(
     assert fetched is not None
     assert fetched.next_run_at == patched_next
     assert fetched.last_run_at is None
+
+
+async def test_update_waits_for_an_advance_and_does_not_undo_it(
+    engine: AsyncEngine,
+) -> None:
+    # An edit that keeps the due occurrence reads it under the row lock: one read
+    # before the runner's advance and written back after it would run it twice.
+    server_id = await _seed_server(engine)
+    factory = create_session_factory(engine)
+    due = _NOW - dt.timedelta(seconds=10)
+    advanced = _NOW + dt.timedelta(hours=1)
+    schedule = _schedule(server_id, enabled=True, next_run_at=due)
+    async with ServersUnitOfWork(factory) as uow:
+        await uow.schedules.add(schedule)
+        await uow.commit()
+        server = await uow.servers.get_by_id(ServerId(server_id))
+        assert server is not None
+
+    async with ServersUnitOfWork(factory, InProcessRealTimeEvents()) as runner:
+        await runner.schedules.advance_run_state(
+            schedule.id, fired_occurrence=due, next_run_at=advanced, last_run_at=due
+        )
+        edit = asyncio.create_task(
+            UpdateSchedule(
+                uow=ServersUnitOfWork(factory, InProcessRealTimeEvents()),
+                clock=FakeClock(_NOW),
+                calculator=CronsimNextRunCalculator(),
+            )(
+                community_id=server.community_id,
+                server_id=server.id,
+                schedule_id=schedule.id,
+                authorize=_allow,
+                name="renamed",
+            )
+        )
+        async with factory() as probe:
+            while not (
+                await probe.execute(
+                    text("SELECT count(*) FROM pg_locks WHERE NOT granted")
+                )
+            ).scalar_one():
+                assert not edit.done()
+                await asyncio.sleep(0.01)
+        await runner.commit()
+    await edit
+
+    async with ServersUnitOfWork(factory) as uow:
+        fetched = await uow.schedules.get_by_id(schedule.id)
+    assert fetched is not None
+    assert (fetched.name, fetched.next_run_at, fetched.last_run_at) == (
+        "renamed",
+        advanced,
+        due,
+    )
 
 
 async def test_prune_keeps_only_the_newest_runs(engine: AsyncEngine) -> None:
@@ -831,9 +886,9 @@ async def test_deleting_server_cascades_to_schedules_and_runs(
 class _VanishingServerRepository(SqlAlchemyServerRepository):
     """A server repository that deletes the server right after handing it back.
 
-    Reproduces the race deterministically, with no sleeps: the use case's
-    existence check finds the server, then another request's delete commits on
-    its own connection before the schedule INSERT (issue #4515).
+    Reproduces the race deterministically, with no sleeps: the use case's existence
+    check finds the server, then another request's delete commits on its own connection
+    before the schedule INSERT.
     """
 
     def __init__(self, session: AsyncSession, engine: AsyncEngine) -> None:

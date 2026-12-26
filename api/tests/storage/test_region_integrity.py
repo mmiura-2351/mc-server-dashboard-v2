@@ -1,4 +1,4 @@
-"""Structural ``.mca`` region validator (issue #738).
+"""Structural ``.mca`` region validator.
 
 Table-driven coverage of the single-file structural check and the working-set
 walker. All fixtures are synthesised in-test from the documented region layout
@@ -91,7 +91,7 @@ def test_known_compression_schemes_are_accepted(
 
 def test_torn_mid_chunk_is_truncated_chunk(tmp_path: Path) -> None:
     # A file truncated mid-write inside its trailing referenced chunk: the size is no
-    # longer a 4096 multiple, but that alone is NOT corruption (issue #927) — the
+    # longer a 4096 multiple, but that alone is NOT corruption — the
     # byte-precise EOF bound catches the real tear (the chunk's declared length now
     # overruns the shorter file) and classifies it truncated_chunk.
     image = _build_region()
@@ -102,14 +102,14 @@ def test_torn_mid_chunk_is_truncated_chunk(tmp_path: Path) -> None:
 def test_zero_size_region_is_clean(tmp_path: Path) -> None:
     # Minecraft legitimately writes 0-byte region containers (e.g. fresh poi
     # regions with no chunks yet); an empty file is structurally sound, not a
-    # torn save (issue #905).
+    # torn save.
     path = _write(tmp_path / "r.mca", b"")
     assert check_region_file(path) is None
 
 
 def test_short_non_zero_region_is_flagged(tmp_path: Path) -> None:
     # A non-zero file below the two header sectors is a torn header, not an empty
-    # region (issue #905).
+    # region.
     path = _write(tmp_path / "r.mca", bytes(100))
     assert check_region_file(path) is ReasonCode.NOT_4096_ALIGNED
 
@@ -122,7 +122,7 @@ def test_single_header_sector_region_is_flagged(tmp_path: Path) -> None:
 
 
 def test_location_entry_past_eof_is_sector_out_of_bounds(tmp_path: Path) -> None:
-    # offset+count reaches sector 5 but the file is only 3 sectors long.
+    # The entry starts at sector 4, past the end of a 3-sector file.
     image = _build_region(chunks={0: (4, 1)}, sectors=3)
     path = _write(tmp_path / "r.mca", image)
     assert check_region_file(path) is ReasonCode.SECTOR_OUT_OF_BOUNDS
@@ -158,8 +158,8 @@ def _unaligned_live_region(tail: int = 459) -> bytes:
 
     An 8 KiB header plus one chunk in sector 2 whose data ends ``tail`` bytes into
     sector 2 (``tail`` < 4096), so the file size is NOT a multiple of 4096 but the
-    trailing chunk fits byte-precisely: ``offset*4096 + 4 + length == size`` (issue
-    #923). The single rule set (issue #927) accepts it as the normal unpadded tail.
+    trailing chunk fits byte-precisely: ``offset*4096 + 4 + length == size``. The
+    check accepts it as the normal unpadded tail.
     """
     offset = 2
     size = offset * _SECTOR + tail
@@ -174,9 +174,8 @@ def _unaligned_live_region(tail: int = 459) -> bytes:
 
 def test_unaligned_tail_is_healthy(tmp_path: Path) -> None:
     # A 26.x world's region: non-4096 size, but the trailing chunk fits byte-precisely.
-    # The single rule set treats it as healthy — an unaligned tail is the on-disk
-    # format, not a tear (issue #927). This is the case the old strict mode wrongly
-    # refused on the stop-leg checkpoint.
+    # The check treats it as healthy — an unaligned tail is the on-disk
+    # format, not a tear.
     path = _write(tmp_path / "r.0.0.mca", _unaligned_live_region())
     assert check_region_file(path) is None
 
@@ -192,17 +191,17 @@ def test_unaligned_tail_overrunning_eof_is_truncated(tmp_path: Path) -> None:
 
 
 def test_aligned_chunk_overrunning_eof_is_truncated(tmp_path: Path) -> None:
-    # On an ALIGNED file the byte-precise bound still catches a chunk whose declared
-    # length overruns its sectors/EOF: truncated_chunk (issue #927).
+    # On an ALIGNED file a chunk whose declared length overruns its sectors and EOF
+    # is truncated_chunk.
     image = _build_region(chunks={0: (2, 1)}, length=_SECTOR * 5)
     path = _write(tmp_path / "r.0.0.mca", image)
     assert check_region_file(path) is ReasonCode.TRUNCATED_CHUNK
 
 
 def test_aligned_and_zero_files(tmp_path: Path) -> None:
-    # A normal aligned region is healthy, a 0-byte file is healthy (issue #905), and a
-    # non-zero file below the header floor is corrupt (issue #927: the single rule set
-    # relaxes only the unpadded tail, never the header floor).
+    # A normal aligned region is healthy, a 0-byte file is healthy, and a non-zero
+    # file below the header floor is corrupt: the check accepts an unpadded tail,
+    # never a file below the header floor.
     aligned = _write(tmp_path / "aligned.mca", _build_region())
     empty = _write(tmp_path / "empty.mca", b"")
     short = _write(tmp_path / "short.mca", bytes(100))
@@ -212,8 +211,8 @@ def test_aligned_and_zero_files(tmp_path: Path) -> None:
 
 
 def test_working_set_accepts_unaligned_tail(tmp_path: Path) -> None:
-    # The #927 regression case at the working-set level: a set mixing an unaligned
-    # (live-format) tail and a normal aligned region scans healthy.
+    # At the working-set level, a set mixing an unaligned (live-format) tail and a
+    # normal aligned region scans healthy.
     _write(tmp_path / "region" / "r.0.0.mca", _unaligned_live_region())
     _write(tmp_path / "region" / "r.1.0.mca", _build_region())
 
@@ -232,9 +231,8 @@ def test_interior_chunk_overrunning_sector_allocation_is_truncated(
 ) -> None:
     # An interior chunk whose declared length overruns its OWN sector allocation
     # (sector_count 1) into a neighbor, yet still fits byte-precisely inside the file
-    # (the EOF bound alone would pass). The retained length-vs-sector_count consistency
-    # check flags it as truncated. The file is aligned, so the size rule does not
-    # short-circuit.
+    # (the EOF bound alone would pass). The length-vs-sector_count consistency
+    # check flags it as truncated.
     image = _build_region(chunks={0: (2, 1)}, sectors=4, length=_SECTOR * 2 - 4)
     path = _write(tmp_path / "r.0.0.mca", image)
     assert check_region_file(path) is ReasonCode.TRUNCATED_CHUNK
@@ -244,7 +242,7 @@ def test_short_prefix_read_is_truncated_chunk(tmp_path: Path) -> None:
     # A tail torn 1-4 bytes into a referenced chunk's first sector: the bounds check
     # proves only the chunk's first byte is inside the file, so the 5-byte prefix read
     # ends mid-prefix. The check classifies this structural truncation as
-    # TRUNCATED_CHUNK, mirroring the Go validator (issue #927).
+    # TRUNCATED_CHUNK, mirroring the Go validator.
     offset = 2
     image = bytearray(offset * _SECTOR + 2)  # two bytes into sector 2.
     image[0:4] = offset.to_bytes(3, "big") + bytes([1])
@@ -265,9 +263,8 @@ def test_walker_on_clean_working_set_is_healthy(tmp_path: Path) -> None:
 
 
 def test_walker_counts_zero_byte_region_as_scanned_healthy(tmp_path: Path) -> None:
-    # The production reproduction (issue #905): a fully quiesced world whose only
-    # "suspect" files are 0-byte poi regions must scan clean so its stop snapshot
-    # is not refused.
+    # A fully quiesced world whose only "suspect" files are 0-byte poi regions
+    # must scan clean so its stop snapshot is not refused.
     _write(tmp_path / "region" / "r.0.0.mca", _build_region())
     _write(tmp_path / "poi" / "r.-1.-1.mca", b"")
     _write(tmp_path / "poi" / "r.0.-1.mca", b"")
@@ -291,7 +288,7 @@ def test_walker_ignores_non_mca_files(tmp_path: Path) -> None:
 
 
 def test_walker_aggregates_mixed_health_across_dimensions(tmp_path: Path) -> None:
-    # Mirror the 13/36 reproduction shape across the four region-bearing dirs.
+    # Three kinds of corruption across the four region-bearing dirs.
     healthy = _build_region()
     aligned_bad = _build_region(compression=9)  # bad_compression.
     torn = bytes(_SECTOR)  # sub-header-size: not_4096_aligned.
@@ -332,15 +329,12 @@ def test_walker_finds_mca_in_dimensions_subtree(tmp_path: Path) -> None:
     assert report.healthy is True
 
 
-# --- in-memory body check (the object-store gate's entry point, issue #750) --
-
-
 def test_check_region_bytes_healthy_returns_none() -> None:
     assert check_region_bytes("r.0.0.mca", _build_region()) is None
 
 
 def test_check_region_bytes_empty_returns_none() -> None:
-    # A 0-byte region body is an empty container, structurally sound (issue #905).
+    # A 0-byte region body is an empty container, structurally sound.
     assert check_region_bytes("poi/r.-1.-1.mca", b"") is None
 
 
@@ -348,24 +342,20 @@ def test_check_region_bytes_corrupt_returns_finding_with_name() -> None:
     image = _build_region()
     finding = check_region_bytes("world/region/r.0.0.mca", image[:-10])
     assert finding is not None
-    # A mid-chunk truncation is truncated_chunk under the single rule (issue #927):
-    # the size is non-4096 (no longer corruption) but the chunk overruns the shorter
-    # file.
+    # A mid-chunk truncation is truncated_chunk: a non-4096 size is not
+    # corruption, but the chunk overruns the shorter file.
     assert finding.reason is ReasonCode.TRUNCATED_CHUNK
     assert finding.path == Path("world/region/r.0.0.mca")
 
 
 def test_check_region_bytes_matches_check_region_file(tmp_path: Path) -> None:
     # The body check and the path check share one core: a region failing on disk
-    # fails identically in memory (the object/fs gate parity, #750).
+    # fails identically in memory (the object/fs gate parity).
     image = _build_region(compression=99)  # an unknown compression scheme.
     path = _write(tmp_path / "r.mca", image)
     finding = check_region_bytes("r.mca", image)
     assert finding is not None
     assert finding.reason is check_region_file(path)
-
-
-# --- missing-region detection (partial loss vs. full delete, issue #854) -----
 
 
 def _seed(root: Path, names: list[str]) -> Path:

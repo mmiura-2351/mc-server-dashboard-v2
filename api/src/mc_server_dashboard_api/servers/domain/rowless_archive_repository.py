@@ -1,4 +1,4 @@
-"""Persistence Port for when a backup archive was first seen with no row (#4171).
+"""Persistence Port for when a backup archive was first seen with no row.
 
 The row-less archive reclaim counts its grace from the first pass that saw an
 archive no backup row names, not from the archive's store time: an archive as

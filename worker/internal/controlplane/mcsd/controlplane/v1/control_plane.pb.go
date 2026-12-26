@@ -81,21 +81,22 @@ func (ExecutionDriverKind) EnumDescriptor() ([]byte, []int) {
 	return file_mcsd_controlplane_v1_control_plane_proto_rawDescGZIP(), []int{0}
 }
 
-// LaunchMode selects how the Worker launches a server's process (issue #305).
-// It is additive: a Worker that does not understand a value falls back to the
-// JAR launch its older code already implemented (UNSPECIFIED == JAR).
+// LaunchMode selects how the Worker launches a server's process. A Worker that
+// does not know a value launches it as a JAR.
 type LaunchMode int32
 
 const (
-	// Unspecified is treated as LAUNCH_MODE_JAR (backwards compatibility).
+	// Unspecified is treated as LAUNCH_MODE_JAR.
 	LaunchMode_LAUNCH_MODE_UNSPECIFIED LaunchMode = 0
 	// Jar runs `java -jar <jar_relpath> nogui` directly (vanilla, Paper, etc.).
 	LaunchMode_LAUNCH_MODE_JAR LaunchMode = 1
-	// ForgeArgsfile runs the Forge launch via its generated unix args file,
-	// discovered under libraries/net/minecraftforge/forge/*/unix_args.txt in the
-	// working set. When that args file is absent the working set is uninstalled,
-	// so the Worker first runs `java -jar <jar_relpath> --installServer` as a
-	// supervised phase of the start, then launches via the now-present args file.
+	// ForgeArgsfile runs the Forge launch via its generated unix args file, found
+	// under libraries/net/minecraftforge/forge/*/unix_args.txt in the working
+	// set, or via the forge-*.jar in the working-set root that older Forge
+	// installers (Minecraft 1.16 and older) generate instead. When the working
+	// set holds no recorded install that can launch, or one another installer
+	// made, the Worker first runs `java -jar <jar_relpath> --installServer` as a
+	// supervised phase of the start.
 	LaunchMode_LAUNCH_MODE_FORGE_ARGSFILE LaunchMode = 2
 	// NeoForgeArgsfile is ForgeArgsfile for NeoForge: the same supervised
 	// `--installServer` phase, then the launch via the args file NeoForge
@@ -147,9 +148,9 @@ func (LaunchMode) EnumDescriptor() ([]byte, []int) {
 	return file_mcsd_controlplane_v1_control_plane_proto_rawDescGZIP(), []int{1}
 }
 
-// FileEntryKind classifies a listed entry (issue #3359). Only a FILE can be read
-// or edited and only a DIRECTORY listed; the Worker refuses the others, so the
-// browse view does not offer them.
+// FileEntryKind classifies a listed entry. Only a FILE can be read and only a
+// DIRECTORY listed; the Worker refuses the others, so the browse view does not
+// offer them.
 type FileEntryKind int32
 
 const (
@@ -210,9 +211,9 @@ func (FileEntryKind) EnumDescriptor() ([]byte, []int) {
 	return file_mcsd_controlplane_v1_control_plane_proto_rawDescGZIP(), []int{2}
 }
 
-// TransferFailureReason refines a TRANSFER_FAILED failure (issue #3976), so the
-// API can answer a start with the reason instead of a generic failure, and show
-// on a server why its snapshots are refused (issue #900).
+// TransferFailureReason refines a TRANSFER_FAILED failure, so the API can
+// answer a start with the reason instead of a generic failure, and show on a
+// server why its snapshots are refused.
 type TransferFailureReason int32
 
 const (
@@ -220,18 +221,17 @@ const (
 	// every failure that is not a TRANSFER_FAILED.
 	TransferFailureReason_TRANSFER_FAILURE_REASON_UNSPECIFIED TransferFailureReason = 0
 	// A HydrateTrigger refused the stored working set because it holds a member
-	// the Worker's snapshot walk would refuse to pack: a directory deeper than the
-	// member-name rule's depth or a path longer than its path bound
+	// the Worker's snapshot walk would refuse to pack: a directory deeper than
+	// the member-name rule's depth or a path longer than its path bound
 	// (proto/contract/member_name_limits.json). The Worker refuses it before its
 	// swap, so swap_began is false and the working dir is as it was. A
 	// SnapshotTrigger carries it too when the snapshot walk, or a running
-	// server's settle scan, refused the working set for such a member (issue
-	// #3342). Nothing was uploaded.
+	// server's settle scan, refused the working set for such a member. Nothing
+	// was uploaded.
 	TransferFailureReason_TRANSFER_FAILURE_REASON_MEMBER_NAME_REFUSED TransferFailureReason = 1
 	// A SnapshotTrigger refused the working set because its pre-pack region check
-	// found corrupt region files (issue #900): the at-rest check, or the running
-	// one after its retries. Nothing was uploaded. The API records it on the
-	// server.
+	// found corrupt region files: the at-rest check, or the running one after its
+	// retries. Nothing was uploaded. The API records it on the server.
 	TransferFailureReason_TRANSFER_FAILURE_REASON_WORKING_SET_CORRUPT TransferFailureReason = 2
 )
 
@@ -276,17 +276,18 @@ func (TransferFailureReason) EnumDescriptor() ([]byte, []int) {
 	return file_mcsd_controlplane_v1_control_plane_proto_rawDescGZIP(), []int{3}
 }
 
-// FileAccessReason refines a FILE_ACCESS_DENIED failure (issue #548). The Worker
-// emits FILE_ACCESS_DENIED for several conditions that are NOT path-syntax
-// problems; this enum carries which one so the API maps each to an honest
-// problem reason and HTTP status instead of a misleading "invalid path".
+// FileAccessReason refines a FILE_ACCESS_DENIED failure. The Worker emits
+// FILE_ACCESS_DENIED for several conditions that are NOT path-syntax problems;
+// this enum carries which one so the API maps each to an honest problem reason
+// and HTTP status instead of a misleading "invalid path".
 type FileAccessReason int32
 
 const (
-	// Unspecified is the default for a non-file failure and for a genuine path
+	// Unspecified is the default for a non-file failure, for a genuine path
 	// denial (a traversal-unsafe path: absolute, a ".." component, or a
-	// resolution refusal). The API maps it to 422 invalid_path, the historical
-	// behaviour, so an older Worker that never sets this field is unchanged.
+	// resolution refusal), for an edit whose path is too deep or too long to
+	// snapshot, and for a read of a FIFO, socket or device. The API maps it to
+	// 422 invalid_path.
 	FileAccessReason_FILE_ACCESS_REASON_UNSPECIFIED FileAccessReason = 0
 	// The target path resolves to a directory where a file was required (a read or
 	// an edit of a directory). The API maps it to 422 is_a_directory.
@@ -353,75 +354,80 @@ type CommandErrorCode int32
 
 const (
 	CommandErrorCode_COMMAND_ERROR_CODE_UNSPECIFIED CommandErrorCode = 0
-	// The target server is not known to this Worker.
+	// The Worker is not running the server, holds no working set for it, or, on a
+	// file command, found nothing at the path.
 	CommandErrorCode_COMMAND_ERROR_CODE_SERVER_NOT_FOUND CommandErrorCode = 1
-	// The command is invalid for the server's current state (e.g. start a
-	// running server, RCON on a stopped one).
+	// The command is invalid for the server's current state (e.g. a start of a
+	// running server, or RCON on one whose failed stop is still unconfirmed).
 	CommandErrorCode_COMMAND_ERROR_CODE_INVALID_STATE CommandErrorCode = 2
 	// The requested execution driver is not available on this Worker.
 	CommandErrorCode_COMMAND_ERROR_CODE_DRIVER_UNAVAILABLE CommandErrorCode = 3
-	// A file path was rejected (traversal / not found / not permitted).
+	// A file path or the payload for it was refused (file_access_reason says
+	// why), or the command's server_id is not a canonical UUID. A path with
+	// nothing at it is SERVER_NOT_FOUND.
 	CommandErrorCode_COMMAND_ERROR_CODE_FILE_ACCESS_DENIED CommandErrorCode = 4
-	// A hydrate/snapshot data-plane transfer failed.
+	// A hydrate or a snapshot failed, in its data-plane transfer or in a step
+	// around it (e.g. the quiesce or the region check).
 	CommandErrorCode_COMMAND_ERROR_CODE_TRANSFER_FAILED CommandErrorCode = 5
 	// The Worker failed to apply the command for an unclassified reason.
 	CommandErrorCode_COMMAND_ERROR_CODE_INTERNAL CommandErrorCode = 6
-	// A StartServer could not publish a host port because it is already in use
-	// (e.g. two servers sharing server-port on one Worker). Sanitized from the
-	// container driver's start error; the raw daemon text stays in Worker logs.
+	// A StartServer or a RestartServer's relaunch could not publish a host port
+	// because it is already in use (e.g. two servers sharing server-port on one
+	// Worker). Classified from the text of the container driver's start error,
+	// which message still quotes.
 	CommandErrorCode_COMMAND_ERROR_CODE_PORT_CONFLICT CommandErrorCode = 7
-	// A StartServer could not find or pull the container image for the server's
-	// Minecraft/Java version. Sanitized from the container driver's create error;
-	// the raw daemon text stays in Worker logs.
+	// A StartServer or a RestartServer's relaunch could not find or pull the
+	// container image for the server's Minecraft/Java version. Classified from
+	// the text of the container driver's create error, which message still
+	// quotes.
 	CommandErrorCode_COMMAND_ERROR_CODE_IMAGE_MISSING CommandErrorCode = 8
-	// Another mutating lifecycle command is already in flight for this server, so
-	// the Worker refused this one without applying it (issue #824). Distinct from
-	// INVALID_STATE: the id is RESERVED (a re-issued duplicate after a stream
-	// reconnect, or a detached stop still confirming termination), not in a
-	// settled state like "already running". The outcome of the in-flight command
-	// is not yet known, so the API must NOT converge an observed state on it — it
-	// keeps the assignment/intent and retries on a later reconcile tick.
+	// Unsettled work holds this server, so the Worker refused this command
+	// without applying it: another lifecycle command or a snapshot is in flight
+	// (e.g. a re-issued duplicate after a stream reconnect, or a detached stop
+	// still confirming termination), or a failed stop is still pending. Distinct
+	// from INVALID_STATE: the server is not in a settled state like "already
+	// running". The outcome is not yet known, so the API must NOT converge an
+	// observed state on it — it keeps the assignment/intent and retries on a
+	// later reconcile tick.
 	CommandErrorCode_COMMAND_ERROR_CODE_BUSY CommandErrorCode = 9
 	// A ServerCommand was written to RCON and the game server closed the
-	// connection (EOF or reset) without replying to it (issue #3366). Vanilla does
-	// that, without running the command, to a packet that did not arrive in one
-	// read, so it most often means a command near the length limit on a network
-	// path that split it (CONTROL_PLANE.md Section 3.1). Distinct from INTERNAL so
-	// the API can tell a dropped command from a server it could not reach.
+	// connection (EOF or reset) without replying to it. Vanilla does that,
+	// without running the command, to a packet that did not arrive in one read,
+	// so it most often means a command near the length limit on a network path
+	// that split it (CONTROL_PLANE.md Section 3.1). Distinct from INTERNAL so the
+	// API can tell a dropped command from a server it could not reach.
 	CommandErrorCode_COMMAND_ERROR_CODE_COMMAND_DROPPED CommandErrorCode = 10
 	// The server's server.properties cannot be read as it is: it is not a regular
-	// file (a symlink, FIFO, socket, device or directory the server's own code put
-	// there) or it is larger than the Worker's read cap (issue #3347). A
-	// StartServer and a RestartServer's relaunch publish its ports, and a
-	// ServerCommand and a running SnapshotTrigger's quiesce open RCON with its
-	// password, so each fails on it.
-	// Distinct from INTERNAL so the user is told to restore a regular file; the
-	// message names the refusal but never carries the file's content.
+	// file (a symlink, FIFO, socket, device or directory the server's own code
+	// put there) or it is larger than the Worker's read cap. A StartServer and a
+	// RestartServer's relaunch apply their seed to it, or with no seed read the
+	// ports from it, and a ServerCommand and a running SnapshotTrigger's quiesce
+	// open RCON with its password, so each fails on it. Distinct from INTERNAL so
+	// the user is told to restore a regular file; the message names the refusal
+	// but never carries the file's content.
 	CommandErrorCode_COMMAND_ERROR_CODE_SERVER_PROPERTIES_UNREADABLE CommandErrorCode = 11
 	// The command's expires_after budget ran out before the Worker started
-	// executing it (issue #3305). The Worker did not apply it: the command was
-	// still waiting in the server's lane or for a concurrency-cap slot, and the
-	// API had already stopped waiting for it. Distinct from BUSY, which refuses
-	// a command that arrives while another one holds the id. An EXPIRED command
-	// was refused only because it waited too long.
+	// executing it. The Worker did not apply it: the command was still waiting in
+	// the server's lane or for a concurrency-cap slot. Distinct from BUSY, which
+	// refuses a command that arrives while unsettled work holds the server. An
+	// EXPIRED command was refused only because it waited too long.
 	CommandErrorCode_COMMAND_ERROR_CODE_EXPIRED CommandErrorCode = 12
 	// The Worker could not apply the command because its execution backend (the
-	// Docker daemon) did not answer a bounded call in time, or because a container
-	// of the server that no instance tracks could not be ended or ruled out
-	// (issues #3673, #3678): a start's create or start call timed out, a container
-	// a failed start left behind was not removed, or the daemon could not list or
-	// inspect the server's containers. Not DRIVER_UNAVAILABLE, which says the
-	// driver is not offered at all. Not BUSY either: no other command holds the
-	// id, so a retry is not known to succeed once something settles. It is
-	// retryable, but the API backs off its retries like any other failure.
+	// Docker daemon) did not answer a bounded call in time, or because a
+	// container of the server that no instance tracks could not be ended or ruled
+	// out: a start's create or start call timed out, a container a failed start
+	// left behind was not removed, or the daemon could not list or inspect the
+	// server's containers. Not DRIVER_UNAVAILABLE, which says the driver is not
+	// offered at all. Not BUSY either: no other command holds the id, so a retry
+	// is not known to succeed once something settles. It is retryable, but the
+	// API backs off its retries like any other failure.
 	CommandErrorCode_COMMAND_ERROR_CODE_UNAVAILABLE CommandErrorCode = 13
 	// A StartServer, a RestartServer's relaunch or a HydrateTrigger was refused
-	// because the server's working set on this Worker is torn (issue #3204): a
-	// region check of the set at rest found a corrupt region file, now or
-	// earlier. The set may hold the only copy of the world, so the Worker
-	// neither boots it nor replaces it, and writes nothing to it but its verdict.
-	// No retry succeeds until an operator has removed the set (STORAGE.md
-	// Section 4.7).
+	// because the server's working set on this Worker is torn: a region check of
+	// the set at rest found a corrupt region file, now or earlier. The set may
+	// hold the only copy of the world, so the Worker neither boots it nor
+	// replaces it, and writes nothing to it but its verdict. No retry succeeds
+	// until an operator has removed the set (STORAGE.md Section 4.7).
 	CommandErrorCode_COMMAND_ERROR_CODE_WORKING_SET_TORN CommandErrorCode = 14
 )
 
@@ -490,11 +496,11 @@ func (CommandErrorCode) EnumDescriptor() ([]byte, []int) {
 	return file_mcsd_controlplane_v1_control_plane_proto_rawDescGZIP(), []int{5}
 }
 
-// CrashReason classifies a SERVER_STATE_CRASHED transition (issue #1093). The
-// FORGE_INSTALL_* values are crashes of the supervised Forge or NeoForge install
-// phase — the launch never started, and the installer's output is in
-// logs/forge-install.log in the working set. The other values are crashes of the
-// server process itself (issue #3283).
+// CrashReason classifies a SERVER_STATE_CRASHED transition. The FORGE_INSTALL_*
+// values are crashes of the supervised Forge or NeoForge install phase — the
+// launch never started, and the installer's output is in logs/forge-install.log
+// in the working set. The other values are crashes of the server process
+// itself.
 type CrashReason int32
 
 const (
@@ -570,11 +576,10 @@ func (CrashReason) EnumDescriptor() ([]byte, []int) {
 	return file_mcsd_controlplane_v1_control_plane_proto_rawDescGZIP(), []int{6}
 }
 
-// ServerState is the observed runtime state of a server (FR-SRV-4:
-// running / stopped / starting / crashed, plus the in-between transitions and a
-// restarting state the lifecycle commands produce). This is the full set of
-// values a Worker can report. The API caches the last-reported value in
-// Server.observed_state (DATABASE.md), whose value set this enum mirrors.
+// ServerState is the observed runtime state of a server (FR-SRV-4). The API
+// caches the last-reported value in Server.observed_state (DATABASE.md), whose
+// value set this enum mirrors. No Worker driver emits SERVER_STATE_RESTARTING:
+// a restart is reported as the stop and the start it is made of.
 type ServerState int32
 
 const (
@@ -585,11 +590,11 @@ const (
 	ServerState_SERVER_STATE_STOPPED     ServerState = 4
 	ServerState_SERVER_STATE_RESTARTING  ServerState = 5
 	ServerState_SERVER_STATE_CRASHED     ServerState = 6
-	// SERVER_STATE_UNKNOWN is reported when the Worker cannot currently confirm an
-	// instance's fate: it neither observed a clean exit nor can it see the process
-	// (a failed-stop orphan under an unreachable daemon). Asserting "unknown" is
-	// truthful where "stopped" or "running" would be a guess. The API also infers
-	// this value itself when a Worker's session drops (issue #2474).
+	// SERVER_STATE_UNKNOWN is reported when the Worker cannot currently confirm
+	// an instance's fate: it neither observed a clean exit nor can it see the
+	// process (a failed-stop orphan under an unreachable daemon). Asserting
+	// "unknown" is truthful where "stopped" or "running" would be a guess. The
+	// API also infers this value itself when a Worker's session drops.
 	ServerState_SERVER_STATE_UNKNOWN ServerState = 7
 )
 
@@ -936,33 +941,27 @@ type Register struct {
 	// placement filters on (FR-WRK-3).
 	Capabilities *WorkerCapabilities `protobuf:"bytes,3,opt,name=capabilities,proto3" json:"capabilities,omitempty"`
 	// held_servers advertises the working sets the Worker already holds in its
-	// persistent local scratch at registration, each tagged with the GENERATION the
-	// local working set is at (issue #763). The API uses this to skip the
-	// destructive hydrate on a same-worker restart — hydrating would unpack the last
-	// authoritative snapshot over the Worker's LIVE, newer working set and roll the
-	// world back — but ONLY when the held generation is fresh enough: the reconciler
-	// hydrates whenever the held generation is older than the authoritative store
-	// generation (presence at a stale generation, e.g. an A->B->A leftover scratch,
-	// is NOT fresh enough). This generalizes the presence-only skip of issue #696,
-	// which was correct only because the one A->B->A path always re-placed through a
-	// hydrate; carrying the generation keeps it correct under any future flow.
+	// persistent local scratch at registration, each tagged with the GENERATION
+	// the local working set is at. The API uses it to skip the destructive
+	// hydrate on a same-worker restart: hydrating would unpack the last
+	// authoritative snapshot over the Worker's LIVE, newer working set and roll
+	// the world back. It skips ONLY when the held generation is at least the
+	// authoritative store generation. Presence at an older generation, e.g. an
+	// A->B->A leftover scratch, hydrates.
 	//
-	// This REPLACES the prior `repeated string held_server_ids` (issue #696): a wire
-	// break, justified because api/ and worker/ ship together (CONTRIBUTING.md) and a
-	// clean replacement is simpler than a parallel field. An older Worker that does
-	// not set held_servers reports holding nothing, so the API hydrates as before —
-	// never silently booting a fresh/empty world.
+	// A Worker that does not set the field reports holding nothing, so the API
+	// hydrates and never silently boots a fresh/empty world.
 	HeldServers []*HeldServer `protobuf:"bytes,4,rep,name=held_servers,json=heldServers,proto3" json:"held_servers,omitempty"`
 	// unheld_scratch_server_ids lists the servers whose scratch dir exists but
-	// holds no working set (issue #3794): it is empty, or holds only the
-	// generation marker, which is what a server that never published anything
-	// hydrates to. A start accepts such a dir, so a start the daemon did not
-	// answer can also leave a container for it. The API only checks these ids for
-	// a delete, and lists a deleted one in RegisterAck.unknown_held_server_ids, so
-	// the Worker removes the dir. It never records them as held: they hold no world
-	// a start could skip its hydrate for. An API that does not read the field
-	// lists none of them; a Worker connected when the delete commits still
-	// reclaims the dir on ReclaimDeletedServer.
+	// holds no working set: it is empty, or holds only the generation marker,
+	// which is what a server that never published anything hydrates to. A start
+	// accepts such a dir, so a start the daemon did not answer can also leave a
+	// container for it. The API only checks these ids for a delete, and lists a
+	// deleted one in RegisterAck.unknown_held_server_ids, so the Worker removes
+	// the dir. It never records them as held: they hold no world a start could
+	// skip its hydrate for. An API that does not read the field lists none of
+	// them; a Worker connected when the delete commits still reclaims the dir on
+	// ReclaimDeletedServer.
 	UnheldScratchServerIds []string `protobuf:"bytes,5,rep,name=unheld_scratch_server_ids,json=unheldScratchServerIds,proto3" json:"unheld_scratch_server_ids,omitempty"`
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
@@ -1034,24 +1033,24 @@ func (x *Register) GetUnheldScratchServerIds() []string {
 }
 
 // HeldServer is one working set the Worker holds in local scratch, with the
-// generation it is at (issue #763). The generation is the authoritative store
-// generation the working set was last hydrated from or last snapshotted to: it is
-// stamped by the API data plane on each transfer and persisted by the Worker
-// alongside the scratch, so a same-worker restart re-reports it and a scratch GC
-// (issue #762) drops it. generation 0 means "held but at an unknown generation"
-// (e.g. a scratch that predates this field): the API treats 0 as older than any
-// published store generation and hydrates.
+// generation it is at: the authoritative store generation the working set was
+// last hydrated from or last snapshotted to. The API data plane stamps it on
+// each transfer and the Worker persists it alongside the scratch, so a
+// same-worker restart re-reports it and a scratch GC drops it. generation 0
+// means "held but at an unknown generation" (e.g. a scratch whose marker is
+// missing or refused): the API treats 0 as older than any published store
+// generation and hydrates.
 type HeldServer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// server_id is the API's identifier for the held server.
 	ServerId string `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
 	// generation is the working-set generation in the Worker's scratch.
 	Generation uint64 `protobuf:"varint,2,opt,name=generation,proto3" json:"generation,omitempty"`
-	// torn says the Worker holds a verdict that this working set is torn (issue
-	// #3204): a region check of the set at rest found a corrupt region file. The
-	// Worker refuses to launch the set or to hydrate over it until an operator
-	// removes the set (STORAGE.md Section 4.7), and generation stays the one the
-	// set was at. An older Worker never sets it.
+	// torn says the Worker holds a verdict that this working set is torn: a
+	// region check of the set at rest found a corrupt region file. The Worker
+	// refuses to launch the set or to hydrate over it until an operator removes
+	// the set (STORAGE.md Section 4.7), and generation stays the one the set was
+	// at. An older Worker never sets it.
 	Torn          bool `protobuf:"varint,3,opt,name=torn,proto3" json:"torn,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1240,25 +1239,24 @@ type RegisterAck struct {
 	// FR-WRK-2).
 	HeartbeatInterval *durationpb.Duration `protobuf:"bytes,2,opt,name=heartbeat_interval,json=heartbeatInterval,proto3" json:"heartbeat_interval,omitempty"`
 	// transfer_deadline bounds the hydrate download and the whole snapshot
-	// command (quiesce, fsck, pack, upload and save-on restore, #3511)
-	// Worker-side. The API derives it from its own
-	// hydrate/snapshot budgets plus a small margin, so it is always >= the API
-	// budget: the API-side timeout fires first and this Worker bound is the
-	// cleanup backstop that structurally closes the unbounded-upload case (an
-	// upload outliving snapshot_timeout_seconds indefinitely, #874/#869). The
-	// Worker applies it as a per-command context deadline; a non-positive or
-	// unset value (an older API) leaves the transfer unbounded as before.
+	// command (quiesce, fsck, pack, upload and save-on restore) Worker-side. The
+	// API derives it from its own hydrate/snapshot budgets plus a small margin,
+	// so it is always >= the API budget: the API-side timeout fires first, and
+	// this Worker bound is the cleanup backstop for an upload that would
+	// otherwise outlive snapshot_timeout_seconds indefinitely. The Worker applies
+	// it as a per-command context deadline; a non-positive or unset value leaves
+	// the transfer unbounded.
 	TransferDeadline *durationpb.Duration `protobuf:"bytes,4,opt,name=transfer_deadline,json=transferDeadline,proto3" json:"transfer_deadline,omitempty"`
 	// unknown_held_server_ids is the subset of Register.held_servers and
 	// Register.unheld_scratch_server_ids whose server no longer exists in the API
-	// (deleted while the scratch dir was there, issues #924, #3794). For each id
-	// listed here the Worker ends a container a failed start left behind, then
-	// reclaims the .hydrate-<id>-* leftovers and the scratch dir, but does NOT
-	// reclaim .displaced-<id> trees (issue #911: those are intentionally retained
-	// for operator recovery). An empty list means every id the Worker listed is still
-	// known (or that the API could not compute the subset, e.g. a DB error — the
-	// empty list is the fail-safe default so a transient failure never
-	// misclassifies a live server as deleted).
+	// (deleted while the scratch dir was there). For each id listed here the
+	// Worker ends a container a failed start left behind, then reclaims the
+	// .hydrate-<id>-* leftovers and the scratch dir, but does NOT reclaim
+	// .displaced-<id> trees: those are retained for operator recovery. An empty
+	// list means every id the Worker listed is still known, or that the API could
+	// not compute the subset (e.g. a DB error): the empty list is the fail-safe
+	// default, so a transient failure never misclassifies a live server as
+	// deleted.
 	UnknownHeldServerIds []string `protobuf:"bytes,5,rep,name=unknown_held_server_ids,json=unknownHeldServerIds,proto3" json:"unknown_held_server_ids,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
@@ -1322,8 +1320,7 @@ type ApiCommand struct {
 	// command_id correlates this command with its CommandResult
 	// (REQUIREMENTS.md NFR-OBS-1).
 	CommandId string `protobuf:"bytes,1,opt,name=command_id,json=commandId,proto3" json:"command_id,omitempty"`
-	// server_id is the API's identifier for the target server. Set for every
-	// per-server command; empty only for future fleet-wide commands.
+	// server_id is the API's identifier for the target server.
 	ServerId string `protobuf:"bytes,2,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
 	// Types that are valid to be assigned to Command:
 	//
@@ -1341,12 +1338,12 @@ type ApiCommand struct {
 	//	*ApiCommand_CloseBedrockTunnel
 	//	*ApiCommand_ReclaimDeletedServer
 	Command isApiCommand_Command `protobuf_oneof:"command"`
-	// expires_after is how long the Worker may hold this command before it
-	// starts executing it, measured from when the Worker received it, so the two
-	// hosts' clocks never meet (issue #3305). A command can wait in the server's
-	// lane behind an earlier command for the same server, or for a slot of the
-	// Worker-wide concurrency cap. If it is still waiting when this budget runs
-	// out, the API has stopped waiting for it, so the Worker answers
+	// expires_after is how long the Worker may hold this command before it starts
+	// executing it, measured from when the Worker received it, so the two hosts'
+	// clocks never meet. A command can wait in the server's lane behind an
+	// earlier command for the same server, or for a slot of the Worker-wide
+	// concurrency cap. If it is still waiting when this budget runs out, the API
+	// has stopped waiting for it or is about to, so the Worker answers
 	// COMMAND_ERROR_CODE_EXPIRED without executing it. A command that has already
 	// started is never interrupted. Unset or zero means the command never
 	// expires. The API stamps the dispatch's remaining budget minus a margin when
@@ -1557,7 +1554,7 @@ type ApiCommand_ServerCommand struct {
 type ApiCommand_Hydrate struct {
 	// Hydrate triggers the Worker to pull the working set from the API data
 	// plane before launch (FR-DATA-4). The bulk transfer itself rides the HTTP
-	// data plane, not this stream (Section 5.1).
+	// data plane, not this stream (REQUIREMENTS.md Section 5.1).
 	Hydrate *HydrateTrigger `protobuf:"bytes,7,opt,name=hydrate,proto3,oneof"`
 }
 
@@ -1568,18 +1565,20 @@ type ApiCommand_Snapshot struct {
 }
 
 type ApiCommand_ReadFile struct {
-	// ReadFile reads from a running server's live working set (Section 7.2).
+	// ReadFile reads from a running server's live working set (ARCHITECTURE.md
+	// Section 7.2).
 	ReadFile *ReadFile `protobuf:"bytes,9,opt,name=read_file,json=readFile,proto3,oneof"`
 }
 
 type ApiCommand_EditFile struct {
-	// EditFile writes to a running server's live working set (Section 7.2).
+	// EditFile writes to a running server's live working set (ARCHITECTURE.md
+	// Section 7.2).
 	EditFile *EditFile `protobuf:"bytes,10,opt,name=edit_file,json=editFile,proto3,oneof"`
 }
 
 type ApiCommand_ListFiles struct {
 	// ListFiles browses a directory in a running server's live working set
-	// (Section 6.9, Section 7.2).
+	// (ARCHITECTURE.md Section 7.2).
 	ListFiles *ListFiles `protobuf:"bytes,11,opt,name=list_files,json=listFiles,proto3,oneof"`
 }
 
@@ -1592,22 +1591,21 @@ type ApiCommand_TunnelDial struct {
 }
 
 type ApiCommand_OpenBedrockTunnel struct {
-	// OpenBedrockTunnel instructs the Worker to open a Bedrock relay tunnel
-	// for a server that just reached running state (epic #1540, issue
-	// #1544). Unlike TunnelDial (dispatched per player session), this is
-	// per-server and dispatched once, at server-running time.
+	// OpenBedrockTunnel instructs the Worker to open a Bedrock relay tunnel for
+	// a running server. Unlike TunnelDial (dispatched per player session), this
+	// is per-server.
 	OpenBedrockTunnel *OpenBedrockTunnel `protobuf:"bytes,13,opt,name=open_bedrock_tunnel,json=openBedrockTunnel,proto3,oneof"`
 }
 
 type ApiCommand_CloseBedrockTunnel struct {
-	// CloseBedrockTunnel instructs the Worker to close a server's Bedrock
-	// relay tunnel, dispatched when the server stops (issue #1544).
+	// CloseBedrockTunnel instructs the Worker to close a server's Bedrock relay
+	// tunnel.
 	CloseBedrockTunnel *CloseBedrockTunnel `protobuf:"bytes,14,opt,name=close_bedrock_tunnel,json=closeBedrockTunnel,proto3,oneof"`
 }
 
 type ApiCommand_ReclaimDeletedServer struct {
 	// ReclaimDeletedServer tells the Worker that the server has been deleted,
-	// so it reclaims what it still holds for it (issue #3679).
+	// so it reclaims what it still holds for it.
 	ReclaimDeletedServer *ReclaimDeletedServer `protobuf:"bytes,16,opt,name=reclaim_deleted_server,json=reclaimDeletedServer,proto3,oneof"`
 }
 
@@ -1637,8 +1635,9 @@ func (*ApiCommand_CloseBedrockTunnel) isApiCommand_Command() {}
 
 func (*ApiCommand_ReclaimDeletedServer) isApiCommand_Command() {}
 
-// StartServer launches a server on the Worker. Hydrate (FR-DATA-4) precedes the
-// launch; the API issues a HydrateTrigger first, then StartServer.
+// StartServer launches a server on the Worker. The working set must already be
+// there: the API issues a HydrateTrigger first (FR-DATA-4), unless the Worker
+// holds a working set fresh enough to start on.
 type StartServer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// driver is the execution backend to use; it MUST be one the Worker
@@ -1653,56 +1652,49 @@ type StartServer struct {
 	// reads the server's server.properties in for RCON -- latin-1 before
 	// Minecraft 1.20, UTF-8 first from 1.20 -- because that is the charset the
 	// server itself loads the file in, and the two disagree on a non-ASCII
-	// rcon.password (issue #3116).
+	// rcon.password.
 	MinecraftVersion string `protobuf:"bytes,3,opt,name=minecraft_version,json=minecraftVersion,proto3" json:"minecraft_version,omitempty"`
 	// launch_mode selects how the Worker launches the server (a vanilla/Paper JAR
 	// launch vs a Forge or NeoForge args-file launch with a supervised installer
 	// step). It is carried explicitly on the command, never inferred from the
-	// working-set contents. LAUNCH_MODE_UNSPECIFIED is treated as LAUNCH_MODE_JAR
-	// for backwards compatibility: a Worker launching it behaves exactly as it did
-	// before this field existed (a `java -jar <jar> nogui` launch).
+	// working-set contents.
 	LaunchMode LaunchMode `protobuf:"varint,4,opt,name=launch_mode,json=launchMode,proto3,enum=mcsd.controlplane.v1.LaunchMode" json:"launch_mode,omitempty"`
-	// memory_limit_bytes is the per-server memory ceiling (the container/process
-	// limit) the operator declared on the server config (issue #706, epic #704).
-	// It carries operator intent — the LIMIT, not a pre-computed JVM flag — and
-	// the Worker derives the JVM heap (`-Xmx = limit − headroom`) from it. 0/unset
-	// means "the driver picks a default" (the JVM default heap, today's behavior),
-	// so a command from an API that does not set the field is unchanged. Driver
-	// enforcement of the ceiling (Docker `Memory`, host limits) is later sub-issues
-	// (#707/#708) and not implied by this field alone.
+	// memory_limit_bytes is the server's memory ceiling: the LIMIT, not a
+	// pre-computed JVM flag. The Worker derives the JVM heap (`-Xmx = limit -
+	// headroom`) from it, and the container driver enforces it as the container's
+	// Docker `Memory`. 0/unset means no limit: the container is unconstrained and
+	// the JVM keeps its own default heap.
 	MemoryLimitBytes uint64 `protobuf:"varint,5,opt,name=memory_limit_bytes,json=memoryLimitBytes,proto3" json:"memory_limit_bytes,omitempty"`
 	// cpu_millis is the per-server CPU allocation in millicores (1000 = one core)
-	// the operator declared on the server config (issue #723, epic #704). It is a
-	// SOFT, relative allocation (owner decision 2026-06-09), not a hard quota: the
-	// Worker carries it as-is — there is NO derivation step (unlike the JVM heap
-	// from memory_limit_bytes) — and the enforcement driver (#724) turns it into a
-	// relative CPUShares weight. 0/unset means "no per-server allocation → the
-	// driver's default weight", so a command from an API that does not set the
-	// field is unchanged.
+	// the operator declared on the server config. It is a SOFT, relative
+	// allocation, not a hard quota: the Worker carries it as-is, with no
+	// derivation step (unlike the JVM heap from memory_limit_bytes), and the
+	// container driver turns it into a relative CPUShares weight. 0/unset means
+	// no per-server allocation: the driver's default weight.
 	CpuMillis uint32 `protobuf:"varint,6,opt,name=cpu_millis,json=cpuMillis,proto3" json:"cpu_millis,omitempty"`
 	// edits_before_launch are files the Worker writes into the server's working
-	// set right before the launch (issue #3271): the player-group files
-	// (ops.json, whitelist.json) the API regenerated for a change made while the
-	// server ran, sent on a start that reuses the working set the Worker holds.
-	// The Worker writes them under the launch's reservation, after the
-	// working-set guard and before the driver starts the process, so no instance
-	// of the server is running while they are written. Each one is written as an
-	// EditFile is. A write that fails fails the start, and nothing is launched.
-	// Empty means nothing is written.
+	// set right before the launch: the player-group files (ops.json,
+	// whitelist.json) the API regenerated for a change made while the server ran,
+	// sent on a start that reuses the working set the Worker holds. The Worker
+	// writes them under the launch's reservation, after the working-set guard and
+	// before the driver starts the process, so no instance of the server is
+	// running while they are written. Each one is written as an EditFile is. A
+	// write that fails fails the start, and nothing is launched. Empty means
+	// nothing is written.
 	EditsBeforeLaunch []*EditFile `protobuf:"bytes,7,rep,name=edits_before_launch,json=editsBeforeLaunch,proto3" json:"edits_before_launch,omitempty"`
 	// server_properties_seed is the server.properties the API renders for each
-	// start from the server's assigned game port and a fresh RCON password
-	// (issues #2826, #4769). The Worker applies it before the driver starts the
-	// process. With nothing at server.properties it writes the seed whole. Over a
-	// regular file it replaces the file's server-port, enable-rcon, rcon.port and
-	// rcon.password lines with the seed's and keeps every other line. Anything else at the name (a link, a FIFO, a directory, a
-	// file over the edit cap) refuses the start SERVER_PROPERTIES_UNREADABLE and is
-	// left as it is. The launch container is created with the seed's server-port
-	// and rcon.port, whatever the file names by then. The Worker records it with
-	// the start, so a RestartServer that carries no seed of its own applies it on
-	// its relaunch. Empty means nothing is written and the ports are read from the
-	// file: a server with no assigned port. It holds the RCON password, so neither
-	// side logs it.
+	// start from the server's assigned game port and a fresh RCON password. The
+	// Worker applies it before the driver starts the process. With nothing at
+	// server.properties it writes the seed whole. Over a regular file it replaces
+	// the file's server-port, enable-rcon, rcon.port and rcon.password lines with
+	// the seed's and keeps every other line. Anything else at the name (a link, a
+	// FIFO, a directory, a file over the edit cap) refuses the start
+	// SERVER_PROPERTIES_UNREADABLE and is left as it is. The launch container is
+	// created with the seed's server-port and rcon.port, whatever the file names
+	// by then. The Worker records it with the start, so a RestartServer that
+	// carries no seed of its own applies it on its relaunch. Empty means nothing
+	// is written and the ports are read from the file: a server with no assigned
+	// port. It holds the RCON password, so neither side logs it.
 	ServerPropertiesSeed []byte `protobuf:"bytes,8,opt,name=server_properties_seed,json=serverPropertiesSeed,proto3" json:"server_properties_seed,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
@@ -1794,8 +1786,11 @@ func (x *StartServer) GetServerPropertiesSeed() []byte {
 	return nil
 }
 
-// StopServer stops a running server. A graceful stop takes an event-driven
-// snapshot before exit (FR-DATA-7); set force to skip the graceful path.
+// StopServer stops a running server. A graceful stop first flushes the world,
+// and kills the server at once if that succeeds. If it fails, the server's own
+// stop is sent over RCON, then SIGTERM, then the kill. Set force to skip the
+// flush and the RCON stop. The final snapshot (FR-DATA-7) is a SnapshotTrigger of
+// its own, sent after the stop.
 type StopServer struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Force         bool                   `protobuf:"varint,1,opt,name=force,proto3" json:"force,omitempty"`
@@ -1844,14 +1839,14 @@ func (x *StopServer) GetForce() bool {
 type RestartServer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// edits_before_launch are files the Worker writes into the server's working
-	// set after the stop has confirmed and before the relaunch (issue #3271), as
-	// StartServer.edits_before_launch says. A write that fails fails the
-	// restart, and the server is left stopped rather than relaunched on the
-	// files the edits were to replace.
+	// set after the stop has confirmed and before the relaunch, as
+	// StartServer.edits_before_launch says. A write that fails fails the restart,
+	// and the server is left stopped rather than relaunched on the files the
+	// edits were to replace.
 	EditsBeforeLaunch []*EditFile `protobuf:"bytes,1,rep,name=edits_before_launch,json=editsBeforeLaunch,proto3" json:"edits_before_launch,omitempty"`
 	// server_properties_seed is the server.properties seed the API renders for
 	// each restart, as for a start, from the server's assigned game port and a
-	// fresh RCON password (issue #4769). The relaunch applies it on
+	// fresh RCON password. The relaunch applies it on
 	// StartServer.server_properties_seed's terms instead of the seed recorded
 	// with the start, and the Worker records it in that seed's place, so a later
 	// restart that carries none applies it. Empty means the relaunch applies the
@@ -1955,8 +1950,8 @@ func (x *ServerCommand) GetLine() string {
 
 // HydrateTrigger tells the Worker to pull a server's working set from the API
 // data plane into local scratch (FR-DATA-4). transfer_url and transfer_token
-// address the API-terminated HTTP data-plane endpoint (Section 5.1); the bulk
-// bytes never traverse this stream.
+// address the API-terminated HTTP data-plane endpoint (REQUIREMENTS.md Section
+// 5.1); the bulk bytes never traverse this stream.
 type HydrateTrigger struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	TransferUrl string                 `protobuf:"bytes,1,opt,name=transfer_url,json=transferUrl,proto3" json:"transfer_url,omitempty"`
@@ -2012,14 +2007,14 @@ func (x *HydrateTrigger) GetTransferToken() string {
 
 // SnapshotTrigger tells the Worker to push its working set back to the API data
 // plane (FR-DATA-4, FR-DATA-7). For a running server the Worker performs
-// save-all over RCON first (Section 6.9).
+// save-all over RCON first (REQUIREMENTS.md Section 6.9).
 type SnapshotTrigger struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	TransferUrl   string                 `protobuf:"bytes,1,opt,name=transfer_url,json=transferUrl,proto3" json:"transfer_url,omitempty"`
 	TransferToken string                 `protobuf:"bytes,2,opt,name=transfer_token,json=transferToken,proto3" json:"transfer_token,omitempty"`
-	// final is set only on a stop's final snapshot (issue #4053). With it, a
-	// stopped-id snapshot first ends the containers this Worker's own failed starts
-	// left running for the server, as a hydrate does, and then packs what their
+	// final is set only on a stop's final snapshot. With it, a stopped-id
+	// snapshot first ends the containers this Worker's own failed starts left
+	// running for the server, as a hydrate does, and then packs what their
 	// shutdown saves left. Without it nothing is ended: a periodic or on-demand
 	// snapshot of a stopped id is refused while such a container may be running.
 	// A running-id snapshot ignores it.
@@ -2079,8 +2074,9 @@ func (x *SnapshotTrigger) GetFinal() bool {
 	return false
 }
 
-// ReadFile reads a path from a running server's live working set (Section 7.2).
-// Path-traversal protection is enforced on the Worker side (FR-FILE-4).
+// ReadFile reads a path from a running server's live working set
+// (ARCHITECTURE.md Section 7.2). Path-traversal protection is enforced on the
+// Worker side (FR-FILE-4).
 type ReadFile struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// path is relative to the server's working-set root.
@@ -2127,8 +2123,8 @@ func (x *ReadFile) GetPath() string {
 }
 
 // EditFile writes content to a path in a running server's live working set
-// (Section 7.2). Path-traversal protection is enforced on the Worker side
-// (FR-FILE-4).
+// (ARCHITECTURE.md Section 7.2). Path-traversal protection is enforced on the
+// Worker side (FR-FILE-4).
 type EditFile struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
@@ -2182,9 +2178,9 @@ func (x *EditFile) GetContent() []byte {
 }
 
 // ListFiles lists the entries of a directory in a running server's live working
-// set (Section 6.9, Section 7.2). The listing comes back in the CommandResult's
-// file_listing. Path-traversal protection is enforced on the Worker side
-// (FR-FILE-4); the listing is read-only.
+// set (ARCHITECTURE.md Section 7.2). The listing comes back in the
+// CommandResult's file_listing. Path-traversal protection is enforced on the
+// Worker side (FR-FILE-4); the listing is read-only.
 type ListFiles struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// path is the directory relative to the server's working-set root; "." (or
@@ -2238,9 +2234,8 @@ func (x *ListFiles) GetPath() string {
 type TunnelDial struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// server_id identifies the local server whose game port the Worker splices
-	// to. The Worker resolves it to the running instance's published loopback
-	// game port; if the server is not running locally it returns a
-	// CommandResult error. RELAY.md Section 5.
+	// to. If the server is not running locally the Worker returns a CommandResult
+	// error. RELAY.md Section 5.
 	ServerId string `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
 	// endpoint is the relay tunnel endpoint to dial, in host:port form. Taken
 	// from the relay's Register call so the API is the single config source.
@@ -2317,17 +2312,19 @@ func (x *TunnelDial) GetTlsCaPem() string {
 	return ""
 }
 
-// OpenBedrockTunnel instructs the Worker to open a Bedrock relay tunnel for
-// one server (epic #1540, issue #1544). Unlike TunnelDial, which is
-// dispatched per player session in response to a relay-initiated
-// ResolveJoin, this is dispatched by the API itself once, when a
-// Bedrock-enabled server (non-null server.bedrock_port) reaches running
-// state. The Worker's future QUIC dial-out to the relay (issue #1546)
-// carries (server_id, bedrock_port, token); because the relay has no prior
-// waiter to match the dial against (unlike the per-player TunnelDial flow),
-// it validates the token against the API instead
-// (mcsd.relay.v1.RelayService.ValidateBedrockTunnel) rather than matching it
-// locally, keeping the relay itself free of a persistent server list.
+// OpenBedrockTunnel instructs the Worker to open a Bedrock relay tunnel for one
+// server. While a relay is registered and the deployment's Bedrock gate is on, the
+// API sends it each time it records a server with a Bedrock port
+// (server.bedrock_port) and a Geyser plugin that it loads (enabled, with a side
+// other than client) as running, and again for each such running server when the relay's Register
+// changes the API's stored registration.
+//
+// The Worker's QUIC dial-out to the relay carries (server_id, bedrock_port,
+// token). Because the relay has no prior waiter to match the dial against
+// (unlike the per-player TunnelDial flow), it validates the token against the
+// API instead (mcsd.relay.v1.RelayService.ValidateBedrockTunnel) rather than
+// matching it locally, keeping the relay itself free of a persistent server
+// list.
 type OpenBedrockTunnel struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// server_id identifies the local server whose Bedrock (Geyser/RakNet) port
@@ -2341,10 +2338,14 @@ type OpenBedrockTunnel struct {
 	BedrockPort uint32 `protobuf:"varint,3,opt,name=bedrock_port,json=bedrockPort,proto3" json:"bedrock_port,omitempty"`
 	// token is the credential the Worker presents on its QUIC dial-out; the
 	// relay validates it against the API rather than matching it locally
-	// (see the message comment). Unlike TunnelDial.token (single-use, 10 s
-	// TTL), this token is valid for the tunnel's whole lifetime -- until a
-	// matching CloseBedrockTunnel -- since the Worker may need to redial after
-	// a transient QUIC disconnect.
+	// (see the message comment), and only at the dial's handshake. Unlike
+	// TunnelDial.token (single-use, 10 s TTL), this token is valid for the
+	// tunnel's whole lifetime -- until a matching CloseBedrockTunnel, or the
+	// exit of the API process that minted it -- since the Worker may need to
+	// redial after a transient QUIC disconnect. An OpenBedrockTunnel that
+	// differs from the open tunnel's only in its token replaces the token: the
+	// Worker keeps a connected tunnel and presents the new token on its next
+	// dial.
 	Token string `protobuf:"bytes,4,opt,name=token,proto3" json:"token,omitempty"`
 	// tls_ca_pem is the optional PEM-encoded CA bundle the Worker uses to
 	// verify the relay's QUIC certificate. Empty means system roots. Same
@@ -2419,9 +2420,12 @@ func (x *OpenBedrockTunnel) GetTlsCaPem() string {
 	return ""
 }
 
-// CloseBedrockTunnel instructs the Worker to close a previously opened
-// Bedrock relay tunnel for one server (issue #1544). Dispatched when the
-// server's observed state leaves running (stop, crash, or restart).
+// CloseBedrockTunnel instructs the Worker to close a previously opened Bedrock
+// relay tunnel for one server. The API sends it, for a server with a Bedrock
+// port and a Geyser plugin that it loads, when it applies a Worker's report of
+// any state but running or when a stop converges. With the Bedrock gate off it
+// also sends it where it would send OpenBedrockTunnel. A Worker disconnect sends
+// none.
 type CloseBedrockTunnel struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// server_id identifies the local server whose Bedrock tunnel to close.
@@ -2468,18 +2472,18 @@ func (x *CloseBedrockTunnel) GetServerId() string {
 }
 
 // ReclaimDeletedServer reports that the API has deleted the server named by
-// ApiCommand.server_id (issue #3679). The API sends it to every connected
-// Worker once the delete has committed, without waiting for the result. A
-// Worker that has no scratch dir for the id, and records no container a failed
-// start of it left behind, does nothing. Otherwise it reclaims the id as
-// it does one listed in RegisterAck.unknown_held_server_ids: it ends a container
-// a failed start left behind, then removes the .hydrate-<id>-* leftovers and
-// the scratch dir, and keeps .displaced-<id>. The reclaim runs in the
-// background, one at a time per Worker, and the Worker answers once the id is
-// queued for it (a Worker shutting down answers COMMAND_ERROR_CODE_INTERNAL).
-// The reclaim is best-effort. An id it skips keeps its scratch dir, so the next
-// registration lists it again; a recorded container with no dir is left to the
-// Worker's next boot sweep.
+// ApiCommand.server_id. The API sends it to every connected Worker once the
+// delete has committed, without waiting for the result. A Worker that has no
+// scratch dir for the id, and records no container a failed start of it left
+// behind, does nothing. Otherwise it reclaims the id as it does one listed in
+// RegisterAck.unknown_held_server_ids: it ends a container a failed start left
+// behind, then removes the .hydrate-<id>-* leftovers and the scratch dir, and
+// keeps .displaced-<id>. The reclaim runs in the background, one at a time per
+// Worker, and the Worker answers once the id is queued for it (a Worker
+// shutting down answers COMMAND_ERROR_CODE_INTERNAL). The reclaim is
+// best-effort. An id it skips keeps its scratch dir, so the next registration
+// lists it again; a recorded container with no dir is left to the Worker's next
+// boot sweep.
 type ReclaimDeletedServer struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -2534,22 +2538,22 @@ type CommandResult struct {
 	Result isCommandResult_Result `protobuf_oneof:"result"`
 	// held_generation is the Worker DECLARING that it still holds this server's
 	// working set in local scratch, at this generation, now the command has
-	// finished (issue #2481). Only a SnapshotTrigger sets it, and only when the
-	// Worker's own generation marker was published at that value — the same
+	// finished. Only a HydrateTrigger or a SnapshotTrigger sets it, and only when
+	// the Worker's own generation marker was published at that value — the same
 	// on-disk fact Register.held_servers re-advertises after a reconnect, so the
 	// API mirrors one number rather than reconciling two.
 	//
 	// The field is OPTIONAL rather than a 0 sentinel because generation 0 already
 	// means "held at an unknown generation" in HeldServer: absent means "declared
 	// nothing", which is what a snapshot that DELETED the scratch reports (the
-	// stopped-id branch GCs it, issue #762/#841) and what a snapshot whose marker
-	// stamp was refused reports (the working dir was replaced mid-flight, issue
-	// #2284). The API records a held generation only when this is present, so an
-	// absent field — including from an older Worker that never sets it — leaves
-	// its inventory stale and the next start hydrates, which is the safe
+	// stopped-id branch GCs it) and what a hydrate or snapshot whose marker was
+	// not written reports (e.g. a snapshot whose working dir was replaced
+	// mid-flight). The API records a held generation only when this is present,
+	// so an absent field — including from an older Worker that never sets it —
+	// leaves its inventory stale and the next start hydrates, which is the safe
 	// direction: understating what a Worker holds costs one hydrate, while
 	// overstating it makes a start skip a hydrate it needs and boot an empty or
-	// stale world (issue #696).
+	// stale world.
 	HeldGeneration *uint64 `protobuf:"varint,6,opt,name=held_generation,json=heldGeneration,proto3,oneof" json:"held_generation,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
@@ -2666,14 +2670,14 @@ func (*CommandResult_FileContent) isCommandResult_Result() {}
 
 func (*CommandResult_FileListing) isCommandResult_Result() {}
 
-// FileListing is the directory listing returned for a ListFiles command. Entries
-// are unordered; the API sorts for display.
+// FileListing is the directory listing returned for a ListFiles command.
+// Entries are sorted by name, in the byte order of the name on the Worker's disk.
 type FileListing struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// entries are the directory's immediate children (not recursive).
 	Entries []*FileEntry `protobuf:"bytes,1,rep,name=entries,proto3" json:"entries,omitempty"`
 	// truncated is true when the directory held more than the Worker's per-listing
-	// cap and entries was clipped to that cap. The browse view shows a partial
+	// cap and entries was clipped to the first of them by name. The browse view shows a partial
 	// listing rather than refusing an enormous directory.
 	Truncated     bool `protobuf:"varint,2,opt,name=truncated,proto3" json:"truncated,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2730,7 +2734,7 @@ type FileEntry struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// name is the entry's base name (no path separators), escaped to UTF-8: each
 	// byte outside a valid UTF-8 sequence is DEL (0x7F) and its two lowercase hex
-	// digits, and a DEL is DEL "7f" (issue #4586).
+	// digits, and a DEL is DEL "7f".
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// size is the entry's own size in bytes (a symlink's is the length of its
 	// target string, never followed); 0 for a directory.
@@ -2799,33 +2803,29 @@ type CommandError struct {
 	// code classifies the failure for programmatic handling.
 	Code CommandErrorCode `protobuf:"varint,1,opt,name=code,proto3,enum=mcsd.controlplane.v1.CommandErrorCode" json:"code,omitempty"`
 	// message is a human-readable explanation for logs and operators, escaped to
-	// UTF-8 as FileEntry.name is: it can quote a name that is not UTF-8 (issue
-	// #4604).
+	// UTF-8 as FileEntry.name is: it can quote a name that is not UTF-8.
 	Message string `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
 	// file_access_reason refines a FILE_ACCESS_DENIED failure into the specific
 	// condition the Worker hit (is-a-directory, symlink refusal, oversized
 	// payload, etc.) so the API can surface an honest problem reason rather than
-	// collapsing every file denial into "invalid path" (issue #548). It is only
-	// meaningful when code is COMMAND_ERROR_CODE_FILE_ACCESS_DENIED; for every
-	// other code it is UNSPECIFIED. The field is additive: an older Worker that
-	// leaves it UNSPECIFIED, and a genuine traversal/path denial, both map back to
-	// the pre-existing invalid-path behaviour.
+	// collapsing every file denial into "invalid path". It is only meaningful
+	// when code is COMMAND_ERROR_CODE_FILE_ACCESS_DENIED; for every other code it
+	// is UNSPECIFIED.
 	FileAccessReason FileAccessReason `protobuf:"varint,3,opt,name=file_access_reason,json=fileAccessReason,proto3,enum=mcsd.controlplane.v1.FileAccessReason" json:"file_access_reason,omitempty"`
 	// swap_began says whether a failed HydrateTrigger got as far as replacing the
-	// server's working dir (issue #4041). The Worker sets it on every
-	// TRANSFER_FAILED its hydrate handler answers, and on nothing else. It is true
-	// from the first rename that moves the working dir aside or the new tree in:
-	// a step that fails from there on can leave the working dir changed or absent.
-	// It is false when the hydrate failed before that rename, as a failed pull or
-	// unpack does, and the working dir is as it was. The field is OPTIONAL so that
-	// absent, which is what an older Worker sends, reads as "unknown", which the API
-	// treats as true.
+	// server's working dir. The Worker sets it on every TRANSFER_FAILED its
+	// hydrate handler answers, and on nothing else. It is true from the first
+	// rename that moves the working dir aside or the new tree in: a step that
+	// fails from there on can leave the working dir changed or absent. It is
+	// false when the hydrate failed before that rename, as a failed pull or
+	// unpack does, and the working dir is as it was. The field is OPTIONAL so
+	// that absent, which is what an older Worker sends, reads as "unknown", which
+	// the API treats as true.
 	SwapBegan *bool `protobuf:"varint,4,opt,name=swap_began,json=swapBegan,proto3,oneof" json:"swap_began,omitempty"`
-	// transfer_failure_reason refines a TRANSFER_FAILED failure into the condition
-	// the Worker named (issue #3976). It is UNSPECIFIED for every other code and
-	// for a transfer failure the Worker does not name. The field is additive: an
-	// older Worker never sets it, and the API then answers as for any failed
-	// transfer.
+	// transfer_failure_reason refines a TRANSFER_FAILED failure into the
+	// condition the Worker named. It is UNSPECIFIED for every other code and for
+	// a transfer failure the Worker does not name; the API then answers as for
+	// any failed transfer.
 	TransferFailureReason TransferFailureReason `protobuf:"varint,5,opt,name=transfer_failure_reason,json=transferFailureReason,proto3,enum=mcsd.controlplane.v1.TransferFailureReason" json:"transfer_failure_reason,omitempty"`
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
@@ -3033,12 +3033,11 @@ type StatusChange struct {
 	State ServerState            `protobuf:"varint,1,opt,name=state,proto3,enum=mcsd.controlplane.v1.ServerState" json:"state,omitempty"`
 	// detail optionally explains the transition (e.g. a crash reason).
 	Detail string `protobuf:"bytes,2,opt,name=detail,proto3" json:"detail,omitempty"`
-	// crash_reason classifies a crash the Worker can explain, so a client can show
-	// a specific, localisable message and offer the matching diagnostics instead
-	// of parsing the free-text detail (issue #1093). It is only meaningful when
-	// state is SERVER_STATE_CRASHED; for every other state, and for a crash the
-	// Worker cannot classify, it is UNSPECIFIED. The field is additive: an older
-	// Worker that never sets it reports every crash as unclassified.
+	// crash_reason classifies a crash the Worker can explain, so a client can
+	// show a specific, localisable message and offer the matching diagnostics
+	// instead of parsing the free-text detail. It is only meaningful when state
+	// is SERVER_STATE_CRASHED; for every other state, and for a crash the Worker
+	// cannot classify, it is UNSPECIFIED.
 	CrashReason   CrashReason `protobuf:"varint,3,opt,name=crash_reason,json=crashReason,proto3,enum=mcsd.controlplane.v1.CrashReason" json:"crash_reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

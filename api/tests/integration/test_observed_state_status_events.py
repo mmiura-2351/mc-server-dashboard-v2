@@ -1,17 +1,16 @@
-"""Every ``observed_state`` write reaches live subscribers, after its commit (#3212).
+"""A change of a server's ``observed_state`` reaches live subscribers after its commit.
 
-The events relay replays nothing, so a connected dashboard only learns of a
-state change from a live ``status`` frame. Before issue #3212 only a Worker's
-``StatusChange`` produced one: the worker-disconnect write, the API-startup
-reset and the lifecycle use cases' own convergence writes committed silently,
-and a client kept the pre-write state until its next snapshot.
+The events relay replays nothing, so between two snapshots a connected dashboard learns
+of a state change only from a live ``status`` frame. A Worker's ``StatusChange`` is one
+source of it; the worker-disconnect write, the API-startup reset and the lifecycle use
+cases' own convergence writes are others, and one that committed silently would leave a
+client on the pre-write state until its next snapshot.
 
-Every ``desired_state`` change does too (#3428): a dashboard that never
-learned of a start or stop made elsewhere offered the actions of the old
-intent. So does every change of the assignment (#3818): a dashboard holding a
-released server's old Worker offered a Start the API refuses. A server's
-creation and deletion publish the community stream's server-set event the
-same way (#3308).
+A change of ``desired_state`` publishes a frame too: a dashboard that never learned of a
+start or stop made elsewhere would offer the actions of the old intent. So does a change
+of the assignment: a dashboard holding a released server's old Worker would offer a
+Start the API refuses. A server's creation and deletion publish the community stream's
+server-set event the same way.
 
 Each test drives one write path over a real PostgreSQL row through the real
 adapters -- the repository, the unit of work, the control-plane state sink --
@@ -146,7 +145,7 @@ class _JournalingBus(InProcessRealTimeEvents):
     def __init__(self, journal: list[str]) -> None:
         super().__init__()
         self._journal = journal
-        # Set by every committer that asks for a publish turn (issue #3307).
+        # Set by every committer that asks for a publish turn.
         self.turn_asked = asyncio.Event()
 
     @contextlib.asynccontextmanager
@@ -264,10 +263,9 @@ class _World:
     def fleet_clock(self) -> FleetFakeClock:
         """The world's clock, for the control plane's servicer and registry.
 
-        The servicer stamps each Worker report as it reads it (issue #4118),
-        the registry a session's end (issue #4130), and the guard compares both
-        with the sink's own stamps, so they read one clock, as they read the
-        wall clock in production.
+        The servicer stamps each Worker report as it reads it, the registry a session's
+        end, and the guard compares both with the sink's own stamps, so they read one
+        clock, as they read the wall clock in production.
         """
 
         return _WorldFleetClock(self)
@@ -275,14 +273,12 @@ class _World:
     def assert_published_after_commit(self) -> None:
         """No status event was published over an uncommitted state write.
 
-        The journal reads ``write`` (an UPDATE of ``observed_state``,
-        ``desired_state``, ``assigned_worker_id``, ``final_snapshot_refusal``,
-        ``final_snapshot_failure``, ``working_set_condition`` or
-        ``backup_retention``,
-        or the INSERT or DELETE of a server row), ``commit`` and ``publish`` in
-        the order they happened; a ``publish``
-        whose nearest earlier DB activity is a ``write`` announced a state no
-        reader could see.
+        The journal reads ``write`` (an UPDATE of ``observed_state``, ``desired_state``,
+        ``assigned_worker_id``, ``final_snapshot_refusal``, ``final_snapshot_failure``,
+        ``working_set_condition`` or ``backup_retention``, or the INSERT or DELETE of a
+        server row), ``commit`` and ``publish`` in the order they happened; a
+        ``publish`` whose nearest earlier DB activity is a ``write`` announced a state
+        no reader could see.
         """
 
         last_db_activity = None
@@ -377,12 +373,12 @@ def _assigned(worker: uuid.UUID | None) -> dict[str, object]:
     return {"assigned_worker_id": None if worker is None else str(worker)}
 
 
-# A release clears the final-snapshot refusal with the assignment (#4054).
+# A release clears the final-snapshot refusal with the assignment.
 _RELEASED = _assigned(None) | {"final_snapshot_refusal": None}
 
 
 def _failed(reason: str | None, worker: uuid.UUID | None) -> dict[str, object]:
-    """The payload of the frame a failed final snapshot publishes (#3977)."""
+    """The payload of the frame a failed final snapshot publishes."""
 
     return {
         "final_snapshot_failure": reason,
@@ -399,7 +395,18 @@ async def _states(subscription: EventSubscription) -> list[tuple[str | None, obj
     ]
 
 
-# --- The Worker path: a StatusChange through the state sink -----------------
+async def test_the_bus_knows_a_server_ran_once_its_worker_reported_it_running(
+    world: _World,
+) -> None:
+    # What a scheduled action waits for after an API restart, over the real writers.
+    worker = uuid.uuid4()
+    server = await world.server("survival", worker=worker)
+    ran = []
+    for state in ("stopped", "starting", "running", "crashed"):
+        assert await world.report(server, worker, state)
+        ran.append(world.bus.has_run(str(server.id.value)))
+
+    assert ran == [False, False, True, True]
 
 
 async def test_worker_report_publishes_its_frame_after_commit(world: _World) -> None:
@@ -432,7 +439,7 @@ async def test_worker_report_publishes_its_frame_after_commit(world: _World) -> 
 async def test_worker_report_dropped_by_the_ownership_guard_publishes_nothing(
     world: _World,
 ) -> None:
-    """A report the sink does not apply is not relayed either (issue #1957)."""
+    """A report the sink does not apply is not relayed either."""
 
     server = await world.server("survival", worker=uuid.uuid4())
     watching = world.watch(server)
@@ -489,9 +496,6 @@ async def test_worker_report_repeating_the_state_publishes_only_what_is_new(
     assert [event.payload for event in await _received(watching)] == [
         _status("unknown", detail="cannot confirm")
     ]
-
-
-# --- The last crash: stored with the observed state (issue #3281) -------------
 
 
 async def _crash(
@@ -601,9 +605,6 @@ async def test_operator_restart_of_a_crash_clears_it_once_the_worker_reports_sta
     assert await _crash(world, server) == (None, None)
 
 
-# --- The Worker disconnect: the bulk unknown write ---------------------------
-
-
 async def test_worker_disconnect_publishes_unknown_for_each_changed_server(
     world: _World,
 ) -> None:
@@ -624,9 +625,9 @@ async def test_worker_disconnect_publishes_unknown_for_each_changed_server(
 
     await world.sink().mark_worker_servers_unknown(worker_id=str(worker))
 
-    # One frame per server the disconnect changed: none for the row already
-    # unknown, none for the other worker's server, and none for either crashed
-    # one, which keeps its crash (issue #3885).
+    # One frame per server the disconnect changed: none for the row already unknown,
+    # none for the other worker's server, and none for either crashed one, which keeps
+    # its crash.
     assert await _states(watching) == [(str(running.id.value), "unknown")]
     assert await world.observed(crashed) is ObservedState.CRASHED
     assert await world.observed(stopping) is ObservedState.CRASHED
@@ -646,9 +647,6 @@ async def test_worker_disconnect_frame_has_the_worker_path_payload_shape(
     assert await _received(watching) == [
         RealTimeEvent(stream=EventStream.STATUS, payload=_status("unknown"))
     ]
-
-
-# --- The API-startup reset ---------------------------------------------------
 
 
 async def test_startup_reset_publishes_unknown_for_each_reset_server(
@@ -674,15 +672,13 @@ async def test_startup_reset_publishes_unknown_for_each_reset_server(
     assert world.journal == ["write", "commit", "publish", "publish"]
 
 
-# --- The lifecycle use cases' own convergence writes -------------------------
-
 _ALREADY_RUNNING = {"start": CommandOutcome(status=CommandStatus.INVALID_STATE)}
 
 
 async def test_start_converging_on_an_already_running_instance_publishes_running(
     world: _World,
 ) -> None:
-    """StartServer's INVALID_STATE arm: no Worker StatusChange ever follows."""
+    """StartServer's INVALID_STATE arm: the refused start brings no StatusChange."""
 
     server = await world.server("survival")
     worker = uuid.uuid4()
@@ -703,7 +699,7 @@ async def test_start_converging_on_an_already_running_instance_publishes_running
 async def test_redispatched_start_converging_on_a_running_instance_publishes_running(
     world: _World,
 ) -> None:
-    """The reconciler's redispatch_start INVALID_STATE arm (issue #213)."""
+    """The reconciler's redispatch_start INVALID_STATE arm."""
 
     worker = uuid.uuid4()
     server = await world.server("survival", worker=worker, reported="unknown")
@@ -722,7 +718,7 @@ async def test_redispatched_start_converging_on_a_running_instance_publishes_run
 async def test_confirmed_stop_publishes_stopped(world: _World) -> None:
     """StopServer's confirmed-stop write, when the Worker's own report is lost.
 
-    The release after the final snapshot follows it (#3818).
+    The release after the final snapshot follows it.
     """
 
     worker = uuid.uuid4()
@@ -768,7 +764,7 @@ async def test_confirmed_stop_after_the_workers_stopped_report_repeats_no_state(
 async def test_stop_of_an_instance_the_worker_forgot_publishes_stopped(
     world: _World,
 ) -> None:
-    """StopServer's SERVER_NOT_FOUND release (issue #2448): no Worker report."""
+    """StopServer's SERVER_NOT_FOUND release: no Worker report."""
 
     worker = uuid.uuid4()
     server = await world.server("survival", worker=worker, reported="running")
@@ -815,7 +811,7 @@ async def test_stop_of_a_crashed_instance_leaves_the_crash_and_publishes_intent(
 async def test_releasing_a_stop_wedged_at_stopping_publishes_unknown(
     world: _World,
 ) -> None:
-    """clear_stale_assignment's stopping leg (issue #2452): the Worker is gone."""
+    """clear_stale_assignment's stopping leg: the Worker is gone."""
 
     worker = uuid.uuid4()
     server = await world.server("survival", worker=worker, reported="running")
@@ -842,9 +838,6 @@ async def test_releasing_a_stop_wedged_at_stopping_publishes_unknown(
     world.assert_published_after_commit()
 
 
-# --- desired_state writes: the intent frame (issue #3428) --------------------
-
-
 async def test_start_publishes_its_intent_on_the_server_and_community_streams(
     world: _World,
 ) -> None:
@@ -863,7 +856,7 @@ async def test_start_publishes_its_intent_on_the_server_and_community_streams(
         community_id=world.community, server_id=server.id
     )
 
-    # The same write placed the server: the frame carries the Worker (#3818).
+    # The same write placed the server: the frame carries the Worker.
     started = _intent("running") | _assigned(worker)
     assert await _received(watching) == [
         RealTimeEvent(stream=EventStream.STATUS, payload=started)
@@ -1046,12 +1039,9 @@ async def test_unit_of_work_without_the_bus_refuses_to_commit_an_intent_write(
     assert row.desired_state is DesiredState.STOPPED
 
 
-# --- Assignment writes: the assignment frame (issue #3818) -----------------
-#
-# Every write that places or releases a server publishes the assignment it
-# left, after its commit, so a client never gates on a released Worker. A
-# release changes nothing else but the final-snapshot refusal it clears (#4054),
-# so its frame carries those two alone.
+# A write that places or releases a server publishes the assignment it left, after its
+# commit, so a client never gates on a released Worker. A release clears the
+# final-snapshot refusal too, so its frame carries both.
 
 
 async def test_reconciler_placement_publishes_the_assignment_alone(
@@ -1129,7 +1119,7 @@ async def test_stale_assignment_release_publishes_the_release(
         worker_connected=False,
     )
 
-    # The stop's final snapshot was never taken (#3977).
+    # The stop's final snapshot was never taken.
     assert [event.payload for event in await _received(watching)] == [
         _RELEASED,
         _failed("not_connected", worker),
@@ -1141,7 +1131,7 @@ async def test_stale_assignment_release_publishes_the_release(
 async def test_a_failed_final_snapshot_is_published_and_cleared_by_the_next_run(
     world: _World,
 ) -> None:
-    """Issue #3977: the record and its clear reach live subscribers."""
+    """The record and its clear reach live subscribers."""
 
     worker = uuid.uuid4()
     server = await world.server("survival", worker=worker, reported="running")
@@ -1250,8 +1240,7 @@ async def test_stale_release_guarded_off_a_newer_report_publishes_nothing(
 ) -> None:
     """The stale-stop clear matched no row: a report landed since its read.
 
-    ``observed_at`` moved (issue #3766), so the clear released nothing and
-    announces nothing.
+    ``observed_at`` moved, so the clear released nothing and announces nothing.
     """
 
     worker = uuid.uuid4()
@@ -1269,9 +1258,6 @@ async def test_stale_release_guarded_off_a_newer_report_publishes_nothing(
         await uow.commit()
 
     assert await _received(watching) == []
-
-
-# --- The final-snapshot refusal: its own frame (issue #4054) -----------------
 
 
 async def test_final_snapshot_refusal_publishes_its_frame_after_commit(
@@ -1349,9 +1335,6 @@ async def test_lost_lifecycle_compare_and_set_publishes_nothing(
     assert await _received(watching) == []
 
 
-# --- Server-set writes: the community stream's frame (issue #3308) ----------
-
-
 async def test_server_set_changes_publish_after_commit_and_not_when_rolled_back(
     world: _World,
 ) -> None:
@@ -1393,9 +1376,6 @@ async def test_server_set_changes_publish_after_commit_and_not_when_rolled_back(
     world.assert_published_after_commit()
 
 
-# --- Retention writes: the policy frame (issue #4169) ------------------------
-
-
 async def test_retention_writes_publish_after_commit_and_not_when_rolled_back(
     world: _World,
 ) -> None:
@@ -1419,9 +1399,6 @@ async def test_retention_writes_publish_after_commit_and_not_when_rolled_back(
         {"backup_retention": None},
     ]
     world.assert_published_after_commit()
-
-
-# --- The working-set condition: the data plane's write (issue #900) ----------
 
 
 async def test_working_set_condition_writes_publish_after_commit(
@@ -1470,9 +1447,6 @@ async def test_working_set_condition_writes_publish_after_commit(
         {"working_set_condition": None},
     ]
     world.assert_published_after_commit()
-
-
-# --- The unit of work: nothing is published for a write that did not commit --
 
 
 async def test_rolled_back_write_publishes_nothing(world: _World) -> None:
@@ -1539,9 +1513,6 @@ async def test_savepoint_rollback_discards_only_the_frames_staged_inside_it(
     assert await world.observed(undone) is ObservedState.STOPPED
 
 
-# --- A commit owner built without the bus fails loudly ----------------------
-
-
 async def test_unit_of_work_without_the_bus_refuses_to_commit_an_observed_write(
     world: _World,
 ) -> None:
@@ -1583,13 +1554,10 @@ async def test_state_sink_without_the_bus_refuses_to_commit_an_observed_write(
     assert await world.observed(server) is ObservedState.STOPPED
 
 
-# --- Lock order ---------------------------------------------------------------
-
-
 async def test_observed_state_writes_lock_server_rows_in_id_order(
     world: _World,
 ) -> None:
-    """One lock order for every writer, so overlapping bulk writes cannot deadlock."""
+    """One lock order for every bulk write, so overlapping ones cannot deadlock."""
 
     worker = uuid.uuid4()
     await world.server("a", worker=worker, reported="running")
@@ -1600,10 +1568,9 @@ async def test_observed_state_writes_lock_server_rows_in_id_order(
     disconnect = list(world.locking_selects)
     await ResetUnverifiableObservedStates(uow=world.uow(), clock=world.clock)()
 
-    # The disconnect takes every lock it needs in its first statement, the
-    # crashed rows under a stopped intent whose stamp it moves included (issue
-    # #3885). Its write's own locking read then re-reads only those rows, so it
-    # never asks for a lower id after a higher one.
+    # The disconnect takes every lock it needs in its first statement, the crashed rows
+    # under a stopped intent whose stamp it moves included. Its write's own locking read
+    # then re-reads only those rows, so it never asks for a lower id after a higher one.
     assert len(disconnect) == 2
     assert "server.desired_state" in disconnect[0]
     assert "WHERE server.id IN" in disconnect[1]
@@ -1613,23 +1580,19 @@ async def test_observed_state_writes_lock_server_rows_in_id_order(
         assert statement.rstrip().endswith("FOR UPDATE")
 
 
-# --- Publish order across connections (issue #3307) ---------------------------
-
-
 @pytest.mark.parametrize("earlier", ["report", "unit_of_work"])
 async def test_two_writes_of_a_server_publish_in_commit_order(
     world: _World, earlier: str
 ) -> None:
-    """The earlier commit's frame is published first, whoever made it (#3307).
+    """The earlier commit's frame is published first, whoever made it.
 
-    The earlier writer -- a Worker's report through the state sink, or a unit
-    of work's write -- commits ``running``, but its commit is slow to return.
-    The disconnect then commits ``unknown`` on another connection. Each write
-    used to publish when its own commit returned, so the disconnect's frame
-    went out first and a subscriber was left on ``running`` while the row read
-    ``unknown``. The disconnect now waits for the earlier committer's publish
-    turn, so the server's stream and the community stream both end on the
-    committed state.
+    The earlier writer -- a Worker's report through the state sink, or a unit of work's
+    write -- commits ``running``, but its commit is slow to return. The disconnect then
+    commits ``unknown`` on another connection. Were each write to publish when its own
+    commit returned, the disconnect's frame would go out first and leave a subscriber on
+    ``running`` while the row reads ``unknown``. The disconnect waits for the earlier
+    committer's publish turn, so the server's stream and the community stream both end
+    on the committed state.
     """
 
     worker = uuid.uuid4()

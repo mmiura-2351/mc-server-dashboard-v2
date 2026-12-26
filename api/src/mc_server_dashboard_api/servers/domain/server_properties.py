@@ -1,46 +1,43 @@
-"""Minimal ``server.properties`` line rewrites (issues #311, #335).
+"""Minimal ``server.properties`` line rewrites.
 
 The at-rest ``server.properties`` must sometimes be rewritten so what the server
 binds matches what the platform tracks: the ``server-port`` line is kept in sync
-with the DB ``game_port`` (#311), and the RCON keys are enforced so the console /
-graceful-stop path works out of the box (#335). These are pure,
-standard-library-only helpers that do the line edits, preserving every other line
-and its order, or appending a key when the file has no such line. A wholly absent
-file (a legacy server with no seeded properties, #243) is the caller's decision,
-not this module's: the restore, config-overrides and resource-pack assign paths
-pass an empty body to :func:`apply_platform_properties`, so the file they seed
-carries the whole platform half, while unassigning a pack skips the write
-altogether rather than publishing a file that holds nothing (#2621, #2810).
+with the DB ``game_port``, and the RCON keys are enforced so the console /
+graceful-stop path works out of the box. These are pure helpers that do the line edits,
+preserving every other line and its order, or appending a key when the file has no such
+line. A wholly absent file is the caller's decision, not this module's: the restore,
+config-overrides and resource-pack assign paths pass an empty body to
+:func:`apply_platform_properties`, so the file they seed carries the whole platform
+half, while unassigning a pack skips the write altogether rather than publishing a file
+that holds nothing.
 
 Mojang's ``server.properties`` is a Java ``.properties`` file, so every helper here
 READS it through :func:`_parse`, a ``java.util.Properties.load``-compatible logical
 line reader: ``key=value``, ``key:value`` and ``key value`` are one key, a line
 ending in an odd backslash run continues onto the next, ``#`` and ``!`` start
 comments, escapes (``rcon\\.password``, ``\\uXXXX``) resolve in keys and values, and
-a repeated key takes its LAST occurrence. Matching only ``key=`` used to make every
-platform-managed key bypassable by respelling it -- the guard saw no change while
-the server read the respelled line (issue #2811). The Worker parses the same file
-with the same rules (``worker/internal/javaproperties``), and the two test tables
-(``PARITY_CASES`` / ``parityCases``) are mirrored to keep them from drifting.
+a repeated key takes its LAST occurrence. Matching only ``key=`` would let a respelled
+platform-managed key past the guard. The Worker parses the same file with the same rules
+(``worker/internal/javaproperties``), and the two test tables (``PARITY_CASES`` /
+``parityCases``) are mirrored to keep them from drifting.
 
 WRITES stay canonical: :func:`_set_property` always emits ``key=value``, never a
-respelling -- but it does emit ``java.util.Properties.store``'s escapes, so what
-a caller submits is what ``Properties.load`` reads back. Unescaped, a newline in
-an override value ended the line and turned the rest of the value into further
-property lines, planted below the platform's own and therefore the ones Java
-reads (issue #2819). Everything outside printable ASCII is spelled as the
-``\\uXXXX`` escape ``Properties.store`` emits, so a written line is pure ASCII
-and reads the same whichever charset the file is later decoded in: by the
-server, as latin-1 before Minecraft 1.20 and as UTF-8 first from 1.20, or by
-the webui's charset-aware file editor (issue #2851). A Japanese
-``resource-pack-prompt`` therefore reaches every server version as itself --
-its raw UTF-8 bytes reached a pre-1.20 server as mojibake (issue #2820) -- and
-the editor saves back the very line it read. Untouched bytes are spliced
-through verbatim, so a file the platform did not write to is preserved exactly.
+respelling -- but it does emit ``java.util.Properties.store``'s escapes, so what a
+caller submits is what ``Properties.load`` reads back. Unescaped, a newline in an
+override value would turn the rest of the value into further property lines, below the
+platform's own and therefore the ones Java reads. Everything outside printable ASCII is
+spelled as the ``\\uXXXX`` escape ``Properties.store`` emits, so a written line is pure
+ASCII and reads the same whichever charset the file is later decoded in: by the server,
+as latin-1 before Minecraft 1.20 and as UTF-8 first from 1.20, or by the webui's
+charset-aware file editor. A Japanese ``resource-pack-prompt`` therefore reaches every
+server version as itself, and the editor saves back the very line it read. Untouched
+bytes are spliced through verbatim, so a file the platform did not write to is preserved
+exactly.
 """
 
 from __future__ import annotations
 
+import json
 import re
 import secrets
 import string
@@ -61,17 +58,17 @@ _REQUIRE_RESOURCE_PACK_KEY = "require-resource-pack"
 _RESOURCE_PACK_PROMPT_KEY = "resource-pack-prompt"
 _SYNC_CHUNK_WRITES_KEY = "sync-chunk-writes"
 
-# The in-container RCON port the worker connects to (issue #335). It is never
+# The in-container RCON port the worker connects to. It is never
 # published to the host at this port: the container driver drops the host RCON
-# publication when it has a network (#218), and publishes it on a host port the
-# Docker daemon assigns per server when it has none (#4746). So a fixed value is
+# publication when it has a network, and publishes it on a host port the
+# Docker daemon assigns per server when it has none. So a fixed value is
 # fine across servers.
 RCON_PORT = 25575
 
-# The per-server RCON password's length and characters (issue #335). The password
+# The per-server RCON password's length and characters. The password
 # lives only in server.properties (the worker reads it there); it is never
 # persisted in the DB. Its characters are the URL-safe ones less the hexadecimal
-# digits and "u" and "U" (issue #5050): Java 7, 8 and 11 complete a \uXXXX escape
+# digits and "u" and "U": Java 7, 8 and 11 complete a \uXXXX escape
 # cut off at the end of a line from what their line buffer holds past it, which
 # after a start's seed is this password, so with none of those characters every
 # such escape throws, and what they read of the platform's keys does not depend
@@ -91,10 +88,9 @@ def new_rcon_password() -> str:
 
     One number below 40 ** 43, drawn uniformly, written as its 43 digits in base
     40 over the alphabet: each password is as likely as 43 characters drawn one
-    at a time would make it. One draw reads the random source about once, where
-    a draw per character read it about 69 times. Each read gives up the GIL, and
-    beside a thread walking a crafted file each could wait milliseconds to take
-    it back: 0.3 s for a save of another server (issue #5143).
+    at a time would make it. One draw reads the random source about once, where a draw
+    per character reads it at least 43 times. Each read gives up the GIL, and beside a
+    thread walking a crafted file each can wait milliseconds to take it back.
     """
 
     base = len(_RCON_PASSWORD_ALPHABET)
@@ -107,18 +103,17 @@ def new_rcon_password() -> str:
 
 
 # The ``server.properties`` keys the platform owns: their values come from the
-# DB row or from a platform decision, never from the user (issue #2623). Defined
+# DB row or from a platform decision, never from the user. Defined
 # here, once, so every write path to the file consults the same set instead of
 # growing its own list -- the configuration path (``manage_server``), the files
 # path (``application/files``), and the import/restore path (``export_import``).
 #
-# - ``server-port`` tracks the DB ``game_port`` (#311, #243).
-# - The RCON triple is the credential the worker reaches the server with (#335);
+# - ``server-port`` tracks the DB ``game_port``.
+# - The RCON triple is the credential the worker reaches the server with;
 #   ``rcon.password`` lives ONLY in this file, so the file is its sole source of
 #   truth.
 # - The resource-pack keys are written from the assignment row by
-#   :func:`set_resource_pack_properties` / :func:`clear_resource_pack_properties`
-#   (#1177, #1253).
+#   :func:`set_resource_pack_properties` / :func:`clear_resource_pack_properties`.
 PLATFORM_MANAGED_KEYS: frozenset[str] = frozenset(
     {
         SERVER_PORT_KEY,
@@ -134,7 +129,7 @@ PLATFORM_MANAGED_KEYS: frozenset[str] = frozenset(
 
 # The four keys one resource-pack assignment owns: the set
 # :func:`clear_resource_pack_properties` removes when a server has no pack, named
-# once so the removal and the re-apply path cannot drift apart (#1177, #1253).
+# once so the removal and the re-apply path cannot drift apart.
 RESOURCE_PACK_KEYS: frozenset[str] = frozenset(
     {
         _RESOURCE_PACK_KEY,
@@ -143,6 +138,17 @@ RESOURCE_PACK_KEYS: frozenset[str] = frozenset(
         _RESOURCE_PACK_PROMPT_KEY,
     }
 )
+
+
+# What the server reads of a resource-pack key the file does not hold. It writes these
+# lines itself at its first start. The other managed keys have no entry: a start's seed
+# always writes them, so a file without one is a file that lost it.
+_READ_WHEN_ABSENT: dict[str, list[str]] = {
+    _RESOURCE_PACK_KEY: [""],
+    _RESOURCE_PACK_SHA1_KEY: [""],
+    _REQUIRE_RESOURCE_PACK_KEY: ["false"],
+    _RESOURCE_PACK_PROMPT_KEY: [""],
+}
 
 
 class _Property(NamedTuple):
@@ -155,7 +161,7 @@ class _Property(NamedTuple):
     leaving a tail behind would keep the value alive AND corrupt the next line.
 
     A named tuple rather than a frozen dataclass: just as immutable, and about
-    half the cost to build, which a parse pays once per line (issue #3406).
+    half the cost to build, which a parse pays once per line.
     """
 
     key: str
@@ -172,9 +178,9 @@ _BLANKS = b" \t\f"
 
 # The escapes ``java.util.Properties.store`` emits for a character that would
 # otherwise be read as structure rather than text. A newline is the dangerous one
-# (it ends the line, so the rest of a value becomes property lines of its own,
-# issue #2819) and a trailing backslash the subtle one (an odd run continues the
-# logical line onto the next, swallowing it).
+# (it ends the line, so the rest of a value becomes property lines of its own) and a
+# trailing backslash the subtle one (an odd run continues the logical line onto the
+# next, swallowing it).
 _ESCAPES = {"\\": "\\\\", "\n": "\\n", "\r": "\\r", "\t": "\\t", "\f": "\\f"}
 
 # The characters that carry meaning only in a LEADING position within a value: a
@@ -185,11 +191,10 @@ _SPECIALS = frozenset("=:#! ")
 
 
 # The reader below scans with compiled patterns and bytes methods, never a
-# Python loop per byte: the comparison guard parses a body of up to the edit
-# size limit on every guarded write, and a byte-at-a-time walk cost seconds of
-# CPU per request there (issue #3406). Each pattern is the bulk form of one
-# rule of the grammar, and every quantifier is possessive, so none of them
-# backtracks into what it has already matched.
+# Python loop per byte: the comparison guard parses a body of up to the edit size limit
+# on every guarded write, and a byte-at-a-time walk would cost seconds of CPU per
+# request there. Each pattern is the bulk form of one rule of the grammar, and every
+# quantifier is possessive, so none of them backtracks into what it has already matched.
 
 # A whole property line with no backslash in it -- the shape nearly every line
 # of a real file has -- read in one match: leading blanks, a key that does not
@@ -215,7 +220,7 @@ _SKIPPED_LINES = re.compile(rb"(?:[ \t\f]*+(?:[#!][^\r\n]*+)?+(?:\r\n?+|\n))*+")
 
 # A run of terminated lines that are a lone backslash, blanks aside: each is a
 # zero-length continuation, so the next line is read as the START of the
-# logical line (issue #3041).
+# logical line.
 _LONE_BACKSLASH_LINES = re.compile(rb"(?:[ \t\f]*+\\(?:\r\n?+|\n))*+")
 
 # A run of terminated lines that each end in an odd backslash run, so each
@@ -287,7 +292,7 @@ def _unescape(escape: re.Match[str]) -> str:
     ONE supplementary character -- the pair of UTF-16 units ``Properties.store``
     writes it as -- so both escapes are combined into it, which is what
     ``Properties.load`` reads and what makes a :func:`_escape_char` write of an
-    astral character round-trip (issue #3120). An unpaired half stays the lone
+    astral character round-trip. An unpaired half stays the lone
     surrogate a Java string holds; a Python string carries one, so the decode
     loses nothing and stays injective.
     """
@@ -311,7 +316,7 @@ def _load_convert(raw: bytes) -> str:
     latin-1 before Minecraft 1.20, UTF-8 first with a latin-1 fallback from
     1.20. It is chosen because it is a byte-preserving bijection: a
     ``server.properties`` that is not valid UTF-8 (a latin-1 ``motd`` is
-    ordinary, #2623) decodes without raising, and two DIFFERENT byte sequences
+    ordinary) decodes without raising, and two DIFFERENT byte sequences
     never collapse onto one value the way a lossy decode would -- which is what
     keeps the comparison guard honest. The two charsets disagree only on
     non-ASCII bytes, never on the ASCII structure this parse walks (a UTF-8
@@ -362,7 +367,7 @@ def _parse(content: bytes) -> list[_Property]:
     has text in it, its continuation is never itself a comment; until then -- a
     lone backslash, blanks aside, a zero-length continuation -- Java reads the
     next line as the START of the logical line, so a blank line there is skipped
-    and a ``#`` / ``!`` line is a comment (issue #3041). At EOF a lone backslash
+    and a ``#`` / ``!`` line is a comment. At EOF a lone backslash
     is an empty key with an empty value, unless its line ends in ``\\r\\n``:
     after that terminator Java reads one more, empty, line before it sees EOF.
     A property's span starts at the first lone backslash leading into it, so
@@ -380,7 +385,7 @@ def _properties(content: bytes) -> Iterator[_Property]:
 
     For a reader that keeps only some of them: the guard reads a file of up to
     4 MiB, and a list of every property of a file of short lines holds about
-    240 MiB (issue #5143).
+    240 MiB.
     """
 
     offset = 0
@@ -409,9 +414,9 @@ def _properties(content: bytes) -> Iterator[_Property]:
         if _ends_with_odd_backslash(line):
             # Every line that continues in turn is found in one scan and
             # joined into one buffer -- linear in the file, never a copy of
-            # the line so far per continuation (issue #3346). Not by re.sub,
+            # the line so far per continuation. Not by re.sub,
             # which holds an object per joint until it returns: 240 MiB for
-            # 4 MiB of lines of a character and a backslash (issue #5143). The
+            # 4 MiB of lines of a character and a backslash. The
             # line the run stops at ends the logical line: it ends in an even
             # run, or it is the file's last line, whose odd run has no next
             # line to continue onto and is dropped.
@@ -467,7 +472,7 @@ def _clear_property(content: bytes, key: str) -> bytes:
 
     Every one, not just the first: a second line for the same key is what Java
     reads, so a clear that left it behind would leave the pack the archive named
-    live for the server (issues #2621, #2811). Bytes outside the removed ranges are
+    live for the server. Bytes outside the removed ranges are
     spliced through untouched, so unrelated lines keep their exact encoding.
     """
 
@@ -499,8 +504,8 @@ def _escape_char(char: str) -> str:
     server reads the file as UTF-8 first and falls back to latin-1 for the WHOLE
     file when it is not valid UTF-8, so that one byte in an otherwise-UTF-8 file
     turns every other UTF-8 value in it (a Japanese ``motd``) into mojibake --
-    and the webui's file editor, which picks the charset by the same rule
-    (issue #2851), shows them mangled too. A pure-ASCII escape reads the same in
+    and the webui's file editor, which picks the charset by the same rule,
+    shows them mangled too. A pure-ASCII escape reads the same in
     either charset, so it is the right spelling to EVERY reader without knowing
     the server's version or the file's current charset, and costs nothing --
     printable ASCII writes are unchanged, and ``Properties.load`` reads the
@@ -548,19 +553,19 @@ def _set_property(content: bytes, key: str, value: str) -> bytes:
     removed, because Java would read that one instead. When the file has no such
     line, ``key=value`` is appended, after ending a dangling continuation the
     way :func:`_rewrite` does, so the line is not swallowed into the one above
-    it (issue #2847). Other lines and their order are preserved.
+    it. Other lines and their order are preserved.
 
     Key and value are escaped on the way out (:func:`_escape_key`,
     :func:`_escape_value`), so caller-supplied text is written as ONE property
     line saying exactly what was submitted -- the write side of the same Java
     rules :func:`_parse` reads with, and what keeps an override value from
-    injecting further lines (issue #2819).
+    injecting further lines.
 
     The escaped line is pure ASCII, because :func:`_escape_char` has already
     spelled everything outside ``0x20``-``0x7E`` as an escape -- so the latin-1
     encode (the encoding ``Properties.load(InputStream)`` reads the file in) is
     total, and every reader of the file agrees on what was submitted whichever
-    encoding it assumes (issue #2820).
+    encoding it assumes.
     """
 
     new_line = f"{_escape_key(key)}={_escape_value(value)}".encode("latin-1")
@@ -592,7 +597,7 @@ def _ends_in_dangling_continuation(content: bytes, props: list[_Property]) -> bo
     appended, which that continuation then swallows, merging the two into one
     property spelled as neither the file nor the write said. The appended key is
     then absent from the file the server reads, which is a setting the caller
-    explicitly asked for silently dropped (issues #2994, #2847), so
+    explicitly asked for silently dropped, so
     :func:`_rewrite` and :func:`_set_property` end the continuation before they
     append.
 
@@ -622,7 +627,7 @@ def _continuation_end(content: bytes, prop: _Property) -> bytes:
     """Return the line that ends *content*'s dangling last property, *prop*.
 
     The line has to end the continuation without changing what
-    ``Properties.load`` reads from the property it ends (issue #2994). An empty
+    ``Properties.load`` reads from the property it ends. An empty
     line does that whenever the logical line has something in it: its value ran
     to EOF, and an empty continuation is the same empty tail.
 
@@ -652,25 +657,22 @@ def _rewrite(
 
     The batched form of :func:`_set_property` and :func:`_clear_property`: one
     walk of *props* -- the caller's own :func:`_parse` of *content*, so a caller
-    that already holds one does not pay for a second -- instead of a fresh full
-    parse per key. Chaining the single-key helpers cost one byte-by-byte pass
-    each, seven to nine of them for one :func:`apply_platform_properties` call
-    (issue #2863).
+    that already holds one does not pay for a second -- instead of a fresh full parse
+    per key.
 
     Per key the outcome is the single-key helpers' own: the first property line
     for a *values* key is replaced in place by the canonical ``key=value`` and
     every later one is dropped, a key the file has no line for is appended, and a
-    *cleared* key loses every line it has. *values* is applied in ITERATION
-    ORDER, which is the order its appended lines land in -- the order the chained
-    helpers appended them in. The result is NOT normalized; callers do that, as
-    they did around the single-key helpers.
+    *cleared* key loses every line it has. *values* is applied in ITERATION ORDER, which
+    is the order its appended lines land in. The result is NOT normalized; callers do
+    that.
 
     An append is preceded by whatever it takes to make it its own logical line:
     the newline the content does not already end in, and -- when what is left
     after the removals still ends in a dangling continuation
     (:func:`_ends_in_dangling_continuation`) -- a line that ends that
     continuation and leaves it reading as it did (:func:`_continuation_end`), so
-    the appended key is not swallowed into the line above (issue #2994).
+    the appended key is not swallowed into the line above.
 
     The removals are what decide whether the tail still dangles. Only a tail
     spliced through verbatim can -- once *cursor* reaches the end of *content*,
@@ -716,16 +718,15 @@ def set_server_port(content: bytes, port: int) -> bytes:
     convention).
 
     The rewritten line is normalized to ``\n`` regardless of the file's existing
-    line endings, so a CRLF file gains mixed endings on that one line. This is
-    harmless: ``server.properties`` is parsed line-by-line and trailing ``\r`` is
-    stripped as whitespace.
+    line endings, so a CRLF file gains mixed endings on that one line. This is harmless:
+    ``Properties.load`` ends a line at either.
     """
 
     return _set_property(content, SERVER_PORT_KEY, str(port))
 
 
 def set_rcon_properties(content: bytes, *, password: str) -> bytes:
-    """Return ``content`` with RCON enabled and its port/password enforced (#335).
+    """Return ``content`` with RCON enabled and its port/password enforced.
 
     ``enable-rcon=true`` and ``rcon.port=<RCON_PORT>`` are always set (rewritten in
     place or appended), so a fresh or imported ``server.properties`` with RCON off
@@ -733,8 +734,8 @@ def set_rcon_properties(content: bytes, *, password: str) -> bytes:
     the file has no live password line or its value is empty: a non-empty existing
     password is preserved -- in whatever spelling the file used, since "what the
     file already says" is read with the same Java rules the worker reads it with.
-    It works only until the server's next start, which writes a fresh one (issue
-    #4769). Other lines and their order are preserved; the result ends with a
+    It works only until the server's next start, which writes a fresh one.
+    Other lines and their order are preserved; the result ends with a
     single trailing newline.
     """
 
@@ -748,14 +749,14 @@ def set_rcon_properties(content: bytes, *, password: str) -> bytes:
 def new_server_properties(*, game_port: int, rcon_password: str) -> bytes:
     """Return the ``server.properties`` a newly created server is seeded with.
 
-    The platform half -- ``server-port=<game_port>`` (#243) and the RCON triple
-    (#335) -- then ``sync-chunk-writes=false`` (issue #3443). Vanilla's default
+    The platform half -- ``server-port=<game_port>`` and the RCON triple
+    -- then ``sync-chunk-writes=false``. Vanilla's default
     ``true`` opens region files ``O_DSYNC``, so on a host with slow synchronous
-    writes a shutdown save takes minutes (#3436). That key is a default, not a
+    writes a shutdown save takes minutes. That key is a default, not a
     platform-managed one: it is not in :data:`PLATFORM_MANAGED_KEYS`, so the
     user's own value replaces it and no platform write touches it again. This is
     the seed for a server that has no file yet, and each start's and restart's
-    seed (issue #4769): over a file that exists the worker applies only the port
+    seed: over a file that exists the worker applies only the port
     and RCON lines, so such a file is never given the key, and an imported or
     restored server keeps what its file says.
     """
@@ -763,7 +764,28 @@ def new_server_properties(*, game_port: int, rcon_password: str) -> bytes:
     content = set_rcon_properties(
         set_server_port(b"", game_port), password=rcon_password
     )
+    return with_new_server_defaults(content)
+
+
+def with_new_server_defaults(content: bytes) -> bytes:
+    """Return ``content``, a new server's own file, with ``sync-chunk-writes=false``
+    (:func:`new_server_properties`) unless it sets the key."""
+
+    if _get_property(content, _SYNC_CHUNK_WRITES_KEY) is not None:
+        return content
     return _set_property(content, _SYNC_CHUNK_WRITES_KEY, "false")
+
+
+def _prompt_component(prompt: str) -> str:
+    """Return *prompt* as the value ``resource-pack-prompt`` takes.
+
+    The server parses the value as a JSON text component, in every version that
+    has the key (1.17 on), and runs without a prompt when it cannot. A JSON
+    string is the component that shows its text as typed. An empty prompt stays
+    an empty value, which the server reads as no prompt.
+    """
+
+    return json.dumps(prompt, ensure_ascii=False) if prompt else ""
 
 
 def set_resource_pack_properties(
@@ -774,11 +796,12 @@ def set_resource_pack_properties(
     require: bool = False,
     prompt: str | None = None,
 ) -> bytes:
-    """Return ``content`` with the resource pack keys set (issue #1177).
+    """Return ``content`` with the resource pack keys set.
 
     ``resource-pack``, ``resource-pack-sha1``, and ``require-resource-pack`` are
-    always set. ``resource-pack-prompt`` is set only when ``prompt`` is not None;
-    otherwise the existing value (if any) is left untouched.
+    always set. ``resource-pack-prompt`` is set (:func:`_prompt_component`) only
+    when ``prompt`` is not None; otherwise the existing value (if any) is left
+    untouched.
     """
 
     content = _set_property(content, _RESOURCE_PACK_KEY, url)
@@ -787,7 +810,9 @@ def set_resource_pack_properties(
         content, _REQUIRE_RESOURCE_PACK_KEY, "true" if require else "false"
     )
     if prompt is not None:
-        content = _set_property(content, _RESOURCE_PACK_PROMPT_KEY, prompt)
+        content = _set_property(
+            content, _RESOURCE_PACK_PROMPT_KEY, _prompt_component(prompt)
+        )
     return content
 
 
@@ -797,14 +822,13 @@ def apply_overrides(content: bytes, overrides: dict[str, str]) -> bytes:
     Each key is set via the same rewrite-or-append logic as the other helpers: the
     first property line for the key is rewritten in place (any later one for the
     same key is dropped); if none exists, ``key=value`` is appended. Other lines
-    and their order are preserved; the result ends with a single trailing newline
-    (issue #1209).
+    and their order are preserved; the result ends with a single trailing newline.
 
     These pairs are the one caller-supplied input this module writes, so the
     escaping :func:`_set_property` applies is what makes each override exactly one
     property line: a newline, a leading blank or a leading ``=``/``:`` in a value
     is written escaped, and reads back as the text that was submitted rather than
-    as further lines the platform-managed-key guard never saw (issue #2819).
+    as further lines the platform-managed-key guard never saw.
     """
 
     for key, value in overrides.items():
@@ -817,18 +841,16 @@ def remove_keys(content: bytes, keys: AbstractSet[str]) -> bytes:
 
     Every property line for each key is deleted entirely, in whatever spelling it
     used and including the continuation lines it spans. Other lines and their
-    order are preserved; the result ends with a single trailing newline (#1242).
+    order are preserved; the result ends with a single trailing newline.
 
-    One parse whatever the size of *keys* (issue #2863), where clearing a key at
-    a time re-read the whole file per key. Order never mattered here and still
-    does not: a removed property line is spliced out whole, so what is left
-    parses exactly as it did, and *keys* arrives as a set anyway.
+    One parse whatever the size of *keys*. Order does not matter: a removed property
+    line is spliced out whole, so what is left parses exactly as it did.
     """
 
     return _normalize(_rewrite(content, _parse(content), {}, keys))
 
 
-# --- what Java 7, 8 and 11 read (issue #5050) ---------------------------------
+# What Java 7, 8 and 11 read.
 #
 # _parse reads a file as Properties.load of Java 16 and later does. The server
 # of an older Minecraft runs on Java 7, 8 or 11 (the Worker's
@@ -886,7 +908,7 @@ _MALFORMED_ESCAPE = re.compile(rb"(?:[^\\]++|\\[^u]|\\u[0-9a-fA-F]{4})*+\\u", re
 
 # A line's terminator, and about how many bytes of a file the older readers
 # split into lines at a time: all of it at once is a bytes object per line,
-# about 110 MiB for 4 MiB of short lines (issue #5143).
+# about 110 MiB for 4 MiB of short lines.
 _TERMINATOR = re.compile(rb"\r\n?+|\n")
 _LINES_AT_A_TIME = 8 * 1024
 
@@ -1068,8 +1090,8 @@ def _older_java_readings(
     them no line to read otherwise.
 
     With *keys*, the readings hold those keys only, as *parsed* then should:
-    the guard compares the platform's, and a reading of every key of a file of
-    a new key per line held up to 180 MiB (issue #5143).
+    the guard compares the platform's, and a reading of every key of a file of a new key
+    per line can hold over 100 MiB.
     """
 
     readings = dict.fromkeys(_OLDER_JAVA_VERSIONS, parsed)
@@ -1095,7 +1117,7 @@ def _older_java_changes(
     as :func:`_parse` reads it there is not a change: a write that makes them
     read a key as the API does repairs a file they throw on. Nor is one they
     read as they read it in *current*, unless the write sets or clears it
-    (*written*, issue #5120): such a key must be read as the platform wrote it.
+    (*written*): such a key must be read as the platform wrote it.
     """
 
     before = _older_java_readings(current, current_parsed, PLATFORM_MANAGED_KEYS)
@@ -1157,10 +1179,9 @@ def _platform_managed_values(props: Iterable[_Property]) -> dict[str, list[str]]
 
     *props* are a file's properties (:func:`_properties`). Same lists
     :func:`_raw_values` returns per key, collected in ONE pass instead of one
-    pass per key -- sixteen walks over the two files for a single comparison,
-    each of them byte by byte (issue #2831). A key the file never mentions is
-    absent from the mapping rather than mapped to an empty list, which is why
-    the caller reads it with a default.
+    pass per key -- sixteen walks over the two files for a single comparison. A key the
+    file never mentions is absent from the mapping rather than mapped to an empty list,
+    which is why the caller reads it with a default.
     """
 
     values: dict[str, list[str]] = {}
@@ -1175,7 +1196,7 @@ def _managed_values_and_start(
 ) -> tuple[dict[str, list[str]], bytes]:
     """Return :func:`_platform_managed_values` of *content* and, given *seed*,
     its :func:`_seeded_start`, else ``b""``: from one read of *content* that
-    keeps no other property (issue #5143)."""
+    keeps no other property."""
 
     values: dict[str, list[str]] = {}
 
@@ -1212,11 +1233,13 @@ def changed_platform_managed_keys(
     ``rcon.password`` has no other source of truth (it is never persisted in the
     DB -- the worker reads it here), and comparing against the DB would refuse a
     faithful edit of an already-drifted file. So the question this answers is
-    exactly "does this write CHANGE a key the platform owns?" (issue #2623).
+    exactly "does this write CHANGE a key the platform owns?".
 
     A key counts as changed when its live values differ in any way: an edited
     value, a removed or commented-out line, a line added where the file had none,
-    or a second occurrence appended after an untouched first one. Returns the
+    or a second occurrence appended after an untouched first one. A resource-pack key
+    the file does not hold is compared as the default the server reads for it, which
+    the server writes at its first start (:data:`_READ_WHEN_ABSENT`). Returns the
     offending keys sorted, or an empty list when the write leaves them all alone.
 
     "Live" is decided by :func:`_parse`, i.e. exactly as ``Properties.load`` would:
@@ -1224,19 +1247,18 @@ def changed_platform_managed_keys(
     whitespace separator, an escaped or ``\\uXXXX``-spelled key, a value continued
     over a backslash -- each is the change the server would read, so each is
     reported. Respelling a line without changing the value it parses to is not a
-    change, because the server reads the same thing either way (issue #2811).
+    change, because the server reads the same thing either way.
     A change only the Java 7, 8 or 11 of an older Minecraft reads, where its
     ``Properties.load`` reads a line otherwise than :func:`_parse` does or throws
-    where :func:`_parse` reads on, is reported too (:func:`_older_java_readings`,
-    issue #5050). Where it throws, it is the properties read before the throw
-    that count: a server up to Minecraft 1.13.2 starts with them. They are
-    compared on the file as a start with a seed leaves it (:func:`_seeded_start`),
-    which is the file each start of a server with an assigned port (*seeded*)
-    launches on, and without *seeded* on the file as written as well: such a
-    server starts on that until a port is assigned to it. A change that leaves
-    such a Java reading a key as :func:`_parse` reads it, or as it read it before
-    the write, is not reported: a write that repairs a file it throws on is never
-    refused, nor a faithful edit of a file it already reads otherwise.
+    where :func:`_parse` reads on, is reported too (:func:`_older_java_readings`). Where
+    it throws, it is the properties read before the throw that count: a server up to
+    Minecraft 1.13.2 starts with them. They are compared on the file as a start with a
+    seed leaves it (:func:`_seeded_start`), which is the file each start of a server
+    with an assigned port (*seeded*) launches on, and without *seeded* on the file as
+    written as well: such a server starts on that until a port is assigned to it. A
+    change that leaves such a Java reading a key as :func:`_parse` reads it, or as it
+    read it before the write, is not reported: a write that repairs a file it throws on
+    is never refused, nor a faithful edit of a file it already reads otherwise.
 
     Never decodes as UTF-8: a ``server.properties`` is not required to be valid
     UTF-8 (a latin-1 ``motd`` is ordinary), and a guard that raised on one would
@@ -1249,7 +1271,7 @@ def changed_platform_managed_keys(
     seeded file omits), so comparing against the wrong one refuses honest edits.
 
     With *at_rest* (the Storage copy), ``rcon.password`` is not compared. Every
-    start writes a fresh one over it (issue #4769), so a password at rest is
+    start writes a fresh one over it, so a password at rest is
     never the one a server runs with, and every copy retained before the last
     start holds an older one. A running server's password is the one the worker
     dials with, so the comparison against the live working set keeps it. So does
@@ -1258,16 +1280,14 @@ def changed_platform_managed_keys(
 
     Byte-identical files change nothing and are not parsed at all: the parse is
     a pure function of the bytes, so it could only read the same values twice
-    -- two full parses, at the edit size limit, for a save that changed nothing
-    (issue #3406).
+    -- two full parses, at the edit size limit, for a save that changed nothing.
 
     Every other read keeps only what is compared: the platform keys' values,
-    and the files as a start leaves them. Each file is read a property at a
-    time, and once for both. Kept whole, the readings of two crafted 4 MiB
-    files held 1.1 GiB (issue #5143).
+    and the files as a start leaves them. Each file is read a property at a time, and
+    once for both: kept whole, the readings of two crafted 4 MiB files take over 1 GiB.
 
     *written* is for the platform's own writes, a settings edit or a
-    resource-pack change (issues #5120, #5128): the keys it sets or clears in
+    resource-pack change: the keys it sets or clears in
     *incoming*. Those keys change by design, so their values are not compared.
     Instead each Java 7, 8 and 11 must read them as :func:`_parse` does, the
     value the platform wrote or none, in the same files as above, whatever it
@@ -1293,7 +1313,8 @@ def changed_platform_managed_keys(
     changed = {
         key
         for key in PLATFORM_MANAGED_KEYS - written
-        if current_values.get(key, []) != incoming_values.get(key, [])
+        if current_values.get(key, _READ_WHEN_ABSENT.get(key, []))
+        != incoming_values.get(key, _READ_WHEN_ABSENT.get(key, []))
     }
     started: set[str] = set()
     if seed is not None:
@@ -1328,7 +1349,7 @@ def reads_properties_as_utf8(mc_version: str) -> bool:
     From Minecraft 1.20 it does, falling back to latin-1 for the whole file when
     it is not valid UTF-8; before 1.20 it reads latin-1 only (see
     :func:`_escape_char`). A pre-release or release candidate is taken as the
-    release it precedes (issue #4276): ``1.13-pre7`` as 1.13, ``1.20-pre1`` as
+    release it precedes: ``1.13-pre7`` as 1.13, ``1.20-pre1`` as
     1.20. Paper and Forge list such versions. Any other version that is not a
     release, such as a snapshot, or an empty one is taken as the latest. The
     webui's ``readsServerPropertiesAsUtf8`` (``webui/src/mcVersion.ts``) picks the
@@ -1344,7 +1365,7 @@ def reads_properties_as_utf8(mc_version: str) -> bool:
 
 
 def same_properties(first: bytes, second: bytes, *, utf8: bool) -> bool:
-    """Return whether a server reads the same properties from both files (#2825).
+    """Return whether a server reads the same properties from both files.
 
     Every value of every key, read by :func:`_parse` as ``Properties.load``
     reads it. So two files that differ only in how they spell a line compare
@@ -1365,6 +1386,13 @@ def same_properties(first: bytes, second: bytes, *, utf8: bool) -> bool:
     if first == second:
         return True
     return _reading(first, utf8=utf8) == _reading(second, utf8=utf8)
+
+
+def read_values(content: bytes, *, utf8: bool) -> dict[str, str]:
+    """The value of every key in *content*, as the server reads it: escapes and
+    continuation lines resolved, and the last of a key set more than once."""
+
+    return _last_values(_reading(content, utf8=utf8))
 
 
 def _reading(content: bytes, *, utf8: bool) -> dict[str, list[str]]:
@@ -1392,7 +1420,7 @@ def _reading(content: bytes, *, utf8: bool) -> dict[str, list[str]]:
 
 @dataclass(frozen=True)
 class ResourcePackProperties:
-    """The DB-owned resource-pack values for a server (issue #2621).
+    """The DB-owned resource-pack values for a server.
 
     Built from the server's assignment row (and the pack it points at) by the
     caller; ``None`` in place of one of these means the server has no pack
@@ -1419,37 +1447,27 @@ def apply_platform_properties(
     a file that came from somewhere else -- an export archive, a backup taken
     before a re-port -- so without this the archive's ``server-port`` becomes the
     server's real bind port while the DB keeps the port the rest of the system
-    trusts, and hydrate copies the disagreement forever (issue #2621).
+    trusts, and hydrate copies the disagreement forever.
 
     Per key:
 
-    - ``server-port`` becomes ``game_port``. A ``None`` ``game_port`` (a legacy row
-      that predates port tracking, DEPLOYMENT.md Section 7) owns nothing, so the
-      file's own value is left alone rather than replaced by a guess.
+    - ``server-port`` becomes ``game_port``. A ``None`` ``game_port`` (a row written
+      outside the API, DEPLOYMENT.md Section 7) owns nothing, so the file's own value is
+      left alone rather than replaced by a guess.
     - The RCON triple goes through :func:`set_rcon_properties`: ``enable-rcon`` and
       ``rcon.port`` are enforced, while a non-empty ``rcon.password`` already in
-      *content* is preserved (#335) until the server's next start writes a fresh
-      one (issue #4769), and ``rcon_password`` only fills in a missing or empty
+      *content* is preserved until the server's next start writes a fresh
+      one, and ``rcon_password`` only fills in a missing or empty
       one.
     - The resource-pack keys come from the assignment: ``None`` clears all four
       (the server has no pack), and a ``prompt`` of ``None`` removes just the
       prompt key, since "no prompt" is what the assignment row then says.
 
-    Those decisions are read off ONE :func:`_parse` and applied in ONE pass
-    (issue #2863). Chaining the public helpers cost a full byte-by-byte parse per
-    key written -- seven to nine of them per call -- and this call, unlike the
-    comparison guard, is not behind ``asyncio.to_thread`` at every call site, so
-    on an oversized root file (a restore or an import, or one predating the #2809
-    cap) it occupied the event loop. The helpers themselves are unchanged and
-    have callers of their own.
+    Those decisions are read off ONE :func:`_parse` and applied in ONE pass, since not
+    every call site is behind ``asyncio.to_thread``.
 
-    The one pass is also what keeps every key: chaining them re-parsed between
-    writes, so when the file's last logical line continued onto an appended one,
-    the next helper saw the merged key and rewrote or cleared the span it now
-    covered -- taking the line it had just written with it, and leaving the file
-    without a setting the caller had asked for (issue #2994). Nothing here reads
-    back what it wrote, and the append ends such a continuation before it writes
-    (:func:`_rewrite`).
+    An append ends a dangling continuation before it writes (:func:`_rewrite`), so the
+    file's last logical line cannot swallow an appended one.
     """
 
     props = _parse(content)
@@ -1473,7 +1491,7 @@ def apply_platform_properties(
         if resource_pack.prompt is None:
             cleared = frozenset({_RESOURCE_PACK_PROMPT_KEY})
         else:
-            values[_RESOURCE_PACK_PROMPT_KEY] = resource_pack.prompt
+            values[_RESOURCE_PACK_PROMPT_KEY] = _prompt_component(resource_pack.prompt)
     return _normalize(_rewrite(content, props, values, cleared))
 
 
@@ -1487,7 +1505,7 @@ def platform_properties_fit(
     """Whether :func:`apply_platform_properties` makes ``content`` a file of at
     most :data:`MAX_SERVER_PROPERTIES_BYTES` (4 MiB), the most the Worker reads
     and writes at start, both as published and once a start has applied its
-    seed to it (issue #5115).
+    seed to it.
 
     The keys can grow a file: a line the file lacks is appended, and a value is
     rewritten at its own width. The start's seed grows it again: it writes its
@@ -1518,7 +1536,7 @@ def properties_fit(content: bytes, *, game_port: int | None) -> bool:
     The measure :func:`platform_properties_fit` applies to the keys a restore
     and an import write. A path that writes a file of its own (a resource-pack
     assign or unassign, a settings change, a file edit) asks it of that file,
-    before anything is committed (issue #5125).
+    before anything is committed.
     """
 
     started = _size_after_start_seed(content, game_port=game_port)
@@ -1527,7 +1545,7 @@ def properties_fit(content: bytes, *, game_port: int | None) -> bool:
 
 def _size_after_start_seed(content: bytes, *, game_port: int | None) -> int:
     """The size ``content`` has once a start of a server on ``game_port`` has
-    applied its seed to it (issue #4769).
+    applied its seed to it.
 
     Each start sends :func:`new_server_properties` with a fresh password, and
     the Worker writes it over the file as ``javaproperties.ReplaceKeys`` does
@@ -1547,16 +1565,13 @@ def _size_after_start_seed(content: bytes, *, game_port: int | None) -> int:
 
 
 def clear_resource_pack_properties(content: bytes) -> bytes:
-    """Return ``content`` with the 4 resource pack keys removed (issue #1177).
+    """Return ``content`` with the 4 resource pack keys removed.
 
     Removes ``resource-pack``, ``resource-pack-sha1``, ``require-resource-pack``,
     and ``resource-pack-prompt`` entirely -- every occurrence of each, in whatever
     spelling, so an untrusted archive's ``resource-pack:http://...`` cannot survive
-    the clear that import and restore run (issues #2621, #2811). Other lines and
+    the clear that import and restore run. Other lines and
     their order are preserved; the result ends with a single trailing newline.
-
-    One parse, where clearing the four keys one at a time was a fixed four passes
-    over the whole file (issue #2863).
     """
 
     return _normalize(_rewrite(content, _parse(content), {}, RESOURCE_PACK_KEYS))
@@ -1571,7 +1586,7 @@ def eula_accepted(content: bytes) -> bool:
     the ``eula`` key as :func:`_parse` does and accepts its last value only when
     it is ``true`` in any letter case. A ``#eula=true`` comment does not count,
     ``eula = true`` and ``eula:true`` do, and a value with a trailing blank does
-    not (issue #4748).
+    not.
     """
 
     value = _get_property(content, "eula")

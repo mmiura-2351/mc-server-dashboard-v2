@@ -1,4 +1,4 @@
-"""The store owner marker (STORAGE.md Section 4.3, issue #3870).
+"""The store owner marker (STORAGE.md Section 4.3).
 
 The JAR-pool, plugin-cache and resource-pack GCs delete any stored object no row
 of this API's database names, and the storage sweep deletes staging and multipart
@@ -9,8 +9,8 @@ module records which one.
 
 At startup the API **claims** its store with its database's installation id
 (DATABASE.md Section 1.1): it keeps a marker that exists, and writes one naming
-that id when none does, but only on evidence that the store is this database's
-(issue #3886). An empty store is. A store that holds objects is if the
+that id when none does, but only on evidence that the store is this database's.
+An empty store is. A store that holds objects is if the
 communities and resource packs its keys name, sampled a few per namespace, are
 rows of this database; one that holds only content-addressed objects (JARs,
 plugin blobs) is if the database has rows that name stored objects at all.
@@ -66,10 +66,10 @@ from mc_server_dashboard_api.storage.domain.errors import NotFoundError
 OWNER_MARKER = "mcsd-owner.json"
 
 # How many communities, and how many resource packs, the startup claim samples
-# from a store without a marker (issue #3886).
+# from a store without a marker.
 _SAMPLE = 3
 
-# How the startup claim reads each namespace (issue #3886): by the id its keys
+# How the startup claim reads each namespace: by the id its keys
 # start with, or as content-addressed objects that name no row. A namespace in
 # neither holds objects the claim cannot match against this database, so one
 # that holds an object refuses the claim; a namespace added to ``KeyNamespace``
@@ -77,7 +77,7 @@ _SAMPLE = 3
 _ID_NAMESPACES = (KeyNamespace.COMMUNITIES, KeyNamespace.RESOURCE_PACKS)
 _CONTENT_NAMESPACES = (KeyNamespace.JARS, KeyNamespace.PLUGIN_CACHE)
 
-# What an operator runs to claim a store the API left unclaimed (issue #3886).
+# What an operator runs to claim a store the API left unclaimed.
 CLAIM_COMMAND = "python -m mc_server_dashboard_api.store_claim_cli"
 
 _LOG = logging.getLogger(__name__)
@@ -323,7 +323,7 @@ class _StoreOwnership(abc.ABC):
     async def refusal_for(self, installation_id: uuid.UUID) -> str | None:
         """Why an operator command's destructive pass must not run, or ``None``.
 
-        For a command that never claims the store (issue #4107): the pass may
+        For a command that never claims the store: the pass may
         run only while the marker names ``installation_id``, the installation of
         the database the command was pointed at. It reads the marker and writes
         nothing.
@@ -446,7 +446,7 @@ class FsStoreOwnership(_StoreOwnership):
     def _read_marker(self) -> bytes | None:
         # A transient device or mount fault here is the same store outage
         # FsStorage raises for its own reads, so the jar-pool GC route answers it
-        # 503 like the object backend's (issue #4395).
+        # 503 like the object backend's.
         with _translating_io_faults():
             try:
                 return self._path.read_bytes()

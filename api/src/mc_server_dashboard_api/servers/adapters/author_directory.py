@@ -1,10 +1,9 @@
 """Adapter implementing the servers :class:`AuthorDirectory` over identity.
 
-This is the edge where the Backups list's "who made this backup?" and the file
-history's "who made this change?" are answered against the identity user store
-(issues #688, #4989). Only the *adapter*
-crosses contexts — the servers domain stays unaware of identity (DATABASE.md
-Section 5) — and it asks only for usernames, in one batched indexed query.
+This is the edge where the Backups list's "who made this backup?" and the file history's
+"who made this change?" are answered against the identity user store. Only the *adapter*
+crosses contexts — the servers domain stays unaware of identity (DEVELOPMENT.md Section
+5) — and it asks only for usernames, in one batched query.
 """
 
 from __future__ import annotations

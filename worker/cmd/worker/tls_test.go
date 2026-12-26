@@ -170,9 +170,9 @@ func TestBuildTLSConfigClientLoadFailure(t *testing.T) {
 	}
 }
 
-// TestBuildTransferClient pins the data-plane HTTP client's TLS posture: it
-// mirrors the control channel — no CA file yields a plaintext transport, a CA
-// file yields a TLS transport, and a CA error propagates.
+// TestBuildTransferClient pins the data-plane HTTP client's TLS settings: with
+// no CA file the transport sets no TLS config, so the transfer URL's scheme
+// decides; a CA file yields a TLS config, and a CA error propagates.
 func TestBuildTransferClient(t *testing.T) {
 	dir := t.TempDir()
 	caPath, _ := writeSelfSignedCertKey(t, dir)
@@ -206,7 +206,7 @@ func TestBuildTransferClient(t *testing.T) {
 }
 
 // TestDialGate pins the worker control-plane dial's CA-file/insecure gate
-// (CONFIGURATION.md Section 6.1). grpc.NewClient is lazy, so a returned conn
+// (CONFIGURATION.md Section 6.1). grpc.NewClient is lazy, so no error
 // means the credentials branch was selected without a live dial.
 func TestDialGate(t *testing.T) {
 	dir := t.TempDir()
@@ -218,11 +218,9 @@ func TestDialGate(t *testing.T) {
 	t.Run("insecure dial with no CA file", func(t *testing.T) {
 		var buf bytes.Buffer
 		logger := slog.New(slog.NewJSONHandler(&buf, nil))
-		conn, err := dial(config.APIConfig{GRPCEndpoint: "127.0.0.1:1", TLS: config.TLSConfig{Insecure: true}}, logger)
-		if err != nil {
+		if _, err := dial(config.APIConfig{GRPCEndpoint: "127.0.0.1:1", TLS: config.TLSConfig{Insecure: true}}, logger); err != nil {
 			t.Fatalf("dial() error = %v, want nil", err)
 		}
-		_ = conn.Close()
 		// The warning names the posture CONFIGURATION.md gives api.tls.insecure.
 		const want = "dialing the API control plane WITHOUT TLS (api.tls.insecure=true); use only for local " +
 			"development or on a private network whose only members are first-party services, such as the " +
@@ -237,11 +235,9 @@ func TestDialGate(t *testing.T) {
 	})
 
 	t.Run("TLS dial with a valid CA file", func(t *testing.T) {
-		conn, err := dial(config.APIConfig{GRPCEndpoint: "127.0.0.1:1", TLS: config.TLSConfig{CAFile: caPath}}, logger)
-		if err != nil {
+		if _, err := dial(config.APIConfig{GRPCEndpoint: "127.0.0.1:1", TLS: config.TLSConfig{CAFile: caPath}}, logger); err != nil {
 			t.Fatalf("dial() error = %v, want nil", err)
 		}
-		_ = conn.Close()
 	})
 
 	t.Run("unreadable CA file is a fatal error", func(t *testing.T) {

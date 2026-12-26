@@ -1,13 +1,10 @@
-"""One-shot Bedrock port sweep on gate flip (issue #1588).
+"""Startup sweep that gives Geyser servers a missing Bedrock port.
 
-When ``relay.bedrock_enabled`` transitions from off to on (operator changes the
-config and restarts the API), servers that already have an installed, enabled
-Geyser plugin but no ``bedrock_port`` must receive one. Without this sweep those
-servers are not Bedrock-joinable until Geyser is reinstalled.
-
-:class:`SweepBedrockPorts` runs once at startup when the Bedrock deployment gate
-is on. It is idempotent: servers that already carry a ``bedrock_port`` are
-skipped, and ``UNIQUE(bedrock_port)`` backstops a concurrent racer.
+A server that got a Geyser plugin it loads while ``relay.bedrock_enabled`` was
+off has no ``bedrock_port``, so once the operator turns it on and restarts the
+API that server is still not Bedrock-joinable. :class:`SweepBedrockPorts` runs at
+startup while Bedrock is enabled and allocates the port. Servers that already
+have one are skipped, and ``UNIQUE(bedrock_port)`` backstops a concurrent racer.
 """
 
 from __future__ import annotations
@@ -28,7 +25,7 @@ _LOG = logging.getLogger(__name__)
 
 @dataclass
 class SweepBedrockPorts:
-    """Allocate ``bedrock_port`` for every Geyser-enabled server missing one."""
+    """Allocate ``bedrock_port`` for every server that loads a Geyser and has none."""
 
     uow: UnitOfWork
     port_range: PortRange

@@ -1,11 +1,10 @@
-"""Use-case tests for backup retention (issue #1841).
+"""Use-case tests for backup retention.
 
-Pins :class:`SetBackupRetention` (validate -> persist -> prune in the
-background, issue #4168), :class:`ClearBackupRetention`, and
-:class:`PruneScheduledBackups`: the prune runs under the per-server lifecycle
-lock, reuses the DeleteBackup semantics (archive first, metadata row last),
-audits each deletion as ``backup:delete`` with actor ``None``, and never
-touches manual / uploaded / event rows. A prune failure never fails the policy
+Pins :class:`SetBackupRetention` (validate -> persist -> prune in the background),
+:class:`ClearBackupRetention`, and :class:`PruneScheduledBackups`: the prune runs under
+the per-server lifecycle lock, reuses the DeleteBackup semantics (archive first,
+metadata row last), audits each deletion as ``backup:delete`` with actor ``None``, and
+never touches manual / uploaded / event rows. A prune failure never fails the policy
 write that triggered it.
 """
 
@@ -63,7 +62,6 @@ from tests.audit.fakes import RecordingAuditRecorder
 from tests.servers.fakes import (
     DatabaseOutageError,
     FakeBackupArchiveStore,
-    FakeClock,
     FakeLifecycleLock,
     FakeUnitOfWork,
     SessionTrackingUnitOfWork,
@@ -121,12 +119,10 @@ class _Env:
         self.store = store or FakeBackupArchiveStore()
         self.audit = RecordingAuditRecorder()
         self.lock = lock or FakeLifecycleLock()
-        self.clock = FakeClock(_NOW)
         self.prune = PruneScheduledBackups(
             uow=self.uow,
             backup_store=self.store,
             audit=self.audit,
-            clock=self.clock,
             lifecycle_lock=self.lock,
         )
         self.prunes = RetentionPrunes()
@@ -136,21 +132,18 @@ class _Env:
         self.clear_retention = ClearBackupRetention(uow=self.uow)
         self.server = _server()
         self.uow.servers.seed(self.server)
-        # One ordered log for the lock, the archive store and the backup
-        # repository (issue #2515). Two separate logs can only say *that* the
-        # lock was taken and *that* a deletion happened; a single timeline is
-        # what makes "the deletions fall between acquire and release"
-        # assertable. Aliasing (rather than injecting) covers a caller-supplied
-        # store too, so no collaborator can silently drop off the timeline.
+        # One ordered log for the lock, the archive store and the backup repository, so
+        # "the deletions fall between acquire and release" is assertable. Aliasing
+        # (rather than injecting) covers a caller-supplied store too.
         self.events: list[tuple[ServerId, str]] = []
         self.lock.events = self.events
         self.store.events = self.events
         self.uow.backups.events = self.events
 
     async def seed_retention(self, retention: dict[str, Any]) -> None:
-        # Arrange the PERSISTED policy through the repository's own narrow write
-        # (issue #2505): the fake stores a detached copy of the seeded entity, as
-        # the adapter does, so assigning to ``self.server`` reaches no row.
+        # Arrange the PERSISTED policy through the repository's own narrow write: the
+        # fake stores a detached copy of the seeded entity, as the adapter does, so
+        # assigning to ``self.server`` reaches no row.
         await self.uow.servers.update_backup_retention(self.server.id, retention)
 
     def seed_backup(self, backup: Backup) -> None:
@@ -160,7 +153,7 @@ class _Env:
 
 
 class _SlowDeleteStore(FakeBackupArchiveStore):
-    """Holds every archive delete until ``gate`` opens: a slow store (#4168)."""
+    """Holds every archive delete until ``gate`` opens: a slow store."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -176,7 +169,7 @@ class _SlowDeleteStore(FakeBackupArchiveStore):
 
 
 class _ExclusiveLifecycleLock(FakeLifecycleLock):
-    """Refuses a hold while another is in progress (issue #4506).
+    """Refuses a hold while another is in progress.
 
     The advisory lock refuses with :class:`ServerBusyError` once its holder
     keeps it past the bounded wait, as a prune on a slow store does.
@@ -205,9 +198,6 @@ class _ExclusiveLifecycleLock(FakeLifecycleLock):
 
 async def _background_prunes_done() -> None:
     await asyncio.gather(*(asyncio.all_tasks() - {asyncio.current_task()}))
-
-
-# --- SetBackupRetention ------------------------------------------------------
 
 
 async def test_set_retention_persists_canonical_keep_last_shape() -> None:
@@ -267,7 +257,7 @@ async def test_set_retention_cross_community_is_not_found() -> None:
 
 
 async def test_set_retention_answers_before_the_prune_finishes() -> None:
-    # Issue #4168: the policy is committed before the prune runs, so the write
+    # The policy is committed before the prune runs, so the write
     # answers then. A prune of a long backlog on a slow store must not hold
     # the answer past a proxy's timeout.
     store = _SlowDeleteStore()
@@ -289,7 +279,7 @@ async def test_set_retention_answers_before_the_prune_finishes() -> None:
 
 async def test_set_retention_prunes_in_the_background() -> None:
     # With keep-3, a 4th scheduled backup is pruned once the write has
-    # answered, while the manual row survives (issues #1841, #4168).
+    # answered, while the manual row survives.
     store = _SlowDeleteStore()
     env = _Env(store=store)
     oldest = _backup(env.server.id, _NOW - dt.timedelta(days=4))
@@ -316,7 +306,7 @@ async def test_set_retention_prunes_in_the_background() -> None:
 
 
 async def test_set_retention_only_if_unset_sets_a_policy_none_was_set_for() -> None:
-    # Issue #4168: on a server with no policy the precondition holds, so the
+    # On a server with no policy the precondition holds, so the
     # policy is set and its prune runs in the background as any write's does.
     store = _SlowDeleteStore()
     env = _Env(store=store)
@@ -346,7 +336,7 @@ async def test_set_retention_survives_a_prune_failure(
 ) -> None:
     # The policy write is the operation; the prune is best-effort (the next
     # successful scheduled backup re-prunes). A prune that fails after the
-    # write has answered is logged with its server (issue #4168).
+    # write has answered is logged with its server.
     store = _SlowDeleteStore()
     env = _Env(store=store)
     for days in (0, 1, 2):
@@ -373,10 +363,9 @@ async def test_set_retention_survives_a_prune_failure(
 
 
 async def test_policy_writes_during_a_prune_coalesce_into_one_more_prune() -> None:
-    # Issue #4506: a write whose prune found the server's earlier prune still
-    # holding the lock lost its prune, so the backups the newer policy drops
-    # stayed. The writes made while a prune runs now coalesce into one more
-    # prune after it, which applies the newest policy.
+    # The writes made while a prune runs coalesce into one more prune after it, which
+    # applies the newest policy: a prune of their own would find the lock held and be
+    # lost.
     store = _SlowDeleteStore()
     lock = _ExclusiveLifecycleLock()
     env = _Env(store=store, lock=lock)
@@ -402,9 +391,6 @@ async def test_policy_writes_during_a_prune_coalesce_into_one_more_prune() -> No
     assert set(env.uow.backups.by_id) == {newest.id}
 
 
-# --- ClearBackupRetention ----------------------------------------------------
-
-
 async def test_clear_retention_nulls_the_policy() -> None:
     env = _Env()
     await env.seed_retention({"keep_last": 3})
@@ -421,9 +407,6 @@ async def test_clear_retention_unknown_server_is_not_found() -> None:
         await env.clear_retention(
             community_id=_COMMUNITY, server_id=ServerId(uuid.uuid4())
         )
-
-
-# --- PruneScheduledBackups ---------------------------------------------------
 
 
 async def test_prune_without_policy_is_a_noop() -> None:
@@ -471,9 +454,8 @@ async def test_prune_keep_n_deletes_archive_then_row_and_audits() -> None:
     pruned = await env.prune(community_id=_COMMUNITY, server_id=env.server.id)
 
     assert [b.id.value for b in pruned] == [oldest.id.value]
-    # Archive removed and row gone, in that order — both gone is the end state
-    # a swapped implementation also reaches, so the name's ordering claim needs
-    # the shared timeline to be visible (issue #2515).
+    # Archive removed and row gone, in that order: the shared timeline shows the order,
+    # which the end state does not.
     assert (env.server.id, oldest.storage_ref) in env.store.deleted
     assert oldest.storage_ref not in env.store.archives
     assert oldest.id not in env.uow.backups.by_id
@@ -507,6 +489,39 @@ async def test_prune_tiered_policy_applies_bucket_selection() -> None:
     assert today_new.id in env.uow.backups.by_id
 
 
+async def test_a_pause_in_backups_keeps_the_tiered_restore_points_before_it() -> None:
+    # A week of daily backups, three weeks with the server stopped, then the
+    # first scheduled backup after the pause, which the schedule runner follows
+    # with this prune.
+    env = _Env()
+    await env.seed_retention({"daily": 7, "weekly": 0, "monthly": 0})
+    after_pause = _backup(env.server.id, _NOW)
+    before_pause = [
+        _backup(env.server.id, _NOW - dt.timedelta(days=i)) for i in range(22, 29)
+    ]
+    for backup in (after_pause, *before_pause):
+        env.seed_backup(backup)
+
+    pruned = await env.prune(community_id=_COMMUNITY, server_id=env.server.id)
+
+    # The new backup's day is the 7th, so only the oldest day goes.
+    assert [b.id for b in pruned] == [before_pause[-1].id]
+
+
+async def test_a_tiered_policy_set_after_a_pause_keeps_scheduled_backups() -> None:
+    env = _Env()
+    scheduled = [
+        _backup(env.server.id, _NOW - dt.timedelta(days=i)) for i in range(60, 75)
+    ]
+    for backup in scheduled:
+        env.seed_backup(backup)
+
+    await env.set_retention(community_id=_COMMUNITY, server_id=env.server.id, daily=7)
+    await _background_prunes_done()
+
+    assert set(env.uow.backups.by_id) == {b.id for b in scheduled[:7]}
+
+
 async def test_prune_statistics_reflect_the_pruned_state() -> None:
     env = _Env()
     await env.seed_retention({"keep_last": 1})
@@ -530,9 +545,8 @@ async def test_prune_holds_the_lifecycle_lock_around_its_work() -> None:
 
     await env.prune(community_id=_COMMUNITY, server_id=env.server.id)
 
-    # The whole sequence, not the two endpoints: a prune that deleted outside
-    # the lock would still acquire and release, so only the deletions' position
-    # in the shared timeline pins "around its work" (issue #2515).
+    # The whole sequence, not the two endpoints: a prune that deleted outside the lock
+    # would still acquire and release.
     assert env.events == [
         (env.server.id, "acquire"),
         (env.server.id, "check"),
@@ -545,7 +559,7 @@ async def test_prune_holds_the_lifecycle_lock_around_its_work() -> None:
 async def test_prune_confirms_the_lock_before_each_deletion_and_stops_once_lost() -> (
     None
 ):
-    # Issue #3927: the lifecycle lock can be lost mid-prune; each deletion is
+    # The lifecycle lock can be lost mid-prune; each deletion is
     # preceded by a check, and the first failed check stops the rest.
     env = _Env()
     await env.seed_retention({"keep_last": 1})
@@ -593,7 +607,7 @@ class _FirstDeleteFailsStore(FakeBackupArchiveStore):
 async def test_a_failed_deletion_does_not_stop_the_rest_of_the_prune(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # Issue #4061: one row's failed delete is logged and audited as an error
+    # One row's failed delete is logged and audited as an error
     # for that row, and the prune goes on to delete the other selected rows.
     store = _FirstDeleteFailsStore()
     env = _Env(store=store)
@@ -633,7 +647,7 @@ async def test_a_failed_deletion_does_not_stop_the_rest_of_the_prune(
 
 
 async def test_a_row_whose_deletion_failed_is_left_for_the_next_prune() -> None:
-    # Issue #4061: the failed row keeps both its archive and its row, so the
+    # The failed row keeps both its archive and its row, so the
     # next prune, once the store is healthy, deletes it.
     store = _FirstDeleteFailsStore()
     env = _Env(store=store)
@@ -654,9 +668,6 @@ async def test_a_row_whose_deletion_failed_is_left_for_the_next_prune() -> None:
     pruned = await env.prune(community_id=_COMMUNITY, server_id=env.server.id)
     assert [b.id for b in pruned] == [failed.id]
     assert failed.id not in env.uow.backups.by_id
-
-
-# --- PruneScheduledBackups: sizing NULL-size rows before ranking (issue #4107) --
 
 
 class _SessionObservingStore(FakeBackupArchiveStore):
@@ -719,8 +730,8 @@ async def test_prune_ranks_a_sized_legacy_row_by_its_health() -> None:
 async def test_a_row_the_store_reports_missing_is_left_for_the_next_prune() -> None:
     # A HEAD that answers NotFound leaves the row NULL, so it ranks last: the
     # older sized row keeps keep_last=1. The NotFound can be false, from a store
-    # that flapped, so the pass deletes neither the row nor its archive (issue
-    # #4162). The next pass HEADs it again and, once the store answers, prunes
+    # that flapped, so the pass deletes neither the row nor its archive.
+    # The next pass HEADs it again and, once the store answers, prunes
     # it as the policy says.
     env = _Env()
     await env.seed_retention({"keep_last": 1})
@@ -809,7 +820,7 @@ async def test_the_sizing_warning_names_the_backup_the_store_failed_on(
     # The HEADs stop at the first failure, whose error may name no key, so the
     # WARNING names the backup that failed: its server, id and storage ref. A
     # HEAD that fails partway records no size, not even the one an earlier HEAD
-    # read (issue #4162).
+    # read.
     store = _DeniedStore()
     env = _Env(store=store)
     await env.seed_retention({"keep_last": 1})

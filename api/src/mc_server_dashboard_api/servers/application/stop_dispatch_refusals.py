@@ -1,54 +1,35 @@
-"""Per-server record of the last stop dispatch the Worker REFUSED (issue #2478).
+"""Per-server record of the last stop dispatch the Worker REFUSED.
 
-The reconciler waits ``grace_seconds`` (660s) before replaying a stale stop. That
-wait exists for ONE reason on this path — the #930 floor
-``grace_seconds > control.stop_timeout_seconds``: while the first dispatch is in
-flight the row stays diverged, so without the wait the reconciler would re-select
-and re-send the same stop before the first round trip settles. The grace is not
-"a stop takes a while to be right"; it is "the previous dispatch may still be
-running".
+The reconciler waits ``grace_seconds`` before replaying a stale stop, because the
+previous dispatch may still be running (``grace_seconds > stop_timeout_seconds``).
+A refusal ends that round trip, so the reconciler can retry sooner.
 
 **The row cannot tell the two apart.** A stop whose dispatch the Worker refused
 and a stop whose dispatch never happened (the API died between the intent commit
-and the dispatch, ``lifecycle.py``'s stale-intent window) leave *identical* rows:
-``desired=stopped``, ``observed=running``, still assigned, ``updated_at`` at the
-commit, ``observed_at`` at the last Worker report. The ``server`` table records no
-dispatch attempt and no dispatch outcome (``adapters/models.py``), and it must
-not: ``observed_state``/``observed_at`` are a cache of Worker REPORTS, and issue
-#2476 removed the one place the API manufactured an observed state out of a
-refusal. So the distinction is carried here instead of on the row.
+and the dispatch) can leave *identical* rows: ``desired=stopped``,
+``observed=running``, still assigned, ``updated_at`` at the commit,
+``observed_at`` at the last Worker report. ``observed_state``/``observed_at`` are a
+cache of Worker REPORTS, so a refusal must not be written there. The distinction
+is carried here instead.
 
-Held in memory, deliberately. The knowledge is "*this process* dispatched and the
-Worker answered", and it is lost exactly when that process dies — which is
-precisely the case the full grace exists for (a dispatch that may never have been
-sent, or whose response was lost). A restart therefore falls back to the full
-grace, which is the conservative answer, and no persisted marker can go stale
-across one. Same rationale as the reconciler's in-memory backoff map and the
-registry's held-working-set inventory.
+Held in memory. The knowledge is "*this process* dispatched and the Worker
+answered", and it is lost exactly when that process dies, which is the case the
+full grace exists for. So a restart falls back to the full grace, and no persisted
+marker can go stale across one.
 
-An ``EXPIRED`` refusal is recorded as such (issue #3682). The Worker answers it in
-time only once the server's lane frees, usually as the command ahead of it reports,
-so a Worker report lands with the refusal. ``EXPIRED`` proves the stop was never
-applied, so the reconciler does not let a later ``running`` report supersede it.
-An ``EXPIRED`` answer that arrives after the dispatch timed out is recorded too,
-flagged ``late`` (issue #3736), when it answers the server's latest stop dispatch:
-the control-plane state drops a timed-out stop's record when another stop or a
-final snapshot of the server is dispatched, at the same points that call
-:meth:`forget`. The reconciler credits a late entry only on a row still observed
-``running``.
+An ``EXPIRED`` refusal is recorded as such. The Worker answers it in time only once
+the server's lane frees, usually as the command ahead of it reports, so a Worker
+report lands with the refusal. ``EXPIRED`` proves the stop was never applied, so
+the reconciler does not let a later ``running`` report supersede it. An
+``EXPIRED`` answer that arrives after the dispatch timed out is recorded too,
+flagged ``late``, when it answers the server's latest stop dispatch: the
+control-plane state drops a timed-out stop's record when another stop or a final
+snapshot of the server is dispatched, at the same points that call :meth:`forget`.
+The reconciler credits a late entry only on a row still observed ``running``.
 
-Size: one entry per server at most — every stop dispatch and every final-snapshot
-dispatch clears the entry (:meth:`forget`, before the attempt), and a refused stop
-replaces it. It is NOT bounded by the live fleet, though. A refusal superseded by a
-Worker report can converge through ``clear_stale_assignment`` with no dispatch at
-all (its disconnected-Worker legs take no final snapshot), and deleting that server
-leaves its entry behind: nothing evicts here on delete, unlike the tunnel table
-(#1544). The real bound is one entry per server that had a refused stop during this
-process's lifetime. Left that way deliberately — a
-leftover entry is unreachable, because the reconciler only ever looks up ids
-``list_reconcilable`` returned and a deleted row is never among them, and server ids
-are never reused. An eviction hook would buy a few dozen bytes for a use-case
-dependency this module does not otherwise need.
+Size: at most one entry per server that had a refused stop during this process's
+lifetime. Deleting a server leaves its entry, which is unreachable: the reconciler
+only looks up rows that exist, and server ids are never reused.
 """
 
 from __future__ import annotations
@@ -80,25 +61,22 @@ class StopDispatchRefusals:
     def forget(self, server_id: ServerId) -> None:
         """Drop any recorded verdict, because a new dispatch is being attempted.
 
-        Called immediately BEFORE every stop dispatch, so a recorded refusal only
-        ever describes the LATEST attempt. Without it a dispatch that timed out —
-        the API gave up waiting, but the Worker may still be executing the stop —
-        would inherit the previous attempt's "settled" verdict and hand the
-        reconciler a short grace for a command that really may be in flight, which
-        is the #930 floor's own failure mode.
+        Called BEFORE every stop dispatch, so a recorded refusal only ever
+        describes the LATEST attempt. Without it a dispatch that timed out, whose
+        stop the Worker may still be executing, would inherit the previous
+        attempt's verdict and get the short grace.
 
         Also called before every final-snapshot dispatch: the process is gone by
-        then, so the refused stop no longer describes the row (issue #3682).
+        then, so the refused stop no longer describes the row.
 
         On both stop dispatch paths, nothing awaits between this call and the
         dispatch registering its command, which drops the record of any older
-        timed-out stop of the server (issue #3736). So an older stop's late
-        ``EXPIRED`` answer cannot land in between and be recorded for the new
-        attempt. The final-snapshot path reads the row in between, so one can land
-        there; the row is at rest by then, and only a newer intent commit, which
-        supersedes the entry, takes it back to ``running``.
+        timed-out stop of the server. So an older stop's late ``EXPIRED`` answer
+        cannot land in between and be recorded for the new attempt. The
+        final-snapshot path reads the row in between, so one can land there; the
+        row is at rest by then, and only a newer intent commit, which supersedes
+        the entry, takes it back to ``running``.
         """
-
         self._refusals.pop(server_id, None)
 
     def record_refusal(
@@ -106,30 +84,24 @@ class StopDispatchRefusals:
     ) -> None:
         """Record ``outcome`` as the settled verdict of a stop dispatch at ``at``.
 
-        ``at`` is the instant the API read the Worker's answer (issue #4117), so
-        a report read after the answer supersedes the verdict, however long the
-        answer waited to be handled.
+        ``at`` is the instant the API read the Worker's answer, so a report read
+        after the answer supersedes the verdict, however long the answer waited to
+        be handled.
 
         Recorded only when the outcome PROVES nothing is in flight for the server:
 
-        * The Worker returned a result at all. A returned result is the end of the
-          round trip the #930 floor budgets, so that dispatch is settled, not
-          running. A timeout or a disconnect never reaches here (the seam raises
-          ``WorkerUnavailableError`` instead of answering), and that is the point:
-          those are exactly the outcomes where the command may still be executing.
-        * The result is not ``BUSY``. ``BUSY`` is the Worker's reservation guard
-          reporting that ANOTHER mutating command is already in flight for the id
-          (issue #824) — after #2475/#2476 typically its own converger resolving a
-          failed-stop orphan. This dispatch settled, but something else has not, so
-          the property does not hold; the converger's cadence owns that case and a
-          reconciler retry would only collect another ``BUSY`` (#2478).
+        * The Worker returned a result at all, which ends the dispatch's round
+          trip. A timeout or a disconnect, where the command may still be
+          executing, never reaches here: the seam raises
+          ``WorkerUnavailableError`` instead of answering.
+        * The result is not ``BUSY``, by which the Worker says that ANOTHER
+          mutating command is in flight for the id, or its own converger resolving
+          a failed-stop orphan. A reconciler retry would only collect another
+          ``BUSY``.
 
-        A successful outcome is not a refusal and is likewise not recorded; the
-        caller's own success paths converge the row out of the reconciler's reach.
-
-        Whether the refusal was ``EXPIRED`` is kept with it (issue #3682): that
-        answer proves the stop was never applied, which lets the reconciler keep the
-        short grace past a Worker report that arrives with it.
+        Whether the refusal was ``EXPIRED`` is kept with it: that answer proves the
+        stop was never applied, which lets the reconciler keep the short grace past
+        a Worker report that arrives with it.
         """
 
         if outcome.success or outcome.status is CommandStatus.BUSY:
@@ -141,10 +113,10 @@ class StopDispatchRefusals:
     def record_late_expired(self, server_id: ServerId, *, at: dt.datetime) -> None:
         """Record an ``EXPIRED`` answer that arrived after the stop timed out.
 
-        Only the answer to the server's latest stop dispatch is passed here
-        (issue #3736). The round trip has ended and the stop was never applied,
-        as for an ``EXPIRED`` answer in time, so it is recorded as one, flagged
-        ``late``. ``at`` is the instant the API read the answer (issue #4117).
+        Only the answer to the server's latest stop dispatch is passed here. The
+        round trip has ended and the stop was never applied, as for an ``EXPIRED``
+        answer in time, so it is recorded as one, flagged ``late``. ``at`` is the
+        instant the API read the answer.
         """
 
         self._refusals[server_id] = _Refusal(at=at, expired=True, late=True)

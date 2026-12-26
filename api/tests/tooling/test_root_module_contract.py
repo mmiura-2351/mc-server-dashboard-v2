@@ -1,4 +1,4 @@
-"""The root-level-module import contract keeps up with the modules (issue #3945).
+"""The root-level-module import contract keeps up with the modules.
 
 The contract in ``api/pyproject.toml`` that bars every context's domain and
 application from the root-level modules names those modules by hand, so a new

@@ -1,8 +1,7 @@
-"""SQLAlchemy ORM models for the identity tables (DATABASE.md Section 4).
+"""SQLAlchemy ORM models for the identity tables.
 
-These map the ``user`` and ``refresh_token`` tables. They are an adapter detail:
-the domain entities (``domain.entities``) are framework-free, and these models
-are translated to/from them in the repositories.
+An adapter detail: the repositories translate these models to and from the
+framework-free domain types.
 """
 
 from __future__ import annotations
@@ -44,9 +43,8 @@ class UserModel(Base):
     is_platform_admin: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=false()
     )
-    # Account lifecycle flag (issue #278): ``true()`` renders the SQL literal
-    # ``true`` so existing rows backfill active, matching the issue #62 posture
-    # for ``is_platform_admin`` (``func.true()`` would render an invalid call).
+    # ``true()`` renders the SQL literal ``true``; ``func.true()`` would render an
+    # invalid call.
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=true())
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
@@ -63,7 +61,7 @@ class RefreshTokenModel(Base):
     __table_args__ = (
         # "Revoke all sessions" for a user (DATABASE.md Section 4).
         Index("ix_refresh_token_user_id", "user_id"),
-        # Logout revokes the presented token's whole rotation chain (#3249).
+        # Logout revokes the presented token's whole rotation chain.
         Index("ix_refresh_token_chain_id", "chain_id"),
     )
 
@@ -86,7 +84,7 @@ class RefreshTokenModel(Base):
     )
     # Why the token was revoked (one of the ``REVOKED_*`` codes); null exactly
     # when ``revoked_at`` is null. Only a ``rotated`` predecessor is graceable in
-    # the reuse window (issue #369).
+    # the reuse window.
     revoked_reason: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
@@ -94,13 +92,12 @@ class LoginAttemptModel(Base):
     """Row of the ``login_attempt`` table (SECURITY.md Section 3).
 
     One row per authentication attempt, recorded as a failure before the
-    password is checked and then given its outcome (issue #4534). The
-    sliding-window counts are ``COUNT`` queries over this table within the
-    window bound; the
-    ``(username, created_at)`` and ``(ip, created_at)`` indexes serve them. ``ip``
-    is nullable because the per-IP path is skipped when no trustworthy client IP
-    is available (SECURITY.md Section 4). ``failure_reason`` records why a failed
-    attempt was rejected and is null for a success.
+    password is checked and then given its outcome, and one per registration
+    counted toward the per-IP registration cap, marked by its ``failure_reason``.
+    The ``(username, created_at)`` and ``(ip, created_at)`` indexes serve the
+    sliding-window counts. ``ip`` is nullable because the per-IP path is skipped
+    when no client IP is available (SECURITY.md Section 4). ``failure_reason``
+    records why a failed attempt was rejected and is null for a successful login.
     """
 
     __tablename__ = "login_attempt"

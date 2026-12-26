@@ -1,9 +1,6 @@
 /**
- * Benchmark: server observed-state logic (issue #1122).
- *
- * Measures the state-presentation functions that run on every render of the
- * server detail page. To add a new state benchmark, add a test with an
- * awaited bench().run().
+ * Benchmark: server observed-state logic. Measures the state-presentation
+ * functions that run on every render of the server detail page.
  */
 
 import { describe, test } from "vitest";

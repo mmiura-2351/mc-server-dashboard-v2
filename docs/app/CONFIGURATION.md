@@ -117,6 +117,7 @@ community picks. It forwards none of these:
 The forwarded keys are `server.host`, `server.http_port`,
 `server.public_base_url`, `server.data_plane_base_url`,
 `control.worker_credential`, `control.tls.insecure`, `database.url`,
+`database.user`, `database.password`, `database.name`,
 `storage.backend`, `storage.version_retention`, `storage.fs.root`,
 `storage.object.endpoint`, `storage.object.bucket`,
 `storage.object.access_key`, `storage.object.secret_key`,
@@ -128,8 +129,9 @@ The forwarded keys are `server.host`, `server.http_port`,
 `relay.base_domain`, `relay.bedrock_enabled`, `relay.session_retention_days`,
 `ports.range_start`, `ports.range_end`, `webui.dist_dir`, and every key of
 `snapshot.*`, `reconciler.*`, `memory_limit.*`, `log.*`, `metrics.*` and
-`docs.*`. Six of them are pinned to a literal value, so their `MCD_API_*` name
-in `.env` changes nothing: `database.url` (built from the `POSTGRES_*` values),
+`docs.*`. Nine of them are pinned, so their `MCD_API_*` name in `.env` changes
+nothing: `database.url`, `database.user`, `database.password` and `database.name`
+(the last three from the `POSTGRES_*` values),
 `webui.dist_dir`, `storage.fs.root`, `storage.object.endpoint`,
 `storage.object.seaweedfs_volume_url` and `control.tls.insecure`.
 `api/tests/test_compose_api_env_allow_list.py` holds both lists and fails when
@@ -161,10 +163,12 @@ services:
 
 A startup configuration error (a required key missing, an unknown adapter name,
 a malformed value) is **fatal**: the service fails fast at boot rather than
-starting in a half-configured state. The API also rejects an unknown key in the
-config file, with one deliberate asymmetry: an unrecognised `MCD_API_*`
-environment variable is silently ignored, because the environment is shared and
-may legitimately carry unrelated prefixed names.
+starting in a half-configured state. The API also rejects an unknown key, in the
+config file and in an environment variable that names a section of the tables
+below: `MCD_API_SERVER__TYPO` stops it with `server.typo: Extra inputs are not
+permitted`. Any other `MCD_API_*` variable, such as `MCD_API_TYPO` or
+`MCD_API_NOSUCH__KEY`, is ignored, because the environment is shared and may
+legitimately carry unrelated prefixed names.
 
 The API's outbound catalog fetches — the Minecraft version manifests and server
 JARs (Mojang, PaperMC, Fabric, Forge, NeoForge) and the plugin catalogs (Modrinth,
@@ -215,9 +219,10 @@ or token is marked **secret** in the tables below.
 The secret-bearing settings are:
 
 - **API:** `control.worker_credential`, `control.tls.key_file`, `database.url`,
+  `database.password`,
   `storage.object.access_key`, `storage.object.secret_key`,
   `auth.token.signing_key`, and `relay.credential`.
-- **Worker:** `api.credential` and the reserved `api.tls.client_key_file`.
+- **Worker:** `api.credential` and `api.tls.client_key_file`.
 - **Relay:** `api.credential` and `tunnel.tls.key_file` (see
   [`RELAY.md`](RELAY.md) Section 13).
 
@@ -274,10 +279,10 @@ marks keys with no default.
 | `server.host` | `0.0.0.0` | | Bind address for both listeners the API process hosts: the HTTP API (REST + data-plane endpoint) and the control-plane gRPC server. IPv4 or IPv6 literal. See the bind note below for the compose/container topology. |
 | `server.http_port` | `8000` | | Port for the HTTP API. Must be 0..65535; `0` binds an OS-assigned ephemeral port. See the bind note below for the compose/container topology. |
 | `server.grpc_port` | `50051` | | Port the control-plane gRPC server listens on for Worker-initiated streams (REQUIREMENTS.md Section 5.1). Must be 0..65535; `0` binds an OS-assigned ephemeral port. |
-| `server.public_base_url` | *required for hydrate/snapshot* | | Externally reachable base URL of the API's data-plane HTTP endpoint, handed to Workers for hydrate/snapshot transfer (REQUIREMENTS.md Section 5.2, STORAGE.md Section 8). Optional in code so a process that never dispatches a transfer need not set it; a lifecycle command that needs it fails fast when it is unset. |
-| `server.data_plane_base_url` | `server.public_base_url` | | Base URL handed to Workers for hydrate/snapshot transfers instead of `server.public_base_url`. Defaults to `server.public_base_url`, so a split deployment with no edge proxy needs no separate setting. Set this on a deployment whose public URL routes through a body-size-capped edge (e.g. Cloudflare Tunnel, ~100 MB, see `DEPLOYMENT.md` Section 8) to an internal address instead, so a co-located Worker's working-set upload bypasses the edge rather than hairpinning through it and 413ing. A **cross-host** Worker must always set it explicitly — neither the compose-internal pin nor the public URL is right there (`DEPLOYMENT.md` Section 8). Because that omission otherwise only surfaces at transfer time, the API logs a startup `WARN` when this is unset while `server.public_base_url` is set; setting it explicitly — including to the same value as `server.public_base_url` — records the intent and silences the warning. |
+| `server.public_base_url` | *required for hydrate/snapshot* | | Externally reachable base URL of the API's data-plane HTTP endpoint, handed to Workers for hydrate/snapshot transfer (REQUIREMENTS.md Section 5.2, STORAGE.md Section 8). Optional in code so a process that never dispatches a transfer need not set it; a lifecycle command that needs it fails fast when it is unset. Must be an origin, `http(s)://host[:port]`; a trailing slash is dropped. |
+| `server.data_plane_base_url` | `server.public_base_url` | | Base URL handed to Workers for hydrate/snapshot transfers instead of `server.public_base_url`. Defaults to `server.public_base_url`, so a split deployment with no edge proxy needs no separate setting. Set this on a deployment whose public URL routes through a body-size-capped edge (e.g. Cloudflare Tunnel, ~100 MB, see `DEPLOYMENT.md` Section 8) to an internal address instead, so a co-located Worker's working-set upload bypasses the edge rather than hairpinning through it and 413ing. A **cross-host** Worker must always set it explicitly — neither the compose-internal pin nor the public URL is right there (`DEPLOYMENT.md` Section 8). Because that omission otherwise only surfaces at transfer time, the API logs a startup `WARN` when this is unset while `server.public_base_url` is set; setting it explicitly — including to the same value as `server.public_base_url` — records the intent and silences the warning. Must be an origin, like `server.public_base_url`. |
 | `control.enabled` | `true` | | Whether the API hosts the control-plane gRPC server in this process (REQUIREMENTS.md Section 5.1). When `true`, `control.worker_credential` is required (fail-fast). |
-| `control.worker_credential` | *required when enabled* | secret | Shared credential a Worker must present (`authorization: Bearer <credential>` metadata) to authenticate its stream (REQUIREMENTS.md NFR-SEC-1); the API-side counterpart of the Worker's `api.credential` (Section 6.1). |
+| `control.worker_credential` | *required when enabled* | secret | Shared credential a Worker must present (`authorization: Bearer <credential>` metadata) to authenticate its stream (REQUIREMENTS.md NFR-SEC-1); the API-side counterpart of the Worker's `api.credential` (Section 6.1). Printable ASCII characters only: gRPC metadata carries no other. |
 | `control.tls.cert_file` | *required²* | | Path to the control-channel TLS server certificate the gRPC listener presents (REQUIREMENTS.md NFR-SEC-1). |
 | `control.tls.key_file` | *required²* | secret | Path to the control-channel TLS private key. |
 | `control.tls.insecure` | `false` | | When `true`, bind the control-plane gRPC listener in plaintext (no TLS); the API logs a `WARN` at startup. Use it for local development, behind a TLS-terminating proxy, or on a private network whose only members are first-party services, with the gRPC port unpublished. The last is the shipped compose stack's posture on `mcsd`, and it never covers a Worker on another host (CONTROL_PLANE.md Section 2, DEPLOYMENT.md Section 8, SECURITY.md Section 6). Required to opt out of TLS when no cert/key pair is set. |
@@ -285,8 +290,8 @@ marks keys with no default.
 | `control.heartbeat_timeout_seconds` | `30` | | Liveness window: a Worker missing heartbeats past this is marked disconnected (REQUIREMENTS.md FR-WRK-2). It is also how long after a Worker's session ended the reconciler waits before it marks that Worker's servers `unknown` itself, when the session's teardown did not (Section 5.6, "A Worker that never reconnects"). Must be positive. |
 | `control.command_timeout_seconds` | `30` | | Deadline for a dispatched `ApiCommand` to be answered by a `CommandResult`; an unanswered command is treated as a failure (CONTROL_PLANE.md Section 4.2). It governs every dispatched command except those with their own budget: a start's hydrate (`hydrate_timeout_seconds`), every snapshot (`snapshot_timeout_seconds`), a stop (`stop_timeout_seconds`), and a restart (`stop_timeout_seconds + command_timeout_seconds`). Must be greater than `1`, the command expiry margin: a command is sent only while more than 1 s of its budget is left ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5, "Expiry"), so a smaller budget never dispatches, and the API refuses it at load. See the reconciler grace floor below.³ |
 | `control.hydrate_timeout_seconds` | `600` | | Separate, longer deadline for the **hydrate** phase of a start: pulling a large world's working set routinely outlasts `command_timeout_seconds`, so the hydrate trigger gets its own budget instead of forcing the global command timeout up (which would loosen every command it governs and widen the duplicate-start window). Only the start's hydrate dispatch uses it. A start first waits for that Worker's snapshot uploads of the server still in flight, and the wait spends this same budget: the hydrate is dispatched with what the wait left ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5). Must be greater than `1`, the command expiry margin: a command is sent only while more than 1 s of its budget is left ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5, "Expiry"), so a smaller budget never dispatches, and the API refuses it at load. See the reconciler grace floor below.³ |
-| `control.snapshot_timeout_seconds` | `600` | | Separate, longer deadline for the **final snapshot** a graceful stop captures. The stop holds the server's assignment until this snapshot settles (closing the stop→re-place generation race), so the dispatch must span a full working-set upload (minutes for a large world); under `command_timeout_seconds` it would time out and release the assignment mid-upload, reopening the race. Every snapshot dispatch uses it — the periodic cadence snapshot and an on-demand backup as well as the stop's final snapshot. A running server's snapshot spends part of it on the quiesce: the RCON calls and a wait for the save to settle, capped at 180 s (a save still writing then refuses the snapshot `quiesce_unavailable`). Those come out of the same budget as the fsck, pack and upload, so a slow phase only shortens the ones after it, and a save that uses the whole cap leaves at most 420 s of the default for the rest. The 180 s is the owner's decision on #3503; no running server's save has been measured against it on the slow-disk host of #3436. A stop's final snapshot spends part of it the same way before the fsck, pack and upload: it first ends the containers the server's failed starts left running, up to about 90 s for each one the Worker recorded, and a server can have more than one ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.2). Must be greater than `1`, the command expiry margin: a command is sent only while more than 1 s of its budget is left ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5, "Expiry"), so a smaller budget never dispatches, and the API refuses it at load. A stop's final snapshot that **fails** first waits, out of what its dispatch left of this budget, for the data plane to commit the server's uploads from that Worker, so the stop takes no longer than the budget; one still in flight after that holds the assignment like a timeout (issue #4004, [`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1). A snapshot **timeout** holds the assignment (not just a cancel), recovered by the stale-stop arm, so it co-bounds the reconciler grace floor below via `grace_seconds > snapshot_timeout_seconds` — at stock values dominated by the duplicate-start term, but binding when raised above `hydrate_timeout_seconds + command_timeout_seconds`.³ |
-| `control.stop_timeout_seconds` | `600` | | Separate, longer deadline for the **stop** command's worker round-trip. A graceful stop does an in-container save (RCON `save-all`, up to 90 s) and the worker's stop escalation (RCON `stop` → SIGTERM → SIGKILL, each wait lasting while the server's shutdown save keeps writing, up to a 360 s cap — Section 6.3), worst case 550 s including the save-on restore that follows a failed stop, which on a slow/CPU-starved host or a large world routinely outlasts `command_timeout_seconds`; keep this key above that 550 s worst case, or a stop the worker completes can still answer **503**; under it the dispatch times out and the API returns **503** for a stop the worker actually completes, wedging the row at `(stopped, stopped, assigned)` until the reconciler's stale-stop arm clears it and silently losing the stop-leg final snapshot. A **restart** runs this same graceful stop leg and then relaunches the server inside one dispatch, so it is governed by `stop_timeout_seconds + command_timeout_seconds` (the stop leg plus the start command's budget; derived, not a separate setting). Under `command_timeout_seconds` alone a restart of a responsive server, whose pre-stop flush settles for up to 85 s, timed out mid-stop and answered **503** for a restart the worker went on to complete. The restart budget is not a term of the grace floor below: the reconciler never replays a restart, and a start it re-dispatches while one is in flight cannot run during it. On the restart's own session it queues behind the restart in the server's command lane and expires there ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5, "Expiry"). On a new session after a reconnect, it is refused `BUSY` by the reservation held across the restart. Must be greater than `1`, the command expiry margin: a command is sent only while more than 1 s of its budget is left ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5, "Expiry"), so a smaller budget never dispatches, and the API refuses it at load. Kept below `reconciler.grace_seconds` so the reconciler never replays a stop still legitimately in flight — it is the THIRD term of the grace floor below.³ |
+| `control.snapshot_timeout_seconds` | `600` | | Separate, longer deadline for the **final snapshot** a graceful stop captures. The stop holds the server's assignment until this snapshot settles (closing the stop→re-place generation race), so the dispatch must span a full working-set upload (minutes for a large world); under `command_timeout_seconds` it would time out with the upload still in flight, and the hold would last until the late answer arrives. Every snapshot dispatch uses it — the periodic cadence snapshot and an on-demand backup as well as the stop's final snapshot. A running server's snapshot spends part of it on the quiesce: the RCON calls and a wait for the save to settle, capped at 180 s (a save still writing then refuses the snapshot `quiesce_unavailable`). Those come out of the same budget as the fsck, pack and upload, so a slow phase only shortens the ones after it, and a save that uses the whole cap leaves at most 420 s of the default for the rest. The 180 s is the owner's decision on #3503; no running server's save has been measured against it on the slow-disk host of #3436. A stop's final snapshot spends part of it the same way before the fsck, pack and upload: it first ends the containers the server's failed starts left running, up to about 90 s for each one the Worker recorded, and a server can have more than one ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.2). Must be greater than `1`, the command expiry margin: a command is sent only while more than 1 s of its budget is left ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5, "Expiry"), so a smaller budget never dispatches, and the API refuses it at load. A stop's final snapshot that **fails** first waits, out of what its dispatch left of this budget, for the data plane to commit the server's uploads from that Worker, so the stop takes no longer than the budget; one still in flight after that holds the assignment like a timeout (issue #4004, [`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1). A snapshot **timeout** holds the assignment (not just a cancel), recovered by the stale-stop arm, so it co-bounds the reconciler grace floor below via `grace_seconds > snapshot_timeout_seconds` — at stock values dominated by the duplicate-start term, but binding when raised above `hydrate_timeout_seconds + command_timeout_seconds`.³ |
+| `control.stop_timeout_seconds` | `600` | | Separate, longer deadline for the **stop** command's worker round-trip. A graceful stop first flushes the world in the container (RCON `save-all`, up to 90 s) and, if that succeeds, kills the container at once. If it fails, the worker's stop escalation follows (RCON `stop` → SIGTERM → SIGKILL, each wait lasting while the server's shutdown save keeps writing, up to a 360 s cap — Section 6.3), worst case 550 s including the save-on restore that follows a failed stop, which on a slow/CPU-starved host or a large world routinely outlasts `command_timeout_seconds`; keep this key above that 550 s worst case, or a stop the worker completes can still answer **503**; under it the dispatch times out and the API returns **503** for a stop the worker actually completes, wedging the row at `(stopped, stopped, assigned)` until the reconciler's stale-stop arm clears it and silently losing the stop-leg final snapshot. A **restart** runs this same graceful stop leg and then relaunches the server inside one dispatch, so it is governed by `stop_timeout_seconds + command_timeout_seconds` (the stop leg plus the start command's budget; derived, not a separate setting). Under `command_timeout_seconds` alone a restart of a responsive server, whose pre-stop flush settles for up to 85 s, timed out mid-stop and answered **503** for a restart the worker went on to complete. The restart budget is not a term of the grace floor below: the reconciler never replays a restart, and a start it re-dispatches while one is in flight cannot run during it. On the restart's own session it queues behind the restart in the server's command lane and expires there ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5, "Expiry"). On a new session after a reconnect, it is refused `BUSY` by the reservation held across the restart. Must be greater than `1`, the command expiry margin: a command is sent only while more than 1 s of its budget is left ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5, "Expiry"), so a smaller budget never dispatches, and the API refuses it at load. Kept below `reconciler.grace_seconds` so the reconciler never replays a stop still legitimately in flight — it is the THIRD term of the grace floor below.³ |
 
 **The bind is one mechanism, and it is these two keys.** The container image's
 entry command passes no `--host` / `--port` of its own: it runs the API's entry
@@ -370,6 +375,9 @@ it.
 | Key | Default | Secret | Meaning |
 |---|---|---|---|
 | `database.url` | *required* | secret | Connection string for the persistence adapter (may embed credentials). Model owned by DATABASE.md. |
+| `database.user` | — | | Database user, as typed: the API percent-encodes it into the URL. Used only when the URL names no user. Compose passes `POSTGRES_USER` here. |
+| `database.password` | — | secret | Password of the database user, as typed: the API percent-encodes it into the URL. Used only when the URL has no password of its own; one written in the URL must be percent-encoded. The user must then be named in the URL, before its host, or in `database.user`, or the API refuses to start. Compose passes `POSTGRES_PASSWORD` here. |
+| `database.name` | — | | Database name, as typed: the API percent-encodes it into the URL. Used only when the URL names no database. Compose passes `POSTGRES_DB` here. |
 | `database.pool_size` | `5` | | Number of permanent connections SQLAlchemy keeps open. Must be positive. Mirrors SQLAlchemy's own default, so an untuned deployment behaves as SQLAlchemy does out of the box. |
 | `database.max_overflow` | `10` | | Maximum extra connections SQLAlchemy opens above `pool_size` under burst load, returned to the pool when idle. Must be non-negative; `0` disables overflow. Mirrors SQLAlchemy's own default. |
 | `database.pool_timeout_seconds` | `10` | | Seconds a request may wait for a pool connection while all `pool_size + max_overflow` of them are in use, before it fails. Protects against an exhausted pool, its connections hung on a stalled database or busy with other work: the wait fails as an outage, which answers `503 database_unavailable` and holds a Worker's report (CONTROL_PLANE.md Section 4.2), instead of waiting out SQLAlchemy's hidden 30 s default. The wait adds to the two bounds below. Worst case, a checkout waits this long for a connection, then up to `connect_timeout_seconds` to open a new one, or up to `statement_timeout_seconds` for the ping that checks a pooled one, twice that on a connection gone silent. A lifecycle-gated operation checks out one connection for its lock and one for each transaction of its unit of work (below), so it can wait more than twice. With the defaults, a request on a pool that stays exhausted answers `503` after 10 s. A server create or import that meets an exhausted pool at the write that ends the creation waits about four times that, about 40 s, while it holds the new server's lifecycle lock: that write is tried up to three times in all after a transient failure such as this wait running out (DATABASE.md Section 7), and the row is then read once more to see whether the server still exists (issue #4416). The request then answers `503 seed_failed`, the server left unable to start. A start of that server is refused meanwhile. The short default has a cost: a burst that keeps every connection busy for longer than this is refused `503` rather than waited out. If requests answer `503` under load, raise the pool (`pool_size` / `max_overflow`, sized as below) first and this timeout second. Must be positive. Applies to the API's engines and to the operator commands. Migrations open a single connection, so they never wait. |
@@ -481,9 +489,14 @@ channel there is nothing to re-dispatch.
 
 The same loop restarts a server whose process went down on its own while
 `desired=running`. That covers an observed `crashed` (a crash, or a container
-killed from outside, which the Worker cannot tell apart) and an observed `unknown`
-on a Worker that came back without it (a Worker restart force-removes its orphaned
-containers at boot and reports nothing for them). The restart is re-dispatched to
+killed from outside, which the Worker cannot tell apart) and an observed `stopped`
+or `unknown` on a Worker that came back without it. At boot a restarted Worker
+stops and removes the containers it left behind. Its first status resync after it
+registers reports `stopped` for each server whose containers it removed cleanly and
+that it does not hold again ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 4.1).
+A server it neither holds nor swept, such as one whose container it failed to
+remove, gets no report and keeps the state the API recorded when the Worker's
+session ended, `unknown` unless it had crashed. The restart is re-dispatched to
 the same Worker once the grace below lapses, measured from the last Worker report,
 and repeated crashes back off (`backoff_*`). Which grace applies depends on
 whether the Worker still holds a working set at least as fresh as the store:
@@ -812,8 +825,8 @@ port.
 The API also tracks each server's public Bedrock **UDP** port
 (`server.bedrock_port`), allocated from a dedicated window — an
 independent namespace from the TCP game-port range (TCP and UDP ports do not
-collide) — when Geyser is detected among the server's plugins and the Bedrock
-deployment gate is on (`relay.enabled` + `relay.bedrock_enabled`, Section 5.13).
+collide) — when the server loads a Geyser plugin and the Bedrock deployment gate
+is on (`relay.enabled` + `relay.bedrock_enabled`, Section 5.13).
 The default window starts at Bedrock's conventional port 19132 so the first
 allocation lands there. Geyser uninstall, a backup restore that leaves no
 Geyser, and server delete free the port.
@@ -976,11 +989,11 @@ missing, per the secret-blank rule above).
 | Key | Default | Secret | Meaning |
 |---|---|---|---|
 | `relay.enabled` | `false` | | Master switch: serve `RelayService`, expose `join_hostname`, and run the prune loop ([`RELAY.md`](RELAY.md) Section 9). |
-| `relay.credential` | *required when enabled* | secret | Shared credential the relay must present (`authorization: Bearer <credential>` metadata) to authenticate its gRPC calls (REQUIREMENTS.md NFR-SEC-1). A **separate** credential from `control.worker_credential` so relay and Worker credentials rotate independently ([`RELAY.md`](RELAY.md) Section 6). |
-| `relay.base_domain` | *required when enabled* | | Routing domain (e.g. `mc.example.com`); used to build `join_hostname` (`<slug>.<base_domain>`) and returned to the relay on `Register` ([`RELAY.md`](RELAY.md) Sections 3, 6). |
+| `relay.credential` | *required when enabled* | secret | Shared credential the relay must present (`authorization: Bearer <credential>` metadata) to authenticate its gRPC calls (REQUIREMENTS.md NFR-SEC-1). A **separate** credential from `control.worker_credential` so relay and Worker credentials rotate independently ([`RELAY.md`](RELAY.md) Section 6). Printable ASCII characters only, like `control.worker_credential`. |
+| `relay.base_domain` | *required when enabled* | | Routing domain (e.g. `mc.example.com`); used to build `join_hostname` (`<slug>.<base_domain>`) and returned to the relay on `Register` ([`RELAY.md`](RELAY.md) Sections 3, 6). Must be a hostname alone, with no scheme, port or wildcard; a leading or trailing dot is dropped. |
 | `relay.game_port` | `25565` | | The relay container's published game-listener host port ([`RELAY.md`](RELAY.md) Section 13): the port players join on (fixed at 25565 to keep joins port-less). When the relay is enabled the allocator excludes any of these relay ports that fall inside the assignable game-port range so a server is never assigned a port the relay already holds on the host. Must be 1..65535. |
 | `relay.tunnel_port` | `25665` | | The relay container's published tunnel-listener host port ([`RELAY.md`](RELAY.md) Section 13): the Worker dial-back tunnel endpoint. When the relay is enabled the allocator excludes it like `relay.game_port`. Must be 1..65535. |
-| `relay.bedrock_enabled` | `false` | | Bedrock ingress capability. With `relay.enabled`, a server whose plugin set carries Geyser -- via install, catalog install, a ZIP import, or a backup restore -- allocates its `bedrock_port` from the dedicated UDP window (Section 5.8); server responses surface `bedrock_address` / `bedrock_port` only while at least one installed Geyser copy is *enabled* -- the port stays allocated but the fields go null if every copy is disabled. `GET /api/meta` reports the combined gate as `bedrock_enabled`. Off: Geyser detection allocates nothing and the fields stay null. |
+| `relay.bedrock_enabled` | `false` | | Bedrock ingress capability. With `relay.enabled`, a server is Bedrock-joinable while it loads a Geyser: a copy that is enabled and whose side is not `client` (issue #5867). Such a copy -- via an install, a catalog install, an enable, a side change, a ZIP import, a modpack or a backup restore -- allocates the server's `bedrock_port` from the dedicated UDP window (Section 5.8), and so does the API's start for a server without one. Server responses surface `bedrock_address` / `bedrock_port`, and a start opens the tunnel, only while the server is joinable: with every copy disabled or client-only the port stays allocated, but the fields go null and no tunnel opens. `GET /api/meta` reports the combined gate as `bedrock_enabled`. Off: nothing is allocated, the fields stay null, and no tunnel opens for a port allocated earlier. |
 | `relay.bedrock_tunnel_port` | `25675` | | The relay container's published Bedrock tunnel (QUIC) **UDP** listener host port. When the Bedrock gate is on, the allocator excludes it from the assignable Bedrock window like `relay.game_port` / `relay.tunnel_port`. Must be 1..65535. |
 | `relay.session_retention_days` | `90` | | `game_session` prune window in days ([`RELAY.md`](RELAY.md) Section 8). The prune runs hourly, the first time after a random delay of up to 600 seconds from startup. Must be positive. |
 
@@ -1045,7 +1058,9 @@ memory, so an API restart may send the notice once more.
 until the final snapshot settles, and an archive taken before then would lack
 that snapshot (REQUIREMENTS.md Section 6.9). A due `backup` occurrence on such a
 server is deferred: no run row, `next_run_at` stays, and each tick tries it
-again. One INFO line marks the start of the deferral.
+again. One INFO line marks the start of the deferral. An edit that changes
+neither the cadence, the timezone nor `enabled`, such as a rename, keeps
+`next_run_at`, so it does not drop an occurrence that is due or deferred.
 
 The deferral is bounded by `reconciler.grace_seconds` (Section 5.6), because the
 row can stay held for as long as the Worker refuses the snapshot. The grace
@@ -1071,6 +1086,23 @@ that retry is already due, since it would meet the same hold. A retry not yet
 due stays armed and runs at its own time. When the skip could not be recorded,
 the next tick gives the retry back unless the skip's row exists. The window is
 kept in memory, so an API restart starts it over.
+
+**An action on a server that has not run since an API restart** (issue #5810).
+A start of the API marks every assigned running server `unknown` until its Worker
+reports it, which can take longer than the runner's first tick does. A Worker that
+restarted too then reports the server `stopped`, and the reconciler starts it again
+after its grace (Section 5.6). So a due `backup`, `command`, `stop` or `restart` of
+a server that is meant to run, and that has not been observed `running` since the
+API started, is deferred like a held backup, under the same bound: no run row, and
+`next_run_at` stays. It runs once the server is `running`. Past the bound it is
+recorded as a `skipped` run with the detail `server transitional` for a backup and
+`server not running` for the others. An action other than a backup ends sooner, as a
+stale one: 300 s after its due instant. The bound covers the reconciler's short
+grace, `held_start_grace_seconds`, and the boot. A server that waits the full
+`grace_seconds`, since its Worker no longer holds a fresh enough working set, starts
+too late for it. Three servers are not waited for: one that ran since the API
+started and then failed, one its Worker reports `unknown`, as after a failed stop,
+and one whose crash the reconciler does not restart.
 
 **An API shutdown during a scheduled run** (issue #4109). The shutdown first
 stops the runner taking ticks, then waits up to `schedule.shutdown_drain_seconds`
@@ -1198,12 +1230,12 @@ can run**, and **where its scratch space is**.
 
 | Key | Default | Secret | Meaning |
 |---|---|---|---|
-| `api.grpc_endpoint` | *required* | | Address of the API control-plane gRPC server the Worker dials to open its persistent stream (REQUIREMENTS.md Section 5.1). |
-| `api.credential` | *required* | secret | The Worker's credential for authenticating to the API (REQUIREMENTS.md NFR-SEC-1, FR-WRK-1). |
+| `api.grpc_endpoint` | *required* | | Address of the API control-plane gRPC server the Worker dials to open its persistent stream (REQUIREMENTS.md Section 5.1). Must be `host:port`, with no scheme and a port from 1 to 65535. |
+| `api.credential` | *required* | secret | The Worker's credential for authenticating to the API (REQUIREMENTS.md NFR-SEC-1, FR-WRK-1). Printable ASCII characters only, like `control.worker_credential` (Section 5.1). |
 | `api.tls.ca_file` | *required¹* | | Path to the CA bundle used to verify the API's control-channel TLS (REQUIREMENTS.md NFR-SEC-1). |
 | `api.tls.insecure` | `false` | | When `true`, dial the control channel in plaintext (no TLS); the Worker logs a `WARN` at startup. Use it for local development, or on a private network whose only members are first-party services. The latter is the shipped compose stack's posture, where the Worker dials `api:50051` on `mcsd`. Never for a Worker on another host (CONTROL_PLANE.md Section 2, DEPLOYMENT.md Section 8, SECURITY.md Section 6). Required to opt out of TLS when `api.tls.ca_file` is unset. |
-| `api.tls.client_cert_file` | — | | **Reserved; not implemented.** Path to the Worker's client certificate for an mTLS control channel. The API does not verify client certificates (server-side TLS only; `api.credential` authenticates the Worker), so this key is reserved, unused; it is documented so the config shape admits mTLS without renaming. Must be set together with `api.tls.client_key_file` (or neither); a half-configured pair fails config validation, naming the missing half. |
-| `api.tls.client_key_file` | — | secret | **Reserved; not implemented.** Path to the Worker's client private key (mTLS). Reserved, unused (see `api.tls.client_cert_file`). |
+| `api.tls.client_cert_file` | — | | Path to the client certificate the Worker offers when it dials the API over TLS, on the control channel and for data-plane transfers. The API does not verify client certificates (server-side TLS only; `api.credential` authenticates the Worker), so the pair matters only to a TLS-terminating proxy in front of it that asks for one. Read at startup when `api.tls.ca_file` is set: the Worker refuses to start on a pair it cannot read. Must be set together with `api.tls.client_key_file` (or neither); a half-configured pair fails config validation, naming the missing half. |
+| `api.tls.client_key_file` | — | secret | Path to the private key of that certificate (see `api.tls.client_cert_file`). |
 | `worker.id` | *(auto)* | | Stable identifier the Worker registers under. **Must be a UUID**: the API persists a server's assigned worker as a UUID column, so registration rejects a non-UUID id with `INVALID_ARGUMENT` (and the Worker fails config load if an explicit `worker.id` is not a UUID). The API accepts any spelling Python's `uuid.UUID` parses (uppercase, no hyphens, braces, a `urn:uuid:` prefix) and canonicalises it to the lowercase-hyphenated form at registration, so the Worker still matches its stored assignments and drain (issue #3542); the shipped Worker itself accepts an explicit `worker.id` only in the 36-character hyphenated form (either case). When unset, the Worker generates a UUIDv4 on first boot, persists it at `<worker.scratch_dir>/worker-id` (mode `0600`), and reuses it on later restarts so identity stays stable. A Worker that loses its persisted id (a wiped scratch dir) registers as a brand-new Worker. Rows still assigned to the old id stay assigned to a Worker that never reconnects: the disconnect marks them `unknown` (a crashed one stays `crashed`), and nothing re-places them. Move each with a stop and then a start (Section 5.6, "A Worker that never reconnects"); the start places it on another Worker, except a server pinned to the old id, whose start is refused until a platform admin changes its pin. |
 
 ¹ `api.tls.ca_file` is required **unless** `api.tls.insecure=true`; a blank value
@@ -1233,7 +1265,7 @@ section fixes only what the operator configures.
 | `worker.scratch_dir` | *required* | | Local scratch directory where the Worker hydrates a server's working set and runs it (REQUIREMENTS.md FR-DATA-4); the `WorkingDir` Port's root (ARCHITECTURE.md Section 5.2). Each scratch directory belongs to exactly one Worker process: sharing one between Workers is unsupported, and nothing enforces it. It also holds `.generation-key` (mode `0600`), the key the Worker signs each working set's generation marker with, created on first boot. Losing it costs every held server one hydrate; a key that cannot be used, or cannot be created, is logged at `ERROR` with its remedy and never replaced, and no marker is believed (every held server is advertised at generation 0) until the cause is fixed and the Worker restarted ([`STORAGE.md`](STORAGE.md) Section 8). |
 | `driver.container.docker_host` | *(daemon default)* | | Docker daemon endpoint when the `container` driver is enabled. Only a `unix://` socket is supported; empty uses the daemon's default socket. |
 | `driver.container.images` | *(empty)* | | Map of Java **major version** to the base container image providing that JRE; the `container` driver picks the image matching a server's Minecraft version by the version→major bracket table below (REQUIREMENTS.md FR-EXE-5, ARCHITECTURE.md Section 7.3). **Required** when `worker.drivers` advertises `container`. See below. |
-| `driver.container.game_bind_ip` | `127.0.0.1` | | Host interface the `container` driver publishes each server's **game** port on. The default is loopback-only; set `0.0.0.0` to accept players from outside the host (the firewall then governs exposure). Must be a valid IP address. RCON always stays on loopback regardless of this value. |
+| `driver.container.game_bind_ip` | `127.0.0.1` | | Host interface the `container` driver publishes each server's **game** port on. The default is loopback-only; set `0.0.0.0` to accept players from outside the host (the firewall then governs exposure). The bundled `compose.yaml` sets it from `MCD_WORKER_GAME_BIND_IP` in `.env`, `0.0.0.0` when unset. Must be a valid IP address. RCON always stays on loopback regardless of this value. |
 | `driver.container.network` | *(empty)* | | User-defined Docker network the `container` driver attaches each MC container to. Empty (default): containers run on the default bridge and RCON is published to the host loopback, on a port the Docker daemon assigns per server. When set — the containerized-worker topology — the driver attaches MC containers to this network, **drops** the host RCON publication, and dials RCON at the container's name over the network (the network's container-name DNS resolves it). The game-port publication is unchanged either way. **Must be a *user-defined* network** (`docker network create …`): the default `bridge` has no container-name DNS, so the RCON dial would silently fail. The value is not validated against the daemon at config load. |
 | `driver.container.user` | `25565:25565` under a root Worker; the Worker's own `uid:gid` otherwise | | Numeric `uid:gid` the `container` driver runs every MC container as — the launch container and the Forge install container — and hands the server's working set to before each container create (a recursive `chown` of whatever that user does not already own), so the server can write its world, logs and config (SECURITY.md Section 6, "Container hardening"). Uid `0` and names are rejected. A Worker running as **root** (the shipped compose topology) can read, snapshot and delete what any uid wrote, so any unprivileged `uid:gid` works; the default is a fixed id with no account behind it. A Worker running **unprivileged** can only run servers as itself: leave the key unset — setting it to anything but the Worker's own `uid:gid` is a startup error. The same user must not be shared with a service whose data the servers should not own (the `api` and `relay` images run as `10001`). |
 | `driver.container.log_max_size` | `50m` | | Size at which each MC container's `json-file` log rotates. The `container` driver sets the log driver, this size and `driver.container.log_max_file` on every container it creates, the launch container and the Forge install container alike, so they take precedence over the Docker daemon's `log-driver` and `log-opts` ([`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 4, "Container log rotation"). A positive integer plus `k`, `m` or `g`, in either case, of at least `1m`; Docker reads the units as decimal, so `1000k` is the same 1,000,000 bytes. Anything else, `-1` (unlimited) included, is a startup error, and so is a size of 2^63 bytes or more, which Docker refuses. The Worker reads each server's console, and the startup-complete line that marks the server ready, through this log. Below `1m` that read can lose console lines as the log rotates, and so that line too: it did at `10k` and `1k` on Docker 29.5.3, hence the floor (issue #4201). A changed value reaches a server when it next starts, which creates its container anew. `compose.yaml` forwards `MCD_WORKER_DRIVER_CONTAINER_LOG_MAX_SIZE` from `.env`. |
@@ -1359,8 +1391,9 @@ servers are up stops those servers. This is the deliberate stateless-worker
 posture (the Worker adopts no prior state; the API observes the resulting state
 via the Worker's reconnect/status).
 
-The sweep stops a running container the way a graceful stop does (next
-section). It sends SIGTERM and waits while the server's shutdown save keeps
+The sweep stops a running container the way a graceful stop whose flush failed
+ends one (next section). It runs no flush and sends no RCON `stop`: it sends
+SIGTERM and waits while the server's shutdown save keeps
 writing the world. It sends SIGKILL only after the same 30 s idle window or the
 same 360 s cap. The world it watches is the working set bind-mounted at the
 container's `/data`, read from the container's mounts. The sweep stops all
@@ -1400,7 +1433,7 @@ written**, and escalates to the next step (SIGTERM, then SIGKILL) only when:
 - **360 s** have passed since the stop began escalating (the cap).
 
 The Worker checks for writes every 5 s by comparing the count, total size and
-newest modification time of the working set's `.mca` files. It reads metadata
+modification times of the working set's `.mca` files. It reads metadata
 only, never file contents. A scan that has not answered within one check
 counts as a write, so the cap bounds it. A scan that fails, or is incomplete
 because an entry changed under it, counts as none, and the next complete scan is
@@ -1423,8 +1456,9 @@ shutdown hook stops the logger first. A silent console therefore does not mean
 the server is not saving.
 
 **New servers start with it off.** A server created on this platform gets
-`sync-chunk-writes=false` in its initial `server.properties` (issue #3443). The
-key is not platform-managed: a user can set it back to `true`, and no platform
+`sync-chunk-writes=false` in its initial `server.properties` (issue #3443). A
+modpack's own `server.properties` gets it too, unless the pack sets the key
+(issue #5857). The key is not platform-managed: a user can set it back to `true`, and no platform
 write changes it after that. Removing a `sync-chunk-writes` override from the
 server's config deletes the line, so the server falls back to vanilla's `true`,
 not the seeded `false`. Existing and imported vanilla, Fabric, Forge and
@@ -1749,9 +1783,12 @@ behavioural, not configured.
   5.4) applies to every running server.
 - **Per-server override** — each server may carry its own interval, stored on
   the `Server` entity (REQUIREMENTS.md Appendix B) and edited through the
-  server-configuration API, **not** through this static configuration file. An
-  override is clamped to at least `snapshot.min_interval_seconds`, and one
-  above 31,536,000 seconds (one year) is refused (`422`).
+  server-configuration API, **not** through this static configuration file. A
+  create or edit with an override below `snapshot.min_interval_seconds` or
+  above 31,536,000 seconds (one year) is refused (`422`). A stored override
+  that is out of range, such as one saved before the operator raised the floor,
+  is clamped into it and not rewritten. The scheduler logs the clamp as a
+  `WARNING`.
 - **Event-driven snapshots** — taken on graceful stop and on-demand backup
   (REQUIREMENTS.md FR-DATA-7 and REQUIREMENTS.md Section 6.11) regardless of the
   interval; they have no configuration key.

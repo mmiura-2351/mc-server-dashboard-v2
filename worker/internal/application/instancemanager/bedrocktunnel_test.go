@@ -12,7 +12,7 @@ import (
 
 // fakeBedrockTunneler records every Open/Close call, standing in for the
 // bedrocktunnel adapter. With managerMu set, it also records, per call, whether
-// that lock was held when the call came in (issue #3729).
+// that lock was held when the call came in.
 type fakeBedrockTunneler struct {
 	mu        sync.Mutex
 	opened    []BedrockTunnelSpec
@@ -118,7 +118,7 @@ func TestOpenBedrockTunnelDelegatesToTunneler(t *testing.T) {
 }
 
 // An OpenBedrockTunnel calls the tunneler inside the mu section of its running
-// check (issue #3729). A crash closes the tunnel under mu, so it lands either
+// check. A crash closes the tunnel under mu, so it lands either
 // before the check, which then refuses, or after the Open, whose tunnel it then
 // closes. An Open made once mu is released could reopen the tunnel a crash had
 // just closed.
@@ -183,9 +183,9 @@ func TestOpenBedrockTunnelUnconfigured(t *testing.T) {
 }
 
 // A repeated OpenBedrockTunnel is dispatched to the tunneler every time
-// (idempotency is Manager.Open's own responsibility, docs/app/BEDROCK_TUNNEL.md
-// Section 3) -- the instancemanager handler itself is a thin, unconditional
-// delegate.
+// (idempotency is the adapter's Manager.Open's own responsibility,
+// docs/app/CONTROL_PLANE.md Section 5) -- the instancemanager handler itself is
+// a thin, unconditional delegate.
 func TestOpenBedrockTunnelRepeatedDelegatesEachTime(t *testing.T) {
 	bt := &fakeBedrockTunneler{}
 	m := newManager(t, &fakeDriver{}, nil).WithBedrockTunneler(bt)
@@ -202,7 +202,7 @@ func TestOpenBedrockTunnelRepeatedDelegatesEachTime(t *testing.T) {
 }
 
 // CloseBedrockTunnel delegates to the tunneler's Close for the command's
-// server id and always succeeds.
+// server id and succeeds.
 func TestCloseBedrockTunnelDelegatesToTunneler(t *testing.T) {
 	bt := &fakeBedrockTunneler{}
 	m := newManager(t, &fakeDriver{}, nil).WithBedrockTunneler(bt)
@@ -217,7 +217,7 @@ func TestCloseBedrockTunnelDelegatesToTunneler(t *testing.T) {
 }
 
 // A CloseBedrockTunnel calls the tunneler inside the mu section of its context
-// check, as an Open does (issue #3729). A new session's ResyncStatus takes mu
+// check, as an Open does. A new session's ResyncStatus takes mu
 // before that session receives any command, so an old session's Close that
 // passed its check reaches the tunneler before the new session's Open can run.
 // A Close made outside mu could land after that Open and leave a running
@@ -237,8 +237,8 @@ func TestCloseBedrockTunnelClosesInsideItsContextCheck(t *testing.T) {
 
 // CloseBedrockTunnel succeeds even for a server this Worker has no tracked
 // instance for (it arrives after the instance is already evicted, or for a
-// server this Worker never opened a tunnel for) -- Close is idempotent
-// (docs/app/BEDROCK_TUNNEL.md Section 3).
+// server this Worker never opened a tunnel for) -- the adapter's Close is a
+// no-op when no tunnel is open.
 func TestCloseBedrockTunnelSucceedsWithoutRunningInstance(t *testing.T) {
 	m := newManager(t, &fakeDriver{}, nil)
 
@@ -250,7 +250,7 @@ func TestCloseBedrockTunnelSucceedsWithoutRunningInstance(t *testing.T) {
 
 // A successful StopServer also tears down the server's Bedrock tunnel locally
 // (attemptStop), without waiting on a separate CloseBedrockTunnel dispatch to
-// arrive (issue #1546, docs/app/BEDROCK_TUNNEL.md Section 3).
+// arrive.
 func TestStopServerClosesBedrockTunnel(t *testing.T) {
 	d := &fakeDriver{}
 	bt := &fakeBedrockTunneler{}
@@ -280,8 +280,8 @@ func TestStopServerWithoutBedrockTunnelerConfigured(t *testing.T) {
 }
 
 // A stale OpenBedrockTunnel whose session has dropped (its context cancelled)
-// does not reopen the tunnel a newer session's Close took down (issue #3658):
-// the handler opens nothing on a done context.
+// does not reopen the tunnel a newer session's Close took down: the handler
+// opens nothing on a done context.
 func TestStaleOpenBedrockTunnelDoesNotReopenClosedTunnel(t *testing.T) {
 	bt := &fakeBedrockTunneler{}
 	m := newManager(t, &fakeDriver{}, nil).WithBedrockTunneler(bt)
@@ -301,7 +301,7 @@ func TestStaleOpenBedrockTunnelDoesNotReopenClosedTunnel(t *testing.T) {
 }
 
 // A stale CloseBedrockTunnel whose session has dropped does not take down the
-// tunnel a newer session opened (issue #3658).
+// tunnel a newer session opened.
 func TestStaleCloseBedrockTunnelDoesNotCloseReopenedTunnel(t *testing.T) {
 	bt := &fakeBedrockTunneler{}
 	m := newManager(t, &fakeDriver{}, nil).WithBedrockTunneler(bt)
@@ -320,8 +320,8 @@ func TestStaleCloseBedrockTunnelDoesNotCloseReopenedTunnel(t *testing.T) {
 	}
 }
 
-// An instance that crashes closes its server's Bedrock tunnel (issue #3729):
-// nothing else is sure to, since the API's CloseBedrockTunnel for the crash is
+// An instance that crashes closes its server's Bedrock tunnel: nothing else is
+// sure to, since the API's CloseBedrockTunnel for the crash is
 // lost if the session drops first. The close shares the section, under mu,
 // that releases the id, and comes before the crash is queued:
 // beforeCrashReport runs in that section, after the release and before the
@@ -351,7 +351,7 @@ func TestCrashClosesBedrockTunnel(t *testing.T) {
 }
 
 // A crash the pump forwards only after a restart has taken the id over closes
-// nothing (issue #3729): the tunnel is the relaunch's by then, opened for it
+// nothing: the tunnel is the relaunch's by then, opened for it
 // after the restart's stop leg closed the old one.
 func TestLateCrashKeepsRelaunchsBedrockTunnel(t *testing.T) {
 	d := &fakeDriver{}

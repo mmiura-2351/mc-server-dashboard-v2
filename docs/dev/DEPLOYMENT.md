@@ -232,6 +232,14 @@ release tag in `.last-deploy-version` for a release), and a post-deploy
 "The three deploy records"). Prefer it over the manual commands; use
 `make update` for subsequent upgrades (Section 9).
 
+**Version.** `make deploy`, `make update` and `make build` pass every image
+the version it reports: the release tag for a release, `git describe --tags
+--always --long` on `main`, which is never a bare tag
+([`RELEASING.md`](RELEASING.md) Section 4.1). The API
+reports its own at `GET /api/version`, to platform admins only. The plain
+`docker compose up -d --build` above passes none, so its images report
+`0.0.0-dev`.
+
 This builds the `api` and `worker` images, starts `db`, runs `migrate` to apply
 the schema, then starts `api` and `worker`. Check status and logs:
 
@@ -660,17 +668,27 @@ SWFS_IMAGE=$(sed -n 's/^ *image: \(chrislusf\/seaweedfs:.*\)$/\1/p' compose.yaml
 
 docker run -d --name swfs-test -p 8333:8333 \
   -e AK=testak -e SK=testsk -e WEED_FILER_OPTIONS_MAX_FILE_NAME_LENGTH=1024 \
+  -e WEED_FILER_OPTIONS_S3_EMPTY_FOLDER_CLEANUP_DELAY=5s \
   --entrypoint sh "$SWFS_IMAGE" -c \
   'mkdir -p /etc/seaweedfs && printf "{\"identities\":[{\"name\":\"t\",\"credentials\":[{\"accessKey\":\"%s\",\"secretKey\":\"%s\"}],\"actions\":[\"Admin\",\"Read\",\"Write\",\"List\",\"Tagging\"]}]}" "$AK" "$SK" > /etc/seaweedfs/s3.json && exec weed server -dir=/data -s3 -s3.config=/etc/seaweedfs/s3.json -s3.allowBackslashInKey -volume.max=24'
 
-cd api && MCD_TEST_S3_ENDPOINT=http://localhost:8333 \
-  MCD_TEST_S3_ACCESS_KEY=testak MCD_TEST_S3_SECRET_KEY=testsk \
-  uv run pytest tests/storage/test_object_live_seaweedfs.py \
-    tests/storage/test_s3_client_contract.py \
-    tests/servers/test_resource_pack_store_contract.py
+if curl -fs -o /dev/null --max-time 5 --retry 60 --retry-delay 1 \
+  --retry-max-time 60 --retry-all-errors http://localhost:8333/status; then
+  cd api && MCD_TEST_S3_ENDPOINT=http://localhost:8333 \
+    MCD_TEST_S3_ACCESS_KEY=testak MCD_TEST_S3_SECRET_KEY=testsk \
+    uv run pytest tests/storage/test_object_live_seaweedfs.py \
+      tests/storage/test_s3_client_contract.py \
+      tests/servers/test_resource_pack_store_contract.py
+else
+  docker logs --tail 50 swfs-test
+  echo "The S3 gateway did not come up within about 60 s: no test ran" >&2
+fi
 
-docker rm -f swfs-test
+docker rm -fv swfs-test
 ```
+
+The `curl` line waits for the S3 gateway, which answers `/status` a few seconds
+after `docker run` returns.
 
 `-s3.allowBackslashInKey` is the deployment's own flag
 ([A backslash in an object key](#a-backslash-in-an-object-key)); without it the
@@ -678,6 +696,10 @@ backslash cases fail. `WEED_FILER_OPTIONS_MAX_FILE_NAME_LENGTH=1024` is the
 deployment's own setting too
 ([A long name in an object key](#a-long-name-in-an-object-key)); without it
 the case with a 765-byte name fails.
+`WEED_FILER_OPTIONS_S3_EMPTY_FOLDER_CLEANUP_DELAY=5s` is for the tests alone:
+the deployment keeps the default of 2 minutes. The case of a file at a removed
+folder's path ([STORAGE.md Section 7.3](../app/STORAGE.md#73-object-object-storage))
+waits for the store's cleanup, about a minute with it, and fails without it.
 
 One `swfs-test` serves as many pytest runs as you like — the suite drops the
 bucket it creates, and `-volume.max=24` gives the store room for the buckets it
@@ -1006,9 +1028,10 @@ still free, instead of at SeaweedFS's 1% default.
 - SeaweedFS checks free space when it starts and then once a minute, and the
   master learns the result at the next heartbeat, which runs every 5 seconds. So
   the store stops writing up to a minute after free space drops below 5%, and
-  writes in between still succeed. Writes resume up to about 65 seconds after 5%
-  or more is free again: up to a minute until the next check, plus a heartbeat.
-  Nothing has to be restarted.
+  writes in between still succeed. Writes resume up to about 65 seconds after 6%
+  or more is free again: a store that went low stays read-only until free space
+  is 1% of the filesystem above the minimum, and then it takes up to a minute
+  until the next check, plus a heartbeat. Nothing has to be restarted.
 
 SeaweedFS measures free space as `df`'s `Avail` divided by its `Size`. That can
 be lower than `100% - Use%`, because `Use%` leaves the blocks the filesystem
@@ -1160,10 +1183,14 @@ add up.
   take an archive-upload slot first, so at most four archive uploads hold one
   at once.
 - When this directory fills (`ENOSPC`, or `EDQUOT` for a quota) while an
-  upload's part is spooled, on any upload route, or while a server import
-  decompresses its members, the request answers 507 `insufficient_storage`
-  (an import then creates no server), and the API logs a WARNING naming the
-  errno and the directory (issue #5056). Free space and send it again.
+  upload's part is spooled, on any upload route, while a server import or a
+  files upload's extract decompresses its members, while a resource-pack upload
+  writes a nested or repacked pack, or while a creation from a modpack downloads
+  or unpacks the pack, the request answers 507 `insufficient_storage`, and the
+  API logs a WARNING naming the errno and the directory (issues #5056, #5459,
+  #5659). No server, server file or resource pack is created or changed. A jar
+  that a modpack creation had already downloaded stays in the plugin cache until
+  its garbage collection. Free space and send the request again.
 - A creation from a modpack (Section 13) holds its `.mrpack` there, as an
   upload's part or, for a pack picked on Modrinth, as the API downloaded it:
   up to 512 MiB. Beside it, until the request ends, are the pack's members,
@@ -1176,6 +1203,8 @@ add up.
 - A snapshot publish holds the world's tar, uncompressed, while it uploads the
   files in it.
 - A restore or a backup health check holds one archive while it runs.
+- An API killed during one of the last three leaves its file behind. The next
+  start of the API removes it (issue #5813).
 - On the fs backend, the integrity sweep (`integrity_sweep_cli`, run in the
   `api` container) extracts the backup a health check reads there: one backup
   at a time for each run, up to the 8 GiB decompressed-size cap. The tree is
@@ -1327,19 +1356,22 @@ metadata-log lines:
 
 ```sh
 docker compose logs seaweedfs \
-  | grep -i -E 'disk free .* < required|disk status:|no writable volumes' \
+  | grep -i -E 'disk free .* (< required|needed to leave)|disk status:|no writable volumes' \
   | grep -v -e 'for collection:_meta replication:' \
       -e 'for collection: replication:' -e 'metadata log write failed'
 ```
 
 - `dir /data disk free 3.21% < required 5.00%`: the volumes are read-only for
   low disk. Logged once a minute while it lasts.
+- `dir /data disk free 5.50% >= required 5.00% but still below 6.00% needed to
+  leave the low-disk state`: the volumes are still read-only for low disk, until
+  6% is free (Disk headroom above). Logged once a minute while it lasts.
 - `disk status:` followed by the filesystem's figures: more than 95% of it is
   used, the same point as the 5% minimum. Logged at every free-space check while
   it lasts.
 - `No writable volumes and no free volumes left for …`: a write found no
-  writable volume and no free slot to grow one. With the low-disk line it is low
-  disk; without it, the volume slots are used up (Disk headroom above). Other
+  writable volume and no free slot to grow one. With a low-disk line it is low
+  disk; without one, the volume slots are used up (Disk headroom above). Other
   writes failing at the same moment can log the shorter `No writable volumes`.
 - `no writable volumes for …, volume growth in progress`: a write came while
   SeaweedFS was still creating volumes, with slots free. It is transient, and not
@@ -1592,11 +1624,19 @@ tracked port, not the archive's. A restore whose backup carries no
 `server.properties` at all gets one holding just those keys, the same platform
 keys a create seeds; if that rewrite fails, the restore answers 503
 `seed_failed` (the world data is restored, the seed is not — retry the restore).
+A restore then makes the row's overrides follow the restored file (issue #5855):
+each takes the value the file holds, and one the file does not set is dropped,
+so Settings shows what the server uses. A key that only the file has stays
+there and is not made an override. The memory and CPU limits and the snapshot
+interval stay as they are.
+An API killed after the publish finishes this rewrite and the plugin list at its
+next start, or when the server starts, whichever comes first (issue #5811): see
+`restore_incomplete` in [`../app/DATABASE.md`](../app/DATABASE.md) Section 7.
 Every start writes the tracked port and the RCON settings again, with a fresh
 RCON password, so a password an archive or a backup carried stops working at the
 server's first start.
 
-**Residual drift modes.** Three remain, all recoverable:
+**Residual drift modes.** Four remain, all recoverable:
 
 - A `server.properties` edited outside the API — on the worker host, or inside the
   running container — is invisible to the platform until the next write path runs.
@@ -1624,9 +1664,13 @@ server's first start.
 - A row with `game_port = NULL` tracks no port, so nothing is re-applied to its
   file (a restore leaves `server-port` as it found it, and a start writes
   nothing); backfill it as described below.
+- A server restored on a version from before issue #5855 keeps the overrides it
+  had before the restore, while the file holds the backup's values. Do not send
+  the `PATCH` again for this one: it writes the old overrides over the restored
+  file. Section 9's note on issue #5855 gives the fix.
 
-A drift you find in the field is fixed by sending the `PATCH` again. To a
-server at rest that no Worker holds, a `PATCH` rewrites `server.properties` to
+Any other drift you find in the field is fixed by sending the `PATCH` again. To
+a server at rest that no Worker holds, a `PATCH` rewrites `server.properties` to
 what the row says for what it carries, wherever the file says otherwise,
 whether or not the request changes the row (issue #2825): a `game_port` or a
 `config` rewrites the tracked port, and a `config` that changes the overrides
@@ -1643,9 +1687,9 @@ server. One thing a repeated
 request cannot do: remove an override that the failed request removed. The row
 no longer names that key, so its line stays in `server.properties`. Delete the
 line in the file editor; an override's key is not platform-managed, so the
-editor allows it. A restore also re-applies the tracked port, but not the
-overrides. An import does not repair this: it creates a new server rather than
-rewriting an existing one.
+editor allows it. A restore also re-applies the tracked port, but it makes the
+overrides follow the restored file instead of writing them. An import does not
+repair this: it creates a new server rather than rewriting an existing one.
 
 Every API path — create and import alike — assigns a port, so a row with
 `game_port = NULL` arises only outside the API (a direct SQL write). For such a
@@ -1715,10 +1759,11 @@ duplicate another server's port fails loudly — resolve the duplicate before
 retrying. After backfilling, the WARN stops on the next restart.
 
 The host interface the **game port** binds to is configurable via
-`driver.container.game_bind_ip` (env `MCD_WORKER_DRIVER_CONTAINER_GAME_BIND_IP`).
-The in-code default is `127.0.0.1` (loopback-only); this `compose.yaml` overrides
-it to `0.0.0.0` so a started server accepts players out of the box, leaving the
-host firewall to govern which game ports are actually exposed.
+`MCD_WORKER_GAME_BIND_IP` in `.env`, from which this `compose.yaml` sets the
+Worker's `driver.container.game_bind_ip`. The in-code default is `127.0.0.1`
+(loopback-only); this `compose.yaml` defaults it to `0.0.0.0` so a started server
+accepts players out of the box, leaving the host firewall to govern which game
+ports are actually exposed.
 
 The **RCON port** is the worker's control channel and is never exposed off-host.
 Inside each server's container it is 25575, which is never a game port (see
@@ -1970,19 +2015,40 @@ not be exposed off-host while it is plaintext. Reaching a cross-host worker
 requires **both** of the following together — never publish the gRPC port
 without first putting TLS on the listener:
 
-1. Configure control-plane TLS:
-   - On the API, serve the control listener over TLS: set
+1. Configure control-plane TLS on the listener **and on every client of it**.
+   The API has one control listener, and with a certificate it serves only TLS,
+   so the stack's own `worker` and `relay`, which dial it at `api:50051`, need
+   the CA as much as the remote worker does. Without it they cannot connect: the
+   local worker's servers read `unknown`, and players cannot join through the
+   relay. The stack's settings are literals in `compose.yaml`, where `.env` does
+   not reach them, so edit these entries under each service's `environment`:
+   - `api`: replace `MCD_API_CONTROL__TLS__INSECURE: "true"` with
      `MCD_API_CONTROL__TLS__CERT_FILE` and `MCD_API_CONTROL__TLS__KEY_FILE`
-     (both are required together) and drop `MCD_API_CONTROL__TLS__INSECURE`.
-   - On the remote worker, set `MCD_WORKER_API_TLS_CA_FILE` to the CA bundle
-     that verifies the API's certificate, and drop `MCD_WORKER_API_TLS_INSECURE`.
+     (both are required together).
+   - `worker`: replace `MCD_WORKER_API_TLS_INSECURE: "true"` with
+     `MCD_WORKER_API_TLS_CA_FILE`, the CA bundle that verifies the API's
+     certificate.
+   - `relay`, if you run it: replace `MCD_RELAY_API_TLS_INSECURE: "true"` with
+     `MCD_RELAY_API_TLS_CA_FILE`, the same bundle.
+
+   On the remote worker, set `MCD_WORKER_API_TLS_CA_FILE` to that bundle too, and
+   drop `MCD_WORKER_API_TLS_INSECURE`. Each client checks the certificate against
+   the host it dials, so the certificate's subject alternative names must hold
+   both `api`, for the stack's own two, and the name or address in the remote
+   worker's `MCD_WORKER_API_GRPC_ENDPOINT`.
+
+   A worker verifies its data-plane transfers against its bundle too, in place
+   of the system roots. So when `MCD_API_SERVER__DATA_PLANE_BASE_URL` is an
+   `https://` URL, every worker's bundle must also hold the CA that issued that
+   URL's certificate.
 2. Only then publish or route the gRPC port to the remote worker by adding a
    `50051` entry to the `api` service's `ports` in `compose.yaml` (the single-host
    stack deliberately omits it). With TLS in place this exposes an authenticated,
    encrypted listener rather than the plaintext one.
 
 Mount the certificate, key, and CA files into the respective containers and point
-the variables at the in-container paths.
+the variables at the in-container paths. The `api` and the `relay` run as uid
+`10001`, which must be able to read theirs.
 
 TLS is not the only thing a cross-host worker needs: it also has to be able to
 reach the HTTP **data plane**, which is a separate port and a separate setting —
@@ -2266,6 +2332,121 @@ for any new code is in place before the worker starts emitting it.
 >   # expect: your own public address, not 10.61.47.2
 >   ```
 
+> **Upgrading past issue #5747: assign a resource pack that has a plain-text
+> prompt again.** Before that version the prompt was written to
+> `server.properties` as typed. Minecraft parses the line as JSON, so players
+> see no prompt that was typed as plain text. The upgrade does not rewrite the
+> line, and neither does a start or a settings save. It affects each server
+> whose pack was assigned with such a prompt before the upgrade. A prompt typed
+> as JSON, such as `{"text":"Hello"}`, already works and needs no action, but
+> an assign or a backup restore on the new version makes it show players the
+> JSON itself: type it as plain text then. To fix a plain-text prompt, stop the
+> server, open its Settings tab, and under **Resource pack** press **Change**,
+> then **Assign**: the dialog opens with the current pack and prompt. A backup
+> restore on the new version fixes the line too.
+
+> **Upgrading past issue #5855: a server restored before the update.** Before
+> that version a restore brought back the backup's `server.properties` but left
+> the overrides in the Settings tab as they were before the restore. The upgrade
+> changes neither. The next save that changes an override writes all of them
+> over the restored file, and an old `level-name` among them makes the server
+> open another world. This goes for every restore on the older version, one that
+> ended normally too.
+>
+> Before you change an override of such a server, compare the overrides in
+> Settings with `server.properties` in the Files tab. If they differ, keep the
+> restored values this way:
+>
+> 1. Stop the server.
+> 2. If the file holds a broken JSON line (the next note), correct it in the
+>    Files tab.
+> 3. Take a backup, and restore that backup. Each override then takes the file's
+>    value, and one that the file does not set is dropped.
+>
+> A correction in the Files tab alone lasts only until the next change to an
+> override.
+
+> **Upgrading past issue #5845: write a JSON override again.** Before that
+> version a JSON object typed as an override in the Settings tab, such as
+> `generator-settings`, was written to `server.properties` in a form that is not
+> JSON: `{'features': True}` for `{"features": true}`. Vanilla does not start
+> with such a `generator-settings` line. The upgrade does not rewrite the line,
+> and neither does a start or a save that changes no override, although Settings
+> now shows the value as valid JSON. If the server was restored before the
+> update, follow the note above first. Otherwise, stop the server, then change
+> any override in its Settings tab and save, which writes them all, or correct
+> the line in the Files tab.
+>
+> A backup taken before the line was fixed, and an export made before then,
+> still hold the old line:
+>
+> - **After restoring such a backup,** the old form is in the file and in
+>   Settings, since the overrides follow the restored file. Changing another
+>   override does not fix it. Stop the server, type the value as JSON in
+>   Settings, and save; if Settings does not list the override, add it. Copy the
+>   JSON from Settings before the restore, or make it from the old form: double
+>   quotes for the single ones, `true` and `false` for `True` and `False`. A
+>   correction in the Files tab alone lasts only until the next change to an
+>   override.
+> - **After importing such an export,** Settings shows valid JSON and only the
+>   file holds the old line. Fix it as above, by changing any override and
+>   saving or in the Files tab.
+
+> **Upgrading past issues #5811, #5812 and #5834: a restore, import, modpack
+> creation or plugin change that was cut off.** An API stopped in the middle of
+> one, by the update's own restart too, can leave a server whose Plugins (Mods)
+> tab and whose `mods/` (`plugins/` on Paper) folder disagree. This version
+> finishes a restore or a plugin change, and marks an import or a modpack
+> creation as incomplete, only when it began the work itself. Nothing marks a
+> server that an earlier version left so.
+>
+> - **Before the update, let any running restore, import, modpack creation or
+>   plugin change end.**
+> - **After it, compare the two on a server that you suspect.** A client-only
+>   mod is listed and has no file there, which is as it should be. If they
+>   disagree otherwise, stop the server, take a backup, and restore that backup:
+>   the list then matches the files. A plugin update that was cut off can leave
+>   the old version beside the new one; uninstall it from the tab then.
+> - **If the server also has a broken JSON override (the note above), correct
+>   its line in the Files tab before that backup.** Do not save an override in
+>   Settings first: after a restore on the older version, cut off or not, the
+>   save writes the values from before the restore over the restored file (the
+>   note on issue #5855 above).
+> - **After a cut-off import or modpack creation, start again if you still have
+>   the archive or the pack:** delete the server, and import or create it again.
+>   The backup and restore cannot bring back its client-only mods, whose jars
+>   are not in the folder.
+
+> **Upgrading past issue #5896: check the addresses and credentials in `.env`
+> before the update.** From that version the API, the Worker and the relay
+> refuse to start on one that cannot work. Before, they started and a feature
+> failed later. Three shapes that can work today are refused too: a base URL
+> with a path, behind a proxy that strips it; a hostname with non-ASCII letters;
+> and a gRPC endpoint with no port, which meant port 443, or with a gRPC scheme
+> such as `dns:///`.
+>
+> | Setting in `.env` | Refused | Write it as |
+> |---|---|---|
+> | `MCD_API_SERVER__PUBLIC_BASE_URL`, `MCD_API_SERVER__DATA_PLANE_BASE_URL` | no `http://` or `https://`; a path, such as `https://example.com/mc`; a user name, a query or a port outside 1 to 65535 | `https://mc.example.com` or `http://10.0.0.5:8000`: the scheme, the host and, if needed, the port. Serve the API at the root of a hostname, not under a path |
+> | `MCD_API_RELAY__BASE_DOMAIN` | a scheme, a port, or the `*.` of the DNS record | `mc.example.com` |
+> | `MCD_RELAY_TUNNEL_PUBLIC_ENDPOINT` | no port, no host, a scheme, or a port outside 1 to 65535 | `relay:25665` or `relay.example.com:25665` |
+> | `MCD_API_CONTROL__WORKER_CREDENTIAL`, `MCD_API_RELAY__CREDENTIAL` | any character that is not printable ASCII | a new secret from `openssl rand -base64 48` |
+>
+> A Worker or a relay with an environment of its own, as on another host, has two
+> more: `MCD_WORKER_API_GRPC_ENDPOINT` and `MCD_RELAY_API_GRPC_ENDPOINT` follow
+> the rule of the tunnel endpoint (`api.example.com:50051`, or
+> `api.example.com:443` for one that had no port), and its
+> `API_CREDENTIAL` must be the API's value. In every hostname, write non-ASCII
+> letters in the `xn--` form. A trailing slash on a base URL, and a dot before or
+> after the base domain, need no edit: the API drops them.
+>
+> If a service does not start after the update, its log names the setting by its
+> key and says what shape it takes, for example `invalid configuration:
+> server.public_base_url: Value error, must be an origin, http(s)://host[:port]
+> with no path`. The key `server.public_base_url` is
+> `MCD_API_SERVER__PUBLIC_BASE_URL` in `.env`. Correct it there, and run the same
+> `make update` again.
+
 **Automated path:** `make update` (`scripts/update.sh`) resolves the ref to
 deploy, refuses it when it would roll the stack back ("Rolling back a release"
 below), runs the preflight against it, moves the checkout there, detects which
@@ -2273,6 +2454,13 @@ components changed since the last deploy (via `.last-deploy-sha`), rebuilds only
 what changed (api before worker — worker restart bounces running MC servers),
 starts the stack, stamps the started revision, and runs a post-deploy
 `/api/healthz` check. Use `FORCE=1` to rebuild all components unconditionally.
+Once the checkout has moved, the run carries on in the `scripts/update.sh` it
+checked out, so a merge that changes a step after the checkout takes effect on
+the first `make update` after it. The steps up to the checkout, the fetch, the
+rollback guard and the preflight, have run from the revision it moved away
+from, so a change to them takes effect on the next run. `make deploy` carries
+on the same way in `scripts/deploy.sh`, whose `.env` setup also comes before
+the checkout.
 
 **Deploying a release:** `make update` follows `main`. `make update REF=vX.Y.Z`
 (or `REF=vX.Y.Z-rc.N`, and `make deploy REF=...` alike) deploys that release
@@ -2330,6 +2518,12 @@ after the fetch, before the preflight and any build:
 
 A hotfix over a stack built from a `main` that has added no migration since the
 release is not refused, and it undoes every change `main` made since.
+
+`scripts/pg_major_upgrade.sh` runs the same guard against the revision it
+upgrades for, before it stops a service or touches the volume, so it refuses
+the same targets ("Caveat — PostgreSQL major upgrades" below).
+`MCSD_ALLOW_ROLLBACK=1` lets it go ahead, and the `make update` after it needs
+the override too.
 
 Migrations are forward-only. `migrate` runs `alembic upgrade head`, which fails
 in an image that lacks a revision the database has applied (`Can't locate
@@ -2430,12 +2624,13 @@ diff from a revision that has stopped running:
 |---|---|---|
 | `.last-deploy-sha` | the revision the running stack was **built and started from** | as soon as `docker compose up -d` succeeds — *before* the healthcheck |
 | `.last-deploy-health` | whether that revision then passed `/api/healthz` — `ok` or `failed` | after the healthcheck resolves |
-| `.last-deploy-version` | the release tag every image of that stack was built from, the relay and worker with `VERSION=<tag>` | with the stamp, by a deploy with `REF=<tag>`; a deploy of `main` removes it |
+| `.last-deploy-version` | the release tag every image of that stack was built from, each with `VERSION=<tag>` | with the stamp, by a deploy with `REF=<tag>`; a deploy of `main` removes it |
 
-The version record names a release only. A deploy of `main` builds with
-`git describe`, which can name a tag at `HEAD` while a selective rebuild left
-other images from an earlier commit, so it removes the record rather than let
-a release deploy take that stack for the release.
+The version record names a release only. A deploy of `main` removes it rather
+than let a release deploy take that stack for the release: `make update` of
+`main` rebuilds only what changed, so its images can come from several
+commits, and `make deploy` of `main` builds all three with `git describe`, not
+the tag.
 
 `make status` prints what the records say, above its live `API healthcheck`
 line:
@@ -2489,6 +2684,10 @@ What the records drive on the next `make update`:
 
 A failed build (before `docker compose up`) changes none of the records: no
 container was replaced, so the existing stamp still describes what is running.
+Nor does it change the images Compose starts: each component is built under a
+tag of the run's own, and the `:dev` tags move to the new images only once
+every build has succeeded, so the next run starts no image the failed one
+built.
 
 The stamp also decides two checks of `make update` and `make deploy` before
 anything is built: the rollback guard compares the target with it ("Rolling
@@ -2571,9 +2770,10 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > full figure the same way, and the figure is cut, not rounded, to two decimals:
 > 4.97% prints `4.97% free: BELOW 5%, free space first`, and 4.999% prints
 > `4.99% free: BELOW 5%, free space first`.
-> For a verdict of BELOW, free space first (Section 5, "Recovery"). Once 5% is
-> free, writes resume up to about 65 seconds later (a minute until the next
-> check, plus a heartbeat), with no restart. See Section 5, "Disk headroom".
+> For a verdict of BELOW, free space first (Section 5, "Recovery"). Once 6% is
+> free (the minimum plus SeaweedFS's 1% margin), writes resume up to about 65
+> seconds later (a minute until the next check, plus a heartbeat), with no
+> restart. See Section 5, "Disk headroom".
 >
 > Once the checkout holds issue #4204, `scripts/deploy_preflight.sh` (run by
 > `make deploy` and `make update`) makes the same check before each update,
@@ -2660,28 +2860,29 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > [`../app/BEDROCK_TUNNEL.md`](../app/BEDROCK_TUNNEL.md) Section 9 for the
 > `bedrock.enabled` key, and "Bedrock (Geyser)" below for turning Bedrock on.
 
-> **Caveat — a running Minecraft container keeps the network it was started
-> on.** `compose.yaml` declares a second pinned network, `mcsd-servers`,
+> **Caveat — a change to the servers network restarts every running
+> server.** `compose.yaml` declares a second pinned network, `mcsd-servers`,
 > attaches `worker` to both it and `mcsd`, and points
 > `MCD_WORKER_DRIVER_CONTAINER_NETWORK` at it, so an MC container is attached to
 > `mcsd-servers` at the moment the worker starts it — and never re-attached
 > afterwards.
 >
-> **Restart every running server after a network change.** `docker compose up
-> -d` creates or renames networks and recreates `worker`. A Minecraft container
-> that is already running is **not** moved: it stays attached to the network it
-> was started on and keeps that network's full reach — a container started on
-> `mcsd` (by an override that points the worker there) reaches everything on
-> it; `grpcurl -plaintext seaweedfs:18333 list` answers from inside it. Each
-> server lands on the configured network only at its next start, so until you
-> cycle them the segmentation is not in effect for them. Whether anything breaks
-> in the meantime depends on the old network. If the worker is still attached
-> to it (as it is to `mcsd`), the dual-homed worker resolves the containers by
-> name and the change is non-disruptive — but "non-disruptive" and "segmented"
-> are different states, and `up -d` alone only gives you the first. If the
-> network was renamed out from under them (a `COMPOSE_PROJECT_NAME` change; see
-> the project-name caveat below), the worker loses container-name DNS to them
-> and their RCON dials fail until each is restarted.
+> **A running server moves to the new network by being restarted.** `docker
+> compose up -d` creates or renames networks and recreates `worker`. The new
+> worker's boot sweep finds every container labelled with its worker id,
+> whatever network the container is on. It stops each running one gracefully,
+> force-removes it, and only then registers. The reconciler then starts each
+> server again, and the worker creates its container on the configured network.
+> So the change interrupts every running server, and each is segmented once it
+> is back. Section 12, "Reconciler grace after a worker or API restart", says
+> how long that takes.
+>
+> The exception is a container the sweep fails to stop and remove (the worker
+> logs `container orphan sweep failed`). It keeps running on the network it was
+> started on, with that network's full reach — a container started on `mcsd`
+> (by an override that points the worker there) reaches everything on it;
+> `grpcurl -plaintext seaweedfs:18333 list` answers from inside it — and the
+> reconciler's start for its server is refused while it runs (Section 12).
 >
 > **React if your compose file is customised**: an override that redefines the
 > `worker` service's `networks:` list, or a second stack that renames the pinned
@@ -2801,7 +3002,7 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > up` recreates it. That is what makes the order below safe.
 >
 > **Primary path — `scripts/pg_major_upgrade.sh`.** Three commands, from the repo
-> root, on a clean `main`, with the old stack still up:
+> root, on a clean tree, with the old stack still up:
 >
 > ```sh
 > ./scripts/deploy_ref.sh <REF>    # 1. how you obtain the script and the new image
@@ -2815,7 +3016,9 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > reports `nothing to do` and tells you to take the new revision. It is
 > safe in either order for the *data* — see the paragraph above. That sequence
 > is the same on every upgrade, major or not: step 2 is a no-op when nothing is
-> pending.
+> pending. Step 1 checks out a hotfix tag, which origin/main does not contain,
+> on a detached HEAD ("Deploying a release" above). Step 2 accepts that
+> checkout, as it accepts `main`, and refuses any other.
 >
 > **Already ran step 1, or brought the stack up?** Nothing is lost either
 > way. Step 1 on its own leaves the running stack exactly as it was — pick the
@@ -2837,10 +3040,14 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > `MCSD_ALLOW_PRIMARY_BRANCH=1` is not optional on the first line: this repo's
 > post-checkout hook silently restores the primary checkout to `main`
 > ([`AGENTS.md`](AGENTS.md) Section 1), which would put `postgres:18` straight
-> back and start it on the 17 data.
+> back and start it on the 17 data. After a hotfix tag, go back with
+> `MCSD_ALLOW_PRIMARY_BRANCH=1 git checkout <the tag>` instead of `git checkout
+> main`: step 2 would then run against `main`, not the hotfix.
 >
 > It refuses unless an upgrade is actually pending (so re-running after a
-> successful one is a no-op), refuses unless the running `db` container is still
+> successful one is a no-op), refuses a revision that step 3's rollback guard
+> would refuse, unless `MCSD_ALLOW_ROLLBACK=1` is set ("Rolling back a release"
+> above), refuses unless the running `db` container is still
 > the major that wrote the volume — which is also the check that catches a stack
 > already restarted onto `postgres:18` — stops the writers, and takes the dump,
 > then **verifies it**, on `pg_dumpall`'s own exit status *and* PostgreSQL's
@@ -3060,12 +3267,9 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > The trade is the mirror image: the **networks** are then named after that
 > project (`mc-server-dashboard-v2` / `mc-server-dashboard-v2-servers`), so if
 > the stack's networks are named differently (the `mcsd` / `mcsd-servers`
-> default), the next `up` recreates every service container, and Minecraft
-> containers that are already running stay on the old servers network — the
-> worker loses container-name DNS to them and their RCON dials fail until each
-> is restarted (the same cycle-your-servers step the network caveat above
-> describes). Take this path only if you would rather cycle servers than copy
-> volumes.
+> default), the next `up` recreates every service container, and the recreated
+> worker restarts every running Minecraft server onto the new servers network,
+> as the network caveat above describes.
 
 The `api` image pre-creates the storage mount point owned by the app user, so a
 fresh `api-storage` volume is writable. An `api-storage` volume owned by root
@@ -3096,9 +3300,13 @@ directory:
   entries in it hold what the store does not (below).
 
 Back up the database with a logical dump, archive the storage volume, and copy
-the scratch entries below, with the `api` service stopped for all three. The API
-is the only client of the database and the only component that writes the store,
-and with it stopped no server is started, hydrated or snapshotted, so the dump,
+the scratch entries below, with the `api` service stopped for all three, and
+`seaweedfs` too for the object backend. The API is the only client of the
+database and of the store, and with it stopped no server is started, hydrated or
+snapshotted. SeaweedFS still rewrites its own files with no client: its metadata
+in the minutes after a write, and a volume whenever its periodic vacuum
+compacts one. A vacuum during the archive fails the `tar`, and the archive it
+leaves restores with objects that no longer read. With both stopped, the dump,
 the archive and the scratch copy are taken at one point in time. Restoring all
 three from that run gives back the system as it stood then. Leave the scratch
 dir out and a Worker that kept a later working set boots it over the restored
@@ -3112,34 +3320,56 @@ The preflight that `make deploy` and `make update` run refuses a checkout with
 an untracked file (Sections 4 and 9), so a backup left in the checkout blocks
 the next update. A backup on the disk it protects is lost with that disk.
 `BACKUP_DIR` below names that directory. Give it as an absolute path:
-`docker run -v` reads a bare name as the name of a volume. `STORE` names the
-storage volume: `mcsd_seaweedfs-data` for the default object backend, or
-`mcsd_api-storage` for the `fs` backend. `SCRATCH` is your `MCSD_SCRATCH_DIR`,
-and `KEEP` lists the scratch directories to keep (below). The steps are chained
-with `&&`, so the first one that fails stops the rest, and the last line starts
-the API again either way. The backup is whole only when it ends with
-`backup complete`:
+`docker run -v` reads a bare name as the name of a volume. Each run of the
+block writes into a new directory of its own there, `RUN`, named for the UTC
+time it started, and stops if that directory exists already. So a run that
+stops part way leaves its files apart from every other run's, and the restores
+below, which read one run's directory, never take its dump with another run's
+archives. `STORE` names the storage volume: `mcsd_seaweedfs-data` for the
+default object backend, or `mcsd_api-storage` for the `fs` backend. `SCRATCH`
+is your `MCSD_SCRATCH_DIR`, and `KEEP` lists the scratch directories to keep
+(below). The steps are chained with `&&`, so the first one that fails stops the
+rest, and the last line starts SeaweedFS and the API again either way. For the
+`fs` backend, drop `seaweedfs` from the `docker compose stop` line and from the
+last line. The backup is whole only when it ends with `backup complete`, which
+names the run's directory:
 
 ```sh
-BACKUP_DIR=/mnt/backup/mcsd    # absolute, outside the checkout
-STORE=mcsd_seaweedfs-data      # mcsd_api-storage for the fs backend
-SCRATCH=/opt/mcsd/scratch      # your MCSD_SCRATCH_DIR
-KEEP=""                        # scratch directories to keep (below)
-mkdir -p "$BACKUP_DIR" &&
-  docker compose stop api &&
-  docker compose exec -T db pg_dump -U mcsd -d mcsd > "$BACKUP_DIR/backup-db.sql" &&
-  docker run --rm -v "$STORE":/data -v "$BACKUP_DIR":/backup \
-    debian:bookworm-slim tar czf /backup/backup-storage.tar.gz -C /data . &&
-  docker run --rm -v "$SCRATCH":/scratch:ro -v "$BACKUP_DIR":/backup \
-    debian:bookworm-slim tar --numeric-owner -czf /backup/backup-scratch.tar.gz \
-    -C /scratch worker-id .generation-key $KEEP &&
-  echo "backup complete: $BACKUP_DIR"
-docker compose start api
+BACKUP_DIR=/mnt/backup/mcsd # absolute path
+STORE=mcsd_seaweedfs-data   # or mcsd_api-storage
+SCRATCH=/opt/mcsd/scratch   # MCSD_SCRATCH_DIR
+KEEP=""                     # directories to keep
+RUN=$BACKUP_DIR/$(date -u +%Y%m%dT%H%M%SZ)
+mkdir -p "$BACKUP_DIR" && mkdir "$RUN" &&
+  docker compose stop api seaweedfs &&
+  docker compose exec -T db \
+    pg_dump -U mcsd -d mcsd \
+    > "$RUN/backup-db.sql" &&
+  docker run --rm \
+    -v "$STORE":/data -v "$RUN":/backup \
+    debian:bookworm-slim \
+    tar czf /backup/backup-storage.tar.gz \
+    -C /data . &&
+  docker run --rm \
+    -v "$SCRATCH":/scratch:ro -v "$RUN":/backup \
+    debian:bookworm-slim tar --numeric-owner \
+    -czf /backup/backup-scratch.tar.gz \
+    -C /scratch worker-id .generation-key \
+    $KEEP &&
+  echo "backup complete: $RUN"
+docker compose start seaweedfs api
 ```
 
 (The volume names are `<project>_seaweedfs-data` and `<project>_api-storage`,
 where `<project>` is the project name `compose.yaml` pins — `mcsd` — unless you
 override it; `docker volume ls` shows the exact names.)
+
+Restore only a run that printed `backup complete`. A run that stopped part way
+can hold some files whole and others missing or cut. Each restore below checks
+only its own file, and stops before it changes anything only when that file is
+missing or cut, so naming such a run can restore some pieces and not the rest.
+Remove the directory of such a run, and the directory of each run you no longer
+need: no run replaces an earlier one.
 
 **The worker scratch dir.** The Worker rebuilds most of it from the store, but
 these entries in its root hold what the store does not:
@@ -3203,6 +3433,185 @@ days by default) from the first start, whose reclaim is the first to see it with
 no row (STORAGE.md Section 4.3, under "Cases the marker does not cover").
 Copying such an object out is the only way to keep it.
 
+The restore below first checks that the dump ran to its end. It then renames
+the current database to `mcsd_pre_restore_<time>`, which refuses while anything
+is still connected to it, prints that name, and loads the dump into a new, empty
+`mcsd`. It wraps the dump in `BEGIN` and `COMMIT`, sends the `COMMIT` only once
+the whole file was read, and stops at the first error, so the load commits only
+once the whole dump has arrived: a failed load, or one whose input ends early,
+for example when the session drops or the backup disk fails a read, leaves
+`mcsd` empty. Last, it reads the restored `alembic_version`, and prints
+`database restored` only once that row is there. The `mcsd` role and its
+password belong to the cluster, which the restore leaves alone, and the dump
+sets the owner and the grants of everything it creates. Restoring into a fresh
+`db-data` volume instead would delete the current database before the load has
+run. Set `RUN` to the directory of the backup run to restore, the one its
+`backup complete` line names. Before you run the block, run
+`date -u +%Y%m%d%H%M%S` and note down, outside the session, the time it prints:
+after a drop, it tells this restore's `mcsd_pre_restore_<time>` from an older
+one (below):
+
+```sh
+docker compose stop api worker
+grep -q '^-- PostgreSQL database dump complete' \
+  "$RUN/backup-db.sql" &&
+  NOW=$(date -u +%Y%m%d%H%M%S) &&
+  OLD_DB=mcsd_pre_restore_$NOW &&
+  docker compose exec -T db psql -U mcsd \
+    -d postgres -v ON_ERROR_STOP=1 \
+    -c "ALTER DATABASE mcsd RENAME TO $OLD_DB" &&
+  echo "the current database is now $OLD_DB" &&
+  docker compose exec -T db psql -U mcsd \
+    -d postgres -c 'CREATE DATABASE mcsd' &&
+  { echo 'BEGIN;'; cat "$RUN/backup-db.sql" &&
+      echo 'COMMIT;'; } |
+    docker compose exec -T db psql -U mcsd \
+      -d mcsd -v ON_ERROR_STOP=1 -q &&
+  docker compose exec -T db psql -U mcsd \
+    -d mcsd -tA -c \
+    'SELECT version_num FROM alembic_version' |
+    grep . &&
+  echo "database restored"
+```
+
+When the block printed the name but not `database restored`, because `CREATE
+DATABASE` or the load failed or was interrupted, put the old database back
+before anything starts, with the `<time>` it printed. The first line stops
+unless that database is there, so a mistyped name drops nothing. It does not
+check that this run renamed it, and a `mcsd_pre_restore_<time>` left from an
+earlier restore passes it too, so take `<time>` from this run's output. If that
+is lost, `docker compose exec db psql -U mcsd -l` lists the renamed databases.
+One there is from this run when its `<time>` is the same as or later than the
+time you noted before the block. If there is none, the block stopped before
+the rename and left `mcsd` as it was. If there is one, put it back with that
+`<time>`:
+
+```sh
+docker compose exec -T db psql -U mcsd -d postgres -tA \
+    -c 'SELECT datname FROM pg_database' |
+  grep -x 'mcsd_pre_restore_<time>' &&
+  docker compose exec -T db psql -U mcsd -d postgres \
+    -v ON_ERROR_STOP=1 -c 'DROP DATABASE IF EXISTS mcsd' \
+    -c 'ALTER DATABASE mcsd_pre_restore_<time>
+        RENAME TO mcsd'
+```
+
+Otherwise drop `mcsd_pre_restore_<time>` once the restored system runs as it
+should: `docker compose exec db dropdb -U mcsd mcsd_pre_restore_<time>`.
+
+**Restoring the storage volume.** Restore it from the same backup run as the
+database, with the API and the Worker stopped, before either starts again. A
+`tar -x` over the volume would keep every object the store gained since the
+backup, and SeaweedFS must not run while its files change. So the restore stops
+SeaweedFS too, for the object backend, and goes on only once it has stopped. It
+reads the archive through first and stops if it cannot. It keeps the current
+contents until you remove them, so the volume's disk must hold both: it stops
+too when the disk has less free space than the archive's files take unpacked,
+counted with 4 KiB more for each entry. That count leaves out the blocks of
+directories, so for a store of many small files it can fall short; the unpack
+then fails, and the block stops as below. Then it moves everything in the volume
+into `.pre-restore-<time>`, which neither SeaweedFS nor the API reads, prints
+that name, and unpacks the archive as root with the owners it recorded. It
+starts SeaweedFS again and prints `storage restored` only when the unpack
+succeeded. Set `RUN` as for the database restore, and `STORE` as for the
+backup. Before you run the block, run `date -u +%Y%m%dT%H%M%SZ` and note
+down, outside the session, the time it prints: after a drop, it tells this
+restore's `.pre-restore-<time>` from an older one (below). For the `fs` backend,
+drop `seaweedfs` from the first line and leave out the line that starts it:
+
+```sh
+docker compose stop api worker seaweedfs &&
+  docker run --rm --name mcsd-store-restore \
+    -v "$STORE":/data -v "$RUN":/backup:ro \
+    debian:bookworm-slim sh -ec '
+      tar -tvzf /backup/backup-storage.tar.gz \
+        > /tmp/list
+      need=0
+      while read -r _ _ size _; do
+        need=$((need + size + 4096))
+      done < /tmp/list
+      free=$(df -B1 --output=avail /data |
+        tail -n 1)
+      [ "$need" -le "$free" ] || {
+        echo "needs $need bytes, $free free" >&2
+        exit 1
+      }
+      cd /data
+      now=$(date -u +%Y%m%dT%H%M%SZ)
+      aside=.pre-restore-$now
+      mkdir "$aside"
+      echo "moving the current contents to" \
+        "$aside"
+      find . -mindepth 1 -maxdepth 1 \
+        -not -name "$aside" \
+        -exec mv -t "$aside" {} +
+      tar --numeric-owner -xzpf \
+        /backup/backup-storage.tar.gz' &&
+  docker compose start seaweedfs &&
+  echo "storage restored"
+```
+
+The container keeps running when the session that started it drops, and goes
+on unpacking. Both this block and the move-back below name their container
+`mcsd-store-restore`, so neither starts while a container of that name exists,
+and `--rm` removes it only a few seconds after it stops. After a dropped
+session, wait until `docker ps -a --filter name=mcsd-store-restore` lists no
+container. The container may have moved the contents aside although the screen
+shows no `.pre-restore-<time>` name, so then list the volume:
+`docker run --rm -v "$STORE":/data debian:bookworm-slim ls -A /data`. A
+`.pre-restore-<time>` there is from this run when its `<time>` is the same as
+or later than the time you noted before the block. Both are UTC, as is the
+database's `mcsd_pre_restore_<time>`. If there is one, put the old contents
+back with that `<time>` (below). If there is none, the block stopped before
+the name.
+
+When the block stops before it prints the `.pre-restore-<time>` name, it has
+changed nothing in the volume, but it leaves the API, the Worker and, for the
+object backend, SeaweedFS stopped. Free space and run it again, or start them
+again as below. After a database restore that printed `database restored`, put
+the old database back first (above), so that the backup's database does not
+start over the current store. For the `fs` backend, leave out `seaweedfs`:
+
+```sh
+docker compose start seaweedfs api worker
+```
+
+When it printed the name but not `storage restored`, or
+the restored store is not the one you want, put the old contents back before
+anything starts. This removes everything else in the volume and
+moves the contents of `.pre-restore-<time>` back. It stops unless that
+directory is there, so a mistyped name removes nothing. After a database
+restore that printed `database restored`, put the old database back too
+(above), or run the storage restore again: the move-back alone leaves the
+backup's database over the current store. For the `fs` backend, change its
+first line and leave out its start line as above:
+
+```sh
+docker compose stop api worker seaweedfs &&
+  docker run --rm --name mcsd-store-restore \
+    -v "$STORE":/data \
+    debian:bookworm-slim sh -ec '
+      cd /data
+      aside=.pre-restore-<time>
+      test -d "$aside"
+      find . -mindepth 1 -maxdepth 1 \
+        -not -samefile "$aside" \
+        -exec rm -rf {} +
+      find "$aside" -mindepth 1 -maxdepth 1 \
+        -exec mv -t . {} +
+      rmdir "$aside"' &&
+  docker compose start seaweedfs &&
+  echo "old contents back"
+```
+
+Otherwise remove `.pre-restore-<time>` once the restored servers have started
+as they should. The command stops with `No such file or directory`, and removes
+nothing, when no `.pre-restore-<time>` is there:
+
+```sh
+docker run --rm -v "$STORE":/data debian:bookworm-slim rm -r "/data/.pre-restore-<time>"
+```
+
 **Restoring the scratch dir.** Restore it from the same backup run as the
 database, with the API and the Worker stopped, before either starts again. A
 working set left in the scratch dir from after the backup outranks the restored
@@ -3211,28 +3620,135 @@ hydrate when the Worker holds a generation at least the store's
 (`may_skip_hydrate` in the API), so the server boots that newer world and the
 restore is undone for it. A `tar -x` over a directory that is still there mixes
 the two worlds, and the Worker's region check need not find the mix torn. So the
-restore reads the archive through first and stops if it cannot, then moves
-everything in the scratch root into `.pre-restore-<time>`, which the Worker
-leaves alone, and unpacks the archive as root with the owners it recorded. Set
-`BACKUP_DIR` and `SCRATCH` as for the backup:
+restore reads the archive through first and stops if it cannot. It keeps the
+current contents until you remove them, so the scratch dir's disk must hold
+both: it stops too when the disk has less free space than the archive's files
+take unpacked, counted with 4 KiB more for each entry. That count leaves out the
+inodes the entries take and the blocks of large directories, so for a scratch
+dir of many small files it can fall short; the unpack then fails, and the block
+stops as below. Then it moves everything in the scratch root into
+`.pre-restore-<time>`, which the Worker leaves alone, prints that name, and
+unpacks the archive as root with the owners it recorded. It prints
+`scratch restored` only when the unpack succeeded. Set `RUN` as for the
+database restore, and `SCRATCH` as for the backup. Before you run the block,
+run `date -u +%Y%m%dT%H%M%SZ` and note down, outside the session, the time it
+prints: after a drop, it tells this restore's `.pre-restore-<time>` from an
+older one (below):
 
 ```sh
-docker compose stop api worker
-docker run --rm -v "$SCRATCH":/scratch -v "$BACKUP_DIR":/backup:ro \
-  debian:bookworm-slim sh -ec '
-    tar -tzf /backup/backup-scratch.tar.gz > /dev/null
-    cd /scratch
-    aside=.pre-restore-$(date -u +%Y%m%dT%H%M%SZ)
-    mkdir "$aside"
-    find . -mindepth 1 -maxdepth 1 ! -name "$aside" ! -name lost+found \
-      -exec mv -t "$aside" {} +
-    tar --numeric-owner -xzpf /backup/backup-scratch.tar.gz'
+docker compose stop api worker &&
+  docker run --rm --name mcsd-scratch-restore \
+    -v "$SCRATCH":/scratch -v "$RUN":/backup:ro \
+    debian:bookworm-slim sh -ec '
+      tar -tvzf /backup/backup-scratch.tar.gz \
+        > /tmp/list
+      need=0
+      while read -r _ _ size _; do
+        need=$((need + size + 4096))
+      done < /tmp/list
+      free=$(df -B1 --output=avail /scratch |
+        tail -n 1)
+      [ "$need" -le "$free" ] || {
+        echo "needs $need bytes, $free free" >&2
+        exit 1
+      }
+      cd /scratch
+      now=$(date -u +%Y%m%dT%H%M%SZ)
+      aside=.pre-restore-$now
+      mkdir "$aside"
+      echo "moving the current contents to" \
+        "$aside"
+      find . -mindepth 1 -maxdepth 1 \
+        -not -name "$aside" \
+        -not -name lost+found \
+        -exec mv -t "$aside" {} +
+      tar --numeric-owner -xzpf \
+        /backup/backup-scratch.tar.gz' &&
+  echo "scratch restored"
 ```
 
-Remove `.pre-restore-<time>` once the restored servers have started as they
-should. For a backup run with no scratch archive, still move every `<id>`
-directory out of the scratch root before the Worker starts, and keep
-`worker-id` and `.generation-key` where they are.
+The container keeps running when the session that started it drops, and goes
+on unpacking. Both this block and the move-back below name their container
+`mcsd-scratch-restore`, so neither starts while a container of that name
+exists, and `--rm` removes it only a few seconds after it stops. After a
+dropped session, wait until `docker ps -a --filter name=mcsd-scratch-restore`
+lists no container. The container may have moved the contents aside although
+the screen shows no `.pre-restore-<time>` name, so then list the scratch root:
+`docker run --rm -v "$SCRATCH":/scratch debian:bookworm-slim ls -A /scratch`.
+A `.pre-restore-<time>` there is from this run when its `<time>` is the same as
+or later than the time you noted before the block. Both are UTC, as is the
+database's `mcsd_pre_restore_<time>`. If there is one, put the old contents
+back with that `<time>` (below). If there is none, the block stopped before
+the name.
+
+When the block stops before it prints the `.pre-restore-<time>` name, it has
+changed nothing in the scratch dir: free space and run it again, or put the
+old database and store back (above). When it printed the name but not
+`scratch restored`, or the restored scratch dir is not the one you want, put
+the old contents back before anything starts. This removes everything else in
+the scratch root but `lost+found`, and moves the contents of
+`.pre-restore-<time>` back. It stops unless that directory is there, so a
+mistyped name removes nothing. After a database or storage restore that printed
+its success line, put those back too (above), or run the scratch restore again:
+the move-back alone leaves working sets from after the backup over the restored
+store, and they outrank it:
+
+```sh
+docker compose stop api worker &&
+  docker run --rm --name mcsd-scratch-restore \
+    -v "$SCRATCH":/scratch \
+    debian:bookworm-slim sh -ec '
+      cd /scratch
+      aside=.pre-restore-<time>
+      test -d "$aside"
+      find . -mindepth 1 -maxdepth 1 \
+        -not -samefile "$aside" \
+        -not -name lost+found -exec rm -rf {} +
+      find "$aside" -mindepth 1 -maxdepth 1 \
+        -exec mv -t . {} +
+      rmdir "$aside"' &&
+  echo "old contents back"
+```
+
+Otherwise remove `.pre-restore-<time>` once the restored servers have started
+as they should. As for the store, the command stops with `No such file or
+directory` when no `.pre-restore-<time>` is there:
+
+```sh
+docker run --rm -v "$SCRATCH":/scratch debian:bookworm-slim rm -r "/scratch/.pre-restore-<time>"
+```
+
+A backup run taken before the backup block copied the scratch dir has no
+`backup-scratch.tar.gz`, and the scratch restore stops at `Cannot open`. For
+such a run, still move every `<id>` directory out of the scratch root before
+the Worker starts, and keep `worker-id` and `.generation-key` where they are.
+The working sets belong to the containers' user, so the move runs in a root
+container. It moves each directory named as a server id into `.moved-<time>`,
+which the Worker leaves alone, prints that name, and changes nothing else:
+
+```sh
+docker compose stop api worker &&
+  docker run --rm -v "$SCRATCH":/scratch \
+    debian:bookworm-slim sh -ec '
+      cd /scratch
+      now=$(date -u +%Y%m%dT%H%M%SZ)
+      aside=.moved-$now
+      mkdir "$aside"
+      echo "moving the <id> directories to" \
+        "$aside"
+      x="[0-9a-f]"
+      find . -mindepth 1 -maxdepth 1 \
+        -regextype posix-extended -type d \
+        -regex "\./$x{8}(-$x{4}){3}-$x{12}" \
+        -exec mv -t "$aside" {} +' &&
+  echo "working sets moved"
+```
+
+Remove `.moved-<time>` once the restored servers have started as they should:
+
+```sh
+docker run --rm -v "$SCRATCH":/scratch debian:bookworm-slim rm -r "/scratch/.moved-<time>"
+```
 
 ## 11. Server export / import (ZIP)
 
@@ -3247,6 +3763,13 @@ A whole server moves in and out as a single ZIP archive:
   written, and the archive would import as a whole server that can start. Such
   a server can only be deleted and created or imported again. Its files stay
   readable, so download them through the files API or back them up first.
+  The steps a backup restore or plugin change interrupted on this version left
+  are finished first (`restore_incomplete` and `previous`, DATABASE.md Section
+  7), so the plugin rows match the files. A server that an earlier version left
+  cut off is exported as it is (Section 9). When the steps cannot be finished,
+  the export and its download grant answer 503 `seed_failed`, or 503
+  `bedrock_port_range_exhausted` when a restored Geyser finds no free Bedrock
+  port (issue #5846).
   A server whose `export_metadata.json` would still pass the 2 MiB the import
   reads once its plugin rows have given up what they may give up (both below)
   is refused as well (409 `export_metadata_too_large`, issue #5025), before
@@ -3258,10 +3781,12 @@ A whole server moves in and out as a single ZIP archive:
   way (409 `export_too_many_schedules`, issue #4988); deleting some of the
   server's schedules makes it exportable again. A server
   whose archive would pass the import's caps (below) is refused the same way:
-  more than 9,999 files is 409 `export_too_many_files`, and files that with
+  more than 9,999 files, the jars of its client-only mods (below) counted
+  with the working set's, is 409 `export_too_many_files`, and files that with
   the `export_metadata.json` take more than 8 GiB are 409 `export_too_large`
-  (issue #4988). The export and its download grant list the working set to
-  count them, at the sizes the listings give, and read no file. A backup
+  (issue #4988). The export and its download grant list the working set and,
+  for such jars, the plugin cache to count them, at the sizes the listings
+  give, and read no file. A backup
   download keeps a copy of a server of too many files whose files take at most
   8 GiB and number, with its folders, at most 1,000,000, a backup's own caps,
   and the Files tab's folder download of any server; neither is importable. A
@@ -3276,8 +3801,9 @@ A whole server moves in and out as a single ZIP archive:
 
 The import reads an archive whose members decompress to at most 8 GiB in all,
 the size a backup is held to, in at most 10,000 members, directories and
-`export_metadata.json` included. So a server of at most 9,999 files, which
-take at most 8 GiB less its `export_metadata.json` (at most 2 MiB), and whose
+`export_metadata.json` included. So a server of at most 9,999 files, its
+client-only mods' jars counted with them, which take at most 8 GiB less its
+`export_metadata.json` (at most 2 MiB), and whose
 root `server.properties` stays at most 4 MiB once the import and the server's
 first start write the platform keys to it, exports and imports again, and the
 export refuses one of more files or bytes (above). It does not check
@@ -3306,8 +3832,9 @@ past 2 GiB, in zip64 form; before, the download broke off at such a file, and
 so did a folder download.
 
 An export carries the working set's files, the server's type and version, its
-`config` settings and backup retention policy, its plugin rows (below), and
-its schedules when the exporter may read them.
+`config` settings and backup retention policy, its plugin rows (below), the
+jars of its client-only mods, and its schedules when the exporter may read
+them.
 
 The new server's `config` is the source's (issue #4988): `memory_limit_mb`,
 `cpu_millis`, `snapshot_interval_seconds` and the server.properties overrides,
@@ -3362,6 +3889,22 @@ A server made by import does not get these from the source server:
   `server.properties`);
 - whether each schedule is enabled, its author and its run history (above);
 - backups;
+- the jar of a client-only mod, whose row the copy still has, when:
+  - the source's plugin cache no longer holds it. The export logs a `WARNING`
+    naming the row by its id;
+  - the source's row names no cached jar and its working set holds none. The
+    export logs nothing;
+  - the archive was exported before exports carried these jars (#5750). The
+    copy's row names no jar even where the importing deployment's plugin cache
+    still holds it, since an import takes a row's hashes only from a jar in the
+    archive (#5775). Export the source server again, or remove the mod from the
+    copy and install it again;
+  - the importing deployment has no plugin cache (the `fs` storage backend);
+  - the importing deployment's plugin cache is down during the import. The
+    import answers 201 and logs a `WARNING` naming the jar, and its row names
+    no cached jar. No restore brings the jar back, since the working set never
+    held it, and an export of the copy leaves it out in turn. Delete the copy
+    and import the archive again, or remove the mod and install it again;
 - empty directories: the archive holds files only;
 - a file or directory whose own name carries a C0 control character or DEL, a
   directory with everything below it. The API's reads refuse such a path, so
@@ -3405,6 +3948,12 @@ an export: the import reads the server from that folder
 | `backup_retention` | the server's backup retention policy (`{"keep_last": N}` or `{"daily": D, "weekly": W, "monthly": M}`), or `null`; optional |
 | `schedules`   | the server's schedules, each with the fields of a schedule create's request (`name`, `action`, `cron`, `interval_seconds`, `timezone`, `command`, `warning_steps`, `only_when_running`) and `enabled`; written only for an exporter who holds `schedule:read`; optional, `[]` when absent. The import reads no other field, `enabled` included |
 | `plugins`     | the server's plugin and mod rows (file path, name, source, version, checksums, enabled state, metadata); import creates a row for each |
+
+A client-only mod's jar is no file of the working set: it is in the plugin
+cache only. The archive carries it as `export_client_mods/<jar name>`, and the
+import stores it in its deployment's plugin cache, not in the new working set.
+A working-set file of such a name is left out, as an `export_metadata.json` is.
+These members count toward the limits of 10,000 members and 8 GiB.
 
 On import the `format` field must equal `1`, and `server_type` / `mc_version` are
 re-validated against the version catalog (the same check `create` runs), so an
@@ -3486,14 +4035,17 @@ and nothing else. It gets no schedules and no backup retention policy.
 directory (`mods/` or `plugins/`) gets a row, as a backup restore gives a jar
 with none (issue #1336): its manifest parsed, its enabled state from its name,
 and its catalog origin found by its SHA-512 among the rows of this deployment,
-or `unknown` when none matches. A Geyser among them gets a Bedrock port. A
+or `unknown` when none matches. A Geyser among them gets a Bedrock port; with
+none free the import is `503 bedrock_port_range_exhausted`, and the server stays
+`creation_incomplete`. A
 client-only mod's jar is removed from the working set when the plugin cache
 holds a copy, as a side change to client removes it. Each jar is read whole,
 so one over 512 MiB, the plugin upload's cap, is refused
 (`413 file_too_large`) before the server is created. A jar that cannot be read
-once the files are written is `503 seed_failed`, and the server can start. So
-is a store outage while a client-only mod's jar is removed, after the rows are
-written, which may leave that jar in place.
+once the files are written is `503 seed_failed`, and the server stays
+`creation_incomplete`: it cannot start or be exported, so delete it and import
+the archive again. So is a store outage while a client-only mod's jar is
+removed, after the rows are written, which may leave that jar in place.
 
 #### What is detected
 
@@ -3686,19 +4238,67 @@ created *before* the relay was enabled keeps its `game_port`, so one already
 holding 25565 still collides when the relay comes up — reassign its `game_port`
 before enabling the relay.
 
-### Reconciler grace after an API restart
+### Reconciler grace after a worker or API restart
 
-When a worker or the `api` container is recreated (e.g. a UI-only redeploy), the
-startup reset / worker orphan sweep marks the bounced servers `observed=unknown`;
-the reconciler then waits for the divergence to outlast a **grace window** before
-re-dispatching the start. The grace is per-action:
+What players see through the relay after a restart depends on which container
+was recreated:
+
+- **`api` only** (e.g. a UI-only redeploy). The worker keeps its Minecraft
+  servers running, and Java players already in a game stay connected (Bedrock
+  players below). While the API is down, a new join gets "Dashboard
+  unavailable". The API marks the servers `observed=unknown` as it stops, or at
+  the latest at its startup reset, and once the API is up the relay answers
+  the stopped-server status ("offline") until two things have happened.
+  The worker has reconnected, under a backoff that doubles from 1 s to at most
+  30 s with jitter, and its first status resync has reported each server it
+  runs `running` again
+  ([`../app/CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 4.1). And the
+  relay has registered with the new API process, which it does every 60 s, or
+  as soon as its connection is back when a registration failed during the
+  outage. The reconciler skips the server while its worker is not connected,
+  and once the resync reports it `running` there is nothing to send it.
+- **`worker`** (any update that recreates it). Its servers go down. Players in
+  a game through the relay drop when the old worker stops. When its session
+  ends, the API marks its servers `observed=unknown`, and from then until each
+  restarted server reports `running` the relay answers the stopped-server
+  status. The Minecraft containers outlive the old worker, but the new worker's
+  boot sweep stops and removes them before it registers. Its first status
+  resync then reports `stopped` for each server whose containers the sweep
+  removed ([`../app/CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 4.1),
+  and the reconciler waits for that divergence to outlast a **grace window**
+  before it re-dispatches the start.
+
+Bedrock players already in a game stay connected on an `api`-only recreate
+too. The API keeps each Bedrock tunnel's token only in memory, so the new API
+process knows none of them, but the relay checks a token only when a tunnel
+connects, and the worker's tunnels stay connected. Once the relay has
+registered with the new API process and the worker's resync has reported a
+server `running`, in either order, the API sends the worker a new token for
+that server's tunnel, which keeps its connection and uses the token the next
+time it reconnects. A tunnel whose connection drops before the new token
+arrives cannot reconnect until it does, and Bedrock players cannot join that
+server until then, up to about 60 s after the API is back
+([`../app/BEDROCK_TUNNEL.md`](../app/BEDROCK_TUNNEL.md) Section 3). If the
+new API process cannot send all the tokens at the relay's first registration,
+for instance when the database fails or is slow, it sends the rest at the
+relay's next one: within about 30 s when that registration failed, and 60 s
+later when it succeeded. While the database stays too slow to send them all
+within the 5 s the API gives each registration, each one sends those that fit
+and leaves the rest to the next.
+
+The grace is per-action:
 
 - **Fast held-restart path** — a same-worker restart where the worker is back
   online **and** still holds a fresh-enough working set (its persistent scratch is
   at least as new as the last published snapshot) skips the destructive hydrate, so
-  the re-dispatched start is command-only. This is the common single-host worker/API
-  restart, and it recovers after the **short** `reconciler.held_start_grace_seconds`
-  (default **90 s**): worker-reconnect (seconds) + ~90 s ≈ under 2 min.
+  the re-dispatched start is command-only. This is the usual path after a worker
+  recreate, since the scratch directory (`MCSD_SCRATCH_DIR`) is a bind mount that
+  outlives the container. The start goes out once the **short**
+  `reconciler.held_start_grace_seconds` (default **90 s**) has passed since the
+  resync's report, on the reconciler's next tick. A tick starts
+  `reconciler.interval_seconds` (default 60 s) after the previous one ends, so
+  the start goes out 90 s to a little over 150 s after that report. The server
+  is back once it has booted.
 - **Slow hydrate / cross-worker path** — a `place_and_start` (orphan, may land on a
   different worker, always hydrates) or a same-worker start whose worker does *not*
   hold a fresh working set (hydrate will run) waits the full
@@ -3707,10 +4307,14 @@ re-dispatching the start. The grace is per-action:
   first dispatch and spawning a duplicate live instance on another worker, so
   it is **not** safe to shorten on these paths.
 
-During the grace window the relay maps `observed=unknown` → `STOPPED` and players
-get the stopped-server status ("offline") even though the MC containers are healthy;
-the fast held path keeps that window short for routine single-host restarts without
-the operator lowering `grace_seconds` below its safety floor.
+A server whose Minecraft container still runs can read offline in other cases
+too. Whenever the server's worker is not connected, the relay answers it
+stopped whatever its state, and the reconciler restarts nothing until the worker
+is back. And a server whose container the boot sweep could not stop and remove
+gets no report in the resync, so it keeps the `unknown` the end of the worker's
+session left. The reconciler's start, sent once the grace has passed, is refused
+(`UNAVAILABLE`) for as long as that container runs
+([`../app/CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 7).
 
 The stop side waits too. A server whose stop intent stands but which is still
 assigned to a worker that has not re-registered yet is released, without its final
@@ -3903,7 +4507,9 @@ What a creation installs:
   `accept_eula`.
 
 **Downloads.** Each file is fetched from `cdn.modrinth.com` over HTTPS, one at
-a time, and checked against the SHA-512 the pack gives. A pack with a file on
+a time, and checked against the SHA-512 the pack gives. A jar the plugin cache
+holds is taken from it instead, but only if Modrinth lists that SHA-512: any
+other may be another community's own upload (#5780). A pack with a file on
 any other host is refused before anything is downloaded (`422
 modpack_host_not_allowed`). The files are looked up on Modrinth's API by their
 SHA-512 in bulk, 100 a request: the largest pack measured, whose index and

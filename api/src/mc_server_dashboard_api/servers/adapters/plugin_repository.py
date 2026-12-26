@@ -58,11 +58,15 @@ def _to_plugin(row: ServerPluginModel) -> ServerPlugin:
         updated_at=row.updated_at,
         mod_identifier=row.mod_identifier,
         provides=row.provides or [],
+        aliases=row.aliases,
         provided_versions=row.provided_versions or {},
         dependencies=row.dependencies or [],
         mc_versions=row.mc_versions or [],
         side=cast(PluginSide, row.side),
+        mod_sides=cast(dict[str, PluginSide] | None, row.mod_sides),
         catalog_dependencies=row.catalog_dependencies or [],
+        manifest_parser=row.manifest_parser,
+        previous=row.previous,
     )
 
 
@@ -95,11 +99,15 @@ class SqlAlchemyPluginRepository(PluginRepository):
                 updated_at=plugin.updated_at,
                 mod_identifier=plugin.mod_identifier,
                 provides=plugin.provides,
+                aliases=plugin.aliases,
                 provided_versions=plugin.provided_versions,
                 dependencies=plugin.dependencies,
                 mc_versions=plugin.mc_versions,
                 side=plugin.side,
+                mod_sides=plugin.mod_sides,
                 catalog_dependencies=plugin.catalog_dependencies,
+                manifest_parser=plugin.manifest_parser,
+                previous=plugin.previous,
             )
         )
 
@@ -128,10 +136,10 @@ class SqlAlchemyPluginRepository(PluginRepository):
         ids = [server_id.value for server_id in server_ids]
         if not ids:
             return set()
-        # One query for every server in ``ids`` (issue #1555), rather than a
-        # list_for_server() per server, so the servers list response gate does not
-        # add a per-row query. Rows are grouped by server_id and classified with
-        # the same has_enabled_geyser() predicate list_for_server() callers use.
+        # One query for every server in ``ids``, rather than a list_for_server() per
+        # server, so the servers list response gate does not add a per-row query. Rows
+        # are grouped by server_id and classified with the same has_enabled_geyser()
+        # predicate list_for_server() callers use.
         stmt = select(ServerPluginModel).where(ServerPluginModel.server_id.in_(ids))
         rows = (await self._session.execute(stmt)).scalars().all()
         grouped: dict[uuid.UUID, list[ServerPlugin]] = {}
@@ -150,13 +158,13 @@ class SqlAlchemyPluginRepository(PluginRepository):
     async def get_by_rel_path(
         self, server_id: ServerId, rel_path: str
     ) -> ServerPlugin | None:
-        # Normalize the .disabled suffix so a clean path and its disabled variant
-        # share the same per-server slot (issue #1316): a disabled plugin still
-        # occupies its base filename and must block a same-named install. Prefer an
-        # exact-path match so the collision guards see the row actually at the
-        # queried path rather than its (self-excluded) suffix sibling. The suffix
-        # is read in any case (issue #4566), so the rows that start with the clean
-        # path are matched to the slot here rather than in SQL.
+        # Normalize the .disabled suffix so a clean path and its disabled variant share
+        # the same per-server slot: a disabled plugin still occupies its base filename
+        # and must block a same-named install. Prefer an exact-path match so the
+        # collision guards see the row actually at the queried path rather than its
+        # (self-excluded) suffix sibling. The suffix is read in any case, so the rows
+        # that start with the clean path are matched to the slot here rather than in
+        # SQL.
         clean = strip_disabled_suffix(rel_path)
         stmt = select(ServerPluginModel).where(
             ServerPluginModel.server_id == server_id.value,
@@ -194,17 +202,21 @@ class SqlAlchemyPluginRepository(PluginRepository):
                 updated_at=plugin.updated_at,
                 mod_identifier=plugin.mod_identifier,
                 provides=plugin.provides,
+                aliases=plugin.aliases,
                 provided_versions=plugin.provided_versions,
                 dependencies=plugin.dependencies,
                 mc_versions=plugin.mc_versions,
                 side=plugin.side,
+                mod_sides=plugin.mod_sides,
                 catalog_dependencies=plugin.catalog_dependencies,
+                manifest_parser=plugin.manifest_parser,
+                previous=plugin.previous,
             )
         )
         # The UPDATE executes -- and violates uq_server_plugin_server_rel --
-        # immediately, so a racer that took the target rel_path between the use
-        # case's collision pre-check and this write surfaces here rather than at
-        # the translating commit (issue #2612).
+        # immediately, so a racer that took the target rel_path between the use case's
+        # collision pre-check and this write surfaces here rather than at the
+        # translating commit.
         try:
             await self._session.execute(stmt)
         except IntegrityError as exc:
@@ -241,8 +253,43 @@ class SqlAlchemyPluginRepository(PluginRepository):
             ServerPluginModel.sha256.is_not(None)
         )
         rows = (await self._session.execute(stmt)).scalars().all()
-        # The WHERE clause guarantees no None values; the cast satisfies mypy.
-        return {r for r in rows if r is not None}
+        # A change that is taken back needs the jar of the row before it.
+        before = ServerPluginModel.previous["row"]["sha256"].astext
+        owed = await self._session.execute(select(before).where(before.is_not(None)))
+        # The WHERE clauses guarantee no None values; the filter satisfies mypy.
+        return {r for r in (*rows, *owed.scalars()) if r is not None}
+
+    async def servers_with_owed_changes(self) -> set[ServerId]:
+        owed = ServerPluginModel.previous.is_not(None)
+        stmt = select(ServerPluginModel.server_id).where(owed).distinct()
+        return {ServerId(r) for r in (await self._session.execute(stmt)).scalars()}
+
+    async def servers_with_facts_not_by(self, parser: str) -> set[ServerId]:
+        stale = ServerPluginModel.manifest_parser.is_distinct_from(parser)
+        stmt = select(ServerPluginModel.server_id).where(stale).distinct()
+        return {ServerId(r) for r in (await self._session.execute(stmt)).scalars()}
+
+    async def update_manifest_facts(self, plugin: ServerPlugin) -> None:
+        model = ServerPluginModel
+        await self._session.execute(
+            update(model)
+            .where(
+                model.id == plugin.id.value,
+                model.sha256.is_not_distinct_from(plugin.sha256),
+                model.checksum_sha512.is_not_distinct_from(plugin.checksum_sha512),
+                model.previous.is_(None),
+            )
+            .values(
+                mod_identifier=plugin.mod_identifier,
+                provides=plugin.provides,
+                aliases=plugin.aliases,
+                provided_versions=plugin.provided_versions,
+                dependencies=plugin.dependencies,
+                mc_versions=plugin.mc_versions,
+                mod_sides=plugin.mod_sides,
+                manifest_parser=plugin.manifest_parser,
+            )
+        )
 
     async def find_catalog_provenance_by_sha512(
         self, checksum_sha512: str

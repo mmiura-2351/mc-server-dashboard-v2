@@ -43,12 +43,11 @@ class UserRepository(abc.ABC):
     async def usernames_by_id(self, user_ids: list[UserId]) -> dict[UserId, Username]:
         """Resolve ``user_ids`` to their usernames in a single indexed query.
 
-        Returns a mapping for the ids that exist; absent ids are omitted. Backs
-        the community context's user-directory seam so member listings can be
-        enriched with usernames without N+1 lookups (issue #78).
+        Returns a mapping for the ids that exist; absent ids are omitted. Other
+        contexts use it to add usernames to a listing without N+1 lookups.
         """
 
-    # The writers below are operation-specific (#3214): each persists only the
+    # The writers below are operation-specific: each persists only the
     # columns its operation owns, plus ``updated_at``, so a writer acting on a
     # stale read cannot restore columns another operation changed meanwhile (a
     # profile edit resurrecting ``active`` / ``is_platform_admin`` or an old
@@ -91,7 +90,7 @@ class UserRepository(abc.ABC):
     async def set_active(
         self, user_id: UserId, *, active: bool, updated_at: dt.datetime
     ) -> bool:
-        """Set the account lifecycle flag (issue #278); return whether a row matched."""
+        """Set the account lifecycle flag; return whether a row matched."""
 
     @abc.abstractmethod
     async def set_platform_admin(
@@ -105,34 +104,30 @@ class UserRepository(abc.ABC):
 
     @abc.abstractmethod
     async def list_page(self, *, limit: int, offset: int) -> list[User]:
-        """Return a page of users ordered by ``created_at`` (admin listing, #278)."""
+        """Return a page of users ordered by ``created_at`` (admin listing)."""
 
     @abc.abstractmethod
     async def count_all(self) -> int:
-        """Count every user row (the total for the admin listing's pagination, #278)."""
+        """Count every user row (the total for the admin listing's pagination)."""
 
     @abc.abstractmethod
     async def lock_for_bootstrap(self) -> int:
-        """Serialize the first-user bootstrap and return the current user count (#909).
+        """Serialize the first-user bootstrap and return the current user count.
 
         Takes a transaction-scoped advisory lock on a fixed key, then counts the
-        user rows under it. The empty-table case cannot be serialized by a
-        ``SELECT ... FOR UPDATE`` (there are no rows to lock), so concurrent first
-        registrations would each read a count of 0 and both auto-grant
-        platform-admin. The advisory lock makes them serialize on the same key:
-        the second transaction blocks until the first commits, then re-counts the
-        now-incremented set (1) and does not auto-grant. Exactly one user wins the
-        bootstrap grant, mirroring the FOR UPDATE last-admin guard's intent (#260).
-        The lock is released automatically when the caller's transaction ends.
+        user rows under it. Without it concurrent first registrations would each
+        read a count of 0 and all grant themselves platform admin, and an empty
+        table has no row to lock. The second transaction waits until the first
+        ends and then counts the user it committed, so exactly one user wins the
+        grant.
         """
 
     @abc.abstractmethod
     async def count_active_platform_admins(self) -> int:
-        """Count *active* platform admins (the last-active-admin invariant, #278).
+        """Count *active* platform admins.
 
         A deactivated admin cannot act, so it does not count toward the "platform
-        must keep at least one administrator" invariant that the delete /
-        deactivate / revoke guards enforce.
+        must keep at least one administrator" invariant.
         """
 
     @abc.abstractmethod
@@ -141,10 +136,10 @@ class UserRepository(abc.ABC):
 
         Returns the target as locked (``None`` if absent) and the number of
         active platform admins among the locked rows, the target included when
-        it is one. Every guard of the at-least-one-active-admin invariant (#260)
+        it is one. Every guard of the at-least-one-active-admin invariant
         -- deactivate, revoke, admin delete, self delete -- decides from this
         result, never from an earlier unlocked read: the target can be granted
-        admin, or deactivated, between such a read and the write (#3239).
+        admin, or deactivated, between such a read and the write.
 
         Lock order, the same for every caller:
 
@@ -153,7 +148,7 @@ class UserRepository(abc.ABC):
            other lock in the transaction; then, for a delete, the target's
            account write lock, exclusive, which
            :meth:`CommunityOwnership.owns_any_community` takes to decide whether
-           the target owns a community (#3217);
+           the target owns a community;
         2. the target's dependent rows: its session lock and refresh tokens (in
            the order :class:`RefreshTokenRepository` documents), then, for a
            delete, the row itself (``FOR UPDATE``) and its ``ON DELETE CASCADE``
@@ -183,8 +178,8 @@ class RefreshTokenRepository(abc.ABC):
     **Session lock.** Every write that creates a session or must also cover the
     successors of one -- a login, a rotation, a logout, a single-session or bulk
     revocation -- first takes the *session lock* of the token's owner: one
-    transaction-scoped lock per user, held until the transaction ends (issues
-    #3249, #3251, #3254). A row lock cannot do this, because a login's token and
+    transaction-scoped lock per user, held until the transaction ends.
+    A row lock cannot do this, because a login's token and
     a rotation's successor are new rows that an ``UPDATE`` which already chose
     its rows never sees. Under the lock a rotation reads its token as the
     previous holder committed it, a login reads its user as the previous holder
@@ -197,7 +192,7 @@ class RefreshTokenRepository(abc.ABC):
        (:meth:`UserRepository.lock_with_active_admins`), or the ``UPDATE`` of the
        user row itself (password change, deactivation); a deletion then takes
        its target's account write lock
-       (:meth:`CommunityOwnership.owns_any_community`, #3217);
+       (:meth:`CommunityOwnership.owns_any_community`);
     2. session locks, in ascending lock-key order when there are several
        (:meth:`lock_sessions_by_token_hashes`, :meth:`lock_sessions`;
        :meth:`revoke_by_id`, :meth:`revoke_all_for_user` and
@@ -243,7 +238,7 @@ class RefreshTokenRepository(abc.ABC):
 
     @abc.abstractmethod
     async def lock_sessions(self, user_id: UserId) -> None:
-        """Take ``user_id``'s session lock (a login, issue #3254).
+        """Take ``user_id``'s session lock, for a login.
 
         A login takes it before it re-reads its user and stores the new session,
         so a password change, deactivation or deletion of the user either
@@ -258,7 +253,7 @@ class RefreshTokenRepository(abc.ABC):
         """Set ``revoked_at`` / ``revoked_reason`` on the ``token_hash`` row.
 
         ``reason`` records *why* (a ``REVOKED_*`` code) so the reuse grace window
-        can grace only ``rotated`` predecessors (issue #369). A no-op if no such
+        can grace only ``rotated`` predecessors. A no-op if no such
         row exists; callers establish existence first.
         """
 
@@ -269,7 +264,7 @@ class RefreshTokenRepository(abc.ABC):
         """Revoke every still-active token of the rotation chain ``chain_id``.
 
         Ends one sign-in session as a whole, including a successor minted by a
-        rotation whose response has not reached the client yet (issue #3249);
+        rotation whose response has not reached the client yet;
         the user's other chains are untouched. The caller holds the owner's
         session lock (:meth:`lock_sessions_by_token_hashes`), so no successor of
         the chain is still being minted. Like :meth:`revoke_all_for_user`
@@ -280,27 +275,24 @@ class RefreshTokenRepository(abc.ABC):
 
     @abc.abstractmethod
     async def revoke_all_for_user(
-        self, user_id: UserId, *, revoked_at: dt.datetime
+        self, user_id: UserId, *, revoked_at: dt.datetime, reason: str
     ) -> None:
-        """Revoke every still-active token of ``user_id`` (family revoke).
+        """Revoke every still-active token of ``user_id``.
 
         Takes the user's session lock first, so the revocation also covers a
-        successor that a concurrent rotation is minting (issue #3251).
+        successor that a concurrent rotation is minting.
 
-        Also re-stamps any already-revoked ``'rotated'`` predecessors to
-        ``'family'``, preserving their original ``revoked_at`` via COALESCE, so
-        they are no longer eligible for the reuse grace window (issue #1960).
-
-        Stamps ``revoked_reason = 'family'`` so none of the revoked tokens is
-        graceable in the reuse window: a family revoke is the theft response (or
-        a password change / deactivate / delete), never a rotation (issue #369).
+        Stamps ``reason`` (a ``REVOKED_*`` code), so none of the revoked tokens is
+        graceable in the reuse window. Already-revoked ``'rotated'`` predecessors
+        are re-stamped to it too, keeping their ``revoked_at``, so the grace no longer
+        covers them either.
         """
 
     @abc.abstractmethod
     async def list_active_for_user(
         self, user_id: UserId, *, now: dt.datetime
     ) -> list[RefreshToken]:
-        """Return ``user_id``'s active (unrevoked, unexpired) tokens (issue #387).
+        """Return ``user_id``'s active (unrevoked, unexpired) tokens.
 
         Backs the session listing. Ordered newest-first by ``issued_at``.
         """
@@ -314,7 +306,7 @@ class RefreshTokenRepository(abc.ABC):
         revoked_at: dt.datetime,
         reason: str,
     ) -> bool:
-        """End ``user_id``'s session ``session_id`` (issues #387, #3254, #4829).
+        """End ``user_id``'s session ``session_id``.
 
         A session's id is its rotation chain's id, stable across every rotation.
         The chain is revoked as :meth:`revoke_chain` does, under ``user_id``'s
@@ -330,8 +322,8 @@ class RefreshTokenRepository(abc.ABC):
 
         ``user_id``'s rows of the chain are revoked on a miss too, as on a hit.
         A refresh that read its clock before they expired may be waiting on the
-        session lock, and must find the session ended rather than rotate it on
-        (#4829). So a miss still ends what is left of the named session: its
+        session lock, and must find the session ended rather than rotate it on.
+        So a miss still ends what is left of the named session: its
         expired tokens are stamped, and a ``'rotated'`` predecessor still inside
         the reuse grace window is re-stamped and can no longer be graced.
         Another user's rows are untouched.
@@ -347,27 +339,26 @@ class RefreshTokenRepository(abc.ABC):
         revoked_at: dt.datetime,
         reason: str,
     ) -> None:
-        """Revoke ``user_id``'s active tokens except the kept one (issue #387, #606).
+        """Revoke ``user_id``'s active tokens except the kept one.
 
         Takes the user's session lock first, like :meth:`revoke_all_for_user`.
 
-        Also re-stamps any already-revoked ``'rotated'`` predecessors to
-        ``reason``, preserving their original ``revoked_at`` via COALESCE, so
-        they are no longer eligible for the reuse grace window (mirroring the
-        ``revoke_all_for_user`` fix from issue #1960; see issue #2172).
+        Also re-stamps any already-revoked ``'rotated'`` predecessors, keeping their
+        ``revoked_at``, so the reuse grace window no longer covers them: those of the
+        ended sessions to ``reason``, and the kept session's own to
+        ``'rotated_ungraced'``, so that a reuse of one is still taken for theft.
 
         The session to keep can be identified two ways (at most one should be set):
 
-        - ``keep_token_hash`` — the hash of the refresh token the caller presented
-          (original mechanism). Only that row is spared: a successor that a
-          rotation of it minted is another row, and is revoked.
+        - ``keep_token_hash`` — the hash of the refresh token the caller
+          presented. Only that row is spared: a successor that a rotation of it
+          minted is another row, and is revoked.
         - ``keep_session_id`` — the id of the session to spare, its rotation
-          chain's (issues #606, #4829), usable by clients that know their
-          session id but cannot present the refresh token (e.g. the SPA whose
-          cookie is ``/api/auth``-confined). The whole chain is spared, tokens a
-          rotation minted after the listing included (issue #4534). A chain
-          that is not the user's matches none of their rows, so it spares
-          nothing.
+          chain's, for clients that know their session id but cannot present the
+          refresh token (the SPA, whose cookie is confined to ``/api/auth``). The
+          chain's active tokens are spared, one a rotation minted after the listing
+          included. A chain that is not the user's matches none of their rows, so
+          it spares nothing.
 
         With both ``None`` no row is spared (the caller could not identify its
         current session).
@@ -375,7 +366,7 @@ class RefreshTokenRepository(abc.ABC):
 
     @abc.abstractmethod
     async def delete_expired(self, *, now: dt.datetime, limit: int) -> int:
-        """Delete at most ``limit`` tokens with ``expires_at <= now`` (#4829).
+        """Delete at most ``limit`` tokens with ``expires_at <= now``.
 
         Revoked or not: every reader treats such a token as unknown. Refresh and
         restore refuse it, logout and a superseded cookie revoke nothing for it,

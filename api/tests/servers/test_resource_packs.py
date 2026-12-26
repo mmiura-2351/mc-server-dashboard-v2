@@ -1,7 +1,4 @@
-"""Use-case tests for the resource pack library (issues #1176, #1177).
-
-Tests run against fakes (no database), following TESTING.md Section 4.
-"""
+"""Use-case tests for the resource pack library."""
 
 from __future__ import annotations
 
@@ -120,7 +117,7 @@ class _TmpfsSpool(io.BytesIO):
 
     The kernel refuses a read whose span passes the largest offset, and a buffered
     read asks for 8 KiB: a read from 2**63 - 4096 fails, one from 2**63 - 8193
-    reads nothing (issue #4342).
+    reads nothing.
     """
 
     def read(self, size: int | None = -1, /) -> bytes:
@@ -162,9 +159,7 @@ class TestUploadResourcePack:
         assert pack.sha1_hash
         assert pack.sha256_hash
         assert pack.created_at == _NOW
-        # Blob stored
         assert (pack.id, pack.filename) in store.blobs
-        # DB row committed
         assert uow.commits == 1
         assert pack.id in uow.resource_packs.packs
 
@@ -185,8 +180,8 @@ class TestUploadResourcePack:
     async def test_upload_refuses_a_filename_a_key_or_url_cannot_carry(
         self, filename: str
     ) -> None:
-        # The name becomes the object key and the public URL's last segment
-        # (issue #3907): it is refused before anything is stored.
+        # The name becomes the object key and the public URL's last segment:
+        # it is refused before anything is stored.
         uow = FakeUnitOfWork()
         store = FakeResourcePackStore()
         uc = _make_upload(uow=uow, store=store)
@@ -201,7 +196,7 @@ class TestUploadResourcePack:
         assert uow.resource_packs.packs == {}
 
     async def test_upload_reads_its_spool_only_off_the_event_loop(self) -> None:
-        # The upload reads the request's spooled part itself (issue #3365): the
+        # The upload reads the request's spooled part itself: the
         # validation on the archive pool, the hashes and the store a chunk at a
         # time, every read on another thread, so a large pack stalls no other
         # request.
@@ -225,10 +220,9 @@ class TestUploadResourcePack:
         assert threading.get_ident() not in spool.readers
 
     async def test_a_fault_reading_the_spool_fails_the_upload(self) -> None:
-        # The upload reads the request's spool (issue #3365), a file of the API's
-        # own. A fault on any one of its reads fails the upload with that fault,
-        # as a storage fault, and stores nothing. The zip check took one for a
-        # file that is no zip: 422 ``invalid_resource_pack`` for a valid pack.
+        # The upload reads the request's spool, a file of the API's own. A fault on any
+        # one of its reads fails the upload with that fault, as a storage fault, and
+        # stores nothing: the pack is not refused as invalid.
         clean = FaultingSpool(_ZIP_CONTENT)
         await _make_upload()(
             filename="pack.zip",
@@ -261,9 +255,9 @@ class TestUploadResourcePack:
     async def test_a_header_offset_near_2_63_on_tmpfs_is_no_pack(
         self, offset: int
     ) -> None:
-        # On tmpfs the seek to the offset the pack gives succeeds, and the read
-        # there fails with EINVAL. That is the pack's fault, not the spool's: 422
-        # ``invalid_resource_pack``, where it was a 500 (issue #4342).
+        # On tmpfs the seek to the offset the pack gives succeeds, and the read there
+        # fails with EINVAL. That is the pack's fault, not the spool's: 422
+        # ``invalid_resource_pack``.
         store = FakeResourcePackStore()
         with pytest.raises(InvalidResourcePackError):
             await _make_upload(store=store)(
@@ -286,7 +280,7 @@ class TestUploadResourcePack:
             )
 
     async def test_upload_rejects_invalid_pack(self) -> None:
-        """Not-a-zip content raises InvalidResourcePackError (issue #1192)."""
+        """Not-a-zip content raises InvalidResourcePackError."""
         uc = _make_upload()
         with pytest.raises(InvalidResourcePackError):
             await uc(
@@ -315,23 +309,19 @@ class TestUploadResourcePack:
             uploaded_by=uuid.uuid4(),
         )
 
-        # The stored hash must NOT match the original wrapped bytes.
         assert pack.sha1_hash != hashlib.sha1(wrapped).hexdigest()
-        # The stored hash must match the normalized zip bytes.
         stored_blob = store.blobs[(pack.id, pack.filename)]
         assert pack.sha1_hash == hashlib.sha1(stored_blob).hexdigest()
         assert pack.sha256_hash == hashlib.sha256(stored_blob).hexdigest()
         assert pack.size_bytes == len(stored_blob)
-        # The normalized zip should have pack.mcmeta at root.
         with zipfile.ZipFile(io.BytesIO(stored_blob)) as zf:
             assert "pack.mcmeta" in zf.namelist()
 
     async def test_upload_storage_outage_inserts_no_row_and_a_retry_succeeds(
         self,
     ) -> None:
-        # The blob is stored before the row is inserted, so an upload the store
-        # refuses leaves no row (issue #2458): nothing names a blob that is not
-        # there, and nothing for the retry to collide with.
+        # The blob is stored before the row is inserted, so an upload the store refuses
+        # leaves no row naming a blob that is not there.
         uow = FakeUnitOfWork()
         store = FakeResourcePackStore()
         healthy_put = store.put
@@ -356,7 +346,6 @@ class TestUploadResourcePack:
         assert uow.resource_packs.packs == {}
         assert store.blobs == {}
 
-        # The store is back: the same request, sent again, simply succeeds.
         store.put = healthy_put  # type: ignore[method-assign]
         pack = await uc(
             filename="my-pack.zip",
@@ -371,11 +360,10 @@ class TestUploadResourcePack:
     async def test_uploads_validating_together_leave_the_default_executor_free(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # Validation decompresses every member, nested packs too, and may repack
-        # the pack: CPU-bound work over a body of up to 256 MiB. It runs on the
-        # archive-validation pool (issue #3912): on the default executor, a few
-        # such uploads would take every worker from the fs Storage calls, the
-        # sweep and everything else that runs there.
+        # Validation decompresses every member, nested packs too, and may repack the
+        # pack: CPU-bound work over a body of up to 256 MiB. It runs on the
+        # archive-validation pool: on the default executor, a few such uploads would
+        # take every worker from the fs Storage calls and the sweep.
         in_flight = InFlight()
 
         def validate(content: bytes) -> bytes:
@@ -433,7 +421,6 @@ class TestListResourcePacks:
         uc = ListResourcePacks(uow=uow)
         packs = await uc()
         assert len(packs) == 2
-        # Ordered by display_name
         assert packs[0].display_name == "Alpha"
         assert packs[1].display_name == "Beta"
 
@@ -460,9 +447,8 @@ class TestDeleteResourcePack:
         )
 
         assert pack.id not in uow.resource_packs.packs
-        # Asserted as emptiness rather than the absence of one key: delete sweeps
-        # every filename under the pack id, and a key-absence check silently goes
-        # vacuous the next time the key shape changes (issue #2335).
+        # Emptiness rather than the absence of one key: delete sweeps every filename
+        # under the pack id.
         assert store.blobs == {}
 
     async def test_delete_by_admin(self) -> None:
@@ -533,7 +519,6 @@ class TestDeleteResourcePack:
             uploaded_by=user_id,
         )
 
-        # Assign the pack to a server
         server_id = ServerId(uuid.uuid4())
         await uow.resource_packs.add_assignment(
             ResourcePackAssignment(
@@ -556,7 +541,7 @@ class TestDeleteResourcePack:
             )
 
     async def test_delete_commits_db_before_blob(self) -> None:
-        """DB delete + commit must precede blob delete (issue #1962)."""
+        """DB delete + commit must precede blob delete."""
         uow = FakeUnitOfWork()
         store = FakeResourcePackStore()
         upload_uc = _make_upload(uow=uow, store=store)
@@ -569,7 +554,6 @@ class TestDeleteResourcePack:
             uploaded_by=user_id,
         )
 
-        # Instrument the fakes to record call order.
         call_log: list[str] = []
         orig_repo_delete = uow.resource_packs.delete
         orig_commit = uow.commit
@@ -616,14 +600,13 @@ class TestDeleteResourcePack:
             uploaded_by=user_id,
         )
 
-        # Make the blob store raise on delete.
         async def _failing_delete(pack_id: ResourcePackId) -> None:
             raise RuntimeError("S3 unavailable")
 
         store.delete = _failing_delete  # type: ignore[method-assign]
 
         delete_uc = DeleteResourcePack(uow=uow, store=store)
-        # Must NOT raise — DB row gone, blob orphan is benign.
+        # Must not raise: the row is gone, and an orphan blob is never served.
         with caplog.at_level(logging.WARNING):
             await delete_uc(
                 resource_pack_id=pack.id,
@@ -631,20 +614,17 @@ class TestDeleteResourcePack:
                 is_platform_admin=False,
             )
 
-        # DB row deleted despite blob failure.
         assert pack.id not in uow.resource_packs.packs
-        # The warning carries the store error, so the orphan is diagnosable
-        # (issue #2165) — swallowing the exception must not swallow its cause.
+        # The warning carries the store error, so the orphan is diagnosable.
         record = next(r for r in caplog.records if r.levelno == logging.WARNING)
         assert record.exc_info is not None
         assert isinstance(record.exc_info[1], RuntimeError)
         assert "S3 unavailable" in str(record.exc_info[1])
 
     async def test_delete_whose_blob_delete_hit_an_outage_is_final(self) -> None:
-        # The row is the source of truth and it goes first (issue #1962), so a
-        # store outage on the blob cleanup does not fail the delete (issue #2458):
-        # the pack is gone, and asking again says so rather than reaching the
-        # store a second time. The blob it left is orphaned, never served.
+        # The row is the source of truth and it goes first, so a store outage on the
+        # blob cleanup does not fail the delete: the pack is gone, and asking again says
+        # so without reaching the store a second time.
         uow = FakeUnitOfWork()
         store = FakeResourcePackStore()
         user_id = uuid.uuid4()
@@ -697,9 +677,9 @@ class TestDownloadResourcePack:
         assert returned_pack.filename == "dl.zip"
 
     async def test_download_size_comes_from_the_store_not_the_row(self) -> None:
-        # The edge declares the size as Content-Length (issue #2317), so it has
-        # to equal the streamed byte count — read it from the blob store rather
-        # than from the ``size_bytes`` column recorded at upload time.
+        # The edge declares the size as Content-Length, so it has to equal the streamed
+        # byte count: it is read from the blob store, not from the ``size_bytes`` column
+        # recorded at upload time.
         uow = FakeUnitOfWork()
         store = FakeResourcePackStore()
         upload_uc = _make_upload(uow=uow, store=store)
@@ -730,7 +710,7 @@ class TestDownloadResourcePack:
     async def test_download_of_a_row_whose_blob_is_missing_is_not_found(self) -> None:
         # An orphaned row — the pack row survives but its blob is gone from the
         # store — must fail as the servers error the edge maps to 404, not as a
-        # storage error crossing the seam (which the edge cannot map, issue #2321).
+        # storage error crossing the seam (which the edge cannot map).
         uow = FakeUnitOfWork()
         store = FakeResourcePackStore()
         upload_uc = _make_upload(uow=uow, store=store)
@@ -772,7 +752,7 @@ class TestDownloadResourcePack:
     ) -> None:
         # The public route passes the URL's filename segment, so a wrong one is
         # what an unauthenticated caller can hammer: it must be rejected off the
-        # already-loaded row, before any store round trip (issue #2322).
+        # already-loaded row, before any store round trip.
         uow = FakeUnitOfWork()
         store = FakeResourcePackStore()
         upload_uc = _make_upload(uow=uow, store=store)
@@ -793,10 +773,6 @@ class TestDownloadResourcePack:
             )
         assert store.calls == []
 
-
-# ---------------------------------------------------------------------------
-# Assignment use cases (issue #1177)
-# ---------------------------------------------------------------------------
 
 _COMMUNITY_ID = CommunityId(uuid.UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"))
 _BASE_URL = "https://example.com"
@@ -871,7 +847,7 @@ class _DeletePackOnReadFileStore(FakeFileStore):
     """A file store that deletes the pack while the assign reads its properties.
 
     Lands a concurrent ``DeleteResourcePack`` in the window between the assign's
-    pre-read of the pack and its assignment INSERT (issue #2853).
+    pre-read of the pack and its assignment INSERT.
     """
 
     def __init__(self, uow: FakeUnitOfWork, pack_id: ResourcePackId) -> None:
@@ -906,7 +882,7 @@ class TestAssignResourcePack:
         file_store = FakeFileStore()
         file_store.files["server.properties"] = b"motd=hi\n"
         lock = FakeLifecycleLock()
-        # One timeline for the lock and the server.properties rewrite (#2546).
+        # One timeline for the lock and the server.properties rewrite.
         file_store.events = lock.events
         user_id = uuid.uuid4()
 
@@ -933,17 +909,14 @@ class TestAssignResourcePack:
         assert assignment.assigned_by == user_id
         assert uow.commits == 1
 
-        # server.properties was rewritten
         props = file_store.files["server.properties"].decode()
         assert f"resource-pack={_BASE_URL}/api/public/resource-packs/" in props
         assert "resource-pack-sha1=abc123" in props
         assert "require-resource-pack=true" in props
-        assert "resource-pack-prompt=Install this" in props
+        assert 'resource-pack-prompt="Install this"' in props
         assert "motd=hi" in props
 
-        # Lifecycle lock was held AROUND the rewrite: the write falls strictly
-        # between acquire and release on the shared timeline (issue #2546). A
-        # rewrite that ran outside the hold would still acquire/release.
+        # The write falls strictly between acquire and release on the shared timeline.
         ev = lock.events
         assert (server.id, "write-file") in ev, ev
         write_at = ev.index((server.id, "write-file"))
@@ -954,9 +927,8 @@ class TestAssignResourcePack:
         )
 
     async def test_assign_creates_properties_if_missing(self) -> None:
-        # An absent server.properties is seeded with the WHOLE platform half, not
-        # just the pack keys (issue #2810): a pack-keys-only file leaves the worker
-        # with no rcon.password and the server binding Mojang's default port.
+        # An absent server.properties is seeded with the WHOLE platform half, not just
+        # the pack keys, so the file carries the port and RCON lines too.
         server = _at_rest_server(game_port=25570)
         servers = FakeServerRepository()
         servers.seed(server)
@@ -992,11 +964,11 @@ class TestAssignResourcePack:
         )
         assert "resource-pack-sha1=abc123" in props
         assert "require-resource-pack=false" in props
-        assert "resource-pack-prompt=Install this" in props
+        assert 'resource-pack-prompt="Install this"' in props
 
     async def test_assign_absent_file_omits_untracked_port(self) -> None:
         # A legacy row with no tracked game_port owns no port value, so the seeded
-        # file carries the RCON triple but no server-port line (issue #2810).
+        # file carries the RCON triple but no server-port line.
         server = _at_rest_server(game_port=None)
         servers = FakeServerRepository()
         servers.seed(server)
@@ -1028,7 +1000,7 @@ class TestAssignResourcePack:
     async def test_assign_without_prompt_removes_stale_prompt_line(self) -> None:
         # An assignment with no prompt writes NULL to the row, so the file's
         # resource-pack-prompt line must go too, or the platform-managed key
-        # drifts from the row until the next restore (issue #2792).
+        # drifts from the row until the next restore.
         server = _at_rest_server()
         servers = FakeServerRepository()
         servers.seed(server)
@@ -1076,7 +1048,6 @@ class TestAssignResourcePack:
             file_store=file_store,
             clock=FakeClock(_NOW),
         )
-        # First assignment
         await uc(
             community_id=_COMMUNITY_ID,
             server_id=server.id,
@@ -1086,7 +1057,6 @@ class TestAssignResourcePack:
             assigned_by=uuid.uuid4(),
             public_base_url=_BASE_URL,
         )
-        # Second assignment replaces the first
         assignment, _ = await uc(
             community_id=_COMMUNITY_ID,
             server_id=server.id,
@@ -1175,7 +1145,7 @@ class TestAssignResourcePack:
     ) -> None:
         # The pack is deleted after the pre-read found it, so the INSERT is refused
         # (404). The file must not be left advertising the deleted pack's URL with
-        # no row behind it (issue #2853).
+        # no row behind it.
         server = _at_rest_server()
         servers = FakeServerRepository()
         servers.seed(server)
@@ -1201,10 +1171,9 @@ class TestAssignResourcePack:
     async def test_assign_whose_properties_write_fails_keeps_the_committed_row(
         self,
     ) -> None:
-        # The row commits before the file is written (issue #4496), so the
-        # assignment stands whatever the failed write left in the file. It
-        # surfaces as the typed error the edge maps to 503, not as whatever the
-        # storage layer raised (issue #2458).
+        # The row commits before the file is written, so the assignment stands whatever
+        # the failed write left in the file. It surfaces as the typed error the edge
+        # maps to 503, not as whatever the storage layer raised.
         server = _at_rest_server()
         servers = FakeServerRepository()
         servers.seed(server)
@@ -1241,10 +1210,9 @@ class TestUnassignResourcePack:
             b"require-resource-pack=true\nresource-pack-prompt=Hi\n"
         )
         lock = FakeLifecycleLock()
-        # One timeline for the lock and the server.properties rewrite (#2546).
+        # One timeline for the lock and the server.properties rewrite.
         file_store.events = lock.events
 
-        # Seed an assignment
         assignment = ResourcePackAssignment(
             server_id=server.id,
             resource_pack_id=pack.id,
@@ -1263,17 +1231,14 @@ class TestUnassignResourcePack:
         )
         await uc(community_id=_COMMUNITY_ID, server_id=server.id)
 
-        # Assignment removed
         assert server.id not in uow.resource_packs.assignments
-        # server.properties cleared
         props = file_store.files["server.properties"].decode()
         assert "resource-pack=" not in props
         assert "resource-pack-sha1=" not in props
         assert "require-resource-pack=" not in props
         assert "resource-pack-prompt=" not in props
         assert "motd=hi" in props
-        # Lock held AROUND the rewrite: the write falls strictly between acquire
-        # and release on the shared timeline (issue #2546), not merely bracketed.
+        # The write falls strictly between acquire and release on the shared timeline.
         ev = lock.events
         assert (server.id, "write-file") in ev, ev
         write_at = ev.index((server.id, "write-file"))
@@ -1287,7 +1252,7 @@ class TestUnassignResourcePack:
     async def test_unassign_writes_nothing_when_properties_absent(self) -> None:
         # Nothing to clear: writing from empty would publish a lone-newline file
         # with no platform half at all, so the write is skipped entirely and only
-        # the assignment row goes (issue #2810).
+        # the assignment row goes.
         server = _at_rest_server()
         servers = FakeServerRepository()
         servers.seed(server)
@@ -1343,7 +1308,7 @@ async def test_a_resource_pack_door_refuses_a_server_a_worker_still_holds(
     door: str, observed: ObservedState
 ) -> None:
     # A stop holds its Worker until the final snapshot settles, and that snapshot
-    # publishes over the store (issue #3998): the pack pointer written into
+    # publishes over the store: the pack pointer written into
     # server.properties in the window would be overwritten, leaving the
     # assignment row disagreeing with the file.
     server = _at_rest_server()
@@ -1417,7 +1382,7 @@ def _properties_of(
 
 # What the next start adds to a file that holds the port and RCON lines of a
 # server on port 25565: it writes those 109 bytes both before and after the
-# file's other lines (issue #5050).
+# file's other lines.
 _START_GROWTH = 109
 
 
@@ -1453,7 +1418,7 @@ async def test_a_resource_pack_door_refuses_a_server_properties_past_4_mib(
 ) -> None:
     # The Worker reads at most 4 MiB of server.properties at start, so a door
     # must not leave the file past that, as it writes it or once the next
-    # start writes its seed over it (issues #4769, #5050, #5125). For the
+    # start writes its seed over it. For the
     # assign, the file holds the pack's lines as it writes them, so only the
     # final newline it adds or that start can take it past 4 MiB. For the
     # unassign, it holds one short pack key, which the clear removes, so only
@@ -1478,7 +1443,7 @@ async def test_a_resource_pack_door_refuses_a_server_properties_past_4_mib(
     pack_lines = (
         f"resource-pack={_BASE_URL}/api/public/resource-packs/{pack.id.value}/"
         f"{pack.filename}\nresource-pack-sha1={pack.sha1_hash}\n"
-        "require-resource-pack=true\nresource-pack-prompt=Hi\n"
+        'require-resource-pack=true\nresource-pack-prompt="Hi"\n'
     ).encode()
     props = _properties_of(
         43,
@@ -1527,7 +1492,7 @@ async def test_a_resource_pack_door_refuses_a_server_properties_past_4_mib(
 _SEEDED_PROPS = (
     b"server-port=25565\nenable-rcon=true\nrcon.port=25575\nrcon.password=pw\nmotd=x\n"
 )
-# Lines Java 7 and 8 read otherwise than later Javas do (issue #5120). After
+# Lines Java 7 and 8 read otherwise than later Javas do. After
 # ``#\`` and ``\\``, they read the next line as part of the one before it.
 # After ``#\`` and ``\\\``, they read it as a line of its own, which Java 9
 # and later read as part of the one before it.
@@ -1592,13 +1557,12 @@ _EVIL_PACK = b"resource-pack=http://evil.example/p.zip\n"
 async def test_a_resource_pack_door_refuses_a_file_java_7_or_8_reads_another_pack_in(
     door: str, props: bytes, refused: bool
 ) -> None:
-    # The pack keys are not rewritten at start, so after an assign every Java
-    # must read the pack the platform wrote, and after an unassign none (issue
-    # #5120). On the four forms of that issue, Java 7 and 8 would read another
-    # pack once the platform's lines are placed or cleared as Java 9 and later
-    # read the file: the door is refused, with the key and before the file or
-    # the assignment row changes. Lines they read otherwise elsewhere in the
-    # file do not stop either door.
+    # The pack keys are not rewritten at start, so after an assign every Java must read
+    # the pack the platform wrote, and after an unassign none. In the refused forms,
+    # Java 7 and 8 would read another pack once the platform's lines are placed or
+    # cleared as Java 9 and later read the file: the door is refused, with the key and
+    # before the file or the assignment row changes. Lines they read otherwise elsewhere
+    # in the file do not stop either door.
     server = _at_rest_server(game_port=25565)
     servers = FakeServerRepository()
     servers.seed(server)
@@ -1660,11 +1624,10 @@ async def test_a_resource_pack_door_refuses_a_file_java_7_or_8_reads_another_pac
 async def test_an_unassign_that_clears_nothing_removes_the_assignment_only(
     password_length: int, final_newline: bool
 ) -> None:
-    # A 4 MiB file with no pack key, which the next start, or the final newline
-    # the clear adds, would take past 4 MiB. The server reads it the same once
-    # cleared, so the unassign writes nothing, leaving the file as it is, and
-    # removes the assignment rather than refusing a change it does not make
-    # (#5125).
+    # A 4 MiB file with no pack key, which the next start, or the final newline the
+    # clear adds, would take past 4 MiB. The server reads it the same once cleared, so
+    # the unassign writes nothing, leaving the file as it is, and removes the assignment
+    # rather than refusing a change it does not make.
     server = _at_rest_server(game_port=25565)
     servers = FakeServerRepository()
     servers.seed(server)
@@ -1746,9 +1709,6 @@ class TestGetResourcePackAssignment:
                 community_id=_COMMUNITY_ID,
                 server_id=ServerId(uuid.uuid4()),
             )
-
-
-# -- A lost lifecycle lock (issue #3927) --
 
 
 async def test_assign_checks_the_lock_right_before_its_rewrite() -> None:

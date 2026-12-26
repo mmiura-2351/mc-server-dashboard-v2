@@ -1,4 +1,4 @@
-"""A hanging backup size probe keeps no pool connection checked out (#4107).
+"""A hanging backup size probe keeps no pool connection checked out.
 
 The backup listing sizes a legacy NULL-size row with a storage HEAD, which can
 take as long as the store's timeouts and retries allow. The real unit of work's

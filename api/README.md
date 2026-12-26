@@ -119,7 +119,8 @@ api/
 │   ├── core/                      # bounded context: health + infra
 │   │   ├── domain/ application/   # pure core + use cases (Ports only)
 │   │   └── adapters/ api/         # DB adapter + HTTP router
-│   ├── identity/ community/ servers/ fleet/ versions/ audit/ storage/   # bounded contexts, same quadrants
+│   ├── identity/ community/ servers/ fleet/ versions/ audit/   # bounded contexts, same quadrants
+│   ├── storage/                   # bounded context: domain/ adapters/ and integrity/ (archive/region probes)
 │   └── dataplane/api/             # the API-terminated HTTP data plane (transfers); api quadrant only
 ├── src/mcsd/                      # generated control-plane stubs (do not edit)
 ├── migrations/                    # Alembic env + versions
@@ -132,7 +133,14 @@ the repo root (see [`../proto/README.md`](../proto/README.md)). It is excluded
 from the ruff/mypy gates as machine-generated code.
 
 Import-direction contracts (import-linter, configured in `pyproject.toml`)
-enforce the Hexagonal dependency rules from ARCHITECTURE.md Section 2.2: per
-context `domain` imports nothing internal, `application` depends only on
-`domain`, `adapters` are not imported by `domain`/`application`, and adapters are
-bound to Ports only in the wiring module (`dependencies.py`).
+check part of the dependency rules in ARCHITECTURE.md Section 2.2. Each context
+with a `domain` and an `application` has a layered contract
+(`domain ← application ← api`), a contract that keeps its own `adapters` out of
+its `domain` and `application`, and one that keeps that `domain` and
+`application` from importing another context (the `servers` one leaves out
+`audit`). One more contract keeps every context's `domain` and `application`
+from importing a root-level module other than the shared helpers that
+Section 2.2 names. The contracts let `api` and `adapters` import another
+context, and let `api` import `adapters`. How `storage` and `dataplane` differ,
+and what no contract checks, are in
+[`../docs/dev/DEVELOPMENT.md`](../docs/dev/DEVELOPMENT.md) Section 5.

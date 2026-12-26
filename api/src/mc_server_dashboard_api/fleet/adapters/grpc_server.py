@@ -1,4 +1,4 @@
-"""The control-plane gRPC server: hosts ``WorkerService.Session`` (Section 5.1).
+"""The control-plane gRPC server: hosts ``WorkerService.Session``.
 
 This is the edge adapter for the API↔Worker control plane. It implements the
 single bidirectional RPC and enforces the stream lifecycle from
@@ -10,7 +10,7 @@ CONTROL_PLANE.md Section 4:
    message is processed.
 2. **Register first.** The first ``WorkerMessage`` MUST carry ``Register``
    (FR-WRK-1); anything else aborts with ``FAILED_PRECONDITION``. The wait for
-   it is bounded (issue #1700): a client that connects and sends nothing is
+   it is bounded: a client that connects and sends nothing is
    aborted with ``DEADLINE_EXCEEDED``. On success the Worker is added to the
    :class:`WorkerRegistry` and the API replies
    ``RegisterAck{heartbeat_interval}``.
@@ -29,10 +29,7 @@ CONTROL_PLANE.md Section 4:
    Worker is marked offline and its servers' observed state set to ``unknown``
    (FR-WRK-4).
 
-Only this module (and the wiring layer) touches grpcio; the domain and
-application layers stay transport-free (ARCHITECTURE.md Section 2.1). The
-generated stubs are excluded from strict typing (pyproject ``[tool.mypy]``), so
-the few interactions with them are annotated pragmatically.
+The domain and application layers stay transport-free (ARCHITECTURE.md Section 2.1).
 """
 
 from __future__ import annotations
@@ -84,7 +81,7 @@ _LOG = logging.getLogger(__name__)
 
 # Map the wire observed-state enum onto the sink's state string (CONTROL_PLANE.md
 # Section 6). Every documented state has an entry, including SERVER_STATE_UNKNOWN
-# (issue #2474) — a Worker that cannot confirm an instance's fate asserts unknown
+# — a Worker that cannot confirm an instance's fate asserts unknown
 # rather than guessing, and dropping that report would leave the row asserting a
 # staler state as fact. UNSPECIFIED alone has no mapping and is dropped: it is the
 # proto zero value, never something a well-behaved Worker sends deliberately.
@@ -99,7 +96,7 @@ _STATE_BY_PROTO: dict[int, str] = {
 }
 
 # Map the wire crash reason onto the name the status frame carries (CONTROL_PLANE.md
-# Section 6, issue #1093). UNSPECIFIED — an unclassified crash, any other state, or
+# Section 6). UNSPECIFIED — an unclassified crash, any other state, or
 # a value from a newer Worker this API does not know — is the empty string.
 _CRASH_REASON_BY_PROTO: dict[int, str] = {
     pb.CRASH_REASON_FORGE_INSTALL_FAILED: "forge_install_failed",
@@ -122,41 +119,41 @@ _BEARER_PREFIX = "Bearer "
 _HEARTBEAT_INTERVAL_DIVISOR = 3
 
 # Cap on consecutive per-message handler failures before the session is treated
-# as terminal (issue #807). The per-message log-and-continue (issue #776)
+# as terminal. The per-message log-and-continue
 # contains a single bad event, but an unbounded skip keeps the session alive
 # against a permanently poisoned sink: every StatusChange is discarded while the
 # worker stays "online". After this many consecutive failures, letting the next
 # one propagate ends the session, which marks the worker disconnected. The
 # counter resets on any successful handle. A database outage is not such a
-# failure: its message is held and retried instead (issue #3614), since ending
+# failure: its message is held and retried instead, since ending
 # the session would only lose the report.
 _MAX_CONSECUTIVE_HANDLER_FAILURES = 5
 
-# Backoff between the retries of a message held through a database outage
-# (issue #3614): it doubles from the first value up to the cap. The hold itself
+# Backoff between the retries of a message held through a database outage:
+# it doubles from the first value up to the cap. The hold itself
 # has no time budget; it ends when the message is applied or the session ends.
 _HOLD_RETRY_INITIAL_SECONDS = 0.5
 _HOLD_RETRY_MAX_SECONDS = 10.0
 
-# The least time between two WARNINGs of one hold (issue #4216). Past the one at
+# The least time between two WARNINGs of one hold. Past the one at
 # its start, a hold whose retries keep failing says so again once this has
 # passed, so the logs show a Worker's reports stuck for minutes.
 _HOLD_WARNING_INTERVAL = dt.timedelta(minutes=1)
 
-# How long a message's first attempt may run before its hold starts (issue
-# #4042). A database that stopped answering fails a statement only at the
-# driver's bound, ``database.statement_timeout_seconds``, while a busy log stream
-# fills the queue within about a second; the reader then stops, and the session
+# How long a message's first attempt may run before its hold starts.
+# A database that stopped answering fails a statement only at the
+# driver's bound, ``database.statement_timeout_seconds``, while a busy log stream fills
+# the queue long before that; the reader then stops, and the session
 # ends 10 s later when the Worker's send stalls, or once the heartbeats lapse. So
 # the hold, and its purge of the queue, starts at this deadline, under a third of
 # the Worker's limit, while the attempt goes on: cancelling it could abandon a
-# commit that still lands, which the retry would then apply a second time (review
-# r1 of #4049). The driver's bounds end the attempt.
+# commit that still lands, which the retry would then apply a second time. The driver's
+# bounds end the attempt.
 _FIRST_ATTEMPT_TIMEOUT_SECONDS = 3.0
 
 # How long a registration's database work may run before its RegisterAck: the
-# assignment rebuild, the repeat of the previous session's mark-unknown (issue
-# #3745) and the held-server lookup, together (issue #4050). The driver's
+# assignment rebuild, the repeat of the previous session's mark-unknown
+# and the held-server lookup, together. The driver's
 # statement bound is past the Worker's 30 s wait for the ack, after which it
 # re-registers and starts the same stalled work again. So the work is cancelled at
 # this deadline, a third of that wait: a rebuild or a repeated mark ends the
@@ -167,22 +164,22 @@ _FIRST_ATTEMPT_TIMEOUT_SECONDS = 3.0
 # of a later session, so it overwrites none. A statement cancelled on a stalled
 # connection returns once SQLAlchemy has given that connection 2 s to close, so
 # the answer leaves within 12 s. The teardown of a refused registration bounds its
-# mark-unknown write by the same value (issue #4091). That cancel abandons a
+# mark-unknown write by the same value. That cancel abandons a
 # write the same way, and the teardown logs it as abandoned.
 _REGISTRATION_DATABASE_TIMEOUT_SECONDS = 10.0
 
 # Backpressure limit on the queue between the inbound reader task and the
-# processor task (issue #1698). Heartbeats bypass this queue entirely. Every
+# processor task. Heartbeats bypass this queue entirely. Every
 # other message is queued in arrival order: StatusChange and CommandResult,
 # which are DB-bound, and log lines and metrics, which are only relayed but
 # keep their place relative to status frames. While a message is held
 # through a database outage, the log lines and metrics read are dropped
-# instead, and those already queued are purged as the hold starts (issue
-# #4028). A bounded queue keeps a burst from consuming unbounded memory; the
+# instead, and those already queued are purged as the hold starts.
+# A bounded queue keeps a burst from consuming unbounded memory; the
 # size is generous enough that a healthy processor never blocks the reader.
 _INBOUND_QUEUE_MAXSIZE = 1024
 
-# A queued message, with the instant the reader read it (issue #4118).
+# A queued message, with the instant the reader read it.
 _Received = tuple[pb.WorkerMessage, dt.datetime]
 
 _DRIVER_BY_KIND: dict[int, DriverKind] = {
@@ -196,8 +193,8 @@ _LOG_STREAM_BY_PROTO: dict[int, str] = {
     pb.LOG_STREAM_STDERR: "stderr",
 }
 
-# Bound on the wait for the first (Register) message after the stream opens
-# (issue #1700). A healthy Worker sends Register immediately on connect, so a
+# Bound on the wait for the first (Register) message after the stream opens.
+# A healthy Worker sends Register immediately on connect, so a
 # credentialed client that connects and then sends nothing is broken or hostile;
 # without a deadline each such connect parks a servicer coroutine forever (the
 # liveness watchdog is only armed after registration, and gRPC keepalive detects
@@ -209,17 +206,17 @@ _REGISTRATION_TIMEOUT_SECONDS = 10.0
 # Server-side gRPC keepalive: transport-level dead-peer detection. The server
 # sends HTTP/2 PINGs at heartbeat_timeout intervals; if the peer does not ACK
 # within _KEEPALIVE_TIMEOUT_MS, the transport closes and the Session teardown
-# fires mark_worker_servers_unknown (issue #1600).
+# fires mark_worker_servers_unknown.
 _KEEPALIVE_TIMEOUT_MS = 20_000
 
-# Shutdown budget for the Session teardowns (issue #3555): the wait for every
+# Shutdown budget for the Session teardowns: the wait for every
 # handler to reach its teardown and for those teardowns to finish. A normal
 # mark-unknown write takes milliseconds, so this is still wide headroom; past it
 # the drain cancels what is left. The engine's statement bound,
 # ``database.statement_timeout_seconds``, is far longer, so without this a held
 # row lock would block shutdown for minutes. It is this short so that the API's
 # shutdown fits Docker's 10 s stop default, since the api service has no
-# stop_grace_period (issue #4185): this 1 s and the settle's 2 s follow up to 5 s
+# stop_grace_period: this 1 s and the settle's 2 s follow up to 5 s
 # for a backup the schedule drain cancels, which leaves 2 s for uvicorn's own
 # steps and a margin (CONFIGURATION.md Section 5.14).
 _TEARDOWN_DRAIN_SECONDS = 1.0
@@ -231,8 +228,8 @@ _TEARDOWN_DRAIN_SECONDS = 1.0
 _TEARDOWN_SETTLE_SECONDS = 2.0
 
 # Floor on how often the server accepts client keepalive PINGs. The Worker
-# dials with client-side keepalive (Time=20s, worker/cmd/worker/main.go, issue
-# #1709), and C-core's default ping-strike enforcement (min interval 5 min,
+# dials with client-side keepalive (Time=20s, worker/cmd/worker/main.go), and C-core's
+# default ping-strike enforcement (min interval 5 min,
 # max 2 strikes) would answer that cadence with GOAWAY ENHANCE_YOUR_CALM,
 # because the API->Worker direction is mostly idle so the pings arrive
 # "without data". Half the Worker's cadence leaves margin for timing skew.
@@ -248,9 +245,9 @@ def _keepalive_options(heartbeat_timeout: dt.timedelta) -> list[tuple[str, int]]
         # Required: the default of 2 stops PINGs after 2 pings with no outbound
         # data, and the API->Worker direction is mostly idle.
         ("grpc.http2.max_pings_without_data", 0),
-        # Permit the Worker's client-side keepalive (issue #1709; see
-        # _MIN_PING_INTERVAL_MS). permit_without_calls covers the Worker's
-        # PermitWithoutStream pings between Session streams (reconnect backoff).
+        # Permit the Worker's client-side keepalive (see _MIN_PING_INTERVAL_MS).
+        # permit_without_calls covers the Worker's
+        # PermitWithoutStream pings on a connection whose Session is not open.
         ("grpc.http2.min_ping_interval_without_data_ms", _MIN_PING_INTERVAL_MS),
         ("grpc.keepalive_permit_without_calls", 1),
     ]
@@ -259,11 +256,11 @@ def _keepalive_options(heartbeat_timeout: dt.timedelta) -> list[tuple[str, int]]
 def _server_options(heartbeat_timeout: dt.timedelta) -> list[tuple[str, int]]:
     """The control-plane server's channel options: keepalive and message size.
 
-    The size limit is :data:`MAX_MESSAGE_BYTES` in both directions. gRPC's
-    defaults are 4 MiB to receive — a ReadFile result of 4 MiB of file plus its
-    envelope did not fit, and refusing it ended the whole Session — and
-    unlimited to send, which left the Worker's receive limit as the only bound
-    (issue #3360).
+    The size limit is :data:`MAX_MESSAGE_BYTES` in both directions. gRPC's defaults are
+    4 MiB to receive, which a ReadFile result of 4 MiB of file plus its envelope
+    exceeds, and refusing it ends the whole Session, and unlimited to send. A command
+    over the limit is refused at dispatch, but any other message, such as a
+    ``RegisterAck``, would have only the Worker's receive limit as a bound.
     """
 
     return [
@@ -319,7 +316,7 @@ class _Hold:
 
     While :attr:`active`, the reader drops the log lines and metrics it reads
     rather than queueing them behind the held message, so a busy log stream
-    cannot fill the queue and stop the heartbeats being read (issue #4028).
+    cannot fill the queue and stop the heartbeats being read.
     :meth:`start` also purges the ones queued while the message's first attempt
     was still failing, which frees a reader the full queue stopped. Dropping
     repositions nothing, so the frames still relayed keep their order relative
@@ -367,7 +364,7 @@ class _Hold:
 
 
 class WorkerSessionServicer(WorkerServiceServicer):
-    """Servicer enforcing the control-plane stream lifecycle (Section 4)."""
+    """Servicer enforcing the stream lifecycle (CONTROL_PLANE.md Section 4)."""
 
     def __init__(
         self,
@@ -386,7 +383,7 @@ class WorkerSessionServicer(WorkerServiceServicer):
         self._clock = clock
         self._credential = worker_credential
         self._heartbeat_interval = heartbeat_timeout / _HEARTBEAT_INTERVAL_DIVISOR
-        # Worker-side bound for one data-plane transfer (issue #874). It is the
+        # Worker-side bound for one data-plane transfer. It is the
         # API's hydrate/snapshot budget plus a margin, so it is always >= the API
         # budget: the API-side dispatch timeout fires first, this is the cleanup
         # backstop. Advertised in RegisterAck so the Worker derives it from one
@@ -398,7 +395,7 @@ class WorkerSessionServicer(WorkerServiceServicer):
         self._database_ping = database_ping
         # Session teardowns still in flight, by worker, held so a teardown that
         # outlives its cancelled RPC task is neither garbage-collected nor cut
-        # off at shutdown (issue #3555, :meth:`drain_teardowns`).
+        # off at shutdown (:meth:`drain_teardowns`).
         self._teardowns: dict[asyncio.Future[None], WorkerId] = {}
         # Session handlers that have not yet handed off their teardown. Stopping
         # the gRPC server cancels them but does not wait for them, so the drain
@@ -411,7 +408,7 @@ class WorkerSessionServicer(WorkerServiceServicer):
         self._handler_left = asyncio.Event()
 
     async def drain_teardowns(self) -> None:
-        """Finish every Session teardown, within one budget (issue #3555).
+        """Finish every Session teardown, within one budget.
 
         The app calls this after the gRPC server stops and before it disposes
         the engine the teardowns write through. It waits for each handler to
@@ -486,7 +483,7 @@ class WorkerSessionServicer(WorkerServiceServicer):
             self._handlers_idle.set()
 
     async def _watch_liveness(self, worker_id: WorkerId, session: SessionToken) -> None:
-        """Poll worker liveness and return when heartbeats lapse (issue #1600).
+        """Poll worker liveness and return when heartbeats lapse.
 
         The registry derives liveness from ``Clock.now()`` vs
         ``last_heartbeat_at``; polling at ``heartbeat_interval`` (timeout/3)
@@ -527,21 +524,21 @@ class WorkerSessionServicer(WorkerServiceServicer):
         # Tracks the in-flight outbound.get() so the finally can cancel it even if
         # this generator is cancelled mid-await (an abrupt gRPC RPC cancel): an
         # uncancelled get() would await the orphaned queue forever, leaking a
-        # Task+Queue per disconnect (issue #788).
+        # Task+Queue per disconnect.
         outbound_get: asyncio.Future[pb.ApiMessage] | None = None
         outbound: asyncio.Queue[pb.ApiMessage] | None = None
         reader: asyncio.Future[None] | None = None
         watchdog: asyncio.Future[None] | None = None
         refused = False
-        # The teardown owns everything from the registry write on (issue #3555):
+        # The teardown owns everything from the registry write on:
         # a cancel or abort before the stream is serving (during the rebuild or
         # the held-server lookup below) must still offline the Worker and mark
         # its servers unknown, under the same session guards.
         try:
             # The registry resets this Worker's load to zero on (re)registration;
             # rebuild it from the authoritative running-server tally so placement is
-            # correct after a reconnect (epic #7 reconciliation obligation). Until
-            # the rebuild lands, the Worker is no placement candidate (#4799).
+            # correct after a reconnect. Until
+            # the rebuild lands, the Worker is no placement candidate.
             deadline = (
                 asyncio.get_running_loop().time()
                 + _REGISTRATION_DATABASE_TIMEOUT_SECONDS
@@ -550,8 +547,8 @@ class WorkerSessionServicer(WorkerServiceServicer):
                 async with asyncio.timeout_at(deadline):
                     await self._rebuild_assignments(worker_id, session)
                     # Repeat the previous session's teardown write, which may
-                    # have failed (issue #3745), or which a session this
-                    # registration superseded never makes (issue #4463): the
+                    # have failed, or which a session this
+                    # registration superseded never makes: the
                     # resync after the ack reports only the servers the Worker
                     # still holds, so a server it forgot meanwhile would keep
                     # its last report. Stamped with that session's end, the
@@ -563,9 +560,9 @@ class WorkerSessionServicer(WorkerServiceServicer):
                         await self._state_sink.mark_worker_servers_unknown(
                             worker_id=worker_id.value, observed_at=previous_end
                         )
-                    # Hold each server whose set the Worker reports torn (issue
-                    # #3204) before the session opens. The Worker is a placement
-                    # candidate from the rebuild above (issue #4799), but no
+                    # Hold each server whose set the Worker reports torn
+                    # before the session opens. The Worker is a placement
+                    # candidate from the rebuild above, but no
                     # command is sent on this session until ``open_session``
                     # below, so the mark is written before this session can
                     # carry a start. A write that fails refuses the
@@ -604,7 +601,7 @@ class WorkerSessionServicer(WorkerServiceServicer):
             # Race-free under cooperative scheduling (no await between this check
             # and open_session): a stale session that lost the registry to a newer
             # reconnect during its DB awaits is aborted before it can overwrite the
-            # current session's outbound queue (issue #1694).
+            # current session's outbound queue.
             if not self._registry.is_current_session(worker_id, session):
                 await context.abort(
                     grpc.StatusCode.ABORTED,
@@ -616,16 +613,16 @@ class WorkerSessionServicer(WorkerServiceServicer):
             reader = asyncio.ensure_future(
                 self._read_inbound(worker_id, session, request_iterator)
             )
-            # Application-level heartbeat watchdog (issue #1600): polls the
+            # Application-level heartbeat watchdog: polls the
             # registry's derived liveness at heartbeat_interval; returns when
             # heartbeats lapse, ending the Session through the normal teardown.
             watchdog = asyncio.ensure_future(self._watch_liveness(worker_id, session))
             # Compute which servers the Worker listed no longer exist: the held ones
-            # (issue #924) and the ones whose scratch dir holds no working set
-            # (issue #3794). Fail-safe: any exception returns an empty list so a DB
+            # and the ones whose scratch dir holds no working set.
+            # Fail-safe: any exception returns an empty list so a DB
             # error never misclassifies a live server as deleted, and so does the
-            # registration's deadline running out (issue #4050). The lookup runs
-            # with the session already open (issue #3679): a delete that commits
+            # registration's deadline running out. The lookup runs
+            # with the session already open: a delete that commits
             # after the lookup read its server is reported to every connected
             # Worker, and that report lands on this session's queue, behind the ack,
             # instead of finding no session and being lost until the next
@@ -658,8 +655,8 @@ class WorkerSessionServicer(WorkerServiceServicer):
                 )
                 if outbound_get in done:
                     msg = outbound_get.result()
-                    # A command is stamped with its expiry here, as it is sent
-                    # (issue #3305); one with no budget left is dropped as stale.
+                    # A command is stamped with its expiry here, as it is sent;
+                    # one with no budget left is dropped as stale.
                     if msg.WhichOneof("payload") == "api_command" and (
                         self._control_plane.discard_if_stale(msg.correlation_id)
                         or not self._control_plane.stamp_expiry(msg)
@@ -686,7 +683,7 @@ class WorkerSessionServicer(WorkerServiceServicer):
             if watchdog is not None:
                 watchdog.cancel()
             # The rest of the teardown runs in a task this servicer owns, shielded
-            # from the RPC task (issue #3555). gRPC cancels the RPC task when the
+            # from the RPC task. gRPC cancels the RPC task when the
             # peer's transport dies, and that cancel can land after the inbound
             # EOF has already started this teardown; awaited here, it would cut
             # the mark-unknown write and the log line, with only a DEBUG trace.
@@ -713,7 +710,7 @@ class WorkerSessionServicer(WorkerServiceServicer):
         *,
         refused: bool,
     ) -> None:
-        """Finish a Session whose stream ended (FR-WRK-4, CONTROL_PLANE.md 4.4).
+        """Finish a Session whose stream ended (FR-WRK-4, CONTROL_PLANE.md Section 4.4).
 
         ``outbound``, ``reader`` and ``watchdog`` are ``None`` when the Session
         ended after registering but before it opened them. ``refused`` is set
@@ -725,7 +722,7 @@ class WorkerSessionServicer(WorkerServiceServicer):
         # logged as an unretrieved task exception; a cancellation is expected.
         # A genuine terminal error (e.g. a transport drop, or an unexpected
         # error escaping the handler) is logged at warning with the worker id
-        # so the cause is not silently lost (issue #776).
+        # so the cause is not silently lost.
         if reader is not None:
             try:
                 await reader
@@ -760,25 +757,25 @@ class WorkerSessionServicer(WorkerServiceServicer):
         )
         if outbound is not None:
             self._control_plane.close_session(worker_id, outbound)
-        # Pass this Session's token so a delayed teardown only offlines the
-        # Worker if it has not reconnected on a newer Session (Section 4.4).
+        # Pass this Session's token so a delayed teardown only offlines the Worker if it
+        # has not reconnected on a newer Session (CONTROL_PLANE.md Section 4.4).
         self._registry.mark_disconnected(worker_id, session)
         # Guard the bulk observed=unknown write with this Session's token too,
-        # so a stale teardown after a reconnect does not write at all (issue
-        # #775, CONTROL_PLANE.md 4.4). A reconnect can still come after the
+        # so a stale teardown after a reconnect does not write at all (CONTROL_PLANE.md
+        # Section 4.4). A reconnect can still come after the
         # check, while the write waits on the database, and its reports can
-        # commit first (issue #4092). The sink stamps the write before its first
+        # commit first. The sink stamps the write before its first
         # await, with no await between the check and the call, so those
         # reports are stamped later, and the write leaves every server observed
         # later than its stamp. The reader has finished above, so this
         # session's own reports are all stamped earlier and still marked.
         if self._registry.is_current_session(worker_id, session):
             # After a refused registration the write is bounded as the
-            # registration's database work is (issue #4091). That Worker is
+            # registration's database work is. That Worker is
             # alive and retries, and each refusal's write would otherwise hold a
             # pool connection for the driver's bounds while the database stalls.
             # Its session carried no reports, and its next registration repeats
-            # the write (issue #3745), so a write past the bound is abandoned.
+            # the write, so a write past the bound is abandoned.
             # Any other ending keeps its write unbounded: that Worker may never
             # come back, and its servers would keep reading as last reported.
             # Entering the bound does not suspend, so the write is still entered
@@ -786,7 +783,7 @@ class WorkerSessionServicer(WorkerServiceServicer):
             # Logged here rather than raised: once the RPC's cancel has broken
             # the shield, nothing awaits this task's outcome. Only the bound
             # running out is the skip; a TimeoutError the write raised itself is
-            # a failure like any other (issue #4216).
+            # a failure like any other.
             bound = asyncio.timeout(
                 _REGISTRATION_DATABASE_TIMEOUT_SECONDS if refused else None
             )
@@ -817,12 +814,12 @@ class WorkerSessionServicer(WorkerServiceServicer):
         session: SessionToken,
         request_iterator: AsyncIterator[pb.WorkerMessage],
     ) -> None:
-        """Read the inbound stream, fast-pathing heartbeats (issue #1698).
+        """Read the inbound stream, fast-pathing heartbeats.
 
         Heartbeats are recorded immediately (no queue, no await on DB work).
-        All other messages are queued for the processor task, which runs the
-        existing failure-cap logic against the DB-bound handlers. This
-        prevents a slow DB from starving heartbeat liveness and falsely
+        All other messages are queued for the processor task, which runs the DB-bound
+        handlers under the failure cap. This prevents a slow DB from starving heartbeat
+        liveness and falsely
         evicting a healthy worker. While the processor holds a message, log
         lines and metrics are dropped instead of queued (:class:`_Hold`).
         """
@@ -831,7 +828,7 @@ class WorkerSessionServicer(WorkerServiceServicer):
             maxsize=_INBOUND_QUEUE_MAXSIZE
         )
         # Set at a clean EOF: the session is ending, so a held message gets one
-        # last attempt rather than holding up the teardown (issue #3614).
+        # last attempt rather than holding up the teardown.
         stream_ended = asyncio.Event()
         hold = _Hold(queue)
         processor = asyncio.ensure_future(
@@ -839,7 +836,7 @@ class WorkerSessionServicer(WorkerServiceServicer):
         )
         try:
             async for message in request_iterator:
-                # Stamped as it is read, before any await (issue #4118). The
+                # Stamped as it is read, before any await. The
                 # stamp rides the message to its write, retries included, and
                 # the monotonic guard orders the write by it. A message still
                 # being written when a newer session registers is stamped
@@ -884,10 +881,10 @@ class WorkerSessionServicer(WorkerServiceServicer):
 
         A message the database is out for is held at the head of the queue
         (:meth:`_handle_held`); any other handler failure drops it and counts
-        toward the consecutive-failure cap (issues #776, #807). Once a newer
+        toward the consecutive-failure cap. Once a newer
         session has replaced this one, nothing more is handled: a message this
         session still holds or queues would land after the newer session's
-        reports and set a row back to an older state (issue #3614).
+        reports and set a row back to an older state.
         """
 
         consecutive_failures = 0
@@ -901,12 +898,12 @@ class WorkerSessionServicer(WorkerServiceServicer):
                 break
             # Contain a per-message handler failure so a single bad event is
             # logged and skipped rather than tearing down the whole worker
-            # session (issue #776). Stream-level errors from iterating
+            # session. Stream-level errors from iterating
             # request_iterator are not caught here, so a real transport drop
             # still ends the loop; CancelledError propagates so teardown is not
             # swallowed.
             #
-            # The skip is bounded (issue #807): a permanently poisoned sink would
+            # The skip is bounded: a permanently poisoned sink would
             # otherwise keep discarding every event while the session stays
             # alive. Once the failures have already reached the cap, the next
             # failure is allowed to propagate, ending the session so teardown
@@ -919,7 +916,7 @@ class WorkerSessionServicer(WorkerServiceServicer):
                 raise
             except Exception:
                 # A dropped late final-snapshot result takes its release's record
-                # with it (issue #4039).
+                # with it.
                 if message.WhichOneof("payload") == "command_result":
                     self._control_plane.forget_late_result(message.correlation_id)
                 consecutive_failures += 1
@@ -953,32 +950,31 @@ class WorkerSessionServicer(WorkerServiceServicer):
         stream_ended: asyncio.Event,
         hold: _Hold,
     ) -> None:
-        """Handle ``message``, holding it through a database outage (issue #3614).
+        """Handle ``message``, holding it through a database outage.
 
         A failure :func:`is_transient_database_error` classifies as an outage is
         retried in place, with a capped backoff and no time budget, so the
         messages behind it wait and keep their order. The hold ends when the
         message is handled, or when the session ends, which loses it. The line
         that ends it claims no more: the retry of a late final-snapshot result
-        can release nothing, and the sink's own line says what it did (issue
-        #4039). At a clean EOF the message first gets one last attempt, as each
+        can release nothing, and the sink's own line says what it did.
+        At a clean EOF the message first gets one last attempt, as each
         message behind it does. Any other failure is raised, and so is an
         outage's failure on a retry the database answered a ping both just
         before and just after: that error is the message's own, and holding it
         would block the queue for good.
         Each retry is handled as one (:meth:`_handle`'s ``retry``): a failed
         attempt may have committed, so its retry publishes the frame of a write
-        it finds already made (issue #4062). Every attempt carries the message's
-        ``received_at``, so a retry never stamps it later (issue #4118).
+        it finds already made. Every attempt carries the message's
+        ``received_at``, so a retry never stamps it later.
         While its retries keep failing, the hold logs a WARNING again each time
         ``_HOLD_WARNING_INTERVAL`` has passed since its last one, with its age,
-        its attempts and the last error's class (issue #4216).
+        its attempts and the last error's class.
         However the hold ends, one WARNING counts the log lines and metrics
         dropped meanwhile, those purged from the queue as it started included,
-        if any (issue #4028). The hold also starts while a first attempt is
+        if any. The hold also starts while a first attempt is
         still running after ``_FIRST_ATTEMPT_TIMEOUT_SECONDS``; that attempt is
-        awaited, and its outcome decides as any first attempt's does (issue
-        #4042).
+        awaited, and its outcome decides as any first attempt's does.
         """
 
         attempts = 1
@@ -1052,10 +1048,9 @@ class WorkerSessionServicer(WorkerServiceServicer):
                     # means the database went down again, not that the error
                     # is the message's own. A timeout is never its own: a
                     # database stalled on its disk answers a ping, which only
-                    # reads, while its writes time out (issue #4042). Nor is
+                    # reads, while its writes time out. Nor is
                     # a wait for a connection: other work holds the pool, as
-                    # no handler takes more than one connection at a time
-                    # (issue #4051).
+                    # no handler takes more than one connection at a time.
                     if (
                         not is_database_timeout(exc)
                         and answered_before
@@ -1123,7 +1118,7 @@ class WorkerSessionServicer(WorkerServiceServicer):
     async def _rebuild_assignments(
         self, worker_id: WorkerId, session: SessionToken
     ) -> None:
-        # Snapshot the confirm epoch BEFORE reading the DB tally (#844): a placement
+        # Snapshot the confirm epoch BEFORE reading the DB tally: a placement
         # that commits AND confirms in the await below stamps a later epoch, so
         # set_assignment keeps that +1 rather than overwriting it with this stale
         # tally (which cannot yet see the just-landed commit).
@@ -1159,7 +1154,7 @@ class WorkerSessionServicer(WorkerServiceServicer):
         context: aio.ServicerContext,
     ) -> tuple[WorkerId, str, SessionToken, list[str], list[str], dt.datetime | None]:
         try:
-            # Bounded (issue #1700): a credentialed client that connects and
+            # Bounded: a credentialed client that connects and
             # never sends Register must not hold the RPC forever. The deadline
             # fires before any registration state exists, so the abort needs no
             # cleanup.
@@ -1188,9 +1183,9 @@ class WorkerSessionServicer(WorkerServiceServicer):
         # (assigned_worker_id), and the servers/fleet seam bridges str <-> UUID
         # at registration. Enforce the format here so a non-UUID worker id is
         # rejected loudly instead of silently breaking observed-state and
-        # assignment tracking downstream (issue #99). The id is keyed in its
+        # assignment tracking downstream. The id is keyed in its
         # canonical form, so a non-canonical spelling still matches its stored
-        # assignments and drain (issue #3542).
+        # assignments and drain.
         try:
             worker_id = WorkerId.parse(register.worker_id)
         except InvalidWorkerIdError:
@@ -1200,17 +1195,17 @@ class WorkerSessionServicer(WorkerServiceServicer):
             )
 
         # The end of the Worker's previous session, whose teardown's write the
-        # registration repeats (issue #3745). ``None`` when this process has no
+        # registration repeats. ``None`` when this process has no
         # record of the Worker. A session still open ends at this registration's
         # instant, which supersedes it: its teardown then writes nothing, so the
-        # registration makes the write itself (issue #4463). No await comes
+        # registration makes the write itself. No await comes
         # between this instant and the registry write, after which the old
         # session handles nothing more, so every report it handles was stamped
         # earlier, and every report of this session is read after the ack.
         previous = self._registry.get(worker_id)
         now = self._clock.now()
         previous_end = None if previous is None else previous.disconnected_at or now
-        # A set the Worker reports torn (issue #3204) is not recorded as held: it
+        # A set the Worker reports torn is not recorded as held: it
         # neither launches it nor hydrates over it, so no start may skip its
         # hydrate for it. The registration marks its server instead (``Session``).
         held_servers = {
@@ -1228,7 +1223,7 @@ class WorkerSessionServicer(WorkerServiceServicer):
                 last_heartbeat_at=now,
             ),
             # The working sets the Worker reports already on its persistent scratch,
-            # mapped to the generation each is at (issue #763); recorded so the
+            # mapped to the generation each is at; recorded so the
             # lifecycle layer skips the destructive hydrate on a same-worker restart
             # only when the held generation is fresh enough. A duplicate server id in
             # the repeated field keeps the last (a malformed Worker would be a bug).
@@ -1236,7 +1231,7 @@ class WorkerSessionServicer(WorkerServiceServicer):
         )
         _LOG.info("worker registered", extra={"worker_id": worker_id.value})
         # The ids checked for a delete: the held ones, the torn ones, and the ones
-        # whose scratch dir holds no working set (issue #3794). The last two are
+        # whose scratch dir holds no working set. The last two are
         # checked only, never recorded as held above: they hold no world a start
         # could skip its hydrate for. A deleted server's torn set is reclaimed
         # as any other.
@@ -1266,9 +1261,9 @@ class WorkerSessionServicer(WorkerServiceServicer):
         attempt of it failed.
 
         That attempt may have committed with its answer lost, so a retry tells
-        the sinks to publish the frame of a write they find already made (issue
-        #4062). A status change is stamped ``received_at`` (issue #4118), and a
-        command result carries it to the write it converges (issue #4117).
+        the sinks to publish the frame of a write they find already made.
+        A status change is stamped ``received_at``, and a
+        command result carries it to the write it converges.
         """
 
         payload = message.WhichOneof("payload")
@@ -1276,9 +1271,9 @@ class WorkerSessionServicer(WorkerServiceServicer):
             # Match the result to its in-flight command by command_id, carried as
             # the enclosing message's correlation_id (CONTROL_PLANE.md Section 3).
             # The reporting worker is passed so a result forged for another
-            # worker's command is dropped, not applied (issue #789). Awaited
+            # worker's command is dropped, not applied. Awaited
             # because a late final-snapshot result drives the held-assignment clear
-            # through the late-snapshot sink (issue #891); the common match path is
+            # through the late-snapshot sink; the common match path is
             # still synchronous dict work that returns without awaiting.
             await self._control_plane.resolve(
                 message.correlation_id,
@@ -1318,7 +1313,7 @@ class WorkerSessionServicer(WorkerServiceServicer):
             return
         # The sink also relays the applied transition to subscribed clients
         # (FR-MON-1), right after its commit: every observed-state write
-        # publishes through that one seam (issue #3212), so the live frame's
+        # publishes through that one seam, so the live frame's
         # detail, crash reason and event time are handed over with the state.
         await self._state_sink.record_observed_state(
             server_id=event.server_id,
@@ -1352,8 +1347,7 @@ class WorkerSessionServicer(WorkerServiceServicer):
         """Relay a runtime-metrics sample to subscribed clients (FR-MON-3).
 
         ``player_names`` is a list when the Worker read the names, ``[]`` when
-        nobody is online, and ``None`` when the Worker could not read them
-        (#4985).
+        nobody is online, and ``None`` when the Worker could not read them.
         """
 
         if not event.server_id:
@@ -1402,8 +1396,8 @@ def _bind_port(
 
     Server-side TLS encrypts the control channel (NFR-SEC-1): with both
     ``cert_file`` and ``key_file`` the listener uses
-    ``grpc.ssl_server_credentials`` (no client-cert verification — M1 ships
-    server-side TLS only; the Worker credential authenticates the Worker). With
+    ``grpc.ssl_server_credentials`` (no client-cert verification; the Worker credential
+    authenticates the Worker). With
     neither, ``insecure`` must be true and the listener binds plaintext with a
     loud startup WARNING, for local development, a TLS-terminating proxy, or a
     private network of first-party services. The required-unless-insecure rule
@@ -1468,7 +1462,7 @@ def make_grpc_server(
         database_ping=database_ping,
     )
     add_WorkerServiceServicer_to_server(servicer, server)
-    # gRPC needs an IPv6 literal bracketed (issue #4764); a ``:`` marks one, the
+    # gRPC needs an IPv6 literal bracketed; a ``:`` marks one, the
     # same sniff uvicorn and the metrics listener use for ``server.host``.
     _bind_port(
         server,

@@ -7,28 +7,25 @@ servers *domain* and *application* never import the storage context (import-lint
 contract).
 
 The seam translates the storage value objects (``RelPath`` rejects traversal at
-construction; ``VersionId`` names a retained version, rejecting a malformed id)
-and the storage errors (``NotFoundError`` -> :class:`ServerFileNotFoundError`,
+construction; ``VersionId`` names a retained version, rejecting a malformed id) and the
+storage errors (``NotFoundError`` -> :class:`ServerFileNotFoundError`,
 ``PathTraversalError`` / ``SymlinkRefusedError`` / ``NameTooLongError`` ->
-:class:`InvalidFilePathError`, ``PathOccupiedError`` ->
-:class:`FileAlreadyExistsError`, a ``VersionId`` ``ValueError`` ->
-:class:`InvalidVersionIdError`, ``StorageUnavailableError`` ->
-:class:`ServerFileStorageUnavailableError`) so no storage type crosses back into
-the servers layer. The two before the last are the mutation-side errno vocabulary
-(issue #2433): an over-long destination name is a 422 ``name_too_long`` and a
-non-directory blocking a needed path component, a directory at a file rename's
-destination (issue #4351), or any entry at a directory rename's destination
-(issue #3030), is the same 409 the never-clobber rename returns. A write whose
-target is a directory (``PathIsADirectoryError``) is
-:class:`FileIsADirectoryError`, still a 422 ``invalid_path`` on the file routes,
-so that a start can name it (issue #4608). A read refused past its cap
-(``FileTooLargeToReadError``) is :class:`FileTooLargeError`, the 413
-``file_too_large`` a running read past the Worker's cap answers (issue #5044).
+:class:`InvalidFilePathError`, ``PathOccupiedError`` -> :class:`FileAlreadyExistsError`,
+a ``VersionId`` ``ValueError`` -> :class:`InvalidVersionIdError`,
+``StorageUnavailableError`` -> :class:`ServerFileStorageUnavailableError`) so no storage
+type crosses back into the servers layer. ``NameTooLongError`` and ``PathOccupiedError``
+come from mutations only: an over-long destination name is a 422 ``name_too_long``, and
+a non-directory blocking a needed path component, a directory at a file rename's
+destination, or any entry at a directory rename's destination, is the same 409 the
+never-clobber rename returns. A write whose target is a directory
+(``PathIsADirectoryError``) is :class:`FileIsADirectoryError`, still a 422
+``invalid_path`` on the file routes, so that a start can name it. A read refused past
+its cap (``FileTooLargeToReadError``) is :class:`FileTooLargeError`, the 413
+``file_too_large`` a running read past the Worker's cap answers.
 
-The last is the store outage (issue #3233), translated on every method, reads and
-writes alike. The seam only names it; whether a route answers 503
-``storage_unavailable`` depends on what that operation's failure leaves behind,
-which :class:`ServerFileStorageUnavailableError` describes.
+A store outage (``StorageUnavailableError``) is translated on every method that reaches
+the store, reads and writes alike. :class:`ServerFileStorageUnavailableError` describes
+what a failed operation leaves behind.
 """
 
 from __future__ import annotations
@@ -37,7 +34,7 @@ import contextlib
 import logging
 import posixpath
 import zipfile
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Iterator, Sequence
 from typing import BinaryIO
 
 from mc_server_dashboard_api.servers.domain.errors import (
@@ -51,10 +48,13 @@ from mc_server_dashboard_api.servers.domain.errors import (
 )
 from mc_server_dashboard_api.servers.domain.file_store import (
     ArchiveTally,
+    ExportEntry,
     FileEntry,
     FileEntryKind,
+    FileSearchView,
     FileStore,
     FileVersion,
+    StreamedContent,
     SubtreeExtent,
     VersionOrigin,
 )
@@ -73,7 +73,12 @@ from mc_server_dashboard_api.storage.domain.errors import (
     StorageUnavailableError,
     SymlinkRefusedError,
 )
-from mc_server_dashboard_api.storage.domain.port import Storage, WorkingSetView
+from mc_server_dashboard_api.storage.domain.port import (
+    DirEntry,
+    SearchView,
+    Storage,
+    WorkingSetView,
+)
 from mc_server_dashboard_api.storage.domain.value_objects import (
     CommunityId as StorageCommunityId,
 )
@@ -91,32 +96,30 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
 
 _LOG = logging.getLogger(__name__)
 
-# The ways Storage refuses a path outright (as opposed to missing it). Caught as
-# one tuple everywhere so no call site can handle the escape and forget the symlink
-# refusal — the drift that would leave a raw storage error crossing back into the
-# servers layer as a 500 (issue #2432). A mutation's over-long DESTINATION name
-# joins them (issue #2433): it is a refused path too, distinguished only by its 422
-# reason, and the reads that also catch this tuple never raise it (an over-long read
-# is a miss, #2394), so folding it in here refuses it from every mutation without a
-# per-method except.
+# The ways Storage refuses a path outright (as opposed to missing it). Caught as one
+# tuple everywhere so no call site can handle the escape and forget the symlink refusal
+# — the drift that would leave a raw storage error crossing back into the servers layer
+# as a 500. A mutation's over-long DESTINATION name joins them: it is a refused path
+# too, distinguished only by its 422 reason, and the reads that also catch this tuple
+# never raise it (an over-long read is a miss), so folding it in here refuses it from
+# every mutation without a per-method except.
 _PATH_REFUSED = (PathTraversalError, SymlinkRefusedError, NameTooLongError)
 
-# A non-directory occupying a path component a mutation needs (issue #2433), a
-# directory at a file rename's destination (issue #4351), or any entry at a
-# directory rename's destination (issue #3030). Mapped to the 409 the
-# never-clobber rename already returns, so a mutation blocked by an entry in the
-# way answers the same conflict as one blocked by an existing destination.
+# A non-directory occupying a path component a mutation needs, a directory at a file
+# rename's destination, or any entry at a directory rename's destination. Mapped to the
+# 409 the never-clobber rename returns, so a mutation blocked by an entry in the way
+# answers the same conflict as one blocked by an existing destination.
 _PATH_CONFLICT = (PathOccupiedError,)
 
 
 def _refused(rel_path: str, exc: Exception) -> InvalidFilePathError:
     """Translate a Storage path refusal, keeping the reasons distinguishable.
 
-    A symlink at any path component carries the ``symlink_refused`` reason the
-    Worker's running path already answers with (issue #2432), so the browser shows
-    one sentence — ``files.error.symlinkRefused`` — whether the server is at rest or
-    running. An over-long destination name is ``name_too_long`` (issue #2433). A
-    genuine escape keeps the default ``invalid_path``.
+    A symlink at any path component carries the ``symlink_refused`` reason the Worker's
+    running path answers with, so the browser shows one sentence —
+    ``files.error.symlinkRefused`` — whether the server is at rest or running. An
+    over-long destination name is ``name_too_long``. A genuine escape keeps the default
+    ``invalid_path``.
     """
 
     if isinstance(exc, SymlinkRefusedError):
@@ -130,16 +133,14 @@ async def _aclose(stream: AsyncIterator[object]) -> None:
     """Close a stream this seam opened, now rather than at garbage collection.
 
     ``async for`` does not forward a close to the iterator it drives, so a seam
-    generator that merely delegates leaves the Storage stream underneath it —
-    and the reader lease and client that stream holds — alive until the
-    interpreter finalizes it (issue #3234). Every delegating generator below
-    closes what it opened in a ``finally`` through this.
+    generator that merely delegates leaves the Storage stream underneath it — and the
+    reader lease and client that stream holds — alive until the interpreter finalizes
+    it. Every delegating generator below closes what it opened through this.
 
-    Shielded, because that ``finally`` also runs when a download is cancelled
-    mid-read: inside an already-cancelled scope every further ``await`` is
-    cancelled again, and a close abandoned halfway releases nothing. The shield
-    has a budget, so a close that never completes cannot hold the download's
-    task for good (issue #3318).
+    Shielded, because that close also runs when a download is cancelled mid-read: inside
+    an already-cancelled scope every further ``await`` is cancelled again, and a close
+    abandoned halfway releases nothing. The shield has a budget, so a close that never
+    completes cannot hold the download's task for good.
     """
 
     aclose = getattr(stream, "aclose", None)
@@ -162,22 +163,20 @@ def _is_utf8(name: str) -> bool:
 def _needs_zip64(size: int) -> bool:
     """Whether a member of ``size`` bytes, as listed, is written in zip64 form.
 
-    ``zipfile`` writes a streamed member without zip64 unless asked, and
-    refuses it at its close once its size, or its size deflated, passes
-    ``zipfile.ZIP64_LIMIT`` (2 GiB less a byte). By then the response is under
-    way, so a member of 2 GiB or more broke the zip off (issue #4988). Deflate
-    makes incompressible data a little longer, so a member is given the margin
-    ``zipfile`` gives one whose size it knows: a twentieth. Every smaller member
-    is written as before.
+    ``zipfile`` writes a streamed member without zip64 unless asked, and refuses it at
+    its close once its size, or its size deflated, passes ``zipfile.ZIP64_LIMIT`` (2 GiB
+    less a byte). By then the response is under way, so the refusal would break the zip
+    off. Deflate makes incompressible data a little longer, so a member is given the
+    margin ``zipfile`` gives one whose size it knows: a twentieth.
     """
 
     return size * 1.05 > zipfile.ZIP64_LIMIT
 
 
 def _left_out_of_export(
-    rel_path: str, arcname: str, extra: list[tuple[str, bytes]]
+    rel_path: str, arcname: str, extra: Sequence[ExportEntry]
 ) -> str | None:
-    """Why an export leaves the walked member ``arcname`` out, or ``None`` (#4539).
+    """Why an export leaves the walked member ``arcname`` out, or ``None``.
 
     An export is a working set for an import to publish as a new server, so it
     carries no member that import refuses or never publishes:
@@ -186,9 +185,9 @@ def _left_out_of_export(
       prefix: the import refuses the whole archive over it, and a restore drops
       it, as this does. The rule is the restore's, on the member's path from the
       working-set root, so the same name deeper in the tree stays.
-    - one at the name of an ``extra`` entry, the export's own descriptor: the
-      zip would hold two members of that name, and the import reads the
-      descriptor and publishes neither.
+    - one at the name of an ``extra`` entry, the export's own descriptor or a
+      client-only mod's jar: the zip would hold two members of that name, and the
+      import reads the export's own and publishes neither.
     """
 
     if is_reserved_root_member(posixpath.join(rel_path, arcname)):
@@ -203,8 +202,7 @@ async def _check_zip_root(
 ) -> None:
     """Refuse a zip of a directory the pinned ``view`` does not list.
 
-    Checked through the PINNED view so the check and the walk see the same
-    snapshot (issue #1966 review finding 1).
+    Checked through the PINNED view so the check and the walk see the same snapshot.
     """
 
     try:
@@ -249,6 +247,48 @@ def _storage_origin(origin: VersionOrigin | None) -> StorageVersionOrigin | None
     return StorageVersionOrigin(actor_id=origin.actor_id, operation=origin.operation)
 
 
+@contextlib.contextmanager
+def _seam_errors(server_id: ServerId, rel_path: str) -> Iterator[None]:
+    """Raise a storage error of a read or a listing as the servers file error."""
+
+    try:
+        yield
+    except StorageUnavailableError as exc:
+        raise ServerFileStorageUnavailableError(str(server_id.value)) from exc
+    except _PATH_REFUSED as exc:
+        raise _refused(rel_path, exc) from exc
+    except NotFoundError as exc:
+        raise ServerFileNotFoundError(str(server_id.value)) from exc
+
+
+def _file_entries(entries: list[DirEntry]) -> list[FileEntry]:
+    # The store reports a directory or not. It takes in plain files and directories
+    # only (STORAGE.md Section 8), so "not" is a file; a link an older fs store
+    # still holds is listed as one.
+    return [
+        FileEntry(
+            name=entry.name,
+            kind=FileEntryKind.DIRECTORY if entry.is_dir else FileEntryKind.FILE,
+            size=entry.size,
+        )
+        for entry in entries
+    ]
+
+
+class _StorageSearchView(FileSearchView):
+    def __init__(self, view: SearchView, server_id: ServerId) -> None:
+        self._view = view
+        self._server_id = server_id
+
+    async def list_dir(self, rel_path: str) -> list[FileEntry]:
+        with _seam_errors(self._server_id, rel_path):
+            return _file_entries(await self._view.list_dir(_rel_path(rel_path)))
+
+    async def read_file(self, rel_path: str) -> bytes:
+        with _seam_errors(self._server_id, rel_path):
+            return await self._view.read_file(_rel_path(rel_path))
+
+
 class StorageFileStoreAdapter(FileStore):
     """Bind the servers file seam to the Storage file/version slices."""
 
@@ -286,10 +326,10 @@ class StorageFileStoreAdapter(FileStore):
     def open_file_stream(
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
     ) -> AsyncIterator[bytes]:
-        # Stream the storage per-file read seam (issue #265), translating the
-        # storage errors at the seam. The errors surface lazily (the Storage
-        # stream resolves + locates the file on first iteration), so the
-        # translation wraps the iteration, mirroring read_file's mapping.
+        # Stream the storage per-file read seam, translating the storage errors at the
+        # seam. The errors surface lazily (the Storage stream resolves + locates the
+        # file on first iteration), so the translation wraps the iteration, mirroring
+        # read_file's mapping.
         return self._open_file_stream_gen(community_id, server_id, rel_path)
 
     async def _open_file_stream_gen(
@@ -327,17 +367,17 @@ class StorageFileStoreAdapter(FileStore):
             raise _refused(rel_path, exc) from exc
         except NotFoundError as exc:
             raise ServerFileNotFoundError(str(server_id.value)) from exc
-        # The store reports a directory or not. It takes in plain files and
-        # directories only (STORAGE.md Section 8), so "not" is a file; a link an
-        # older fs store still holds is listed as one, as it always was.
-        return [
-            FileEntry(
-                name=entry.name,
-                kind=FileEntryKind.DIRECTORY if entry.is_dir else FileEntryKind.FILE,
-                size=entry.size,
-            )
-            for entry in entries
-        ]
+        return _file_entries(entries)
+
+    @contextlib.asynccontextmanager
+    async def open_search_view(
+        self, *, community_id: CommunityId, server_id: ServerId
+    ) -> AsyncIterator[FileSearchView]:
+        with _seam_errors(server_id, "."):
+            async with self._storage.open_search_view(
+                *_scope(community_id, server_id)
+            ) as view:
+                yield _StorageSearchView(view, server_id)
 
     async def path_exists(
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
@@ -538,13 +578,13 @@ class StorageFileStoreAdapter(FileStore):
     def download_dir(
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
     ) -> AsyncIterator[bytes]:
-        # Build the zip incrementally over the Storage read stream (issue #259):
-        # walk the subtree via list_dir (cheap listings), then for each file read
-        # its bytes and write one zip entry, draining the zip's buffer after each
-        # entry. Peak memory is one in-flight file plus its just-written zip
-        # block — never the whole subtree. Storage's read_file / list_dir apply
-        # the filesystem-level traversal containment, so a hostile symlink inside
-        # the tree is refused at the seam, not zipped.
+        # Build the zip incrementally over the Storage read stream: walk the subtree via
+        # list_dir (cheap listings), then copy each file into its zip entry chunk by
+        # chunk, draining the zip's buffer after each chunk. Peak memory is one
+        # in-flight chunk plus its just-written zip block — never a whole file or the
+        # whole subtree. Storage's per-file stream and list_dir apply the
+        # filesystem-level traversal containment, so a hostile symlink inside the tree
+        # is refused at the seam and skipped, not zipped.
         return self._download_dir_gen(community_id, server_id, rel_path)
 
     def export_dir(
@@ -553,11 +593,11 @@ class StorageFileStoreAdapter(FileStore):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        extra: list[tuple[str, bytes]],
+        extra: Sequence[ExportEntry],
     ) -> AsyncIterator[bytes]:
         # Same incremental, bounded-memory zip stream as download_dir, with the
-        # ``extra`` in-memory entries (the export_metadata.json descriptor, issue
-        # #274) appended after the subtree's files.
+        # ``extra`` entries (the client-only mods' jars and the export_metadata.json
+        # descriptor) appended after the subtree's files.
         return self._download_dir_gen(community_id, server_id, rel_path, extra=extra)
 
     async def tally_export(
@@ -566,13 +606,13 @@ class StorageFileStoreAdapter(FileStore):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        extra: list[tuple[str, bytes]],
+        extra: Sequence[ExportEntry],
         max_members: int,
         max_bytes: int,
     ) -> ArchiveTally:
-        # The zip's own steps up to its first read: the pinned view, the check
-        # of the requested root and the walk, with what the export leaves out
-        # left out here too (issue #4988).
+        # The zip's own steps up to its first read: the pinned view, the check of the
+        # requested root and the walk, with what the export leaves out left out here
+        # too.
         community, server = _scope(community_id, server_id)
         members = len(extra)
         size = sum(len(content) for _name, content in extra)
@@ -600,19 +640,18 @@ class StorageFileStoreAdapter(FileStore):
         server_id: ServerId,
         rel_path: str,
         *,
-        extra: list[tuple[str, bytes]] | None = None,
+        extra: Sequence[ExportEntry] | None = None,
     ) -> AsyncIterator[bytes]:
-        # An outage anywhere in the zip — pinning the view, a listing, a member's
-        # read — is translated here, once, so no storage type crosses the seam
-        # (issue #3233). It still ends the stream: an outage is not the vanished or
-        # refused member the walk skips, and a zip silently missing a file would
-        # pass for a complete one.
+        # An outage anywhere in the zip — pinning the view, a listing, a member's read —
+        # is translated here, once, so no storage type crosses the seam. It still ends
+        # the stream: an outage is not the vanished or refused member the walk skips,
+        # and a zip silently missing a file would pass for a complete one.
         #
         # Everything the zip opened is closed here, on every way out — exhausted,
-        # failed, or closed by the caller mid-member (issue #3234). ``async for``
-        # does not forward a close, so the zip generator is closed explicitly
-        # (releasing the view's lease), and then ``owned`` closes the member walk
-        # it registered, which closes the member stream that was open.
+        # failed, or closed by the caller mid-member. ``async for`` does not forward a
+        # close, so the zip generator is closed explicitly (releasing the view's lease),
+        # and then ``owned`` closes the member walk it registered, which closes the
+        # member stream that was open.
         async with contextlib.AsyncExitStack() as owned:
             zip_stream = self._zip_dir_gen(
                 community_id, server_id, rel_path, extra=extra, owned=owned
@@ -631,22 +670,21 @@ class StorageFileStoreAdapter(FileStore):
         server_id: ServerId,
         rel_path: str,
         *,
-        extra: list[tuple[str, bytes]] | None = None,
+        extra: Sequence[ExportEntry] | None = None,
         owned: contextlib.AsyncExitStack,
     ) -> AsyncGenerator[bytes, None]:
         community, server = _scope(community_id, server_id)
         sink = _ZipStreamSink()
         # Pin one snapshot for the entire walk via the active-reader lease so a
-        # concurrent restore/publish cannot tear the zip mid-stream (issue #1966).
+        # concurrent restore/publish cannot tear the zip mid-stream.
         async with self._storage.open_working_set_view(community, server) as view:
             await _check_zip_root(view, server_id, rel_path)
-            # An unseekable sink drives zipfile's streaming mode (data
-            # descriptors, no seek-back to patch headers), so each entry's
-            # bytes can be flushed out as soon as they are written. Peak memory
-            # is one in-flight CHUNK plus its just-written zip block, never a
-            # whole member or the whole subtree: each member is read through
-            # the Storage per-file stream and copied into the zip
-            # chunk-by-chunk (issue #265).
+            # An unseekable sink drives zipfile's streaming mode (data descriptors, no
+            # seek-back to patch headers), so each entry's bytes can be flushed out as
+            # soon as they are written. Peak memory is one in-flight CHUNK plus its
+            # just-written zip block, never a whole member or the whole subtree: each
+            # member is read through the Storage per-file stream and copied into the zip
+            # chunk-by-chunk.
             with zipfile.ZipFile(
                 sink, mode="w", compression=zipfile.ZIP_DEFLATED
             ) as zf:
@@ -677,16 +715,15 @@ class StorageFileStoreAdapter(FileStore):
                     # locates the file on its first iteration), so a skipped
                     # member never leaves a truncated entry behind in the archive.
                     #
-                    # A member the read REFUSES rather than misses — a link out of
-                    # the working set (issue #2427) or, since issue #2432, any
-                    # symlink dirent, dangling ones included — tore the zip
-                    # mid-stream after the response headers were already on the
-                    # wire, so the client kept a truncated archive. It is the same
-                    # unreadable member: skipped, and logged (with the refusal
+                    # A member the read REFUSES rather than misses — a link out of the
+                    # working set, or any symlink dirent, dangling ones included — is
+                    # the same unreadable member: a raise would tear the zip mid-stream,
+                    # after the response headers are on the wire, and leave the client a
+                    # truncated archive. It is skipped, and logged (with the refusal
                     # reason) because unlike a delete race it is a standing
-                    # misconfiguration an operator has to go remove. Only the
-                    # member's own refusal is skipped; a refused REQUESTED root is
-                    # refused above, before the stream starts.
+                    # misconfiguration an operator has to go remove. Only the member's
+                    # own refusal is skipped; a refused REQUESTED root is refused above,
+                    # before the stream starts.
                     stream = member_stream.__aiter__()
                     try:
                         first = await anext(stream)
@@ -717,7 +754,18 @@ class StorageFileStoreAdapter(FileStore):
                     for out in sink.drain():
                         yield out
                 for arcname, content in extra or ():
-                    zf.writestr(arcname, content)
+                    if isinstance(content, StreamedContent):
+                        entry_stream = content.open()
+                        owned.push_async_callback(_aclose, entry_stream)
+                        with zf.open(
+                            arcname, mode="w", force_zip64=_needs_zip64(content.size)
+                        ) as member:
+                            async for chunk in entry_stream:
+                                member.write(chunk)
+                                for out in sink.drain():
+                                    yield out
+                    else:
+                        zf.writestr(arcname, content)
                     for out in sink.drain():
                         yield out
             for out in sink.drain():
@@ -728,13 +776,12 @@ class StorageFileStoreAdapter(FileStore):
     ) -> AsyncIterator[tuple[str, int, AsyncIterator[bytes]]]:
         """Yield the walk's members, each with a stream closed when done with.
 
-        Each file is handed back as the view's per-file stream, so the caller
-        copies it into the zip chunk-by-chunk (bounded memory, issue #265). The
-        zip loop reads a member through a stream it may leave early — a
-        skipped member, a failure, or the whole download being closed while one
-        is open. When the loop moves on to the next member, or this generator is
-        closed, the member's stream (and the client it holds) is closed, and so
-        is the walk itself (issue #3234).
+        Each file is handed back as the view's per-file stream, so the caller copies it
+        into the zip chunk-by-chunk (bounded memory). The zip loop reads a member
+        through a stream it may leave early — a skipped member, a failure, or the whole
+        download being closed while one is open. When the loop moves on to the next
+        member, or this generator is closed, the member's stream (and the client it
+        holds) is closed, and so is the walk itself.
         """
 
         try:
@@ -753,36 +800,33 @@ class StorageFileStoreAdapter(FileStore):
         """Yield ``(arcname, path, size)`` for every file under ``rel_path``.
 
         Depth-first. Arcnames are relative to ``rel_path`` so the zip contains the
-        subtree itself, not the path leading to it. ``path`` is the file's path
-        in the working set, and ``size`` its size as its listing gives it. The
-        walk only lists: a file is read by whoever opens it. All listings go
-        through the pinned :class:`WorkingSetView` so a concurrent publish cannot
-        tear the walk (issue #1966).
+        subtree itself, not the path leading to it. ``path`` is the file's path in the
+        working set, and ``size`` its size as its listing gives it. The walk only lists:
+        a file is read by whoever opens it. All listings go through the pinned
+        :class:`WorkingSetView` so a concurrent publish cannot tear the walk.
         """
 
         base = "" if rel_path in ("", ".") else rel_path.rstrip("/")
         stack = [base]
         while stack:
             current = stack.pop()
-            # The lease pins the snapshot as a whole, not the subtrees inside it,
-            # so a directory listed by its parent can be deleted before the walk
-            # descends into it and surface as the modelled miss (issue #2394).
-            # Skip it the way a vanished member is skipped rather than tearing
-            # the download mid-stream over one directory that went away; the
-            # requested root's own existence is checked before the walk starts,
-            # so a genuinely missing directory is still a 404.
+            # The lease pins the snapshot as a whole, not the subtrees inside it, so a
+            # directory listed by its parent can be deleted before the walk descends
+            # into it and surface as the modelled miss. Skip it the way a vanished
+            # member is skipped rather than tearing the download mid-stream over one
+            # directory that went away; the requested root's own existence is checked
+            # before the walk starts, so a genuinely missing directory is still a 404.
             #
-            # A listed directory the listing then REFUSES rather than misses — a
-            # link out of the working set (issue #2427) or, since issue #2432, one
-            # that has become a symlink at all — tore the zip the same way: skip it
-            # too, so the walk treats a refused directory exactly as the caller
-            # above treats a refused member. The requested root reaches this loop
-            # only after the pre-walk check has already refused it.
+            # A listed directory the listing then REFUSES rather than misses — a link
+            # out of the working set, or one that has become a symlink at all — is
+            # skipped too, so the walk treats a refused directory exactly as the caller
+            # above treats a refused member. A refused requested root does not reach
+            # this loop: the pre-walk check raises for it.
             #
-            # So is a directory whose own name no ``RelPath`` can spell, one with
-            # a C0 control character or DEL: a running server can create one and
-            # the snapshot carries it, and ``_rel_path`` refuses it before the
-            # listing, as a member's read refuses a file of that name (#4991).
+            # So is a directory whose own name no ``RelPath`` can spell, one with a C0
+            # control character or DEL: a running server can create one and the snapshot
+            # carries it, and ``_rel_path`` refuses it before the listing, as a member's
+            # read refuses a file of that name.
             try:
                 entries = await view.list_dir(_rel_path(current or "."))
             except (*_PATH_REFUSED, InvalidFilePathError):
@@ -796,9 +840,9 @@ class StorageFileStoreAdapter(FileStore):
                 continue
             for entry in entries:
                 child = f"{current}/{entry.name}" if current else entry.name
-                # A zip member is named in UTF-8, so a name that is not UTF-8
-                # cannot be one. Skip it, a directory with all below it, and log
-                # it as a refused member is (issue #4586).
+                # A zip member is named in UTF-8, so a name that is not UTF-8 cannot be
+                # one. Skip it, a directory with all below it, and log it as a refused
+                # member is.
                 if not _is_utf8(entry.name):
                     _LOG.warning(
                         "dir zip: server %s: %r under %r is not UTF-8; skipping",

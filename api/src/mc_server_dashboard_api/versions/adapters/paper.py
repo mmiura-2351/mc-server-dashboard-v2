@@ -1,7 +1,6 @@
 """Paper catalog adapter: the PaperMC v3 "Fill" API (FR-VER-1/2).
 
-Resolution walks the PaperMC Fill API through the injected :class:`JsonFetcher`
-(the v2 API was sunset, returning HTTP 410 Gone):
+Resolution walks the PaperMC Fill API through the injected :class:`JsonFetcher`:
 
 1. ``/projects/paper/versions`` lists every supported MC version, newest-first,
    each as ``{"version": {"id": ...}}``.
@@ -48,7 +47,7 @@ class PaperCatalog(VersionCatalog):
                 f"{_BASE}/versions", validate=_version_ids
             )
         except FetchNotFoundError as exc:
-            # The listing itself is missing: the source is unusable (#4316).
+            # The listing itself is missing: the source is unusable.
             raise CatalogUnavailableError(str(exc)) from exc
         # The Fill /versions array is newest-first already, matching the vanilla
         # catalog's ordering, so it is presented as-is.
@@ -100,7 +99,7 @@ def _version_ids(payload: object) -> list[str]:
     if not ids and versions:
         raise UnknownVersionError("malformed paper response")
     if not ids:
-        # No source ever lists nothing: refuse it, so it keeps the cache (#4392).
+        # No source ever lists nothing: refuse it, so it keeps the cache.
         raise UnknownVersionError("empty paper response")
     return ids
 
@@ -118,7 +117,7 @@ def _server_default(build_detail: object) -> dict[str, Any] | None:
     if not isinstance(checksums, dict):
         return None
     # A url or hash that is not a non-empty string is a malformed answer, as in
-    # the listings (#4863, #4992).
+    # the listings.
     url, sha256 = download.get("url"), checksums.get("sha256")
     if not (isinstance(url, str) and url and isinstance(sha256, str) and sha256):
         return None

@@ -1,4 +1,4 @@
-"""Endpoint tests for the server game-sessions route (RELAY.md Sections 8, 15).
+"""Endpoint tests for the server game-sessions route (docs/app/RELAY.md Sections 8, 15).
 
 The HTTP boundary is exercised in-process via FastAPI's TestClient with the use
 case and authorization Ports faked (NFR-TEST-1, no database). Verifies:
@@ -158,7 +158,7 @@ def test_authorized_member_gets_session_list() -> None:
     assert row["username"] == "steve"
     assert row["player_uuid"] == "66666666-6666-6666-6666-666666666666"
     assert row["ended_at"] is not None
-    # A legacy row (UNSPECIFIED source) reads back as "unspecified" (issue #1912).
+    # A legacy row (UNSPECIFIED source) reads back as "unspecified".
     assert row["source"] == "unspecified"
 
 

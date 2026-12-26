@@ -1,4 +1,4 @@
-"""Use-case tests for plugin management (issue #1150)."""
+"""Use-case tests for plugin management."""
 
 from __future__ import annotations
 
@@ -135,9 +135,6 @@ def _plugin(
     )
 
 
-# -- ListPlugins --
-
-
 async def test_list_plugins_empty() -> None:
     uow = FakeUnitOfWork()
     server = _server()
@@ -175,9 +172,6 @@ async def test_list_plugins_unsupported_server_type() -> None:
     uc = ListPlugins(uow=uow)
     with pytest.raises(UnsupportedPluginServerTypeError):
         await uc(community_id=_COMMUNITY, server_id=server.id)
-
-
-# -- ValidatePluginSet --
 
 
 async def test_validate_plugin_set_reports_missing_dep() -> None:
@@ -299,8 +293,8 @@ def _jar(entries: Mapping[str, str | bytes]) -> bytes:
 async def test_two_uploaded_jars_in_range_are_not_flagged(
     server_type: ServerType, jars: dict[str, dict[str, str]]
 ) -> None:
-    # A range is compared with the version the depended-on jar declares, which
-    # an upload records (issue #4743).
+    # A range is compared with the version the depended-on jar declares, which an upload
+    # records.
     uow = FakeUnitOfWork()
     server = _server(server_type=server_type)
     uow.servers.seed(server)
@@ -330,8 +324,8 @@ async def test_two_uploaded_jars_in_range_are_not_flagged(
 @pytest.mark.parametrize(
     ("server_type", "jars"),
     [
-        # Fabric API ships its modules as mods nested in its jar, and other mods
-        # depend on them by id (issue #4745).
+        # Fabric API ships its modules as mods nested in its jar, and other mods depend
+        # on them by id.
         pytest.param(
             ServerType.FABRIC,
             {
@@ -383,7 +377,7 @@ async def test_two_uploaded_jars_in_range_are_not_flagged(
             id="plugin-yml-provides",
         ),
         # A mods.toml holds [[mods]] as an array: Simple Voice Chat's jar declares
-        # voicechat and voicechat_api (issue #4889).
+        # voicechat and voicechat_api.
         pytest.param(
             ServerType.FORGE,
             {
@@ -434,9 +428,6 @@ async def test_an_id_a_jar_provides_beyond_its_own_satisfies_a_dependency(
     assert result.missing_deps == []
 
 
-# -- GetPlugin --
-
-
 async def test_get_plugin_happy_path() -> None:
     uow = FakeUnitOfWork()
     server = _server()
@@ -472,9 +463,6 @@ async def test_get_plugin_server_not_found() -> None:
             server_id=ServerId.new(),
             plugin_id=PluginId.new(),
         )
-
-
-# -- InstallPlugin --
 
 
 async def test_install_fabric_mod() -> None:
@@ -527,8 +515,8 @@ async def test_install_refuses_a_jar_past_the_cap(
 
 
 async def test_install_parses_manifest_metadata() -> None:
-    # The jar manifest is parsed at ingest and its dependency metadata stored
-    # (issue #1307): the uniform source for local uploads.
+    # The jar manifest is parsed at ingest and its dependency metadata stored: the
+    # uniform source for local uploads.
     import io
     import json
     import zipfile
@@ -602,11 +590,11 @@ async def test_install_unreadable_jar_stores_empty_manifest() -> None:
 async def test_installs_parsing_together_leave_the_default_executor_free(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The manifest read walks the jar's whole zip directory, which for a crafted
-    # jar near the 512 MiB cap takes seconds. It runs on the archive-validation
-    # pool (issue #3912): on the event loop it would stall every other request,
-    # and on the default executor a few such installs would take every worker
-    # from the fs Storage calls, the sweep and everything else that runs there.
+    # The manifest read walks the jar's whole zip directory, which for a crafted jar
+    # near the 512 MiB cap takes seconds. It runs on the archive-validation pool: on the
+    # event loop it would stall every other request, and on the default executor a few
+    # such installs would take every worker from the fs Storage calls, the sweep and
+    # everything else that runs there.
     in_flight = InFlight()
 
     def parse(content: bytes, *, loader: str) -> ParsedManifest:
@@ -661,9 +649,9 @@ class _ThreadRecordingHashlib:
 async def test_an_install_hashes_the_jar_off_the_event_loop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Each hash of a jar near the 512 MiB cap takes seconds (issue #3936), and on
-    # the event loop that would stall every other request meanwhile. The jar is
-    # the request's spool, hashed as it is read (issue #3365).
+    # Each hash of a jar near the 512 MiB cap takes seconds, and on the event loop that
+    # would stall every other request meanwhile. The jar is the request's spool, hashed
+    # as it is read.
     recorder = _ThreadRecordingHashlib()
     monkeypatch.setattr(spooled_upload_module, "hashlib", recorder)
     uow = FakeUnitOfWork()
@@ -692,10 +680,9 @@ async def test_an_install_hashes_the_jar_off_the_event_loop(
 
 
 async def test_an_install_reads_its_spool_only_off_the_event_loop() -> None:
-    # The install reads the request's spooled part itself (issue #3365): the
-    # manifest parse on the archive pool, the hashes, the cache and the
-    # working-set write a chunk at a time, every read on another thread, so a
-    # large jar stalls no other request.
+    # The install reads the request's spooled part itself: the manifest parse on the
+    # archive pool, the hashes, the cache and the working-set write a chunk at a time,
+    # every read on another thread, so a large jar stalls no other request.
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
         zf.writestr("fabric.mod.json", json.dumps({"id": "big", "version": "1"}))
@@ -747,11 +734,10 @@ async def _install_client_mod(
 
 
 async def test_a_fault_reading_the_spool_fails_the_install() -> None:
-    # The install reads the request's spool (issue #3365), a file of the API's
-    # own. A fault on any one of its reads fails the install with that fault,
-    # as a storage fault, and installs nothing. The manifest parse took one for
-    # a jar with no manifest: this client-only mod went onto the server, its
-    # dependency lost.
+    # The install reads the request's spool, a file of the API's own. A fault on any one
+    # of its reads fails the install with that fault, as a storage fault, and installs
+    # nothing. Taken for a jar with no manifest, it would put this client-only mod on
+    # the server with its dependency lost.
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
         zf.writestr(
@@ -782,8 +768,6 @@ async def test_a_fault_reading_the_spool_fails_the_install() -> None:
         assert fs.files == {}, fault_on
 
 
-# -- what an install holds while its manifest waits for the pool (issue #3912) --
-#
 # A parse can wait for a pool thread as long as the slowest validation ahead of
 # it. An install that held its server's lifecycle lock and an open unit of work
 # meanwhile would pin two DB connections, and nothing bounds how many installs
@@ -857,7 +841,7 @@ async def test_an_install_holds_no_lock_and_no_unit_of_work_while_it_parses(
 
     assert lock.events == [
         (server.id, "acquire"),
-        (server.id, "check"),  # before the row commit (issue #3927)
+        (server.id, "check"),  # before the row commit
         (server.id, "release"),
     ]
     assert fs.files["mods/mod.jar"] == b"jar"
@@ -963,10 +947,9 @@ class _RefusingPathStore(FakeFileStore):
 async def test_an_install_the_server_refuses_never_waits_for_the_parse(
     refusal: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The parse can wait for the pool as long as the slowest validation ahead of
-    # it, holding a body of up to 512 MiB, so an install that would be refused
-    # anyway is refused before it queues (issue #3936). The same checks are made
-    # again under the lock.
+    # The parse can wait for the pool as long as the slowest validation ahead of it,
+    # holding a body of up to 512 MiB, so an install that would be refused anyway is
+    # refused before it queues. The same checks are made again under the lock.
     parses: list[str] = []
 
     def parse(content: bytes, *, loader: str) -> ParsedManifest:
@@ -1058,9 +1041,8 @@ async def test_a_vanilla_server_is_refused_without_waiting_for_the_pool(
 
 
 async def test_install_jar_with_unreadable_manifest_stores_empty_manifest() -> None:
-    # A jar that opens as a zip but whose manifest ``zipfile`` cannot read back
-    # (here: flagged encrypted) used to fail the install with a ``RuntimeError``
-    # (issue #3779). It installs like any other unreadable jar.
+    # A jar that opens as a zip but whose manifest ``zipfile`` cannot read back (here:
+    # flagged encrypted) installs like any other unreadable jar.
     import io
     import json
     import zipfile
@@ -1184,8 +1166,8 @@ async def test_a_plugin_door_refuses_a_server_a_worker_still_holds(
     door: str, observed: ObservedState
 ) -> None:
     # A stop holds its Worker until the final snapshot settles, and that snapshot
-    # publishes over the store (issue #3998): a plugin change made in the window
-    # would be overwritten, leaving its row disagreeing with the working set.
+    # publishes over the store: a plugin change made in the window would be overwritten,
+    # leaving its row disagreeing with the working set.
     uow = FakeUnitOfWork()
     server = _server(observed_state=observed)
     server.assigned_worker_id = WorkerId(uuid.uuid4())
@@ -1232,9 +1214,6 @@ async def test_a_plugin_door_refuses_a_server_a_worker_still_holds(
     assert plugin.enabled is True
 
 
-# -- RemovePlugin --
-
-
 async def test_remove_plugin_deletes_file_and_record() -> None:
     uow = FakeUnitOfWork()
     server = _server()
@@ -1260,9 +1239,6 @@ async def test_remove_plugin_not_found() -> None:
             server_id=server.id,
             plugin_id=PluginId.new(),
         )
-
-
-# -- TogglePlugin --
 
 
 async def test_disable_plugin() -> None:
@@ -1304,8 +1280,8 @@ async def test_enable_plugin() -> None:
 
 
 async def test_toggle_takes_a_disabled_suffix_in_any_case() -> None:
-    # A restore admits ``.jar.disabled`` in any case; enabling strips it and
-    # disabling appends one lowercase ``.disabled`` (issue #4566).
+    # A restore admits ``.jar.disabled`` in any case; enabling strips it and disabling
+    # appends one lowercase ``.disabled``.
     uow = FakeUnitOfWork()
     server = _server(server_type=ServerType.PAPER)
     uow.servers.seed(server)
@@ -1352,8 +1328,8 @@ async def test_toggle_noop_if_already_desired_state() -> None:
 
 
 async def test_toggle_falls_back_to_cache_when_file_missing() -> None:
-    """Toggle uses rename_file; if the file is externally deleted, it falls back
-    to materializing from the content-addressed cache (#1331 defence-in-depth)."""
+    """Toggle uses rename_file; if the file is externally deleted, it falls back to
+    materializing from the content-addressed cache."""
     import hashlib
 
     uow = FakeUnitOfWork()
@@ -1381,9 +1357,9 @@ async def test_toggle_falls_back_to_cache_when_file_missing() -> None:
 async def test_a_disabled_name_the_rule_refuses_is_refused_and_changes_nothing() -> (
     None
 ):
-    # A row whose name an import or a restore's ghost jar recorded is not bounded
-    # to leave room for ``.disabled``; on a store that takes any name, the
-    # rename would create a name the Worker cannot hold (issue #4008).
+    # A row whose name an import or a restore's ghost jar recorded is not bounded to
+    # leave room for ``.disabled``; on a store that takes any name, the rename would
+    # create a name the Worker cannot hold.
     uow = FakeUnitOfWork()
     server = _server()
     uow.servers.seed(server)
@@ -1405,9 +1381,6 @@ async def test_a_disabled_name_the_rule_refuses_is_refused_and_changes_nothing()
     assert stored is not None
     assert (stored.enabled, stored.rel_path) == (True, path)
     assert fs.files == {path: b"jar"}
-
-
-# -- Duplicate install (Bug 1) --
 
 
 async def test_install_duplicate_raises_already_exists() -> None:
@@ -1436,8 +1409,8 @@ async def test_install_duplicate_raises_already_exists() -> None:
 
 
 async def test_install_same_name_blocked_when_existing_is_disabled() -> None:
-    # Regression for #1316: the per-server filename dedup must normalise the
-    # `.disabled` suffix, so a disabled plugin still blocks a same-named install.
+    # The per-server filename dedup must normalise the `.disabled` suffix, so a disabled
+    # plugin still blocks a same-named install.
     uow = FakeUnitOfWork()
     server = _server()
     uow.servers.seed(server)
@@ -1465,7 +1438,6 @@ async def test_install_same_name_blocked_when_existing_is_disabled() -> None:
     )
     assert disabled.rel_path == "mods/collide.jar.disabled"
 
-    # A second same-named install must now be rejected (was wrongly allowed).
     with pytest.raises(PluginAlreadyExistsError):
         await install(
             community_id=_COMMUNITY,
@@ -1474,9 +1446,6 @@ async def test_install_same_name_blocked_when_existing_is_disabled() -> None:
             display_name="Collide v2",
             content=io.BytesIO(b"other-jar-bytes"),
         )
-
-
-# -- Toggle collision (Bug 2) --
 
 
 async def test_enable_collision_raises_already_exists() -> None:
@@ -1506,9 +1475,6 @@ async def test_enable_collision_raises_already_exists() -> None:
         )
 
 
-# -- Remove with missing file (Improvement 3) --
-
-
 async def test_remove_plugin_succeeds_when_jar_already_gone() -> None:
     """Removing a plugin whose jar was already gone still cleans up the DB record."""
 
@@ -1517,14 +1483,11 @@ async def test_remove_plugin_succeeds_when_jar_already_gone() -> None:
     uow.servers.seed(server)
     p = _plugin(server_id=server.id)
     uow.plugins.seed(p)
-    # Nothing is seeded at the plugin's rel_path, so the fake's delete_file
-    # misses with ServerFileNotFoundError, as the real seam does (issue #3029).
+    # Nothing is seeded at the plugin's rel_path, so the fake's delete_file misses with
+    # ServerFileNotFoundError, as the real seam does.
     uc = RemovePlugin(uow=uow, file_store=FakeFileStore(), clock=FakeClock(_NOW))
     await uc(community_id=_COMMUNITY, server_id=server.id, plugin_id=p.id)
     assert p.id not in uow.plugins.by_id
-
-
-# -- Content-addressed cache (issue #1306) --
 
 
 async def test_install_stores_sha256_and_caches_blob() -> None:
@@ -1593,8 +1556,6 @@ async def test_install_identical_content_dedups_blob() -> None:
     assert cache.puts == [sha256, sha256]
     assert list(cache.blobs) == [sha256]
 
-
-# -- Bedrock port on Geyser detection (issue #1541) --
 
 _BEDROCK_RANGE = PortRange(start=19132, end=19141)
 
@@ -1738,6 +1699,43 @@ async def test_install_geyser_exhausted_window_aborts_install() -> None:
     assert fs.files == {}
 
 
+@pytest.mark.parametrize("change", ["enable", "side"])
+async def test_a_change_that_makes_the_server_load_geyser_allocates_the_port(
+    change: str,
+) -> None:
+    # Installed while the gate was off, so the server has no port yet.
+    uow = FakeUnitOfWork()
+    server = _server()
+    uow.servers.seed(server)
+    fs, cache = FakeFileStore(), FakePluginCacheStore()
+    cache.blobs["sha"] = b"jar"
+    row = _geyser_row(server_id=server.id, rel_path="mods/Geyser.jar")
+    row.sha256 = "sha"
+    if change == "enable":
+        row.enabled, row.rel_path = False, "mods/Geyser.jar.disabled"
+        fs.files[row.rel_path] = b"jar"
+        uow.plugins.seed(row)
+        await TogglePlugin(
+            uow=uow,
+            file_store=fs,
+            cache=cache,
+            clock=FakeClock(_NOW),
+            bedrock_port_range=_BEDROCK_RANGE,
+        )(community_id=_COMMUNITY, server_id=server.id, plugin_id=row.id, enable=True)
+    else:
+        row.side = "client"
+        uow.plugins.seed(row)
+        await SetPluginSide(
+            uow=uow,
+            file_store=fs,
+            cache=cache,
+            clock=FakeClock(_NOW),
+            bedrock_port_range=_BEDROCK_RANGE,
+        )(community_id=_COMMUNITY, server_id=server.id, plugin_id=row.id, side="both")
+
+    assert uow.servers.by_id[server.id].bedrock_port == _BEDROCK_RANGE.start
+
+
 async def test_remove_geyser_releases_bedrock_port() -> None:
     uow = FakeUnitOfWork()
     server = _server(server_type=ServerType.PAPER)
@@ -1778,9 +1776,6 @@ async def test_remove_geyser_keeps_port_while_another_geyser_remains() -> None:
     assert uow.servers.by_id[server.id].bedrock_port == 19132
 
 
-# -- Commit-before-file-ops ordering (issue #1706) --
-
-
 class _FailingCommitUoW(FakeUnitOfWork):
     """A UoW whose commit always raises, simulating a DB commit failure."""
 
@@ -1789,7 +1784,7 @@ class _FailingCommitUoW(FakeUnitOfWork):
 
 
 async def test_install_failed_commit_leaves_no_orphan_jar() -> None:
-    """A failed DB commit must not leave a working-set jar behind (#1706)."""
+    """A failed DB commit must not leave a working-set jar behind."""
     uow = _FailingCommitUoW()
     server = _server()
     uow.servers.seed(server)
@@ -1805,14 +1800,13 @@ async def test_install_failed_commit_leaves_no_orphan_jar() -> None:
             display_name="Fabric API",
             content=io.BytesIO(b"jar-bytes"),
         )
-    # The jar must NOT have been written to the working set.
     assert fs.files == {}
 
 
 async def test_remove_failed_commit_comes_after_the_jar_is_gone() -> None:
-    """A removal deletes the jar before the row (#3317), the reverse of #1706:
-    a failed DB commit leaves the row without its jar, never a jar that no row
-    describes, and a repeat finds the jar gone and deletes the row."""
+    """A removal deletes the jar before the row, the reverse of an install: a failed DB
+    commit leaves the row without its jar, never a jar that no row describes, and a
+    repeat finds the jar gone and deletes the row."""
     uow = _FailingCommitUoW()
     server = _server()
     uow.servers.seed(server)
@@ -1827,7 +1821,7 @@ async def test_remove_failed_commit_comes_after_the_jar_is_gone() -> None:
 
 
 async def test_toggle_failed_commit_leaves_file_unchanged() -> None:
-    """A failed DB commit must not rename the working-set jar (#1706)."""
+    """A failed DB commit must not rename the working-set jar."""
     uow = _FailingCommitUoW()
     server = _server()
     uow.servers.seed(server)
@@ -1845,13 +1839,12 @@ async def test_toggle_failed_commit_leaves_file_unchanged() -> None:
             plugin_id=p.id,
             enable=False,
         )
-    # The file must remain at its original path (not renamed to .disabled).
     assert "mods/test.jar" in fs.files
     assert "mods/test.jar.disabled" not in fs.files
 
 
 async def test_set_side_failed_commit_leaves_file_unchanged() -> None:
-    """A failed DB commit must not materialize/remove the working-set jar (#1706)."""
+    """A failed DB commit must not materialize/remove the working-set jar."""
     import hashlib
 
     uow = _FailingCommitUoW()
@@ -1875,12 +1868,9 @@ async def test_set_side_failed_commit_leaves_file_unchanged() -> None:
             plugin_id=plugin.id,
             side="both",
         )
-    # The jar must NOT have been materialized into the working set.
     assert fs.files == {}
 
 
-# -- A lost lifecycle lock (issue #3927) --
-#
 # Each mutation commits its row and then writes the working set; both rely on
 # the lifecycle lock, so a holder that lost it commits and writes nothing.
 

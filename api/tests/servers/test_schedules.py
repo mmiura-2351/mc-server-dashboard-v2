@@ -1,4 +1,4 @@
-"""Use-case tests for schedule CRUD against in-memory fakes (issue #1837).
+"""Use-case tests for schedule CRUD against in-memory fakes.
 
 Covers the CRUD lifecycle, the two-layer write gate (``schedule:manage`` plus the
 action's own permission) and its anti-escalation posture, cross-scope not-found,
@@ -12,6 +12,7 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 import pytest
 
@@ -140,9 +141,6 @@ def _seed_schedule(
     return schedule
 
 
-# --- create ----------------------------------------------------------------
-
-
 async def test_create_persists_commits_and_computes_next_run() -> None:
     uow, server = _uow()
     actor = uuid.uuid4()
@@ -239,7 +237,6 @@ async def test_create_backup_schedule_requires_backup_schedule() -> None:
 
 
 async def test_create_backup_defaults_to_only_when_running() -> None:
-    # Issue #2236: omitting the option on a new backup schedule turns it on.
     uow, server = _uow()
     schedule = await _create(uow)(
         community_id=_COMMUNITY,
@@ -380,9 +377,6 @@ async def test_create_duplicate_name_on_server_conflicts() -> None:
         )
 
 
-# --- update ----------------------------------------------------------------
-
-
 async def test_update_recomputes_next_run_on_enable() -> None:
     uow, server = _uow()
     seeded = _seed_schedule(uow, server.id, action=ScheduleAction.START, enabled=False)
@@ -395,6 +389,35 @@ async def test_update_recomputes_next_run_on_enable() -> None:
     )
     assert updated.enabled is True
     assert updated.next_run_at is not None and updated.next_run_at > _NOW
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        {"name": "renamed"},
+        {"cron": "0 4 * * *", "timezone": "UTC", "enabled": True, "name": "renamed"},
+    ],
+    ids=["name-alone", "timing-restated"],
+)
+async def test_update_that_keeps_the_timing_keeps_a_due_occurrence(
+    edit: dict[str, Any],
+) -> None:
+    uow, server = _uow()
+    schedule = _seed_schedule(
+        uow, server.id, action=ScheduleAction.BACKUP, cron="0 4 * * *"
+    )
+
+    updated = await _update(uow)(
+        community_id=_COMMUNITY,
+        server_id=server.id,
+        schedule_id=schedule.id,
+        authorize=_allow,
+        **edit,
+    )
+
+    # Due at the edit, so still owed to the runner.
+    assert updated.next_run_at == _NOW
+    assert uow.schedules.by_id[schedule.id].next_run_at == _NOW
 
 
 async def test_update_disable_clears_next_run() -> None:
@@ -558,8 +581,7 @@ async def test_update_switches_cadence_from_interval_to_cron() -> None:
 async def test_update_timezone_alone_refuses_a_cron_with_no_occurrence_there() -> None:
     # 02:xx on the last Sunday of March occurs in UTC, but in Europe/Berlin it
     # is the hour summer time skips, so the schedule would never fire. Seeded
-    # disabled, so no next run is computed: only the validation can refuse it
-    # (issue #4807).
+    # disabled, so no next run is computed: only the validation can refuse it.
     uow, server = _uow()
     seeded = _seed_schedule(uow, server.id, enabled=False, cron="* 2 * 3 0L")
     with pytest.raises(InvalidCronExpressionError):
@@ -572,12 +594,9 @@ async def test_update_timezone_alone_refuses_a_cron_with_no_occurrence_there() -
         )
 
 
-# --- warning offset vs interval cadence (issue #1852) -----------------------
-
-
 async def test_create_rejects_warning_offset_equal_to_interval() -> None:
-    # A 10-minute interval with a 10-minute warning offset: the warning instant
-    # coincides with the previous occurrence, so it can never fire on time.
+    # The warning instant coincides with the previous occurrence, so it can never fire
+    # on time.
     uow, server = _uow()
     with pytest.raises(InvalidSchedulePayloadError):
         await _create(uow)(
@@ -593,7 +612,6 @@ async def test_create_rejects_warning_offset_equal_to_interval() -> None:
 
 
 async def test_create_rejects_warning_offset_exceeding_interval() -> None:
-    # The issue's example: a 2-minute interval with a 5-minute warning offset.
     uow, server = _uow()
     with pytest.raises(InvalidSchedulePayloadError):
         await _create(uow)(
@@ -638,8 +656,7 @@ async def test_create_cron_cadence_skips_warning_offset_check() -> None:
 
 
 async def test_update_rejects_shrinking_interval_below_warning_offset() -> None:
-    # Existing stop schedule: 1-hour interval, 10-minute warning. Shrinking the
-    # interval to 5 minutes makes the warning unreachable -> rejected.
+    # Shrinking the interval to 5 minutes makes the 10-minute warning unreachable.
     uow, server = _uow()
     seeded = _seed_schedule(
         uow,
@@ -658,8 +675,6 @@ async def test_update_rejects_shrinking_interval_below_warning_offset() -> None:
 
 
 async def test_update_rejects_warning_offset_exceeding_existing_interval() -> None:
-    # Existing stop schedule on a 1-hour interval; adding a two-hour warning
-    # offset exceeds the interval -> rejected.
     uow, server = _uow()
     seeded = _seed_schedule(uow, server.id, action=ScheduleAction.STOP)
     with pytest.raises(InvalidSchedulePayloadError):
@@ -670,9 +685,6 @@ async def test_update_rejects_warning_offset_exceeding_existing_interval() -> No
             authorize=_allow,
             warning_steps=[(120, "way too early")],
         )
-
-
-# --- read / list / delete / runs -------------------------------------------
 
 
 async def test_read_returns_the_schedule() -> None:

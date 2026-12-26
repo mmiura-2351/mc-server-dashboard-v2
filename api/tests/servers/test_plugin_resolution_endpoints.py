@@ -1,4 +1,4 @@
-"""Endpoint tests for the dependency auto-resolution routes (issue #1309).
+"""Endpoint tests for the dependency auto-resolution routes.
 
 The HTTP boundary is exercised in-process via FastAPI's TestClient with the use
 cases and authorization Ports faked (NFR-TEST-1, no database). Verifies the
@@ -16,6 +16,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from mc_server_dashboard_api.audit.domain import operations as ops
+from mc_server_dashboard_api.audit.domain.events import Outcome
 from mc_server_dashboard_api.community.domain.permission_checker import (
     MembershipVisibility,
     PermissionChecker,
@@ -29,12 +31,14 @@ from mc_server_dashboard_api.community.domain.value_objects import (
 )
 from mc_server_dashboard_api.dependencies import (
     get_apply_plugin_resolution,
+    get_audit_recorder,
     get_current_user,
     get_membership_visibility,
     get_permission_checker,
     get_resolve_plugin_dependencies,
 )
 from mc_server_dashboard_api.servers.application.plugin_resolution import (
+    ApplyPluginResolution,
     ResolutionEntry,
     ResolutionPlan,
     ResolutionStatus,
@@ -42,6 +46,7 @@ from mc_server_dashboard_api.servers.application.plugin_resolution import (
 )
 from mc_server_dashboard_api.servers.domain.errors import (
     CatalogUpstreamFailedError,
+    PluginCacheStorageUnavailableError,
     ServerFilesUnsettledError,
 )
 from mc_server_dashboard_api.servers.domain.plugin import (
@@ -51,8 +56,17 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     ServerPlugin,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import ServerId
+from tests.audit.fakes import RecordingAuditRecorder
 from tests.client_utils import enter_client
 from tests.identity.fakes import make_user
+from tests.servers.fakes import FakeCatalogProvider, FakeUnitOfWork
+from tests.servers.test_plugin_resolution import (
+    _dep,
+    _project,
+    _server,
+    _version,
+)
+from tests.servers.test_plugin_resolution import _plugin as _installed_plugin
 
 _NOW = dt.datetime(2026, 6, 20, 12, 0, tzinfo=dt.timezone.utc)
 
@@ -167,9 +181,6 @@ def _plugin() -> ServerPlugin:
     )
 
 
-# --- two-layer gate --------------------------------------------------------
-
-
 def test_non_member_gets_404_on_plan() -> None:
     app = _app(member=False, allow=True, resolve=_FakeUseCase(result=_plan()))
     client = _client(app)
@@ -182,9 +193,6 @@ def test_member_without_permission_gets_403_on_apply() -> None:
     client = _client(app)
     resp = client.post(_url(uuid.uuid4(), uuid.uuid4(), "/resolve/apply"))
     assert resp.status_code == 403
-
-
-# --- plan ------------------------------------------------------------------
 
 
 def test_plan_returns_200() -> None:
@@ -212,8 +220,8 @@ def test_plan_catalog_upstream_failure_is_502() -> None:
 
 
 def test_openapi_describes_every_resolution_status() -> None:
-    # ``status`` is a plain string in the schema, so the description is the only
-    # list a client gets; it named three of the five values (#5038).
+    # ``status`` is a plain string in the schema, so the description is the only list a
+    # client gets.
     description = _shared_app.openapi()["paths"][
         "/api/communities/{community_id}/servers/{server_id}/plugins/resolve"
     ]["post"]["description"]
@@ -222,9 +230,6 @@ def test_openapi_describes_every_resolution_status() -> None:
         for status in typing.get_args(ResolutionStatus)
         if f"``{status}``" not in description
     ] == []
-
-
-# --- apply -----------------------------------------------------------------
 
 
 def test_apply_returns_200() -> None:
@@ -241,6 +246,67 @@ def test_apply_returns_200() -> None:
     assert body["installed"][0]["source_project_id"] == "FABRICAPI"
     assert body["failed"] == ["broken-lib"]
     assert body["plan"]["entries"][0]["dep_identifier"] == "fabric-api"
+
+
+class _StoppingInstall:
+    """Installs one dep, or none, and then fails as the server's gate or store does."""
+
+    def __init__(self, *, installs: int, error: Exception) -> None:
+        self._installs = installs
+        self._error = error
+
+    async def __call__(self, **kwargs: object) -> ServerPlugin:
+        if self._installs == 0:
+            raise self._error
+        self._installs -= 1
+        return _plugin()
+
+
+@pytest.mark.parametrize(
+    ("installs", "error", "code", "recorded"),
+    [
+        (1, PluginCacheStorageUnavailableError("down"), 503, [Outcome.SUCCESS]),
+        (1, ServerFilesUnsettledError("sid"), 409, [Outcome.SUCCESS]),
+        (0, PluginCacheStorageUnavailableError("down"), 503, []),
+        (0, ServerFilesUnsettledError("sid"), 409, [Outcome.DENIED]),
+    ],
+)
+def test_an_apply_that_stops_part_way_audits_success_for_what_it_installed(
+    installs: int, error: Exception, code: int, recorded: list[Outcome]
+) -> None:
+    server = _server()
+    uow, catalog = FakeUnitOfWork(), FakeCatalogProvider()
+    uow.servers.seed(server)
+    uow.plugins.seed(
+        _installed_plugin(
+            server_id=server.id,
+            dependencies=[_dep("lib-one", project_id="ONE"), _dep("lib-two")],
+        )
+    )
+    for project_id, slug in (("ONE", "lib-one"), ("TWO", "lib-two")):
+        catalog.seed_project(
+            _project(project_id=project_id, slug=slug),
+            versions=[_version(version_id=project_id, filename=f"{slug}.jar")],
+        )
+    app = _app(member=True, allow=True)
+    recorder = RecordingAuditRecorder()
+    _shared_app.dependency_overrides[get_audit_recorder] = lambda: recorder
+    _shared_app.dependency_overrides[get_apply_plugin_resolution] = lambda: (
+        ApplyPluginResolution(
+            uow,
+            catalog,
+            _StoppingInstall(installs=installs, error=error),  # type: ignore[arg-type]
+        )
+    )
+
+    resp = _client(app).post(
+        _url(server.community_id.value, server.id.value, "/resolve/apply")
+    )
+
+    assert resp.status_code == code
+    assert [(e.operation, e.outcome) for e in recorder.events] == [
+        (ops.PLUGIN_RESOLVE, outcome) for outcome in recorded
+    ]
 
 
 def test_apply_server_unsettled_is_409() -> None:

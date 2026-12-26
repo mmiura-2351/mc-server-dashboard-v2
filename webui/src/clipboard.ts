@@ -1,7 +1,11 @@
-// Copy text to clipboard with an execCommand fallback for insecure contexts.
+import { whileSessionLasts } from "./auth/sessionEnd.ts";
+
+// Copy text to the clipboard, with an execCommand fallback for insecure
+// contexts, where the browser has no `navigator.clipboard`.
 export function copyToClipboard(text: string): Promise<void> {
   if (navigator.clipboard?.writeText) {
-    return navigator.clipboard.writeText(text);
+    // The browser may ask for permission first.
+    return whileSessionLasts(navigator.clipboard.writeText(text));
   }
   return new Promise((resolve, reject) => {
     try {

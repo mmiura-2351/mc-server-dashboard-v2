@@ -54,15 +54,17 @@ class _LaunchMode:
 class _LaunchModeEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_LaunchMode.ValueType], _builtins.type):
     DESCRIPTOR: _descriptor.EnumDescriptor
     LAUNCH_MODE_UNSPECIFIED: _LaunchMode.ValueType  # 0
-    """Unspecified is treated as LAUNCH_MODE_JAR (backwards compatibility)."""
+    """Unspecified is treated as LAUNCH_MODE_JAR."""
     LAUNCH_MODE_JAR: _LaunchMode.ValueType  # 1
     """Jar runs `java -jar <jar_relpath> nogui` directly (vanilla, Paper, etc.)."""
     LAUNCH_MODE_FORGE_ARGSFILE: _LaunchMode.ValueType  # 2
-    """ForgeArgsfile runs the Forge launch via its generated unix args file,
-    discovered under libraries/net/minecraftforge/forge/*/unix_args.txt in the
-    working set. When that args file is absent the working set is uninstalled,
-    so the Worker first runs `java -jar <jar_relpath> --installServer` as a
-    supervised phase of the start, then launches via the now-present args file.
+    """ForgeArgsfile runs the Forge launch via its generated unix args file, found
+    under libraries/net/minecraftforge/forge/*/unix_args.txt in the working
+    set, or via the forge-*.jar in the working-set root that older Forge
+    installers (Minecraft 1.16 and older) generate instead. When the working
+    set holds no recorded install that can launch, or one another installer
+    made, the Worker first runs `java -jar <jar_relpath> --installServer` as a
+    supervised phase of the start.
     """
     LAUNCH_MODE_NEOFORGE_ARGSFILE: _LaunchMode.ValueType  # 3
     """NeoForgeArgsfile is ForgeArgsfile for NeoForge: the same supervised
@@ -72,21 +74,22 @@ class _LaunchModeEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_LaunchMode
     """
 
 class LaunchMode(_LaunchMode, metaclass=_LaunchModeEnumTypeWrapper):
-    """LaunchMode selects how the Worker launches a server's process (issue #305).
-    It is additive: a Worker that does not understand a value falls back to the
-    JAR launch its older code already implemented (UNSPECIFIED == JAR).
+    """LaunchMode selects how the Worker launches a server's process. A Worker that
+    does not know a value launches it as a JAR.
     """
 
 LAUNCH_MODE_UNSPECIFIED: LaunchMode.ValueType  # 0
-"""Unspecified is treated as LAUNCH_MODE_JAR (backwards compatibility)."""
+"""Unspecified is treated as LAUNCH_MODE_JAR."""
 LAUNCH_MODE_JAR: LaunchMode.ValueType  # 1
 """Jar runs `java -jar <jar_relpath> nogui` directly (vanilla, Paper, etc.)."""
 LAUNCH_MODE_FORGE_ARGSFILE: LaunchMode.ValueType  # 2
-"""ForgeArgsfile runs the Forge launch via its generated unix args file,
-discovered under libraries/net/minecraftforge/forge/*/unix_args.txt in the
-working set. When that args file is absent the working set is uninstalled,
-so the Worker first runs `java -jar <jar_relpath> --installServer` as a
-supervised phase of the start, then launches via the now-present args file.
+"""ForgeArgsfile runs the Forge launch via its generated unix args file, found
+under libraries/net/minecraftforge/forge/*/unix_args.txt in the working
+set, or via the forge-*.jar in the working-set root that older Forge
+installers (Minecraft 1.16 and older) generate instead. When the working
+set holds no recorded install that can launch, or one another installer
+made, the Worker first runs `java -jar <jar_relpath> --installServer` as a
+supervised phase of the start.
 """
 LAUNCH_MODE_NEOFORGE_ARGSFILE: LaunchMode.ValueType  # 3
 """NeoForgeArgsfile is ForgeArgsfile for NeoForge: the same supervised
@@ -114,9 +117,9 @@ class _FileEntryKindEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_FileEnt
     """Anything else: a FIFO, socket or device."""
 
 class FileEntryKind(_FileEntryKind, metaclass=_FileEntryKindEnumTypeWrapper):
-    """FileEntryKind classifies a listed entry (issue #3359). Only a FILE can be read
-    or edited and only a DIRECTORY listed; the Worker refuses the others, so the
-    browse view does not offer them.
+    """FileEntryKind classifies a listed entry. Only a FILE can be read and only a
+    DIRECTORY listed; the Worker refuses the others, so the browse view does not
+    offer them.
     """
 
 FILE_ENTRY_KIND_UNSPECIFIED: FileEntryKind.ValueType  # 0
@@ -143,25 +146,24 @@ class _TransferFailureReasonEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[
     """
     TRANSFER_FAILURE_REASON_MEMBER_NAME_REFUSED: _TransferFailureReason.ValueType  # 1
     """A HydrateTrigger refused the stored working set because it holds a member
-    the Worker's snapshot walk would refuse to pack: a directory deeper than the
-    member-name rule's depth or a path longer than its path bound
+    the Worker's snapshot walk would refuse to pack: a directory deeper than
+    the member-name rule's depth or a path longer than its path bound
     (proto/contract/member_name_limits.json). The Worker refuses it before its
     swap, so swap_began is false and the working dir is as it was. A
     SnapshotTrigger carries it too when the snapshot walk, or a running
-    server's settle scan, refused the working set for such a member (issue
-    #3342). Nothing was uploaded.
+    server's settle scan, refused the working set for such a member. Nothing
+    was uploaded.
     """
     TRANSFER_FAILURE_REASON_WORKING_SET_CORRUPT: _TransferFailureReason.ValueType  # 2
     """A SnapshotTrigger refused the working set because its pre-pack region check
-    found corrupt region files (issue #900): the at-rest check, or the running
-    one after its retries. Nothing was uploaded. The API records it on the
-    server.
+    found corrupt region files: the at-rest check, or the running one after its
+    retries. Nothing was uploaded. The API records it on the server.
     """
 
 class TransferFailureReason(_TransferFailureReason, metaclass=_TransferFailureReasonEnumTypeWrapper):
-    """TransferFailureReason refines a TRANSFER_FAILED failure (issue #3976), so the
-    API can answer a start with the reason instead of a generic failure, and show
-    on a server why its snapshots are refused (issue #900).
+    """TransferFailureReason refines a TRANSFER_FAILED failure, so the API can
+    answer a start with the reason instead of a generic failure, and show on a
+    server why its snapshots are refused.
     """
 
 TRANSFER_FAILURE_REASON_UNSPECIFIED: TransferFailureReason.ValueType  # 0
@@ -170,19 +172,18 @@ every failure that is not a TRANSFER_FAILED.
 """
 TRANSFER_FAILURE_REASON_MEMBER_NAME_REFUSED: TransferFailureReason.ValueType  # 1
 """A HydrateTrigger refused the stored working set because it holds a member
-the Worker's snapshot walk would refuse to pack: a directory deeper than the
-member-name rule's depth or a path longer than its path bound
+the Worker's snapshot walk would refuse to pack: a directory deeper than
+the member-name rule's depth or a path longer than its path bound
 (proto/contract/member_name_limits.json). The Worker refuses it before its
 swap, so swap_began is false and the working dir is as it was. A
 SnapshotTrigger carries it too when the snapshot walk, or a running
-server's settle scan, refused the working set for such a member (issue
-#3342). Nothing was uploaded.
+server's settle scan, refused the working set for such a member. Nothing
+was uploaded.
 """
 TRANSFER_FAILURE_REASON_WORKING_SET_CORRUPT: TransferFailureReason.ValueType  # 2
 """A SnapshotTrigger refused the working set because its pre-pack region check
-found corrupt region files (issue #900): the at-rest check, or the running
-one after its retries. Nothing was uploaded. The API records it on the
-server.
+found corrupt region files: the at-rest check, or the running one after its
+retries. Nothing was uploaded. The API records it on the server.
 """
 Global___TransferFailureReason: _TypeAlias = TransferFailureReason  # noqa: Y015
 
@@ -193,10 +194,11 @@ class _FileAccessReason:
 class _FileAccessReasonEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_FileAccessReason.ValueType], _builtins.type):
     DESCRIPTOR: _descriptor.EnumDescriptor
     FILE_ACCESS_REASON_UNSPECIFIED: _FileAccessReason.ValueType  # 0
-    """Unspecified is the default for a non-file failure and for a genuine path
+    """Unspecified is the default for a non-file failure, for a genuine path
     denial (a traversal-unsafe path: absolute, a ".." component, or a
-    resolution refusal). The API maps it to 422 invalid_path, the historical
-    behaviour, so an older Worker that never sets this field is unchanged.
+    resolution refusal), for an edit whose path is too deep or too long to
+    snapshot, and for a read of a FIFO, socket or device. The API maps it to
+    422 invalid_path.
     """
     FILE_ACCESS_REASON_IS_A_DIRECTORY: _FileAccessReason.ValueType  # 1
     """The target path resolves to a directory where a file was required (a read or
@@ -217,17 +219,18 @@ class _FileAccessReasonEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_File
     """
 
 class FileAccessReason(_FileAccessReason, metaclass=_FileAccessReasonEnumTypeWrapper):
-    """FileAccessReason refines a FILE_ACCESS_DENIED failure (issue #548). The Worker
-    emits FILE_ACCESS_DENIED for several conditions that are NOT path-syntax
-    problems; this enum carries which one so the API maps each to an honest
-    problem reason and HTTP status instead of a misleading "invalid path".
+    """FileAccessReason refines a FILE_ACCESS_DENIED failure. The Worker emits
+    FILE_ACCESS_DENIED for several conditions that are NOT path-syntax problems;
+    this enum carries which one so the API maps each to an honest problem reason
+    and HTTP status instead of a misleading "invalid path".
     """
 
 FILE_ACCESS_REASON_UNSPECIFIED: FileAccessReason.ValueType  # 0
-"""Unspecified is the default for a non-file failure and for a genuine path
+"""Unspecified is the default for a non-file failure, for a genuine path
 denial (a traversal-unsafe path: absolute, a ".." component, or a
-resolution refusal). The API maps it to 422 invalid_path, the historical
-behaviour, so an older Worker that never sets this field is unchanged.
+resolution refusal), for an edit whose path is too deep or too long to
+snapshot, and for a read of a FIFO, socket or device. The API maps it to
+422 invalid_path.
 """
 FILE_ACCESS_REASON_IS_A_DIRECTORY: FileAccessReason.ValueType  # 1
 """The target path resolves to a directory where a file was required (a read or
@@ -256,83 +259,91 @@ class _CommandErrorCodeEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_Comm
     DESCRIPTOR: _descriptor.EnumDescriptor
     COMMAND_ERROR_CODE_UNSPECIFIED: _CommandErrorCode.ValueType  # 0
     COMMAND_ERROR_CODE_SERVER_NOT_FOUND: _CommandErrorCode.ValueType  # 1
-    """The target server is not known to this Worker."""
+    """The Worker is not running the server, holds no working set for it, or, on a
+    file command, found nothing at the path.
+    """
     COMMAND_ERROR_CODE_INVALID_STATE: _CommandErrorCode.ValueType  # 2
-    """The command is invalid for the server's current state (e.g. start a
-    running server, RCON on a stopped one).
+    """The command is invalid for the server's current state (e.g. a start of a
+    running server, or RCON on one whose failed stop is still unconfirmed).
     """
     COMMAND_ERROR_CODE_DRIVER_UNAVAILABLE: _CommandErrorCode.ValueType  # 3
     """The requested execution driver is not available on this Worker."""
     COMMAND_ERROR_CODE_FILE_ACCESS_DENIED: _CommandErrorCode.ValueType  # 4
-    """A file path was rejected (traversal / not found / not permitted)."""
+    """A file path or the payload for it was refused (file_access_reason says
+    why), or the command's server_id is not a canonical UUID. A path with
+    nothing at it is SERVER_NOT_FOUND.
+    """
     COMMAND_ERROR_CODE_TRANSFER_FAILED: _CommandErrorCode.ValueType  # 5
-    """A hydrate/snapshot data-plane transfer failed."""
+    """A hydrate or a snapshot failed, in its data-plane transfer or in a step
+    around it (e.g. the quiesce or the region check).
+    """
     COMMAND_ERROR_CODE_INTERNAL: _CommandErrorCode.ValueType  # 6
     """The Worker failed to apply the command for an unclassified reason."""
     COMMAND_ERROR_CODE_PORT_CONFLICT: _CommandErrorCode.ValueType  # 7
-    """A StartServer could not publish a host port because it is already in use
-    (e.g. two servers sharing server-port on one Worker). Sanitized from the
-    container driver's start error; the raw daemon text stays in Worker logs.
+    """A StartServer or a RestartServer's relaunch could not publish a host port
+    because it is already in use (e.g. two servers sharing server-port on one
+    Worker). Classified from the text of the container driver's start error,
+    which message still quotes.
     """
     COMMAND_ERROR_CODE_IMAGE_MISSING: _CommandErrorCode.ValueType  # 8
-    """A StartServer could not find or pull the container image for the server's
-    Minecraft/Java version. Sanitized from the container driver's create error;
-    the raw daemon text stays in Worker logs.
+    """A StartServer or a RestartServer's relaunch could not find or pull the
+    container image for the server's Minecraft/Java version. Classified from
+    the text of the container driver's create error, which message still
+    quotes.
     """
     COMMAND_ERROR_CODE_BUSY: _CommandErrorCode.ValueType  # 9
-    """Another mutating lifecycle command is already in flight for this server, so
-    the Worker refused this one without applying it (issue #824). Distinct from
-    INVALID_STATE: the id is RESERVED (a re-issued duplicate after a stream
-    reconnect, or a detached stop still confirming termination), not in a
-    settled state like "already running". The outcome of the in-flight command
-    is not yet known, so the API must NOT converge an observed state on it — it
-    keeps the assignment/intent and retries on a later reconcile tick.
+    """Unsettled work holds this server, so the Worker refused this command
+    without applying it: another lifecycle command or a snapshot is in flight
+    (e.g. a re-issued duplicate after a stream reconnect, or a detached stop
+    still confirming termination), or a failed stop is still pending. Distinct
+    from INVALID_STATE: the server is not in a settled state like "already
+    running". The outcome is not yet known, so the API must NOT converge an
+    observed state on it — it keeps the assignment/intent and retries on a
+    later reconcile tick.
     """
     COMMAND_ERROR_CODE_COMMAND_DROPPED: _CommandErrorCode.ValueType  # 10
     """A ServerCommand was written to RCON and the game server closed the
-    connection (EOF or reset) without replying to it (issue #3366). Vanilla does
-    that, without running the command, to a packet that did not arrive in one
-    read, so it most often means a command near the length limit on a network
-    path that split it (CONTROL_PLANE.md Section 3.1). Distinct from INTERNAL so
-    the API can tell a dropped command from a server it could not reach.
+    connection (EOF or reset) without replying to it. Vanilla does that,
+    without running the command, to a packet that did not arrive in one read,
+    so it most often means a command near the length limit on a network path
+    that split it (CONTROL_PLANE.md Section 3.1). Distinct from INTERNAL so the
+    API can tell a dropped command from a server it could not reach.
     """
     COMMAND_ERROR_CODE_SERVER_PROPERTIES_UNREADABLE: _CommandErrorCode.ValueType  # 11
     """The server's server.properties cannot be read as it is: it is not a regular
-    file (a symlink, FIFO, socket, device or directory the server's own code put
-    there) or it is larger than the Worker's read cap (issue #3347). A
-    StartServer and a RestartServer's relaunch publish its ports, and a
-    ServerCommand and a running SnapshotTrigger's quiesce open RCON with its
-    password, so each fails on it.
-    Distinct from INTERNAL so the user is told to restore a regular file; the
-    message names the refusal but never carries the file's content.
+    file (a symlink, FIFO, socket, device or directory the server's own code
+    put there) or it is larger than the Worker's read cap. A StartServer and a
+    RestartServer's relaunch apply their seed to it, or with no seed read the
+    ports from it, and a ServerCommand and a running SnapshotTrigger's quiesce
+    open RCON with its password, so each fails on it. Distinct from INTERNAL so
+    the user is told to restore a regular file; the message names the refusal
+    but never carries the file's content.
     """
     COMMAND_ERROR_CODE_EXPIRED: _CommandErrorCode.ValueType  # 12
     """The command's expires_after budget ran out before the Worker started
-    executing it (issue #3305). The Worker did not apply it: the command was
-    still waiting in the server's lane or for a concurrency-cap slot, and the
-    API had already stopped waiting for it. Distinct from BUSY, which refuses
-    a command that arrives while another one holds the id. An EXPIRED command
-    was refused only because it waited too long.
+    executing it. The Worker did not apply it: the command was still waiting in
+    the server's lane or for a concurrency-cap slot. Distinct from BUSY, which
+    refuses a command that arrives while unsettled work holds the server. An
+    EXPIRED command was refused only because it waited too long.
     """
     COMMAND_ERROR_CODE_UNAVAILABLE: _CommandErrorCode.ValueType  # 13
     """The Worker could not apply the command because its execution backend (the
-    Docker daemon) did not answer a bounded call in time, or because a container
-    of the server that no instance tracks could not be ended or ruled out
-    (issues #3673, #3678): a start's create or start call timed out, a container
-    a failed start left behind was not removed, or the daemon could not list or
-    inspect the server's containers. Not DRIVER_UNAVAILABLE, which says the
-    driver is not offered at all. Not BUSY either: no other command holds the
-    id, so a retry is not known to succeed once something settles. It is
-    retryable, but the API backs off its retries like any other failure.
+    Docker daemon) did not answer a bounded call in time, or because a
+    container of the server that no instance tracks could not be ended or ruled
+    out: a start's create or start call timed out, a container a failed start
+    left behind was not removed, or the daemon could not list or inspect the
+    server's containers. Not DRIVER_UNAVAILABLE, which says the driver is not
+    offered at all. Not BUSY either: no other command holds the id, so a retry
+    is not known to succeed once something settles. It is retryable, but the
+    API backs off its retries like any other failure.
     """
     COMMAND_ERROR_CODE_WORKING_SET_TORN: _CommandErrorCode.ValueType  # 14
     """A StartServer, a RestartServer's relaunch or a HydrateTrigger was refused
-    because the server's working set on this Worker is torn (issue #3204): a
-    region check of the set at rest found a corrupt region file, now or
-    earlier. The set may hold the only copy of the world, so the Worker
-    neither boots it nor replaces it, and writes nothing to it but its verdict.
-    No retry succeeds until an operator has removed the set (STORAGE.md
-    Section 4.7).
+    because the server's working set on this Worker is torn: a region check of
+    the set at rest found a corrupt region file, now or earlier. The set may
+    hold the only copy of the world, so the Worker neither boots it nor
+    replaces it, and writes nothing to it but its verdict. No retry succeeds
+    until an operator has removed the set (STORAGE.md Section 4.7).
     """
 
 class CommandErrorCode(_CommandErrorCode, metaclass=_CommandErrorCodeEnumTypeWrapper):
@@ -340,83 +351,91 @@ class CommandErrorCode(_CommandErrorCode, metaclass=_CommandErrorCodeEnumTypeWra
 
 COMMAND_ERROR_CODE_UNSPECIFIED: CommandErrorCode.ValueType  # 0
 COMMAND_ERROR_CODE_SERVER_NOT_FOUND: CommandErrorCode.ValueType  # 1
-"""The target server is not known to this Worker."""
+"""The Worker is not running the server, holds no working set for it, or, on a
+file command, found nothing at the path.
+"""
 COMMAND_ERROR_CODE_INVALID_STATE: CommandErrorCode.ValueType  # 2
-"""The command is invalid for the server's current state (e.g. start a
-running server, RCON on a stopped one).
+"""The command is invalid for the server's current state (e.g. a start of a
+running server, or RCON on one whose failed stop is still unconfirmed).
 """
 COMMAND_ERROR_CODE_DRIVER_UNAVAILABLE: CommandErrorCode.ValueType  # 3
 """The requested execution driver is not available on this Worker."""
 COMMAND_ERROR_CODE_FILE_ACCESS_DENIED: CommandErrorCode.ValueType  # 4
-"""A file path was rejected (traversal / not found / not permitted)."""
+"""A file path or the payload for it was refused (file_access_reason says
+why), or the command's server_id is not a canonical UUID. A path with
+nothing at it is SERVER_NOT_FOUND.
+"""
 COMMAND_ERROR_CODE_TRANSFER_FAILED: CommandErrorCode.ValueType  # 5
-"""A hydrate/snapshot data-plane transfer failed."""
+"""A hydrate or a snapshot failed, in its data-plane transfer or in a step
+around it (e.g. the quiesce or the region check).
+"""
 COMMAND_ERROR_CODE_INTERNAL: CommandErrorCode.ValueType  # 6
 """The Worker failed to apply the command for an unclassified reason."""
 COMMAND_ERROR_CODE_PORT_CONFLICT: CommandErrorCode.ValueType  # 7
-"""A StartServer could not publish a host port because it is already in use
-(e.g. two servers sharing server-port on one Worker). Sanitized from the
-container driver's start error; the raw daemon text stays in Worker logs.
+"""A StartServer or a RestartServer's relaunch could not publish a host port
+because it is already in use (e.g. two servers sharing server-port on one
+Worker). Classified from the text of the container driver's start error,
+which message still quotes.
 """
 COMMAND_ERROR_CODE_IMAGE_MISSING: CommandErrorCode.ValueType  # 8
-"""A StartServer could not find or pull the container image for the server's
-Minecraft/Java version. Sanitized from the container driver's create error;
-the raw daemon text stays in Worker logs.
+"""A StartServer or a RestartServer's relaunch could not find or pull the
+container image for the server's Minecraft/Java version. Classified from
+the text of the container driver's create error, which message still
+quotes.
 """
 COMMAND_ERROR_CODE_BUSY: CommandErrorCode.ValueType  # 9
-"""Another mutating lifecycle command is already in flight for this server, so
-the Worker refused this one without applying it (issue #824). Distinct from
-INVALID_STATE: the id is RESERVED (a re-issued duplicate after a stream
-reconnect, or a detached stop still confirming termination), not in a
-settled state like "already running". The outcome of the in-flight command
-is not yet known, so the API must NOT converge an observed state on it — it
-keeps the assignment/intent and retries on a later reconcile tick.
+"""Unsettled work holds this server, so the Worker refused this command
+without applying it: another lifecycle command or a snapshot is in flight
+(e.g. a re-issued duplicate after a stream reconnect, or a detached stop
+still confirming termination), or a failed stop is still pending. Distinct
+from INVALID_STATE: the server is not in a settled state like "already
+running". The outcome is not yet known, so the API must NOT converge an
+observed state on it — it keeps the assignment/intent and retries on a
+later reconcile tick.
 """
 COMMAND_ERROR_CODE_COMMAND_DROPPED: CommandErrorCode.ValueType  # 10
 """A ServerCommand was written to RCON and the game server closed the
-connection (EOF or reset) without replying to it (issue #3366). Vanilla does
-that, without running the command, to a packet that did not arrive in one
-read, so it most often means a command near the length limit on a network
-path that split it (CONTROL_PLANE.md Section 3.1). Distinct from INTERNAL so
-the API can tell a dropped command from a server it could not reach.
+connection (EOF or reset) without replying to it. Vanilla does that,
+without running the command, to a packet that did not arrive in one read,
+so it most often means a command near the length limit on a network path
+that split it (CONTROL_PLANE.md Section 3.1). Distinct from INTERNAL so the
+API can tell a dropped command from a server it could not reach.
 """
 COMMAND_ERROR_CODE_SERVER_PROPERTIES_UNREADABLE: CommandErrorCode.ValueType  # 11
 """The server's server.properties cannot be read as it is: it is not a regular
-file (a symlink, FIFO, socket, device or directory the server's own code put
-there) or it is larger than the Worker's read cap (issue #3347). A
-StartServer and a RestartServer's relaunch publish its ports, and a
-ServerCommand and a running SnapshotTrigger's quiesce open RCON with its
-password, so each fails on it.
-Distinct from INTERNAL so the user is told to restore a regular file; the
-message names the refusal but never carries the file's content.
+file (a symlink, FIFO, socket, device or directory the server's own code
+put there) or it is larger than the Worker's read cap. A StartServer and a
+RestartServer's relaunch apply their seed to it, or with no seed read the
+ports from it, and a ServerCommand and a running SnapshotTrigger's quiesce
+open RCON with its password, so each fails on it. Distinct from INTERNAL so
+the user is told to restore a regular file; the message names the refusal
+but never carries the file's content.
 """
 COMMAND_ERROR_CODE_EXPIRED: CommandErrorCode.ValueType  # 12
 """The command's expires_after budget ran out before the Worker started
-executing it (issue #3305). The Worker did not apply it: the command was
-still waiting in the server's lane or for a concurrency-cap slot, and the
-API had already stopped waiting for it. Distinct from BUSY, which refuses
-a command that arrives while another one holds the id. An EXPIRED command
-was refused only because it waited too long.
+executing it. The Worker did not apply it: the command was still waiting in
+the server's lane or for a concurrency-cap slot. Distinct from BUSY, which
+refuses a command that arrives while unsettled work holds the server. An
+EXPIRED command was refused only because it waited too long.
 """
 COMMAND_ERROR_CODE_UNAVAILABLE: CommandErrorCode.ValueType  # 13
 """The Worker could not apply the command because its execution backend (the
-Docker daemon) did not answer a bounded call in time, or because a container
-of the server that no instance tracks could not be ended or ruled out
-(issues #3673, #3678): a start's create or start call timed out, a container
-a failed start left behind was not removed, or the daemon could not list or
-inspect the server's containers. Not DRIVER_UNAVAILABLE, which says the
-driver is not offered at all. Not BUSY either: no other command holds the
-id, so a retry is not known to succeed once something settles. It is
-retryable, but the API backs off its retries like any other failure.
+Docker daemon) did not answer a bounded call in time, or because a
+container of the server that no instance tracks could not be ended or ruled
+out: a start's create or start call timed out, a container a failed start
+left behind was not removed, or the daemon could not list or inspect the
+server's containers. Not DRIVER_UNAVAILABLE, which says the driver is not
+offered at all. Not BUSY either: no other command holds the id, so a retry
+is not known to succeed once something settles. It is retryable, but the
+API backs off its retries like any other failure.
 """
 COMMAND_ERROR_CODE_WORKING_SET_TORN: CommandErrorCode.ValueType  # 14
 """A StartServer, a RestartServer's relaunch or a HydrateTrigger was refused
-because the server's working set on this Worker is torn (issue #3204): a
-region check of the set at rest found a corrupt region file, now or
-earlier. The set may hold the only copy of the world, so the Worker
-neither boots it nor replaces it, and writes nothing to it but its verdict.
-No retry succeeds until an operator has removed the set (STORAGE.md
-Section 4.7).
+because the server's working set on this Worker is torn: a region check of
+the set at rest found a corrupt region file, now or earlier. The set may
+hold the only copy of the world, so the Worker neither boots it nor
+replaces it, and writes nothing to it but its verdict. No retry succeeds
+until an operator has removed the set (STORAGE.md Section 4.7).
 """
 Global___CommandErrorCode: _TypeAlias = CommandErrorCode  # noqa: Y015
 
@@ -457,11 +476,11 @@ class _CrashReasonEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_CrashReas
     """
 
 class CrashReason(_CrashReason, metaclass=_CrashReasonEnumTypeWrapper):
-    """CrashReason classifies a SERVER_STATE_CRASHED transition (issue #1093). The
-    FORGE_INSTALL_* values are crashes of the supervised Forge or NeoForge install
-    phase — the launch never started, and the installer's output is in
-    logs/forge-install.log in the working set. The other values are crashes of the
-    server process itself (issue #3283).
+    """CrashReason classifies a SERVER_STATE_CRASHED transition. The FORGE_INSTALL_*
+    values are crashes of the supervised Forge or NeoForge install phase — the
+    launch never started, and the installer's output is in logs/forge-install.log
+    in the working set. The other values are crashes of the server process
+    itself.
     """
 
 CRASH_REASON_UNSPECIFIED: CrashReason.ValueType  # 0
@@ -509,19 +528,18 @@ class _ServerStateEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_ServerSta
     SERVER_STATE_RESTARTING: _ServerState.ValueType  # 5
     SERVER_STATE_CRASHED: _ServerState.ValueType  # 6
     SERVER_STATE_UNKNOWN: _ServerState.ValueType  # 7
-    """SERVER_STATE_UNKNOWN is reported when the Worker cannot currently confirm an
-    instance's fate: it neither observed a clean exit nor can it see the process
-    (a failed-stop orphan under an unreachable daemon). Asserting "unknown" is
-    truthful where "stopped" or "running" would be a guess. The API also infers
-    this value itself when a Worker's session drops (issue #2474).
+    """SERVER_STATE_UNKNOWN is reported when the Worker cannot currently confirm
+    an instance's fate: it neither observed a clean exit nor can it see the
+    process (a failed-stop orphan under an unreachable daemon). Asserting
+    "unknown" is truthful where "stopped" or "running" would be a guess. The
+    API also infers this value itself when a Worker's session drops.
     """
 
 class ServerState(_ServerState, metaclass=_ServerStateEnumTypeWrapper):
-    """ServerState is the observed runtime state of a server (FR-SRV-4:
-    running / stopped / starting / crashed, plus the in-between transitions and a
-    restarting state the lifecycle commands produce). This is the full set of
-    values a Worker can report. The API caches the last-reported value in
-    Server.observed_state (DATABASE.md), whose value set this enum mirrors.
+    """ServerState is the observed runtime state of a server (FR-SRV-4). The API
+    caches the last-reported value in Server.observed_state (DATABASE.md), whose
+    value set this enum mirrors. No Worker driver emits SERVER_STATE_RESTARTING:
+    a restart is reported as the stop and the start it is made of.
     """
 
 SERVER_STATE_UNSPECIFIED: ServerState.ValueType  # 0
@@ -532,11 +550,11 @@ SERVER_STATE_STOPPED: ServerState.ValueType  # 4
 SERVER_STATE_RESTARTING: ServerState.ValueType  # 5
 SERVER_STATE_CRASHED: ServerState.ValueType  # 6
 SERVER_STATE_UNKNOWN: ServerState.ValueType  # 7
-"""SERVER_STATE_UNKNOWN is reported when the Worker cannot currently confirm an
-instance's fate: it neither observed a clean exit nor can it see the process
-(a failed-stop orphan under an unreachable daemon). Asserting "unknown" is
-truthful where "stopped" or "running" would be a guess. The API also infers
-this value itself when a Worker's session drops (issue #2474).
+"""SERVER_STATE_UNKNOWN is reported when the Worker cannot currently confirm
+an instance's fate: it neither observed a clean exit nor can it see the
+process (a failed-stop orphan under an unreachable daemon). Asserting
+"unknown" is truthful where "stopped" or "running" would be a guess. The
+API also infers this value itself when a Worker's session drops.
 """
 Global___ServerState: _TypeAlias = ServerState  # noqa: Y015
 
@@ -560,11 +578,7 @@ Global___LogStream: _TypeAlias = LogStream  # noqa: Y015
 
 @_typing.final
 class WorkerMessage(_message.Message):
-    """---------------------------------------------------------------------------
-    Envelopes
-    ---------------------------------------------------------------------------
-
-    WorkerMessage is every message a Worker sends to the API over the stream.
+    """WorkerMessage is every message a Worker sends to the API over the stream.
     Exactly one payload field is set.
     """
 
@@ -665,12 +679,7 @@ Global___ApiMessage: _TypeAlias = ApiMessage  # noqa: Y015
 
 @_typing.final
 class Register(_message.Message):
-    """---------------------------------------------------------------------------
-    Registration & capability advertisement (FR-WRK-1)
-    ---------------------------------------------------------------------------
-
-    Register is the Worker's opening message: who it is and what it can run.
-    """
+    """Register is the Worker's opening message: who it is and what it can run."""
 
     DESCRIPTOR: _descriptor.Descriptor
 
@@ -694,36 +703,30 @@ class Register(_message.Message):
     @_builtins.property
     def held_servers(self) -> _containers.RepeatedCompositeFieldContainer[Global___HeldServer]:
         """held_servers advertises the working sets the Worker already holds in its
-        persistent local scratch at registration, each tagged with the GENERATION the
-        local working set is at (issue #763). The API uses this to skip the
-        destructive hydrate on a same-worker restart — hydrating would unpack the last
-        authoritative snapshot over the Worker's LIVE, newer working set and roll the
-        world back — but ONLY when the held generation is fresh enough: the reconciler
-        hydrates whenever the held generation is older than the authoritative store
-        generation (presence at a stale generation, e.g. an A->B->A leftover scratch,
-        is NOT fresh enough). This generalizes the presence-only skip of issue #696,
-        which was correct only because the one A->B->A path always re-placed through a
-        hydrate; carrying the generation keeps it correct under any future flow.
+        persistent local scratch at registration, each tagged with the GENERATION
+        the local working set is at. The API uses it to skip the destructive
+        hydrate on a same-worker restart: hydrating would unpack the last
+        authoritative snapshot over the Worker's LIVE, newer working set and roll
+        the world back. It skips ONLY when the held generation is at least the
+        authoritative store generation. Presence at an older generation, e.g. an
+        A->B->A leftover scratch, hydrates.
 
-        This REPLACES the prior `repeated string held_server_ids` (issue #696): a wire
-        break, justified because api/ and worker/ ship together (CONTRIBUTING.md) and a
-        clean replacement is simpler than a parallel field. An older Worker that does
-        not set held_servers reports holding nothing, so the API hydrates as before —
-        never silently booting a fresh/empty world.
+        A Worker that does not set the field reports holding nothing, so the API
+        hydrates and never silently boots a fresh/empty world.
         """
 
     @_builtins.property
     def unheld_scratch_server_ids(self) -> _containers.RepeatedScalarFieldContainer[_builtins.str]:
         """unheld_scratch_server_ids lists the servers whose scratch dir exists but
-        holds no working set (issue #3794): it is empty, or holds only the
-        generation marker, which is what a server that never published anything
-        hydrates to. A start accepts such a dir, so a start the daemon did not
-        answer can also leave a container for it. The API only checks these ids for
-        a delete, and lists a deleted one in RegisterAck.unknown_held_server_ids, so
-        the Worker removes the dir. It never records them as held: they hold no world
-        a start could skip its hydrate for. An API that does not read the field
-        lists none of them; a Worker connected when the delete commits still
-        reclaims the dir on ReclaimDeletedServer.
+        holds no working set: it is empty, or holds only the generation marker,
+        which is what a server that never published anything hydrates to. A start
+        accepts such a dir, so a start the daemon did not answer can also leave a
+        container for it. The API only checks these ids for a delete, and lists a
+        deleted one in RegisterAck.unknown_held_server_ids, so the Worker removes
+        the dir. It never records them as held: they hold no world a start could
+        skip its hydrate for. An API that does not read the field lists none of
+        them; a Worker connected when the delete commits still reclaims the dir on
+        ReclaimDeletedServer.
         """
 
     def __init__(
@@ -746,13 +749,13 @@ Global___Register: _TypeAlias = Register  # noqa: Y015
 @_typing.final
 class HeldServer(_message.Message):
     """HeldServer is one working set the Worker holds in local scratch, with the
-    generation it is at (issue #763). The generation is the authoritative store
-    generation the working set was last hydrated from or last snapshotted to: it is
-    stamped by the API data plane on each transfer and persisted by the Worker
-    alongside the scratch, so a same-worker restart re-reports it and a scratch GC
-    (issue #762) drops it. generation 0 means "held but at an unknown generation"
-    (e.g. a scratch that predates this field): the API treats 0 as older than any
-    published store generation and hydrates.
+    generation it is at: the authoritative store generation the working set was
+    last hydrated from or last snapshotted to. The API data plane stamps it on
+    each transfer and the Worker persists it alongside the scratch, so a
+    same-worker restart re-reports it and a scratch GC drops it. generation 0
+    means "held but at an unknown generation" (e.g. a scratch whose marker is
+    missing or refused): the API treats 0 as older than any published store
+    generation and hydrates.
     """
 
     DESCRIPTOR: _descriptor.Descriptor
@@ -765,11 +768,11 @@ class HeldServer(_message.Message):
     generation: _builtins.int
     """generation is the working-set generation in the Worker's scratch."""
     torn: _builtins.bool
-    """torn says the Worker holds a verdict that this working set is torn (issue
-    #3204): a region check of the set at rest found a corrupt region file. The
-    Worker refuses to launch the set or to hydrate over it until an operator
-    removes the set (STORAGE.md Section 4.7), and generation stays the one the
-    set was at. An older Worker never sets it.
+    """torn says the Worker holds a verdict that this working set is torn: a
+    region check of the set at rest found a corrupt region file. The Worker
+    refuses to launch the set or to hydrate over it until an operator removes
+    the set (STORAGE.md Section 4.7), and generation stays the one the set was
+    at. An older Worker never sets it.
     """
     def __init__(
         self,
@@ -873,28 +876,27 @@ class RegisterAck(_message.Message):
     @_builtins.property
     def transfer_deadline(self) -> _duration_pb2.Duration:
         """transfer_deadline bounds the hydrate download and the whole snapshot
-        command (quiesce, fsck, pack, upload and save-on restore, #3511)
-        Worker-side. The API derives it from its own
-        hydrate/snapshot budgets plus a small margin, so it is always >= the API
-        budget: the API-side timeout fires first and this Worker bound is the
-        cleanup backstop that structurally closes the unbounded-upload case (an
-        upload outliving snapshot_timeout_seconds indefinitely, #874/#869). The
-        Worker applies it as a per-command context deadline; a non-positive or
-        unset value (an older API) leaves the transfer unbounded as before.
+        command (quiesce, fsck, pack, upload and save-on restore) Worker-side. The
+        API derives it from its own hydrate/snapshot budgets plus a small margin,
+        so it is always >= the API budget: the API-side timeout fires first, and
+        this Worker bound is the cleanup backstop for an upload that would
+        otherwise outlive snapshot_timeout_seconds indefinitely. The Worker applies
+        it as a per-command context deadline; a non-positive or unset value leaves
+        the transfer unbounded.
         """
 
     @_builtins.property
     def unknown_held_server_ids(self) -> _containers.RepeatedScalarFieldContainer[_builtins.str]:
         """unknown_held_server_ids is the subset of Register.held_servers and
         Register.unheld_scratch_server_ids whose server no longer exists in the API
-        (deleted while the scratch dir was there, issues #924, #3794). For each id
-        listed here the Worker ends a container a failed start left behind, then
-        reclaims the .hydrate-<id>-* leftovers and the scratch dir, but does NOT
-        reclaim .displaced-<id> trees (issue #911: those are intentionally retained
-        for operator recovery). An empty list means every id the Worker listed is still
-        known (or that the API could not compute the subset, e.g. a DB error — the
-        empty list is the fail-safe default so a transient failure never
-        misclassifies a live server as deleted).
+        (deleted while the scratch dir was there). For each id listed here the
+        Worker ends a container a failed start left behind, then reclaims the
+        .hydrate-<id>-* leftovers and the scratch dir, but does NOT reclaim
+        .displaced-<id> trees: those are retained for operator recovery. An empty
+        list means every id the Worker listed is still known, or that the API could
+        not compute the subset (e.g. a DB error): the empty list is the fail-safe
+        default, so a transient failure never misclassifies a live server as
+        deleted.
         """
 
     def __init__(
@@ -914,11 +916,7 @@ Global___RegisterAck: _TypeAlias = RegisterAck  # noqa: Y015
 
 @_typing.final
 class ApiCommand(_message.Message):
-    """---------------------------------------------------------------------------
-    Commands: API -> Worker (FR-SRV-2, FR-SRV-5, Section 6.9, Section 7.2)
-    ---------------------------------------------------------------------------
-
-    ApiCommand is one instruction the Worker must act on and answer with a
+    """ApiCommand is one instruction the Worker must act on and answer with a
     CommandResult carrying the same command_id.
     """
 
@@ -945,9 +943,7 @@ class ApiCommand(_message.Message):
     (REQUIREMENTS.md NFR-OBS-1).
     """
     server_id: _builtins.str
-    """server_id is the API's identifier for the target server. Set for every
-    per-server command; empty only for future fleet-wide commands.
-    """
+    """server_id is the API's identifier for the target server."""
     @_builtins.property
     def start(self) -> Global___StartServer: ...
     @_builtins.property
@@ -962,7 +958,7 @@ class ApiCommand(_message.Message):
     def hydrate(self) -> Global___HydrateTrigger:
         """Hydrate triggers the Worker to pull the working set from the API data
         plane before launch (FR-DATA-4). The bulk transfer itself rides the HTTP
-        data plane, not this stream (Section 5.1).
+        data plane, not this stream (REQUIREMENTS.md Section 5.1).
         """
 
     @_builtins.property
@@ -973,16 +969,20 @@ class ApiCommand(_message.Message):
 
     @_builtins.property
     def read_file(self) -> Global___ReadFile:
-        """ReadFile reads from a running server's live working set (Section 7.2)."""
+        """ReadFile reads from a running server's live working set (ARCHITECTURE.md
+        Section 7.2).
+        """
 
     @_builtins.property
     def edit_file(self) -> Global___EditFile:
-        """EditFile writes to a running server's live working set (Section 7.2)."""
+        """EditFile writes to a running server's live working set (ARCHITECTURE.md
+        Section 7.2).
+        """
 
     @_builtins.property
     def list_files(self) -> Global___ListFiles:
         """ListFiles browses a directory in a running server's live working set
-        (Section 6.9, Section 7.2).
+        (ARCHITECTURE.md Section 7.2).
         """
 
     @_builtins.property
@@ -995,32 +995,31 @@ class ApiCommand(_message.Message):
 
     @_builtins.property
     def open_bedrock_tunnel(self) -> Global___OpenBedrockTunnel:
-        """OpenBedrockTunnel instructs the Worker to open a Bedrock relay tunnel
-        for a server that just reached running state (epic #1540, issue
-        #1544). Unlike TunnelDial (dispatched per player session), this is
-        per-server and dispatched once, at server-running time.
+        """OpenBedrockTunnel instructs the Worker to open a Bedrock relay tunnel for
+        a running server. Unlike TunnelDial (dispatched per player session), this
+        is per-server.
         """
 
     @_builtins.property
     def close_bedrock_tunnel(self) -> Global___CloseBedrockTunnel:
-        """CloseBedrockTunnel instructs the Worker to close a server's Bedrock
-        relay tunnel, dispatched when the server stops (issue #1544).
+        """CloseBedrockTunnel instructs the Worker to close a server's Bedrock relay
+        tunnel.
         """
 
     @_builtins.property
     def reclaim_deleted_server(self) -> Global___ReclaimDeletedServer:
         """ReclaimDeletedServer tells the Worker that the server has been deleted,
-        so it reclaims what it still holds for it (issue #3679).
+        so it reclaims what it still holds for it.
         """
 
     @_builtins.property
     def expires_after(self) -> _duration_pb2.Duration:
-        """expires_after is how long the Worker may hold this command before it
-        starts executing it, measured from when the Worker received it, so the two
-        hosts' clocks never meet (issue #3305). A command can wait in the server's
-        lane behind an earlier command for the same server, or for a slot of the
-        Worker-wide concurrency cap. If it is still waiting when this budget runs
-        out, the API has stopped waiting for it, so the Worker answers
+        """expires_after is how long the Worker may hold this command before it starts
+        executing it, measured from when the Worker received it, so the two hosts'
+        clocks never meet. A command can wait in the server's lane behind an
+        earlier command for the same server, or for a slot of the Worker-wide
+        concurrency cap. If it is still waiting when this budget runs out, the API
+        has stopped waiting for it or is about to, so the Worker answers
         COMMAND_ERROR_CODE_EXPIRED without executing it. A command that has already
         started is never interrupted. Unset or zero means the command never
         expires. The API stamps the dispatch's remaining budget minus a margin when
@@ -1061,8 +1060,9 @@ Global___ApiCommand: _TypeAlias = ApiCommand  # noqa: Y015
 
 @_typing.final
 class StartServer(_message.Message):
-    """StartServer launches a server on the Worker. Hydrate (FR-DATA-4) precedes the
-    launch; the API issues a HydrateTrigger first, then StartServer.
+    """StartServer launches a server on the Worker. The working set must already be
+    there: the API issues a HydrateTrigger first (FR-DATA-4), unless the Worker
+    holds a working set fresh enough to start on.
     """
 
     DESCRIPTOR: _descriptor.Descriptor
@@ -1090,62 +1090,55 @@ class StartServer(_message.Message):
     reads the server's server.properties in for RCON -- latin-1 before
     Minecraft 1.20, UTF-8 first from 1.20 -- because that is the charset the
     server itself loads the file in, and the two disagree on a non-ASCII
-    rcon.password (issue #3116).
+    rcon.password.
     """
     launch_mode: Global___LaunchMode.ValueType
     """launch_mode selects how the Worker launches the server (a vanilla/Paper JAR
     launch vs a Forge or NeoForge args-file launch with a supervised installer
     step). It is carried explicitly on the command, never inferred from the
-    working-set contents. LAUNCH_MODE_UNSPECIFIED is treated as LAUNCH_MODE_JAR
-    for backwards compatibility: a Worker launching it behaves exactly as it did
-    before this field existed (a `java -jar <jar> nogui` launch).
+    working-set contents.
     """
     memory_limit_bytes: _builtins.int
-    """memory_limit_bytes is the per-server memory ceiling (the container/process
-    limit) the operator declared on the server config (issue #706, epic #704).
-    It carries operator intent — the LIMIT, not a pre-computed JVM flag — and
-    the Worker derives the JVM heap (`-Xmx = limit − headroom`) from it. 0/unset
-    means "the driver picks a default" (the JVM default heap, today's behavior),
-    so a command from an API that does not set the field is unchanged. Driver
-    enforcement of the ceiling (Docker `Memory`, host limits) is later sub-issues
-    (#707/#708) and not implied by this field alone.
+    """memory_limit_bytes is the server's memory ceiling: the LIMIT, not a
+    pre-computed JVM flag. The Worker derives the JVM heap (`-Xmx = limit -
+    headroom`) from it, and the container driver enforces it as the container's
+    Docker `Memory`. 0/unset means no limit: the container is unconstrained and
+    the JVM keeps its own default heap.
     """
     cpu_millis: _builtins.int
     """cpu_millis is the per-server CPU allocation in millicores (1000 = one core)
-    the operator declared on the server config (issue #723, epic #704). It is a
-    SOFT, relative allocation (owner decision 2026-06-09), not a hard quota: the
-    Worker carries it as-is — there is NO derivation step (unlike the JVM heap
-    from memory_limit_bytes) — and the enforcement driver (#724) turns it into a
-    relative CPUShares weight. 0/unset means "no per-server allocation → the
-    driver's default weight", so a command from an API that does not set the
-    field is unchanged.
+    the operator declared on the server config. It is a SOFT, relative
+    allocation, not a hard quota: the Worker carries it as-is, with no
+    derivation step (unlike the JVM heap from memory_limit_bytes), and the
+    container driver turns it into a relative CPUShares weight. 0/unset means
+    no per-server allocation: the driver's default weight.
     """
     server_properties_seed: _builtins.bytes
     """server_properties_seed is the server.properties the API renders for each
-    start from the server's assigned game port and a fresh RCON password
-    (issues #2826, #4769). The Worker applies it before the driver starts the
-    process. With nothing at server.properties it writes the seed whole. Over a
-    regular file it replaces the file's server-port, enable-rcon, rcon.port and
-    rcon.password lines with the seed's and keeps every other line. Anything else at the name (a link, a FIFO, a directory, a
-    file over the edit cap) refuses the start SERVER_PROPERTIES_UNREADABLE and is
-    left as it is. The launch container is created with the seed's server-port
-    and rcon.port, whatever the file names by then. The Worker records it with
-    the start, so a RestartServer that carries no seed of its own applies it on
-    its relaunch. Empty means nothing is written and the ports are read from the
-    file: a server with no assigned port. It holds the RCON password, so neither
-    side logs it.
+    start from the server's assigned game port and a fresh RCON password. The
+    Worker applies it before the driver starts the process. With nothing at
+    server.properties it writes the seed whole. Over a regular file it replaces
+    the file's server-port, enable-rcon, rcon.port and rcon.password lines with
+    the seed's and keeps every other line. Anything else at the name (a link, a
+    FIFO, a directory, a file over the edit cap) refuses the start
+    SERVER_PROPERTIES_UNREADABLE and is left as it is. The launch container is
+    created with the seed's server-port and rcon.port, whatever the file names
+    by then. The Worker records it with the start, so a RestartServer that
+    carries no seed of its own applies it on its relaunch. Empty means nothing
+    is written and the ports are read from the file: a server with no assigned
+    port. It holds the RCON password, so neither side logs it.
     """
     @_builtins.property
     def edits_before_launch(self) -> _containers.RepeatedCompositeFieldContainer[Global___EditFile]:
         """edits_before_launch are files the Worker writes into the server's working
-        set right before the launch (issue #3271): the player-group files
-        (ops.json, whitelist.json) the API regenerated for a change made while the
-        server ran, sent on a start that reuses the working set the Worker holds.
-        The Worker writes them under the launch's reservation, after the
-        working-set guard and before the driver starts the process, so no instance
-        of the server is running while they are written. Each one is written as an
-        EditFile is. A write that fails fails the start, and nothing is launched.
-        Empty means nothing is written.
+        set right before the launch: the player-group files (ops.json,
+        whitelist.json) the API regenerated for a change made while the server ran,
+        sent on a start that reuses the working set the Worker holds. The Worker
+        writes them under the launch's reservation, after the working-set guard and
+        before the driver starts the process, so no instance of the server is
+        running while they are written. Each one is written as an EditFile is. A
+        write that fails fails the start, and nothing is launched. Empty means
+        nothing is written.
         """
 
     def __init__(
@@ -1170,8 +1163,11 @@ Global___StartServer: _TypeAlias = StartServer  # noqa: Y015
 
 @_typing.final
 class StopServer(_message.Message):
-    """StopServer stops a running server. A graceful stop takes an event-driven
-    snapshot before exit (FR-DATA-7); set force to skip the graceful path.
+    """StopServer stops a running server. A graceful stop first flushes the world,
+    and kills the server at once if that succeeds. If it fails, the server's own
+    stop is sent over RCON, then SIGTERM, then the kill. Set force to skip the
+    flush and the RCON stop. The final snapshot (FR-DATA-7) is a SnapshotTrigger of
+    its own, sent after the stop.
     """
 
     DESCRIPTOR: _descriptor.Descriptor
@@ -1202,7 +1198,7 @@ class RestartServer(_message.Message):
     server_properties_seed: _builtins.bytes
     """server_properties_seed is the server.properties seed the API renders for
     each restart, as for a start, from the server's assigned game port and a
-    fresh RCON password (issue #4769). The relaunch applies it on
+    fresh RCON password. The relaunch applies it on
     StartServer.server_properties_seed's terms instead of the seed recorded
     with the start, and the Worker records it in that seed's place, so a later
     restart that carries none applies it. Empty means the relaunch applies the
@@ -1212,10 +1208,10 @@ class RestartServer(_message.Message):
     @_builtins.property
     def edits_before_launch(self) -> _containers.RepeatedCompositeFieldContainer[Global___EditFile]:
         """edits_before_launch are files the Worker writes into the server's working
-        set after the stop has confirmed and before the relaunch (issue #3271), as
-        StartServer.edits_before_launch says. A write that fails fails the
-        restart, and the server is left stopped rather than relaunched on the
-        files the edits were to replace.
+        set after the stop has confirmed and before the relaunch, as
+        StartServer.edits_before_launch says. A write that fails fails the restart,
+        and the server is left stopped rather than relaunched on the files the
+        edits were to replace.
         """
 
     def __init__(
@@ -1260,8 +1256,8 @@ Global___ServerCommand: _TypeAlias = ServerCommand  # noqa: Y015
 class HydrateTrigger(_message.Message):
     """HydrateTrigger tells the Worker to pull a server's working set from the API
     data plane into local scratch (FR-DATA-4). transfer_url and transfer_token
-    address the API-terminated HTTP data-plane endpoint (Section 5.1); the bulk
-    bytes never traverse this stream.
+    address the API-terminated HTTP data-plane endpoint (REQUIREMENTS.md Section
+    5.1); the bulk bytes never traverse this stream.
     """
 
     DESCRIPTOR: _descriptor.Descriptor
@@ -1289,7 +1285,7 @@ Global___HydrateTrigger: _TypeAlias = HydrateTrigger  # noqa: Y015
 class SnapshotTrigger(_message.Message):
     """SnapshotTrigger tells the Worker to push its working set back to the API data
     plane (FR-DATA-4, FR-DATA-7). For a running server the Worker performs
-    save-all over RCON first (Section 6.9).
+    save-all over RCON first (REQUIREMENTS.md Section 6.9).
     """
 
     DESCRIPTOR: _descriptor.Descriptor
@@ -1300,9 +1296,9 @@ class SnapshotTrigger(_message.Message):
     transfer_url: _builtins.str
     transfer_token: _builtins.str
     final: _builtins.bool
-    """final is set only on a stop's final snapshot (issue #4053). With it, a
-    stopped-id snapshot first ends the containers this Worker's own failed starts
-    left running for the server, as a hydrate does, and then packs what their
+    """final is set only on a stop's final snapshot. With it, a stopped-id
+    snapshot first ends the containers this Worker's own failed starts left
+    running for the server, as a hydrate does, and then packs what their
     shutdown saves left. Without it nothing is ended: a periodic or on-demand
     snapshot of a stopped id is refused while such a container may be running.
     A running-id snapshot ignores it.
@@ -1324,8 +1320,9 @@ Global___SnapshotTrigger: _TypeAlias = SnapshotTrigger  # noqa: Y015
 
 @_typing.final
 class ReadFile(_message.Message):
-    """ReadFile reads a path from a running server's live working set (Section 7.2).
-    Path-traversal protection is enforced on the Worker side (FR-FILE-4).
+    """ReadFile reads a path from a running server's live working set
+    (ARCHITECTURE.md Section 7.2). Path-traversal protection is enforced on the
+    Worker side (FR-FILE-4).
     """
 
     DESCRIPTOR: _descriptor.Descriptor
@@ -1349,8 +1346,8 @@ Global___ReadFile: _TypeAlias = ReadFile  # noqa: Y015
 @_typing.final
 class EditFile(_message.Message):
     """EditFile writes content to a path in a running server's live working set
-    (Section 7.2). Path-traversal protection is enforced on the Worker side
-    (FR-FILE-4).
+    (ARCHITECTURE.md Section 7.2). Path-traversal protection is enforced on the
+    Worker side (FR-FILE-4).
     """
 
     DESCRIPTOR: _descriptor.Descriptor
@@ -1376,9 +1373,9 @@ Global___EditFile: _TypeAlias = EditFile  # noqa: Y015
 @_typing.final
 class ListFiles(_message.Message):
     """ListFiles lists the entries of a directory in a running server's live working
-    set (Section 6.9, Section 7.2). The listing comes back in the CommandResult's
-    file_listing. Path-traversal protection is enforced on the Worker side
-    (FR-FILE-4); the listing is read-only.
+    set (ARCHITECTURE.md Section 7.2). The listing comes back in the
+    CommandResult's file_listing. Path-traversal protection is enforced on the
+    Worker side (FR-FILE-4); the listing is read-only.
     """
 
     DESCRIPTOR: _descriptor.Descriptor
@@ -1417,9 +1414,8 @@ class TunnelDial(_message.Message):
     TLS_CA_PEM_FIELD_NUMBER: _builtins.int
     server_id: _builtins.str
     """server_id identifies the local server whose game port the Worker splices
-    to. The Worker resolves it to the running instance's published loopback
-    game port; if the server is not running locally it returns a
-    CommandResult error. RELAY.md Section 5.
+    to. If the server is not running locally the Worker returns a CommandResult
+    error. RELAY.md Section 5.
     """
     endpoint: _builtins.str
     """endpoint is the relay tunnel endpoint to dial, in host:port form. Taken
@@ -1455,17 +1451,19 @@ Global___TunnelDial: _TypeAlias = TunnelDial  # noqa: Y015
 
 @_typing.final
 class OpenBedrockTunnel(_message.Message):
-    """OpenBedrockTunnel instructs the Worker to open a Bedrock relay tunnel for
-    one server (epic #1540, issue #1544). Unlike TunnelDial, which is
-    dispatched per player session in response to a relay-initiated
-    ResolveJoin, this is dispatched by the API itself once, when a
-    Bedrock-enabled server (non-null server.bedrock_port) reaches running
-    state. The Worker's future QUIC dial-out to the relay (issue #1546)
-    carries (server_id, bedrock_port, token); because the relay has no prior
-    waiter to match the dial against (unlike the per-player TunnelDial flow),
-    it validates the token against the API instead
-    (mcsd.relay.v1.RelayService.ValidateBedrockTunnel) rather than matching it
-    locally, keeping the relay itself free of a persistent server list.
+    """OpenBedrockTunnel instructs the Worker to open a Bedrock relay tunnel for one
+    server. While a relay is registered and the deployment's Bedrock gate is on, the
+    API sends it each time it records a server with a Bedrock port
+    (server.bedrock_port) and a Geyser plugin that it loads (enabled, with a side
+    other than client) as running, and again for each such running server when the relay's Register
+    changes the API's stored registration.
+
+    The Worker's QUIC dial-out to the relay carries (server_id, bedrock_port,
+    token). Because the relay has no prior waiter to match the dial against
+    (unlike the per-player TunnelDial flow), it validates the token against the
+    API instead (mcsd.relay.v1.RelayService.ValidateBedrockTunnel) rather than
+    matching it locally, keeping the relay itself free of a persistent server
+    list.
     """
 
     DESCRIPTOR: _descriptor.Descriptor
@@ -1490,10 +1488,14 @@ class OpenBedrockTunnel(_message.Message):
     token: _builtins.str
     """token is the credential the Worker presents on its QUIC dial-out; the
     relay validates it against the API rather than matching it locally
-    (see the message comment). Unlike TunnelDial.token (single-use, 10 s
-    TTL), this token is valid for the tunnel's whole lifetime -- until a
-    matching CloseBedrockTunnel -- since the Worker may need to redial after
-    a transient QUIC disconnect.
+    (see the message comment), and only at the dial's handshake. Unlike
+    TunnelDial.token (single-use, 10 s TTL), this token is valid for the
+    tunnel's whole lifetime -- until a matching CloseBedrockTunnel, or the
+    exit of the API process that minted it -- since the Worker may need to
+    redial after a transient QUIC disconnect. An OpenBedrockTunnel that
+    differs from the open tunnel's only in its token replaces the token: the
+    Worker keeps a connected tunnel and presents the new token on its next
+    dial.
     """
     tls_ca_pem: _builtins.str
     """tls_ca_pem is the optional PEM-encoded CA bundle the Worker uses to
@@ -1519,9 +1521,12 @@ Global___OpenBedrockTunnel: _TypeAlias = OpenBedrockTunnel  # noqa: Y015
 
 @_typing.final
 class CloseBedrockTunnel(_message.Message):
-    """CloseBedrockTunnel instructs the Worker to close a previously opened
-    Bedrock relay tunnel for one server (issue #1544). Dispatched when the
-    server's observed state leaves running (stop, crash, or restart).
+    """CloseBedrockTunnel instructs the Worker to close a previously opened Bedrock
+    relay tunnel for one server. The API sends it, for a server with a Bedrock
+    port and a Geyser plugin that it loads, when it applies a Worker's report of
+    any state but running or when a stop converges. With the Bedrock gate off it
+    also sends it where it would send OpenBedrockTunnel. A Worker disconnect sends
+    none.
     """
 
     DESCRIPTOR: _descriptor.Descriptor
@@ -1545,18 +1550,18 @@ Global___CloseBedrockTunnel: _TypeAlias = CloseBedrockTunnel  # noqa: Y015
 @_typing.final
 class ReclaimDeletedServer(_message.Message):
     """ReclaimDeletedServer reports that the API has deleted the server named by
-    ApiCommand.server_id (issue #3679). The API sends it to every connected
-    Worker once the delete has committed, without waiting for the result. A
-    Worker that has no scratch dir for the id, and records no container a failed
-    start of it left behind, does nothing. Otherwise it reclaims the id as
-    it does one listed in RegisterAck.unknown_held_server_ids: it ends a container
-    a failed start left behind, then removes the .hydrate-<id>-* leftovers and
-    the scratch dir, and keeps .displaced-<id>. The reclaim runs in the
-    background, one at a time per Worker, and the Worker answers once the id is
-    queued for it (a Worker shutting down answers COMMAND_ERROR_CODE_INTERNAL).
-    The reclaim is best-effort. An id it skips keeps its scratch dir, so the next
-    registration lists it again; a recorded container with no dir is left to the
-    Worker's next boot sweep.
+    ApiCommand.server_id. The API sends it to every connected Worker once the
+    delete has committed, without waiting for the result. A Worker that has no
+    scratch dir for the id, and records no container a failed start of it left
+    behind, does nothing. Otherwise it reclaims the id as it does one listed in
+    RegisterAck.unknown_held_server_ids: it ends a container a failed start left
+    behind, then removes the .hydrate-<id>-* leftovers and the scratch dir, and
+    keeps .displaced-<id>. The reclaim runs in the background, one at a time per
+    Worker, and the Worker answers once the id is queued for it (a Worker
+    shutting down answers COMMAND_ERROR_CODE_INTERNAL). The reclaim is
+    best-effort. An id it skips keeps its scratch dir, so the next registration
+    lists it again; a recorded container with no dir is left to the Worker's next
+    boot sweep.
     """
 
     DESCRIPTOR: _descriptor.Descriptor
@@ -1574,11 +1579,7 @@ Global___ReclaimDeletedServer: _TypeAlias = ReclaimDeletedServer  # noqa: Y015
 
 @_typing.final
 class CommandResult(_message.Message):
-    """---------------------------------------------------------------------------
-    Command results: Worker -> API
-    ---------------------------------------------------------------------------
-
-    CommandResult answers exactly one ApiCommand. The enclosing WorkerMessage's
+    """CommandResult answers exactly one ApiCommand. The enclosing WorkerMessage's
     correlation_id equals the command's command_id.
     """
 
@@ -1601,22 +1602,22 @@ class CommandResult(_message.Message):
     held_generation: _builtins.int
     """held_generation is the Worker DECLARING that it still holds this server's
     working set in local scratch, at this generation, now the command has
-    finished (issue #2481). Only a SnapshotTrigger sets it, and only when the
-    Worker's own generation marker was published at that value — the same
+    finished. Only a HydrateTrigger or a SnapshotTrigger sets it, and only when
+    the Worker's own generation marker was published at that value — the same
     on-disk fact Register.held_servers re-advertises after a reconnect, so the
     API mirrors one number rather than reconciling two.
 
     The field is OPTIONAL rather than a 0 sentinel because generation 0 already
     means "held at an unknown generation" in HeldServer: absent means "declared
     nothing", which is what a snapshot that DELETED the scratch reports (the
-    stopped-id branch GCs it, issue #762/#841) and what a snapshot whose marker
-    stamp was refused reports (the working dir was replaced mid-flight, issue
-    #2284). The API records a held generation only when this is present, so an
-    absent field — including from an older Worker that never sets it — leaves
-    its inventory stale and the next start hydrates, which is the safe
+    stopped-id branch GCs it) and what a hydrate or snapshot whose marker was
+    not written reports (e.g. a snapshot whose working dir was replaced
+    mid-flight). The API records a held generation only when this is present,
+    so an absent field — including from an older Worker that never sets it —
+    leaves its inventory stale and the next start hydrates, which is the safe
     direction: understating what a Worker holds costs one hydrate, while
     overstating it makes a start skip a hydrate it needs and boot an empty or
-    stale world (issue #696).
+    stale world.
     """
     @_builtins.property
     def error(self) -> Global___CommandError:
@@ -1653,8 +1654,8 @@ Global___CommandResult: _TypeAlias = CommandResult  # noqa: Y015
 
 @_typing.final
 class FileListing(_message.Message):
-    """FileListing is the directory listing returned for a ListFiles command. Entries
-    are unordered; the API sorts for display.
+    """FileListing is the directory listing returned for a ListFiles command.
+    Entries are sorted by name, in the byte order of the name on the Worker's disk.
     """
 
     DESCRIPTOR: _descriptor.Descriptor
@@ -1663,7 +1664,7 @@ class FileListing(_message.Message):
     TRUNCATED_FIELD_NUMBER: _builtins.int
     truncated: _builtins.bool
     """truncated is true when the directory held more than the Worker's per-listing
-    cap and entries was clipped to that cap. The browse view shows a partial
+    cap and entries was clipped to the first of them by name. The browse view shows a partial
     listing rather than refusing an enormous directory.
     """
     @_builtins.property
@@ -1698,7 +1699,7 @@ class FileEntry(_message.Message):
     name: _builtins.str
     """name is the entry's base name (no path separators), escaped to UTF-8: each
     byte outside a valid UTF-8 sequence is DEL (0x7F) and its two lowercase hex
-    digits, and a DEL is DEL "7f" (issue #4586).
+    digits, and a DEL is DEL "7f".
     """
     size: _builtins.int
     """size is the entry's own size in bytes (a symlink's is the length of its
@@ -1738,36 +1739,32 @@ class CommandError(_message.Message):
     """code classifies the failure for programmatic handling."""
     message: _builtins.str
     """message is a human-readable explanation for logs and operators, escaped to
-    UTF-8 as FileEntry.name is: it can quote a name that is not UTF-8 (issue
-    #4604).
+    UTF-8 as FileEntry.name is: it can quote a name that is not UTF-8.
     """
     file_access_reason: Global___FileAccessReason.ValueType
     """file_access_reason refines a FILE_ACCESS_DENIED failure into the specific
     condition the Worker hit (is-a-directory, symlink refusal, oversized
     payload, etc.) so the API can surface an honest problem reason rather than
-    collapsing every file denial into "invalid path" (issue #548). It is only
-    meaningful when code is COMMAND_ERROR_CODE_FILE_ACCESS_DENIED; for every
-    other code it is UNSPECIFIED. The field is additive: an older Worker that
-    leaves it UNSPECIFIED, and a genuine traversal/path denial, both map back to
-    the pre-existing invalid-path behaviour.
+    collapsing every file denial into "invalid path". It is only meaningful
+    when code is COMMAND_ERROR_CODE_FILE_ACCESS_DENIED; for every other code it
+    is UNSPECIFIED.
     """
     swap_began: _builtins.bool
     """swap_began says whether a failed HydrateTrigger got as far as replacing the
-    server's working dir (issue #4041). The Worker sets it on every
-    TRANSFER_FAILED its hydrate handler answers, and on nothing else. It is true
-    from the first rename that moves the working dir aside or the new tree in:
-    a step that fails from there on can leave the working dir changed or absent.
-    It is false when the hydrate failed before that rename, as a failed pull or
-    unpack does, and the working dir is as it was. The field is OPTIONAL so that
-    absent, which is what an older Worker sends, reads as "unknown", which the API
-    treats as true.
+    server's working dir. The Worker sets it on every TRANSFER_FAILED its
+    hydrate handler answers, and on nothing else. It is true from the first
+    rename that moves the working dir aside or the new tree in: a step that
+    fails from there on can leave the working dir changed or absent. It is
+    false when the hydrate failed before that rename, as a failed pull or
+    unpack does, and the working dir is as it was. The field is OPTIONAL so
+    that absent, which is what an older Worker sends, reads as "unknown", which
+    the API treats as true.
     """
     transfer_failure_reason: Global___TransferFailureReason.ValueType
-    """transfer_failure_reason refines a TRANSFER_FAILED failure into the condition
-    the Worker named (issue #3976). It is UNSPECIFIED for every other code and
-    for a transfer failure the Worker does not name. The field is additive: an
-    older Worker never sets it, and the API then answers as for any failed
-    transfer.
+    """transfer_failure_reason refines a TRANSFER_FAILED failure into the
+    condition the Worker named. It is UNSPECIFIED for every other code and for
+    a transfer failure the Worker does not name; the API then answers as for
+    any failed transfer.
     """
     def __init__(
         self,
@@ -1790,12 +1787,7 @@ Global___CommandError: _TypeAlias = CommandError  # noqa: Y015
 
 @_typing.final
 class Event(_message.Message):
-    """---------------------------------------------------------------------------
-    Events: Worker -> API (FR-MON-1..3, FR-WRK-2, FR-SRV-4)
-    ---------------------------------------------------------------------------
-
-    Event is an asynchronous report from a Worker, not tied to a command.
-    """
+    """Event is an asynchronous report from a Worker, not tied to a command."""
 
     DESCRIPTOR: _descriptor.Descriptor
 
@@ -1860,12 +1852,11 @@ class StatusChange(_message.Message):
     detail: _builtins.str
     """detail optionally explains the transition (e.g. a crash reason)."""
     crash_reason: Global___CrashReason.ValueType
-    """crash_reason classifies a crash the Worker can explain, so a client can show
-    a specific, localisable message and offer the matching diagnostics instead
-    of parsing the free-text detail (issue #1093). It is only meaningful when
-    state is SERVER_STATE_CRASHED; for every other state, and for a crash the
-    Worker cannot classify, it is UNSPECIFIED. The field is additive: an older
-    Worker that never sets it reports every crash as unclassified.
+    """crash_reason classifies a crash the Worker can explain, so a client can
+    show a specific, localisable message and offer the matching diagnostics
+    instead of parsing the free-text detail. It is only meaningful when state
+    is SERVER_STATE_CRASHED; for every other state, and for a crash the Worker
+    cannot classify, it is UNSPECIFIED.
     """
     def __init__(
         self,

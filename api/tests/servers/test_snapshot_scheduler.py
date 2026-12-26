@@ -31,6 +31,9 @@ from mc_server_dashboard_api.servers.domain.errors import (
     CommandDispatchError,
     ServerNotFoundError,
 )
+from mc_server_dashboard_api.servers.domain.snapshot_cadence import (
+    MAX_OVERRIDE_SECONDS,
+)
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     DesiredState,
@@ -137,11 +140,9 @@ async def test_disconnected_worker_is_skipped() -> None:
 
 
 async def test_failed_dispatch_advances_next_due() -> None:
-    # Issue #2485: a failed dispatch advances next-due exactly as a successful one
-    # does, so a persistently failing server is retried at its own interval. Leaving
-    # next-due in the past re-dispatched it on every tick instead, and the tick
-    # period is the interval floor (300s), so the retry — and its WARN — ran at that
-    # cadence forever however long the failure lasted.
+    # A failed dispatch advances next-due as a successful one does, so a persistently
+    # failing server is retried, and its WARN logged, at its own interval rather than on
+    # every tick.
     uow = FakeUnitOfWork()
     server = _running_server()
     uow.servers.seed(server)
@@ -163,8 +164,8 @@ async def test_failed_dispatch_advances_next_due() -> None:
 
 
 async def test_a_snapshot_refused_over_corrupt_region_files_is_recorded() -> None:
-    # Issue #900: a crashed server's world fails the Worker's at-rest check
-    # (#2484), and only this tick captures it, so the server's page shows why.
+    # A crashed server's world fails the Worker's at-rest check. The tick records the
+    # refusal, so the server's page shows why.
     uow = FakeUnitOfWork()
     server = _running_server(observed=ObservedState.CRASHED)
     uow.servers.seed(server)
@@ -188,9 +189,9 @@ async def test_a_snapshot_refused_over_corrupt_region_files_is_recorded() -> Non
 
 
 async def test_unreachable_worker_advances_next_due() -> None:
-    # Issue #2485 for the transport failure: the connectivity gate passed, so the
-    # trigger WAS attempted (and WARNed) — it just did not reach the Worker. Same
-    # rule as any other failed dispatch: retry on the interval, not on the tick.
+    # The connectivity gate passed, so the trigger WAS attempted (and WARNed): it just
+    # did not reach the Worker. Same rule as any other failed dispatch: retry on the
+    # interval, not on the tick.
     uow = FakeUnitOfWork()
     server = _running_server()
     uow.servers.seed(server)
@@ -226,8 +227,6 @@ async def test_success_reschedules_one_interval_out() -> None:
 
 
 async def test_override_below_default_snapshots_sooner() -> None:
-    # An override of 300s (the floor) makes the server due far sooner than the
-    # 3600s default would.
     uow = FakeUnitOfWork()
     server = _running_server(config={"snapshot_interval_seconds": 300})
     uow.servers.seed(server)
@@ -239,29 +238,60 @@ async def test_override_below_default_snapshots_sooner() -> None:
     await scheduler.tick()
     assert len(cp.dispatched) == 1
     # The next pass, one 300s wake later, snapshots it again: the jitter offsets
-    # only the first due instant, not every interval (issue #4797).
+    # only the first due instant, not every interval.
     clock.set(_NOW + dt.timedelta(seconds=700))
     await scheduler.tick()
     assert len(cp.dispatched) == 2
 
 
-# The Worker's working_set_absent refusal message (issue #1713,
-# worker/internal/application/instancemanager/instancemanager.go handleSnapshot),
+@pytest.mark.parametrize(
+    ("override", "clamped"),
+    [
+        pytest.param(60, 300, id="below-floor"),
+        pytest.param(10**12, MAX_OVERRIDE_SECONDS, id="above-maximum"),
+    ],
+)
+async def test_stored_override_out_of_range_snapshots_at_the_clamped_interval(
+    override: int, clamped: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Saved before the operator raised the floor, or before the maximum existed.
+    uow = FakeUnitOfWork()
+    server = _running_server(config={"snapshot_interval_seconds": override})
+    uow.servers.seed(server)
+    cp = FakeControlPlane()
+    clock = FakeClock(_NOW)
+    scheduler = _scheduler(uow, cp, clock)
+    with caplog.at_level(logging.WARNING):
+        await scheduler.tick()
+        clock.set(_NOW + dt.timedelta(seconds=clamped))
+        await scheduler.tick()
+        assert len(cp.dispatched) == 1
+        clock.set(_NOW + dt.timedelta(seconds=2 * clamped - 1))
+        await scheduler.tick()
+        assert len(cp.dispatched) == 1
+        clock.set(_NOW + dt.timedelta(seconds=2 * clamped))
+        await scheduler.tick()
+        assert len(cp.dispatched) == 2
+    # Logged once, not on every tick.
+    [record] = caplog.records
+    assert str(server.id.value) in record.getMessage()
+    assert f"every {clamped} s" in record.getMessage()
+
+
+# The Worker's working_set_absent refusal message
+# (worker/internal/application/instancemanager/instancemanager.go snapshotBody),
 # read from the shared contract table rather than hand-copied: the Worker test
 # drives the real emission against that same declaration, so a Go-side reword
-# cannot leave this fixture asserting against a message nobody emits any more
-# (issue #2843). The API discriminator matches the "working dir absent" phrase
-# inside it.
+# cannot leave this fixture asserting against a message nobody emits. The API
+# discriminator matches the "working dir absent" phrase inside it.
 _WORKING_SET_ABSENT_MESSAGE = worker_message("working_set_absent.snapshot")
 
 
 async def test_crashed_server_is_still_snapshotted() -> None:
-    # Issue #2480: the candidate set is desired-only, and dispatching to a crashed
-    # member of it is the DECISION, not an accident. The Worker dropped the crashed
-    # instance from its map, so the trigger takes the at-rest path over the retained
-    # directory and publishes the crash-time world — the only path that durably
-    # captures it under desired=running (the reconciler's automatic redispatch_start
-    # otherwise hydrates over the crash-window scratch and it is swept).
+    # The candidate set is every desired-running server with a Worker, a crashed one
+    # included. The Worker holds no live instance of it, so the trigger takes the
+    # at-rest path over the retained directory and publishes the crash-time world, which
+    # the reconciler's restart could otherwise hydrate over.
     uow = FakeUnitOfWork()
     server = _running_server(observed=ObservedState.CRASHED)
     uow.servers.seed(server)
@@ -275,9 +305,9 @@ async def test_crashed_server_is_still_snapshotted() -> None:
 
 
 async def test_working_set_absent_refusal_advances_next_due() -> None:
-    # Issue #2480: the at-rest capture GC's the scratch after publishing, so every
-    # later dispatch for the same id answers the working_set_absent refusal. There
-    # is nothing left to capture, so that answer advances next-due like a success.
+    # The at-rest capture drops the scratch after publishing, so every later dispatch
+    # for the same id answers the working_set_absent refusal. There is nothing left to
+    # capture, so that answer advances next-due like a success.
     uow = FakeUnitOfWork()
     server = _running_server(observed=ObservedState.CRASHED)
     uow.servers.seed(server)
@@ -301,8 +331,7 @@ async def test_working_set_absent_refusal_advances_next_due() -> None:
 async def test_working_set_absent_refusal_is_not_logged_as_a_failure(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # Nothing was lost, so the refusal must not WARN. Pinned here (with the guard
-    # below) so the discriminator cannot quietly start matching other refusals.
+    # Nothing was lost, so the refusal must not WARN.
     uow = FakeUnitOfWork()
     server = _running_server(observed=ObservedState.CRASHED)
     uow.servers.seed(server)
@@ -324,9 +353,9 @@ async def test_working_set_absent_refusal_is_not_logged_as_a_failure(
 
 
 async def test_working_set_absent_refusal_stops_further_dispatches() -> None:
-    # Issue #3387: once the Worker said it holds nothing for a crashed server, every
-    # later trigger is refused the same way until the Worker reports the server
-    # again, so none is dispatched while the row carries no newer report.
+    # Once the Worker said it holds nothing for a crashed server, every later trigger is
+    # refused the same way until the Worker reports the server again, so none is
+    # dispatched while the row carries no newer report.
     uow = FakeUnitOfWork()
     server = _running_server(observed=ObservedState.CRASHED)
     server.observed_at = _NOW
@@ -350,9 +379,8 @@ async def test_working_set_absent_refusal_stops_further_dispatches() -> None:
 
 
 async def test_crash_time_capture_is_the_last_dispatch_for_a_crashed_server() -> None:
-    # Issue #3387: a crashed id takes the Worker's at-rest branch, which drops the
-    # scratch once the capture publishes, so no later trigger has anything to
-    # capture and none is sent — not even the one that would be refused.
+    # A crashed id takes the Worker's at-rest branch, which drops the scratch once the
+    # capture publishes, so no later trigger has anything to capture and none is sent.
     uow = FakeUnitOfWork()
     server = _running_server(observed=ObservedState.CRASHED)
     server.observed_at = _NOW
@@ -401,11 +429,9 @@ async def test_newer_worker_report_resumes_dispatches_after_working_set_absent()
 async def test_other_server_not_found_is_logged_as_a_failure(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # Guard for issue #1790's rule at this call site: the SERVER_NOT_FOUND code
-    # alone must not be read as "nothing to capture" — only the pinned
-    # working_set_absent phrase may be. Any other SERVER_NOT_FOUND is a genuine
-    # failure, and since issue #2485 that shows in the log level rather than in the
-    # retry cadence.
+    # The SERVER_NOT_FOUND code alone must not be read as "nothing to capture": only the
+    # working_set_absent phrase may be. Any other SERVER_NOT_FOUND is a genuine failure,
+    # which shows in the log level.
     uow = FakeUnitOfWork()
     server = _running_server()
     uow.servers.seed(server)
@@ -426,7 +452,6 @@ async def test_other_server_not_found_is_logged_as_a_failure(
 
 
 async def test_only_running_assigned_servers_are_considered() -> None:
-    # A stopped server and a running-but-unassigned server are not snapshotted.
     uow = FakeUnitOfWork()
     running = _running_server()
     uow.servers.seed(running)
@@ -439,14 +464,10 @@ async def test_only_running_assigned_servers_are_considered() -> None:
     assert {sid for _, _, sid in cp.dispatched} == {running.id}
 
 
-# --- a Worker that has not hydrated its server (issue #3890) ----------------
-
-
 async def test_a_server_awaiting_its_hydrate_is_skipped_until_it_lands() -> None:
-    # Door 1 of review r1 finding 1: the Worker's scratch may be older than the
-    # store, so the tick asks it for nothing. Like a disconnected Worker, the skip
-    # does not advance next-due, so the snapshot goes out on the first tick after
-    # the hydrate lands.
+    # The Worker's scratch may be older than the store, so the tick asks it for nothing.
+    # Like a disconnected Worker, the skip does not advance next-due, so the snapshot
+    # goes out on the first tick after the hydrate lands.
     uow = FakeUnitOfWork()
     server = _running_server(observed=ObservedState.UNKNOWN)
     server.awaiting_hydrate = True
@@ -474,9 +495,9 @@ async def test_a_server_awaiting_its_hydrate_is_skipped_until_it_lands() -> None
 async def test_a_kept_start_is_not_snapshotted_before_its_hydrate_lands(
     precondition: str,
 ) -> None:
-    # Door 1 end to end: a user start whose hydrate the Worker refused keeps the
-    # Worker (issue #3890). The cadence comes due twice before the reconciler's
-    # retried start hydrates, and sends nothing; the first tick after it does.
+    # A user start whose hydrate the Worker refused keeps the Worker. The cadence comes
+    # due twice before the reconciler's retried start hydrates, and sends nothing; the
+    # first tick after it does.
     uow = FakeUnitOfWork()
     server = _running_server(worker=None, observed=ObservedState.STOPPED)
     server.desired_state = DesiredState.STOPPED
@@ -517,16 +538,11 @@ async def test_a_kept_start_is_not_snapshotted_before_its_hydrate_lands(
     ]
 
 
-# --- per-server isolation inside one tick (issue #2752) --------------------
-
-
 class _ExplodingControlPlane(FakeControlPlane):
     """Raises an *unexpected* error for one server's snapshot.
 
-    Stands in for the genuine bug the tick has to survive: anything that is not
-    ``WorkerUnavailableError`` / ``InvalidSnapshotIntervalError``, which the
-    scheduler already handles per server (an unmapped exception type, a
-    repository error mid-iteration).
+    Stands in for a bug the tick has to survive: an error the scheduler does not handle
+    by type (an unmapped exception type, a repository error mid-iteration).
     """
 
     def __init__(self, *, exploding: ServerId) -> None:
@@ -558,10 +574,9 @@ class _ExplodingControlPlane(FakeControlPlane):
 
 
 async def test_unexpected_error_for_one_server_still_snapshots_the_rest() -> None:
-    # Issue #2752: an unexpected exception while considering one server must not
-    # abort the tick. Without per-server isolation the servers BEHIND the offender
-    # in iteration order were never considered, every tick, for as long as the
-    # cause lasted. Seed order is iteration order in the fake repository, so the
+    # An unexpected exception while considering one server must not abort the tick, or
+    # the servers BEHIND it in iteration order would go unconsidered for as long as the
+    # cause lasts. Seed order is iteration order in the fake repository, so the
     # exploding server is considered first.
     uow = FakeUnitOfWork()
     exploding = _running_server()
@@ -580,10 +595,9 @@ async def test_unexpected_error_for_one_server_still_snapshots_the_rest() -> Non
 
 
 async def test_unexpected_error_advances_next_due() -> None:
-    # Issue #2752: the failure must also advance the offender's next-due, exactly
-    # as a failed dispatch does (issue #2485). Skipping the advance left it due on
-    # every tick, so the ERROR traceback repeated at the tick period rather than
-    # at the server's own interval.
+    # The failure must also advance the offender's next-due, as a failed dispatch does,
+    # or its ERROR traceback would repeat on every tick rather than at the server's own
+    # interval.
     uow = FakeUnitOfWork()
     server = _running_server()
     uow.servers.seed(server)
@@ -605,9 +619,8 @@ async def test_unexpected_error_advances_next_due() -> None:
 async def test_unexpected_error_is_logged_with_the_server_and_a_traceback(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # Issue #2752: isolating the failure must not hide it. The record names the
-    # server and carries the traceback, so what the loop-level catch used to print
-    # is still diagnosable from the tick that survived.
+    # Isolating the failure must not hide it: the record names the server and carries
+    # the traceback.
     uow = FakeUnitOfWork()
     server = _running_server()
     uow.servers.seed(server)
@@ -628,10 +641,9 @@ async def test_unexpected_error_is_logged_with_the_server_and_a_traceback(
 class _BlockingControlPlane(FakeControlPlane):
     """Suspends inside one server's snapshot until the task is cancelled.
 
-    ``entered`` is set from within the dispatch, which the tick reaches only
-    through ``_consider``, so a test that awaits it before cancelling knows
-    control was inside the try-block — not in the caller and not between two
-    servers — when the cancellation landed.
+    ``entered`` is set from within the dispatch, so a test that awaits it before
+    cancelling knows control was inside the per-server try-block when the cancellation
+    landed.
     """
 
     def __init__(self) -> None:
@@ -660,12 +672,10 @@ class _BlockingControlPlane(FakeControlPlane):
 
 
 async def test_cancellation_inside_consider_escapes_the_per_server_handler() -> None:
-    # Issue #2865: the per-server handler (issue #2752) catches Exception, not
-    # BaseException, and that is what keeps shutdown prompt — CancelledError is a
-    # BaseException, so a cancellation delivered while control is inside
-    # _consider ends the tick instead of being logged and swallowed like a bug.
-    # Widening the handler would make the scheduler task ignore shutdown for up
-    # to a full tick per server.
+    # The per-server handler catches Exception, not BaseException, and that is what
+    # keeps shutdown prompt: CancelledError is a BaseException, so a cancellation
+    # delivered inside _consider ends the tick instead of being logged and swallowed
+    # like a bug.
     uow = FakeUnitOfWork()
     server = _running_server()
     uow.servers.seed(server)
@@ -681,9 +691,6 @@ async def test_cancellation_inside_consider_escapes_the_per_server_handler() -> 
 
     with pytest.raises(asyncio.CancelledError):
         await task
-
-
-# --- Workers side by side (issue #4798) ------------------------------------
 
 
 class _InFlightControlPlane(FakeControlPlane):
@@ -721,10 +728,9 @@ class _InFlightControlPlane(FakeControlPlane):
 
 
 async def test_another_workers_snapshot_is_dispatched_while_one_is_in_flight() -> None:
-    # Issue #4798: the pass awaited each server's snapshot in turn across the
-    # whole fleet, so a server waited behind the snapshots of every other
-    # Worker's servers. A Worker still takes its own servers one at a time: the
-    # third server shares the first one's Worker, so a peak of 3 would mean
+    # A pass takes the Workers side by side, so a server does not wait behind the
+    # snapshots of another Worker's servers. A Worker still takes its own servers one at
+    # a time: the third server shares the first one's Worker, so a peak of 3 would mean
     # every server ran at once.
     uow = FakeUnitOfWork()
     first = _running_server(worker=WorkerId(uuid.uuid4()))
@@ -744,9 +750,6 @@ async def test_another_workers_snapshot_is_dispatched_while_one_is_in_flight() -
     assert cp.peak == 2
 
 
-# --- on-demand snapshot hook (SnapshotServer) ------------------------------
-
-
 async def test_on_demand_snapshot_dispatches() -> None:
     uow = FakeUnitOfWork()
     server = _running_server()
@@ -763,7 +766,7 @@ async def test_on_demand_snapshot_dispatches() -> None:
 async def test_a_published_snapshot_clears_a_recorded_final_snapshot_failure(
     path: str,
 ) -> None:
-    # Issue #3977: a server started since its failed final snapshot keeps the
+    # A server started since its failed final snapshot keeps the
     # record until it runs, or until a snapshot of it publishes.
     uow = FakeUnitOfWork()
     server = _running_server(observed=ObservedState.STARTING)
@@ -811,13 +814,9 @@ async def test_on_demand_snapshot_failed_dispatch_raises() -> None:
 
 
 async def test_on_demand_snapshot_over_failed_stop_orphan_is_worker_busy() -> None:
-    # A manual backup taken during the failed-stop-orphan window (issue #2471):
-    # the row still reads observed=running, so CreateBackup takes the running path
-    # and dispatches this SnapshotTrigger, which the Worker refuses because it
-    # holds the orphan. Under issue #2476 that refusal is BUSY — the converger is
-    # working the orphan, so the snapshot succeeds once it settles — and the
-    # sanitized reason carries the retryable-ness to the client instead of the
-    # unclassified ``command_failed`` catch-all.
+    # The Worker holds the orphan of a failed stop and refuses the snapshot BUSY while
+    # it settles it. The reason tells the client the snapshot may succeed later, unlike
+    # the unclassified ``command_failed``.
     uow = FakeUnitOfWork()
     server = _running_server()
     uow.servers.seed(server)
@@ -839,7 +838,7 @@ async def test_on_demand_snapshot_over_failed_stop_orphan_is_worker_busy() -> No
 
 async def test_on_demand_snapshot_names_a_refused_server_properties() -> None:
     # A manual backup of a running server whose server.properties the Worker
-    # refuses (issue #3347): RCON cannot be opened to quiesce the world, so the
+    # refuses: RCON cannot be opened to quiesce the world, so the
     # snapshot is refused, and the reason names the file instead of the
     # unclassified ``command_failed`` catch-all.
     uow = FakeUnitOfWork()
@@ -865,7 +864,7 @@ async def test_on_demand_snapshot_names_a_refused_server_properties() -> None:
 
 async def test_on_demand_snapshot_names_an_expired_snapshot() -> None:
     # A manual backup that waited past its budget for a slot of the Worker's cap
-    # was not taken (issue #3305): its own reason, not the command_failed catch-all.
+    # was not taken: its own reason, not the command_failed catch-all.
     uow = FakeUnitOfWork()
     server = _running_server()
     uow.servers.seed(server)
@@ -886,10 +885,8 @@ async def test_on_demand_snapshot_names_an_expired_snapshot() -> None:
 async def test_on_demand_snapshot_failure_logs_warning_with_server_and_kind(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # A failed on-demand snapshot dispatch turns into a CommandDispatchError; the
-    # Worker's message is logged at WARN with server_id and command kind context
-    # so the failure is diagnosable, while the raw message stays out of the HTTP
-    # body (issue #200).
+    # The Worker's message is logged at WARN with the server id and the command kind,
+    # while the raw message stays out of the HTTP body.
     uow = FakeUnitOfWork()
     server = _running_server()
     uow.servers.seed(server)

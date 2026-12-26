@@ -1,4 +1,4 @@
-"""The server type and version of an archive from elsewhere (issue #4988).
+"""The server type and version of an archive from elsewhere.
 
 An import of an archive with no ``export_metadata.json`` takes its server type
 and version from the request, and detects each one the request leaves out:
@@ -174,10 +174,9 @@ MAX_LEVEL_DAT_BYTES = 16 * 1024 * 1024
 # "NBT format": the game refuses a file nested deeper than 512).
 MAX_NBT_DEPTH = 512
 # The most payloads the walk passes. A byte of the file can hold one, and each
-# costs the pool's thread about half a microsecond: 16 MiB of empty compounds,
-# 16 KiB gzipped, held it for 6.8 s, and no file measured holds it for more
-# than 0.61 s at this cap. A vanilla server's level.dat holds a few hundred,
-# and a Forge server's some thousands.
+# costs the pool's thread about half a microsecond, so without this cap 16 KiB
+# of crafted gzip would hold it for seconds. A vanilla server's level.dat holds a
+# few hundred, and a Forge server's some thousands.
 MAX_NBT_TAGS = 1_000_000
 # What the reader reads and inflates at a time.
 _CHUNK_BYTES = 64 * 1024

@@ -8,10 +8,10 @@
  * and each tab only ever receives a target it can display.
  *
  * A structural `validation_error` on `name` (or, on the new-server tab, on
- * `game_port`) is worded by its validator type (`fieldErrorsFromValidation`,
- * #4532, #4544), not by a reason this mapper knows, so the component surfaces
- * it before asking this mapper (`surfaceFieldValidationError`). The page has
- * no 403 glue: `server:create` gates the whole page.
+ * `game_port`) is worded by its validator type (`fieldErrorsFromValidation`),
+ * not by a reason this mapper knows, so the component surfaces it before asking
+ * this mapper (`surfaceFieldValidationError`). A 403 goes to the permission glue
+ * (useOnForbidden.ts) and does not reach this mapper.
  */
 
 import { ApiError, CREDENTIAL_REQUIRED_FOR_BODY } from "../api/client.ts";
@@ -20,10 +20,13 @@ import {
   refusesConfigLoneSurrogate,
 } from "../api/validationErrors.ts";
 import type { TranslationKey } from "../i18n/index.ts";
+import { gotNoAnswer, refusedByProxy } from "./unanswered.ts";
 
 export interface CreateErrorPresentation {
   target: "name" | "slug" | "toast";
   key: TranslationKey;
+  /** The values the message names, such as the refused override's key. */
+  params?: Record<string, string>;
 }
 
 export interface ImportErrorPresentation {
@@ -50,24 +53,22 @@ const CREATE_ERROR_KEY: Record<string, TranslationKey> = {
   invalid_cpu_allocation: "serverCreate.error.invalid_cpu_allocation",
   invalid_slug: "serverCreate.error.invalid_slug",
   slug_taken: "serverCreate.error.slug_taken",
-  // The config-blob guard (issue #94) as far as this wizard can trip it. The
-  // POST carries a flat object of raw override strings plus the two
-  // range-checked numbers, so only the size ceiling is reachable from here;
-  // `config_null_value` and `config_invalid_shape` need a JSON-typed value,
-  // which only the Settings tab's editor produces, so arms for those two would
-  // be dead. A lone surrogate is refused as a `validation_error` (below).
+  // The config-blob guard as far as this wizard can trip it. The POST carries a
+  // flat object of raw override strings plus the two range-checked numbers, so
+  // only the size ceiling is reachable: `config_null_value` and
+  // `config_invalid_shape` need a JSON-typed value. A lone surrogate is refused
+  // as a `validation_error` (below).
   config_too_large: "serverCreate.error.config_too_large",
-  // The row committed but its creation did not finish (issue #4068): the
-  // server exists and cannot start, so a retry would meet its name.
+  // The row committed but its creation did not finish: the server exists and
+  // cannot start, so a retry would meet its name.
   seed_failed: "serverCreate.error.seed_failed",
-  // The generic toast's "try again" does not help these, or only later (issue
-  // #4544).
+  // The generic toast's "try again" does not help these, or only later.
   port_range_exhausted: "serverCreate.error.port_range_exhausted",
   retired_config_key: "serverCreate.error.retired_config_key",
   catalog_unavailable: "serverCreate.error.catalog_unavailable",
-  // A snapshot-interval override, refused on create as on update (issue
-  // #4940). This form sends every override as a string, which the rule never
-  // accepts, so the message points to the Settings tab, which sends a number.
+  // A snapshot-interval override, refused on create as on update. This form
+  // sends every override as a string, which the rule never accepts, so the
+  // message points to the Settings tab, which sends a number.
   invalid_snapshot_interval: "serverCreate.error.invalid_snapshot_interval",
 };
 
@@ -83,58 +84,64 @@ const CREATE_ERROR_FIELD: Record<string, "name" | "slug"> = {
 const IMPORT_ERROR_KEY: Record<string, TranslationKey> = {
   invalid_export_metadata: "serverCreate.import.error.invalid_export_metadata",
   // The archive's descriptor and the request's server_type/mc_version disagree,
-  // or it is neither a server folder nor a world (issue #4988). Refused before
-  // the row is created.
+  // or it is neither a server folder nor a world. Refused before the row is
+  // created.
   descriptor_present: "serverCreate.import.error.descriptor_present",
   missing_server_type: "serverCreate.import.error.missing_server_type",
   missing_mc_version: "serverCreate.import.error.missing_mc_version",
   // A version the catalog does not offer, which a detected one can be with
-  // nothing picked, so the create tab's text does not fit (issue #4988).
+  // nothing picked, so the create tab's text does not fit.
   unknown_version: "serverCreate.import.error.unknown_version",
   unrecognized_archive_layout:
     "serverCreate.import.error.unrecognized_archive_layout",
   // A body the zip reader cannot read: not a zip, truncated, or a damaged or
-  // encrypted member (issue #3769), or a member whose name carries a control
-  // character no server file may carry (issue #4008), or a member below another
-  // one that is a file (issue #4255). Refused before the row is created.
+  // encrypted member, or a member whose name carries a control character no
+  // server file may carry, or a member below another one that is a file.
+  // Refused before the row is created.
   invalid_archive: "serverCreate.import.error.invalid_archive",
   // An archive member stored under the root server.properties path, refused
-  // before the row is created (issue #2869): publishing it would stand a
-  // directory where the platform keeps a file. Import gets its own string
-  // rather than the Backups upload's because the two archives can be tripped
-  // by different things — a tar can carry a real server.properties directory
-  // member, a zip cannot (`_zip_entries` skips directory entries), so here the
-  // offending entry is always a file the operator can find and delete.
+  // before the row is created: publishing it would stand a directory where the
+  // platform keeps a file. A zip's directory entries are skipped, so the
+  // offending entry is always a file the operator can find and delete. A tar,
+  // which the Backups upload reads, can hold the directory itself, so that
+  // upload has its own string.
   platform_managed_path: "serverCreate.import.error.platform_managed_path",
   // A member at the Worker's generation-marker name, refused before the row is
-  // created (issue #3433).
+  // created.
   reserved_name: "serverCreate.import.error.reserved_name",
-  // A member the member-name rule refuses, before the row is created (issue
-  // #3973): one the Worker could not snapshot or no backend can hold.
+  // A member the member-name rule refuses, before the row is created: one the
+  // Worker could not snapshot or no backend can hold.
   path_too_deep: "serverCreate.import.error.path_too_deep",
   name_too_long: "serverCreate.import.error.name_too_long",
   path_too_long: "serverCreate.import.error.path_too_long",
-  // Reachable from import (issue #3022: the join address is auto-assigned, and
-  // a racer can take it between the assignment and the commit that inserts the
-  // row). It asks for a retry rather than pointing at a field the operator
-  // never filled in: the next attempt draws a fresh address.
+  // The join address is auto-assigned, and a racer can take it between the
+  // assignment and the commit that inserts the row. The message asks for a
+  // retry, which draws a fresh address, rather than pointing at a field the
+  // form does not have.
   slug_taken: "serverCreate.import.error.slug_taken",
-  // Too many archive uploads being checked at once (issue #3912): refused before
-  // the row is created, and sending it again shortly is the remedy. Without this
-  // arm the 503 would fall to the generic toast.
+  // Too many archive uploads being checked at once: refused before the row is
+  // created, and sending it again shortly is the remedy.
   upload_busy: "serverCreate.import.error.upload_busy",
-  // The row committed but the import did not finish (issue #4068): its
-  // archive's publish failed, leaving it unable to start, or only its plugin
-  // rows did. Its own string, since the remedy is to import again.
+  // The API's temporary directory filled before the row was created. Only an
+  // administrator can free space there.
+  insufficient_storage: "serverCreate.error.insufficient_storage",
+  // The row committed but the import did not finish: its archive's publish or
+  // its plugin rows failed, leaving it unable to start. Its own string, since
+  // the remedy is to import again.
   seed_failed: "serverCreate.import.error.seed_failed",
+  // Left the same way, but importing again fails until a Bedrock port is free.
+  bedrock_port_range_exhausted:
+    "serverCreate.import.error.bedrock_port_range_exhausted",
 };
 
-// Modpack-only reasons (issue #4987), consulted before the shared create
-// reasons. Every one but `seed_failed` comes before the server row, so it
-// created nothing. The pack's paths come from its index as well as from its
-// archive members, so the path reasons get the pack's own wording.
+// Modpack-only reasons, consulted before the shared create reasons. Every one
+// but `seed_failed` and `bedrock_port_range_exhausted` comes before the server
+// row, so it created nothing. The
+// pack's paths come from its index as well as from its archive members, so the
+// path reasons get the pack's own wording.
 const MODPACK_ERROR_KEY: Record<string, TranslationKey> = {
   upload_busy: "serverCreate.import.error.upload_busy",
+  insufficient_storage: "serverCreate.error.insufficient_storage",
   file_too_large: "serverCreate.modpack.error.file_too_large",
   modpack_too_large: "serverCreate.modpack.error.modpack_too_large",
   invalid_archive: "serverCreate.modpack.error.invalid_archive",
@@ -156,16 +163,18 @@ const MODPACK_ERROR_KEY: Record<string, TranslationKey> = {
   plugin_cache_store_unavailable:
     "serverCreate.modpack.error.plugin_cache_store_unavailable",
   // The creation assigns the port and the join address itself, as the import
-  // does (issue #3022), so a racer taking either asks for a plain retry.
+  // does, so a racer taking either asks for a plain retry.
   port_taken: "serverCreate.modpack.error.address_taken",
   slug_taken: "serverCreate.modpack.error.address_taken",
   slug_exhausted: "serverCreate.modpack.error.slug_exhausted",
   seed_failed: "serverCreate.modpack.error.seed_failed",
+  bedrock_port_range_exhausted:
+    "serverCreate.modpack.error.bedrock_port_range_exhausted",
 };
 
-// A create or import 503 `seed_failed` names the server it created (issue
-// #4068), unless a delete removed it before its creation finished, which
-// leaves nothing to open or delete (issue #4416).
+// A create or import 503 `seed_failed` names the server it created, unless a
+// delete removed it before its creation finished, which leaves nothing to open
+// or delete.
 function seedFailedOnDeletedServer(
   reason: string | undefined,
   body: unknown,
@@ -185,9 +194,18 @@ export function serverCreateErrorPresentation(
   reason: string | undefined,
   body: unknown = undefined,
 ): CreateErrorPresentation {
-  // A lone surrogate in an override (issue #4520).
+  // A lone surrogate in an override.
   if (reason === "validation_error" && refusesConfigLoneSurrogate(body)) {
     return { target: "toast", key: "serverCreate.error.config_lone_surrogate" };
+  }
+  // An override the platform manages.
+  const managed = (body as { key?: unknown } | null | undefined)?.key;
+  if (reason === "platform_managed_key" && typeof managed === "string") {
+    return {
+      target: "toast",
+      key: "common.managedOverride",
+      params: { key: managed },
+    };
   }
   if (seedFailedOnDeletedServer(reason, body)) {
     return { target: "toast", key: "serverCreate.error.seed_failed_deleted" };
@@ -200,18 +218,31 @@ export function serverCreateErrorPresentation(
 }
 
 /**
- * Select where and how the Import ZIP tab shows a failed import. `body` is the
- * problem body.
+ * Select where and how the Import ZIP tab shows a failed import. `status` is
+ * undefined when the request got no HTTP answer at all; `body` is the problem
+ * body; `bodySent` is false for an upload no progress event reported as whole.
  */
 export function serverImportErrorPresentation(
   status: number | undefined,
   reason: string | undefined,
   body: unknown = undefined,
+  bodySent = true,
 ): ImportErrorPresentation {
   // A 413 for a lapsed session the client's one refresh could not mend, not an
   // archive over the cap.
   if (reason === CREDENTIAL_REQUIRED_FOR_BODY) {
     return { target: "toast", key: "login.sessionExpired" };
+  }
+  if (gotNoAnswer(status, reason)) {
+    return {
+      target: "toast",
+      key: bodySent
+        ? "serverCreate.import.error.noAnswer"
+        : "serverCreate.genericError",
+    };
+  }
+  if (refusedByProxy(status, reason)) {
+    return { target: "toast", key: "common.uploadRefusedByProxy" };
   }
   if (status === 413) {
     return { target: "toast", key: "serverCreate.import.tooLarge" };
@@ -227,10 +258,7 @@ export function serverImportErrorPresentation(
     return { target: "toast", key: importKey };
   }
   // The import tab has no slug field, so a reason the create path reports
-  // inline against that field is shown as a toast instead. A reason with
-  // nowhere to land used to be swallowed, which showed the operator nothing at
-  // all (issue #3022). Only `invalid_slug` takes this route today, and import
-  // cannot trigger it (it sends no explicit slug).
+  // inline against that field is shown as a toast instead.
   const { target, key } = serverCreateErrorPresentation(reason);
   return { target: target === "name" ? "name" : "toast", key };
 }
@@ -247,10 +275,9 @@ function quoted(value: string): string {
 }
 
 /**
- * Select where and how the Modpack tab shows a failed creation (issue #4987).
- * `status` is undefined when the request got no HTTP answer at all; `body` is
- * the problem body; `bodySent` is false for an upload no progress event
- * reported as whole.
+ * Select where and how the Modpack tab shows a failed creation. `status` is
+ * undefined when the request got no HTTP answer at all; `body` is the problem
+ * body; `bodySent` is false for an upload no progress event reported as whole.
  */
 export function serverModpackErrorPresentation(
   status: number | undefined,
@@ -261,18 +288,10 @@ export function serverModpackErrorPresentation(
   if (reason === CREDENTIAL_REQUIRED_FOR_BODY) {
     return { target: "toast", key: "login.sessionExpired" };
   }
-  // No answer from the API (decision D2 of issue #4987): the request failed
-  // in transit (no status, or 0 for an upload), or a proxy answered with an
-  // error page of its own, such as the tunnel's 524 once 125 seconds pass.
-  // The API runs a creation to its end when the connection is lost, so the
-  // server may still appear. An upload cut short says so instead, and still
+  // The server may still appear. An upload cut short says so instead, and still
   // points to the server list: the browser re-sends a request whose reused
   // connection drops, so the API may hold the whole pack after all.
-  if (
-    status === undefined ||
-    status === 0 ||
-    (reason === undefined && status >= 500)
-  ) {
+  if (gotNoAnswer(status, reason)) {
     return {
       target: "toast",
       key: bodySent
@@ -280,9 +299,8 @@ export function serverModpackErrorPresentation(
         : "serverCreate.modpack.error.uploadFailed",
     };
   }
-  // A 413 with no problem body is a proxy's cap on the upload, which the
-  // catalog door does not meet.
-  if (status === 413 && reason === undefined) {
+  // The catalog door does not meet a proxy's cap on the upload.
+  if (refusedByProxy(status, reason)) {
     return {
       target: "toast",
       key: "serverCreate.modpack.error.uploadTooLarge",
@@ -331,21 +349,19 @@ export function serverModpackErrorPresentation(
 }
 
 /**
- * The server a create, import or modpack creation made but did not finish
- * (503 `seed_failed`, issue #4068). The wizard opens it after the toast: its
- * page says what is left, and Settings offers Delete. A server deleted
- * meanwhile is not named, so the wizard stays (issue #4416).
+ * The server a create, import or modpack creation made but did not finish, which
+ * its 503 (`seed_failed` or `bedrock_port_range_exhausted`) names. The wizard
+ * opens it after the toast: its page says what is left, and Settings offers
+ * Delete. A server deleted meanwhile is not named, so the wizard stays.
  */
 export function incompleteServerId(err: unknown): string | undefined {
-  return err instanceof ApiError && err.reason === "seed_failed"
-    ? err.serverId
-    : undefined;
+  return err instanceof ApiError ? err.serverId : undefined;
 }
 
 /**
- * Put a structural validation_error on `name`, or on `game_port` where the
- * form has a port field (issue #4544), inline against that field, worded by
- * its validator type. Returns whether it was handled.
+ * Put a structural validation_error on `name`, or on `game_port` where the form
+ * has a port field, inline against that field, worded by its validator type.
+ * Returns whether it was handled.
  */
 export function surfaceFieldValidationError(
   err: unknown,

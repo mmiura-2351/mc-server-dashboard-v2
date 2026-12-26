@@ -7,9 +7,10 @@ import {
   useState,
 } from "react";
 import { Link, useParams } from "react-router";
-import { api } from "../api/client.ts";
+import { ApiError, api } from "../api/client.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
+import { ActionButton } from "../components/ActionControl.tsx";
 import { isComposing } from "../components/isComposing.ts";
 import { Modal } from "../components/Modal.tsx";
 import { MotdText } from "../components/MotdText.tsx";
@@ -55,8 +56,8 @@ import {
 
 type ServerResponse = components["schemas"]["ServerResponse"];
 
-// Dashboard server-list layout. Cards remain the default (#541); the table view
-// is the compact alternative for many servers / narrow screens.
+// Dashboard server-list layout. Cards are the default; the table view is the
+// compact alternative for many servers / narrow screens.
 type ViewMode = "cards" | "table";
 const VIEW_MODE_KEY = "mcsd.dashboard.viewMode";
 
@@ -88,7 +89,7 @@ function useViewMode(): [ViewMode, (mode: ViewMode) => void] {
   return [mode, select];
 }
 
-// Sort preference (#1123), persisted in localStorage like the view mode.
+// Sort preference, persisted in localStorage like the view mode.
 type SortField = "name" | "state" | "type";
 type SortDir = "asc" | "desc";
 interface SortPref {
@@ -142,22 +143,22 @@ function toggleSort(current: SortPref, field: SortField): SortPref {
   return { field, dir: "asc" };
 }
 
-// URL-driven filter keys for the dashboard (#1123).
+// URL-driven filter keys for the dashboard.
 const FILTER_KEYS = ["search", "state"] as const;
 
 // Parse the `state` URL param into the selected buckets, keeping only tokens
-// that are current bucket keys (STATE_BUCKETS is the single source). A stale
-// bookmark carrying a pre-#2239 raw state name (e.g. `state=starting`) thus
-// selects nothing rather than counting a phantom bucket over an empty list
-// (#2668). Canonical bucket order is preserved.
+// that are bucket keys (STATE_BUCKETS is the single source). A bookmark
+// carrying another token, such as a raw state name (`state=starting`), thus
+// selects nothing rather than counting a phantom bucket over an empty list.
+// Canonical bucket order is preserved.
 function parseStateBuckets(stateFilter: string): StateBucket[] {
   const tokens = stateFilter ? stateFilter.split(",").filter(Boolean) : [];
   return STATE_BUCKETS.filter((bucket) => tokens.includes(bucket));
 }
 
 // Apply client-side filtering to the server list. The `state` param holds a
-// comma-separated set of bucket keys (#2239); a server matches when the bucket
-// of its observed state is selected. An empty set shows all servers.
+// comma-separated set of bucket keys; a server matches when the bucket of its
+// observed state is selected. An empty set shows all servers.
 function filterServers(
   servers: ServerResponse[],
   search: string,
@@ -208,10 +209,10 @@ function sortServers(
 }
 
 export function DashboardPage() {
-  // The community to list is the URL `:cid` (#784) — not the active community,
-  // which can disagree with the URL on a stale bookmark or a community the user
-  // has left. The active-community list (the caller's membership) is only used
-  // to confirm the URL cid is one the caller belongs to.
+  // The community to list is the URL `:cid` — not the active community, which
+  // can disagree with the URL on a stale bookmark or a community the user has
+  // left. The active-community list (the caller's membership) is only used to
+  // confirm the URL cid is one the caller belongs to.
   const { cid } = useParams();
   const { communities } = useActiveCommunity();
 
@@ -235,7 +236,9 @@ export function DashboardPage() {
       </DashboardChrome>
     );
   }
-  return <Loaded communityId={cid} />;
+  // Keyed by the community, so a question about a start in one is not asked over
+  // another.
+  return <Loaded key={cid} communityId={cid} />;
 }
 
 function DashboardChrome({
@@ -266,8 +269,8 @@ function DashboardChrome({
   );
 }
 
-// Card/table view switch (#541), persisted in localStorage. A segmented control
-// with `aria-pressed` so assistive tech reports the active view.
+// Card/table view switch, persisted in localStorage. A segmented control with
+// `aria-pressed` so assistive tech reports the active view.
 function ViewToggle({
   view,
   onSelect,
@@ -303,6 +306,13 @@ function Loaded({ communityId }: { communityId: string }) {
   const [view, setView] = useViewMode();
   const [sort, setSort] = useSortPref();
   const [filters, setFilters] = useFilterParams(FILTER_KEYS);
+  // The starts refused for the EULA, each as the start that accepts it; the
+  // dialog asks for the first. Held here and not in the row: a start in flight
+  // can take its row out of the filter, and the refusal then mounts a new one.
+  const [eulaStarts, setEulaStarts] = useState<EulaStart[]>([]);
+  const askEula = (start: EulaStart) =>
+    setEulaStarts((starts) => [...starts, start]);
+  const closeEula = () => setEulaStarts((starts) => starts.slice(1));
 
   // The search input uses a local draft so each keystroke does not push a
   // history entry. Filtering applies the draft immediately for instant
@@ -342,6 +352,14 @@ function Loaded({ communityId }: { communityId: string }) {
   );
   const sorted = useMemo(() => sortServers(filtered, sort), [filtered, sort]);
 
+  // The question goes with its server, whether deleted or no longer readable.
+  const askable = eulaStarts.filter((start) =>
+    servers.some((s) => s.id === start.serverId),
+  );
+  if (askable.length < eulaStarts.length) {
+    setEulaStarts(askable);
+  }
+
   if (resultState.kind === "pending") {
     return (
       <DashboardChrome>
@@ -349,10 +367,19 @@ function Loaded({ communityId }: { communityId: string }) {
       </DashboardChrome>
     );
   }
+  // The API lists the servers only for a member with `server:read`. A refresh
+  // does not help one without it.
+  if (query.error instanceof ApiError && query.error.status === 403) {
+    return (
+      <DashboardChrome>
+        <p className="sub">{t("dashboard.noRead")}</p>
+      </DashboardChrome>
+    );
+  }
   // Full-page error only when there is nothing to show (the initial load
   // failed). A failed background refetch retains `data`, so the cached list
   // keeps rendering through transient API blips; the WS-driven degraded pill
-  // already signals that live updates are down (#1724).
+  // already signals that live updates are down.
   if (resultState.kind === "error") {
     return (
       <DashboardChrome>
@@ -395,6 +422,7 @@ function Loaded({ communityId }: { communityId: string }) {
           can={can}
           sort={sort}
           onSort={setSort}
+          askEula={askEula}
         />
       ) : (
         <div className="grid cols-2">
@@ -404,10 +432,19 @@ function Loaded({ communityId }: { communityId: string }) {
               server={server}
               communityId={communityId}
               can={can}
+              askEula={askEula}
             />
           ))}
         </div>
       )}
+      <EulaModal
+        open={eulaStarts.length > 0}
+        onClose={closeEula}
+        onAccept={() => {
+          eulaStarts[0].acceptAndStart();
+          closeEula();
+        }}
+      />
     </DashboardChrome>
   );
 }
@@ -427,10 +464,10 @@ function EmptyState({ communityId }: { communityId: string }) {
   );
 }
 
-// Filter and sort controls rendered above both card and table views (#1123).
-// The search input uses a local draft (owned by Loaded) to avoid pushing a
-// browser history entry per keystroke; the draft syncs to the URL on blur or
-// Enter (the audit pages use a separate "Apply" button for the same reason).
+// Filter and sort controls rendered above both card and table views. The search
+// input uses a local draft (owned by Loaded) to avoid pushing a browser history
+// entry per keystroke; the draft syncs to the URL on blur or Enter (the audit
+// pages use a separate "Apply" button for the same reason).
 function DashboardFilterBar({
   filters,
   searchDraft,
@@ -481,7 +518,7 @@ function DashboardFilterBar({
         onChange={(e) => onSearchDraftChange(e.target.value)}
         onBlur={onSearchCommit}
         onKeyDown={(e) => {
-          // An Enter that confirms an IME conversion is the IME's (#4012).
+          // An Enter that confirms an IME conversion is the IME's.
           if (e.key === "Enter" && !isComposing(e.nativeEvent)) {
             onSearchCommit();
           }
@@ -500,7 +537,7 @@ function DashboardFilterBar({
           <>
             {t("dashboard.filter.stateLabel")}
             <span aria-hidden="true"> ▾</span>
-            {/* Badge = number of selected buckets; hidden when zero (#2239). */}
+            {/* Badge = number of selected buckets; hidden when zero. */}
             {activeBuckets.size > 0 && (
               <span className="badge count" aria-hidden="true">
                 {activeBuckets.size}
@@ -625,15 +662,26 @@ function SortableHeader({
   );
 }
 
-// The per-server lifecycle mutation plus the observed/optimistic state, shared by
-// the card and table rows so neither duplicates the start/stop/restart business
-// logic (#541). The optimistic list-cache patch, its #1727-safe rollback and the
-// settle refetch live in useLifecycleMutation, shared with the detail page.
-// Several rows can fail at once, so each toast names its server (#3862).
-function useLifecycle(server: ServerResponse, communityId: string) {
+// Opens the EULA dialog, whose accept button runs the given start.
+type AskEula = (start: EulaStart) => void;
+
+interface EulaStart {
+  serverId: string;
+  acceptAndStart: () => void;
+}
+
+// The per-server lifecycle mutation plus the observed/optimistic state, shared
+// by the card and table rows so neither duplicates the start/stop/restart
+// business logic. The optimistic list-cache patch, its rollback and the settle
+// refetch live in useLifecycleMutation, shared with the detail page. Several
+// rows can fail at once, so each toast names its server.
+function useLifecycle(
+  server: ServerResponse,
+  communityId: string,
+  askEula: AskEula,
+) {
   const showServerToast = useServerToast();
   const onForbidden = useOnForbidden();
-  const [eulaOpen, setEulaOpen] = useState(false);
 
   const mutation = useLifecycleMutation({
     communityId,
@@ -641,20 +689,23 @@ function useLifecycle(server: ServerResponse, communityId: string) {
     cacheKey: serversKey(communityId),
     invalidateKeys: [serversKey(communityId)],
     onError: (error, action) => {
-      // 403 → the permission glue (toast + capability refetch). Everything
-      // else → the shared lifecycle mapping: known non-race 409 reasons get a
+      // 403 → the permission glue (toast + capability refetch). Everything else
+      // → the shared lifecycle mapping: known non-race 409 reasons get a
       // specific toast, other 409s the "state changed — refresh" treatment
-      // (SPEC 7.4; the refetch already runs on settle), recognized 503
+      // (WEBUI_SPEC.md 7.4; the refetch already runs on settle), recognized 503
       // reasons their own message, the rest a generic toast. The verb goes with
       // it on both the 409 and the 503 path: for a few reasons what the failure
-      // left pending, or left unconfirmed, depends on it (issues #2435/#2440/
-      // #2441), and so does the refusal a stop's Worker holds the server for
-      // (#4057).
+      // left pending, or left unconfirmed, depends on it, and so does the
+      // refusal a stop's Worker holds the server for.
       if (onForbidden(error, { server })) {
         return;
       }
       if (isEulaNotAccepted(error)) {
-        setEulaOpen(true);
+        askEula({
+          serverId: server.id,
+          acceptAndStart: () =>
+            mutation.mutate({ action: "start", query: "accept_eula=true" }),
+        });
         return;
       }
       showServerToast(
@@ -671,11 +722,6 @@ function useLifecycle(server: ServerResponse, communityId: string) {
     },
   });
 
-  const acceptEulaAndStart = () => {
-    setEulaOpen(false);
-    mutation.mutate({ action: "start", query: "accept_eula=true" });
-  };
-
   const state = normalizeState(server.observed_state);
   // While a request is in flight, show the transition it requests so the pill
   // moves immediately, before the list refetch returns.
@@ -683,14 +729,7 @@ function useLifecycle(server: ServerResponse, communityId: string) {
     ? transitionalState(mutation.variables.action)
     : state;
 
-  return {
-    mutation,
-    state,
-    displayState,
-    eulaOpen,
-    setEulaOpen,
-    acceptEulaAndStart,
-  };
+  return { mutation, state, displayState };
 }
 
 // The state pill for an observed/optimistic state.
@@ -703,16 +742,16 @@ function StatePill({ state }: { state: ObservedState }) {
   );
 }
 
-// The desired/observed drift affordance for a list row (issue #2443). Mirrors
-// the detail page header's rule and string exactly (ServerDetailPage's
-// `Header`, `converging` and `crashNotRestarted`): until the server converges
-// on the intent, show an "applying…" hint, except for a crash the reconciler
-// leaves alone (issue #3281), which nothing converges until the operator acts.
-// Without it a pending intent is invisible on the
-// list — e.g. a stop whose dispatch failed leaves desired=stopped while the
-// process keeps running, yet the row would otherwise show only a green pill.
-// The mark rides on the row wherever the observed state's bucket passes the
-// filter; it does not change which rows `filterServers` keeps.
+// The desired/observed drift affordance for a list row, by the detail page
+// header's rule and string (`converging` and `crashNotRestarted` in
+// serverState.ts): until the server converges on the intent, show an
+// "applying…" hint, except for a crash the reconciler leaves alone, which
+// nothing converges until the operator acts. Without it a pending intent is
+// invisible on the list — e.g. a stop whose dispatch failed leaves
+// desired=stopped while the process keeps running, yet the row would otherwise
+// show only a green pill. The mark rides on the row wherever the observed
+// state's bucket passes the filter; it does not change which rows
+// `filterServers` keeps.
 function DriftPill({ server }: { server: ServerResponse }) {
   const state = normalizeState(server.observed_state);
   if (
@@ -736,18 +775,16 @@ interface ServerRowProps {
   server: ServerResponse;
   communityId: string;
   can: Can;
+  askEula: AskEula;
 }
 
-function ServerCard({ server, communityId, can }: ServerRowProps) {
-  const {
-    mutation,
-    state,
-    displayState,
-    eulaOpen,
-    setEulaOpen,
-    acceptEulaAndStart,
-  } = useLifecycle(server, communityId);
-  // The server's MOTD, formatted, under its name (issue #1655).
+function ServerCard({ server, communityId, can, askEula }: ServerRowProps) {
+  const { mutation, state, displayState } = useLifecycle(
+    server,
+    communityId,
+    askEula,
+  );
+  // The server's MOTD, formatted, under its name.
   const motd = motdOverride(server.config);
 
   return (
@@ -798,16 +835,11 @@ function ServerCard({ server, communityId, can }: ServerRowProps) {
             : t("dashboard.noWorker")}
         </span>
       </div>
-      <EulaModal
-        open={eulaOpen}
-        onClose={() => setEulaOpen(false)}
-        onAccept={acceptEulaAndStart}
-      />
     </div>
   );
 }
 
-// Compact table view (#541): the same servers/data as the cards, reusing the
+// Compact table view: the same servers/data as the cards, reusing the
 // ResizableTable column affordances and the shared serverState helpers.
 function ServerTable({
   servers,
@@ -815,12 +847,14 @@ function ServerTable({
   can,
   sort,
   onSort,
+  askEula,
 }: {
   servers: ServerResponse[];
   communityId: string;
   can: Can;
   sort: SortPref;
   onSort: (next: SortPref) => void;
+  askEula: AskEula;
 }) {
   return (
     <div className="card dashboard-table" style={{ padding: 0 }}>
@@ -848,6 +882,7 @@ function ServerTable({
               server={server}
               communityId={communityId}
               can={can}
+              askEula={askEula}
             />
           ))}
         </tbody>
@@ -856,15 +891,12 @@ function ServerTable({
   );
 }
 
-function ServerRow({ server, communityId, can }: ServerRowProps) {
-  const {
-    mutation,
-    state,
-    displayState,
-    eulaOpen,
-    setEulaOpen,
-    acceptEulaAndStart,
-  } = useLifecycle(server, communityId);
+function ServerRow({ server, communityId, can, askEula }: ServerRowProps) {
+  const { mutation, state, displayState } = useLifecycle(
+    server,
+    communityId,
+    askEula,
+  );
 
   return (
     <tr>
@@ -912,11 +944,6 @@ function ServerRow({ server, communityId, can }: ServerRowProps) {
             onRun={(action) => mutation.mutate({ action })}
           />
         ))}
-        <EulaModal
-          open={eulaOpen}
-          onClose={() => setEulaOpen(false)}
-          onAccept={acceptEulaAndStart}
-        />
       </td>
     </tr>
   );
@@ -973,10 +1000,10 @@ interface ActionProps {
 // One lifecycle button. Rendered only when permitted (controls render from
 // permissions, WEBUI_SPEC.md 7.3); disabled while a request is in flight or the
 // action does not apply to the current state. Start follows the API's start
-// guard, whatever the server reads (#3860), and a Start held by the Worker a
-// stop still holds says so (#3818), naming the Worker's refusal of the final
-// snapshot when it holds the server for one (#4057). So does a Start held by
-// a creation that has not finished (#4068).
+// guard, whatever the server reads, and a Start held by the Worker a stop still
+// holds says so, naming the Worker's refusal of the final snapshot when it
+// holds the server for one. So does a Start held by a creation that has not
+// finished.
 function Action({ action, server, state, pending, can, onRun }: ActionProps) {
   if (!can(`server:${action}`, { serverId: server.id })) {
     return null;
@@ -994,7 +1021,7 @@ function Action({ action, server, state, pending, can, onRun }: ActionProps) {
   const disabled = pending || !applies;
   const snapshotRefusal = finalSnapshotRefusal(server.final_snapshot_refusal);
   return (
-    <button
+    <ActionButton
       type="button"
       className={`btn sm${action === "start" ? " success" : ""}`}
       disabled={disabled}
@@ -1016,7 +1043,7 @@ function Action({ action, server, state, pending, can, onRun }: ActionProps) {
           ? "dashboard.startCrashed"
           : LABEL_KEY[action],
       )}
-    </button>
+    </ActionButton>
   );
 }
 

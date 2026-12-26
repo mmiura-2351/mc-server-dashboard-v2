@@ -1,29 +1,30 @@
-"""The ``RelayService`` gRPC servicer (RELAY.md Sections 4, 6; issue #956).
+"""The ``RelayService`` gRPC servicer (RELAY.md Sections 4, 6).
 
 Served on the API's existing gRPC listener (``server.grpc_port``) alongside
 ``WorkerService``, only when ``relay.enabled``. Transport posture mirrors the
 Worker (CONTROL_PLANE.md Section 2): server-side TLS plus a shared-secret
 credential in call metadata — but a *separate* credential (``relay.credential``)
-so relay and Worker credentials rotate independently. All three RPCs are unary
+so relay and Worker credentials rotate independently. All four RPCs are unary
 and relay-initiated; the relay has no command inbox.
 
 - ``Register`` stores the relay's tunnel endpoint + CA PEM (last-writer-wins, one
   relay per deployment), closes any open ``game_session`` rows absent from the
-  registration's active set (orphan healing, RELAY.md Sections 6, 10), and returns
+  registration's active set (orphan healing, RELAY.md Sections 6, 10), re-sends
+  the open of every running Bedrock tunnel until that completes for the stored
+  registration, within a time budget under the relay's deadline, and returns
   ``base_domain``.
 - ``ResolveJoin`` maps a slug to a routing decision (NOT_FOUND / STOPPED /
   TUNNEL). On TUNNEL it mints a single-use token, dispatches a ``TunnelDial`` to
   the assigned Worker fire-and-forget, and returns ``{TUNNEL, token, server_id}``.
 - ``ReportSessions`` persists batched session lifecycle events through the
-  ``SessionSink`` Port: idempotent start (insert-or-ignore) and end (set
-  ``ended_at``) upserts keyed on the relay-minted ``session_id`` (issue #957).
-
-Only this module (and the wiring) touches grpcio / the generated stubs; the
-domain stays transport-free (ARCHITECTURE.md Section 2.1).
+  ``SessionSink`` Port: idempotent start (insert-or-fill) and end (set
+  ``ended_at``) upserts keyed on the relay-minted ``session_id``.
+- ``ValidateBedrockTunnel`` confirms the credential of a Worker's Bedrock dial-out.
 """
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import logging
 
@@ -36,7 +37,11 @@ from mc_server_dashboard_api.fleet.adapters.credential import credential_matches
 from mc_server_dashboard_api.fleet.adapters.relay_state import (
     BedrockTunnelTable,
     JoinTokenTable,
+    RegisteredRelay,
     RelayRegistration,
+)
+from mc_server_dashboard_api.fleet.domain.bedrock_tunnel_reopener import (
+    BedrockTunnelReopener,
 )
 from mc_server_dashboard_api.fleet.domain.clock import Clock
 from mc_server_dashboard_api.fleet.domain.control_plane import (
@@ -69,6 +74,15 @@ _LOG = logging.getLogger(__name__)
 _AUTH_METADATA_KEY = "authorization"
 _BEARER_PREFIX = "Bearer "
 
+# How long after a Register starts its reopen of the running Bedrock tunnels is
+# cut short, so that the Register still answers. It must stay under the relay's
+# deadline for each Register (registerTimeout, 10 s, in
+# relay/internal/relaysvc/relaysvc.go): the relay counts a Register that runs
+# past it as failed, and a reopen that a slow database keeps stretching would
+# then fail every Register, leaving a relay that has just started without the
+# base_domain it needs to serve Java players.
+_REOPEN_BUDGET_SECONDS = 5.0
+
 
 class RelayServicer(RelayServiceServicer):
     """Servicer for the relay-to-API contract (RELAY.md Section 6)."""
@@ -86,6 +100,7 @@ class RelayServicer(RelayServiceServicer):
         control_plane: GrpcControlPlane,
         session_sink: SessionSink,
         clock: Clock,
+        bedrock_tunnel_reopener: BedrockTunnelReopener,
     ) -> None:
         self._credential = credential
         self._base_domain = base_domain
@@ -97,19 +112,32 @@ class RelayServicer(RelayServiceServicer):
         self._control_plane = control_plane
         self._session_sink = session_sink
         self._clock = clock
+        self._bedrock_tunnel_reopener = bedrock_tunnel_reopener
+        # The registration the last completed reopen of the running Bedrock
+        # tunnels served; None until one completes, and again from each change
+        # of the stored registration until one completes for the new one.
+        self._reopened_for: RegisteredRelay | None = None
+        # The ids of the servers the reopens since the last change of the
+        # stored registration have handled, which the next reopen skips. Each
+        # change starts a new set: a server handled before it may since have
+        # been sent another registration's endpoint and CA.
+        self._reopen_handled: set[str] = set()
 
     async def Register(  # noqa: N802 (gRPC-generated method name)
         self, request: pb.RegisterRequest, context: aio.ServicerContext
     ) -> pb.RegisterResponse:
         await self._authenticate(context)
-        self._registration.set(
+        reopen_deadline = asyncio.get_running_loop().time() + _REOPEN_BUDGET_SECONDS
+        if self._registration.set(
             endpoint=request.tunnel_endpoint, ca_pem=request.tunnel_ca_pem
-        )
+        ):
+            self._reopened_for = None
+            self._reopen_handled = set()
         # Orphan healing (RELAY.md Sections 6, 10): close any open game_session
         # rows the relay no longer tracks — sessions a relay crash dropped without
         # a SessionEnd. The registration's active set is authoritative.
         #
-        # The relay holds a flush barrier across Register (issue #1718), so a
+        # The relay holds a flush barrier across Register, so a
         # live session cannot be closed here: any session started after the
         # active-set snapshot has its start event still buffered and will not be
         # flushed until the RPC completes. The remaining case is sessions that
@@ -126,6 +154,39 @@ class RelayServicer(RelayServiceServicer):
                 "orphan_sessions_closed": closed,
             },
         )
+        # Until a reopen completes for the stored registration (this process's
+        # first, or a new relay endpoint or CA), no Worker holds an open of the
+        # running Bedrock tunnels that this process can vouch for: after an API
+        # restart a resync that came first opened nothing, since there was no
+        # registration to send. So re-send every open. Only a reopen that
+        # returns counts: one that failed, ran out of _REOPEN_BUDGET_SECONDS,
+        # or was cancelled with this call by the relay's deadline runs again
+        # at the relay's next Register, which skips the servers it handled.
+        # Neither a failure nor the budget may fail the registration the relay
+        # depends on.
+        registered = self._registration.current()
+        # Read with the registration, with no await between them, so that the
+        # set is the one of that registration's change.
+        handled = self._reopen_handled
+        if registered != self._reopened_for:
+            try:
+                async with asyncio.timeout_at(reopen_deadline):
+                    await self._bedrock_tunnel_reopener.reopen_running(handled)
+            except TimeoutError:
+                _LOG.error(
+                    "the reopen of the running Bedrock tunnels timed out; the "
+                    "relay's next Register runs it again",
+                    extra={"budget_seconds": _REOPEN_BUDGET_SECONDS},
+                )
+            except Exception:
+                _LOG.error(
+                    "could not reopen every running Bedrock tunnel for the "
+                    "relay's registration; the relay's next Register tries "
+                    "again",
+                    exc_info=True,
+                )
+            else:
+                self._reopened_for = registered
         return pb.RegisterResponse(base_domain=self._base_domain)
 
     async def ResolveJoin(  # noqa: N802 (gRPC-generated method name)
@@ -172,7 +233,7 @@ class RelayServicer(RelayServiceServicer):
         request: pb.ValidateBedrockTunnelRequest,
         context: aio.ServicerContext,
     ) -> pb.ValidateBedrockTunnelResponse:
-        """Confirm a Worker's Bedrock QUIC dial-out credential (issue #1544).
+        """Confirm a Worker's Bedrock QUIC dial-out credential.
 
         Called by the relay when it accepts a Worker's QUIC dial-out, carrying
         the ``(server_id, bedrock_port, token)`` the Worker presented. Unlike
@@ -282,7 +343,7 @@ def _to_datetime(ts: Timestamp) -> dt.datetime:
 
 
 # The relay ingress path a session was accepted on, mapped from the proto enum
-# to the string the game_session.source column stores (issue #1912). UNSPECIFIED
+# to the string the game_session.source column stores. UNSPECIFIED
 # (the proto3 default, e.g. an older relay predating the field) maps to None so
 # it is stored as the legacy/unspecified source (a NULL column).
 _SESSION_SOURCE_BY_PROTO = {
@@ -323,8 +384,9 @@ def register_relay_service(
     control_plane: GrpcControlPlane,
     session_sink: SessionSink,
     clock: Clock,
+    bedrock_tunnel_reopener: BedrockTunnelReopener,
 ) -> None:
-    """Add the RelayService servicer to an existing gRPC server (RELAY.md 6).
+    """Add the RelayService servicer to an existing gRPC server (RELAY.md Section 6).
 
     Called only when ``relay.enabled``; the relay shares the Worker's listener
     (``server.grpc_port``) so a deployment opens one gRPC port for both.
@@ -341,5 +403,6 @@ def register_relay_service(
         control_plane=control_plane,
         session_sink=session_sink,
         clock=clock,
+        bedrock_tunnel_reopener=bedrock_tunnel_reopener,
     )
     add_RelayServiceServicer_to_server(servicer, server)

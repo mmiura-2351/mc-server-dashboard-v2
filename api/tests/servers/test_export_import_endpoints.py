@@ -1,18 +1,8 @@
-"""Endpoint tests for the whole-server export / import routes (issue #274).
+"""Endpoint tests for the whole-server export / import routes.
 
-The HTTP boundary is exercised in-process via FastAPI's TestClient with the use
-cases and authorization Ports faked (NFR-TEST-1, no database). Verifies:
-
-- the two-layer gate (non-member -> 404, member-without-permission -> 403);
-- export is gated by ``file:read`` and streams ``application/zip``; a running
-  server is 409 ``server_unsettled`` and audited DENIED;
-- the export download grant (issue #2352): the mint's gate and pre-flight,
-  redemption without an ``Authorization`` header, and the grant's binding;
-- import is gated by ``server:create`` (multipart) and maps the domain errors:
-  invalid metadata -> 422, name conflict -> 409, a racer taking the
-  auto-assigned game port or slug -> 409, slug exhaustion -> 503,
-  oversized -> 413, seed failure -> 503;
-- the success audit codes (``server:export`` / ``server:import``).
+The HTTP boundary is exercised in-process via FastAPI's TestClient over faked
+authorization Ports and no database. A test runs its use case faked, or the real one
+over fakes or real Storage where the answer depends on it.
 """
 
 from __future__ import annotations
@@ -28,7 +18,7 @@ import zipfile
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from pathlib import Path
-from typing import BinaryIO, cast
+from typing import Any, BinaryIO, cast
 
 import httpx2
 import pytest
@@ -98,6 +88,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidExportMetadataError,
     InvalidFilePathError,
     PortAlreadyTakenError,
+    PortRangeExhaustedError,
     ServerAssignedError,
     ServerFileNotFoundError,
     ServerFileStorageUnavailableError,
@@ -147,7 +138,7 @@ from tests.servers.fakes import FakeClock as ServersFakeClock
 from tests.servers.fakes import FakeUnitOfWork as ServersFakeUnitOfWork
 from tests.servers.streamed_upload import multipart_from, traced_peak
 from tests.servers.test_backup_plugin_reconcile import _fabric_jar
-from tests.servers.test_export_import import _UNREADABLE_IMPORTS
+from tests.servers.test_export_import import _UNREADABLE_IMPORTS, _server
 from tests.servers.upload_filenames import post_raw_upload
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
 from tests.test_http_body_limit import _request
@@ -179,7 +170,7 @@ class _FakeChecker(PermissionChecker):
 
 
 class _FakeExport:
-    """Fake :class:`ExportServer`, carrying its exact call signature (#2522)."""
+    """Fake :class:`ExportServer`, carrying its exact call signature."""
 
     def __init__(
         self,
@@ -222,7 +213,7 @@ class _FakeExport:
 class _FakeResolveExport:
     """Fake :class:`ResolveServerExport` — the grant mint's export pre-flight.
 
-    Carries the real use case's exact call signature (#2522).
+    Carries the real use case's exact call signature.
     """
 
     def __init__(self, *, error: Exception | None = None) -> None:
@@ -240,7 +231,7 @@ class _FakeResolveExport:
 
 
 class _FakeImport:
-    """Fake :class:`ImportServer`, carrying its exact call signature (#2522)."""
+    """Fake :class:`ImportServer`, carrying its exact call signature."""
 
     def __init__(
         self, *, result: Server | None = None, error: Exception | None = None
@@ -377,9 +368,6 @@ def _zip_upload() -> tuple[dict[str, tuple[str, bytes, str]], dict[str, str]]:
     return files, data
 
 
-# --- export ----------------------------------------------------------------
-
-
 def _export_url(community: uuid.UUID, server: uuid.UUID) -> str:
     return f"/api/communities/{community}/servers/{server}/export"
 
@@ -474,8 +462,8 @@ def test_export_running_is_409_and_audits_denied() -> None:
 def test_export_of_a_server_a_worker_still_holds_is_409_and_audits_denied(
     route: str,
 ) -> None:
-    # An export of ``current`` while the stop still holds its Worker would lack
-    # the final snapshot in flight (issue #3998).
+    # An export of ``current`` while the stop still holds its Worker would lack the
+    # final snapshot in flight.
     recorder = RecordingAuditRecorder()
     error = ServerAssignedError("x")
     if route == "export":
@@ -504,10 +492,10 @@ def test_export_of_a_server_a_worker_still_holds_is_409_and_audits_denied(
 def test_export_of_a_server_whose_creation_did_not_finish_is_409_and_exports_nothing(
     route: str,
 ) -> None:
-    # The working set of a server whose create seed or import did not finish is
-    # only what was written (issue #4065). Its archive would import as a whole
-    # server that can start, so the export is refused as the start is, and the
-    # grant's pre-flight answers what the export would (issue #4069).
+    # The working set of a server whose create seed or import did not finish is only
+    # what was written. Its archive would import as a whole server that can start, so
+    # the export is refused as the start is, and the grant's pre-flight answers what the
+    # export would.
     community = uuid.uuid4()
     server = _server_entity(community_id=community)
     server.creation_incomplete = True
@@ -538,13 +526,57 @@ def test_export_of_a_server_whose_creation_did_not_finish_is_409_and_exports_not
 
 
 @pytest.mark.parametrize("route", ["export", "download-grant"])
+@pytest.mark.parametrize(
+    ("failure", "status", "reason"),
+    [
+        (None, 409, "server_busy"),
+        (OSError("the store is down"), 503, "seed_failed"),
+        (PortRangeExhaustedError("19132"), 503, "bedrock_port_range_exhausted"),
+    ],
+)
+def test_an_export_that_cannot_finish_an_interrupted_restore_is_refused(
+    route: str, failure: Exception | None, status: int, reason: str
+) -> None:
+    community = uuid.uuid4()
+    server = _server_entity(community_id=community)
+    server.restore_incomplete = True
+    uow = ServersFakeUnitOfWork()
+    uow.servers.seed(server)
+
+    async def finish(community_id: ServersCommunityId, server_id: ServerId) -> None:
+        # With no failure, the mark is set again by the time the rows are read.
+        if failure is not None:
+            raise failure
+
+    parts: dict[str, Any] = {
+        "uow": uow,
+        "clock": ServersFakeClock(_NOW),
+        "file_store": FakeFileStore(),
+        "finish": finish,
+    }
+    app = _app(
+        member=True,
+        allow=True,
+        export=ExportServer(**parts),
+        resolve_export=ResolveServerExport(**parts),
+    )
+    client = _client(app)
+
+    if route == "export":
+        resp = client.get(_export_url(community, server.id.value), headers=_bearer())
+    else:
+        resp = _mint(client, community, server.id.value)
+
+    assert (resp.status_code, resp.json()["reason"]) == (status, reason)
+
+
+@pytest.mark.parametrize("route", ["export", "download-grant"])
 def test_export_of_a_server_whose_delete_did_not_finish_is_409_and_audits_denied(
     route: str,
 ) -> None:
-    # A server whose delete got past its prune refuses the export (issue #4813),
-    # and the refusal is audited as the export's other 409s are (issue #5013).
-    # The grant's pre-flight records the row the download would have; a HEAD
-    # probe is not an export and records nothing.
+    # A server whose delete got past its prune refuses the export, and the refusal is
+    # audited as the export's other 409s are. The grant's pre-flight records the row the
+    # download would have; a HEAD probe is not an export and records nothing.
     community = uuid.uuid4()
     server = _server_entity(community_id=community)
     server.deletion_incomplete = True
@@ -577,9 +609,8 @@ def test_export_of_a_server_whose_delete_did_not_finish_is_409_and_audits_denied
 
 
 def _issue_5025_plugins(case: str) -> list[dict[str, object]]:
-    # The plugin entries of the crafted descriptors issue #5025 imported. Each
-    # passes every cap the import reads, and the export of the server made from
-    # it did not.
+    # The plugin entries of crafted descriptors. Each passes every cap the import reads,
+    # and the export of the server made from it would not, untrimmed.
     def entry(i: int, **fields: object) -> dict[str, object]:
         return {"rel_path": f"mods/m{i}.jar", "filename": f"m{i}.jar", **fields}
 
@@ -590,16 +621,14 @@ def _issue_5025_plugins(case: str) -> list[dict[str, object]]:
         return [entry(0, catalog_dependencies=[dependency] * 50_000)]
     if case == "3,900 rows":
         return [entry(i) for i in range(3_900)]
-    # Named in 200 astral letters each, with the digests an upload stores.
+    # Named in 200 astral letters each.
     return [
         entry(
             i,
             display_name="\U0001d400" * 200,
-            checksum_sha512="a" * 128,
-            sha256="b" * 64,
             size_bytes=1024,
         )
-        for i in range(700)
+        for i in range(800)
     ]
 
 
@@ -609,17 +638,17 @@ def _issue_5025_plugins(case: str) -> list[dict[str, object]]:
         "a 1,000,000 x e-acute description",
         "50,000 catalog dependencies",
         "3,900 rows",
-        "700 rows named in 200 astral letters",
+        "800 rows named in 200 astral letters",
     ],
 )
 @pytest.mark.parametrize("route", ["export", "download-grant"])
 def test_export_whose_descriptor_the_import_would_refuse_is_409_and_audits_denied(
     route: str, case: str, body_credential: dict[str, str]
 ) -> None:
-    # The descriptor stays past the 2 MiB the import reads once its entries have
-    # given up their manifest fields, so the export is refused before any byte
-    # is sent, rather than written for its own import to refuse (issue #5025).
-    # The grant's pre-flight answers what the export would.
+    # The descriptor stays past the 2 MiB the import reads once its entries have given
+    # up their manifest fields, so the export is refused before any byte is sent, rather
+    # than written for its own import to refuse. The grant's pre-flight answers what the
+    # export would.
     community = uuid.uuid4()
     uow, store = ServersFakeUnitOfWork(), FakeFileStore()
     recorder = RecordingAuditRecorder()
@@ -687,27 +716,34 @@ def test_export_whose_descriptor_the_import_would_refuse_is_409_and_audits_denie
 def test_export_past_the_import_caps_is_409_and_audits_denied(
     route: str, files: dict[str, bytes], reason: str
 ) -> None:
-    # The import reads at most so many members, the descriptor among them, and
-    # so many decompressed bytes, so a zip past either is refused before any
-    # byte is sent, rather than written for its own import to refuse (issue
-    # #4988). Small caps are injected: 2 members and 4 KiB. The grant's
-    # pre-flight answers what the export would, and a HEAD probe records nothing.
+    # The import reads at most so many members, the descriptor among them, and so many
+    # decompressed bytes, so a zip past either is refused before any byte is sent,
+    # rather than written for its own import to refuse. Small caps are injected: 2
+    # members and 4 KiB. The grant's pre-flight answers what the export would, and a
+    # HEAD probe records nothing.
     community = uuid.uuid4()
     server = _server_entity(community_id=community)
     uow = ServersFakeUnitOfWork()
     uow.servers.seed(server)
     store = FakeFileStore()
     store.files.update(files)
-    caps = {"max_entries": 2, "max_decompressed_bytes": 4096}
     recorder = RecordingAuditRecorder()
     if route == "export":
         export = ExportServer(
-            uow=uow, clock=ServersFakeClock(_NOW), file_store=store, **caps
+            uow=uow,
+            clock=ServersFakeClock(_NOW),
+            file_store=store,
+            max_entries=2,
+            max_decompressed_bytes=4096,
         )
         app = _app(member=True, allow=True, export=export, recorder=recorder)
     else:
         resolve = ResolveServerExport(
-            uow=uow, clock=ServersFakeClock(_NOW), file_store=store, **caps
+            uow=uow,
+            clock=ServersFakeClock(_NOW),
+            file_store=store,
+            max_entries=2,
+            max_decompressed_bytes=4096,
         )
         app = _app(member=True, allow=True, resolve_export=resolve, recorder=recorder)
     client = _client(app)
@@ -730,10 +766,10 @@ def test_export_past_the_import_caps_is_409_and_audits_denied(
 def test_export_of_more_schedules_than_the_import_takes_is_409_and_audits_denied(
     route: str,
 ) -> None:
-    # The import re-creates at most 1,000 schedules, so a server with more is
-    # refused before any byte is sent, rather than exported for its own import
-    # to refuse (issue #4988). The grant's pre-flight answers what the export
-    # would, and a HEAD probe records nothing.
+    # The import re-creates at most 1,000 schedules, so a server with more is refused
+    # before any byte is sent, rather than exported for its own import to refuse. The
+    # grant's pre-flight answers what the export would, and a HEAD probe records
+    # nothing.
     community = uuid.uuid4()
     server = _server_entity(community_id=community)
     uow = ServersFakeUnitOfWork()
@@ -788,10 +824,10 @@ class _AllButScheduleRead(PermissionChecker):
 def test_export_carries_schedules_only_for_a_holder_of_schedule_read(
     reads_schedules: bool,
 ) -> None:
-    # A schedule carries console commands and warning text, which the schedule
-    # routes show only behind schedule:read, and the file:read an export needs
-    # does not imply it. So the grant's pre-flight and the download it redeems
-    # write the schedules only for a caller who holds it too (issue #4988).
+    # A schedule carries console commands and warning text, which the schedule routes
+    # show only behind schedule:read, and the file:read an export needs does not imply
+    # it. So the grant's pre-flight and the download it redeems write the schedules only
+    # for a caller who holds it too.
     community = uuid.uuid4()
     server = _server_entity(community_id=community)
     uow = ServersFakeUnitOfWork()
@@ -844,9 +880,6 @@ def test_export_without_any_credential_is_401() -> None:
     assert resp.status_code == 401
 
 
-# --- export download grants (issue #2352) ----------------------------------
-
-
 def _mint(
     client: TestClient, community: uuid.UUID, server: uuid.UUID
 ) -> httpx2.Response:
@@ -878,8 +911,7 @@ def test_export_download_grant_for_unknown_server_is_404() -> None:
 
 
 def test_export_download_grant_for_a_running_server_is_409_and_audits_denied() -> None:
-    # The common export failure, not a race: without this pre-flight the WebUI
-    # would save the problem+json under MyServer.zip (issue #2352).
+    # Without this pre-flight the WebUI would save the problem+json as the server's zip.
     recorder = RecordingAuditRecorder()
     app = _app(
         member=True,
@@ -913,7 +945,7 @@ def test_export_download_grant_response_is_not_cached_and_reports_expiry() -> No
 
 
 def test_minting_an_export_grant_records_no_audit_event() -> None:
-    # Bytes leave the system at redemption, not at issuance (issue #2352).
+    # Bytes leave the system at redemption, not at issuance.
     recorder = RecordingAuditRecorder()
     app = _app(
         member=True, allow=True, resolve_export=_FakeResolveExport(), recorder=recorder
@@ -1056,12 +1088,10 @@ def test_export_grant_for_a_deactivated_subject_is_rejected() -> None:
     assert resp.status_code == 401
 
 
-# --- the export download cookie (issue #2373) -------------------------------
-#
-# The export shares one mechanism with the backup and file downloads
+# The export shares one download-cookie mechanism with the backup and file downloads
 # (``require_download_access`` + ``download_cookie``), which is where the property
-# matrix is pinned (test_backup_endpoints.py). What is per-route here is the Path
-# scope and that the retry of *this* URL resumes.
+# matrix is pinned (test_backup_endpoints.py). What is per-route here is the Path scope
+# and that the retry of *this* URL resumes.
 
 
 def _export_cookie_header(community: uuid.UUID, server: uuid.UUID) -> dict[str, str]:
@@ -1140,9 +1170,6 @@ def test_an_unsettled_export_mints_no_cookie() -> None:
     )
 
 
-# --- Cache-Control on the served export (issue #2491) ----------------------
-
-
 def test_export_download_declares_no_store_under_every_credential() -> None:
     # The header belongs to the response being a per-user body, not to the
     # credential that fetched it. A cookie-authenticated request in particular
@@ -1165,11 +1192,9 @@ def test_export_download_declares_no_store_under_every_credential() -> None:
         assert resp.headers["cache-control"] == "no-store"
 
 
-# --- the HEAD probe (issue #2383) ------------------------------------------
-#
-# A download client asks HEAD first, to learn what the transfer would be before
-# starting it. Per credential, like the Cache-Control section above: the gate is
-# what a future auth change could silently drop a route from.
+# A download client asks HEAD first, to learn what the transfer would be before starting
+# it. Pinned per credential: the gate is what an auth change could silently drop a route
+# from.
 
 
 def test_export_head_answers_the_gets_headers_under_every_credential() -> None:
@@ -1200,8 +1225,7 @@ def test_export_head_answers_the_gets_headers_under_every_credential() -> None:
 
 
 def test_export_head_neither_builds_the_zip_nor_records_an_export() -> None:
-    # Returning the right headers is easy; doing it without walking the working
-    # set is the point of the probe (issue #2383). And a probe is not an export,
+    # The probe answers without walking the working set, and a probe is not an export,
     # so it records nothing: an audited HEAD would inflate the server:export count.
     community, server = uuid.uuid4(), uuid.uuid4()
     export = _FakeExport(chunks=[b"zip-bytes"])
@@ -1283,9 +1307,6 @@ def test_export_head_without_credentials_is_401() -> None:
     assert resp.status_code == 401
 
 
-# --- the zip stream is begun before the headers (issue #3317) ---------------
-
-
 class _UnlistableFileStore(FakeFileStore):
     """A store whose listing fails, as the zip's first store call then would."""
 
@@ -1310,13 +1331,12 @@ class _UnlistableFileStore(FakeFileStore):
 def test_export_whose_store_fails_on_open_answers_a_status(
     route: str, stream_error: Exception, expected: tuple[int, str]
 ) -> None:
-    """The zip pins the working set and lists it on its first iteration. That
-    used to run after the 200 was sent, so a store that failed there was an
-    aborted 200 rather than a status the client could act on. The grant's
-    pre-flight lists the working-set root too, so the mint answers the same
-    status and issues no grant (issue #4758). The export counts the zip's
-    members before its stream exists, a listing too, and answers the same
-    status when that fails (issue #4988)."""
+    """The zip pins the working set and lists it on its first iteration, which runs
+    before the headers are sent, so a store that fails there is a status the client can
+    act on rather than an aborted 200. The grant's pre-flight lists the working-set root
+    too, so the mint answers the same status and issues no grant. The export counts the
+    zip's members before its stream exists, a listing too, and answers the same status
+    when that fails."""
 
     recorder = RecordingAuditRecorder()
     community = uuid.uuid4()
@@ -1350,9 +1370,6 @@ def test_export_whose_store_fails_on_open_answers_a_status(
     assert (resp.status_code, resp.json()["reason"]) == expected
     # Nothing left the system, so no export is recorded.
     assert recorder.events == []
-
-
-# --- import ----------------------------------------------------------------
 
 
 def test_non_member_gets_404_on_import() -> None:
@@ -1440,8 +1457,8 @@ def test_import_unreadable_archive_is_422_invalid_archive() -> None:
 def test_import_of_an_unreadable_archive_is_422_and_creates_nothing(
     content: bytes,
 ) -> None:
-    # The real ImportServer behind the route (issue #3769): the zip reader's own
-    # exception used to escape as a 500 internal_error.
+    # The real ImportServer behind the route: the zip reader's own exception is a
+    # verdict about the upload, not a 500 internal_error.
     uow = ServersFakeUnitOfWork()
     file_store = FakeFileStore()
     app = _app(
@@ -1521,9 +1538,9 @@ def _post_archive(app: object, archive: bytes, **fields: str) -> httpx2.Response
 
 
 def test_import_of_a_server_folder_given_its_type_and_version_is_201() -> None:
-    # A ZIP of a server folder from another host has no export_metadata.json:
-    # the request names its type and version (issue #4988). Its jars get rows
-    # from their own bytes, as a restore gives them.
+    # A ZIP of a server folder from another host has no export_metadata.json: the
+    # request names its type and version. Its jars get rows from their own bytes, as a
+    # restore gives them.
     uow, file_store = ServersFakeUnitOfWork(), FakeFileStore()
     jar = _fabric_jar("fabric-api")
     archive = _plain_zip(
@@ -1600,9 +1617,9 @@ def test_import_of_neither_a_server_folder_nor_a_world_is_422_and_creates_nothin
 def test_import_judges_each_member_at_the_path_it_is_written_at(
     member: str, reason: str, export: bool
 ) -> None:
-    # Issue #4988: the import reads the server from the archive's single
-    # top-level folder, so each guard judges a member's path below it, the one
-    # the publish writes, never the archive's name for it.
+    # The import reads the server from the archive's single top-level folder, so each
+    # guard judges a member's path below it, the one the publish writes, never the
+    # archive's name for it.
     uow, file_store = ServersFakeUnitOfWork(), FakeFileStore()
     members = {"survival/server.properties": b"motd=hi", member: b""}
     fields: dict[str, str] = {"server_type": "vanilla", "mc_version": "1.21.1"}
@@ -1624,9 +1641,8 @@ def test_import_judges_each_member_at_the_path_it_is_written_at(
 def test_import_of_a_member_no_path_may_name_is_422_and_creates_nothing(
     member: str,
 ) -> None:
-    # A C0 or DEL character passes the zip-slip check and the member-name rule,
-    # but no write can name it, so it used to fail the publish after the row had
-    # committed, leaving the row and the files written before it (issue #4008).
+    # A C0 or DEL character passes the zip-slip check and the member-name rule, but no
+    # write can name it, so it must be refused before the row commits.
     uow, file_store = ServersFakeUnitOfWork(), FakeFileStore()
     archive = io.BytesIO(_export_zip())
     with zipfile.ZipFile(archive, mode="a") as zf:
@@ -1654,9 +1670,9 @@ def test_import_of_a_member_no_path_may_name_is_422_and_creates_nothing(
 def test_import_of_a_path_both_file_and_directory_is_422_and_creates_nothing(
     backend: str, members: tuple[str, ...], tmp_path: Path
 ) -> None:
-    # One path cannot be a file and a directory. Such an archive used to pass the
-    # dry run, and then the fs backend failed the publish after the row had
-    # committed while the object backend stored both (issue #4255).
+    # One path cannot be a file and a directory. The fs backend would fail such a
+    # publish after the row had committed, and the object backend would store both, so
+    # the dry run refuses the archive.
     s3 = FakeS3Store()
     storage = (
         FsStorage(tmp_path, version_retention=10)
@@ -1687,8 +1703,8 @@ def test_import_of_a_path_both_file_and_directory_is_422_and_creates_nothing(
 
 
 def test_import_answers_a_finished_creation() -> None:
-    # Issue #4065: the import's row is created unfinished and ends its creation
-    # once the archive is published; the 201 is the server as it then stands.
+    # The import's row is created unfinished and ends its creation once the archive is
+    # published; the 201 is the server as it then stands.
     app = _app(
         member=True,
         allow=True,
@@ -1704,9 +1720,8 @@ def test_import_answers_a_finished_creation() -> None:
 
 
 def test_import_refuses_the_name_before_taking_a_slot_or_reading_the_body() -> None:
-    # The name is checked first (issue #3988): a request it refuses neither
-    # waits for an archive-upload slot nor reaches the use case, which is what
-    # reads the body (issue #3365).
+    # The name is checked first: a request it refuses neither waits for an
+    # archive-upload slot nor reaches the use case, which is what reads the body.
     use_case = _FakeImport(result=_server_entity(community_id=uuid.uuid4()))
     admission = ArchiveUploadAdmission(limit=1)
     app = _app(member=True, allow=True, import_=use_case)
@@ -1727,8 +1742,8 @@ def test_import_refuses_the_name_before_taking_a_slot_or_reading_the_body() -> N
 
 
 def test_import_with_an_unsafe_plugin_entry_is_422_invalid_export_metadata() -> None:
-    # A plugin entry whose rel_path is no safe relative path is the archive's
-    # metadata at fault, not one of its members (issue #3988).
+    # A plugin entry whose rel_path is no safe relative path is the archive's metadata
+    # at fault, not one of its members.
     uow = ServersFakeUnitOfWork()
     file_store = FakeFileStore()
     app = _app(member=True, allow=True, import_=_real_import(uow, file_store))
@@ -1750,15 +1765,15 @@ def test_import_with_an_unsafe_plugin_entry_is_422_invalid_export_metadata() -> 
     assert file_store.files == {}
 
 
-# The ``name`` form field names the imported server, so it is refused as a
-# create's name is: a control character or a lone surrogate (issue #3957).
+# The ``name`` form field names the imported server, so it is refused as a create's name
+# is: a control character or a lone surrogate.
 @pytest.mark.parametrize(
     ("name", "charset", "reason"),
     [
         pytest.param(b"a\x00b", None, "invalid_server_name", id="nul"),
         pytest.param(b"a\nb", None, "invalid_server_name", id="lf"),
         pytest.param(b"a\x1b[2Jb", None, "invalid_server_name", id="esc"),
-        # A name is at most 100 characters (issue #3915).
+        # A name is at most 100 characters.
         pytest.param(b"a" * 101, None, "invalid_server_name", id="101-characters"),
         # A declared charset decodes a lone surrogate. The field's
         # ``min_length`` check refuses it as ``string_unicode`` first.
@@ -1817,10 +1832,10 @@ def test_import_name_conflict_is_409() -> None:
 
 
 def test_import_into_a_concurrently_deleted_community_is_404() -> None:
-    # issue #2940: import composes CreateServer, so it stages the same server row
-    # and reaches the same commit-time fk_server_community_id_community. A racer
-    # deleting the community between the authorization gate's membership read and
-    # that commit gets the 404 the gate itself raises a moment earlier.
+    # Import composes CreateServer, so it stages the same server row and reaches the
+    # same commit-time fk_server_community_id_community. A racer deleting the community
+    # between the authorization gate's membership read and that commit gets the 404 the
+    # gate itself raises a moment earlier.
     app = _app(
         member=True,
         allow=True,
@@ -1840,14 +1855,12 @@ def test_import_into_a_concurrently_deleted_community_is_404() -> None:
 
 
 def test_import_racing_a_taken_game_port_is_409() -> None:
-    # issue #3022: import composes CreateServer with an AUTO-assigned game port,
-    # chosen from a taken-set read inside the transaction and committed later, so
-    # a racer taking that port in between violates uq_server_game_port and the
-    # seam hands the route PortAlreadyTakenError. The client picked no port, but
-    # the answer is still create's 409: create's own auto-assign path reaches this
-    # identical commit-time race and answers 409 there, and a retry lands on a
-    # different free port. 503 would claim the deployment is out of ports, which
-    # is what port_range_exhausted already means.
+    # Import composes CreateServer with an AUTO-assigned game port, chosen from a
+    # taken-set read inside the transaction and committed later, so a racer taking that
+    # port in between violates uq_server_game_port and the seam hands the route
+    # PortAlreadyTakenError. The client picked no port, but the answer is create's 409
+    # for the same race: a retry lands on a different free port. 503 would claim the
+    # deployment is out of ports, which is what port_range_exhausted means.
     app = _app(
         member=True,
         allow=True,
@@ -1865,10 +1878,9 @@ def test_import_racing_a_taken_game_port_is_409() -> None:
 
 
 def test_import_racing_a_taken_slug_is_409() -> None:
-    # issue #3022: the same window one constraint over. The slug is auto-generated
-    # against a taken-set read and committed later, so a racer taking it violates
-    # uq_server_slug -> SlugAlreadyTakenError, and the same reasoning gives the
-    # same 409 the create route answers.
+    # The same window one constraint over. The slug is auto-generated against a
+    # taken-set read and committed later, so a racer taking it violates uq_server_slug
+    # -> SlugAlreadyTakenError: the 409 the create route answers.
     app = _app(
         member=True,
         allow=True,
@@ -1886,11 +1898,9 @@ def test_import_racing_a_taken_slug_is_409() -> None:
 
 
 def test_import_slug_exhausted_is_503() -> None:
-    # issue #3022, from the audit of every typed error CreateServer can raise on
-    # this path rather than from the issue title: import ALWAYS auto-generates its
-    # slug, so generate_slug's retry budget is reachable here exactly as it is on
-    # create. A degenerate uniqueness state is transient capacity the caller
-    # retries, not a client-state conflict -- 503, create's mapping.
+    # Import ALWAYS auto-generates its slug, so generate_slug's retry budget is
+    # reachable here as it is on create. A degenerate uniqueness state is transient
+    # capacity the caller retries, not a client-state conflict -- 503, create's mapping.
     app = _app(
         member=True,
         allow=True,
@@ -1947,9 +1957,8 @@ class _FailingWorldWriteStore(FakeFileStore):
 
 
 def test_import_seed_failure_is_503_and_audits_the_committed_row() -> None:
-    # The archive is published after the row commits (issue #274), so the server
-    # exists despite the 503. That change stands, so it is audited as a success
-    # (issue #3483).
+    # The archive is published after the row commits, so the server exists despite the
+    # 503. That change stands, so it is audited as a success.
     community = uuid.uuid4()
     uow = ServersFakeUnitOfWork()
     file_store = _FailingWorldWriteStore()
@@ -1995,7 +2004,7 @@ def test_import_seed_failure_is_503_and_audits_the_committed_row() -> None:
     assert resp.json()["reason"] == "seed_failed"
     assert uow.commits == 1
     [server_id] = uow.servers.by_id
-    # It names the server, which the caller can open and delete (issue #4068).
+    # It names the server, which the caller can open and delete.
     assert resp.json()["server_id"] == str(server_id.value)
     assert [
         (e.operation, e.outcome, e.community_id, e.target_type, e.target_id)
@@ -2021,7 +2030,6 @@ def _spill_on_a_full_disk() -> ArchiveSpill:
 def test_an_import_whose_spill_fills_the_disk_is_507_and_logs_enospc(
     caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Issue #5056: the members' spill answered 500 internal_error.
     uow, file_store = ServersFakeUnitOfWork(), FakeFileStore()
     app = _app(member=True, allow=True, import_=_real_import(uow, file_store))
     monkeypatch.setattr(export_import, "ArchiveSpill", _spill_on_a_full_disk)
@@ -2053,11 +2061,10 @@ class _ClientJarRemovalOutageStore(FakeFileStore):
 
 
 def test_import_whose_client_only_jar_removal_fails_is_503_and_audited() -> None:
-    # Issue #4988: the reconcile that gives the jars of an archive from
-    # elsewhere their rows removes a client-only mod's jar once the plugin
-    # cache holds it. A store outage there leaves a whole working set, so it is
-    # the 503 the other reconcile failures answer, with the import audited, not
-    # an unmapped 500.
+    # The reconcile that gives the jars of an archive from elsewhere their rows removes
+    # a client-only mod's jar once the plugin cache holds it. A store outage there
+    # leaves a whole working set, so it is the 503 the other reconcile failures answer,
+    # with the import audited, not an unmapped 500.
     community = uuid.uuid4()
     uow = ServersFakeUnitOfWork()
     file_store = _ClientJarRemovalOutageStore()
@@ -2085,12 +2092,52 @@ def test_import_whose_client_only_jar_removal_fails_is_503_and_audited() -> None
     ]
 
 
+@pytest.mark.parametrize("exported", [True, False], ids=["export", "elsewhere"])
+def test_import_of_geyser_with_no_free_bedrock_port_says_so(exported: bool) -> None:
+    # Both ways to the plugin rows: an export's descriptor lists them, and an archive
+    # from elsewhere has only its jars.
+    uow, file_store = ServersFakeUnitOfWork(), FakeFileStore()
+    holder = _server(community_id=uuid.uuid4(), server_id=uuid.uuid4())
+    holder.bedrock_port = 19132
+    uow.servers.seed(holder)
+    import_ = replace(
+        _real_import(uow, file_store),
+        bedrock_port_range=PortRange(start=19132, end=19132),
+    )
+    app = _app(member=True, allow=True, import_=import_)
+    if exported:
+        plugin = {
+            "rel_path": "mods/geyser.jar",
+            "filename": "geyser.jar",
+            "display_name": "Geyser",
+            "mod_identifier": "geyser-fabric",
+        }
+        resp = _post_archive(app, _export_zip(server_type="fabric", plugins=[plugin]))
+    else:
+        resp = _post_archive(
+            app,
+            _plain_zip(
+                {
+                    "server.properties": b"motd=hi\n",
+                    "mods/geyser.jar": _fabric_jar("geyser-fabric"),
+                }
+            ),
+            server_type="fabric",
+            mc_version="1.21.1",
+        )
+
+    assert resp.status_code == 503, resp.text
+    assert resp.json()["reason"] == "bedrock_port_range_exhausted"
+    [server] = [s for s in uow.servers.by_id.values() if s.id != holder.id]
+    assert resp.json()["server_id"] == str(server.id.value)
+    assert server.creation_incomplete is True
+
+
 def test_import_whose_server_is_deleted_before_its_plugin_rows_is_503() -> None:
-    # Issue #3065: once the import's lifecycle lock is lost, a delete can take it
-    # and remove the server before its plugin rows are re-created. The re-read
-    # then finds no row, which is one more failure after the row's commit: the
-    # 503 the others answer, not an unmapped 500. It names no server, as there is
-    # none left to open (issue #4416).
+    # Once the import's lifecycle lock is lost, a delete can take it and remove the
+    # server before its plugin rows are re-created. The re-read then finds no row, which
+    # is one more failure after the row's commit: the 503 the others answer, not an
+    # unmapped 500. It names no server, as there is none left to open.
     uow = ExitHookUnitOfWork()
     deleted: list[ServerId] = []
 
@@ -2123,9 +2170,9 @@ def test_import_whose_server_is_deleted_before_its_plugin_rows_is_503() -> None:
 def test_import_whose_server_is_deleted_before_its_working_set_names_no_server() -> (
     None
 ):
-    # Issue #4416: the import loses its lifecycle lock after the row commits, and
-    # a delete that took it removes the server before its working set is written.
-    # The 503 names no server, as there is none left to open.
+    # The import loses its lifecycle lock after the row commits, and a delete that took
+    # it removes the server before its working set is written. The 503 names no server,
+    # as there is none left to open.
     uow = ExitHookUnitOfWork()
     deleted: list[ServerId] = []
 
@@ -2164,10 +2211,8 @@ def test_import_whose_server_is_deleted_before_its_working_set_names_no_server()
     assert "server_id" not in resp.json()
 
 
-# --- the archive's path rejections reach the wire (issue #2869) -------------
-#
-# The route carries the reason the use case raised, so the Web UI's switch on
-# ``reason`` sees the SAME contract import gives as the five files-API doors.
+# The route carries the reason the use case raised, so the Web UI's switch on ``reason``
+# sees the same contract from import as from the files-API doors.
 
 
 def test_import_member_under_root_properties_is_422_platform_managed_path() -> None:
@@ -2192,9 +2237,7 @@ def test_import_member_under_root_properties_is_422_platform_managed_path() -> N
 
 
 def test_import_zip_slip_member_is_422_invalid_path() -> None:
-    # The same handler carries the default reason, so the zip-slip rejection the
-    # docstring has always promised finally answers 422 instead of an unmapped
-    # 500.
+    # The same handler carries the default reason.
     app = _app(
         member=True,
         allow=True,
@@ -2211,11 +2254,9 @@ def test_import_zip_slip_member_is_422_invalid_path() -> None:
     assert resp.json()["reason"] == "invalid_path"
 
 
-# --- only a few archive uploads at a time (issue #3912) --------------------
-#
-# The import validates on the pool the backup upload and the files extract use,
-# so it counts toward their admission and is refused at once past it, before
-# the body is read into memory.
+# The import shares one small validation pool with the other archive upload doors, so it
+# counts toward their admission and is refused at once past it, before its use case
+# reads the archive.
 
 
 def _with_admission(app: object, admission: ArchiveUploadAdmission) -> None:
@@ -2303,13 +2344,9 @@ def test_an_import_holds_a_slot_until_it_ends(
         pass
 
 
-# --- an import read from its spool (issue #3365) ----------------------------
-#
-# The import reads the part where the request spooled it, a chunk at a time,
-# and decompresses each member into one temporary file it publishes the member
-# from. The route used to read the whole part into memory first, and the publish
-# each member whole. The member holds random bytes, so the import is as large as
-# what it holds.
+# The import reads the part where the request spooled it, a chunk at a time, and
+# decompresses each member into one temporary file it publishes the member from. The
+# member holds random bytes, so the import is as large as what it holds.
 
 _STREAMED_BYTES = 48 * 1024 * 1024
 # The most the import may hold at once: a few of its 1 MiB reads, the zip

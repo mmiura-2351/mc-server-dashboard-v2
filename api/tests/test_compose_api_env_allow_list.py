@@ -1,13 +1,12 @@
-"""The api service forwards exactly the allow-listed settings (issue #2955).
+"""The api service forwards exactly the allow-listed settings.
 
-The bundled Compose deployment mounts no config file, so a setting reaches the
-API only if the api service's ``environment:`` block in ``compose.yaml`` names
-it. Any other key is inert there, whatever ``.env`` says (issues #2585, #2794).
-Which keys get an entry is a rule (CONFIGURATION.md Section 2). ``FORWARDED``
-lists them and ``NOT_FORWARDED`` lists the rest, so each setting of the model
-is in exactly one list. This fails when the block forwards a key outside
-``FORWARDED`` or leaves one out, when either list names a key that is not a
-setting, and when a new setting is in neither list.
+The bundled Compose deployment mounts no config file, so a setting reaches the API only
+if the api service's ``environment:`` block in ``compose.yaml`` names it. Any other key
+is inert there, whatever ``.env`` says. Which keys get an entry is a rule
+(CONFIGURATION.md Section 2). ``FORWARDED`` lists them and ``NOT_FORWARDED`` lists the
+rest, so each setting of the model is in exactly one list. This fails when the block
+forwards a key outside ``FORWARDED`` or leaves one out, when either list names a key
+that is not a setting, and when a new setting is in neither list.
 """
 
 from __future__ import annotations
@@ -26,6 +25,9 @@ FORWARDED = frozenset(
     {
         # Pinned by the deployment: a literal value, not an .env knob.
         "MCD_API_DATABASE__URL",
+        "MCD_API_DATABASE__USER",
+        "MCD_API_DATABASE__PASSWORD",
+        "MCD_API_DATABASE__NAME",
         "MCD_API_WEBUI__DIST_DIR",
         "MCD_API_CONTROL__TLS__INSECURE",
         "MCD_API_STORAGE__FS__ROOT",
@@ -68,7 +70,7 @@ FORWARDED = frozenset(
         "MCD_API_MEMORY_LIMIT__MAX_MB",
         "MCD_API_STORAGE__VERSION_RETENTION",
         "MCD_API_RELAY__SESSION_RETENTION_DAYS",
-        # Self-heal tuning after an API restart (issue #985).
+        # Self-heal tuning after an API restart.
         "MCD_API_RECONCILER__INTERVAL_SECONDS",
         "MCD_API_RECONCILER__GRACE_SECONDS",
         "MCD_API_RECONCILER__HELD_START_GRACE_SECONDS",

@@ -38,12 +38,12 @@ func healthyRegion() []byte {
 }
 
 // unalignedLiveRegion is a structurally-sound region with the legitimate UNPADDED
-// tail of a 26.x world (issue #923): an 8 KiB header plus one chunk in sector 2
+// tail of a 26.x world: an 8 KiB header plus one chunk in sector 2
 // whose data ends mid-sector, so the file size is NOT a multiple of 4096 but the
 // trailing chunk fits byte-precisely (offset*4096 + 4 + length == size). The single
-// rule set (issue #927) accepts it on every path — running OR stopped.
+// rule set accepts it on every path — running OR stopped.
 func unalignedLiveRegion() []byte {
-	const tail = 459 // partial final sector, mirroring the observed 922,059-byte file.
+	const tail = 459 // partial final sector.
 	size := 2*fsckSector + tail
 	image := make([]byte, size)
 	image[2] = 2 // location entry 0: offset sector 2.
@@ -60,12 +60,12 @@ func unalignedLiveRegion() []byte {
 
 // tornRegion is healthyRegion cut short: its chunk's byte extent overruns the
 // file, which the region check reports as truncated_chunk. It is the shape a
-// crash during a save leaves (issue #703).
+// crash during a save leaves.
 func tornRegion() []byte {
 	return healthyRegion()[:3*fsckSector-10]
 }
 
-// tornVerdictName is the torn verdict's name in a working dir (issue #3204),
+// tornVerdictName is the torn verdict's name in a working dir,
 // spelled out: it is persisted on disk, so a rename is a format change.
 const tornVerdictName = ".mcsd_generation.torn"
 
@@ -141,7 +141,7 @@ func (c *countingChecker) callCount() int {
 
 // seedWorkingSet writes data into <scratch>/<serverID>/region/r.0.0.mca, plus the
 // generation marker every real hydrate leaves alongside it — the launch guard's
-// predicate since issue #2802, so a fixture without it cannot start a server.
+// predicate, so a fixture without it cannot start a server.
 func seedWorkingSet(t *testing.T, m *Manager, serverID string, data []byte) {
 	t.Helper()
 	dir := filepath.Join(m.scratchDir, serverID, "region")
@@ -159,13 +159,13 @@ func seedWorkingSet(t *testing.T, m *Manager, serverID string, data []byte) {
 
 // A snapshot over a working set with a structurally corrupt region is refused
 // before the pack/upload: the pre-pack fsck flags it and handleSnapshot returns a
-// coded transfer-failed error, so no transfer happens (#741, fail fast at the
+// coded transfer-failed error, so no transfer happens (fail fast at the
 // source rather than after a full tar+upload the API gate would reject anyway).
-// The refusal is named, so the API shows it on the server (issue #900).
+// The refusal is named, so the API shows it on the server.
 //
 // A stopped id's set is at rest, so its refusal is a fact about the world: it
-// leaves the torn verdict, and the next start or hydrate is refused (issue
-// #3204). A running id's refusal leaves none: its world is being written, and
+// leaves the torn verdict, and the next start or hydrate is refused. A running
+// id's refusal leaves none: its world is being written, and
 // the tear may be one the game repairs.
 func TestSnapshotTriggerCorruptWorkingSetRefusedPrePack(t *testing.T) {
 	for _, tc := range []struct {
@@ -184,7 +184,7 @@ func TestSnapshotTriggerCorruptWorkingSetRefusedPrePack(t *testing.T) {
 				startRunning(t, m)
 			}
 
-			// A torn region (size not a 4096 multiple) — the #703 reproduction shape.
+			// A torn region: its chunk overruns the end of the file.
 			seedWorkingSet(t, m, s1, tornRegion())
 
 			res := m.Handle(context.Background(), snapshotCmd())
@@ -203,7 +203,7 @@ func TestSnapshotTriggerCorruptWorkingSetRefusedPrePack(t *testing.T) {
 }
 
 // A start, and a restart's relaunch, over a torn working set are refused before
-// the launch writes anything into it (issue #3204): not the server.properties
+// the launch writes anything into it: not the server.properties
 // seed, not the launch's edits, and the driver is not started. The set may hold
 // the only copy of the world, and the game would rewrite the regions it cannot
 // read. The refusal leaves the torn verdict.
@@ -260,8 +260,8 @@ func TestLaunchRefusesATornWorkingSet(t *testing.T) {
 	})
 }
 
-// A region check that fails to read the set does not lift a torn verdict (issue
-// #3204): the hydrate and the launch are still refused. The check is best
+// A region check that fails to read the set does not lift a torn verdict: the
+// hydrate and the launch are still refused. The check is best
 // effort, so its error lets a set with no verdict through; a verdict is what an
 // earlier check of the set at rest found.
 func TestACheckErrorDoesNotLiftATornVerdict(t *testing.T) {
@@ -291,8 +291,8 @@ func TestACheckErrorDoesNotLiftATornVerdict(t *testing.T) {
 }
 
 // A launch first ends what the driver left running for the server, so that the
-// set it checks is at rest (issue #3204). A leftover it cannot end refuses the
-// launch UNAVAILABLE, as it refuses a hydrate (issue #3678), and nothing is
+// set it checks is at rest. A leftover it cannot end refuses the
+// launch UNAVAILABLE, as it refuses a hydrate, and nothing is
 // judged: a tear read while a container may still write is no fact about the
 // world, and a verdict from it would block the server for good.
 func TestALaunchWhoseLeftoverCannotBeEndedRunsNoCheck(t *testing.T) {
@@ -338,11 +338,11 @@ func TestSnapshotTriggerHealthyWorkingSetProceeds(t *testing.T) {
 	}
 }
 
-// A running-server snapshot runs the pre-pack fsck inside the #694 save-off/save-on
+// A running-server snapshot runs the pre-pack fsck inside the save-off/save-on
 // bracket: on corruption it still re-enables auto-save (the deferred save-on) and
 // refuses the upload, so the server is never left with auto-save disabled. The
 // corruption here is persistent (the seeded file never changes), so it survives the
-// #907 fsck retries and the snapshot is ultimately refused.
+// fsck retries and the snapshot is ultimately refused.
 func TestSnapshotTriggerCorruptRunningServerRefusesAndRestoresSaveOn(t *testing.T) {
 	ctrl := &fakeControl{reply: "ok"}
 	tr := &fakeTransfer{}
@@ -370,7 +370,7 @@ func TestSnapshotTriggerCorruptRunningServerRefusesAndRestoresSaveOn(t *testing.
 }
 
 // A running-server periodic snapshot retries the pre-pack fsck on transient
-// corruption (#907): a region write still in flight just after the save-all flush
+// corruption: a region write still in flight just after the save-all flush
 // can read as torn, but that must not veto the snapshot. Here the first scan reads
 // a torn region; the file is repaired to a healthy region during the retry backoff,
 // so a later attempt is clean and the snapshot proceeds.
@@ -410,11 +410,11 @@ func TestSnapshotTriggerRunningServerFsckRetriesPastTransientCorruption(t *testi
 }
 
 // The quiesce settle-wait blocks until the async save's region files stop changing
-// before the fsck/copy runs (#907): a file still being written between scans delays
+// before the fsck/copy runs: a file still being written between scans delays
 // the snapshot, and only once two consecutive scans observe an identical
-// (mtime, size) does the snapshot proceed. Here a writer rewrites the region for a
-// short burst after save-all, then stops; the settle-wait waits out the burst and
-// the snapshot then publishes.
+// (mtime, size) does the snapshot proceed. Here the scanner reports the region
+// changing for the first scans after save-all, then stable; the settle-wait waits
+// out the changes and the snapshot then publishes.
 func TestSnapshotTriggerRunningServerSettlesThenProceeds(t *testing.T) {
 	ctrl := &fakeControl{reply: "ok"}
 	tr := &fakeTransfer{}
@@ -456,7 +456,7 @@ func TestSnapshotTriggerRunningServerSettlesThenProceeds(t *testing.T) {
 	}
 }
 
-// The stopped-id (at-rest) snapshot does NOT retry the fsck (#907): the world is at
+// The stopped-id (at-rest) snapshot does NOT retry the fsck: the world is at
 // rest there, so a detected corruption is real signal, not a mid-write race, and is
 // refused fail-closed on the first scan with NO retry backoff.
 func TestSnapshotTriggerStoppedServerFsckNotRetried(t *testing.T) {
@@ -480,7 +480,7 @@ func TestSnapshotTriggerStoppedServerFsckNotRetried(t *testing.T) {
 // A RUNNING server's periodic snapshot over a working set with the legitimate
 // unpadded tail of a 26.x world (non-4096-aligned but byte-precisely valid)
 // PROCEEDS: the single rule set treats the unpadded tail as the on-disk format, not
-// corruption (#927).
+// corruption.
 func TestSnapshotTriggerRunningServerUnalignedTailProceeds(t *testing.T) {
 	ctrl := &fakeControl{reply: "ok"}
 	tr := &fakeTransfer{}
@@ -503,11 +503,10 @@ func TestSnapshotTriggerRunningServerUnalignedTailProceeds(t *testing.T) {
 	}
 }
 
-// The #927 regression case: the STOPPED-id (at-rest) snapshot over the SAME unaligned
-// tail now PROCEEDS. The old strict mode refused it on the `stopped => 4096-padded`
-// assumption, which does not hold after a sweep-stop timeout / SIGKILL / crash — so
-// the stop-leg checkpoint failed exactly when it was the last chance to capture the
-// world. The single rule set accepts the byte-precisely-valid unpadded set.
+// The STOPPED-id (at-rest) snapshot over the SAME unaligned tail PROCEEDS too: a
+// stopped world is not always 4096-padded (a sweep-stop timeout, SIGKILL or crash
+// leaves it as it was), and the stop-leg checkpoint may be the last chance to
+// capture it. The single rule set accepts the byte-precisely-valid unpadded set.
 func TestSnapshotTriggerStoppedServerUnalignedTailProceeds(t *testing.T) {
 	tr := &fakeTransfer{}
 	m := newManager(t, &fakeDriver{}, nil).WithTransfer(tr)
@@ -524,8 +523,8 @@ func TestSnapshotTriggerStoppedServerUnalignedTailProceeds(t *testing.T) {
 }
 
 // When RCON cannot be opened for a RUNNING server, the periodic snapshot is refused
-// with the distinct quiesce_unavailable classification (#907) rather than packing
-// the unquiesced live world (the 35/35 false-positive source). The next tick
+// with the distinct quiesce_unavailable classification rather than packing
+// the unquiesced live world. The next tick
 // retries; the post-stop final snapshot still covers a permanently-RCON-broken
 // server.
 func TestSnapshotTriggerRunningServerRconUnavailableRefusesQuiesceUnavailable(t *testing.T) {

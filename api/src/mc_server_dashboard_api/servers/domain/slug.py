@@ -1,4 +1,4 @@
-"""Server slug: generation and validation (RELAY.md Section 3, issue #955).
+"""Server slug: generation and validation (RELAY.md Section 3).
 
 A slug is a deployment-wide unique DNS label assigned to a server. It is used as
 the hostname prefix for the relay ingress path (``<slug>.<base_domain>``). This
@@ -53,7 +53,7 @@ _RESERVED: frozenset[str] = frozenset(
 # Character set for auto-generation: lowercase letters + digits.
 _SLUG_CHARS = string.ascii_lowercase + string.digits
 
-# Length of auto-generated slugs (issue #981). 36^6 ≈ 2.2 billion slots.
+# Length of auto-generated slugs. 36^6 ≈ 2.2 billion slots.
 _SLUG_LENGTH = 6
 
 # Maximum attempts to generate a unique slug before giving up. In practice

@@ -4,9 +4,9 @@
 #
 # Moves the checkout to REF (scripts/deploy_ref.sh: `main` by default, or a
 # release tag), detects which components changed since the last deploy (via
-# .last-deploy-sha), and rebuilds only what changed in the correct order:
-# api -> relay -> worker (worker last because its restart bounces MC servers).
-# A release tag rebuilds every component, unless the stack already runs it.
+# .last-deploy-sha), and rebuilds only what changed, api -> relay -> worker. A
+# rebuilt worker bounces the MC servers when the stack is brought up. A release
+# tag rebuilds every component, unless the stack already runs it.
 #
 # Three separate records, because change detection and the operator need
 # different facts:
@@ -56,52 +56,81 @@ fi
 # shellcheck source=scripts/deploy_ref.sh
 . scripts/deploy_ref.sh
 
-# ── 1. Resolve the ref, then preflight ───────────────────────────────────────
-# The rollback guard and the preflight check the commit the ref resolves to, and
-# step 2 moves the checkout to that same commit.
-echo "update: fetching and resolving ${ref}..."
-if ! deploy_ref_resolve "$ref"; then
-	echo "update: ${deploy_ref_reason}" >&2
-	exit 1
-fi
-target_sha="$deploy_ref_sha"
-
-if ! deploy_ref_check_rollback "$ref" "$target_sha" "$STAMP_FILE"; then
-	echo "update: ${deploy_ref_reason}" >&2
-	if [ "${MCSD_ALLOW_ROLLBACK:-}" != "1" ]; then
-		echo "  To deploy it anyway, set MCSD_ALLOW_ROLLBACK=1." >&2
+# Steps 1 and 2 run from the checkout as it stands. Step 2 ends by handing off
+# to the update.sh it checked out, on every run: bash reads a script from the
+# file it opened as it goes, so a run that went on would finish with the steps
+# of the revision it moved away from. The hand-off sets MCSD_DEPLOY_CHECKED_OUT
+# to <commit>:<pid>, the commit it moved to and its own PID, which exec keeps.
+# The run it starts finds its own PID there and the commit at HEAD, and starts
+# at step 3, with REF, FORCE and the rest of the environment as they were.
+#
+# A value with another PID, such as an export or a make variable, is ignored
+# with a warning, and every check runs. Its own PID with another commit at HEAD
+# stops the run instead, since running step 2 again would hand off again.
+checked_out=""
+if [ -n "${MCSD_DEPLOY_CHECKED_OUT:-}" ]; then
+	if [ "${MCSD_DEPLOY_CHECKED_OUT##*:}" != "$$" ]; then
+		echo "update: WARNING -- ignoring MCSD_DEPLOY_CHECKED_OUT=${MCSD_DEPLOY_CHECKED_OUT}, which only this script's hand-off sets." >&2
+	elif [ "${MCSD_DEPLOY_CHECKED_OUT%:*}" = "$(git rev-parse HEAD 2> /dev/null)" ]; then
+		checked_out=1
+	else
+		echo "update: ERROR -- handed off at ${MCSD_DEPLOY_CHECKED_OUT%:*}, but the checkout is no longer there." >&2
 		exit 1
 	fi
-	echo "update: MCSD_ALLOW_ROLLBACK=1 is set -- deploying it anyway." >&2
 fi
 
-scripts/deploy_preflight.sh "$ref" "$target_sha"
+if [ -z "$checked_out" ]; then
+	# 1. Resolve the ref, then preflight.
+	# The rollback guard and the preflight check the commit the ref resolves
+	# to, and step 2 moves the checkout to that same commit.
+	echo "update: fetching and resolving ${ref}..."
+	if ! deploy_ref_resolve "$ref"; then
+		echo "update: ${deploy_ref_reason}" >&2
+		exit 1
+	fi
+	target_sha="$deploy_ref_sha"
 
-# ── 2. Move the checkout to the ref ──────────────────────────────────────────
-echo "update: checking out ${ref} (${target_sha:0:7})..."
-if ! deploy_ref_checkout "$target_sha"; then
-	echo "update: ${deploy_ref_reason}" >&2
-	exit 1
+	if ! deploy_ref_check_rollback "$ref" "$target_sha" "$STAMP_FILE"; then
+		echo "update: ${deploy_ref_reason}" >&2
+		if [ "${MCSD_ALLOW_ROLLBACK:-}" != "1" ]; then
+			echo "  To deploy it anyway, set MCSD_ALLOW_ROLLBACK=1." >&2
+			exit 1
+		fi
+		echo "update: MCSD_ALLOW_ROLLBACK=1 is set -- deploying it anyway." >&2
+	fi
+
+	scripts/deploy_preflight.sh "$ref" "$target_sha"
+
+	# 2. Move the checkout to the ref, and hand off.
+	echo "update: checking out ${ref} (${target_sha:0:7})..."
+	if ! deploy_ref_checkout "$target_sha"; then
+		echo "update: ${deploy_ref_reason}" >&2
+		exit 1
+	fi
+	MCSD_DEPLOY_CHECKED_OUT="${target_sha}:$$" exec "$repo_root/scripts/update.sh" "$@"
 fi
 
-# ── 3. Determine what changed ────────────────────────────────────────────────
+# 3. Determine what changed.
 build_api=0
 build_relay=0
 build_worker=0
 
 head_sha="$(git rev-parse HEAD)"
 
-# The version the relay and worker builds stamp. A release's is its tag: `git
-# describe` names the newest tag on the commit, which can be another one.
+# The version every component's build stamps. A release's is its tag: `git
+# describe` names the newest tag on the commit, which can be another one. Only a
+# release stamps a bare tag, because only a release rebuilds every component.
+# main's is `--long`, <tag>-0-g<sha> on a tagged commit, so an image this
+# selective rebuild makes never reads as a release beside older ones.
 if [ "$ref" = "main" ]; then
-	build_version="$(git describe --tags --always 2>/dev/null || echo 0.0.0-dev)"
+	build_version="$(git describe --tags --always --long 2>/dev/null || echo 0.0.0-dev)"
 else
 	build_version="$ref"
 fi
 
 # What is running, and was it ever confirmed healthy? An unreadable stamp is the
 # same fact as a missing one -- "unknown" -- and has to be named as such here
-# rather than reaching `git diff` as an empty or bogus revision (#2311).
+# rather than reaching `git diff` as an empty or bogus revision.
 last_sha=""
 if [ -f "$STAMP_FILE" ]; then
 	last_sha="$(tr -d '[:space:]' < "$STAMP_FILE")"
@@ -217,7 +246,7 @@ $([ "$build_relay" -eq 1 ] && echo -n "relay " || true)\
 $([ "$build_worker" -eq 1 ] && echo -n "worker " || true)"
 fi
 
-# ── 4. Build changed components (api -> relay -> worker) ─────────────────────
+# 4. Build changed components (api -> relay -> worker).
 if [ "$build_worker" -eq 1 ]; then
 	echo ""
 	echo "WARNING: worker will be rebuilt -- running MC servers will bounce."
@@ -225,25 +254,50 @@ if [ "$build_worker" -eq 1 ]; then
 fi
 
 # The tags are the names compose.yaml gives these images, which carry the
-# project name (issue #3297).
+# project name.
 project="$(scripts/compose_project.sh)"
+
+# Each image is built under a tag of this run's own, and the :dev tags that
+# compose.yaml runs move to the new images only once every build has succeeded.
+# A build that fails leaves every :dev tag where it was, so no later
+# `docker compose up -d` starts an image of this run beside images of another
+# revision. The run's own tags are removed when it exits, normally, on an error,
+# or on Ctrl-C or a hang-up to its process group; after the move, that only
+# untags. A signal to this script alone runs that removal while a build may
+# still be going: that build then tags its <component>:dev-<pid> afterwards, and
+# the tag stays until `docker image rm` removes it.
+run_tag="dev-$$"
+built=()
+remove_run_tags() {
+	if [ "${#built[@]}" -gt 0 ]; then
+		sg docker -c "docker image rm ${built[*]}" > /dev/null || true
+	fi
+}
+trap remove_run_tags EXIT
 
 if [ "$build_api" -eq 1 ]; then
 	echo "update: building api..."
-	sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host -t ${project}-api:dev -f api/Dockerfile ."
+	sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=${build_version} -t ${project}-api:${run_tag} -f api/Dockerfile ."
+	built+=("${project}-api:${run_tag}")
 fi
 
 if [ "$build_relay" -eq 1 ]; then
 	echo "update: building relay..."
-	sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=${build_version} -t ${project}-relay:dev ./relay"
+	sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=${build_version} -t ${project}-relay:${run_tag} ./relay"
+	built+=("${project}-relay:${run_tag}")
 fi
 
 if [ "$build_worker" -eq 1 ]; then
 	echo "update: building worker..."
-	sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=${build_version} -t ${project}-worker:dev ./worker"
+	sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=${build_version} -t ${project}-worker:${run_tag} ./worker"
+	built+=("${project}-worker:${run_tag}")
 fi
 
-# ── 5. Deploy ─────────────────────────────────────────────────────────────────
+for image in "${built[@]}"; do
+	sg docker -c "docker tag ${image} ${image%:*}:dev"
+done
+
+# 5. Deploy.
 echo "update: starting services..."
 if ! sg docker -c "docker compose up -d"; then
 	# Compose recreates services one at a time, so a failure part-way can leave
@@ -258,15 +312,15 @@ if ! sg docker -c "docker compose up -d"; then
 	exit 1
 fi
 
-# ── 6. Stamp the started revision ────────────────────────────────────────────
+# 6. Stamp the started revision.
 # Before the healthcheck, deliberately: the containers are running $head_sha
 # either way, and that -- not "the last revision we managed to verify" -- is
 # what change detection needs. The healthcheck verdict is recorded separately
 # in step 7; clearing it here means "started, not yet verified", so a run
-# interrupted mid-healthcheck cannot leave the previous `ok` standing (#2311).
-# The version record goes with the stamp, and holds a release's tag only. On
-# main, `git describe` can name a tag at HEAD while some images were built from
-# an earlier commit, so a main deploy removes the record.
+# interrupted mid-healthcheck cannot leave the previous `ok` standing.
+# The version record goes with the stamp, and holds a release's tag only. A
+# deploy of main rebuilds only what changed, so its images can come from
+# several commits, and it removes the record.
 echo "$head_sha" > "$STAMP_FILE"
 if [ "$ref" = "main" ]; then
 	rm -f "$VERSION_FILE"
@@ -275,7 +329,7 @@ else
 fi
 rm -f "$HEALTH_FILE"
 
-# ── 7. Healthcheck ────────────────────────────────────────────────────────────
+# 7. Healthcheck.
 # Polled where Compose publishes the API (scripts/api_url.sh), asked on every
 # attempt: an api container that is restarting publishes no port until it is up.
 echo "update: waiting for API healthcheck..."

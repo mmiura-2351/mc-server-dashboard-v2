@@ -1,8 +1,6 @@
 """Async-SQLAlchemy adapter for the :class:`AuditQuery` Port (FR-AUD-3).
 
-Reads the ``audit_log`` table for the query endpoints, applying the optional
-narrowing predicates and ``limit``/``offset`` pagination, newest first. Read-only:
-opens its own session and never writes.
+Read-only: opens its own session and never writes.
 """
 
 from __future__ import annotations

@@ -1,26 +1,21 @@
-"""The observability listener: the Prometheus exposition on its own port (#2565).
+"""The observability listener: the Prometheus exposition on its own port.
 
-The exposition used to be a route on the public API app (``GET /api/metrics``).
 The bundled Compose deployment fronts the API with ``cloudflared``, which
-forwards the whole public hostname to ``api:8000`` — so every path the API
-served was on the internet, and the exposition's server/worker counts, per-route
-request counters, process start timestamps and control-plane liveness were
-world-readable (confirmed by probe on the live deployments).
+forwards the whole public hostname to ``api:8000``, so every path the public app
+serves is on the internet. The exposition's server/worker counts and per-route
+request counters are not for the public.
 
 Serving it from a second listener makes it unreachable *under the documented
 tunnel configuration* rather than reachable-and-rejected: the public hostname is
-mapped to ``http://api:8000`` (DEPLOYMENT.md Section 8), and the exposition is
-no longer on ``:8000``. No API-side routing or middleware change can undo that.
-It is not an absolute — ``cloudflared`` is a sibling on the same network and
-would happily route to ``api:9090`` if an operator mapped a second public
-hostname to it, which is why "do not add one" is documented rather than
-enforced. The listener is opt-in and off by default — the posture the relay
-already takes for its own metrics endpoint (RELAY.md Section 13), so the two
-modules answer this question the same way.
+mapped to ``http://api:8000`` (DEPLOYMENT.md Section 8). It is not an absolute:
+``cloudflared`` shares a network with the API and would route to ``api:9090`` if
+an operator mapped a second public hostname to it, which is documented rather
+than enforced. The listener is opt-in and off by default, as the relay's metrics
+endpoint is (RELAY.md Section 13).
 
 Reachability is otherwise governed by the deployment, not by this module: under
-compose the container port is never published, so only `mcsd` — the
-control-plane network — can reach it.
+compose the container port is never published, so only the API's own container
+networks can reach it.
 See :class:`~mc_server_dashboard_api.config.MetricsSettings` for why the bind
 address is deliberately NOT loopback, and what that obliges an operator to do.
 """
@@ -56,7 +51,7 @@ def create_observability_app() -> FastAPI:
     about. It carries none of the public app's middleware, and its FastAPI
     telemetry is off entirely, so a scrape does not count itself into the HTTP
     request metrics, and no ``FASTAPI_OTEL_*`` / ``OTEL_*`` environment variable
-    can start tracing, logging or OTLP export from it (issue #3563).
+    can start tracing, logging or OTLP export from it.
 
     The caller must put ``engine`` and ``worker_registry`` on ``app.state``: the
     route's dependencies read them from there, exactly as they do on the public
@@ -100,7 +95,7 @@ class _UnloggedH11Protocol(H11Protocol):
     Each connection decides whether to write access lines from whether the
     process-wide ``uvicorn.access`` logger has a handler, and uvicorn applies
     ``Config(access_log=False)`` by taking that logger's handlers away -- which
-    silenced the API's own access log too (issue #3939). This listener's
+    would silence the API's own access log too. This listener's
     connections decide no themselves and leave the logger alone.
     """
 
@@ -129,9 +124,7 @@ class ObservabilityListener:
 
         ``CancelledError`` is deliberately NOT swallowed. It is a
         ``BaseException``, and it means the teardown itself is being cancelled;
-        suppressing it would break cancellation for the caller, and the rest of
-        the teardown is being abandoned either way. Nothing cancels this task
-        today, so the case is unreachable rather than handled.
+        suppressing it would break cancellation for the caller.
         """
 
         self._server.should_exit = True
@@ -185,11 +178,9 @@ def start_observability_listener(
     process down — the opposite of the intended posture.
 
     Handing that socket on as ``serve(sockets=[sock])`` below is therefore
-    load-bearing, and nothing enforces it: dropping the argument leaves the
-    suite green, because ``sock`` loses its last reference when this function
-    returns, CPython closes it at once, and uvicorn's own bind then wins the
-    same port. The difference is a timing window rather than readable state, so
-    no proportionate assertion was found (#2602).
+    load-bearing, and no test enforces it: without the argument ``sock`` loses its
+    last reference when this function returns, CPython closes it at once, and
+    uvicorn's own bind then takes the same port.
     """
 
     try:

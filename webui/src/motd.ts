@@ -1,5 +1,5 @@
 /**
- * A server's MOTD with Minecraft's legacy § formatting codes (issue #1655).
+ * A server's MOTD with Minecraft's legacy § formatting codes.
  *
  * The codes are read by the rules the relay uses for a stopped server's status,
  * which follow how the Java Edition client draws a MOTD in its server list
@@ -121,16 +121,10 @@ export function parseMotd(text: string): MotdRun[] {
   return runs;
 }
 
-/**
- * A server's `motd` override as text, or "" when it has none. A value an older
- * save stored as JSON (a number) reads as the key-value editor shows it.
- */
+/** A server's `motd` override, or "" when it has none. */
 export function motdOverride(config: Record<string, unknown>): string {
   const value = config[MOTD_KEY];
-  if (value === undefined || value === null) {
-    return "";
-  }
-  return typeof value === "string" ? value : JSON.stringify(value);
+  return typeof value === "string" ? value : "";
 }
 
 /** The text a MOTD shows, without its codes. */

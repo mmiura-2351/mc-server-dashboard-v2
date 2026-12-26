@@ -1,4 +1,4 @@
-"""Modrinth API v2 adapter for :class:`CatalogProvider` (issue #1151).
+"""Modrinth API v2 adapter for :class:`CatalogProvider`.
 
 Uses httpx2 with a per-request client (the same pattern as
 :class:`HttpxJsonFetcher` in the versions adapters). Modrinth ToS requires a
@@ -44,8 +44,8 @@ _DOWNLOAD_TIMEOUT = httpx2.Timeout(120.0)
 _MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024  # 512 MiB
 _MAX_JSON_BYTES = 10 * 1024 * 1024  # 10 MiB
 _MAX_REDIRECTS = 5
-# Files per ``POST /version_files/update``. The answer carries each version's
-# changelog, so this keeps it well under _MAX_JSON_BYTES (issue #4773).
+# Files per ``POST /version_files/update``. The answer carries each version's changelog,
+# so this keeps it well under _MAX_JSON_BYTES.
 _UPDATE_BATCH = 100
 
 _ALLOWED_DOWNLOAD_HOSTS = frozenset(
@@ -56,14 +56,13 @@ _ALLOWED_DOWNLOAD_HOSTS = frozenset(
     }
 )
 
-# Hashes or project ids sent in one bulk lookup. A project in an answer measured
-# 14-22 KB and a version 1-12 KB (issue #4987), so this keeps an answer far
-# below _MAX_JSON_BYTES.
+# Hashes or project ids sent in one bulk lookup. A project in an answer measured 14-22
+# KB and a version 1-12 KB, so this keeps an answer far below _MAX_JSON_BYTES.
 _LOOKUP_BATCH = 100
 
-# Resolved team-owner usernames, keyed by opaque Modrinth team ID (issue #2163).
-# Team membership rarely changes, so a project's author is resolved once and
-# reused across requests (each request builds a fresh adapter instance).
+# Resolved team-owner usernames, keyed by opaque Modrinth team ID. Team membership
+# rarely changes, so a project's author is resolved once and reused across requests
+# (each request builds a fresh adapter instance).
 _TEAM_OWNER_CACHE: dict[str, str] = {}
 
 
@@ -196,7 +195,7 @@ class ModrinthCatalog(CatalogProvider):
         self, sha512s: list[str], *, loader: str, game_versions: list[str]
     ) -> dict[str, CatalogVersion]:
         # One request answers up to _UPDATE_BATCH files, and costs one unit of
-        # Modrinth's per-IP rate limit however many it carries (issue #4773).
+        # Modrinth's per-IP rate limit however many it carries.
         found: dict[str, CatalogVersion] = {}
         for start in range(0, len(sha512s), _UPDATE_BATCH):
             body = {
@@ -233,8 +232,6 @@ class ModrinthCatalog(CatalogProvider):
             await asyncio.to_thread(out.write, chunk)
 
         await self._download(url, write, max_bytes=max_bytes)
-
-    # -- internal helpers --
 
     async def _download(
         self,
@@ -296,7 +293,7 @@ class ModrinthCatalog(CatalogProvider):
             raise CatalogUpstreamFailedError(str(exc)) from exc
 
     async def _resolve_author(self, team_id: str | None) -> str | None:
-        """Resolve a project's author to its team owner's username (issue #2163).
+        """Resolve a project's author to its team owner's username.
 
         A Modrinth project object carries only an opaque ``team`` ID, while
         search results expose the owner's username. Look it up via the team
@@ -420,10 +417,9 @@ class ModrinthCatalog(CatalogProvider):
 
     @staticmethod
     def _parse_version(v: dict) -> CatalogVersion:  # type: ignore[type-arg]
-        # A version file's url and filename are used as text: the url is
-        # fetched, the filename matched. One of another type, or with a lone
-        # surrogate, is a malformed answer (issue #4987), and so is a size that
-        # is not a non-negative integer (issue #5098).
+        # A version file's url and filename are used as text: the url is fetched, the
+        # filename matched. One of another type, or with a lone surrogate, is a
+        # malformed answer, and so is a size that is not a non-negative integer.
         files = [
             CatalogFile(
                 url=_file_text(f.get("url", "")),
@@ -435,9 +431,8 @@ class ModrinthCatalog(CatalogProvider):
             )
             for f in v.get("files", [])
         ]
-        # A dependency with no project, such as a modpack's external file named
-        # only by ``file_name``, has nothing to install, check or show, so it is
-        # left out (issue #4737).
+        # A dependency with no project, such as a modpack's external file named only by
+        # ``file_name``, has nothing to install, check or show, so it is left out.
         dependencies = [
             CatalogDependency(
                 version_id=d.get("version_id"),

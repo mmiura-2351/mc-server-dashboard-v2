@@ -1,18 +1,16 @@
-"""Registration abuse-control policy (FR-AUTH-1, issue #362).
+"""Registration abuse-control policy (FR-AUTH-1).
 
-Open registration (``POST /users``) is unauthenticated by design, so it needs
-two operator controls that authentication's FR-AUTH-4 hardening does not cover:
+Open registration (``POST /users``) is unauthenticated, so it has two operator
+controls:
 
-- ``open`` — whether self-registration is accepted at all. A private deployment
-  whose accounts are provisioned by the admin turns this off; the admin surface
-  keeps creating accounts.
+- ``open`` — whether self-registration is accepted once a user exists. A
+  deployment whose accounts the admin provisions turns it off.
 - a per-IP sliding-window cap so the endpoint cannot be scripted to flood the
-  user table. It reuses the same trusted-proxy client-IP resolution and the same
-  ``login_attempt``-backed sliding-window counting as FR-AUTH-4's per-IP login
-  throttle, rather than a parallel mechanism.
+  user table. It counts rows of the ``login_attempt`` table, as FR-AUTH-4's
+  per-IP login throttle does.
 
-This module holds only the framework-free configuration value; the counting and
-the open/closed decision live in the :class:`RegisterUser` use case.
+This module holds only the configuration value; the counting and the open/closed
+decision live in the :class:`RegisterUser` use case.
 """
 
 from __future__ import annotations

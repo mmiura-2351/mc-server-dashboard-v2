@@ -1,16 +1,16 @@
 {
   "$comment": [
-    "Cross-language contract guard (issue #204). The SINGLE SOURCE OF TRUTH for",
-    "which CommandErrorCode the Worker's instancemanager emits per command kind and",
-    "instance precondition. Rows mirror",
+    "Cross-language contract guard. The SINGLE SOURCE OF TRUTH for which",
+    "CommandErrorCode the Worker's instancemanager emits per command kind and instance",
+    "precondition. Rows mirror",
     "worker/internal/application/instancemanager/instancemanager.go, except the",
     "'command_expired' rows: the session emits those before the command reaches the",
-    "instancemanager (worker/internal/domain/session/session.go, issue #3305). 'kind' is the",
-    "Worker command kind (Handle's switch); 'code' is the wire CommandErrorCode name",
+    "instancemanager (worker/internal/domain/session/session.go). 'kind' is the Worker",
+    "command kind (Handle's switch); 'code' is the wire CommandErrorCode name",
     "(CONTROL_PLANE.md Section 7), 'ok' a success.",
     "",
-    "THE RULE (issue #2472): this table is EXHAUSTIVE OVER WORKER EMISSIONS, not over",
-    "API match sites. Concretely:",
+    "THE RULE: this table is EXHAUSTIVE OVER WORKER EMISSIONS, not over API match",
+    "sites. Concretely:",
     "  1. 'kinds' is every kind Manager.Handle dispatches and 'preconditions' every",
     "     Worker state the rows key on. 'rows' is the FULL MATRIX of the two: exactly",
     "     one row per (kind, precondition) cell, none missing, none twice.",
@@ -19,20 +19,17 @@
     "     instance check, the kind carries no path, it never invokes driver.Start. An",
     "     absent cell therefore always means FORGOTTEN, never 'not applicable'. That",
     "     distinction is the whole point: a precondition with no row is never driven,",
-    "     which is how {SnapshotTrigger, orphan_pending} and handleSnapshot's reserve",
-    "     race stayed unrecorded while both suites were green.",
+    "     and stays unrecorded while both suites are green.",
     "  3. Every row whose code is a real error names its API handling in 'api' (below),",
     "     so a change in how the API treats an emission is a change to THIS file.",
     "  4. Adding a precondition is two edits -- an entry in 'preconditions' and a",
     "     fixture in the Worker test's driveRow -- after which the matrix test",
     "     enumerates every cell that now needs a decision.",
     "  5. A refusal the API tells apart by its TEXT declares that text in 'messages'",
-    "     (below) and names it from the 'message' key of every row whose cell emits it",
-    "     (issue #2843). Codes were the only half of such a match this table carried:",
-    "     the API's phrase and the fixtures feeding it were hand copies of a Go literal",
-    "     nothing checked, so a Worker-side reword dropped the match with both suites",
-    "     green -- and the outcomes it silently changes are a data-loss ERROR downgraded",
-    "     to a benign INFO and a scheduler reading 'nothing left to capture' (#2480).",
+    "     (below) and names it from the 'message' key of every row whose cell emits it.",
+    "     Without that, a Worker-side reword would drop the match with both suites",
+    "     green, and what it would silently change is a data-loss ERROR downgraded to a",
+    "     benign INFO and a scheduler reading 'nothing left to capture'.",
     "",
     "The two tests enforce the two directions:",
     "  - worker: worker/internal/application/instancemanager/contract_test.go.",
@@ -53,12 +50,11 @@
     "    api/src/mc_server_dashboard_api/servers/application/ and in the HTTP edge",
     "    servers/api/ (keyed from servers/, as api/backups.py). A read of a reason",
     "    constant in command_dispatch.py (WORKER_BUSY_REASON) counts as a match on the",
-    "    status _SANITIZED_REASONS maps to it (issue #3808). So a new API match on a",
-    "    (kind, code) the Worker never emits has no row to live on (the #202 incident),",
-    "    a declared site deleted from the source is red, and there is no hand-maintained",
-    "    count anybody can nudge. test_the_declared_phrase_is_the_api_discriminator",
-    "    holds the message half: the API constant the discriminator matches on must be",
-    "    the declared 'phrase', and the fixtures that feed it read 'text' from here",
+    "    status _SANITIZED_REASONS maps to it. So a new API match on a (kind, code) the",
+    "    Worker never emits has no row to live on, and a declared site deleted from the",
+    "    source is red. test_the_declared_phrase_is_the_api_discriminator holds the",
+    "    message half: the API constant the discriminator matches on must be the",
+    "    declared 'phrase', and the fixtures that feed it read 'text' from here",
     "    (tests/servers/contract_table.py worker_message) rather than restating it.",
     "    Known gap: a reason is seen only as a read of its constant by plain name. A",
     "    literal (\"worker_busy\"), an attribute access (command_dispatch.X) or an",
@@ -79,7 +75,7 @@
     "                       diagnostic log in fleet/adapters/control_plane.py.",
     "  omitted            - nothing to handle: the row is a success or 'unaffected'.",
     "",
-    "The 'messages' entries (issue #2843):",
+    "The 'messages' entries:",
     "  'name'   - what a row's 'message' key references.",
     "  'site'   - the emitting Go function, as 'file.go:func'.",
     "  'phrase' - the substring the API discriminates on. It must appear in 'text', and",
@@ -92,16 +88,15 @@
     "driver derives from the Docker daemon's free-text error message (substring",
     "detection -- see classifyStartError); the Worker test drives a fake driver",
     "returning the wrapped sentinel rather than a live daemon. They are pinned so the",
-    "API may match them for a friendlier 409 reason (issue #225).",
+    "API may match them for a friendlier 409 reason.",
     "This table pins the deterministic per-kind precondition codes only; the",
     "environment-dependent 'internal' and 'transfer_failed' codes are intentionally",
-    "left unpinned where a handler answering one is reporting a failed operation, not",
-    "a precondition. A row carries one only where a precondition alone determines it:",
-    "an over-long console line ('internal'), a running snapshot whose quiesce RCON",
-    "drops ('transfer_failed'), and a snapshot of a torn working set ('transfer_failed',",
-    "issue #3204).",
+    "left unpinned where a handler answering one is reporting a failed operation, not a",
+    "precondition. A row carries one only where a precondition alone determines it: an",
+    "over-long console line ('internal'), a running snapshot whose quiesce RCON drops",
+    "('transfer_failed'), and a snapshot of a torn working set ('transfer_failed').",
     "A HydrateTrigger's 'transfer_failed' is unpinned too: no precondition determines",
-    "it. It carries CommandError.swap_began (issue #4041), and",
+    "it. It carries CommandError.swap_began, and",
     "lifecycle.py:StartServer.redispatch_start reads that field, not the code, to put",
     "back its awaiting_hydrate mark after a hydrate whose swap never began. So no site",
     "matches the pair, and the field is pinned by the Worker's and the API's own tests."
@@ -133,10 +128,9 @@
       "description": [
         "a tracked running instance exists but the id's working-set claim -- the",
         "generation marker at the scratch root -- is gone: the scratch was destroyed or",
-        "emptied out of band UNDER the live process (issue #2802). The relaunch of a",
-        "RestartServer is the only launch that can meet it, because every other",
-        "reserve()-gated kind is decided by the running instance before it reaches the",
-        "working set"
+        "emptied out of band UNDER the live process. The relaunch of a RestartServer is",
+        "the only launch that can meet it, because every other reserve()-gated kind is",
+        "decided by the running instance before it reaches the working set"
       ]
     },
     {
@@ -153,10 +147,8 @@
         "no tracked instance, orphan or reservation, and the id's working dir does NOT",
         "exist at the scratch root: already GC'd after a published final snapshot (a",
         "benign duplicate SnapshotTrigger re-dispatched over a dropped stream), or never",
-        "hydrated on this Worker (issue #1713). It is the same Worker state a running-",
-        "server verb meets for an id this Worker knows nothing about, so it carries that",
-        "meaning too -- the former 'instance_absent' named this exact state under a",
-        "second name and was retired with the matrix (issue #2472)"
+        "hydrated on this Worker. It is the same Worker state a running-server verb meets",
+        "for an id this Worker knows nothing about, so it carries that meaning too"
       ]
     },
     {
@@ -165,15 +157,14 @@
         "no tracked instance, orphan or reservation; the id's dir EXISTS at the scratch",
         "root but is EMPTY of both -- no generation marker and no content -- because it",
         "was destroyed in place, or because only a crashed 204 stamp's",
-        "'.mcsd_generation-*' temp survives (issues #2802, #2813). Both guards that",
-        "consult the scratch were directory stats this shape passed, and both now refuse",
+        "'.mcsd_generation-*' temp survives. Both guards that consult the scratch refuse",
         "it exactly as they refuse working_set_absent -- but by DIFFERENT predicates,",
         "because they ask different questions: a LAUNCH keys on the generation marker",
         "(the held-claim token the skipped hydrate relied on), a stopped-id SNAPSHOT on",
-        "the working set's CONTENT (there has to be something to pack). This",
-        "precondition is where the two agree. They part company on a marker-ONLY dir,",
-        "which the launch accepts (the 204 fresh-boot contract) and the snapshot refuses",
-        "-- the sibling marker_only precondition (issue #2841)"
+        "the working set's CONTENT (there has to be something to pack). This precondition",
+        "is where the two agree. They part company on a marker-ONLY dir, which the launch",
+        "accepts (the 204 fresh-boot contract) and the snapshot refuses -- the sibling",
+        "marker_only precondition"
       ]
     },
     {
@@ -183,39 +174,39 @@
         "root and holds ONLY the generation marker -- '.mcsd_generation', exactly that",
         "name, as a regular file -- and no content: what a 204 'nothing published yet'",
         "hydrate stamps (writeGenerationGuarded), or what an out-of-band destruction that",
-        "spared the marker leaves (issue #2841). It is the one shape on which the two",
-        "guards that consult the scratch DIVERGE, by design: the LAUNCH guard keys on the",
-        "marker and PASSES it (PR #2823's 204 fresh-boot contract), while the stopped-id",
-        "SNAPSHOT guard keys on the CONTENT and refuses it as it refuses",
-        "working_set_emptied, there being nothing to pack (PR #2840). Every other kind",
-        "answers as under working_set_emptied: no other kind's answer depends on the",
-        "marker or the content"
+        "spared the marker leaves. It is the one shape on which the two guards that",
+        "consult the scratch DIVERGE, by design: the LAUNCH guard keys on the marker and",
+        "PASSES it (the 204 fresh-boot contract), while the stopped-id SNAPSHOT guard",
+        "keys on the CONTENT and refuses it as it refuses working_set_emptied, there",
+        "being nothing to pack. Every other kind answers as under working_set_emptied: no",
+        "other kind's answer depends on the marker or the content"
       ]
     },
     {
       "name": "command_in_flight",
       "description": [
         "a mutating lifecycle command is reserved in flight for the id but no",
-        "instance/orphan is tracked yet (issue #780): a detached stop still confirming",
-        "termination, or a start/hydrate mid driver.Start / transfer after a stream",
-        "reconnect. The Worker emits 'busy' (issue #824) from the gates that consult the",
-        "reservation, distinct from the settled-state 'invalid_state', so the API retries",
-        "on a later tick rather than converging an observed state on the race"
+        "instance/orphan is tracked yet: a detached stop still confirming termination, or",
+        "a start/hydrate mid driver.Start / transfer after a stream reconnect. The Worker",
+        "emits 'busy' from the gates that consult the reservation, distinct from the",
+        "settled-state 'invalid_state', so the API retries on a later tick rather than",
+        "converging an observed state on the race"
       ]
     },
     {
       "name": "orphan_pending",
       "description": [
-        "a failed-stop orphan is recorded (issue #251/#253): an instance whose driver",
-        "Stop could not confirm termination. Since issue #2475 this is never a settled",
-        "state -- a per-orphan converger probes the process, retries the stop while it is",
-        "alive, and retires the record once it is confirmed gone -- so the code splits by",
-        "whether the refused command WILL succeed after that (issue #2476):",
+        "a failed-stop orphan is recorded: an instance whose driver Stop could not",
+        "confirm termination. This is never a settled state -- a per-orphan converger",
+        "probes the process, retries the stop while it is alive, and retires the record",
+        "once it is confirmed gone -- so the code splits by whether the refused command",
+        "WILL succeed after that:",
         "  'busy' for the reserve()-gated kinds (StartServer, HydrateTrigger, stopped-id",
         "  SnapshotTrigger), which the API retries until the convergence lets them",
-        "  through. Answering 'invalid_state' there was the #2467 wedge: the API reads an",
-        "  INVALID_STATE start as 'already running' and converged observed=running off a",
-        "  refusal that may equally mean the process is already DEAD.",
+        "  through. Answering 'invalid_state' there would wedge the server: the API reads",
+        "  an INVALID_STATE start as 'already running' and would converge",
+        "  observed=running off a refusal that may equally mean the process is already",
+        "  DEAD.",
         "  'invalid_state' for RestartServer / ServerCommand / TunnelDial /",
         "  OpenBedrockTunnel, which are refused for what the state IS and will never be",
         "  executed later, so 'busy' -- a promise of eventual success -- would be",
@@ -223,8 +214,8 @@
         "The asymmetry is deliberate; do not unify it for symmetry. Two kinds are exempt",
         "from any refusal and their rows pin that: StopServer TAKES the orphan and",
         "re-attempts the driver Stop (the path that resolves it), and CloseBedrockTunnel",
-        "takes no running check at all, so the tunnel a failed stop left open (issue",
-        "#2468) can still be torn down (issue #2470 checked this rather than assuming it)"
+        "takes no running check at all, so the tunnel a failed stop left open can still",
+        "be torn down."
       ]
     },
     {
@@ -233,22 +224,20 @@
         "an instance is registered between handleSnapshot's UNRESERVED running check and",
         "the stopped path's reserve(), so that reserve() finds a running instance and",
         "answers 'server already running'. Only handleSnapshot reads the running flag",
-        "outside a reservation, so the window exists for no other kind. Recorded rather",
-        "than fixed (issue #2472, found by the #2495 review): the Worker test enters the",
-        "window through the manager's snapshotAfterRunningCheck seam, so the row is",
-        "DRIVEN by the real interleaving instead of asserted by prose"
+        "outside a reservation, so the window exists for no other kind. The Worker test",
+        "enters the window through the manager's snapshotAfterRunningCheck seam, so the",
+        "row is DRIVEN by the real interleaving instead of asserted by prose"
       ]
     },
     {
       "name": "running_snapshot_in_flight",
       "description": [
         "a tracked running instance exists and the body of an earlier SnapshotTrigger for",
-        "the id is still alive (issue #3511): it was abandoned at the command's deadline",
-        "while blocked on the working set's storage, or it is a cross-stream duplicate",
-        "still running. The running path takes no reservation (issue #829 item 4), so",
-        "only a second running SnapshotTrigger consults this state: every other kind",
-        "answers exactly as under instance_running. The Worker test drives it with a",
-        "first snapshot held in its pack"
+        "the id is still alive: it was abandoned at the command's deadline while blocked",
+        "on the working set's storage, or it is a cross-stream duplicate still running.",
+        "The running path takes no reservation, so only a second running SnapshotTrigger",
+        "consults this state: every other kind answers exactly as under instance_running.",
+        "The Worker test drives it with a first snapshot held in its pack"
       ]
     },
     {
@@ -256,21 +245,21 @@
       "description": [
         "the driver this command must use is not offered by this Worker. Only handleStart",
         "and handleRestart resolve one from m.drivers: a start takes it from the command,",
-        "a restart from the RECORDED start spec of the instance it evicts (issue #1619)"
+        "a restart from the RECORDED start spec of the instance it evicts"
       ]
     },
     {
       "name": "port_conflict",
       "description": [
-        "the driver Start failed on a host-port collision (#225). A RestartServer's",
-        "relaunch reaches it too, not only a StartServer"
+        "the driver Start failed on a host-port collision. A RestartServer's relaunch",
+        "reaches it too, not only a StartServer"
       ]
     },
     {
       "name": "image_missing",
       "description": [
-        "the driver Start failed on a missing container image (#225). A RestartServer's",
-        "relaunch reaches it too, not only a StartServer"
+        "the driver Start failed on a missing container image. A RestartServer's relaunch",
+        "reaches it too, not only a StartServer"
       ]
     },
     {
@@ -288,62 +277,60 @@
     {
       "name": "unsafe_server_id",
       "description": [
-        "a server id rejected at command intake before any scratch-path join: empty,",
-        "'.'/'..', or one bearing a path separator / NUL (issue #782). The guard fires in",
-        "Manager.Handle ahead of the kind switch, so it applies identically to every kind",
-        "-- and every kind now carries the row saying so"
+        "a server id rejected at command intake before any scratch-path join: any id that",
+        "is not a canonical UUID, so an empty one, '.'/'..' and one bearing a path",
+        "separator / NUL too. The guard fires in Manager.Handle ahead of the kind switch,",
+        "so it applies identically to every kind"
       ]
     },
     {
       "name": "console_line_too_long",
       "description": [
-        "a tracked running instance exists and the command's console line is longer",
-        "than max_console_line_bytes (control_plane_limits.json): more than the game",
-        "server's RCON listener accepts in one packet (issue #3363). Only",
-        "handleServerCommand reads a line. The API refuses such a line at its HTTP edge",
-        "and again in SendServerCommand, so this is met only by a caller that does not",
-        "hold that contract"
+        "a tracked running instance exists and the command's console line is longer than",
+        "max_console_line_bytes (control_plane_limits.json): more than the game server's",
+        "RCON listener accepts in one packet. Only handleServerCommand reads a line. The",
+        "API refuses such a line at its HTTP edge and again in SendServerCommand, so this",
+        "is met only by a caller that does not hold that contract"
       ]
     },
     {
       "name": "rcon_command_dropped",
       "description": [
-        "a tracked running instance exists and its RCON server closes the connection",
-        "(EOF or reset) after the console command is written, without replying to it.",
-        "That is how vanilla answers a packet that did not arrive in one read -- it drops",
-        "the connection without running the command (issue #3366) -- so a line near",
-        "max_console_line_bytes can meet it on a path whose MSS splits the packet",
-        "(CONTROL_PLANE.md Section 3.1). The fixture drops every round trip on the",
-        "connection, so two handlers decide their answer on it: handleServerCommand",
-        "names the drop, and a running snapshot, whose save-off/save-all quiesce then",
-        "fails, is refused unquiesced. The stop and restart flush is best-effort and",
-        "decides nothing"
+        "a tracked running instance exists and its RCON server closes the connection (EOF",
+        "or reset) after the console command is written, without replying to it. That is",
+        "how vanilla answers a packet that did not arrive in one read -- it drops the",
+        "connection without running the command -- so a line near max_console_line_bytes",
+        "can meet it on a path whose MSS splits the packet (CONTROL_PLANE.md Section",
+        "3.1). The fixture drops every round trip on the connection, so two handlers",
+        "decide their answer on it: handleServerCommand names the drop, and a running",
+        "snapshot, whose save-off/save-all quiesce then fails, is refused unquiesced. The",
+        "stop and restart flush is best-effort and decides nothing"
       ]
     },
     {
       "name": "server_properties_unreadable",
       "description": [
         "the server's server.properties is refused by the Worker's no-follow reader: a",
-        "symlink, a FIFO, socket, device or directory, or a file over the 4 MiB cap",
-        "(issues #3335, #3347). The reader is an adapter, so the fixture puts the refusal",
-        "where the instancemanager meets it: the driver's Start (which publishes the",
-        "file's ports) and the RCON open (which reads its password) each fail with",
+        "symlink, a FIFO, socket, device or directory, or a file over the 4 MiB cap. The",
+        "reader is an adapter, so the fixture puts the refusal where the instancemanager",
+        "meets it: the driver's Start (which reads the ports from the file when the",
+        "launch has no seed) and the RCON open (which reads its password) each fail with",
         "execution.ErrServerPropertiesUnreadable. The adapters' own tests pin that each",
         "of them wraps that sentinel for every refusal. The relay tunnel dial does not",
-        "read the file (issue #4513)"
+        "read the file"
       ]
     },
     {
       "name": "command_expired",
       "description": [
         "the command carries an expires_after budget, and the budget ran out while the",
-        "command was still waiting to start (issue #3305): in the server's lane behind an",
-        "earlier command for the same server, or for a slot of the Worker-wide",
-        "concurrency cap. The session answers 'expired' just before the command would",
-        "start, so it never reaches the instancemanager, and the answer is the same",
-        "whatever state the server is in. The API stamps the budget on every command it",
-        "awaits except a stop's final snapshot, and on no fire-and-forget command, so the",
-        "precondition cannot arise for TunnelDial, OpenBedrockTunnel or CloseBedrockTunnel"
+        "command was still waiting to start: in the server's lane behind an earlier",
+        "command for the same server, or for a slot of the Worker-wide concurrency cap.",
+        "The session answers 'expired' just before the command would start, so it never",
+        "reaches the instancemanager, and the answer is the same whatever state the",
+        "server is in. The API stamps the budget on every command it awaits except a",
+        "stop's final snapshot, and on no fire-and-forget command, so the precondition",
+        "cannot arise for TunnelDial, OpenBedrockTunnel or CloseBedrockTunnel"
       ]
     },
     {
@@ -351,47 +338,45 @@
       "description": [
         "no tracked instance, orphan or reservation, the id's working set IS present, and",
         "the driver cannot rule out a container of the server that no instance tracks",
-        "running against it (issue #3672): a start the daemon did not answer, whose",
-        "cleanup could not remove the container, or a running container labelled with",
-        "the id, or a daemon that cannot list them (execution.LeftoverGuard, which fails",
-        "closed). Only the kinds that touch a stopped server's working set ask, and a",
-        "stop that finds nothing tracked: the hydrate, a launch (issue #3204), a stop's",
-        "final snapshot (SnapshotTrigger.final, issue #4053) and that stop (issue #3923)",
-        "first end what the driver left behind, a periodic or on-demand stopped-id",
-        "snapshot only asks,",
-        "and all answer 'unavailable' for what remains (issue #3678): no other command",
-        "holds the id, so it is not 'busy', and the API backs its retries off"
+        "running against it: a start the daemon did not answer, whose cleanup could not",
+        "remove the container, or a running container labelled with the id, or a daemon",
+        "that cannot list them (execution.LeftoverGuard, which fails closed). Only the",
+        "kinds that touch a stopped server's working set ask, and a stop that finds",
+        "nothing tracked: the hydrate, a launch, a stop's final snapshot",
+        "(SnapshotTrigger.final) and that stop first end what the driver left behind, a",
+        "periodic or on-demand stopped-id snapshot only asks, and all answer",
+        "'unavailable' for what remains: no other command holds the id, so it is not",
+        "'busy', and the API backs its retries off"
       ]
     },
     {
       "name": "backend_unavailable",
       "description": [
         "the driver Start failed because its backend did not answer a bounded call in",
-        "time, or because a container a failed start of the server left behind could",
-        "not be removed or ruled out (issue #3673): the driver wraps",
-        "execution.ErrBackendUnavailable. A RestartServer's relaunch reaches it too, not",
-        "only a StartServer"
+        "time, or because a container a failed start of the server left behind could not",
+        "be removed or ruled out: the driver wraps execution.ErrBackendUnavailable. A",
+        "RestartServer's relaunch reaches it too, not only a StartServer"
       ]
     },
     {
       "name": "working_set_torn",
       "description": [
         "no tracked instance, orphan or reservation, the id's working set IS present at",
-        "rest with its generation marker, and a region check of it finds a corrupt",
-        "region file (issue #3204). The hydrate, a launch and a stopped-id snapshot",
-        "check the set once what the driver left running for the server is ended, record",
-        "the verdict beside the marker (.mcsd_generation.torn), and refuse; the hydrate",
-        "and a launch refuse a set that already carries the verdict before anything else.",
-        "The fixture tears the set and leaves the verdict to the command"
+        "rest with its generation marker, and a region check of it finds a corrupt region",
+        "file. The hydrate, a launch and a stopped-id snapshot check the set once what",
+        "the driver left running for the server is ended, record the verdict beside the",
+        "marker (.mcsd_generation.torn), and refuse; the hydrate and a launch refuse a",
+        "set that already carries the verdict before anything else. The fixture tears the",
+        "set and leaves the verdict to the command"
       ]
     },
     {
       "name": "running_working_set_torn",
       "description": [
-        "a tracked RUNNING instance whose working set a region check finds torn (issue",
-        "#3204). A RestartServer's relaunch checks it once the restart's stop confirmed,",
-        "and a running snapshot's pre-pack check retries on it; every other kind that",
-        "needs a running instance takes no region check"
+        "a tracked RUNNING instance whose working set a region check finds torn. A",
+        "RestartServer's relaunch checks it once the restart's stop confirmed, and a",
+        "running snapshot's pre-pack check retries on it; every other kind that needs a",
+        "running instance takes no region check"
       ]
     }
   ],
@@ -415,7 +400,7 @@
     {"kind": "StartServer", "precondition": "instance_stopped", "code": "ok"},
     {"kind": "StartServer", "precondition": "working_set_absent", "code": "server_not_found", "message": "working_set_absent.launch", "why": "the API issues a HydrateTrigger before every StartServer that needs one (control_plane.proto, StartServer), so a working set this Worker cannot show AT LAUNCH means a hydrate was skipped over one it does not actually hold. Starting anyway boots the server into an empty directory -- the #696 class, and the one residual of the held-inventory design that fails toward a SKIPPED hydrate rather than an extra one (issue #2499). Since issue #2802 the guard lives in launchReserved (so the restart's relaunch takes it too) and its predicate is the GENERATION MARKER, not a directory stat: an absent dir fails it because the marker's path resolves to nothing, and the emptied-in-place shape is the sibling working_set_emptied row. The refusal is what makes the API re-launch with a full hydrate; it does not break a first start, because a 204 hydrate still stamps the marker (writeGenerationGuarded)", "api": ["lifecycle.py:is_working_set_absent_refusal", "via lifecycle.py:StartServer._launch"]},
     {"kind": "StartServer", "precondition": "working_set_emptied", "code": "server_not_found", "message": "working_set_absent.launch", "why": "the guard's predicate is the GENERATION MARKER (exact name .mcsd_generation; '.mcsd_generation-*' temps do not count), not a directory stat (issue #2802): the marker is the Worker's held-claim token -- a 200 hydrate embeds it atomically before the swap-in (issue #917), a 204 stamps it (writeGenerationGuarded), and the Worker declares a held generation only when the stamp landed (issue #2500) -- so a dir emptied in place has lost the claim the skipped hydrate relied on and refuses exactly like an absent one, same phrase, same API replay. A marker-ONLY dir (the 204 nothing-published case) PASSES: the fresh-start boot is the 204 contract, which is why a content predicate ('level.dat present') would be wrong. Residual: a destruction that spares the marker but eats content still boots", "api": ["lifecycle.py:is_working_set_absent_refusal", "via lifecycle.py:StartServer._launch"]},
-    {"kind": "StartServer", "precondition": "marker_only", "code": "ok", "why": "the launch guard's predicate is the GENERATION MARKER (generationMarkerPresent, issue #2802) and this dir holds it, so the launch proceeds: a marker-only dir is what a 204 'nothing published yet' hydrate leaves, and booting a fresh world out of it is that contract (PR #2823). This is where the launch deliberately parts company with the stopped-id snapshot, which refuses the same dir on its content predicate (the SnapshotTrigger row). The same shape is what an out-of-band destruction that spared the marker leaves, and that boots too: the residual the working_set_emptied row records"},
+    {"kind": "StartServer", "precondition": "marker_only", "code": "ok", "why": "the launch guard's predicate is the GENERATION MARKER (generationMarkerPresent, issue #2802) and this dir holds it, so the launch proceeds: a marker-only dir is what a 204 'nothing published yet' hydrate leaves where no dir was before it (one that was keeps the files it held), and booting a fresh world out of it is that contract (PR #2823). This is where the launch deliberately parts company with the stopped-id snapshot, which refuses the same dir on its content predicate (the SnapshotTrigger row). The same shape is what an out-of-band destruction that spared the marker leaves, and that boots too: the residual the working_set_emptied row records"},
     {"kind": "StartServer", "precondition": "command_in_flight", "code": "busy", "api": ["lifecycle.py:StartServer.__call__", "lifecycle.py:StartServer.redispatch_start", "reconciler.py:RunReconcilerTick._run", "command_dispatch.py:_SANITIZED_REASONS"]},
     {"kind": "StartServer", "precondition": "orphan_pending", "code": "busy", "api": ["lifecycle.py:StartServer.__call__", "lifecycle.py:StartServer.redispatch_start", "reconciler.py:RunReconcilerTick._run", "command_dispatch.py:_SANITIZED_REASONS"]},
     {"kind": "StartServer", "precondition": "snapshot_reserve_race", "code": "unaffected", "why": "only handleSnapshot reads the running flag outside a reservation; StartServer takes its state decision in one critical section under mu, so there is no window for a start to slip into"},
@@ -452,7 +437,7 @@
     {"kind": "StopServer", "precondition": "unsafe_path", "code": "unaffected", "why": "StopServer carries no path; its handler never resolves one, so the path axis is not consulted"},
     {"kind": "StopServer", "precondition": "unsafe_server_id", "code": "file_access_denied", "api": "command_failed"},
     {"kind": "StopServer", "precondition": "console_line_too_long", "code": "unaffected", "why": "StopServer carries no console line; only handleServerCommand reads one"},
-    {"kind": "StopServer", "precondition": "rcon_command_dropped", "code": "unaffected", "why": "StopServer's only RCON traffic is the save-off/save-all flush before the stop (issue #1007), which is best-effort: a failed round trip, a dropped one included, is logged and the stop proceeds, so it never decides the answer"},
+    {"kind": "StopServer", "precondition": "rcon_command_dropped", "code": "unaffected", "why": "StopServer sends RCON the save-off/save-all flush before the stop (issue #1007), the server's own stop if that flush fails, and save-on if the stop itself then fails. Each is best-effort, a dropped one included: after a failed flush the driver sends stop, after a failed stop command it sends SIGTERM, and a failed save-on is logged, so none decides the answer"},
     {"kind": "StopServer", "precondition": "server_properties_unreadable", "code": "ok", "why": "the pre-stop save-off/save-all flush (issue #1007) cannot open RCON, so it is skipped with one WARN and the driver falls back to its stop signal and waits while the server's own shutdown save keeps writing, but a server killed after the idle window or at the cap is left with a partial save (issue #3436). The flush is best-effort and never decides the answer, so the stop succeeds and the skipped flush is not surfaced (issue #3347)"},
     {"kind": "StopServer", "precondition": "command_expired", "code": "expired", "api": ["command_dispatch.py:_SANITIZED_REASONS", "stop_dispatch_refusals.py:StopDispatchRefusals.record_refusal"], "why": "nothing was applied, so the refusal is recorded for the reconciler like any other non-BUSY one and the stop intent stands. It is recorded AS expired, so a later running report does not supersede it (issue #3682)"},
     {"kind": "StopServer", "precondition": "untracked_container", "code": "unavailable", "api": ["lifecycle.py:StopServer._stop", "lifecycle.py:StopServer._redispatch_stop", "command_dispatch.py:_SANITIZED_REASONS", "api/servers.py:_SERVICE_UNAVAILABLE_REASONS", "via api/servers.py:_lifecycle_classification", "via api/servers.py:_lifecycle_http_error"], "why": "a stop that finds no tracked instance or orphan first ends what the driver left behind, as a stop's final snapshot does (issue #4053), and answers 'server not running' only once no container of the server may run, which is what the API releases the server on (issue #3923). A container it cannot end, or that the driver cannot rule out, refuses the stop: the API keeps the server assigned, records the refusal, and the reconciler sends the stop again while the server reads neither stopped nor crashed, or, while its Worker is connected, awaits its hydrate (CONTROL_PLANE.md Section 5, issue #4621). The row records it as the final snapshot's UNAVAILABLE refusal, which the same container would draw, so the operator may release the server without the snapshot (issue #4596): a row that reads unknown is sent the stop again, never the snapshot"},
@@ -477,7 +462,7 @@
     {"kind": "RestartServer", "precondition": "unsafe_path", "code": "file_access_denied", "api": "command_failed", "why": "an edits_before_launch path outside the working set (issue #3271) is refused by refuseLaunchEdits before takeRunningReserve, so the running server is not stopped"},
     {"kind": "RestartServer", "precondition": "unsafe_server_id", "code": "file_access_denied", "api": "command_failed"},
     {"kind": "RestartServer", "precondition": "console_line_too_long", "code": "unaffected", "why": "RestartServer carries no console line; only handleServerCommand reads one"},
-    {"kind": "RestartServer", "precondition": "rcon_command_dropped", "code": "unaffected", "why": "RestartServer's only RCON traffic is the save-off/save-all flush on its stop leg (issue #1007), which is best-effort: a failed round trip, a dropped one included, is logged and the restart proceeds, so it never decides the answer"},
+    {"kind": "RestartServer", "precondition": "rcon_command_dropped", "code": "unaffected", "why": "RestartServer sends RCON the save-off/save-all flush on its stop leg (issue #1007), the server's own stop if that flush fails, and save-on if the stop itself then fails. Each is best-effort, a dropped one included: after a failed flush the driver sends stop, after a failed stop command it sends SIGTERM, and a failed save-on is logged, so none decides the answer"},
     {"kind": "RestartServer", "precondition": "server_properties_unreadable", "code": "server_properties_unreadable", "api": ["command_dispatch.py:_SANITIZED_REASONS"], "why": "reached on the RELAUNCH, once the restart's stop confirmed (its flush skipped exactly as StopServer's): the same refusal a start gets, from the same launchReserved, so the server is left down as on the port_conflict/image_missing relaunch rows"},
     {"kind": "RestartServer", "precondition": "command_expired", "code": "expired", "api": ["command_dispatch.py:_SANITIZED_REASONS"]},
     {"kind": "RestartServer", "precondition": "untracked_container", "code": "unaffected", "why": "the manager asks the driver's LeftoverGuard only before it touches a stopped server's working set (hydrate, launch, stopped-id snapshot); a restart needs a tracked running instance, so it answers as under instance_stopped"},

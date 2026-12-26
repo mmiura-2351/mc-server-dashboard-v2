@@ -1,26 +1,24 @@
-"""A stop that withdraws a start's intent after the start's re-read (issue #3739).
+"""A stop that withdraws a start's intent after the start's re-read.
 
-The start re-reads the row just before it sends (issue #3737). Two things still
-got past that re-read: a stop that commits after it and reaches the Worker
-first, and a stop followed by a newer start that put the server back on the same
-Worker. Either way the Worker answered the stop ``SERVER_NOT_FOUND``, the stop
-released the row, and the start then launched an instance nobody owns.
+The start re-reads the row just before it sends. Two things get past that re-read: a
+stop that commits after it and reaches the Worker first, and a stop followed by a newer
+start that put the server back on the same Worker. Either way the Worker answers the
+stop ``SERVER_NOT_FOUND`` and the stop releases the row, so a start sent then would
+launch an instance nobody owns. The count of withdrawn intents closes both.
 
-The same count tells a failed start's revert whether the intent on the row is
-still its own (issue #3741). Before, the revert undid whatever intent it found,
-including a newer start's that had already been sent.
+The same count tells a failed start's revert whether the intent on the row is still its
+own, or a newer start's that has already been sent.
 
-A lifecycle write compares the assignment it read as well as the desired state
-(issue #3792). Before, a stop, a drain or a restart that read the row before a
-failed placement released it wrote the released Worker back, and a write that
-does not own the config wrote back the config it read over a later edit.
+A lifecycle write compares the assignment it read as well as the desired state, so a
+stop, a drain or a restart that read the row before a failed placement released it does
+not write the released Worker back. A write that does not own the config leaves it, and
+so any later edit of it, alone.
 
-A stop convergence owed for a stopped intent released a row on its cached
-observed state (issue #3766): under a start the Worker had not reported on yet,
-and before the write that stopped the row had bumped the count.
+A stop convergence owed for a stopped intent does not trust the row's cached observed
+state while a start may be out that the Worker has not reported on.
 
-A stop refused a start intent no Worker held yet (issue #3815), so an operator
-could not withdraw one whose placement kept failing.
+A stop also withdraws a start intent no Worker holds yet, such as one whose placement
+keeps failing.
 
 Each test runs the real use cases, each with its own unit of work over one shared
 repository and one shared ``StopIntentCounter``, as in production. The competing
@@ -48,6 +46,7 @@ from starlette.requests import Request
 
 from mc_server_dashboard_api.config import DatabaseSettings, Settings
 from mc_server_dashboard_api.dependencies import (
+    get_restore_backup,
     get_set_worker_drain,
     get_snapshot_uploads,
     get_start_server,
@@ -138,6 +137,7 @@ from tests.fleet.fakes import FakeClock as FleetFakeClock
 from tests.fleet.fakes import make_worker
 from tests.servers.contract_table import worker_message, worker_status
 from tests.servers.fakes import (
+    FakeBackupArchiveStore,
     FakeClock,
     FakeControlPlane,
     FakeFileStore,
@@ -284,9 +284,7 @@ class _CommitLandsThenRaises(FakeUnitOfWork):
     """A unit of work whose ``at``-th commit lands, then raises ``error``.
 
     That is an ambiguous commit: a lost response raises a database error, and a
-    task cancelled at the same await raises ``CancelledError``. A client
-    disconnect does not cancel it on the shipped server stack unless the handler
-    reads the request body (issue #3950).
+    task cancelled at the same await raises ``CancelledError``.
     """
 
     def __init__(
@@ -633,12 +631,11 @@ class _World:
 
 
 async def test_a_stop_that_lands_during_the_re_read_keeps_the_start_unsent() -> None:
-    # The window #3737 left open: the stop commits once the start's re-read has
-    # taken the row, and is sent first. The Worker answers it SERVER_NOT_FOUND and
-    # the stop releases the row, so a start sent now would run under (stopped,
-    # unassigned). The start sees the bump instead and sends nothing. Nor does it
-    # clear the row's mark, since the row is no longer its own, so the release
-    # takes no snapshot (issue #3890).
+    # The stop commits once the start's re-read has taken the row, and is sent first.
+    # The Worker answers it SERVER_NOT_FOUND and the stop releases the row, so a start
+    # sent now would run under (stopped, unassigned). The start sees the bump instead
+    # and sends nothing. Nor does it clear the row's mark, since the row is no longer
+    # its own, so the release takes no snapshot.
     world = _World()
 
     async def stop() -> None:
@@ -663,7 +660,7 @@ async def test_a_re_sent_start_sees_a_stop_that_was_waiting_on_its_write() -> No
     # start would follow the stop out. The bump follows the commit, so it is seen.
     # The re-send marked the row before its hydrate, which landed, so the mark
     # stays: the re-send does not clear the mark of a row no longer its own, and
-    # the release takes no snapshot, as after a user start (issue #4024).
+    # the release takes no snapshot, as after a user start.
     world = _World(desired=DesiredState.RUNNING, assigned=True)
     write = asyncio.Event()
     world.repo.pause_next_flip = write
@@ -706,15 +703,13 @@ class _StopDuringTheWait(FakeStoreGenerationReader):
 
 
 async def test_a_stop_during_a_re_sent_starts_wait_takes_its_final_snapshot() -> None:
-    # Issue #4024. The re-sent start marked the row before its wait for the
-    # Worker's uploads, and an operator's stop commits during the wait and is
-    # sent. The start then answers the conflict without sending its hydrate, so
-    # the Worker's working set is as it was, and the start puts the mark back.
-    # The stop, whose answer comes after that, takes the final snapshot it would
-    # have taken without the start. Had its answer come first, it would have
-    # found the mark and taken none. The stop runs a second later, so its flip
-    # stamps the row anew, and the start knows the row by the stamp the stop's
-    # bump recorded.
+    # The re-sent start marked the row before its wait for the Worker's uploads, and an
+    # operator's stop commits during the wait and is sent. The start then answers the
+    # conflict without sending its hydrate, so the Worker's working set is as it was,
+    # and the start puts the mark back. The stop, whose answer comes after that, takes
+    # the final snapshot it would have taken without the start. The stop runs a second
+    # later, so its flip stamps the row anew, and the start knows the row by the stamp
+    # the stop's bump recorded.
     world = _World(desired=DesiredState.RUNNING, assigned=True)
     world.cp.hold_stop_answer = asyncio.Event()
     stops: list[asyncio.Task[Server]] = []
@@ -750,7 +745,7 @@ async def test_a_stop_during_a_re_sent_starts_wait_takes_its_final_snapshot() ->
 
 
 async def test_a_drain_during_a_re_sent_starts_wait_leaves_the_final_snapshot() -> None:
-    # Issue #4024. A drain of the Worker withdraws the re-sent start's intent
+    # A drain of the Worker withdraws the re-sent start's intent
     # during its wait, a second later, so its flip stamps the row anew. The start
     # answers the conflict without sending its hydrate, and finds the row by the
     # stamp the drain's bump recorded, so it puts the mark back. The stop sent
@@ -780,11 +775,11 @@ async def test_a_drain_during_a_re_sent_starts_wait_leaves_the_final_snapshot() 
 
 
 async def test_a_stop_after_a_re_sent_starts_hydrate_takes_no_final_snapshot() -> None:
-    # Issue #4024. The same stop, but it commits once the re-sent start's hydrate
-    # has landed, as the start re-reads the row before it sends. The start
-    # answers the conflict, and its hydrate may have replaced the Worker's
-    # working set, so it leaves its mark: the stop, whose answer comes after
-    # that, takes no final snapshot, as after a user start.
+    # The same stop, but it commits once the re-sent start's hydrate has landed, as the
+    # start re-reads the row before it sends. The start answers the conflict, and its
+    # hydrate may have replaced the Worker's working set, so it leaves its mark: the
+    # stop, whose answer comes after that, takes no final snapshot, as after a user
+    # start.
     world = _World(desired=DesiredState.RUNNING, assigned=True)
     world.cp.hold_stop_answer = asyncio.Event()
     stops: list[asyncio.Task[Server]] = []
@@ -858,9 +853,9 @@ async def test_a_stop_that_lands_as_the_re_read_closes_keeps_the_start_unsent() 
 
 
 async def test_a_stop_runnable_at_the_compare_is_sent_after_the_start() -> None:
-    # The other branch: the stop is ready to run when the start compares, but it
-    # has not run yet. Nothing between the compare and the enqueue may await, so
-    # the start goes out first, and the stop behind it is a real stop.
+    # The stop is ready to run when the start compares, but it has not run yet. Nothing
+    # between the compare and the enqueue may await, so the start goes out first, and
+    # the stop behind it is a real stop.
     world = _World()
     uow = _ExitRunsHook(servers=world.repo)
     stops: list[asyncio.Task[Server]] = []
@@ -887,7 +882,7 @@ async def test_a_stop_still_waiting_on_the_worker_has_already_bumped() -> None:
     # The stop is on the Worker, which has answered nothing yet, when the start
     # compares. It must have bumped before it was sent: a stop that bumped only on
     # the answer would let the start follow it out. The start clears no mark, so
-    # the release takes no snapshot (issue #3890).
+    # the release takes no snapshot.
     world = _World()
     answer = asyncio.Event()
     world.cp.hold_stop_answer = answer
@@ -922,7 +917,7 @@ async def test_a_stop_whose_commit_landed_but_raised_keeps_the_start_unsent(
     # stopped row, and an operator who retried the stop before the Worker's first
     # report would release the row under it: the retry takes the final snapshot
     # and clears the assignment, and sends no stop. The refused start cleared no
-    # mark, so that retry takes no snapshot (issue #3890).
+    # mark, so that retry takes no snapshot.
     world = _World()
 
     async def ambiguous_stop() -> None:
@@ -985,11 +980,11 @@ _EXIT_FAILS = pytest.mark.parametrize(
 async def test_a_stop_whose_commit_returned_drops_the_load_though_the_exit_fails(
     error: BaseException,
 ) -> None:
-    # Issue #3849. The stop's commit returned, so the row is stopped, and only the
-    # unit of work's exit (its rollback and close) then raises or is cancelled.
-    # The drop of the Worker's load entry stands: it runs as the commit returns,
-    # before that exit (#840). Made after the exit, it was skipped, and the entry
-    # stayed counted for a stopped row until a reconnect rebuild.
+    # The stop's commit returned, so the row is stopped, and only the unit of work's
+    # exit (its rollback and close) then raises or is cancelled. The drop of the
+    # Worker's load entry stands: it runs as the commit returns, before that exit. Made
+    # after the exit, it would be skipped, and the entry would stay counted for a
+    # stopped row until a reconnect rebuild.
     world = _World(desired=DesiredState.RUNNING, assigned=True)
     uow = _ExitRunsHook(servers=world.repo)
 
@@ -1020,9 +1015,8 @@ async def test_a_stop_whose_commit_returned_drops_the_load_though_the_exit_fails
 async def test_a_drain_whose_commit_returned_sheds_the_load_though_the_exit_fails(
     error: BaseException,
 ) -> None:
-    # The drain's form of the stop test above (issue #3849). Its caller used to
-    # shed the load of the ids the drain returned, so an exit that failed after
-    # the commit returned no ids, and nothing was shed.
+    # The drain's form of the stop test above: the load is shed before the exit that
+    # fails, though the drain then returns no ids.
     world = _World(desired=DesiredState.RUNNING, assigned=True)
     other = ServerId(uuid.uuid4())
     world.repo.seed(world.row(other, desired=DesiredState.RUNNING, assigned=True))
@@ -1069,10 +1063,10 @@ async def test_a_re_sent_start_sees_a_drain_that_was_waiting_on_its_commit() -> 
 
 
 async def test_the_working_set_replay_compares_the_count_its_start_read() -> None:
-    # The #2499 replay: the Worker refuses a skip-hydrate start because the working
-    # set is gone, and the start is re-sent with a hydrate. A stop and a newer
-    # start on the same Worker land while the refused start is out. The replay
-    # must compare the count the start read at first, not one read at the replay.
+    # The Worker refuses a skip-hydrate start because the working set is gone, and the
+    # start is re-sent with a hydrate. A stop and a newer start on the same Worker land
+    # while the refused start is out. The replay must compare the count the start read
+    # at first, not one read at the replay.
     world = _World(desired=DesiredState.RUNNING, assigned=True)
     world.cp.record_held_generation(
         worker_id=world.worker, server_id=world.server_id, generation=0
@@ -1095,7 +1089,7 @@ async def test_the_working_set_replay_compares_the_count_its_start_read() -> Non
         )
 
     # The refused start, the stop and its release, then the newer start. The
-    # replay's re-read after its wait for the Worker's uploads (issue #3950)
+    # replay's re-read after its wait for the Worker's uploads
     # finds the count moved, so it sends neither a hydrate nor a start.
     assert world.kinds() == ["start", "stop", "snapshot", "start"]
     assert world.stored() == (DesiredState.RUNNING, world.worker)
@@ -1120,7 +1114,7 @@ async def test_a_start_whose_server_was_re_placed_on_its_worker_is_not_sent() ->
 
     # The first hydrate, the stop and its release, then the newer start. One start.
     # The release takes no snapshot: the first start had not recorded its hydrate
-    # yet, so the row still read awaiting_hydrate (issue #3890).
+    # yet, so the row still read awaiting_hydrate.
     assert world.kinds() == ["hydrate", "stop", "hydrate", "start"]
     assert world.stored() == (DesiredState.RUNNING, world.worker)
     assert world.cp.live == {world.server_id}
@@ -1144,7 +1138,7 @@ async def test_a_start_reads_the_counter_before_its_own_commit() -> None:
         await start(community_id=world.community, server_id=world.server_id)
 
     # All inside the first start's commit: the stop and its release, then the newer
-    # start. The release takes no snapshot (issue #3890): nothing had hydrated, so
+    # start. The release takes no snapshot: nothing had hydrated, so
     # the Worker's scratch is whatever it held before, which the row's mark cannot
     # tell from a stale leftover. The first start then skips its hydrate (the newer
     # one's hydrate left the Worker holding the store's generation) and sends
@@ -1174,7 +1168,7 @@ async def test_a_placement_reads_the_counter_before_its_own_commit() -> None:
         )
 
     # The release takes no snapshot, as above. The placement would hydrate, but
-    # its re-read after the wait for the Worker's uploads (issue #3950) finds the
+    # its re-read after the wait for the Worker's uploads finds the
     # count moved, so it sends nothing.
     assert world.kinds() == ["stop", "hydrate", "start"]
     assert world.stored() == (DesiredState.RUNNING, world.worker)
@@ -1298,9 +1292,8 @@ async def _fails(world: _World, kind: str, uow: FakeUnitOfWork | None = None) ->
 @_REVERTS
 async def test_a_failed_revert_does_not_hold_back_a_newer_start(kind: str) -> None:
     # F hydrates; a stop releases its row, and start A places it on the same Worker
-    # again. F's hydrate then fails while A re-reads. The intent is A's now, so
-    # F's revert leaves it alone and adds nothing to the count: A's start goes
-    # out. (Before issue #3741 F undid A's intent, and only its bump held A back.)
+    # again. F's hydrate then fails while A re-reads. The intent is A's now, so F's
+    # revert leaves it alone and adds nothing to the count: A's start goes out.
     world = _seeded(kind)
     f_hydrating = asyncio.Event()
     f_fails = asyncio.Event()
@@ -1333,12 +1326,12 @@ async def test_a_failed_revert_does_not_hold_back_a_newer_start(kind: str) -> No
 async def test_a_failed_revert_leaves_a_newer_start_on_its_worker_alone(
     kind: str,
 ) -> None:
-    # Issue #3741. While F hydrates, a stop releases the row, and a newer start
-    # puts it back on the same Worker and sends its start. F's hydrate then fails.
-    # The row reads desired=running on F's Worker, as F left it; only the count
-    # shows the intent is not F's. Undoing it would leave the instance just
-    # started under a stopped or unassigned row, and F's decrement would drop the
-    # newer start's entry from the Worker's placement load.
+    # While F hydrates, a stop releases the row, and a newer start puts it back on the
+    # same Worker and sends its start. F's hydrate then fails. The row reads
+    # desired=running on F's Worker, as F left it; only the count shows the intent is
+    # not F's. Undoing it would leave the instance just started under a stopped or
+    # unassigned row, and F's decrement would drop the newer start's entry from the
+    # Worker's placement load.
     world = _seeded(kind)
 
     async def stop_and_restart_then_fail() -> CommandOutcome:
@@ -1395,8 +1388,8 @@ async def test_a_failed_revert_leaves_a_newer_start_on_another_worker_alone(
 async def test_a_failed_revert_with_nothing_in_between_undoes_its_own_intent(
     kind: str, reverted: DesiredState
 ) -> None:
-    # Nothing came between: the intent is F's own, so F undoes it as before. A
-    # start reverts to stopped; a placement only gives up its assignment.
+    # Nothing came between: the intent is F's own, so F undoes it. A start reverts to
+    # stopped; a placement only gives up its assignment.
     world = _seeded(kind)
 
     async def fail() -> CommandOutcome:
@@ -1520,11 +1513,11 @@ async def test_a_start_queued_behind_a_revert_reads_the_count_after_it(
 async def test_a_start_cancelled_while_it_waits_for_the_lock_releases_its_slot(
     kind: str, untouched: DesiredState
 ) -> None:
-    # A start reserves its slot on the Worker when it places the server, and asks
-    # for the start-intent lock only then. A start cancelled during that wait (a
-    # client disconnect) must release the reservation, or the slot leaks for
-    # good: an intent that never committed is in no tally a reconnect rebuilds
-    # from (issue #778). The lock must not stay held by the cancelled start.
+    # A start reserves its slot on the Worker when it places the server, and asks for
+    # the start-intent lock only then. A start cancelled during that wait must release
+    # the reservation, or the slot leaks for good: an intent that never committed is in
+    # no tally a reconnect rebuilds from. The lock must not stay held by the cancelled
+    # start.
     world = _seeded(kind)
     lock = _intent_lock(world)
     holder = _Holder(world)
@@ -1688,12 +1681,11 @@ async def test_a_revert_whose_commit_returned_drops_the_load_though_the_exit_fai
     error: BaseException,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # The revert's commit returned, so the row is released, and only the unit of
-    # work's exit (its rollback and close) then raises or is cancelled. The drop
-    # of the start's load entry stands: it runs before that exit, as the start's
-    # own confirm does (#840). Made after the exit, it would be skipped, and the
-    # entry would stay counted on the Worker for a released row until a reconnect
-    # rebuild.
+    # The revert's commit returned, so the row is released, and only the unit of work's
+    # exit (its rollback and close) then raises or is cancelled. The drop of the start's
+    # load entry stands: it runs before that exit, as the start's own confirm does. Made
+    # after the exit, it would be skipped, and the entry would stay counted on the
+    # Worker for a released row until a reconnect rebuild.
     world = _seeded(kind)
     uow = _ExitRunsHook(servers=world.repo)
     use_case = world.start_server(uow)
@@ -1831,12 +1823,12 @@ async def test_a_start_that_lost_its_intent_answers_the_conflict_untouched() -> 
     assert world.cp.decremented == []
 
 
-# Issue #3792: a stop, a drain or a restart reads the row as a placement left
-# it, (running, W), and waits just before its write. The placement's hydrate then
-# fails and its ``_unassign`` releases W; with ``re-placed``, a newer placement
-# then puts the server on another Worker and starts it there. The write compares
-# the assignment it read, so it matches nothing, and the row, the placement load
-# and the count stay as the later writes left them.
+# A stop, a drain or a restart reads the row as a placement left it, (running, W), and
+# waits just before its write. The placement's hydrate then fails and its ``_unassign``
+# releases W; with ``re-placed``, a newer placement then puts the server on another
+# Worker and starts it there. The write compares the assignment it read, so it matches
+# nothing, and the row, the placement load and the count stay as the later writes left
+# them.
 _LATER_WRITES = pytest.mark.parametrize("then", ["unassigned", "re-placed"])
 
 
@@ -1851,7 +1843,7 @@ async def _write_straddles_a_failed_placement(
     """Run ``write`` up to its compare-and-set, then fail a placement under it.
 
     With ``at_lock``, the write waits at the start-intent lock instead, which a
-    drain takes after its read and before its compare-and-set (issue #3854).
+    drain takes after its read and before its compare-and-set.
 
     Returns the write's task, released from its wait but not yet awaited.
     """
@@ -1895,9 +1887,9 @@ def _owner_after(then: str, elsewhere: WorkerId) -> WorkerId | None:
 async def test_a_stop_that_read_the_row_before_a_placement_undo_conflicts(
     then: str,
 ) -> None:
-    # On main the stop wrote (stopped, W) over the released row, decremented W a
-    # second time and sent W a stop; with ``re-placed`` it also took the row off
-    # the Worker the server now runs on.
+    # Without the assignment compare, the stop would write (stopped, W) over the
+    # released row, decrement W a second time and send W a stop; with ``re-placed`` it
+    # would also take the row off the Worker the server runs on.
     world = _seeded("placement")
     elsewhere = WorkerId(uuid.uuid4())
     other = _Worker(place_to=elsewhere)
@@ -1939,8 +1931,8 @@ async def test_a_drain_that_read_the_row_before_a_placement_undo_skips_it(
 async def test_a_restart_that_read_the_row_before_a_placement_undo_conflicts(
     then: str,
 ) -> None:
-    # On main the restart wrote W back onto the released row, with no load entry
-    # and no bump, and restarted a server W does not run.
+    # Without the assignment compare, the restart would write W back onto the released
+    # row, with no load entry and no bump, and restart a server W does not run.
     world = _seeded("placement")
     elsewhere = WorkerId(uuid.uuid4())
     other = _Worker(place_to=elsewhere)
@@ -2010,8 +2002,8 @@ async def test_a_stop_or_restart_keeps_a_config_edit_made_after_its_read(
     async def edit_after_the_next_read() -> None:
         world.repo.after_next_read = edit
 
-    # A stop reads the row twice, for its community check (issue #4077) and
-    # then for the flip it writes; the edit lands after the second.
+    # A stop reads the row twice, for its community check and then for the flip it
+    # writes; the edit lands after the second.
     world.repo.after_next_read = edit_after_the_next_read if writer == "stop" else edit
 
     await (world.stop() if writer == "stop" else world.restart())
@@ -2052,12 +2044,10 @@ async def test_a_revert_keeps_a_config_edit_made_after_its_read(kind: str) -> No
     assert _kept_the_edit(world)
 
 
-# Issue #3766: a stop convergence owed for a row whose intent is already stopped,
-# run at once by an operator stop (issue #3491). For a row that reads
-# observed=stopped or crashed, that convergence used to take the final snapshot and
-# release the row, trusting the cached state. It did so under a start the Worker
-# had not reported on yet, and before the write that stopped the row had moved the
-# count.
+# A stop convergence owed for a row whose intent is already stopped, run at once by an
+# operator stop. For a row that reads observed=stopped or crashed, the convergence takes
+# the final snapshot and releases the row, but the cached state does not show a start
+# the Worker has not reported on yet.
 
 
 def _launches_then(world: _World, *writes: Hook) -> None:
@@ -2103,12 +2093,11 @@ async def _withdraw_raising(
 async def test_an_operator_stop_after_a_silent_withdrawal_stops_the_launching_start(
     withdrawal: str,
 ) -> None:
-    # The issue's sequence. The start is out, and a drain, or a stop whose commit
-    # lands but raises, withdraws its intent after it compared. Neither sends a
-    # stop. The operator then stops the (stopped, stopped, W) row. Its convergence
-    # used to release the row under the launching instance. It now sends a stop,
-    # which the Worker runs behind the start, as a real stop, forced if the
-    # operator asked for that.
+    # The start is out, and a drain, or a stop whose commit lands but raises, withdraws
+    # its intent after it compared. Neither sends a stop. The operator then stops the
+    # (stopped, stopped, W) row. Its convergence sends a stop rather than release the
+    # row under the launching instance, and the Worker runs it behind the start, as a
+    # real stop, forced if the operator asked for that.
     world = _World()
 
     async def withdraw() -> None:
@@ -2190,10 +2179,10 @@ async def test_a_release_leaves_a_row_the_worker_reported_on_since_its_read() ->
 async def test_a_stopping_release_leaves_a_row_the_worker_reported_on_since_its_read() -> (  # noqa: E501 - the name the issue fixes
     None
 ):
-    # Issue #3850: the same compare on the release of a row read stopping, with
-    # the Worker gone. It reconnects once the convergence has read the row, and
-    # reports running before the release, which used to win on its later stamp
-    # and release the row under the running instance as unknown.
+    # The same compare on the release of a row read stopping, with the Worker gone. It
+    # reconnects once the convergence has read the row, and reports running before the
+    # release, which would otherwise win on its later stamp and release the row under
+    # the running instance as unknown.
     world = _World(assigned=True, observed=ObservedState.STOPPING)
     world.repo.by_id[world.server_id].observed_at = _NOW
     world.cp._connected[world.worker] = False
@@ -2232,7 +2221,7 @@ async def _withdrawal_not_yet_visible(world: _World, withdrawal: str) -> Hook:
     """Cancel a write's commit before its flip lands; return what lands it.
 
     The commit raises, cancelled, while the flip is still unreadable to other
-    sessions, so the write's bump comes first (comment 1 on issue #3766).
+    sessions, so the write's bump comes first.
     """
 
     world.repo.stage_flips = True
@@ -2248,10 +2237,10 @@ async def _withdrawal_not_yet_visible(world: _World, withdrawal: str) -> Hook:
 async def test_a_re_sent_start_out_before_its_withdrawal_was_visible_is_stopped(
     withdrawal: str,
 ) -> None:
-    # Comment 1 on #3766: the cancelled commit's bump came before its flip was
-    # readable. A re-send that read the count in that gap, and the row before the
-    # flip landed, is not held back, and goes out under the stopped row. The
-    # operator stop owed for that row sends a stop behind it.
+    # The cancelled commit's bump came before its flip was readable. A re-send that read
+    # the count in that gap, and the row before the flip landed, is not held back, and
+    # goes out under the stopped row. The operator stop owed for that row sends a stop
+    # behind it.
     world = _World(
         desired=DesiredState.RUNNING, assigned=True, observed=ObservedState.STOPPED
     )
@@ -2332,16 +2321,13 @@ async def test_a_re_sent_start_that_compares_during_the_owed_stop_is_not_sent(
 async def test_a_drain_still_committing_cannot_let_a_failed_start_undo_a_newer_one(
     observed: ObservedState,
 ) -> None:
-    # Comment 2 on #3766, #3791's interaction. Start A hydrates. A drain's flip has
-    # landed, but its commit has not returned, so it has not bumped. An operator
-    # stop of the drained row runs its convergence and releases the row. A newer
-    # start B then read the count, which nothing had moved since A read it, and
-    # placed the server on the same Worker. A's hydrate then failed, and A's revert
-    # found the count and the row as A had left them, and undid B's intent under
-    # B's instance. The convergence now withdraws the intent itself before it
-    # releases, so B reads a newer count and A's revert leaves B alone. B also
-    # waits for the drain's start-intent lock until the drain has bumped and
-    # dropped A's load (issue #3854), so B runs as a task.
+    # Start A hydrates. A drain's flip has landed, but its commit has not returned, so
+    # it has not bumped. An operator stop of the drained row runs its convergence and
+    # releases the row. A newer start B then places the server on the same Worker, and
+    # A's hydrate fails. The convergence withdraws the intent itself before it releases,
+    # so B reads a newer count and A's revert leaves B alone. B also waits for the
+    # drain's start-intent lock until the drain has bumped and dropped A's load, so B
+    # runs as a task.
     world = _seeded("start")
     world.repo.by_id[world.server_id].observed_state = observed
     drain_uow = _CommitLandsThenWaits(servers=world.repo, at=1)
@@ -2371,20 +2357,17 @@ async def test_a_drain_still_committing_cannot_let_a_failed_start_undo_a_newer_o
 
     assert world.stored() == (DesiredState.RUNNING, world.worker)
     assert world.cp.live == {world.server_id}
-    # A's confirm, the drain's drop of it, and B's confirm. A's revert drops
-    # nothing.
+    # A's confirm, the drain's drop of it, and B's confirm.
     assert world.cp.load == ["confirm", "drop", "confirm"]
 
 
 async def test_a_drain_returning_while_a_newer_start_hydrates_leaves_it_alone() -> None:
-    # Issue #3854 item 4. A drain's flip has landed, but its commit has not
-    # returned. An operator stop of the drained row runs its convergence and
-    # releases the row, and a newer start B places it on the same Worker. The
-    # drain then returned while B hydrated: its bump moved the count B had read,
-    # so B answered 409 and waited for the reconciler, and its decrement dropped
-    # B's load entry. The drain now holds the server's start-intent lock through
-    # its commit, bump and decrement, so B reads the count and confirms its load
-    # only after them.
+    # A drain's flip has landed, but its commit has not returned. An operator stop of
+    # the drained row runs its convergence and releases the row, and a newer start B
+    # places it on the same Worker. The drain holds the server's start-intent lock
+    # through its commit, bump and decrement, so B reads the count and confirms its load
+    # only after them: the drain's bump cannot hold B back, nor its decrement drop B's
+    # load entry.
     world = _World(desired=DesiredState.RUNNING, assigned=True)
     world.intent_lock = _IntentLock()
     drain_uow = _CommitLandsThenWaits(servers=world.repo, at=1)
@@ -2417,7 +2400,7 @@ async def test_an_owed_stop_after_a_start_that_left_nothing_running_releases(
 ) -> None:
     # The stop sent behind a start finds nothing when the Worker refused the start,
     # or its instance has crashed since. The Worker answers SERVER_NOT_FOUND, and
-    # the row is released as before, a crash still reading crashed.
+    # the row is released, a crash still reading crashed.
     world = _World()
 
     async def drain() -> None:
@@ -2454,9 +2437,9 @@ async def test_an_owed_stop_after_a_start_that_left_nothing_running_releases(
 
 async def test_an_owed_stop_on_a_disconnected_worker_releases_without_a_stop() -> None:
     # A stop cannot reach a Worker whose session has ended, and the session's end
-    # discarded every command still queued on it. The row is released as before,
-    # with the exposure the release of an unknown row on a disconnected Worker
-    # already accepts: a start that had begun may still be running there.
+    # discarded every command still queued on it. The row is released, with the exposure
+    # the release of an unknown row on a disconnected Worker already accepts: a start
+    # that had begun may still be running there.
     world = _World()
 
     async def disconnect() -> None:
@@ -2482,11 +2465,10 @@ async def test_an_owed_stop_on_a_disconnected_worker_releases_without_a_stop() -
 async def test_a_stop_run_behind_the_start_leaves_a_later_release_plain(
     stop: str, answer: str
 ) -> None:
-    # A stop the Worker ran behind the start has stopped it, or found it gone:
-    # the stop that withdrew the intent, or the one an operator stop owed after a
-    # drain. A release still owed after that stop (its final snapshot timed out
-    # here) is the plain one again: the final snapshot and the release, with no
-    # second stop.
+    # A stop the Worker ran behind the start has stopped it, or found it gone: the stop
+    # that withdrew the intent, or the one an operator stop owed after a drain. A
+    # release still owed after that stop (its final snapshot timed out here) is the
+    # plain one: the final snapshot and the release, with no second stop.
     world = _World()
     await world.start()
     if answer == "not-found":
@@ -2552,7 +2534,7 @@ async def test_a_convergence_that_finds_the_row_started_again_withdraws_nothing(
     assert world.intents.current(world.server_id) == count
 
 
-# Issue #3815: a start intent no Worker holds yet, (running, unassigned), while
+# A start intent no Worker holds yet, (running, unassigned), while
 # the reconciler retries its placement. A stop of it commits desired=stopped
 # with the compare-and-set and the bump of any stop, and sends nothing: there is
 # no Worker to tell and no placement load to drop. A placement racing the stop
@@ -2801,6 +2783,7 @@ async def test_the_http_start_stop_and_drain_share_the_app_counter() -> None:
     app.state.final_snapshot_session_ends = FinalSnapshotSessionEnds()
     app.state.stop_convergence = StopConvergenceGuard()
     app.state.worker_drain_locks = WorkerDrainLocks()
+    app.state.plugin_facts = None
     app.state.settings = Settings(database=DatabaseSettings(url="postgresql://x/y"))
     app.state.listener_started_at = _NOW
     request = Request(scope={"type": "http", "app": app})
@@ -2816,6 +2799,11 @@ async def test_the_http_start_stop_and_drain_share_the_app_counter() -> None:
             ensure_jar=object(),  # type: ignore[arg-type]
             file_store=FakeFileStore(),
             recorder=recorder,
+            restore_backup=get_restore_backup(
+                request,
+                backup_store=FakeBackupArchiveStore(),
+                file_store=FakeFileStore(),
+            ),
         )
         stop = get_stop_server(request, control_plane=FakeControlPlane())
         drain = get_set_worker_drain(
@@ -2826,26 +2814,23 @@ async def test_the_http_start_stop_and_drain_share_the_app_counter() -> None:
 
     assert start.stop_intents is app.state.stop_intents
     assert start.start_intent_lock is app.state.start_intent_lock
-    # An adoption is recorded where the route records the start (issue #4004).
+    # An adoption is recorded where the route records the start.
     assert start.audit is recorder
-    # The start waits for uploads in the count the data plane keeps (issue #3950).
+    # The start waits for uploads in the count the data plane keeps.
     assert isinstance(start.store_generation, StorageGenerationReader)
     assert start.store_generation.uploads is get_snapshot_uploads(request)
     assert stop.stop_intents is app.state.stop_intents
-    # Shared with every release, which forgets it (issue #4152).
+    # Shared with every release, which forgets it.
     assert stop.unannounced_refusals is app.state.unannounced_refusals
-    # The operator stop's reconnect window (issue #3966).
+    # The operator stop's reconnect window.
     assert (stop.listener_started_at, stop.grace_seconds) == (
         _NOW,
         app.state.settings.reconciler.grace_seconds,
     )
     assert isinstance(drain.stopper, ServersAssignedServerStopper)
     assert drain.stopper.stop_servers.stop_intents is app.state.stop_intents
-    # The drain holds the starts' lock through its commit (issue #3854).
+    # The drain holds the starts' lock through its commit.
     assert drain.stopper.stop_servers.start_intent_lock is app.state.start_intent_lock
-
-
-# --- an older start and a newer placement's mark (issue #3890, r2 finding 1) --
 
 
 _KEEP_CODES = [
@@ -2920,7 +2905,6 @@ async def test_an_older_start_leaves_a_newer_placements_mark(precondition: str) 
 async def test_an_older_start_after_a_stale_clear_leaves_a_newer_placements_mark() -> (
     None
 ):
-    # The r2 review's chain, with no task stalled by the test:
     # 1. Start T1 places the server on the Worker; its hydrate is in flight.
     # 2. The operator's stop waits behind that hydrate, and its request is
     #    cancelled. The row reads (stopped, stopped, assigned, marked).

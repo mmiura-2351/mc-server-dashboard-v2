@@ -1,14 +1,8 @@
 """audit: audit_log
 
-Creates the ``audit_log`` table exactly per docs/app/DATABASE.md Section 9: the
-activity trail (FR-AUD-1) -- actor, Community, operation, target, outcome,
-timestamp -- written fire-after-commit, must-not-raise (FR-AUD-2). ``actor_id``,
-``community_id``, and ``target_id`` are plain nullable UUIDs with **no foreign
-keys**: soft references, by design, so the row outlives the entities it describes
-(Section 9, "No foreign keys on purpose"). ``outcome`` is the CHECK-constrained
-``success`` / ``denied`` / ``error`` enum. Three indexes back the member-scoped
-``(community_id, created_at)``, per-actor ``(actor_id, created_at)``, and
-platform-admin ``(created_at)`` query paths (FR-AUD-3). Append-only.
+Creates the ``audit_log`` table (FR-AUD-1). ``actor_id``, ``community_id`` and
+``target_id`` have no foreign keys, so a row outlives what it describes
+(DATABASE.md Section 9).
 
 Revision ID: 0007_audit_log
 Revises: 0006_backups
@@ -33,7 +27,6 @@ def upgrade() -> None:
     op.create_table(
         "audit_log",
         sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
-        # No FKs: soft references so the trail outlives its subjects (Section 9).
         sa.Column("actor_id", postgresql.UUID(as_uuid=True), nullable=True),
         sa.Column("community_id", postgresql.UUID(as_uuid=True), nullable=True),
         sa.Column("operation", sa.String(), nullable=False),
@@ -47,19 +40,19 @@ def upgrade() -> None:
             name="ck_audit_log_outcome",
         ),
     )
-    # Member-scoped, Community-bounded queries (FR-AUD-3).
+    # For a community's trail (FR-AUD-3).
     op.create_index(
         "ix_audit_log_community_id_created_at",
         "audit_log",
         ["community_id", "created_at"],
     )
-    # "What did this user do" (FR-AUD-3).
+    # For one user's actions (FR-AUD-3).
     op.create_index(
         "ix_audit_log_actor_id_created_at",
         "audit_log",
         ["actor_id", "created_at"],
     )
-    # The platform-admin global view (FR-AUD-3).
+    # For the platform admin's view of every community (FR-AUD-3).
     op.create_index(
         "ix_audit_log_created_at",
         "audit_log",

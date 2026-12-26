@@ -1,9 +1,7 @@
 /**
- * Tests for the dependency/compatibility validation checklist (issue #1307).
- *
- * Renders the plugins tab with a mocked API returning installed plugins and a
- * validation payload, and asserts the checklist surfaces each finding kind (or
- * the all-clear message when none).
+ * Tests for the plugins tab, with a mocked API. The first ones cover the
+ * dependency/compatibility validation checklist: it shows each finding kind, or
+ * the all-clear message when there is none.
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -59,7 +57,7 @@ vi.mock("../api/client.ts", async () => {
 });
 
 // Only `downloadFile` is stubbed; the rest of the module stays real so the
-// error classes it exports (`DownloadTooLargeError`) survive the mock (#2359).
+// error class it exports (`DownloadTooLargeError`) survives the mock.
 const mockDownload = vi.hoisted(() => ({ downloadFile: vi.fn() }));
 
 vi.mock("../api/download.ts", async () => {
@@ -205,6 +203,31 @@ describe("ServerPluginsTab validation checklist", () => {
     });
   });
 
+  it("says that only one copy of a dependency is loaded", async () => {
+    mockGets({
+      plugins: [plugin()],
+      validation: {
+        ...EMPTY_VALIDATION,
+        version_unsatisfied: [
+          {
+            mod_id: "sodium",
+            depends_on: "lib",
+            version_range: "<2.0.0",
+            present_version: "1.0.0, 2.0.0",
+            exclusive_ranges: true,
+          },
+        ],
+      },
+    });
+    renderTab();
+
+    expect(
+      await screen.findByText(
+        "Sodium requires lib (<2.0.0). Others require versions outside that range, and only one copy of lib is loaded. Installed: 1.0.0, 2.0.0.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("reports a missing Modrinth catalog dependency by its title", async () => {
     mockGets({
       plugins: [
@@ -294,9 +317,7 @@ describe("ServerPluginsTab validation checklist", () => {
     await waitFor(() => {
       const el = screen.getByText(/Sodium requires Vault/);
       expect(el).toBeInTheDocument();
-      // Must NOT contain empty parentheses.
       expect(el.textContent).not.toContain("()");
-      // Must render without any parenthesized range portion.
       expect(el.textContent).toBe(
         "Sodium requires Vault, which is not installed.",
       );
@@ -369,7 +390,7 @@ describe("ServerPluginsTab validation checklist", () => {
     mockGets({ plugins: [], validation: EMPTY_VALIDATION });
     renderTab();
     await waitFor(() => {
-      // The fabric fixture manages mods, so the empty-state names "mods" (#1320).
+      // The fabric fixture manages mods, so the empty state names "mods".
       expect(screen.getByText("No mods installed.")).toBeInTheDocument();
     });
     expect(
@@ -451,7 +472,7 @@ describe("ServerPluginsTab loader-aware noun (#1320)", () => {
     });
   });
 
-  // The Resolve dialog's conflict line said "plugin" on a mod server (#5039).
+  // The Resolve dialog's conflict line names a mod on a mod server.
   it.each([
     [
       "en",
@@ -594,19 +615,92 @@ describe("ServerPluginsTab side + client modpack (issue #1308)", () => {
     expect(select.value).toBe("client");
   });
 
-  it("posts the side override on change", async () => {
-    mockApi.post.mockResolvedValue({});
+  it("keeps the focus on the side control, held while it is sent (#5874)", async () => {
     mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
+    mockApi.post.mockReturnValue(new Promise(() => {}));
+    renderTab();
+    const side = await screen.findByLabelText(t("plugins.side.label"));
+
+    fireEvent.change(side, { target: { value: "server" } });
+    const apply = screen.getByRole("button", { name: t("plugins.side.apply") });
+    act(() => apply.focus());
+    fireEvent.click(apply);
+    // Apply goes once the side is saved, so the select takes the focus from it.
+    expect(side).toHaveFocus();
+    await waitFor(() => expect(side).toHaveAttribute("aria-disabled", "true"));
+    // The browser takes the focus off a natively disabled control.
+    expect(side).toBeEnabled();
+    // Each opens the list or changes the value, unless it is prevented.
+    expect(fireEvent.mouseDown(side)).toBe(false);
+    expect(fireEvent.keyDown(side, { key: "ArrowDown" })).toBe(false);
+    expect(fireEvent.keyDown(side, { key: "Tab" })).toBe(true);
+  });
+
+  it("posts the chosen side once, on Apply", async () => {
+    mockGets({
+      plugins: [plugin({ side: "both" })],
+      validation: EMPTY_VALIDATION,
+    });
+    mockApi.post.mockImplementation(() => {
+      mockGets({
+        plugins: [plugin({ side: "client" })],
+        validation: EMPTY_VALIDATION,
+      });
+      return Promise.resolve(plugin({ side: "client" }));
+    });
     renderTab();
     const select = await screen.findByLabelText<HTMLSelectElement>("Runs on");
-    const { fireEvent } = await import("@testing-library/react");
+    const name = t("plugins.side.apply");
+    expect(screen.queryByRole("button", { name })).toBeNull();
+
+    // An arrow key on the closed select fires a change, so two of them pass
+    // through Server on the way from Both to Client.
+    fireEvent.change(select, { target: { value: "server" } });
     fireEvent.change(select, { target: { value: "client" } });
-    await waitFor(() => {
-      expect(mockApi.post).toHaveBeenCalledWith(
-        expect.stringContaining("/plugins/p1/side"),
-        { body: JSON.stringify({ side: "client" }) },
-      );
+    // A write on change would have reached the API by now.
+    await act(async () => {});
+    expect(mockApi.post).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name }));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name })).toBeNull(),
+    );
+    expect(select).toHaveValue("client");
+    expect(mockApi.post).toHaveBeenCalledTimes(1);
+    expect(mockApi.post).toHaveBeenCalledWith(
+      expect.stringContaining("/plugins/p1/side"),
+      { body: JSON.stringify({ side: "client" }) },
+    );
+  });
+
+  it("sends one write for a second click on Apply before the list is read again", async () => {
+    mockGets({
+      plugins: [plugin({ side: "both" })],
+      validation: EMPTY_VALIDATION,
     });
+    mockApi.post.mockImplementation(() => {
+      mockApi.get.mockImplementation(() => new Promise(() => {}));
+      return Promise.resolve(plugin({ side: "client" }));
+    });
+    renderTab();
+    const select = await screen.findByLabelText<HTMLSelectElement>("Runs on");
+    fireEvent.change(select, { target: { value: "client" } });
+    const apply = screen.getByRole("button", { name: t("plugins.side.apply") });
+
+    fireEvent.click(apply);
+    await screen.findByText(
+      t("plugins.sideUpdated").replaceAll("{Noun}", "Mod"),
+    );
+    await waitFor(() =>
+      expect(select).not.toHaveAttribute("aria-disabled", "true"),
+    );
+    fireEvent.click(apply);
+    // A second write would have reached the API by now.
+    await act(async () => {});
+
+    expect(mockApi.post).toHaveBeenCalledTimes(1);
+    expect(apply).not.toBeInTheDocument();
+    expect(select).toHaveValue("client");
   });
 
   it("shows the download button when client mods exist and downloads", async () => {
@@ -739,9 +833,51 @@ describe("ServerPluginsTab .mrpack download (#4990)", () => {
       await screen.findByText(t("plugins.error.catalogUnavailable")),
     ).toBeInTheDocument();
     expect(
-      screen.queryByText(t("plugins.error.workerUnavailable")),
+      screen.queryByText(t("plugins.error.generic")),
     ).not.toBeInTheDocument();
   });
+});
+
+describe("ServerPluginsTab client-modpack download with jars missing (#5836)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it.each(["Download client modpack", "Download .mrpack"])(
+    "%s names every mod whose jar is missing, and marks its row",
+    async (label) => {
+      mockDownload.downloadFile.mockRejectedValue(
+        new ApiError(409, {
+          reason: "plugin_jar_missing",
+          plugins: [
+            { id: "p1", display_name: "Sodium" },
+            { id: "p3", display_name: "{noun} $& Menu" },
+          ],
+        }),
+      );
+      mockGets({
+        plugins: [
+          plugin({ side: "client" }),
+          plugin({ id: "p2", display_name: "Lithium", side: "client" }),
+          plugin({ id: "p3", display_name: "{noun} $& Menu", side: "client" }),
+        ],
+        validation: EMPTY_VALIDATION,
+      });
+      renderTab();
+      fireEvent.click(await screen.findByText(label));
+
+      expect(
+        await screen.findByText(/Sodium, \{noun\} \$& Menu/),
+      ).toHaveTextContent(/stored file is missing.*Remove each/);
+      const marked = screen.getAllByText(t("plugins.jarMissing"));
+      expect(
+        marked.map((mark) => mark.closest("td")?.querySelector("strong")),
+      ).toEqual([
+        screen.getByText("Sodium"),
+        screen.getByText("{noun} $& Menu", { selector: "strong" }),
+      ]);
+    },
+  );
 });
 
 describe("ServerPluginsTab client-modpack download that answers 404 (#5102)", () => {
@@ -820,7 +956,6 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
     });
     fireEvent.click(screen.getByText("Resolve dependencies"));
 
-    // The plan modal lists the dep that will be imported from Modrinth.
     await waitFor(() => {
       expect(
         screen.getByText(/fabric-api → fabric-api 0.92.0/),
@@ -833,6 +968,46 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
         expect.stringContaining("/plugins/resolve/apply"),
       );
     });
+  });
+
+  it("sums the plan up in the line that said it was being computed", async () => {
+    mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
+    mockApi.post.mockResolvedValue(RESOLVE_PLAN);
+    renderTab();
+    fireEvent.click(await screen.findByText(t("plugins.resolve.action")));
+    const status = within(screen.getByRole("dialog")).getByRole("status");
+    expect(status).toHaveTextContent(t("plugins.resolve.loading"));
+
+    await waitFor(() =>
+      expect(status).toHaveTextContent(
+        `${t("plugins.resolve.importsHeading")}: 1`,
+      ),
+    );
+    expect(status).toBeInTheDocument();
+  });
+
+  it("moves the focus from Retry to the plan it asked for (#5909)", async () => {
+    mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
+    mockApi.post.mockRejectedValueOnce(new ApiError(502, { reason: "x" }));
+    mockApi.post.mockResolvedValue(RESOLVE_PLAN);
+    renderTab();
+    fireEvent.click(await screen.findByText(t("plugins.resolve.action")));
+    const retry = await screen.findByRole("button", {
+      name: t("plugins.resolve.retry"),
+    });
+    act(() => retry.focus());
+    fireEvent.click(retry);
+    const region = screen.getByRole("group", {
+      name: t("plugins.resolve.plan"),
+    });
+    expect(region).toHaveFocus();
+
+    const heading = await screen.findByRole("heading", {
+      name: t("plugins.resolve.importsHeading"),
+    });
+    expect(region).toHaveFocus();
+    expect(region).toHaveAccessibleName(t("plugins.resolve.plan"));
+    expect(region).toContainElement(heading);
   });
 
   it("refetches the list after an apply a storage outage stopped (#3317)", async () => {
@@ -922,8 +1097,8 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
   });
 
   it("labels a catalog-incompatible block with the project slug", async () => {
-    // A catalog-incompatible block (issue #1318) carries a project_id as its
-    // dep_identifier; the readable label comes from will_import.slug.
+    // A catalog-incompatible block carries a project_id as its dep_identifier;
+    // the readable label comes from will_import.slug.
     mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
     mockApi.post.mockImplementation((url: string) => {
       if (url.endsWith("/plugins/resolve")) {
@@ -966,7 +1141,7 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
   });
 
   // The plans the API gives when fabric-api, which a rival conflicts with,
-  // requires a project (#1304): that entry is blocked as an orphan.
+  // requires a project: that entry is blocked as an orphan.
   const BLOCKED_FABRIC_API = {
     dep_identifier: "fabric-api",
     kind: "manifest",
@@ -1125,6 +1300,141 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
     ).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["needs_server_side", "Installed for the client only"],
+    ["needs_client_side", "Installed for the server only"],
+  ])(
+    "names a plugin that must be put on both sides: %s",
+    async (status, heading) => {
+      mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
+      mockApi.post.mockResolvedValue({
+        entries: ["fabric-api", "P7dR8mSH"].map((dep_identifier) => ({
+          dep_identifier,
+          required_range: "",
+          status,
+          will_import: null,
+          depth: 0,
+          required_by: null,
+          blocked: false,
+          disabled_providers: [],
+          client_providers:
+            status === "needs_server_side" ? ["Fabric API"] : [],
+          server_providers:
+            status === "needs_client_side" ? ["Fabric API"] : [],
+        })),
+        validation: EMPTY_VALIDATION,
+      });
+      renderTab();
+
+      fireEvent.click(await screen.findByText("Resolve dependencies"));
+
+      expect(await screen.findByText(heading)).toBeInTheDocument();
+      expect(
+        screen.getAllByText("Fabric API — set Runs on to Both in the list."),
+      ).toHaveLength(1);
+      expect(
+        screen.queryByText(t("plugins.resolve.nothing")),
+      ).not.toBeInTheDocument();
+    },
+  );
+
+  it("shows the range of a requirer no version meets beside the import", async () => {
+    mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
+    const entry = {
+      dep_identifier: "fabric-api",
+      kind: "manifest",
+      depth: 0,
+      required_by: null,
+      blocked: false,
+      conflicting: false,
+      disabled_providers: [],
+      client_providers: [],
+      out_of_range_providers: [],
+    };
+    mockApi.post.mockResolvedValue({
+      entries: [
+        {
+          ...entry,
+          required_range: ">=0.90.0",
+          status: "needs_import",
+          will_import: {
+            project_id: "P7dR8mSH",
+            version_id: "v1",
+            slug: "fabric-api",
+            version_number: "0.92.0",
+          },
+        },
+        {
+          ...entry,
+          required_range: "<0.1.0",
+          status: "unresolvable",
+          will_import: null,
+        },
+        {
+          ...entry,
+          dep_identifier: "lib",
+          required_range: "<2.0.0 & >=3.0.0",
+          status: "unresolvable",
+          will_import: null,
+          exclusive_ranges: true,
+        },
+      ],
+      validation: EMPTY_VALIDATION,
+    });
+    renderTab();
+
+    fireEvent.click(await screen.findByText("Resolve dependencies"));
+
+    expect(
+      await screen.findByText(
+        "fabric-api (<0.1.0) — no Modrinth version can be installed to meet it.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("fabric-api → fabric-api 0.92.0"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "lib (<2.0.0 & >=3.0.0) — these ranges exclude each other: no one version meets them all.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("names an installed copy at a version outside the range", async () => {
+    mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
+    mockApi.post.mockResolvedValue({
+      entries: [
+        {
+          dep_identifier: "fabric-api",
+          kind: "manifest",
+          required_range: ">=0.90.0",
+          status: "needs_other_version",
+          will_import: null,
+          depth: 0,
+          required_by: null,
+          blocked: false,
+          conflicting: false,
+          disabled_providers: [],
+          client_providers: [],
+          out_of_range_providers: ["Fabric API"],
+        },
+      ],
+      validation: EMPTY_VALIDATION,
+    });
+    renderTab();
+
+    fireEvent.click(await screen.findByText("Resolve dependencies"));
+
+    expect(
+      await screen.findByText(
+        "Fabric API — fabric-api must be >=0.90.0. Update or replace it in the list.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(t("plugins.resolve.nothing")),
+    ).not.toBeInTheDocument();
+  });
+
   it("labels each row of an id the plan holds in both kinds (#5019)", async () => {
     // A jar declares project P7dR8mSH's id as a manifest dependency, which
     // no Modrinth version meets, and another plugin's catalog dependency on
@@ -1176,7 +1486,7 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "P7dR8mSH (JAR dependency) — no compatible Modrinth version found.",
+        "P7dR8mSH (JAR dependency) — no Modrinth version can be installed to meet it.",
       ),
     ).toBeInTheDocument();
   });
@@ -1197,7 +1507,7 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
 
     const dialog = screen.getByRole("dialog");
     expect(
-      await within(dialog).findByText(t("plugins.error.generic")),
+      await within(dialog).findByText(t("plugins.error.catalogUpstreamFailed")),
     ).toBeInTheDocument();
     expect(
       within(dialog).queryByText(t("plugins.resolve.nothing")),
@@ -1238,11 +1548,9 @@ describe("ServerPluginsTab Paper: no side column, no download button (issue #134
     await waitFor(() => {
       expect(screen.getByText("Sodium")).toBeInTheDocument();
     });
-    // The Side column header should not be rendered.
     expect(
       screen.queryByText("Runs on", { selector: "th" }),
     ).not.toBeInTheDocument();
-    // The Side select should not be rendered.
     expect(screen.queryByLabelText("Runs on")).not.toBeInTheDocument();
   });
 
@@ -1315,7 +1623,7 @@ describe("ServerPluginsTab error presentation glue", () => {
     ).toBeInTheDocument();
   });
 
-  // The user can rename the file they uploaded (#3988).
+  // The user can rename the file they uploaded.
   it("tells a refused upload's file name to rename the file", async () => {
     await triggerUploadError(new ApiError(422, { reason: "invalid_filename" }));
 
@@ -1342,9 +1650,9 @@ describe("ServerPluginsTab error presentation glue", () => {
   });
 });
 
-// A stop holds its Worker until the final snapshot settles, and the API
-// refuses every plugin change until the release (409 server_assigned, #3998):
-// the changes are held, with the reason (#4003).
+// A stop holds its Worker until the final snapshot settles, and the API refuses
+// every plugin change until the release (409 server_assigned): the changes are
+// held, with the reason.
 describe("ServerPluginsTab a stopped server its Worker still holds", () => {
   const held = { assigned_worker_id: "worker-a" };
 
@@ -1389,7 +1697,7 @@ describe("ServerPluginsTab a stopped server its Worker still holds", () => {
     ).not.toBeInTheDocument();
   });
 
-  // A refusal hold has no bound, so the notice names the refusal (#4057).
+  // A refusal hold has no bound, so the notice names the refusal.
   it("names the refusal a held server is held for", async () => {
     mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
     render(
@@ -1500,6 +1808,66 @@ describe("ServerPluginsTab a stopped server its Worker still holds", () => {
   });
 });
 
+describe("ServerPluginsTab after a change was answered (#5614)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  /** From now on no read answers. Returns the ends of the paths of the reads sent,
+   * sorted. */
+  function holdReads(): () => string[] {
+    const sent: string[] = [];
+    mockApi.get.mockImplementation((url: string) => {
+      sent.push(url.split("/").at(-1) ?? "");
+      return new Promise(() => {});
+    });
+    return () => [...sent].sort();
+  }
+
+  it.each([
+    { action: "plugins.enable", enabled: true, after: "plugins.disable" },
+    { action: "plugins.disable", enabled: false, after: "plugins.enable" },
+  ] as const)(
+    "shows the answer to $action at once, and reads the list and the validation once",
+    async ({ action, enabled, after }) => {
+      const before = plugin({ enabled: !enabled });
+      const other = plugin({ id: "p2", display_name: "Lithium", enabled });
+      mockGets({ plugins: [before, other], validation: EMPTY_VALIDATION });
+      mockApi.post.mockResolvedValue({ ...before, enabled });
+      renderTab();
+      await screen.findByText(t("plugins.validation.ok"));
+      const sent = holdReads();
+      fireEvent.click(screen.getByRole("button", { name: t(action) }));
+
+      await waitFor(() => {
+        const buttons = screen.getAllByRole("button", { name: t(after) });
+        expect(buttons).toHaveLength(2);
+        for (const button of buttons) {
+          expect(button).toBeEnabled();
+        }
+      });
+      expect(sent()).toEqual(["plugins", "validate"]);
+    },
+  );
+
+  it("sends each read once after a remove", async () => {
+    mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
+    mockApi.delete.mockResolvedValue(undefined);
+    renderTab();
+    await screen.findByText(t("plugins.validation.ok"));
+    const sent = holdReads();
+    fireEvent.click(screen.getByRole("button", { name: t("plugins.remove") }));
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: t("plugins.removeDialog.confirm"),
+      }),
+    );
+
+    await screen.findByText(t("plugins.removed").replaceAll("{Noun}", "Mod"));
+    expect(sent()).toEqual(["plugins", "updates", "validate"]);
+  });
+});
+
 describe("ServerPluginsTab missing jar over a committed change (#3437)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -1559,6 +1927,9 @@ describe("ServerPluginsTab missing jar over a committed change (#3437)", () => {
     renderTab();
     const select = await screen.findByLabelText<HTMLSelectElement>("Runs on");
     fireEvent.change(select, { target: { value: "server" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("plugins.side.apply") }),
+    );
 
     expect(
       await screen.findByText(
@@ -1573,11 +1944,11 @@ describe("ServerPluginsTab missing jar over a committed change (#3437)", () => {
   });
 });
 
-// An enable or disable puts the jar's file at a new name: it moves the file,
-// or writes it from the cache when the working set lacks it. A file, folder or
-// symlink at that name that is not a copy of the jar refuses either with 409
+// An enable or disable moves the jar's file to a new name, or writes it there
+// from the cache when the working set lacks it. A file, folder or symlink at
+// that name that is not a copy of the jar refuses either with 409
 // destination_exists, and a symlink there that points out of the server's files
-// with 422 invalid_path (#4419, #4680).
+// with 422 invalid_path.
 describe("ServerPluginsTab an enable or disable something is in the way of", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -1618,7 +1989,7 @@ describe("ServerPluginsTab an enable or disable something is in the way of", () 
   );
 });
 
-// Another member removed it first (#4530).
+// Another member removed it first.
 describe("ServerPluginsTab a plugin the API no longer has", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -1698,7 +2069,6 @@ describe("Modrinth modal: popular mods on initial open (issue #1351)", () => {
       expect(screen.getByText("Sodium")).toBeInTheDocument();
     });
 
-    // Open the Modrinth browse modal.
     fireEvent.click(screen.getByText("Browse Modrinth"));
 
     // The popular results should appear without typing anything.
@@ -1710,6 +2080,163 @@ describe("Modrinth modal: popular mods on initial open (issue #1351)", () => {
       expect(hits.length).toBeGreaterThanOrEqual(2);
     });
   });
+});
+
+describe("ServerPluginsTab announces what a read found (#5891)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("says how a search ended in the line that said it was loading", async () => {
+    mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
+    const listed = mockApi.get.getMockImplementation();
+    const hit = { project_id: "P", title: "Lithium", downloads: 1 };
+    mockApi.get.mockImplementation((url: string) => {
+      if (!url.includes("/catalog/search")) {
+        return listed?.(url);
+      }
+      if (url.includes("q=down")) {
+        return Promise.reject(
+          new ApiError(502, { reason: "catalog_upstream_failed" }),
+        );
+      }
+      return Promise.resolve({
+        hits: url.includes("q=zzzz") ? [] : [{ ...hit, icon_url: null }],
+      });
+    });
+    renderTab();
+    fireEvent.click(await screen.findByText(t("plugins.browse")));
+    const dialog = within(screen.getByRole("dialog"));
+    const status = dialog.getByRole("status");
+    expect(status).toHaveTextContent(/^Loading/);
+    const search = (value: string) =>
+      fireEvent.change(dialog.getByRole("textbox"), { target: { value } });
+
+    const found = t("plugins.search.count", { count: 1 });
+    await waitFor(() => expect(status).toHaveTextContent(found));
+    const popular = status.firstChild;
+
+    // The same count for another search is a new line, so it is announced.
+    search("lith");
+    await waitFor(() => expect(status.firstChild).not.toBe(popular));
+    await waitFor(() => expect(status).toHaveTextContent(found));
+
+    search("zzzz");
+    await waitFor(() =>
+      expect(status).toHaveTextContent(t("plugins.search.empty")),
+    );
+    expect(status).toBeInTheDocument();
+
+    search("down");
+    expect(await dialog.findByRole("alert")).toHaveTextContent(
+      t("plugins.error.catalogUpstreamFailed"),
+    );
+  });
+});
+
+describe("ServerPluginsTab reads that fail (#5732)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const DEPENDENCIES = [
+    "the dependencies",
+    /\/dependencies$/,
+    ["plugins.dependencies"],
+  ] as const;
+  const SEARCH = [
+    "the catalog search",
+    /\/catalog\/search/,
+    ["plugins.browse"],
+  ] as const;
+  const PROJECT = [
+    "a project",
+    /\/catalog\/projects\//,
+    ["plugins.browse", "Lithium"],
+  ] as const;
+  const PLAN = [
+    "the plan",
+    /\/plugins\/resolve$/,
+    ["plugins.resolve.action"],
+  ] as const;
+
+  // Opens the read that `path` serves, which fails with `error`.
+  async function openFailing(
+    path: RegExp,
+    clicks: readonly (
+      | "plugins.dependencies"
+      | "plugins.browse"
+      | "plugins.resolve.action"
+      | "Lithium"
+    )[],
+    error: ApiError,
+  ) {
+    mockGets({
+      plugins: [plugin({ source: "modrinth" })],
+      validation: EMPTY_VALIDATION,
+    });
+    const listed = mockApi.get.getMockImplementation();
+    const answer = (url: string) => {
+      if (path.test(url)) {
+        return Promise.reject(error);
+      }
+      return url.includes("/catalog/search")
+        ? Promise.resolve({
+            hits: [
+              {
+                project_id: "P",
+                title: "Lithium",
+                icon_url: null,
+                downloads: 1,
+              },
+            ],
+          })
+        : listed?.(url);
+    };
+    mockApi.get.mockImplementation(answer);
+    mockApi.post.mockImplementation(answer);
+    renderTab();
+    for (const click of clicks) {
+      const name = click === "Lithium" ? /Lithium/ : t(click);
+      fireEvent.click(await screen.findByRole("button", { name }));
+    }
+  }
+
+  it.each([DEPENDENCIES, SEARCH, PROJECT])(
+    "names Modrinth where %s would show",
+    async (_read, path, clicks) => {
+      await openFailing(
+        path,
+        clicks,
+        new ApiError(502, { reason: "catalog_upstream_failed" }),
+      );
+
+      expect(
+        await screen.findByText(t("plugins.error.catalogUpstreamFailed"), {
+          selector: ".field-error",
+        }),
+      ).toBeInTheDocument();
+    },
+  );
+
+  // Those routes name no plugin, so their 404 is about the server.
+  it.each([SEARCH, PROJECT, PLAN])(
+    "says that the server is gone where %s would show",
+    async (_read, path, clicks) => {
+      await openFailing(
+        path,
+        clicks,
+        new ApiError(404, { reason: "not_found" }),
+      );
+
+      expect(
+        await screen.findByText(t("plugins.error.serverNotFound"), {
+          selector: ".field-error",
+        }),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/not found/)).toBeNull();
+    },
+  );
 });
 
 describe("Modrinth modal: installed version indicator (issue #1350)", () => {
@@ -1820,7 +2347,6 @@ describe("Modrinth modal: installed version indicator (issue #1350)", () => {
     });
     fireEvent.click(screen.getByText("Browse Modrinth"));
 
-    // Click the search result to view versions.
     await waitFor(() => {
       expect(screen.getByText("Rendering engine")).toBeInTheDocument();
     });
@@ -1834,8 +2360,8 @@ describe("Modrinth modal: installed version indicator (issue #1350)", () => {
     });
   });
 
-  // The catalog install refuses a second version of an installed project
-  // (409 plugin_already_exists), so "Update" takes the row's route (#4783).
+  // The catalog install refuses a second version of an installed project (409
+  // plugin_already_exists), so "Update" takes the row's route.
   it("updates another version of an installed project through the row's update route", async () => {
     const installed = plugin({
       source: "modrinth",
@@ -1878,9 +2404,7 @@ describe("Modrinth modal: installed version indicator (issue #1350)", () => {
       screen.getByText("Rendering engine").closest("button") as HTMLElement,
     );
 
-    // The other version shows "Update" button.
     const update = await waitFor(() => {
-      // Find the Update button in the version list.
       const updateButtons = screen
         .getAllByText("Update")
         .filter((el) => el.tagName === "BUTTON");
@@ -1980,7 +2504,6 @@ describe("Modrinth modal: installed version indicator (issue #1350)", () => {
   });
 
   it("shows 'Install' on versions of a not-installed project", async () => {
-    // No plugin installed for this project.
     mockBrowseAndDetail({
       plugins: [plugin()],
       projectId: "PROJ1",
@@ -2006,19 +2529,16 @@ describe("Modrinth modal: installed version indicator (issue #1350)", () => {
       screen.getByText("Rendering engine").closest("button") as HTMLElement,
     );
 
-    // Version shows "Install" button.
     await waitFor(() => {
       const installButtons = screen
         .getAllByText("Install")
         .filter((el) => el.tagName === "BUTTON");
       expect(installButtons).toHaveLength(1);
     });
-    // No "Installed" badge or "Update" button.
     expect(screen.queryByText("Installed")).not.toBeInTheDocument();
   });
 
-  // The user cannot rename a catalog's file, so the toast does not ask them
-  // to (#3988).
+  // The user cannot rename a catalog's file, so the toast does not ask them to.
   it("tells a refused catalog file name apart from an upload's", async () => {
     mockBrowseAndDetail({
       plugins: [plugin()],
@@ -2137,7 +2657,6 @@ describe("Modrinth modal: simplified version display (issue #1354)", () => {
     });
     fireEvent.click(screen.getByText("Browse Modrinth"));
 
-    // Click the search result to view versions.
     await waitFor(() => {
       expect(screen.getByText("Rendering engine")).toBeInTheDocument();
     });
@@ -2145,7 +2664,6 @@ describe("Modrinth modal: simplified version display (issue #1354)", () => {
       screen.getByText("Rendering engine").closest("button") as HTMLElement,
     );
 
-    // The version number is displayed.
     await waitFor(() => {
       expect(screen.getByText("0.8.12-beta.1")).toBeInTheDocument();
     });
@@ -2183,6 +2701,44 @@ describe("ServerPluginsTab remove confirmation dialog (#1353)", () => {
     ).toBeInTheDocument();
   });
 
+  it("keeps the focus on Remove while it runs, then moves it to the next row (#5874)", async () => {
+    const rows = [
+      plugin({ id: "p1", display_name: "Sodium" }),
+      plugin({ id: "p2", display_name: "Lithium" }),
+    ];
+    mockGets({ plugins: rows, validation: EMPTY_VALIDATION });
+    let answer!: (value: unknown) => void;
+    mockApi.delete.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    renderTab();
+    await screen.findByText("Sodium");
+    const [first, second] = screen.getAllByRole("button", {
+      name: t("plugins.remove"),
+    });
+
+    act(() => first.focus());
+    fireEvent.click(first);
+    const confirm = within(screen.getByRole("dialog")).getByRole("button", {
+      name: t("plugins.removeDialog.confirm"),
+    });
+    act(() => confirm.focus());
+    fireEvent.click(confirm);
+    // The closed dialog hands it back, though the request disabled it.
+    await waitFor(() => expect(first).toHaveAttribute("aria-disabled", "true"));
+    expect(first).toBeEnabled();
+    expect(first).toHaveFocus();
+
+    mockGets({ plugins: rows.slice(1), validation: EMPTY_VALIDATION });
+    await act(async () => answer(undefined));
+    await waitFor(() =>
+      expect(screen.queryByText("Sodium")).not.toBeInTheDocument(),
+    );
+    expect(second).toHaveFocus();
+  });
+
   it("does not call the delete API until confirmed", async () => {
     mockApi.delete.mockResolvedValue({});
     mockGets({
@@ -2197,11 +2753,9 @@ describe("ServerPluginsTab remove confirmation dialog (#1353)", () => {
     await waitFor(() => {
       expect(screen.getByText("Remove Sodium?")).toBeInTheDocument();
     });
-    // API should not have been called yet.
     expect(mockApi.delete).not.toHaveBeenCalled();
-    // Click the destructive "Remove" confirm button in the dialog footer.
-    // It is inside the modal-foot and does NOT have the .sm class (unlike the
-    // table row action button which has .btn.sm.danger).
+    // The dialog's confirm button has no `.sm` class; the row's "Remove" button
+    // has.
     const confirmBtn = screen
       .getAllByText("Remove")
       .find(
@@ -2252,12 +2806,57 @@ describe("ServerPluginsTab dependencies toggle active state (#1357)", () => {
       expect(screen.getByText("Sodium")).toBeInTheDocument();
     });
     const depsBtn = screen.getByText("Dependencies", { selector: "button" });
-    // Initially not active.
     expect(depsBtn.classList.contains("active")).toBe(false);
     fireEvent.click(depsBtn);
-    // After click, should have the active class.
     expect(depsBtn.classList.contains("active")).toBe(true);
   });
+});
+
+describe("ServerPluginsTab Dependencies list", () => {
+  it.each([
+    ["required", true, "required installed", "running"],
+    ["required", false, "required missing", "crashed"],
+    ["incompatible", true, "incompatible installed", "crashed"],
+    ["incompatible", false, "incompatible not installed", "stopped"],
+    ["embedded", false, "included ", null],
+  ])(
+    "shows a dependency of type %s, installed: %s",
+    async (type, installed, text, pill) => {
+      mockGets({ plugins: [], validation: EMPTY_VALIDATION });
+      mockApi.get.mockImplementation((url: string) =>
+        Promise.resolve(
+          url.includes("/dependencies")
+            ? {
+                dependencies: [
+                  {
+                    project_id: "P",
+                    version_id: null,
+                    dependency_type: type,
+                    project_title: "Other mod",
+                    project_slug: "other",
+                    installed,
+                  },
+                ],
+              }
+            : url.endsWith("/plugins/validate")
+              ? EMPTY_VALIDATION
+              : url.endsWith("/plugins/updates")
+                ? { updates: [] }
+                : { plugins: [plugin({ source: "modrinth" })] },
+        ),
+      );
+      renderTab();
+      fireEvent.click(
+        await screen.findByText("Dependencies", { selector: "button" }),
+      );
+
+      const row = (await screen.findByText("Other mod")).closest("li");
+      expect(row?.textContent).toBe(`Other mod ${text}`);
+      expect(row?.querySelector(".pill")?.className ?? null).toBe(
+        pill && `pill ${pill}`,
+      );
+    },
+  );
 });
 
 describe("ServerPluginsTab download button position (#1360)", () => {
@@ -2273,7 +2872,6 @@ describe("ServerPluginsTab download button position (#1360)", () => {
     });
     renderTab();
     const button = await screen.findByText("Download client modpack");
-    // The button should be inside the .plugins-toolbar wrapper (#1360).
     expect(button.closest(".plugins-toolbar")).not.toBeNull();
   });
 });
@@ -2298,7 +2896,6 @@ describe("ServerPluginsTab upload progress (issue #1419)", () => {
       expect(screen.getByText("Sodium")).toBeInTheDocument();
     });
 
-    // Trigger a file upload.
     const input = document.querySelector(
       'input[type="file"]',
     ) as HTMLInputElement;
@@ -2308,15 +2905,12 @@ describe("ServerPluginsTab upload progress (issue #1419)", () => {
     Object.defineProperty(file, "size", { value: 1024 });
     fireEvent.change(input, { target: { files: [file] } });
 
-    // The progress bar should appear.
     await waitFor(() => {
       expect(screen.getByRole("progressbar")).toBeInTheDocument();
     });
 
-    // Resolve the upload.
     resolveUpload({});
 
-    // The progress bar should disappear.
     await waitFor(() => {
       expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
     });
@@ -2324,9 +2918,9 @@ describe("ServerPluginsTab upload progress (issue #1419)", () => {
 
   it("hides the progress bar on upload error", async () => {
     mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
-    // The assertion is reason-agnostic — it only needs the mutation to reject —
-    // so this is the API's generic failure: a 500 always carries
-    // `internal_error` (http_problem.py INTERNAL_ERROR_REASON).
+    // Any rejection of the upload will do, so this is the API's answer to an
+    // unhandled failure: a 500 `internal_error` (http_problem.py
+    // INTERNAL_ERROR_REASON).
     mockPostFormWithProgress.mockRejectedValue(
       new ApiError(500, { reason: "internal_error" }),
     );
@@ -2344,14 +2938,13 @@ describe("ServerPluginsTab upload progress (issue #1419)", () => {
     Object.defineProperty(file, "size", { value: 1024 });
     fireEvent.change(input, { target: { files: [file] } });
 
-    // The progress bar should disappear after the error.
     await waitFor(() => {
       expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
     });
   });
 
-  // Once its body is sent the API installs the jar even if the client goes,
-  // so an abort would only hide the plugin (#5009).
+  // Once its body is sent the API installs the jar even if the client goes, so
+  // an abort would only hide the plugin.
   it("offers Cancel while the body uploads, not once it is all sent (#5009)", async () => {
     resetUploadProgress();
     mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
@@ -2424,7 +3017,7 @@ describe("ServerPluginsTab Bedrock discovery hint (issue #1543)", () => {
         // relay.bedrock_enabled` (core/api/meta.py), so `relay_enabled: true`
         // is the one relay state legal for both values of `bedrockEnabled`.
         // Pinning it keeps the fixture from also asserting "the relay is off"
-        // in the false case, which these tests are not about (issue #2598).
+        // in the false case, which these tests are not about.
         return Promise.resolve(
           meta({ relay_enabled: true, bedrock_enabled: bedrockEnabled }),
         );

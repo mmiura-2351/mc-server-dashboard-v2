@@ -1,18 +1,19 @@
 /**
- * The "View install log" affordance of the crash banner (issue #1093).
+ * The "View install log" affordance of the crash banner.
  *
  * When a Forge or NeoForge server crashed in its supervised install phase, the
  * installer's output is in `logs/forge-install.log` in the working set. This
- * reads it through the ordinary files API — no dedicated endpoint, no
- * streaming — only once the operator opens it, and shows the tail: the log is
- * megabytes of download and patch lines, appended to on every attempt, and the
- * failure is at the end.
+ * reads it through the ordinary files API — no dedicated endpoint, no streaming
+ * — only once the operator opens it, and shows the tail: the log holds one
+ * start's install, every attempt of it, and the failure is at the end. Past
+ * 3 MiB the Worker keeps its start and its latest output, with one line for what
+ * it dropped between them.
  *
- * The files API serves a file only for a server at rest or running (SPEC
- * 6.9). A server that crashed under a running intent is neither, so the read
- * is refused 409 `server_unsettled` until the operator stops it; that, a log
- * that was never written (404) and one past the read cap (413) each get their
- * own line instead of an error.
+ * The files API serves a file only for a server at rest or running
+ * (REQUIREMENTS.md Section 6.9). A server that crashed under a running intent
+ * is neither, so the read is refused 409 `server_unsettled` until the operator
+ * stops it; that, a log that was never written (404) and one past the read cap
+ * (413) each get their own line instead of an error.
  */
 
 import { useQuery } from "@tanstack/react-query";
@@ -22,6 +23,7 @@ import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import { decodeBase64Text } from "./fileText.ts";
+import type { AtRestWriteRefusal } from "./serverState.ts";
 
 type FileContent = components["schemas"]["FileContentResponse"];
 
@@ -65,10 +67,15 @@ export function ForgeInstallLog({
   communityId,
   serverId,
   loader,
+  refusal,
 }: {
   communityId: string;
   serverId: string;
-  /** The loader the log's label names, "Forge" or "NeoForge" (#4986). */
+  /** Why the server is not at rest and released, if it is not. While a stop's
+   * Worker still holds it, the stored copy, which the API reads, is the one from
+   * before the run. */
+  refusal: AtRestWriteRefusal | null;
+  /** The loader the log's label names, "Forge" or "NeoForge". */
   loader: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -86,13 +93,18 @@ export function ForgeInstallLog({
             : "serverDetail.installLog.view",
         )}
       </button>
-      {open && (
-        <InstallLogPanel
-          communityId={communityId}
-          serverId={serverId}
-          loader={loader}
-        />
-      )}
+      {open &&
+        (refusal === "server_assigned" ? (
+          <div>{t("files.heldRead")}</div>
+        ) : (
+          <InstallLogPanel
+            // Read again at the release, also when the page saw no hold.
+            key={refusal}
+            communityId={communityId}
+            serverId={serverId}
+            loader={loader}
+          />
+        ))}
     </div>
   );
 }
@@ -107,7 +119,9 @@ function InstallLogPanel({
   loader: string;
 }) {
   const query = useQuery({
-    queryKey: ["files", "content", communityId, serverId, INSTALL_LOG_PATH],
+    // Not the Files tab's key: while a stop holds the server, that tab reads no
+    // file and drops what it holds from before the run.
+    queryKey: ["files", "install-log", communityId, serverId],
     queryFn: ({ signal }) =>
       api.get(
         `${apiPath(
@@ -116,6 +130,9 @@ function InstallLogPanel({
         )}?path=${encodeURIComponent(INSTALL_LOG_PATH)}` as never,
         { signal },
       ) as Promise<FileContent>,
+    // A closed panel, or one a hold replaced, keeps no log: the next one may be
+    // another run's.
+    gcTime: 0,
     // None of the refusals above changes on a retry.
     retry: false,
   });
@@ -132,7 +149,7 @@ function InstallLogPanel({
     );
   }
   // A failed refetch keeps the log loaded earlier, in the same place so the
-  // view keeps its scroll position, under a banner that says so (#3818).
+  // view keeps its scroll position, under a banner that says so.
   const tail = tailLines(
     decodeBase64Text(query.data.content_base64, {
       path: INSTALL_LOG_PATH,
@@ -160,8 +177,8 @@ function InstallLogPanel({
 }
 
 /**
- * The tail itself, opened at its end, where the failure is (#3285). It scrolls
- * there once, on mount: the log of a finished install does not grow.
+ * The tail itself, opened at its end, where the failure is. It scrolls there
+ * once, on mount: the log of a finished install does not grow.
  */
 function InstallLogView({ text, loader }: { text: string; loader: string }) {
   const ref = useRef<HTMLPreElement>(null);

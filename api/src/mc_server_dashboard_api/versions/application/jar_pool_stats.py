@@ -1,8 +1,7 @@
-"""Read use case for the JAR-pool stats endpoint (issue #286).
+"""Read use case for the JAR-pool stats endpoint.
 
-A thin wrapper over the :class:`JarPool` seam: count + total bytes of the pooled
-JARs, for a platform admin's operational visibility. No GC and no reference count
-(that is #32 / D4) — stats only.
+A thin wrapper over the :class:`JarPool` seam: count + total bytes of the pooled JARs,
+for a platform admin's operational visibility.
 """
 
 from __future__ import annotations

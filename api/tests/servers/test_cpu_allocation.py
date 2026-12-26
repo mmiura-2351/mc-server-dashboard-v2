@@ -1,4 +1,4 @@
-"""Unit tests for the pure per-server CPU-allocation validation (#722).
+"""Unit tests for the pure per-server CPU-allocation validation.
 
 Standard-library-only domain validation: read/validate the per-server CPU
 allocation (millicores) from the config blob, with a loose sanity floor and an
@@ -22,8 +22,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
 
 
 def test_absent_allocation_returns_none() -> None:
-    # Default-unset: no key written, behavior unchanged (the server runs with the
-    # driver's default share, #722).
+    # No key written: the server runs with the driver's default share.
     assert cpu_allocation_from_config({}) is None
 
 

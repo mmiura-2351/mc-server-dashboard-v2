@@ -17,9 +17,10 @@ describe("pluginErrorPresentation", () => {
       "plugins.error.notStopped",
     ],
     [
-      "maps server_unsettled",
+      // A running or crashed server answers this too, so it asks for the stop.
+      "maps server_unsettled to the stop it needs (#5768)",
       new ApiError(409, { reason: "server_unsettled" }),
-      "plugins.error.unsettled",
+      "plugins.error.notStopped",
     ],
     [
       "maps server_busy",
@@ -27,7 +28,7 @@ describe("pluginErrorPresentation", () => {
       "plugins.error.busy",
     ],
     [
-      // A change the stop's Worker still holds the server for (#3998, #4003).
+      // A change the stop's Worker still holds the server for.
       "maps server_assigned",
       new ApiError(409, { reason: "server_assigned" }),
       "common.serverAssigned",
@@ -38,8 +39,8 @@ describe("pluginErrorPresentation", () => {
       "plugins.error.invalidPath",
     ],
     [
-      // A file where the content folder should be (#4233), or anything that is
-      // not the jar at the name its file takes (#4684).
+      // A file where the content folder should be, or anything that is not the
+      // jar at the name its file takes.
       "maps destination_exists",
       new ApiError(409, { reason: "destination_exists" }),
       "plugins.error.inTheWay",
@@ -80,7 +81,12 @@ describe("pluginErrorPresentation", () => {
       "plugins.error.bedrockPortRangeExhausted",
     ],
     [
-      // A 503 that blames no server agent (#3917).
+      "maps seed_failed",
+      new ApiError(503, { reason: "seed_failed" }),
+      "plugins.error.seedFailed",
+    ],
+    [
+      // A 503 that blames no server agent.
       "maps upload_busy",
       new ApiError(503, { reason: "upload_busy" }),
       "plugins.error.uploadBusy",
@@ -106,6 +112,11 @@ describe("pluginErrorPresentation", () => {
       "plugins.error.tooLarge",
     ],
     [
+      "tells a proxy's cap on an upload apart (#5758)",
+      new ApiError(413, undefined),
+      "common.uploadRefusedByProxy",
+    ],
+    [
       "maps a jar refused for want of a credential to the lapsed session",
       new ApiError(413, { reason: "credential_required_for_body" }),
       "login.sessionExpired",
@@ -126,9 +137,14 @@ describe("pluginErrorPresentation", () => {
       "common.lifecycleLockLost",
     ],
     [
-      "maps a reason-less 503 by status",
+      "names the missing jar cache of a storage backend without one (#5730)",
+      new ApiError(503, { reason: "plugin_cache_store_unavailable" }),
+      "plugins.error.noCacheStore",
+    ],
+    [
+      "blames no cause for a 503 it does not know (#5730)",
       new ApiError(503, {}),
-      "plugins.error.workerUnavailable",
+      "plugins.error.generic",
     ],
     [
       "falls back for an unknown reason",
@@ -144,8 +160,8 @@ describe("pluginErrorPresentation", () => {
     expect(pluginErrorPresentation(error, "catalog")).toBe(expected);
   });
 
-  // The jar's file name (#3922): the user can rename an upload, but not a
-  // catalog's file (#3988).
+  // The jar's file name: the user can rename an upload, but not a catalog's
+  // file.
   it.each([
     ["upload", "plugins.error.invalidFilename"],
     ["catalog", "plugins.error.catalogInvalidFilename"],

@@ -1,15 +1,8 @@
-"""HTTP edge for community role management (Section 6.4).
+"""HTTP edge for community role management (REQUIREMENTS.md Section 6.4).
 
-Routes live under ``/communities/{community_id}/roles`` per the established
-convention so ``require_permission`` can read ``community_id`` from the path and
-apply the two-layer check (non-member -> 404 with no existence signal,
-member-without-permission -> 403; Section 6.4). The router is thin: it resolves
-use cases via dependency injection, runs them, and serialises the result.
-
-Permission gating per operation: list/get use ``role:read``;
-create/update/delete use ``role:manage``.
-
-Domain errors are translated to HTTP codes here.
+Routes live under ``/communities/{community_id}/roles`` so ``require_permission``
+can read ``community_id`` from the path and apply the two-layer check (non-member
+-> 404 with no existence signal, member-without-permission -> 403).
 """
 
 from __future__ import annotations
@@ -18,7 +11,7 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from mc_server_dashboard_api.audit.domain import operations as ops
 from mc_server_dashboard_api.audit.domain.events import AuditEvent, Outcome
@@ -40,6 +33,7 @@ from mc_server_dashboard_api.community.domain.errors import (
     PresetRoleNotEditableError,
     RoleAlreadyExistsError,
     RoleNotFoundError,
+    RolePermissionsChangedError,
     UnknownPermissionError,
 )
 from mc_server_dashboard_api.community.domain.value_objects import (
@@ -69,8 +63,23 @@ class CreateRoleRequest(BaseModel):
 
 
 class UpdateRoleRequest(BaseModel):
+    """A new name, a new permission set, or both; what is left out is kept.
+
+    ``permissions`` replaces the whole set, so it needs ``expected_permissions``,
+    the set the caller last read. When the role holds another set by now, the
+    edit is refused (409 ``permissions_changed``) rather than undo the edit that
+    made it so. One without the other is a 422 validation error.
+    """
+
     name: str | None = Field(default=None, min_length=1)
     permissions: list[str] | None = None
+    expected_permissions: list[str] | None = None
+
+    @model_validator(mode="after")
+    def _expected_with_permissions(self) -> "UpdateRoleRequest":
+        if (self.permissions is None) != (self.expected_permissions is None):
+            raise ValueError("provide permissions and expected_permissions together")
+        return self
 
 
 class RoleResponse(BaseModel):
@@ -188,6 +197,11 @@ async def update_role(
                 if body.permissions is None
                 else _parse_permissions(body.permissions)
             ),
+            expected_permissions=(
+                None
+                if body.expected_permissions is None
+                else _parse_permissions(body.expected_permissions)
+            ),
         )
     except RoleNotFoundError as exc:
         raise _not_found() from exc
@@ -195,6 +209,8 @@ async def update_role(
         raise _not_found() from exc
     except PresetRoleNotEditableError as exc:
         raise problem(status.HTTP_409_CONFLICT, "preset_role") from exc
+    except RolePermissionsChangedError as exc:
+        raise problem(status.HTTP_409_CONFLICT, "permissions_changed") from exc
     except RoleAlreadyExistsError as exc:
         raise problem(status.HTTP_409_CONFLICT, "name_taken") from exc
     except InvalidRoleNameError as exc:
@@ -251,7 +267,7 @@ async def delete_role(
 
 def _parse_permissions(raw: list[str]) -> set[Permission]:
     # Shape (<resource>:<action>) only; catalog validation is the use case's job,
-    # surfacing as UnknownPermissionError (caught in the handlers).
+    # surfacing as UnknownPermissionError.
     try:
         return {Permission(code) for code in raw}
     except InvalidPermissionError as exc:
@@ -271,7 +287,7 @@ def _permission_ceiling(exc: PermissionCeilingExceededError) -> ProblemException
 
 
 def _gate_forbidden(exc: GatePermissionMissingError) -> ProblemException:
-    # The gate was revoked after it admitted the caller (#3245): the gate's own
+    # The gate was revoked after it admitted the caller: the gate's own
     # refusal, as it now answers.
     return problem(
         status.HTTP_403_FORBIDDEN,
@@ -281,6 +297,6 @@ def _gate_forbidden(exc: GatePermissionMissingError) -> ProblemException:
 
 
 def _not_found() -> ProblemException:
-    # Keep the no-existence-signal posture (Section 6.4): a role outside this
-    # community or a community that vanished concurrently both 404.
+    # Keep the no-existence-signal posture (REQUIREMENTS.md Section 6.4): a role
+    # outside this community or a community that vanished concurrently both 404.
     return problem(status.HTTP_404_NOT_FOUND, "not_found")

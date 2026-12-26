@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { type ReactNode, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { hardLogout } from "../auth/session.ts";
 import { t } from "../i18n/index.ts";
 import * as focusVisible from "./focusVisible.ts";
 import { Modal } from "./Modal.tsx";
@@ -417,50 +418,59 @@ describe("Toast", () => {
     expect(screen.queryByText("Saved")).not.toBeInTheDocument();
   });
 
-  it("scrolls a raised toast into view", () => {
+  // A stack 100 px high that shows one toast: happy-dom has no layout. The
+  // toast at `index` stands at 100 * index, less what the stack is scrolled by.
+  function layOutStack() {
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: Element) {
+        const zone = this.closest(".toast-zone");
+        const index = [...(zone?.children ?? [])].indexOf(this);
+        const top = index === -1 ? 0 : 100 * index - (zone?.scrollTop ?? 0);
+        return new DOMRect(0, top, 0, 100);
+      },
+    );
+  }
+  function stackScroll() {
+    return document.querySelector(".toast-zone")?.scrollTop;
+  }
+
+  it("scrolls the stack alone to a raised toast (#5874)", () => {
+    layOutStack();
+    // Chromium's next Tab would go on from the element this is called on.
     const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
     renderToasts();
     show("Failed 1", "error");
+    expect(stackScroll()).toBe(0);
     show("Failed 2", "error");
-
-    expect(scroll).toHaveBeenLastCalledWith({ block: "nearest" });
-    expect(scroll.mock.contexts.at(-1)).toBe(
-      screen.getByText("Failed 2").closest(".toast"),
-    );
+    expect(stackScroll()).toBe(100);
 
     show("Failed 1", "error");
-    expect(scroll.mock.contexts.at(-1)).toBe(
-      screen.getByText("Failed 1").closest(".toast"),
-    );
-  });
-
-  it("does not scroll a raised toast into view while keyboard focus is in the stack", () => {
-    keyboardFocus();
-    const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
-    renderToasts();
-    show("Failed 1", "error");
-    act(() => screen.getByRole("button", { name: "Close" }).focus());
-    scroll.mockClear();
-
-    show("Failed 2", "error");
-    show("Failed 1", "error");
-
+    expect(stackScroll()).toBe(0);
     expect(scroll).not.toHaveBeenCalled();
   });
 
-  it("scrolls a raised toast into view while focus a click left is in the stack", () => {
-    pointerFocus();
-    const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+  it("does not scroll a raised toast into view while keyboard focus is in the stack", () => {
+    layOutStack();
+    keyboardFocus();
     renderToasts();
     show("Failed 1", "error");
-    act(() => dismissButton("Failed 1").focus());
-    scroll.mockClear();
+    act(() => screen.getByRole("button", { name: "Close" }).focus());
 
     show("Failed 2", "error");
 
-    expect(scroll.mock.contexts.at(-1)).toBe(
-      screen.getByText("Failed 2").closest(".toast"),
-    );
+    expect(stackScroll()).toBe(0);
+  });
+
+  it("scrolls a raised toast into view while focus a click left is in the stack", () => {
+    layOutStack();
+    pointerFocus();
+    renderToasts();
+    show("Failed 1", "error");
+    act(() => dismissButton("Failed 1").focus());
+
+    show("Failed 2", "error");
+
+    expect(stackScroll()).toBe(100);
   });
 
   it("dismisses only the focused toast on Escape", () => {
@@ -477,7 +487,7 @@ describe("Toast", () => {
   });
 
   // The clock is frozen here, and a fixed Math.random makes an id built from
-  // the time and a random number the same for both toasts (#4365).
+  // the time and a random number the same for both toasts.
   it("dismisses each of two toasts raised in the same millisecond on its own", () => {
     vi.spyOn(Math, "random").mockReturnValue(0.5);
     renderToasts();
@@ -512,7 +522,7 @@ describe("Toast", () => {
     }
   });
 
-  // An Escape that cancels an IME conversion is the IME's (#3993).
+  // An Escape that cancels an IME conversion is the IME's.
   it.each([{ isComposing: true }, { keyCode: 229 }])(
     "leaves the toast up and passes on an Escape the IME is composing with (%o)",
     (composing) => {
@@ -574,7 +584,7 @@ describe("Toast", () => {
     expect(screen.getByText("Failed 4")).toBeInTheDocument();
   });
 
-  // An error the cap drops leaves a marker, so it does not go unseen (#3915).
+  // An error the cap drops leaves a marker, so it does not go unseen.
   it("marks the errors the cap drops until the last error is dismissed", () => {
     renderToasts();
     for (const n of [1, 2, 3, 4, 5]) show(`Failed ${n}`, "error");
@@ -663,8 +673,8 @@ describe("Toast", () => {
     expect(screen.getAllByRole("alert")).toHaveLength(1);
   });
 
-  // A scope names what an error is about, such as a server, so the same
-  // message about two of them stays two toasts (#3862).
+  // A scope names what an error is about, such as a server, so the same message
+  // about two of them stays two toasts.
   it("keeps the same error in different scopes apart", () => {
     renderToasts();
     show("Failed", "error", "s1");
@@ -992,7 +1002,7 @@ describe("Toasts over an open modal", () => {
     );
     show("Failed", "error");
 
-    // Focus that got behind the modal (#3883), then into the stack.
+    // Focus that got behind the modal, then into the stack.
     act(() => screen.getByRole("button", { name: "Behind" }).focus());
     act(() => dismissButton("Failed").focus());
     fireEvent.click(dismissButton("Failed"));
@@ -1031,5 +1041,18 @@ describe("Toasts over an open modal", () => {
     fireEvent.click(dismissButton("Failed"));
 
     expect(document.activeElement).toBe(screen.getByRole("dialog"));
+  });
+});
+
+describe("Toasts at the end of a session (#5586)", () => {
+  it("removes them, and shows the next ones", () => {
+    renderToasts();
+    show("Alice's server failed", "error");
+
+    act(() => hardLogout());
+
+    expect(screen.queryByText("Alice's server failed")).toBeNull();
+    show("Bob's server failed", "error");
+    expect(screen.getByText("Bob's server failed")).toBeInTheDocument();
   });
 });

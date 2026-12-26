@@ -2,8 +2,8 @@
 
 These tests drive the REAL :class:`RetryCachingFetcher` + real catalog adapter over
 a failing fetcher (a cold cache plus a down source) — no fake raising
-``CatalogUnavailableError`` directly. They assert every consumer of the catalog
-boundary sees a typed error rather than a bare ``FetchError`` leaking out as a 500:
+``CatalogUnavailableError`` directly. They assert these consumers of the catalog see a
+typed error rather than a bare ``FetchError`` leaking out as a 500:
 
 - the ``GET /versions/{type}`` endpoint -> 503 ``catalog_unavailable``
 - the start path's ``JarProvisioner`` -> ``JarProvisioningError`` (-> 503
@@ -12,8 +12,8 @@ boundary sees a typed error rather than a bare ``FetchError`` leaking out as a 5
   ``catalog_unavailable`` at the edge)
 
 A 404 on a type's listing URL with a cold cache is the same case for the listing
-and the create path: the source is unusable, not a version unknown (issue #4316).
-So is a 404 on a listing URL that ``resolve`` reads for the start path (#4378).
+and the create path: the source is unusable, not a version unknown.
+So is a 404 on a listing URL that ``resolve`` reads for the start path.
 """
 
 from __future__ import annotations
@@ -79,7 +79,7 @@ def _down_catalog() -> CompositeCatalog:
 
     # ``fail=True`` makes every upstream fetch raise FetchError, so with an empty
     # cache the real RetryCachingFetcher exhausts its budget and must translate the
-    # failure at its choke point.
+    # failure.
     inner = FakeJsonFetcher({}, fail=True)
     fetcher = RetryCachingFetcher(inner=inner, attempts=2, sleep=_no_sleep)
     return CompositeCatalog(
@@ -179,7 +179,7 @@ def test_versions_endpoint_is_503_when_listing_404s_cold_cache(
 def test_versions_endpoint_is_503_when_listing_is_malformed_cold_cache(
     server_type: ServerType,
 ) -> None:
-    # The create validator answers the same case with 503 (issue #4509).
+    # The create validator answers the same case with 503.
     client = _client(_malformed_listing_catalog)
     with client:
         resp = client.get(f"/api/versions/{server_type.value}")

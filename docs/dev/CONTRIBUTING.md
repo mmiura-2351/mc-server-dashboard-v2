@@ -68,6 +68,9 @@ issues to label. An agent never labels an issue the owner did not name.
   `feature/issue-{N}-{slug}` for everything else. One issue per branch.
 - If no issue exists, omit the `issue-{N}-` segment: `fix/{slug}`,
   `chore/{slug}`, `test/{slug}` or `feature/{slug}`.
+- `hotfix/vX.Y.Z` is not a work branch: it is the base that a hotfix's pull
+  request merges into, in place of `main` ([`RELEASING.md`](RELEASING.md)
+  Section 5). The work branch takes a name above.
 
 Development is **worktree-based**: the root checkout stays on `main`, and each
 branch lives in its own worktree
@@ -97,6 +100,10 @@ This points `core.hooksPath` at the checked-in `.githooks/`:
   ([`RELEASING.md`](RELEASING.md) Section 4.3).
 - **post-checkout** keeps the root checkout on `main` (the worktree model,
   Section 3). It stays silent in worktrees; overrides and edge cases are in
+  [`AGENTS.md`](AGENTS.md).
+- **pre-rebase** refuses a rebase in the root checkout that names a branch other
+  than `main`, and tells post-checkout that any other rebase there is starting,
+  so that it leaves the rebase alone. The override and the exception are in
   [`AGENTS.md`](AGENTS.md).
 
 A fresh worktree also needs its dependencies installed once — each worktree

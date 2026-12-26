@@ -1,12 +1,12 @@
-"""Every image the bundled deployment builds is named after its project (#3297).
+"""Every image the bundled deployment builds is named after its project.
 
-Docker image names are global to the daemon: compose scopes containers and
-volumes by project, and ``compose.yaml`` derives its network names from the
-project (#2609), but an ``image:`` literal is the same name in every project. A
-probe stack brought up from this file under another project name
-(``docker compose -p <probe> up --build``, docs/dev/AGENTS.md Section 1)
-therefore rebuilt and retagged the very images the live ``mcsd`` project runs,
-and that project's next container recreation started from the probe's build.
+Docker image names are global to the daemon: compose scopes containers and volumes by
+project, and ``compose.yaml`` derives its network names from the project, but an
+``image:`` literal is the same name in every project. A probe stack brought up from this
+file under another project name (``docker compose -p <probe> up --build``,
+docs/dev/AGENTS.md Section 1) would then rebuild and retag the images the live ``mcsd``
+project runs, and that project's next container recreation would start from the probe's
+build.
 
 Static text parsing, like the other ``compose.yaml`` guards in this suite
 (``test_compose_log_rotation``): the api has no YAML dependency, and

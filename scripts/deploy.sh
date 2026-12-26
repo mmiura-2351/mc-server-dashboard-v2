@@ -43,19 +43,40 @@ fi
 # shellcheck source=scripts/deploy_ref.sh
 . scripts/deploy_ref.sh
 
-# ── 1. Interactive .env setup ────────────────────────────────────────────────
-if [ ! -f .env ]; then
+# Steps 1 to 2b run from the checkout as it stands. Step 2b ends by handing off
+# to the deploy.sh it checked out, on every run: bash reads a script from the
+# file it opened as it goes, so a run that went on would finish with the steps
+# of the revision it moved away from. The hand-off sets MCSD_DEPLOY_CHECKED_OUT
+# to <commit>:<pid>, the commit it moved to and its own PID, which exec keeps.
+# The run it starts finds its own PID there and the commit at HEAD, and starts
+# at step 3, with REF and the rest of the environment as they were.
+#
+# A value with another PID, such as an export or a make variable, is ignored
+# with a warning, and every check runs. Its own PID with another commit at HEAD
+# stops the run instead, since running step 2b again would hand off again.
+checked_out=""
+if [ -n "${MCSD_DEPLOY_CHECKED_OUT:-}" ]; then
+	if [ "${MCSD_DEPLOY_CHECKED_OUT##*:}" != "$$" ]; then
+		echo "deploy: WARNING -- ignoring MCSD_DEPLOY_CHECKED_OUT=${MCSD_DEPLOY_CHECKED_OUT}, which only this script's hand-off sets." >&2
+	elif [ "${MCSD_DEPLOY_CHECKED_OUT%:*}" = "$(git rev-parse HEAD 2> /dev/null)" ]; then
+		checked_out=1
+	else
+		echo "deploy: ERROR -- handed off at ${MCSD_DEPLOY_CHECKED_OUT%:*}, but the checkout is no longer there." >&2
+		exit 1
+	fi
+fi
+
+# 1. Interactive .env setup.
+if [ -z "$checked_out" ] && [ ! -f .env ]; then
 	echo "deploy: .env not found -- starting interactive setup."
 	echo ""
 
-	# --- Auto-generated secrets ---
 	POSTGRES_PASSWORD="$(openssl rand -base64 32)"
 	MCD_API_AUTH__TOKEN__SIGNING_KEY="$(openssl rand -base64 48)"
 	MCD_API_CONTROL__WORKER_CREDENTIAL="$(openssl rand -base64 48)"
 	MCD_API_STORAGE__OBJECT__ACCESS_KEY="$(openssl rand -hex 16)"
 	MCD_API_STORAGE__OBJECT__SECRET_KEY="$(openssl rand -hex 32)"
 
-	# --- Host-specific values (interactive) ---
 	read -rp "MCSD_SCRATCH_DIR [/opt/mcsd/scratch]: " MCSD_SCRATCH_DIR
 	MCSD_SCRATCH_DIR="${MCSD_SCRATCH_DIR:-/opt/mcsd/scratch}"
 
@@ -86,7 +107,6 @@ if [ ! -f .env ]; then
 		COMPOSE_PROFILES="object"
 	fi
 
-	# --- Relay ---
 	MCD_API_RELAY__ENABLED="false"
 	MCD_API_RELAY__CREDENTIAL=""
 	MCD_API_RELAY__BASE_DOMAIN=""
@@ -124,7 +144,6 @@ if [ ! -f .env ]; then
 		MCD_RELAY_TLS_DIR="${input_tls_dir:-/etc/mcsd/relay}"
 	fi
 
-	# --- Cloudflare Tunnel ---
 	CLOUDFLARE_TUNNEL_TOKEN=""
 
 	read -rp "Enable Cloudflare Tunnel? (yes/no) [no]: " TUNNEL_ENABLED
@@ -145,8 +164,7 @@ if [ ! -f .env ]; then
 		fi
 	fi
 
-	# --- Public base URL ---
-	# Prompt after the tunnel section so we can tailor guidance.
+	# Asked after the tunnel section, so the guidance can depend on it.
 	echo ""
 	echo "MCD_API_SERVER__PUBLIC_BASE_URL is the externally reachable origin"
 	echo "for this deployment. Player-facing links (e.g. resource-pack download"
@@ -171,7 +189,6 @@ if [ ! -f .env ]; then
 		MCD_API_SERVER__PUBLIC_BASE_URL="${MCD_API_SERVER__PUBLIC_BASE_URL%/}"
 	fi
 
-	# --- Write .env ---
 	install -m 600 /dev/null .env
 	cat > .env << ENVEOF
 # Environment for the single-host compose deployment.
@@ -221,59 +238,83 @@ ENVEOF
 
 	echo ""
 	echo "deploy: .env written."
-else
+elif [ -z "$checked_out" ]; then
 	echo "deploy: .env exists -- skipping interactive setup."
 fi
 
-# ── 2. Resolve the ref, then preflight ───────────────────────────────────────
-# The rollback guard and the preflight check the commit the ref resolves to, and
-# step 2b moves the checkout to that same commit.
-echo "deploy: fetching and resolving ${ref}..."
-if ! deploy_ref_resolve "$ref"; then
-	echo "deploy: ${deploy_ref_reason}" >&2
-	exit 1
-fi
-target_sha="$deploy_ref_sha"
-
-if ! deploy_ref_check_rollback "$ref" "$target_sha" "$STAMP_FILE"; then
-	echo "deploy: ${deploy_ref_reason}" >&2
-	if [ "${MCSD_ALLOW_ROLLBACK:-}" != "1" ]; then
-		echo "  To deploy it anyway, set MCSD_ALLOW_ROLLBACK=1." >&2
+if [ -z "$checked_out" ]; then
+	# 2. Resolve the ref, then preflight.
+	# The rollback guard and the preflight check the commit the ref resolves
+	# to, and step 2b moves the checkout to that same commit.
+	echo "deploy: fetching and resolving ${ref}..."
+	if ! deploy_ref_resolve "$ref"; then
+		echo "deploy: ${deploy_ref_reason}" >&2
 		exit 1
 	fi
-	echo "deploy: MCSD_ALLOW_ROLLBACK=1 is set -- deploying it anyway." >&2
+	target_sha="$deploy_ref_sha"
+
+	if ! deploy_ref_check_rollback "$ref" "$target_sha" "$STAMP_FILE"; then
+		echo "deploy: ${deploy_ref_reason}" >&2
+		if [ "${MCSD_ALLOW_ROLLBACK:-}" != "1" ]; then
+			echo "  To deploy it anyway, set MCSD_ALLOW_ROLLBACK=1." >&2
+			exit 1
+		fi
+		echo "deploy: MCSD_ALLOW_ROLLBACK=1 is set -- deploying it anyway." >&2
+	fi
+
+	scripts/deploy_preflight.sh "$ref" "$target_sha"
+
+	# 2b. Move the checkout to the ref, and hand off.
+	echo "deploy: checking out ${ref} (${target_sha:0:7})..."
+	if ! deploy_ref_checkout "$target_sha"; then
+		echo "deploy: ${deploy_ref_reason}" >&2
+		exit 1
+	fi
+	MCSD_DEPLOY_CHECKED_OUT="${target_sha}:$$" exec "$repo_root/scripts/deploy.sh" "$@"
 fi
 
-scripts/deploy_preflight.sh "$ref" "$target_sha"
-
-# ── 2b. Move the checkout to the ref ─────────────────────────────────────────
-echo "deploy: checking out ${ref} (${target_sha:0:7})..."
-if ! deploy_ref_checkout "$target_sha"; then
-	echo "deploy: ${deploy_ref_reason}" >&2
-	exit 1
-fi
-
-# ── 3. Build all components (api -> relay -> worker) ─────────────────────────
-# A release's version is its tag; see scripts/update.sh.
+# 3. Build all components (api -> relay -> worker).
+# A release's version is its tag, and main's is never a bare tag; see
+# scripts/update.sh.
 if [ "$ref" = "main" ]; then
-	build_version="$(git describe --tags --always 2>/dev/null || echo 0.0.0-dev)"
+	build_version="$(git describe --tags --always --long 2>/dev/null || echo 0.0.0-dev)"
 else
 	build_version="$ref"
 fi
 # The tags are the names compose.yaml gives these images, which carry the
-# project name (issue #3297).
+# project name.
 project="$(scripts/compose_project.sh)"
 
+# Built under this run's own tags, and moved to :dev only once all three builds
+# have succeeded, so a build that fails leaves every :dev tag where it was. The
+# run's own tags are removed when it exits, except the tag of a build still
+# running when a signal reaches this script alone; see scripts/update.sh.
+run_tag="dev-$$"
+built=()
+remove_run_tags() {
+	if [ "${#built[@]}" -gt 0 ]; then
+		sg docker -c "docker image rm ${built[*]}" > /dev/null || true
+	fi
+}
+trap remove_run_tags EXIT
+
 echo "deploy: building api..."
-sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host -t ${project}-api:dev -f api/Dockerfile ."
+sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=${build_version} -t ${project}-api:${run_tag} -f api/Dockerfile ."
+built+=("${project}-api:${run_tag}")
 
 echo "deploy: building relay..."
-sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=${build_version} -t ${project}-relay:dev ./relay"
+sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=${build_version} -t ${project}-relay:${run_tag} ./relay"
+built+=("${project}-relay:${run_tag}")
 
 echo "deploy: building worker..."
-sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=${build_version} -t ${project}-worker:dev ./worker"
+sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=${build_version} -t ${project}-worker:${run_tag} ./worker"
+built+=("${project}-worker:${run_tag}")
 
-# ── 4. Deploy ─────────────────────────────────────────────────────────────────
+for image in "${built[@]}"; do
+	sg docker -c "docker tag ${image} ${image%:*}:dev"
+done
+
+# 4. Deploy.
 echo "deploy: starting services..."
 head_sha="$(git rev-parse HEAD)"
 if ! sg docker -c "docker compose up -d"; then
@@ -286,10 +327,10 @@ if ! sg docker -c "docker compose up -d"; then
 	exit 1
 fi
 
-# ── 5. Stamp the started revision ────────────────────────────────────────────
+# 5. Stamp the started revision.
 # Before the healthcheck: the containers are running $head_sha either way, and
-# that is the fact update.sh's change detection needs (#2311). The version
-# record goes with it, a release's tag or none; see scripts/update.sh.
+# that is the fact update.sh's change detection needs. The version record goes
+# with it, a release's tag or none; see scripts/update.sh.
 echo "$head_sha" > "$STAMP_FILE"
 if [ "$ref" = "main" ]; then
 	rm -f "$VERSION_FILE"
@@ -298,7 +339,7 @@ else
 fi
 rm -f "$HEALTH_FILE"
 
-# ── 6. Healthcheck ────────────────────────────────────────────────────────────
+# 6. Healthcheck.
 # Where Compose publishes the API, asked on every attempt; see scripts/update.sh.
 echo "deploy: waiting for API healthcheck..."
 ok=0

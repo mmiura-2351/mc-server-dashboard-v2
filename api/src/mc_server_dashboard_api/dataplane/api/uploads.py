@@ -1,4 +1,4 @@
-"""The snapshot uploads in flight, by server and publishing Worker (issue #3950).
+"""The snapshot uploads in flight, by server and publishing Worker.
 
 A Worker's snapshot command can end before the API's commit of its upload does.
 The Worker's transfer deadline or a Worker restart ends the command while the API

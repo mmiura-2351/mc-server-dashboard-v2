@@ -2,7 +2,7 @@
 // instancemanager.Manager owns, and the assertions the test binaries that build
 // Managers make against it: instancemanager's own tests, and the `-tags e2e`
 // suite in worker/test/e2e that drives the same Manager against a real Docker
-// daemon (issues #2777, #2875, #2881).
+// daemon.
 //
 // It is an ordinary package rather than a _test.go file because a _test.go file
 // is visible only to its own package's test binary, and both binaries have to
@@ -30,16 +30,15 @@ import (
 
 // frames names the background goroutines a Manager owns: the ones New and
 // startPumps launch, the metrics pump's teardown watcher, the deleted-scratch
-// reclaim ReclaimDeletedScratches launches (issue #2878), and the save-on
+// reclaim ReclaimDeletedScratches launches, and the save-on
 // restores Close itself launches for the stop brackets still outstanding when the
-// Worker goes down (issue #3166). A goroutine dump
+// Worker goes down. A goroutine dump
 // is the only evidence that says whether they are still there once the manager
-// that started them is gone, which is how issue #2777 was found — the
-// instancemanager package's own test run left ~91k of them behind. The trailing
+// that started them is gone. The trailing
 // "(" is load-bearing: it keeps ".metricsPump(" from also matching
 // ".metricsPump.func1(".
 //
-// Convergers are not listed: PR #2775 already joins them, and orphan_test.go
+// Convergers are not listed: Close joins them, and orphan_test.go
 // pins that directly.
 var frames = []string{
 	"instancemanager.(*Manager).pump(",
@@ -107,11 +106,9 @@ func stacks(dump []byte) string {
 }
 
 // FailIfSurvivors turns the code a finished m.Run() returned into the code its
-// TestMain should exit with, asserting the acceptance criterion of issue #2777
-// on the way: once every test has finished — and with it every t.Cleanup and
-// deferred Close — no goroutine a Manager started may still be running. Before
-// the fix instancemanager's dump held ~30k status pumps, ~30k metrics pumps and
-// their watchers, and one status dispatcher per manager ever built.
+// TestMain should exit with, asserting on the way that once every test has
+// finished — and with it every t.Cleanup and deferred Close — no goroutine a
+// Manager started is still running.
 //
 // It is a package-level check because the leak is: no single test leaks visibly,
 // and the cost (a `-race` run paying for tens of thousands of parked goroutines)

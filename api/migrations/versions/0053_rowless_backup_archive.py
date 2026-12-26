@@ -1,21 +1,15 @@
 """backup: record when the reclaim first saw an archive with no row
 
-Issue #4171 (owner decision of 2026-12-04, option A): the row-less archive
-reclaim counted its grace from the archive's store time. An archive as old as
-its backup that lost its row, to a false NotFound of the dangling-row repair or
-to a database restore, was deleted by the next pass with no window to copy it
-out.
+The reclaim of archives without a backup row deletes one only after a grace. An archive
+can lose its row long after it was stored, so the grace cannot count from its store
+time.
 
-``rowless_backup_archive`` holds one row per archive of a live server that no
-backup row names, with the time a pass first saw it so. The grace counts from
-that time. A pass records each such archive it lists, and removes the server's
-record of every other archive: one a row names again, or one that is gone. Rows
-go with their server (``ON DELETE CASCADE``).
+``rowless_backup_archive`` holds the time a pass first saw each such archive of a live
+server. A pass removes the server's records of every other archive: one that a row names
+again, or one that is gone. Rows go with their server (``ON DELETE CASCADE``).
 
-No backfill: no pass has recorded anything yet, so each archive with no row at
-the upgrade gets the whole grace from the first pass after it.
-
-Downgrade drops the table.
+No backfill: each archive without a row gets the whole grace from the first pass after
+the upgrade.
 
 Revision ID: 0053_rowless_backup_archive
 Revises: 0052_backup_generation

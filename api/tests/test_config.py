@@ -5,12 +5,16 @@ masked in any config dump; a missing required key fails fast at load.
 """
 
 import json
+import os
+import subprocess
+import sys
 from operator import attrgetter
 from pathlib import Path
 from typing import cast
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import make_url
 
 from mc_server_dashboard_api.config import (
     Settings,
@@ -31,8 +35,8 @@ def _section_values(settings: Settings, section: str) -> dict[str, object]:
     )
 
 
-# Each row exercises the same source order for one section. The env value
-# deliberately differs from its TOML value so precedence has an observable pin.
+# The env value deliberately differs from its TOML value so precedence has an
+# observable pin.
 _SECTION_LOADING_CASES = [
     pytest.param(
         "server",
@@ -361,32 +365,28 @@ _SCALAR_INVALID_CASES = [
         "heartbeat_timeout_seconds",
         id="heartbeat-timeout-zero",
     ),
-    # A budget at the 1 s expiry margin leaves nothing to send a command with
-    # (issue #3305).
+    # A budget at the 1 s expiry margin leaves nothing to send a command with.
     pytest.param(
         "control",
         "command_timeout_seconds = 1",
         "command_timeout_seconds",
         id="command-timeout-at-expiry-margin",
     ),
-    # A budget at the 1 s expiry margin leaves nothing to send a command with
-    # (issue #3305).
+    # A budget at the 1 s expiry margin leaves nothing to send a command with.
     pytest.param(
         "control",
         "hydrate_timeout_seconds = 1",
         "hydrate_timeout_seconds",
         id="hydrate-timeout-at-expiry-margin",
     ),
-    # A budget at the 1 s expiry margin leaves nothing to send a command with
-    # (issue #3305).
+    # A budget at the 1 s expiry margin leaves nothing to send a command with.
     pytest.param(
         "control",
         "snapshot_timeout_seconds = 1",
         "snapshot_timeout_seconds",
         id="snapshot-timeout-at-expiry-margin",
     ),
-    # A budget at the 1 s expiry margin leaves nothing to send a command with
-    # (issue #3305).
+    # A budget at the 1 s expiry margin leaves nothing to send a command with.
     pytest.param(
         "control",
         "stop_timeout_seconds = 1",
@@ -455,7 +455,7 @@ _SCALAR_INVALID_CASES = [
         id="zero-default-snapshot-interval",
     ),
     # Above the one-year override maximum the cadence tick's due-time math
-    # overflows on every wake (issue #4940).
+    # overflows on every wake.
     pytest.param(
         "snapshot",
         "default_interval_seconds = 31536001",
@@ -717,8 +717,6 @@ def test_scalar_setting_rejects_invalid_boundary(
     assignment: str,
     field: str,
 ) -> None:
-    # These values would disable a guard, admit an impossible port, or select an
-    # unsupported adapter. Each must fail during loading, before app startup.
     monkeypatch.setenv("MCD_API_DATABASE__URL", "postgresql+asyncpg://u:p@h/db")
     config_file = _write_toml(tmp_path, f"[{section}]\n{assignment}\n")
     with pytest.raises(ValidationError, match=field):
@@ -728,7 +726,6 @@ def test_scalar_setting_rejects_invalid_boundary(
 def test_a_command_timeout_at_the_expiry_margin_names_the_margin(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The operator is told why 1 is refused, not only that it is (issue #3305).
     monkeypatch.setenv("MCD_API_DATABASE__URL", "postgresql+asyncpg://u:p@h/db")
     config_file = _write_toml(tmp_path, "[control]\ncommand_timeout_seconds = 1\n")
     with pytest.raises(ValidationError, match="expiry margin"):
@@ -888,12 +885,101 @@ def test_missing_required_database_url_fails_fast(
 def test_blank_database_url_fails_fast(
     monkeypatch: pytest.MonkeyPatch, blank: str
 ) -> None:
-    # ``database.url`` is required; a blank ``${MCD_API_DATABASE__URL}``
-    # interpolation arrives as "" and passes the presence check but boots an
-    # engine that cannot connect. Reject the blank value at load (#939).
+    # A blank ``${MCD_API_DATABASE__URL}`` interpolation arrives as "", which is present
+    # but gives an engine that cannot connect.
     monkeypatch.setenv("MCD_API_DATABASE__URL", blank)
     with pytest.raises(ValueError, match="url"):
         load_settings(config_file=None)
+
+
+@pytest.mark.parametrize(
+    ("url", "password", "connects_with"),
+    [
+        ("postgresql+asyncpg://mcsd@db:5432/mcsd", "P@ss%41w0rd", "P@ss%41w0rd"),
+        ("postgresql+asyncpg://mcsd@db:5432/mcsd", "Ab+cd/ef==", "Ab+cd/ef=="),
+        ("postgresql+asyncpg://mcsd:own@db:5432/mcsd", "P@ss%41w0rd", "own"),
+        ("postgresql+asyncpg://mcsd@db:5432/mcsd", "", None),
+    ],
+    ids=["reserved_characters", "base64", "url_has_its_own", "blank"],
+)
+def test_database_password_reaches_the_url_as_typed(
+    monkeypatch: pytest.MonkeyPatch,
+    url: str,
+    password: str,
+    connects_with: str | None,
+) -> None:
+    monkeypatch.setenv("MCD_API_DATABASE__URL", url)
+    monkeypatch.setenv("MCD_API_DATABASE__PASSWORD", password)
+
+    connects_to = make_url(load_settings(config_file=None).database.url)
+
+    assert connects_to.password == connects_with
+    assert (connects_to.host, connects_to.port) == ("db", 5432)
+
+
+def test_a_database_password_without_a_user_in_the_url_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MCD_API_DATABASE__URL", "postgresql+asyncpg://db/mcsd")
+    monkeypatch.setenv("MCD_API_DATABASE__PASSWORD", "typed-password")
+
+    with pytest.raises(ValidationError) as caught:
+        load_settings(config_file=None)
+
+    assert describe_settings_error(caught.value) == (
+        "database.url: Value error, must name a user before the host, as in "
+        "user@host, or database.user must be set, when database.password is set "
+        "(1 error)"
+    )
+
+
+def test_a_database_password_with_an_empty_user_in_the_url_is_kept(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MCD_API_DATABASE__URL", "postgresql+asyncpg://@db/mcsd?user=me")
+    monkeypatch.setenv("MCD_API_DATABASE__PASSWORD", "typed-password")
+
+    url = make_url(load_settings(config_file=None).database.url)
+
+    assert (url.password, url.query["user"]) == ("typed-password", "me")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        [sys.executable, "-m", "mc_server_dashboard_api.serve"],
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+    ],
+    ids=["serve", "alembic"],
+)
+@pytest.mark.parametrize(
+    "password",
+    # What follows the ``@`` reads as a host and a port that is not a number, or as a
+    # host and a connect option.
+    ["own@S3ntinel:tail", "own@S3ntinel?tail=x"],
+    ids=["port", "option"],
+)
+def test_a_database_url_that_cannot_be_read_is_refused_without_quoting_it(
+    command: list[str], password: str
+) -> None:
+    url = f"postgresql+asyncpg://mcsd:{password}@127.0.0.1:1/mcsd"
+
+    result = subprocess.run(
+        command,
+        cwd=Path(__file__).parents[1],
+        env={**os.environ, "MCD_API_DATABASE__URL": url},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        timeout=60,
+    )
+
+    assert result.returncode == 1
+    assert result.stdout == (
+        "invalid configuration: database.url: Value error, must be a valid database "
+        "URL: percent-encode the special characters in it, such as an @ in the "
+        "password, or leave the password out and set database.password (1 error)\n"
+    )
 
 
 @pytest.mark.parametrize(
@@ -949,6 +1035,7 @@ def test_relay_values_load_from_environment(monkeypatch: pytest.MonkeyPatch) -> 
 
 _SECRET_PATHS = {
     ("database", "url"),
+    ("database", "password"),
     ("control", "worker_credential"),
     ("control", "tls", "key_file"),
     ("storage", "object", "access_key"),
@@ -989,6 +1076,7 @@ def test_masked_dump_recursively_matches_settings(
     sentinels = ["hunter2pw"]
     if with_secrets:
         secrets = {
+            "MCD_API_DATABASE__PASSWORD": "database-password-sentinel",
             "MCD_API_CONTROL__WORKER_CREDENTIAL": "worker-secret-sentinel",
             "MCD_API_CONTROL__TLS__KEY_FILE": "/private/key-sentinel",
             "MCD_API_STORAGE__OBJECT__ACCESS_KEY": "access-key-sentinel",
@@ -1008,8 +1096,7 @@ def test_masked_dump_recursively_matches_settings(
 def test_reconciler_backoff_max_below_base_is_rejected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # A backoff max below the base would clamp the first retry below its base,
-    # making the cap meaningless; reject the inverted range at load (fail-fast).
+    # A backoff max below the base would clamp the first retry below its base.
     monkeypatch.setenv("MCD_API_DATABASE__URL", "postgresql+asyncpg://u:p@h/db")
     cfg = _write_toml(
         tmp_path,
@@ -1035,9 +1122,9 @@ def test_reconciler_backoff_max_below_slack_floor_is_rejected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # backoff_max_seconds doubles as the expiry slack that keeps crash-loop
-    # damping alive across a slow boot's starting window (#346). A slack below the
+    # damping alive across a slow boot's starting window. A slack below the
     # plausible-boot floor lets a still-diverged server expire and reset its
-    # failure count, re-arming the boot-crash loop, so reject it at load (#353).
+    # failure count, re-arming the boot-crash loop.
     monkeypatch.setenv("MCD_API_DATABASE__URL", "postgresql+asyncpg://u:p@h/db")
     cfg = _write_toml(
         tmp_path,
@@ -1072,8 +1159,7 @@ def test_an_unknown_key_is_described_on_one_escaped_line(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # A quoted TOML key can hold a line break or a terminal escape; an operator
-    # command echoes the key, so it must not start a line or colour the terminal
-    # (issue #3994).
+    # command echoes the key, so it must not start a line or colour the terminal.
     monkeypatch.setenv("MCD_API_DATABASE__URL", "postgresql+asyncpg://u:p@h/db")
     cfg = _write_toml(tmp_path, '[server]\n"a\\nINFO b\\u001b[31m" = 1\n')
     with pytest.raises(ValidationError) as caught:
@@ -1088,8 +1174,8 @@ def test_an_unknown_key_is_described_on_one_escaped_line(
 def test_a_trusted_proxy_that_is_not_an_ip_or_cidr_fails_fast(
     monkeypatch: pytest.MonkeyPatch, entry: str
 ) -> None:
-    # The resolver skipped such an entry on every request, so with no valid
-    # entry left every tunnelled client counted as the proxy (issue #4765).
+    # The resolver would skip such an entry on every request, so with no valid entry
+    # left every tunnelled client would be counted as the proxy.
     monkeypatch.setenv("MCD_API_DATABASE__URL", "postgresql+asyncpg://u:p@h/db")
     monkeypatch.setenv("MCD_API_AUTH__PROXY__TRUSTED_PROXIES", json.dumps([entry]))
     with pytest.raises(ValidationError) as caught:
@@ -1104,9 +1190,9 @@ def test_a_trusted_proxy_that_is_not_an_ip_or_cidr_fails_fast(
 def test_asymmetric_token_algorithm_fails_fast_with_a_clear_reason(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, algorithm: str
 ) -> None:
-    # PyJWT signs these only with the optional ``cryptography`` package, which
-    # the API does not ship; admitting one would boot an API whose first token
-    # issue raises (issue #3327). The error must say what is accepted and why.
+    # PyJWT signs these only with the optional ``cryptography`` package, which the API
+    # does not ship; admitting one would boot an API whose first token issue raises. The
+    # error must say what is accepted and why.
     monkeypatch.setenv("MCD_API_DATABASE__URL", "postgresql+asyncpg://u:p@h/db")
     cfg = _write_toml(tmp_path, f'[auth.token]\nalgorithm = "{algorithm}"\n')
     with pytest.raises(
@@ -1129,8 +1215,7 @@ def test_wrong_symmetric_token_algorithm_does_not_blame_asymmetric_support(
 def test_short_hs256_signing_key_fails_fast(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # An HS256 signing key shorter than 32 bytes is too weak; the loader rejects
-    # it at boot (CONFIGURATION.md Section 5.3, fail-fast).
+    # CONFIGURATION.md Section 5.3.
     monkeypatch.setenv("MCD_API_DATABASE__URL", "postgresql+asyncpg://u:p@h/db")
     monkeypatch.setenv("MCD_API_AUTH__TOKEN__SIGNING_KEY", "x" * 31)
     with pytest.raises(ValidationError, match="signing_key"):
@@ -1146,7 +1231,6 @@ def test_hs256_signing_key_at_32_bytes_is_accepted(
     assert settings.auth.token.signing_key == "x" * 32
 
 
-# --- Cross-field consistency (issue #163) -----------------------------------
 # Pairs that pass their individual field bounds but are semantically
 # inconsistent (e.g. a min above its max). Each validator names both fields and
 # accepts the equal-values boundary where ``<=`` allows it; the access/refresh
@@ -1156,7 +1240,6 @@ def test_hs256_signing_key_at_32_bytes_is_accepted(
 def test_preset_min_length_above_max_fails_fast(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The high preset's 12-char minimum cannot coexist with a max_length of 8.
     monkeypatch.setenv("MCD_API_DATABASE__URL", "postgresql+asyncpg://u:p@h/db")
     cfg = _write_toml(
         tmp_path,
@@ -1169,7 +1252,6 @@ def test_preset_min_length_above_max_fails_fast(
 def test_preset_min_length_equal_to_max_is_accepted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # max_length equal to the preset minimum is a valid fixed-length requirement.
     monkeypatch.setenv("MCD_API_DATABASE__URL", "postgresql+asyncpg://u:p@h/db")
     cfg = _write_toml(
         tmp_path,
@@ -1235,7 +1317,7 @@ def test_database_pool_below_two_connections_fails_fast(
 ) -> None:
     # A lifecycle-locked operation holds the lock on one pooled connection and
     # opens its unit of work on another; a one-connection pool deadlocks it
-    # until ``pool_timeout`` (issue #3536).
+    # until ``pool_timeout``.
     monkeypatch.setenv("MCD_API_DATABASE__URL", "postgresql+asyncpg://u:p@h/db")
     cfg = _write_toml(tmp_path, "[database]\npool_size = 1\nmax_overflow = 0\n")
     with pytest.raises(ValidationError) as excinfo:
@@ -1278,8 +1360,8 @@ def test_token_access_ttl_not_below_refresh_fails_fast(
 def test_token_access_ttl_equal_to_refresh_fails_fast(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Equal lifetimes are rejected too: the refresh token would expire no later
-    # than the access token, defeating the refresh mechanism (strict ``<``).
+    # The refresh token would expire no later than the access token, defeating the
+    # refresh mechanism.
     monkeypatch.setenv("MCD_API_DATABASE__URL", "postgresql+asyncpg://u:p@h/db")
     cfg = _write_toml(
         tmp_path,
@@ -1314,15 +1396,11 @@ def test_ports_start_above_end_fails_fast(
 def test_ports_start_equal_to_end_is_accepted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # A single-port range is valid (start == end): exactly one assignable port.
     monkeypatch.setenv("MCD_API_DATABASE__URL", "postgresql+asyncpg://u:p@h/db")
     cfg = _write_toml(tmp_path, "[ports]\nrange_start = 25565\nrange_end = 25565\n")
     settings = load_settings(config_file=cfg)
     assert settings.ports.range_start == 25565
     assert settings.ports.range_end == 25565
-
-
-# --- Bedrock UDP port window (issue #1541) -----------------------------------
 
 
 def test_bedrock_ports_start_above_end_fails_fast(
@@ -1335,9 +1413,6 @@ def test_bedrock_ports_start_above_end_fails_fast(
     )
     with pytest.raises(ValidationError, match="bedrock_range_start"):
         load_settings(config_file=cfg)
-
-
-# --- [memory_limit] section (issue #1069) ---
 
 
 def test_memory_limit_default_below_floor_fails_fast(
@@ -1373,7 +1448,6 @@ def test_memory_limit_default_above_max_fails_fast(
 def test_memory_limit_default_above_ceiling_without_max_fails_fast(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """default_mb above the 1 TiB ceiling with max_mb unset must fail at startup."""
     monkeypatch.setenv("MCD_API_DATABASE__URL", "postgresql+asyncpg://u:p@h/db")
     cfg = _write_toml(tmp_path, "[memory_limit]\ndefault_mb = 1048577\n")
     with pytest.raises(ValidationError):
@@ -1393,15 +1467,75 @@ def test_memory_limit_default_equal_to_max_is_accepted(
     assert settings.memory_limit.max_mb == 4096
 
 
-# --- server.data_plane_base_url (issue #1549) ---
+@pytest.mark.parametrize(
+    ("section", "key", "value"),
+    [
+        ("server", "public_base_url", "mc.example.com"),
+        ("server", "public_base_url", "http//mc.example.com"),
+        ("server", "public_base_url", "https://mc.example.com/dashboard"),
+        ("server", "public_base_url", "https://mc.example.com:99999"),
+        ("server", "data_plane_base_url", "10.0.0.5:8000"),
+        ("server", "data_plane_base_url", "api:8000"),
+        ("server", "data_plane_base_url", "not a url"),
+        ("relay", "base_domain", "*.mc.example.com"),
+        ("relay", "base_domain", "https://mc.example.com"),
+        ("relay", "base_domain", "mc.example.com:25565"),
+        ("control", "worker_credential", "合言葉"),
+        ("relay", "credential", "pässwörd"),
+    ],
+)
+def test_an_address_or_credential_that_cannot_work_is_refused_by_name(
+    monkeypatch: pytest.MonkeyPatch, section: str, key: str, value: str
+) -> None:
+    monkeypatch.setenv(f"MCD_API_{section}__{key}".upper(), value)
+
+    with pytest.raises(ValidationError) as excinfo:
+        load_settings(None)
+
+    line = describe_settings_error(excinfo.value)
+    assert line.startswith(f"{section}.{key}: ")
+    if "credential" in key:
+        assert value not in line
+
+
+@pytest.mark.parametrize(
+    ("section", "key", "value", "loaded"),
+    [
+        (
+            "server",
+            "public_base_url",
+            "https://mc.example.com/",
+            "https://mc.example.com",
+        ),
+        ("server", "data_plane_base_url", "http://api:8000", "http://api:8000"),
+        (
+            "server",
+            "data_plane_base_url",
+            "http://[fd00::5]:8000",
+            "http://[fd00::5]:8000",
+        ),
+        ("relay", "base_domain", ".mc.example.com", "mc.example.com"),
+        ("relay", "base_domain", "MC.Example.com.", "MC.Example.com"),
+    ],
+)
+def test_an_address_loads_as_an_origin_or_a_bare_hostname(
+    monkeypatch: pytest.MonkeyPatch,
+    section: str,
+    key: str,
+    value: str,
+    loaded: str,
+) -> None:
+    monkeypatch.setenv(f"MCD_API_{section}__{key}".upper(), value)
+
+    settings = getattr(load_settings(None), section)
+
+    assert getattr(settings, key) == loaded
 
 
 def test_effective_data_plane_base_url_falls_back_to_public_base_url(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # A split deployment with no edge proxy sets only public_base_url and never
-    # sets data_plane_base_url; the effective data-plane URL must still resolve
-    # so behavior is unchanged (issue #1549 fix direction).
+    # A split deployment with no edge proxy sets only public_base_url.
     monkeypatch.setenv("MCD_API_DATABASE__URL", "postgresql+asyncpg://u:p@h/db")
     monkeypatch.setenv("MCD_API_SERVER__PUBLIC_BASE_URL", "https://api.example.com")
     settings = load_settings(config_file=None)
@@ -1413,8 +1547,7 @@ def test_effective_data_plane_base_url_overrides_public_base_url(
 ) -> None:
     # A single-host deployment behind a body-size-capped edge proxy (e.g.
     # Cloudflare Tunnel, ~100 MB) sets data_plane_base_url to an internal
-    # address so worker-facing snapshot/hydrate transfers bypass the edge
-    # (issue #1549).
+    # address so worker-facing snapshot/hydrate transfers bypass the edge.
     monkeypatch.setenv("MCD_API_DATABASE__URL", "postgresql+asyncpg://u:p@h/db")
     monkeypatch.setenv("MCD_API_SERVER__PUBLIC_BASE_URL", "https://api.example.com")
     monkeypatch.setenv("MCD_API_SERVER__DATA_PLANE_BASE_URL", "http://api:8000")
@@ -1431,14 +1564,11 @@ def test_effective_data_plane_base_url_none_when_both_unset(
     assert settings.server.effective_data_plane_base_url is None
 
 
-# --- control.restart_timeout_seconds (issue #2774) ---
-
-
 def test_restart_budget_spans_the_stop_leg_and_the_relaunch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # A RestartServer is ONE dispatch carrying the graceful stop leg (the stop
-    # budget's job: flush + docker-stop escalation) followed by the relaunch (what
+    # budget's job: the flush and the stop escalation) followed by the relaunch (what
     # a StartServer dispatch does under the command budget). Its deadline is the
     # sum of the two; either budget alone falls short by the other leg.
     monkeypatch.setenv("MCD_API_DATABASE__URL", "postgresql+asyncpg://u:p@h/db")
@@ -1446,9 +1576,6 @@ def test_restart_budget_spans_the_stop_leg_and_the_relaunch(
     monkeypatch.setenv("MCD_API_CONTROL__COMMAND_TIMEOUT_SECONDS", "45")
     settings = load_settings(config_file=None)
     assert settings.control.restart_timeout_seconds == 345
-
-
-# --- masked_dump completeness (issue #1993) ---
 
 
 def test_storage_sweep_rejects_unknown_key(

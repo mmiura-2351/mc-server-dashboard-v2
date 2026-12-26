@@ -65,8 +65,8 @@ concurrency and feature fit, not scale. The API is a single instance
 (NFR-SCALE-1), but it serves concurrent requests and a long-lived Worker control
 stream that writes observed state (FR-SRV-4) while user requests mutate desired
 state; SQLite's single-writer lock makes that contention awkward. PostgreSQL also
-gives first-class `timestamptz`, native `uuid`, partial/expression indexes (partial
-ones on the refresh-token and schedule paths, an expression one on
+gives first-class `timestamptz`, native `uuid`, partial/expression indexes (a
+partial one on the schedule path, an expression one on
 `lower(username)`), and `ON DELETE` cascade semantics
 the model relies on. The operational cost is one managed process, acceptable at
 this scale and implied in any case by a server-side deployment. Because
@@ -254,13 +254,14 @@ revocation/expiry record.
 | `issued_at` | timestamptz | |
 | `expires_at` | timestamptz | |
 | `revoked_at` | timestamptz nullable | set on logout; non-null ⇒ invalid |
-| `revoked_reason` | text nullable | why revoked (`rotated` / `family` / `logout` / `user_revoked` / `superseded`); null exactly when `revoked_at` is null. **No CHECK constraint** — unlike other enum-like columns (Section 2), this column is a plain `text` validated in application code, a bare `String` column. The null-exactly-when pairing is an application invariant, not a DB constraint |
+| `revoked_reason` | text nullable | why revoked (`rotated` / `rotated_ungraced` (a rotated token of the session that "revoke all other sessions" kept) / `family` (the theft response) / `password_change` / `deactivated` / `logout` / `user_revoked` / `superseded`; a password change or a deactivation before issue #5705 is `family` too); null exactly when `revoked_at` is null. **No CHECK constraint** — unlike other enum-like columns (Section 2), this column is a plain `text` validated in application code, a bare `String` column. The null-exactly-when pairing is an application invariant, not a DB constraint |
 
 Constraints: `UNIQUE(token_hash)`. Index on `(user_id)` for "revoke all sessions",
 and an index on `(chain_id)` for logout and the session endpoints. A token is
 valid iff `revoked_at IS NULL AND expires_at > now()`.
 
-**Expiry sweep.** A lifespan task on every API process deletes the rows whose
+**Expiry sweep.** A lifespan task of the API, run with the control plane
+disabled too, deletes the rows whose
 `expires_at` has passed, revoked or not, once an hour (the first pass within ten
 minutes of start), in batches of 10,000 rows, each in its own transaction. No
 endpoint's answer depends on it: a token past its `expires_at` is an unknown
@@ -306,11 +307,11 @@ Rotations inherit the legacy chain, so the coupling lasts until the user's legac
 sessions end and they sign in afresh; sessions started after the upgrade have
 chains of their own.
 
-`revoked_reason` records the *cause* so the refresh-token reuse grace window
-(AUTH_API.md Section 4) can grace only a `rotated` predecessor (a legitimate
-concurrent refresh / lost-response retry): a `family`- or `logout`-revoked token
-is never re-issued, so an attacker cannot escape a family revoke by re-presenting
-a just-revoked successor inside the window.
+`revoked_reason` records the *cause* so that a refresh (AUTH_API.md Section 4) can
+grace, or past the grace window take for theft, only a `rotated` predecessor; a
+`rotated_ungraced` one is theft at any time. A token revoked for any other cause
+is refused and revokes nothing. It is never re-issued, so an attacker cannot
+escape a revocation by re-presenting a just-revoked successor inside the window.
 
 ---
 
@@ -509,9 +510,9 @@ config, **desired** state, last-known **observed** state, and assigned Worker.
 | `server_type` | text | `vanilla` / `paper` / `fabric` / `forge` / `neoforge` (CHECK enum). All are resolvable by the version catalog (forge and neoforge resolve to the installer JAR — the worker runs `--installServer` on first start) |
 | `config` | jsonb | server configuration blob (properties, JVM args, plus the reserved keys catalogued below) |
 | `game_port` | integer nullable | the Minecraft game port, assigned at create from the configured range (CONFIGURATION.md Section 5.8) and **unique deployment-wide**. Nullable at the schema level only: every API path (create, import) assigns a port, so a row without a tracked port can arise only outside the API (direct SQL); such a row is excluded from the taken-port set, and Postgres treats `NULL`s as distinct so they never collide |
-| `bedrock_port` | integer nullable | the server's public Bedrock **UDP** port, allocated from the dedicated UDP window (CONFIGURATION.md Section 5.8) when Geyser is detected among the server's plugins and released (`NULL`) on Geyser uninstall or on a backup restore that leaves no Geyser; a server delete drops the row and with it the port. **Unique deployment-wide.** Non-`NULL` *is* the Bedrock-enabled state — there is no separate boolean |
+| `bedrock_port` | integer nullable | the server's public Bedrock **UDP** port, allocated from the dedicated UDP window (CONFIGURATION.md Section 5.8) when the server gets a Geyser plugin that it loads (enabled, with a side other than `client`) and released (`NULL`) on Geyser uninstall or on a backup restore that leaves no Geyser; a server delete drops the row and with it the port. **Unique deployment-wide.** A Geyser that is disabled or made client-only later, and the Bedrock gate turned off, keep the port, so non-`NULL` alone does not make the server Bedrock-joinable (CONFIGURATION.md Section 5.13) |
 | `slug` | text | the relay hostname prefix (RELAY.md Section 3), e.g. `k7m2p9`. Auto-generated at create as a 6-character random lowercase-alphanumeric string (`[a-z0-9]{6}`) unless supplied, and **unique deployment-wide** (the hostname namespace is global). Renameable via the server update PATCH; released slugs are immediately reusable (RELAY.md Section 16). Validated as a lowercase DNS label (`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`) with a reserved-word list (`www`, `api`, `relay`, …). NOT NULL: every row carries one |
-| `backup_retention` | jsonb nullable | the scheduled-backup retention policy: `{"keep_last": N}` (keep the newest N, N ≥ 1) **or** `{"daily": D, "weekly": W, "monthly": M}` (keep the newest scheduled backup per UTC calendar day / ISO week / calendar month over those windows; each ≥ 0, at least one > 0). Rows are chosen as keepers in three ranks: first those whose `size_bytes` is recorded and whose `health` is `healthy`, `unknown` or `unreadable`, then a `quarantined` row whose `size_bytes` is recorded, then a row whose `size_bytes` is NULL, whatever its `health`; a row keeps only a slot or bucket no row of a rank above it is left to fill (Section 8). A SQL `NULL` or a JSON `null` means no retention (the API writes the latter: the column binds `None` as JSON `null`) — scheduled backups accumulate unbounded. Applies **only** to `source = scheduled` backup rows (Section 8); manual / uploaded / event rows are never auto-pruned. Validated in the domain (`RetentionPolicy`), not by a CHECK — the free-form `config` posture |
+| `backup_retention` | jsonb nullable | the scheduled-backup retention policy: `{"keep_last": N}` (keep the newest N, N ≥ 1) **or** `{"daily": D, "weekly": W, "monthly": M}` (keep the newest scheduled backup of each of the most recent D UTC calendar days, W ISO weeks and M calendar months that hold one; each ≥ 0, at least one > 0). Rows are chosen as keepers in three ranks: first those whose `size_bytes` is recorded and whose `health` is `healthy`, `unknown` or `unreadable`, then a `quarantined` row whose `size_bytes` is recorded, then a row whose `size_bytes` is NULL, whatever its `health`; a row keeps only a slot or period no row of a rank above it is left to fill (Section 8). A SQL `NULL` or a JSON `null` means no retention (the API writes the latter: the column binds `None` as JSON `null`) — scheduled backups accumulate unbounded. Applies **only** to `source = scheduled` backup rows (Section 8); manual / uploaded / event rows are never auto-pruned. Validated in the domain (`RetentionPolicy`), not by a CHECK — the free-form `config` posture |
 | `desired_state` | text | what the operator wants: `running` / `stopped` (CHECK enum) |
 | `observed_state` | text | the instance state as last reported by the Worker or inferred by the API ("Desired / observed split" below): `starting` / `running` / `stopping` / `stopped` / `restarting` / `crashed` / `unknown` (CHECK enum) |
 | `observed_at` | timestamptz nullable | when `observed_state` was last updated; for a Worker's report, when it reached the API ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 4.2) |
@@ -525,8 +526,9 @@ config, **desired** state, last-known **observed** state, and assigned Worker.
 | `final_snapshot_failed_worker_id` | uuid nullable | the Worker that still holds the working set of that stop; written and cleared with `final_snapshot_failure`. **No FK**, as `assigned_worker_id` |
 | `working_set_condition` | text nullable | why the server's last snapshot was refused for its working set (issue #900): `working_set_incomplete`, the data plane's `422` for a working set that lost some region files of a dimension the stored copy has ([`STORAGE.md`](STORAGE.md) Section 4.5), or `working_set_corrupt`, a region check that found corrupt region files: the data plane's `422`, or the Worker's refusal before it packs ([`STORAGE.md`](STORAGE.md) Section 8). CHECK enum `ck_server_working_set_condition`. Written by the refused publish in a transaction of its own, after the refusal, or by a periodic snapshot, or a stop's final snapshot answered in time, that the Worker refused `WORKING_SET_CORRUPT` ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 7), and only when the row holds a different record, so the same refusal repeated by every snapshot writes nothing. Set back to `NULL` by the next snapshot publish that commits, whatever its source: a periodic one, a stop's final one or a running backup's. A restore or an at-rest edit does not clear it. Of two publishes of the server that overlap, the row ends with the condition of the one the store decided later under the per-server lock, judged by the generation each was decided at, except that of two refusals at one generation the later write wins. The data plane's `422 working_set_corrupt`, decided before that lock, is superseded by a commit that moved the store past the generation the publish read before its upload. The Worker's refusal before it packs is written outside this order ([`STORAGE.md`](STORAGE.md) Section 4.5, issue #4639). A write that fails is logged at WARNING and leaves the publish's answer as it was. The server read and the status frames carry it ([`WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 2.6). Existing rows read `NULL` |
 | `working_set_missing_regions` | jsonb nullable | what a `working_set_incomplete` refusal named of the lost region files, as its `422` body has it: `{affected_count, directories: [{directory, missing}], truncated}`, capped at 20 directories of 50 names, `truncated` set when a cap dropped some. Each path and name is escaped as the Files tab lists it, in the notation of an object key ([`STORAGE.md`](STORAGE.md) Section 7.3): a byte that is not UTF-8 as DEL and two hex digits, a DEL as DEL `7f`. `NULL` for `working_set_corrupt`, which names no files. Written and cleared with `working_set_condition` |
-| `creation_incomplete` | boolean, default `false` | whether the server's creation has yet to finish (issue #4065). The insert that creates the row sets it, and a single-column write clears it once the last write of the working set has returned, still under the creation's lifecycle lock ("The per-server lifecycle lock" below): after the seed for a create, and after the archive's publish but before the plugin rows for an import. That write is retried in a new transaction after a transient database error, such as a pool wait running out, up to three attempts in all (issue #4088). Each attempt is held only to the database bounds (CONFIGURATION.md Section 5.2). A failure of the last one is followed by one read of the row, held to the same bounds, to see whether the server still exists (issue #4416). So the write and that read can keep the lock held and the request open for about 40 s on a pool that stays exhausted, about 4 min when each of them runs out of the statement timeout, and up to about 8 min on a connection gone silent. Retrying a statement timeout is accepted (issue #4114): the long hold happens only while the database is stalled, and it holds back only starts of the new server, which are refused anyway. A creation that fails, is cancelled or dies before then leaves it set, as does a failure of that write. While it is set, a start answers `409 creation_incomplete` and writes and dispatches nothing; every other start path needs `desired_state = running`, which only that start sets. An export answers `409 creation_incomplete` too, and so does its download grant (issue #4069): the archive would import as a whole server that can start. Delete, the files API and backups stay open, so the files stay readable and can be downloaded or backed up. Nothing clears the flag, an edit of the files included: the only remedy is to delete the server and create or import it again. The server read carries it, and so does the status snapshot of the live streams; the clear publishes a status frame `{creation_incomplete: false}` after it commits (WEBUI_SPEC.md Section 2.6, issue #4068). Existing rows read `false`, startable as before the column |
+| `creation_incomplete` | boolean, default `false` | whether the server's creation has yet to finish (issue #4065). The insert that creates the row sets it, and a single-column write clears it once its last step has returned, still under the creation's lifecycle lock ("The per-server lifecycle lock" below): after the seed for a create, and after the plugin rows for an import and a modpack creation, whose files are published before them (#5834). That write is retried in a new transaction after a transient database error, such as a pool wait running out, up to three attempts in all (issue #4088). Each attempt is held only to the database bounds (CONFIGURATION.md Section 5.2). A failure of the last one is followed by one read of the row, held to the same bounds, to see whether the server still exists (issue #4416). So the write and that read can keep the lock held and the request open for about 40 s on a pool that stays exhausted, about 4 min when each of them runs out of the statement timeout, and up to about 8 min on a connection gone silent. Retrying a statement timeout is accepted (issue #4114): the long hold happens only while the database is stalled, and it holds back only starts of the new server, which are refused anyway. A creation that fails, is cancelled or dies before then leaves it set, as does a failure of that write. While it is set, a start answers `409 creation_incomplete` and writes and dispatches nothing; every other start path needs `desired_state = running`, which only that start sets. An export answers `409 creation_incomplete` too, and so does its download grant (issue #4069): the archive would import as a whole server that can start. Delete, the files API and backups stay open, so the files stay readable and can be downloaded or backed up. Nothing clears the flag, an edit of the files included: the only remedy is to delete the server and create or import it again. The server read carries it, and so does the status snapshot of the live streams; the clear publishes a status frame `{creation_incomplete: false}` after it commits (WEBUI_SPEC.md Section 2.6, issue #4068). Existing rows read `false`, startable as before the column |
 | `deletion_incomplete` | boolean, default `false` | whether a delete of the server got past its working-set prune and the row stayed (issue #4813). `DeleteServer` sets it with a single-column write in a transaction of its own, from the prune's exclusion fence: once `final.tar.gz` is durable and before the prune removes anything ([`STORAGE.md`](STORAGE.md) Section 2.1). A row delete that then fails leaves it set. Nothing clears it: the retried delete takes the row. While it is set, the server is not quiescent, so every write to its working set answers `409 deletion_incomplete`, as do a manual backup, an export and its download grant; a start answers it too and writes and dispatches nothing. A scheduled start or backup records a failed run. Delete and reads stay open, and so does a settings edit of only the keys a running server accepts, which writes only the row. The retry then finds no new `current/` and keeps the first attempt's `final.tar.gz`. Not on the server read. Existing rows read `false` |
+| `restore_incomplete` | boolean, default `false` | whether a backup restore of the server has steps left (issue #5811). `RestoreBackup` commits it with a single-column write in a transaction of its own, from the publish's exclusion fence, together with the restore's group-sync rows ("Player groups" below): right before the pointer flip. It clears it once its last step, the plugin-row reconcile, is done. A step that fails, or an API killed in between, leaves it set. Five things then finish the steps, under the lifecycle lock: one pass over the marked servers, in the background, at each start of the API; a start of the server, before it does anything else; an export or its download grant, before they read the rows (#5846); a settings edit that writes overrides into `server.properties`, before it compares and writes them (#5863), but not one of the memory limit, the CPU allocation or the snapshot interval alone, which leaves the file's overrides as they are; and a plugin install, update, enable, disable, side change or uninstall, or the apply of Resolve, before it reads the rows (#5850). They write the platform's `server.properties` keys again, make the overrides in `config` follow the restored file (#5855), and reconcile the plugin rows with the files, then clear it. A pass that fails is logged and leaves it to the server's start. A start that cannot finish them answers `503 seed_failed`, or `503 bedrock_port_range_exhausted` when a restored Geyser finds no free Bedrock port (#5828), and starts nothing. An export, a settings edit and a plugin change answer the same, and `409 server_busy` while another operation holds the server. The finished steps can replace the plugin rows, so a change that names a plugin from before the restore is then `404 not_found`, unless the restored files hold a jar under its name. A mark left by a restore that failed between the write and its flip makes the same steps run over the prior files, which they leave as they were. Not finished: the quarantine of a force-restored corrupt backup, since the row does not say which backup that was. The backup reads as before until a check, or a restore without `force`, finds it corrupt again. A new restore sets and clears it for itself. Not on the server read. Existing rows read `false` |
 | `working_set_torn_worker_id` | uuid nullable | the Worker that holds the server's working set **torn** (issue #3204): a region check of the set at rest found a corrupt region file, so that Worker neither launches the set nor hydrates over it until an operator has recovered the world ([`STORAGE.md`](STORAGE.md) Section 4.7). Set only on a row that carries no mark and is unassigned or assigned to that Worker: when the Worker refuses the server's start, hydrate or relaunch `WORKING_SET_TORN`, in a transaction of its own after the refusal, where a write that fails is logged at WARNING and leaves the `409 working_set_torn` as it was; in the release of a stop whose final snapshot the Worker refused `WORKING_SET_CORRUPT`, whether the answer came in time or late; and at a registration in which the Worker reports the set torn, before the ack, where a write that fails refuses the registration ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 4.1). While it is set, a start answers `409 working_set_torn` and places and dispatches nothing, whatever the server's `pinned_worker_id`, and the reconciler takes no action on a running intent. A start, and the reconciler's placement of a running intent, read the mark with the row, before they write anything, and again under the row's lock just before the write that places the server: a mark written in between refuses them there (issue #4809). A release, a later registration and a snapshot publish leave it: it and `working_set_condition` are written apart, and neither clears the other. Cleared only by a platform admin's `POST /admin/communities/{cid}/servers/{sid}/clear-torn-working-set`, audited as `server:admin_clear_torn_working_set`. A write that changes it publishes a status frame `{working_set_torn_worker_id}` after it commits; the server read, the admin's server list and the status snapshot carry it ([`WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 2.6). **No FK**, as `assigned_worker_id`. Existing rows read `NULL` |
 | `created_at` / `updated_at` | timestamptz | |
 
@@ -548,7 +550,7 @@ here when it is added, so the blob does not accumulate undocumented keys.
 | `resolved_jar_sha256` | string (JAR content hash) | **system** — written by the start use case when a JAR is resolved; hidden from the config-overrides editor and never operator-settable |
 | `resolved_jar_source` | string (source fingerprint) | **system** — written by the start use case alongside `resolved_jar_sha256`; records the catalog's published digest or URL so a subsequent start can detect upstream updates without re-downloading. Format: `"{algorithm}:{hash}"` (e.g. `sha1:ab…`, `sha256:cd…`) or `"url:{download_url}"` (Fabric) |
 | `delivered_jar_sha256` | string (JAR content hash) | **system** — written by a start once its hydrate, which carried `resolved_jar_sha256`, has landed on the Worker; the JAR-change warning of a start that skips the hydrate compares against it ([`STORAGE.md`](STORAGE.md) Section 8, "JAR posture") |
-| `snapshot_interval_seconds` | integer seconds | **operator** — per-server snapshot-cadence override (FR-DATA-7), clamped up to the configured floor; at most 31,536,000 (one year), and a larger value is refused (`422`, issue #4940) |
+| `snapshot_interval_seconds` | integer seconds | **operator** — per-server snapshot-cadence override (FR-DATA-7), at least the configured floor and at most 31,536,000 (one year); a value outside that is refused (`422`, issue #4940), and a stored one, such as one saved before the floor was raised, is clamped into it and not rewritten |
 | `memory_limit_mb` | integer mebibytes (MiB) | **operator** — per-server memory limit; absent means the operator's `memory_limit.max_mb` when one is set, read at each start ([`CONFIGURATION.md`](CONFIGURATION.md) Section 5.9, issue #4772), and no limit otherwise (the JVM heap stays at its default); a stored value above a later-lowered `max_mb` runs at `max_mb` and is not rewritten (issue #5042). A running server keeps the limit it started with until it is stopped and started (a Restart does not apply a new ceiling), while after an API restart placement counts it as if it had started under the new ceiling. The worker derives the JVM heap from it; the `container` driver also enforces it as a *hard* ceiling (see [`CONFIGURATION.md`](CONFIGURATION.md) Section 6.3) |
 | `cpu_millis` | integer millicores (1000 = one core) | **operator** — per-server CPU allocation; absent means no allocation (the driver's default share). A **soft, rough relative share** (owner decision), not a hard cap; the `container` driver translates it to a relative weight `CPUShares` that bites only under contention (see [`CONFIGURATION.md`](CONFIGURATION.md) Section 6.3) |
 
@@ -560,6 +562,22 @@ API keeps a list of retired keys — names it recognises and deliberately refuse
 rather than passing through to `server.properties` — and a create/update carrying
 one is rejected with `422` `retired_config_key`. The backup cadence is a
 first-class `backup` schedule (Section 8), the only cadence mechanism.
+
+**Overrides are text** (issues #5820, #5845). Every key but `snapshot_interval_seconds`,
+`memory_limit_mb` and `cpu_millis` holds a string, as `server.properties` is text. A
+create, an update and an import store any other value as its JSON text: `true` as
+`"true"`, an object as compact JSON. They also trim the whitespace around every
+override but `motd` and `level-name`: vanilla reads `true` with a space after it as
+false, but a space in `level-name` is part of the world folder's name. What a row
+already holds is read by the same rule, and the next write of the row's `config`
+stores it so. So a browser, which would round a `level-seed` that is a JSON number
+above 2^53, sends back what it read.
+
+**No override is a key the platform manages** (issue #5856): `server-port`,
+`enable-rcon`, `rcon.port`, `rcon.password` and the four resource-pack keys. A create
+or an update carrying one is rejected with `422` `platform_managed_key`, whose `key`
+member names it. An import drops it, and one that a row already holds is not read, as
+neither was ever written into `server.properties`.
 
 **`config` bounds.** Beyond the individual keys, the blob as a whole is bounded
 before it is staged: a create or an update carrying a `config` that breaks one of
@@ -577,7 +595,7 @@ rules: the request rule refuses it, like a NUL, as `422 validation_error`
 |---|---|---|
 | `config_invalid_shape` | The top level must be a JSON object, and the blob may not nest deeper than **8** (`MAX_CONFIG_DEPTH`). Depth counts the innermost value: a scalar is depth 1 and every enclosing object or array adds one, so a flat blob of scalar overrides is depth 2, and a blob at exactly the cap is still accepted. Every number must be finite: `NaN`, `Infinity` and `-Infinity`, and a number too large for a double such as `1e999`, are no JSON value the column stores (#4521) | Send an object rather than an array or a scalar; flatten the value that nests deeper; send a finite number |
 | `config_null_value` | No value anywhere in the blob may be JSON `null` — a `null` is never a meaningful `server.properties`-style value, and it is the shape a key-presence smuggle exploited | Give the key a real value, or remove the key |
-| `config_too_large` | The blob's JSON serialization, measured in UTF-8 bytes (not the request body), may not exceed **64 KiB** (`MAX_CONFIG_BYTES`); exactly 64 KiB is accepted. It is measured so that a server's export imports again on any deployment whose default memory limit is under 10,000,000 MiB (issue #5082): with the `memory_limit_mb` alias merged, without the system-written JAR keys the row holds, which an export leaves out (a request that sends them is measured with them), and with each number as the `jsonb` column reads it back. That column prints a number with every digit, so a float from 1e16 up reads back as an integer: `1e300` takes 301 digits. The `memory_limit_mb` entry counts as 7 digits, the built-in 1 TiB ceiling's, or as many as it has when that is more, and a blob without one counts it all the same: an import adds the deployment's default memory limit to a blob without one, and drops one the deployment refuses, and neither then changes the measure. A blob without a memory limit is therefore at most 65,508 bytes as stored. A default of 10,000,000 MiB or more has 8 digits and counts as it is: on a deployment with one, a create, or an import of a blob without a memory limit, can be refused for the digits past 7 | Shorten or remove values until the blob fits |
+| `config_too_large` | The blob's JSON serialization, measured in UTF-8 bytes (not the request body), may not exceed **64 KiB** (`MAX_CONFIG_BYTES`); exactly 64 KiB is accepted. It is measured so that a server's export imports again on any deployment whose default memory limit is under 10,000,000 MiB (issue #5082): with each override as the text it is stored as, with the `memory_limit_mb` alias merged, and without the system-written JAR keys the row holds, which an export leaves out (a request that sends them is measured with them). The `memory_limit_mb` entry counts as 7 digits, the built-in 1 TiB ceiling's, or as many as it has when that is more, and a blob without one counts it all the same: an import adds the deployment's default memory limit to a blob without one, and drops one the deployment refuses, and neither then changes the measure. A blob without a memory limit is therefore at most 65,508 bytes as stored. A default of 10,000,000 MiB or more has 8 digits and counts as it is: on a deployment with one, a create, or an import of a blob without a memory limit, can be refused for the digits past 7 | Shorten or remove values until the blob fits |
 
 **A `null` `config`, and how to clear one (issue #3063).** The two routes read
 a top-level `"config": null` differently, by owner decision. The update PATCH
@@ -705,7 +723,9 @@ those writes publishes on its own, so a start admitted in between would hydrate
 the working set half-written. The id is new, so nothing else holds its lock; a
 start racing the creation waits for it, and one still waiting when the acquire
 budget runs out, as behind a large import, is the `409 server_busy`. A creation
-that fails after its row commits (`503 seed_failed`) leaves the row and what was
+that fails after its row commits (`503 seed_failed`, or `503
+bedrock_port_range_exhausted` when its Geyser finds no free Bedrock port, #5843)
+leaves the row and what was
 written, and the row's `creation_incomplete` set (issue #4065), so a start after
 it is refused `409 creation_incomplete` rather than hydrating that. A delete that
 takes the creation's lock once it is lost (below) can remove the row first; the
@@ -726,7 +746,7 @@ removal, so the slow copy or pack before them is covered too. A restore that
 loses the lock after its flip answers `503 restore_incomplete` instead, as the
 restored files are live and only the steps after the flip were skipped. A
 create or an import whose server row is committed, and an update whose row
-change is, answer `503 seed_failed` instead, as for their other failures after
+change is, answer `503 seed_failed` instead, as for a write that fails after
 that commit (Section 9). A route that audits a busy lock records a lost one as
 an `error` event. A loss that only the release finds is logged, not raised: every write the
 operation made followed a check that passed, so it answers as it finished, with
@@ -955,7 +975,8 @@ exactly as the game and the operator left them, including changes made in-game
 records a row too, and its regeneration is the empty list.
 
 A backup restore records a row too (#4822), for each kind that has a group
-attached when it runs. The restore republishes the backup's `ops.json` /
+attached when it runs, right before it publishes, so an API killed after the
+publish still owes the files (#5811). The restore republishes the backup's `ops.json` /
 `whitelist.json`, and a launch since the last group change may have cleared the
 row that change left. The restore does not write the files, so until the next
 start the store holds the backup's copy. The next start regenerates each from
@@ -1004,32 +1025,51 @@ by the `plugin:read` / `plugin:manage` permission codes (Appendix A).
 | `source_project_id` | text nullable | catalog project id, when catalog-sourced; the key catalog dependencies are matched against first. A dependency is also present when its project's id or slug equals a manifest id a row provides (`mod_identifier` or `provides`): a jar uploaded by hand has no project id, and that is how it satisfies one (#4742, #4915). The Plugins checklist makes no catalog request, so it knows a slug only as a row's `catalog_dependencies` stored it ([`../ui/WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 6.14). An install stores the project's canonical id even when the request named its slug, so the one-version-per-project guard sees an install by slug and one by id as the same project (#4738). A row from an install by slug made before that fix holds the slug; the guard also matches the identifier the request sends, so an install that names that slug is refused against it, while one that names the canonical id still passes and adds a second row, as before the fix |
 | `source_version_id` | text nullable | catalog version id, when catalog-sourced |
 | `version_number` | text nullable | the version string as published: the catalog's label for the version, which can differ from the version the jar declares (`v5.4.113-fabric` for `5.4.113`). A dependency's range is not compared with it but with `provided_versions` (#4743). The one exception is Resolve choosing a catalog version to import: it checks the range against this label, because the jar is not downloaded until it is installed |
-| `checksum_sha512` | text nullable | SHA-512 of the jar bytes at install (Modrinth integrity verification). Indexed (`ix_server_plugin_checksum_sha512`): the download cache maps a published SHA-512 to the cached `sha256`, so the same version is not re-downloaded per server |
+| `checksum_sha512` | text nullable | SHA-512 of the jar bytes at install (Modrinth integrity verification). Indexed (`ix_server_plugin_checksum_sha512`): the download cache maps a published SHA-512 to the cached `sha256`, so the same version is not re-downloaded per server. That lookup spans communities, so a cached jar whose bytes do not have the published SHA-512 counts as a miss, and the file is downloaded. An import computes this and `sha256` from the archive's jar, never from the hashes the archive states, and leaves both NULL for a row whose jar the archive lacks (#5775) |
 | `sha256` | text(64) nullable | content address of the jar in the content-addressed cache: identical content shares one cached blob keyed by this hash. A row with no cached blob recorded is NULL and is simply not deduped |
 | `size_bytes` | bigint nullable | jar size |
 | `enabled` | bool | NOT NULL, defaults true. Tracks the `.disabled`-suffix rename convention: a disabled plugin's `rel_path` ends with `.disabled` |
 | `installed_by` | uuid nullable | the user who installed it; **soft reference** (no FK) so the row survives the actor's deletion (Section 9) |
-| `mod_identifier` | text nullable | the jar manifest's declared id; NULL when the jar carried no recognized manifest. An ingest or an import stores at most 128 characters, twice what Fabric and Forge allow, and a warning gives the length and first 16 characters of an id it does not store (#5010). An ingest takes a manifest whose id is longer for one without an id, as it does a garbled one. An import stores such an entry as an install of its jar would: NULL here, and nothing in `provides`, `provided_versions`, `dependencies` or `mc_versions`; its other fields, `side` and the catalog's among them, as exported. The id is never cut, since a cut id could name another mod |
+| `mod_identifier` | text nullable | the jar manifest's declared id; NULL when the jar carried no recognized manifest. An ingest or an import stores at most 128 characters, twice what Fabric and Forge allow, and a warning gives the length and first 16 characters of an id it does not store (#5010). An ingest takes a manifest whose id is longer for one without an id, as it does a garbled one, and one with a NUL or a lone surrogate in any value it would store, which PostgreSQL refuses (#5851). An import stores such an entry as an install of its jar would: NULL here, and nothing in `provides`, `aliases`, `provided_versions`, `dependencies` or `mc_versions`; its other fields, `side` and the catalog's among them, as exported. The id is never cut, since a cut id could name another mod |
 | `provides` | jsonb nullable | the other ids the jar satisfies: its declared aliases (Fabric/Quilt `provides`, and `plugin.yml` `provides`), and the id and aliases of each mod nested in a Fabric jar, which its `fabric.mod.json` lists under `jars`, at every level (#4745). Nested jars are read within caps on their depth, count and bytes; one past a cap is skipped and the install goes on. A Forge or NeoForge jar provides the id of each `[[mods]]` entry after the first, and their `[[dependencies.<id>]]` are stored in `dependencies` with the first's (#4889); its nested jars are not read. An ingest or an import stores an id of at most 128 characters, and the ids in order while they take at most 64 KiB, measured as JSON; a warning says how many it left out (#5020) |
-| `provided_versions` | jsonb nullable | `{id: [version, ...]}`: the versions declared for `mod_identifier` and for each id in `provides` (Fabric `version`, Quilt `quilt_loader.version`, Forge/NeoForge `mods.toml` `version` of each `[[mods]]` entry, whose `${file.jarVersion}` is read from the jar's `MANIFEST.MF` `Implementation-Version`). A nested mod's ids take the version that mod declares, and an id that the jar and its nested mods provide more than once lists each copy's version once (#4745; one version an id from `0057`, a list from `0058`). Dependency ranges are compared with it (#4743). Fabric Loader loads one copy of an id, any one the requirements on it accept, so across every jar on the server a requirement is met when some copy's version is in its range, and a `breaks` fires only when every copy's version is (#4745). An id it does not name has an unknown version, which is never a finding: a requirement on it is met, and a ranged `breaks` on it does not fire. A copy that declares no version, or one longer than 128 characters, makes its id unknown, and so do more than 8 distinct versions of one id, in the row or across the server's rows (`catalog_deps.add_copy`) |
-| `dependencies` | jsonb nullable | manifest dependencies: `[{mod_identifier, version_range, required, conflict}]`. A `version_range` longer than 512 characters is unknown and is not compared: a requirement with it on a present id is met, a `breaks` with it does not fire, and Resolve choosing a catalog version to import ignores it (`version_range.MAX_RANGE_CHARS`, #4902). An ingest or an import stores such a requirement with the range `""`, which any version meets as well, and leaves such a `breaks` out, as it does an entry whose `mod_identifier` is longer than 128 characters, with a warning that says how many (#5020). An ingest or an import stores at most 128 entries, and a warning says how many it left out (#4994). An ingest keeps the first in the order the parser reads them: Fabric `depends`, `recommends`, then `breaks`; Quilt `depends`, then `breaks`; Forge and NeoForge the tables of each `[[mods]]` entry in turn; Paper `depend`, then `softdepend`. An import keeps the first its export descriptor lists |
-| `mc_versions` | jsonb nullable | the declared compatible Minecraft versions. An entry longer than 512 characters is not compared and covers any server version (#4902). An ingest or an import stores none, which covers any server version too, when an entry is longer or the list takes more than 4 KiB, measured as JSON, with a warning (#5020) |
+| `aliases` | jsonb nullable | `{mod id: [id, ...]}`: for each mod in a Fabric or Quilt jar, its own or a nested one, the ids that its descriptor declares in `provides` (#5619). Fabric Loader has to load a copy of each top-level mod, the jar itself or one nested in another jar, and beside it no separate copy of an id that it declares. So an id that every copy of a top-level mod declares, among the enabled plugins of a place, is held: it has the versions of those copies alone. It is not held when the column of a plugin with such a copy is NULL, or when another mod declares the top-level mod's id. Of the disabled plugins, only one with another copy of that mod could change this once enabled: its copy counts beside the held versions when it declares the id too, and every copy of the id does when it does not. NULL is not known, and every copy of its ids counts: a row written before `0063`, a jar of another loader, one whose copies of one mod declare different ids, or an entry past 64 KiB |
+| `provided_versions` | jsonb nullable | `{id: [version, ...]}`: the versions declared for `mod_identifier` and for each id in `provides` (Fabric `version`, Quilt `quilt_loader.version`, Forge/NeoForge `mods.toml` `version` of each `[[mods]]` entry, whose `${file.jarVersion}` is read from the jar's `MANIFEST.MF` `Implementation-Version`). A nested mod's ids take the version that mod declares, and an id that the jar and its nested mods provide more than once lists each copy's version once (#4745; one version an id from `0057`, a list from `0058`). Dependency ranges are compared with it (#4743). Fabric Loader loads one copy of an id, any one that all the requirements on it accept. So the requirements of the enabled plugins that load in one place, the server or a player's machine, are met when one copy's version is in the ranges of them all (#5576), and a `breaks` fires only when each copy that they accept is in its range, or in that of another `breaks` (#4745, #5621). It does not fire on a mod that only nested jars have and that no plugin requires, by its id or an alias, since the loader leaves that mod out (#5737). An id that a top-level mod holds has the versions of that mod's copies alone (`aliases`, #5619). An id it does not name has an unknown version, which is never a finding: a requirement on it is met, and a ranged `breaks` on it does not fire. A copy that declares no version, or one longer than 128 characters, makes its id unknown, and so do more than 8 distinct versions of one id, in the row or across the server's rows (`catalog_deps.add_copy`) |
+| `dependencies` | jsonb nullable | manifest dependencies: `[{mod_identifier, version_range, required, conflict}]`. A `version_range` longer than 512 characters is unknown and is not compared: a requirement with it on a present id is met, a `breaks` with it does not fire, and Resolve choosing a catalog version to import ignores it (`version_range.MAX_RANGE_CHARS`, #4902). The checklist and Resolve compare at most 64 KiB of ranges for one server, `mc_versions` included, each distinct range on an id counted once. One past that, in the order of the plugins, is read as one that is too long, and the API logs a warning (`catalog_deps.MAX_SERVER_RANGE_CHARS`, #5801). An ingest or an import stores such a requirement with the range `""`, which any version meets as well, and leaves such a `breaks` out, as it does an entry whose `mod_identifier` is longer than 128 characters, with a warning that says how many (#5020). An ingest or an import stores at most 128 entries, and a warning says how many it left out (#4994). An ingest keeps the first in the order the parser reads them: Fabric `depends`, `recommends`, then `breaks`; Quilt `depends`, then `breaks`; Forge and NeoForge the tables of each `[[mods]]` entry in turn; Paper `depend`, then `softdepend`. An import keeps the first its export descriptor lists |
+| `mc_versions` | jsonb nullable | the declared compatible Minecraft versions. An entry longer than 512 characters is not compared and covers any server version (#4902). So does the whole list when an entry is past what is compared for one server (`dependencies`, #5801). An ingest or an import stores none, which covers any server version too, when an entry is longer or the list takes more than 4 KiB, measured as JSON, with a warning (#5020) |
 | `side` | text | `server` / `client` / `both` (CHECK enum). NOT NULL, server default `both` (the safe default — a `both` jar is present everywhere). Governs working-set presence: only a jar with side in {`server`, `both`} deploys to the running server; a `client`-only jar is tracked and cached but never placed. Paper plugins are always `server` (Paper/Bukkit plugins are server-side only; a Paper server accepts no other value) |
-| `catalog_dependencies` | jsonb nullable | the **required** Modrinth catalog dependencies of the selected version, keyed by project id: `[{project_id, required, slug, title}]`. A different namespace from the manifest `dependencies`, which many popular mods leave empty; local uploads carry none |
+| `mod_sides` | jsonb nullable | `{mod id: "server" / "client" / "both"}`: for each mod in a Fabric jar, its own and the nested ones, the side that its own `environment` names, read at ingest; empty when all are for both. A mod nested in one for a single side has that side, and one with copies for different sides is `both`. `side` can differ from the jar's, since Modrinth or a user sets it. Fabric Loader skips a mod outside its `environment` before it reads the jars nested in it. So where that is the jar's own mod, the plugin does not load: its `dependencies` and `breaks` do not count. What a skipped mod declares or nests does not count there either; its own id and version still meet a dependency when no mod that the loader reads has that id (#5636). NULL is not known: a row written before `0064`, until its jar is read again, or a jar of another loader. Such a jar counts on both sides, but does not hide a skipped mod's id, and a `breaks` on an id that only such jars have is judged by every copy there, the skipped ones too |
+| `catalog_dependencies` | jsonb nullable | the **required** and **incompatible** Modrinth catalog dependencies of the selected version, keyed by project id: `[{project_id, required, slug, title}]` for a required one, and `incompatible` in place of `required` for the other. An incompatible one is a conflict in the checklist. A different namespace from the manifest `dependencies`, which many popular mods leave empty; local uploads carry none |
+| `manifest_parser` | text nullable | which parser read the manifest columns from the jar: a digest of the source of `plugin_manifest.py` and of every project module it imports (#5838). NULL is not known: a row written before `0067`, or manifest columns an import took from its archive. See "Facts an older parser read" below |
+| `previous` | jsonb nullable | what a change of the plugin still owes its file: `{"row": {field: value}}`, the values that the change replaced, or `{"row": null}` for an install (#5812). It commits with the changed row and is cleared by a commit of its own once the file step is done. NULL owes nothing. See "A change cut off by a kill" below |
 | `created_at` / `updated_at` | timestamptz | |
 
 Constraints: `UNIQUE(server_id, rel_path)` (`uq_server_plugin_server_rel`) — one
 row per jar path per server. Indexes on `(server_id)` and `(checksum_sha512)`.
 Rows cascade away when their server is deleted; a Community that holds a
-server is not deleted (Section 10). The five manifest columns and
-`catalog_dependencies` are nullable. An ingest writes NULL to `mod_identifier`
-when the jar carried no recognized manifest, or only one whose id is past its
-cap (#5010), and an empty list (an empty object
-for `provided_versions`) to a JSON column for metadata it did not produce; a
-JSON column holds NULL only on a row written before it was added (`0021`,
-`0023`, `0057`), until it is re-ingested (a re-install, an update, or a restore
-that finds the jar changed picks the metadata up). The repository maps a NULL
-JSON column to an empty list or object. An ingest or an import stores at most 64 KiB of
+server is not deleted (Section 10). The manifest columns
+(`mod_identifier`, `provides`, `aliases`, `provided_versions`, `dependencies`,
+`mc_versions` and `mod_sides`) and `catalog_dependencies` are nullable. An ingest
+writes NULL to `mod_identifier` when the jar carried no recognized manifest, or
+only one whose id is past its cap (#5010).
+
+In `aliases` and `mod_sides`, NULL means not known. A row written before the column
+was added holds it, but an ingest writes it too: for a jar whose `mod_identifier` it
+stores as NULL, whatever the server's loader, and in the cases that the two entries
+above give, a Paper jar among them. So a NULL there does not mean that a re-install
+would fill it in. An empty object is known: no mod that the ingest read declares an
+alias, or each is for both sides. The repository returns the NULL as it is, and an
+update of the row keeps it.
+
+To each of the other JSON columns, an ingest writes an empty list (an empty object
+for `provided_versions`) for metadata it did not produce, and never NULL. A NULL
+there is from before the column was added (`0021`, `0023`, `0057`). The repository
+maps it to an empty list or object, and any update of the row writes that back:
+enable, disable and a side change do so without reading the jar. So on a row that
+old, an empty value does not show that the jar declares nothing until the jar is
+read again ("Facts an older parser read" below). That does not pick up
+`catalog_dependencies`, which a re-install or an update of the plugin does.
+
+An ingest or an import stores at most 64 KiB of
 `provided_versions`, measured as JSON (#4901): it keeps the ids in order,
 `mod_identifier` first, and leaves out the first id past the budget and every
 id after it. Those ids stay in `provides`, and their version is unknown.
@@ -1083,6 +1123,37 @@ cache as well: no retry can bring its bytes back, so the change stands and
 enable, disable and side change answer `409 plugin_jar_missing` (#3437,
 Section 9).
 
+**A change cut off by a kill** (#5812). An API killed between the row's commit
+and the end of the file step cannot take the row back, and leaves `previous`
+set. The change is then ended as above, by what the working set holds: when the
+new jar is in place, or the move or delete is done, the row stays and the file
+that the plugin had before is deleted; otherwise the row from `previous` comes
+back, or the row of an install goes, with the Bedrock port of a Geyser. The
+plugin cache is not read, so a jar missing there changes nothing, and a catalog
+plugin keeps its source either way. The GC keeps the jar that `previous` names.
+What ends it, under the server's lifecycle lock, is whichever comes first:
+
+- the pass at the API's start, a start of the server, an export (#5846), a
+  settings edit that writes overrides (#5863), or the next plugin change on the
+  server, an uninstall among them (#5850). Each finishes a restore too
+  (`restore_incomplete` above), and all but the pass answer `503 seed_failed`
+  when they cannot;
+- the steps after a restore's publish, before they reconcile the rows: the
+  restored files decide, and no `previous` outlives a restore.
+
+**Facts an older parser read** (#5838). A row whose `manifest_parser` is not the
+running API's is read again from its jar, in the background, so a fix of the
+parser reaches the plugins already installed. The API's start does it for every
+server, after the pass above, and an import and a restore do it for their own
+server once they are done. One pass takes one jar at a time, from the plugin
+cache, or else, when the cache lacks it or cannot read it, from the server's
+files when the file there has the row's `checksum_sha512`. It writes the
+manifest columns and `manifest_parser` alone, without the lifecycle lock, and
+only while the row still names the same jar and owes no change (`previous`).
+`side` stays, since Modrinth or a user can have set it. A row whose jar is
+missing or cannot be read keeps its facts and its `manifest_parser`, with one
+log line per server, and the next pass tries it again.
+
 **A removal deletes the jar first, then the row** (#3317), the reverse of the
 order above, so it never leaves a jar that no row describes. A store outage on
 the delete is read back: when the read-back finds the jar gone the row is deleted
@@ -1093,9 +1164,9 @@ then finds the jar gone and deletes the row. A failed commit after
 the delete leaves the row without its jar until a repeat, which finds the jar
 gone and deletes the row.
 
-A server whose plugin set carries Geyser is what drives `server.bedrock_port`
-allocation (Section 7): the port is allocated on detection, a backup restore's
-included, and released on uninstall or on a backup restore that leaves no
+A Geyser that the server loads is what drives `server.bedrock_port` allocation
+(Section 7): the port is allocated when the server gets one, by an install, an
+enable, a side change or a backup restore, and released on uninstall or on a backup restore that leaves no
 Geyser ([`BEDROCK.md`](BEDROCK.md), [`CONFIGURATION.md`](CONFIGURATION.md)
 Section 5.13).
 
@@ -1169,15 +1240,22 @@ and audited as `backup:delete` with outcome `error`, its row stays for the next
 run, and the prune goes on with the next row. A lost lifecycle lock still stops
 the prune (issue #3927). A prune failure never fails the backup run or the
 policy write that fired it.
+The tiered form keeps the newest scheduled row of each of the most recent
+`daily` UTC days, `weekly` ISO weeks and `monthly` calendar months that hold a
+scheduled row (issue #5453). A period that holds none does not count, so after
+a pause in backups, as while a server is stopped, the rows from before it still
+fill the counts. A row any tier keeps survives, so at most `daily + weekly +
+monthly` rows are kept.
 Rows are chosen as keepers in three ranks (issues #1864, #4105): first those
 whose `size_bytes` is recorded and whose `health` is `healthy`, `unknown` or
 `unreadable`, then a `quarantined` row whose `size_bytes` is recorded, then a
 row whose `size_bytes` is NULL, whatever its `health`. A row keeps a keep-N
 slot only when too few rows of the ranks above it are left to fill the N, and a
-tier bucket only when the bucket holds no row of a rank above it. Within a
-rank, the newest claims first; every other scheduled row is pruned. Keep-N
-therefore keeps as many rows as it would ignoring health, every bucket stays
-filled, and a set whose rows all share one rank keeps the health-blind
+tier's period only when the period holds no row of a rank above it. The ranks do
+not choose the periods: one that holds only rows of the lower ranks counts too.
+Within a rank, the newest claims first; every other scheduled row is pruned.
+Keep-N therefore keeps as many rows as it would ignoring health, every period
+stays filled, and a set whose rows all share one rank keeps the health-blind
 selection.
 `unknown` ranks with `healthy` because no check has read the row yet, and
 `unreadable` because the verdict has documented false positives: a half-up
@@ -1316,7 +1394,7 @@ reverse lookup (`list_assignments_for_pack`).
 | `server_id` | uuid PK, FK → `server.id` | `ON DELETE CASCADE` |
 | `resource_pack_id` | uuid FK → `resource_packs.id` | |
 | `require_resource_pack` | bool | whether the client must accept the pack; default false |
-| `resource_pack_prompt` | text nullable | optional prompt message shown to the player |
+| `resource_pack_prompt` | text nullable | optional prompt message shown to the player, as typed; an assign and a backup restore write it to `server.properties` as a JSON string, the form the server parses. A line written before the fix of issue #5747 holds the prompt as typed, which shows no prompt unless it was typed as JSON, and stays so until the pack is assigned again or a backup is restored ([`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 9) |
 | `assigned_by` | uuid | **soft reference** (no FK) |
 | `created_at` / `updated_at` | timestamptz | |
 
@@ -1388,7 +1466,7 @@ failed audit write never rolls back or raises into the operation. Append-only.
 | `id` | uuid PK | |
 | `actor_id` | uuid nullable | the acting user; **soft reference** (no FK) so the row survives the actor's deletion |
 | `community_id` | uuid nullable | the scope, for member-scoped queries (FR-AUD-3); soft reference |
-| `operation` | text | the `<resource>:<action>` code (Appendix A) |
+| `operation` | text | the `<resource>:<action>` code of the operation (`audit/domain/operations.py`), not always an Appendix A permission code |
 | `target_type` | text nullable | e.g. `server` |
 | `target_id` | uuid nullable | the affected resource id; soft reference |
 | `outcome` | text | `success` / `denied` / `error` (CHECK enum) |
@@ -1406,8 +1484,14 @@ caller. Routes that follow this rule:
   (#3437);
 - a port change answering 409 `server_properties_missing` because the file
   vanished after the pre-commit check (#3448);
-- server create, import, and update answering 503 `seed_failed` (#3483);
+- server create, import, and update answering 503 `seed_failed` (#3483), but not
+  an update that could not first finish an interrupted restore, and an
+  import or a modpack creation answering 503 `bedrock_port_range_exhausted`
+  (#5843);
 - a resource-pack assign answering 503 `seed_failed` (#4496);
+- a dependency resolution's apply that installed a dependency before it
+  stopped, whatever error it answers (#5776); one that installed nothing
+  records its refusal as below;
 - a file write to a running server answering 503 `storage_unavailable`
   because recording who made it failed after the Worker applied it (#4989).
 

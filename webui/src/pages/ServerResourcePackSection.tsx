@@ -1,11 +1,11 @@
 /**
- * Server detail — Resource pack assignment section (issue #1179).
+ * Server detail — Resource pack assignment section.
  *
  * A card rendered in the Settings tab showing the current resource pack
  * assignment (or "none"), with assign/change/remove actions gated on
- * server:update and on the server at rest and released (issue #4003). The
- * assign dialog fetches the library list and lets the user pick a pack with
- * optional require/prompt fields.
+ * server:update and on the server at rest and released. The assign dialog
+ * fetches the library list and lets the user pick a pack with optional
+ * require/prompt fields.
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -21,6 +21,7 @@ import { type TranslationKey, t } from "../i18n/index.ts";
 import { supportsResourcePackOptions } from "../mcVersion.ts";
 import type { Can } from "../permissions/useCan.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
+import { serverKey } from "./serverKey.ts";
 import {
   atRestWriteRefusal,
   finalSnapshotRefusal,
@@ -46,26 +47,46 @@ function resourcePackErrorMessage(
       return "serverDetail.error.unsettled";
     if (error.reason === "server_not_stopped")
       return "serverDetail.error.notStopped";
-    // A change the stop's Worker still holds the server for (#3998, #4003).
+    // A change the stop's Worker still holds the server for.
     if (error.reason === "server_assigned") return "common.serverAssigned";
-    // Writing or reading server.properties failed, and the same action is
-    // safe to retry (#3278): seed_failed for the assign's write, after the
-    // assignment committed (#4496), storage_unavailable for the reads and the
-    // unassign's write, before the assignment changed.
+    if (error.reason === "server_busy") return "serverDetail.error.serverBusy";
+    if (error.reason === "deletion_incomplete")
+      return "common.deletionIncomplete";
+    if (error.reason === "not_found") return "serverDetail.resourcePack.gone";
+    // Writing or reading server.properties failed, and the same action is safe
+    // to retry: seed_failed for the assign's write, after the assignment
+    // committed, storage_unavailable for the reads and the unassign's write,
+    // before the assignment changed.
     if (
       error.reason === "seed_failed" ||
       error.reason === "storage_unavailable"
     )
       return "serverDetail.resourcePack.storageUnavailable";
-    // The change would take server.properties past 4 MiB (#5125).
+    // The change would take server.properties past 4 MiB.
     if (error.reason === "file_too_large")
       return "serverDetail.error.propertiesTooLarge";
-    // An older Java would read a pack or another platform-managed key in
-    // server.properties otherwise after the change (#5120, #5128).
+    // A Java the server may run on would misread a pack or another
+    // platform-managed key in server.properties after the change.
     if (error.reason === "platform_managed_key")
       return "serverDetail.error.platformManagedKey";
   }
   return fallback;
+}
+
+// On a 404 the pack, its assignment or the server is gone: reads all three
+// again. The server page then says so if it is the server.
+function useRefreshIfGone(communityId: string, serverId: string) {
+  const queryClient = useQueryClient();
+  return (error: unknown) => {
+    if (!(error instanceof ApiError) || error.reason !== "not_found") return;
+    for (const queryKey of [
+      ["resource-packs"],
+      assignmentKey(communityId, serverId),
+      serverKey(communityId, serverId),
+    ]) {
+      void queryClient.invalidateQueries({ queryKey });
+    }
+  };
 }
 
 export function ServerResourcePackSection({
@@ -80,6 +101,7 @@ export function ServerResourcePackSection({
   const serverId = server.id;
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
+  const refreshIfGone = useRefreshIfGone(communityId, serverId);
   const queryClient = useQueryClient();
 
   const [assignOpen, setAssignOpen] = useState(false);
@@ -88,7 +110,7 @@ export function ServerResourcePackSection({
   const canUpdate = can("server:update", { serverId });
   const supportsRequirePrompt = supportsResourcePackOptions(server.mc_version);
   // A change needs the server at rest and released: a stop holds its Worker
-  // until the final snapshot settles (409 server_assigned, #3998).
+  // until the final snapshot settles (409 server_assigned).
   const writeRefusal = atRestWriteRefusal(
     normalizeState(server.observed_state),
     normalizeState(server.desired_state),
@@ -106,7 +128,7 @@ export function ServerResourcePackSection({
       signal,
     }): Promise<ResourcePackAssignmentResponse | null> => {
       // "No pack assigned" is a normal state of a valid server: the API returns
-      // 200 with a null body, so no 404 special-casing is needed (issue #2238).
+      // 200 with a null body, not a 404.
       return await api.get(
         apiPath(
           "/api/communities/{community_id}/servers/{server_id}/resource-pack",
@@ -141,6 +163,7 @@ export function ServerResourcePackSection({
       if (onForbidden(error)) {
         return;
       }
+      refreshIfGone(error);
       showToast(
         t(
           resourcePackErrorMessage(
@@ -159,7 +182,7 @@ export function ServerResourcePackSection({
 
   // Error only when there is nothing to show (the initial load failed). A
   // failed background refetch retains `data`, so the cached assignment keeps
-  // rendering through transient API blips (#1985).
+  // rendering through transient API blips.
   if (assignmentQuery.data === undefined) {
     return (
       <div className="card form-card">
@@ -398,6 +421,7 @@ function AssignDialog({
 }) {
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
+  const refreshIfGone = useRefreshIfGone(communityId, serverId);
   const queryClient = useQueryClient();
   const [selectedId, setSelectedId] = useState(initialPackId ?? "");
   const [requirePack, setRequirePack] = useState(initialRequire ?? false);
@@ -432,11 +456,12 @@ function AssignDialog({
         return;
       }
       if (error instanceof ApiError && error.reason === "seed_failed") {
-        // The assignment committed before the write failed (#4496): show it.
+        // The assignment committed before the write failed: show it.
         queryClient.invalidateQueries({
           queryKey: assignmentKey(communityId, serverId),
         });
       }
+      refreshIfGone(error);
       showToast(
         t(
           resourcePackErrorMessage(
@@ -450,6 +475,8 @@ function AssignDialog({
   });
 
   const packs: ResourcePackResponse[] = packsQuery.data?.resource_packs ?? [];
+  // A pack that has left the library has no option to show as selected.
+  const selectable = packs.some((pack) => pack.id === selectedId);
 
   return (
     <Modal
@@ -464,7 +491,7 @@ function AssignDialog({
           <button
             type="button"
             className="btn primary"
-            disabled={selectedId === "" || assign.isPending}
+            disabled={!selectable || assign.isPending}
             onClick={() => assign.mutate()}
           >
             {t("serverDetail.resourcePack.assignDialog.submit")}
@@ -475,6 +502,10 @@ function AssignDialog({
       {packsQuery.isPending ? (
         <p className="sub">
           {t("serverDetail.resourcePack.assignDialog.loading")}
+        </p>
+      ) : packsQuery.data === undefined ? (
+        <p className="field-error" role="alert">
+          {t("resourcePacks.loadError")}
         </p>
       ) : packs.length === 0 ? (
         <p className="sub">

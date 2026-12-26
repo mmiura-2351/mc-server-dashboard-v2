@@ -5,13 +5,12 @@ lowest to highest precedence: code defaults < TOML config file < ``MCD_API_``
 environment variables. Secrets come from the environment and are masked in any
 dump. A missing required key or an unknown key is a fatal startup error: the
 loader raises rather than starting half-configured.
-
-Only the keys needed by the current skeleton are modelled (CONFIGURATION.md
-Section 5.1/5.5); the rest land with their features.
 """
 
 from __future__ import annotations
 
+import ipaddress
+import re
 import tomllib
 from ipaddress import IPv4Network, IPv6Network, ip_network
 from pathlib import Path
@@ -22,6 +21,7 @@ from pydantic import (
     ConfigDict,
     Field,
     ValidationError,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -30,6 +30,8 @@ from pydantic_settings import (
     PydanticBaseSettingsSource,
     SettingsConfigDict,
 )
+from sqlalchemy import make_url
+from sqlalchemy.exc import ArgumentError
 
 from mc_server_dashboard_api.fleet.domain.control_plane import EXPIRY_MARGIN_SECONDS
 from mc_server_dashboard_api.identity.domain.password_policy import PRESETS
@@ -51,8 +53,8 @@ def _blank_to_none(value: str | None) -> str | None:
     compose interpolates an unset/blank ``${VAR}`` to an EMPTY string rather than
     dropping the variable, so an optional secret sourced from the environment can
     arrive as ``""`` (or whitespace). Collapse that to ``None`` so the edge's
-    existing ``is None`` fail-fast guards (app factory, Section 3) treat a blank
-    value as missing instead of booting with an empty key/credential (#939).
+    ``is None`` fail-fast guards (app factory, CONFIGURATION.md Section 3) treat a
+    blank value as missing instead of booting with an empty key/credential.
     """
 
     if value is not None and not value.strip():
@@ -65,11 +67,81 @@ def _require_nonblank(value: str) -> str:
 
     The required setting has no default, so pydantic only enforces presence — an
     empty string from a blank ``${VAR}`` interpolation passes that check and boots
-    a broken deployment. Fail fast at load instead (#939).
+    a broken deployment. Fail fast at load instead.
     """
 
     if not value.strip():
         raise ValueError("must not be blank")
+    return value
+
+
+# A hostname as a client can look it up: dot-separated ASCII labels, an underscore
+# allowed as in a compose service name.
+_LABEL = r"[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?"
+_HOSTNAME = re.compile(rf"{_LABEL}(?:\.{_LABEL})*")
+_ORIGIN = re.compile(
+    rf"(?i:https?)://(?:{_HOSTNAME.pattern}\.?|\[(?P<ipv6>[^\]]+)\])"
+    r"(?::(?P<port>[0-9]{1,5}))?"
+)
+
+
+def _origin(value: str | None) -> str | None:
+    """Hold a base URL to an origin, which the API's paths are appended to.
+
+    A trailing slash means the same and is dropped, as ``scripts/deploy.sh`` drops it.
+    """
+
+    value = _blank_to_none(value)
+    if value is None:
+        return None
+    origin = value.removesuffix("/")
+    match = _ORIGIN.fullmatch(origin)
+    if (
+        match is None
+        or not 1 <= int(match["port"] or 80) <= 65535
+        or (match["ipv6"] is not None and not _is_ipv6(match["ipv6"]))
+    ):
+        raise ValueError(
+            "must be an origin, http(s)://host[:port] with no path, such as "
+            "https://mc.example.com"
+        )
+    return origin
+
+
+def _is_ipv6(value: str) -> bool:
+    try:
+        ipaddress.IPv6Address(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _bare_hostname(value: str | None) -> str | None:
+    """Hold the routing domain to a hostname, without a leading or trailing dot.
+
+    The relay learns the value from here, so the rule for the dots has one place.
+    """
+
+    value = _blank_to_none(value)
+    if value is None:
+        return None
+    hostname = value.removeprefix(".").removesuffix(".")
+    if _HOSTNAME.fullmatch(hostname) is None:
+        raise ValueError(
+            "must be a hostname alone, such as mc.example.com: no scheme, port or "
+            "wildcard"
+        )
+    return hostname
+
+
+def _metadata_secret(value: str | None) -> str | None:
+    """Refuse a credential that gRPC metadata cannot carry."""
+
+    value = _blank_to_none(value)
+    if value is not None and not (value.isascii() and value.isprintable()):
+        raise ValueError(
+            "must hold printable ASCII characters only: gRPC metadata carries no other"
+        )
     return value
 
 
@@ -78,15 +150,14 @@ def _require_nonblank(value: str) -> str:
 # (CONFIGURATION.md Section 5.3).
 _HS256_MIN_KEY_BYTES = 32
 
-# Floor for the reconciler's backoff-entry expiry slack (issue #353). The
-# crash-loop damping added in #346 keeps a flapping server's backoff entry alive
+# Floor for the reconciler's backoff-entry expiry slack. The crash-loop damping
+# keeps a flapping server's backoff entry alive
 # until ``now`` is past ``next_eligible_at`` by ``backoff_max_seconds`` of slack;
 # a still-diverged server that briefly drops out of the reconcilable set (sitting
 # in ``starting`` during a slow modded boot) must re-arrive and refresh its entry
 # within that slack, or its failure count is silently reset and the boot-crash
 # loop re-arms. The slack therefore has to comfortably exceed the longest
-# plausible ``starting`` window. Ten minutes covers even a heavily-modded boot
-# while staying far below the shipped 3600s default.
+# plausible ``starting`` window.
 _RECONCILER_BACKOFF_EXPIRY_SLACK_FLOOR_SECONDS = 600
 
 
@@ -100,47 +171,40 @@ class ServerSettings(_Section):
 
     # Bind address for BOTH listeners this process hosts: the HTTP API
     # (``serve.py`` hands it to uvicorn) and the control-plane gRPC server
-    # (``app.py``). It is the authoritative bind in the container image too —
-    # the image's ``CMD`` deliberately passes no ``--host``, because flags baked
-    # into one image would silently outrank this key on the only way this
-    # project is deployed (issue #2585). ``compose.yaml`` forwards
-    # ``MCD_API_SERVER__HOST`` and defaults it to this value; under compose that
-    # default is the one to keep, since the bind happens inside the container's
-    # own network namespace and loopback there leaves the published port
-    # unreachable from the host (see MetricsSettings below, same reasoning).
+    # (``app.py``). The container image's ``CMD`` passes no ``--host``: a flag
+    # there would silently outrank this key. Under compose keep the default, since
+    # the bind happens inside the container's own network namespace and loopback
+    # there leaves the published port unreachable from the host.
     host: str = "0.0.0.0"
-    # 0..65535: 0 is the conventional "bind an OS-assigned ephemeral port" value
-    # (used by the gRPC server's ``add_insecure_port`` in tests), so it is allowed;
-    # only a negative or above-65535 port is rejected.
+    # 0..65535: 0 binds an OS-assigned ephemeral port.
     #
-    # Read by ``serve.py``, the image's entry point, so it takes effect in the
-    # container (issue #2585 — it previously did not: the ``CMD`` hardcoded
-    # ``--port 8000``). Under compose it is the CONTAINER-side port, which the
+    # Under compose ``http_port`` is the CONTAINER-side port, which the
     # publish target, the healthcheck and the internal base URLs all interpolate;
     # the HOST-side port is ``API_HTTP_PORT``.
     http_port: int = Field(default=8000, ge=0, le=65535)
     grpc_port: int = Field(default=50051, ge=0, le=65535)
     # Externally reachable base URL of the API's HTTP data plane, advertised to
     # Workers in the hydrate/snapshot transfer triggers (CONFIGURATION.md
-    # Section 5.1, REQUIREMENTS.md Section 5.2). Declared optional so a process
-    # that never dispatches a transfer (no lifecycle commands) need not supply
-    # it; the lifecycle layer requires it when it builds a transfer URL.
+    # Section 5.1, REQUIREMENTS.md Section 5.2). Optional, so a process that never
+    # dispatches a transfer need not supply it; dispatching one with neither base
+    # URL set fails.
     public_base_url: str | None = None
     # Base URL Workers use for hydrate/snapshot transfers instead of
-    # ``public_base_url`` (issue #1549). ``None`` (the default) falls back to
-    # ``public_base_url`` via ``effective_data_plane_base_url`` below, so a split
-    # deployment with no edge proxy sees no change. A single-host deployment
+    # ``public_base_url``, which it falls back to when unset
+    # (``effective_data_plane_base_url``). A single-host deployment
     # whose public URL routes through a body-size-capped edge (e.g. Cloudflare
     # Tunnel, ~100 MB) sets this to an internal address instead, so a co-located
     # Worker's working-set upload bypasses the edge rather than hairpinning
-    # through it and 413ing on every booted server.
+    # through it and 413ing.
     data_plane_base_url: str | None = None
+
+    _origins = field_validator("public_base_url", "data_plane_base_url")(_origin)
 
     @property
     def effective_data_plane_base_url(self) -> str | None:
         """The base URL to hand Workers for hydrate/snapshot transfers.
 
-        ``data_plane_base_url`` when set, else ``public_base_url`` (issue #1549).
+        ``data_plane_base_url`` when set, else ``public_base_url``.
         """
 
         return self.data_plane_base_url or self.public_base_url
@@ -150,30 +214,28 @@ class ControlTlsSettings(_Section):
     """Control-channel TLS material for the gRPC listener (CONFIGURATION.md
     Section 5.1, REQUIREMENTS.md NFR-SEC-1).
 
-    The control channel must be authenticated AND encrypted. ``cert_file`` and
-    ``key_file`` are the server certificate / private key the gRPC listener
-    presents; both must be set together to serve over TLS. ``insecure`` opts in
-    to a plaintext listener for local/dev only — the API logs a ``WARN`` at
-    startup. The required-unless-insecure rule (enforced by the app factory)
-    mirrors the Worker's ``api.tls.*`` precedent (Section 6.1): with neither the
-    cert/key pair nor ``insecure=true`` set, startup fails fast.
+    ``cert_file`` and ``key_file`` are the server certificate / private key the gRPC
+    listener presents; both must be set together to serve over TLS. ``insecure`` opts
+    in to a plaintext listener, with a ``WARN`` at startup. It is for local
+    development, a TLS-terminating proxy in front, or a private network of
+    first-party services with the gRPC port unpublished, and never for a Worker on
+    another host. With neither the cert/key pair nor ``insecure=true`` set, the app
+    factory fails startup.
 
-    ``client_ca_file`` is reserved for client-certificate (mTLS) verification
-    and is **documented-deferred** in M1: the shared credential authenticates
-    the Worker (NFR-SEC-1), so M1 ships server-side TLS only. The key exists so
-    the config shape stays forward-compatible; it is currently unused.
+    ``client_ca_file`` is reserved for client-certificate (mTLS) verification and
+    unused: the shared credential authenticates the Worker (NFR-SEC-1), and the
+    listener does server-side TLS only.
     """
 
     cert_file: str | None = None
     key_file: str | None = None
     insecure: bool = False
-    # Documented-deferred (M1): client-cert (mTLS) verification. Unused today.
     client_ca_file: str | None = None
 
     # A blank ``${MCD_API_CONTROL__TLS__CERT_FILE}`` / ``KEY_FILE`` arrives as ""
     # rather than unset; collapse it to None so the app factory's control-TLS
     # fail-fast treats a blank as missing instead of the gRPC listener failing on
-    # ``open("")`` at startup (#3083).
+    # ``open("")`` at startup.
     _blank_files = field_validator("cert_file", "key_file")(_blank_to_none)
 
 
@@ -205,41 +267,32 @@ class ControlSettings(_Section):
     # timeout the lifecycle layer treats as a failure. It, and the three budgets
     # below, must exceed the command expiry margin (``_exceed_expiry_margin``).
     command_timeout_seconds: int = 30
-    # Separate, generous deadline for the HYDRATE phase of a start (issue #822):
-    # a working-set pull for a large world routinely exceeds the general command
-    # timeout, so the hydrate trigger gets its own budget rather than forcing
-    # operators to inflate the global ``command_timeout_seconds`` (which would
-    # loosen every command it governs and widen the duplicate-start window — see
-    # the grace invariant in app.py).
+    # Separate, generous deadline for the HYDRATE phase of a start: a working-set
+    # pull for a large world routinely exceeds the general command timeout. Raising
+    # ``command_timeout_seconds`` instead would loosen every command it governs and
+    # widen the duplicate-start window (the grace invariant in app.py).
     hydrate_timeout_seconds: int = 600
-    # Separate, generous deadline for the final SNAPSHOT a graceful stop captures
-    # (issue #847): the stop holds the assignment until this snapshot settles, so the
-    # dispatch must span a full working-set upload (minutes for a large world) — under
-    # the general 30s ``command_timeout_seconds`` the dispatch would time out and the
-    # assignment would be released while the upload is still in flight, reopening the
-    # stop->re-place race the hold exists to close. Mirrors ``hydrate_timeout_seconds``
-    # (#822/#868).
+    # Separate, generous deadline for a SNAPSHOT dispatch, which must span a full
+    # working-set upload (minutes for a large world). A stop holds the assignment
+    # until its final snapshot settles. A dispatch that times out sooner keeps the
+    # hold until the late answer or the reconciler's stale-stop arm.
     snapshot_timeout_seconds: int = 600
-    # Separate, generous deadline for the STOP command's worker round-trip (issue
-    # #930): a graceful stop does an in-container save (RCON save-all) and the
-    # worker's docker-stop escalation (RCON wait -> SIGTERM grace -> SIGKILL,
-    # ~3x the worker stop grace), which on a slow/CPU-starved host or a large
-    # world routinely exceeds the general 30s ``command_timeout_seconds``. Under
-    # the general deadline the dispatch times out and the API returns 503 for a
-    # stop the worker actually completes, wedging the row at (stopped, stopped,
-    # assigned) until the reconciler's stale-stop arm clears it and silently
-    # losing the stop-leg final snapshot. The stop therefore gets its own budget,
-    # mirroring ``hydrate_timeout_seconds`` (#822) and ``snapshot_timeout_seconds``
-    # (#847). Kept below ``reconciler.grace_seconds`` so the stale-stop arm never
-    # fires while a stop is legitimately in flight.
+    # Separate, generous deadline for the STOP command's worker round-trip: a
+    # graceful stop flushes the world and then kills the server, or, if the flush
+    # fails, escalates (RCON stop, SIGTERM, SIGKILL), 550 s at worst
+    # (CONFIGURATION.md Section 5.1). A dispatch that
+    # times out first answers 503 for a stop the worker completes, and leaves the
+    # row at (stopped, stopped, assigned) until the reconciler's stale-stop arm
+    # clears it. ``reconciler.grace_seconds`` must stay above this
+    # (``app._warn_reconciler_grace_floor``).
     stop_timeout_seconds: int = 600
     worker_credential: str | None = None
     tls: ControlTlsSettings = Field(default_factory=ControlTlsSettings)
 
     # A blank ``${MCD_API_CONTROL__WORKER_CREDENTIAL}`` arrives as "" rather than
     # unset; collapse it to None so the app factory's fail-fast (control enabled
-    # without a credential) treats a blank as missing (#939).
-    _blank_credential = field_validator("worker_credential")(_blank_to_none)
+    # without a credential) treats a blank as missing.
+    _credential = field_validator("worker_credential")(_metadata_secret)
 
     @field_validator(
         "command_timeout_seconds",
@@ -250,7 +303,7 @@ class ControlSettings(_Section):
     @classmethod
     def _exceed_expiry_margin(cls, value: int) -> int:
         # A command is sent only while more than the expiry margin is left of its
-        # budget (issue #3305), so a budget at or below it never dispatches at
+        # budget, so a budget at or below it never dispatches at
         # all, even to an idle Worker. Reject it at load (fail-fast).
         if value <= EXPIRY_MARGIN_SECONDS:
             raise ValueError(
@@ -262,10 +315,10 @@ class ControlSettings(_Section):
 
     @property
     def restart_timeout_seconds(self) -> int:
-        """Deadline for the RESTART command's worker round-trip (issue #2774).
+        """Deadline for the RESTART command's worker round-trip.
 
         One RestartServer dispatch carries the same graceful stop leg as a stop
-        (flush + docker-stop escalation, budgeted by ``stop_timeout_seconds``) and
+        (budgeted by ``stop_timeout_seconds``) and
         then the relaunch (the StartServer leg, budgeted by
         ``command_timeout_seconds``), so its deadline is the sum of the two —
         derived rather than a separate knob, so it can never drift below either leg.
@@ -273,9 +326,8 @@ class ControlSettings(_Section):
         restart, and the start it may re-dispatch meanwhile cannot double-launch:
         it queues behind the restart in the Worker's per-server lane, or on a new
         session is refused BUSY by the reservation held across the whole restart.
-        The reconciler reads
-        this budget for a different purpose (issue #3209): it is how long it holds
-        that start back while the row still reports the stop leg.
+        The reconciler reads this budget as how long it holds that start back while
+        the row still reports the stop leg.
         """
         return self.stop_timeout_seconds + self.command_timeout_seconds
 
@@ -288,7 +340,7 @@ class LogSettings(_Section):
 
 
 class MetricsSettings(_Section):
-    """Prometheus exposition listener (CONFIGURATION.md Section 5.10, issue #2565).
+    """Prometheus exposition listener (CONFIGURATION.md Section 5.10).
 
     The exposition is served on its **own** HTTP listener, never on the public
     API port: the bundled Compose deployment fronts the API with ``cloudflared``,
@@ -317,7 +369,7 @@ class MetricsSettings(_Section):
 
 
 class DocsSettings(_Section):
-    """OpenAPI schema and docs pages (CONFIGURATION.md Section 5.10, issue #2568).
+    """OpenAPI schema and docs pages (CONFIGURATION.md Section 5.10).
 
     ``enabled`` mounts ``/api/openapi.json``, ``/api/docs``, ``/api/redoc`` and
     their ``/api/docs-assets`` on the HTTP API port. Off by default: under the
@@ -331,20 +383,26 @@ class DocsSettings(_Section):
 
 
 class DatabaseSettings(_Section):
-    """Persistence (CONFIGURATION.md Section 5.2). ``url`` is a secret."""
+    """Persistence (CONFIGURATION.md Section 5.2).
 
+    ``url`` and ``password`` are secrets. Loading puts ``user``, ``password`` and
+    ``name`` in ``url``, which is all that a connection needs.
+    """
+
+    # Declared before ``url``, whose validator reads them.
+    user: str | None = None
+    password: str | None = None
+    name: str | None = None
     url: str
-    # Connection-pool sizing (issue #884). Defaults mirror SQLAlchemy's own
-    # defaults (pool_size=5, max_overflow=10) so existing deployments see no
-    # change until an operator explicitly tunes them.
+    # Connection-pool sizing. The defaults are SQLAlchemy's own.
     pool_size: int = Field(default=5, gt=0)
     max_overflow: int = Field(default=10, ge=0)
-    # How long a checkout waits for a connection while all of them are in use
-    # (issue #4051). Explicit so an exhausted pool fails as an outage within a
+    # How long a checkout waits for a connection while all of them are in use.
+    # Explicit so an exhausted pool fails as an outage within a
     # known ceiling, rather than after SQLAlchemy's 30 s default.
     pool_timeout_seconds: float = Field(default=10.0, gt=0)
-    # The driver's bounds on a database that hangs rather than refuses (issue
-    # #4042): a new connection, its authentication included, and each exchange
+    # The driver's bounds on a database that hangs rather than refuses: a new
+    # connection, its authentication included, and each exchange
     # with the server on one. Explicit so a hang fails as an outage within a known
     # ceiling, rather than after asyncpg's 60 s connect default or, for a
     # statement, never. A connection gone silent fails at up to twice the
@@ -355,14 +413,54 @@ class DatabaseSettings(_Section):
 
     # ``url`` is required and carries the DB password; a blank value (a blank
     # ``${MCD_API_DATABASE__URL}`` interpolation) passes the presence check but
-    # boots an engine that cannot connect. Reject it at load (#939).
+    # boots an engine that cannot connect. Reject it at load.
     _nonblank_url = field_validator("url")(_require_nonblank)
+    _blank_parts = field_validator("user", "password", "name")(_blank_to_none)
+
+    @field_validator("url")
+    @classmethod
+    def _add_parts(cls, value: str, info: ValidationInfo) -> str:
+        try:
+            url = make_url(value)
+            # The first ``@`` after the password's ``:`` ends the password, so with
+            # one more the rest of it reads as a host, a database or a connect
+            # option, and an error from the connection could name it.
+            rest = value.partition("://")[2].partition(":")[2].partition("@")[2]
+            readable = url.password is None or "@" not in rest
+        except (ArgumentError, ValueError):
+            # A port that is not a number is a plain ``ValueError``.
+            readable = False
+        if not readable:
+            # Raised out here, so not chained: the error above can quote the URL, the
+            # password included.
+            raise ValueError(
+                "must be a valid database URL: percent-encode the special characters "
+                "in it, such as an @ in the password, or leave the password out and "
+                "set database.password"
+            )
+        # compose cannot percent-encode the values it is given, so it passes them
+        # apart from the URL. What the URL itself holds wins.
+        user = None if url.username else info.data.get("user")
+        password = None if url.password is not None else info.data.get("password")
+        name = None if url.database else info.data.get("name")
+        if password is not None and url.username is None and user is None:
+            # A URL without a user has no place for a password. An empty one, as in
+            # ``@host``, has: the user can then come from ``?user=`` or ``PGUSER``.
+            raise ValueError(
+                "must name a user before the host, as in user@host, or database.user "
+                "must be set, when database.password is set"
+            )
+        if user is None and password is None and name is None:
+            return value
+        # ``set`` leaves a part given as ``None`` as it is.
+        url = url.set(username=user, password=password, database=name)
+        return url.render_as_string(hide_password=False)
 
     @model_validator(mode="after")
     def _enforce_lifecycle_lock_headroom(self) -> DatabaseSettings:
         # A lifecycle-gated operation holds its lock on one pooled connection and
         # opens its unit of work on another, so a one-connection pool deadlocks it
-        # until ``database.pool_timeout_seconds`` (issue #3536). Reject at load
+        # until ``database.pool_timeout_seconds``. Reject at load
         # (CONFIGURATION.md Section 5.2, fail-fast).
         if self.pool_size + self.max_overflow < 2:
             raise ValueError(
@@ -401,7 +499,7 @@ class StorageObjectSettings(_Section):
     secret_key: str | None = None
     # Explicit botocore transport budget so every object operation fails within a
     # known ceiling instead of inheriting botocore's hidden 60s connect/read +
-    # legacy retries (issue #2249). Threaded into ``make_s3_client_factory``.
+    # legacy retries. Threaded into ``make_s3_client_factory``.
     # ``connect_timeout`` gates only the TCP connect, which should complete
     # quickly; a stalled connect need not burn a full read budget.
     connect_timeout_seconds: float = Field(default=10.0, gt=0)
@@ -415,7 +513,7 @@ class StorageObjectSettings(_Section):
     # broader retryable-error set. 5 matches the legacy de-facto attempt count.
     retry_max_attempts: int = Field(default=5, ge=1)
     # The SeaweedFS volume server's HTTP base URL, whose ``/status`` the capacity
-    # probe reads (STORAGE.md Section 7.5, issue #4151). Unset or blank: the
+    # probe reads (STORAGE.md Section 7.5). Unset or blank: the
     # object store's capacity is not measured.
     seaweedfs_volume_url: str | None = None
 
@@ -423,12 +521,11 @@ class StorageObjectSettings(_Section):
 class StorageSettings(_Section):
     """Storage adapter selection + tuning (CONFIGURATION.md Section 5.2).
 
-    ``backend`` selects the :class:`Storage` Port adapter; ``fs`` is the M1 default.
-    ``object`` binds the S3-compatible adapter (STORAGE.md Section 7.3); ``remote-fs``
-    reuses the ``fs`` adapter over a POSIX mount (Section 7.2). Choosing a backend
-    before its adapter lands, or without the keys it requires, fails fast at the
-    edge. ``version_retention`` bounds per-file retained versions (STORAGE.md
-    Section 5, the count-bounded retention knob).
+    ``backend`` selects the :class:`Storage` Port adapter. ``object`` binds the
+    S3-compatible adapter (STORAGE.md Section 7.3) and fails fast at the edge
+    without the keys it requires; ``remote-fs`` reuses the ``fs`` adapter over a
+    POSIX mount (Section 7.2). ``version_retention`` bounds per-file retained versions
+    (STORAGE.md Section 5).
     """
 
     backend: Literal["fs", "remote-fs", "object"] = "fs"
@@ -447,8 +544,8 @@ class SnapshotSettings(_Section):
     DATABASE.md Section 7) replaces it. ``min_interval_seconds`` is the floor an
     override may not go below, guarding against snapshot thrash; the effective
     interval is clamped to at least this value. The default is capped at the
-    override's one-year maximum: a larger one overflowed the cadence tick's
-    due-time math on every wake (issue #4940).
+    override's one-year maximum: a larger one overflows the cadence tick's
+    due-time math on every wake.
     """
 
     default_interval_seconds: int = Field(default=3600, gt=0, le=MAX_OVERRIDE_SECONDS)
@@ -469,7 +566,7 @@ class SnapshotSettings(_Section):
 
 
 class ScheduleSettings(_Section):
-    """General-scheduler tick cadence (epic #649, issue #1838).
+    """General-scheduler tick cadence.
 
     Schedules themselves (cron / interval, per-server) live in the ``schedule``
     table; this only tunes how often the runner *wakes* to poll ``next_run_at``.
@@ -481,26 +578,24 @@ class ScheduleSettings(_Section):
     that grace: a coarser tick would land every non-backup occurrence beyond
     the grace before the loop ever saw it — perpetually stale, never executed.
 
-    Player warnings on stop/restart schedules (issue #1839) key off this
-    cadence too, in a pass of their own beside the tick, so a long scheduled
-    action on any server does not delay them (issue #4531). Their send grace is
-    derived as ``max(60 s, tick_seconds)``, so a warning fires at worst one tick
-    late, always strictly before the action, unless a warning pass itself runs
-    long on a Worker slow to answer, or the server is mid-transition at the warn
-    instant (a restart or a stop in flight). That warning is held (issue #4551):
-    it goes out if the server runs again within the grace; it is consumed unsent,
-    with only a DEBUG log, if the server reaches rest within it; and it is logged
-    as missed, with a WARNING, if the server is still mid-transition when the
-    grace runs out or the occurrence comes. A step whose offset is smaller than
-    the tick can be skipped entirely — logged, never silent.
+    Player warnings on stop/restart schedules key off this cadence too, in a pass
+    of their own beside the tick, so a long scheduled action on any server does
+    not delay them. Their send grace is ``max(60 s, tick_seconds)``, so a warning
+    fires at worst one tick late, always strictly before the action, unless a
+    warning pass itself runs long on a Worker slow to answer, or the server is
+    mid-transition at the warn instant (a restart or a stop in flight). That
+    warning is held: it goes out if the server runs again within the grace; it is
+    consumed unsent, with only a DEBUG log, if the server reaches rest within it;
+    and it is logged as missed, with a WARNING, if the server is still
+    mid-transition when the grace runs out or the occurrence comes. A step whose
+    offset is smaller than the tick can be skipped entirely — logged, never silent.
 
     ``shutdown_drain_seconds`` is how long an API shutdown waits for the tick
-    in flight, a scheduled backup for one, before it cancels it (issue #4109).
-    The default, zero, cancels at once: the api service has no
-    ``stop_grace_period`` in ``compose.yaml`` (issue #2934), so Docker kills it
-    10 s after the stop. A non-zero drain needs a grace above the drain, the
-    backup's cleanup bound and the teardown, or Docker kills the API mid-drain
-    and no cleanup runs (Decide #4185).
+    in flight, a scheduled backup for one, before it cancels it. The default,
+    zero, cancels at once: the api service has no ``stop_grace_period`` in
+    ``compose.yaml``, so Docker kills it 10 s after the stop. A non-zero drain
+    needs a grace above the drain, the backup's cleanup bound and the teardown, or
+    Docker kills the API mid-drain and no cleanup runs.
     """
 
     tick_seconds: int = Field(default=20, gt=0, le=300)
@@ -508,12 +603,12 @@ class ScheduleSettings(_Section):
 
 
 class ReconcilerSettings(_Section):
-    """Desired/observed divergence reconciler (issue #101).
+    """Desired/observed divergence reconciler (CONFIGURATION.md Section 5.6).
 
     The reconciler periodically re-dispatches durable-but-unsent lifecycle intent
     (a start/stop committed before a crash, or a compensation-failure orphan) so a
     desired/observed divergence converges instead of lingering. It is gated on the
-    control plane like the snapshot and schedule loops — with no Worker channel
+    control plane like the snapshot and schedule loops: with no Worker channel
     there is nothing to re-dispatch.
 
     ``interval_seconds`` is the loop resolution: how often it wakes to scan for
@@ -522,22 +617,22 @@ class ReconcilerSettings(_Section):
     converge (a mid-launch start reports ``starting``, not a divergence) before the
     reconciler intervenes. It is dominated by the hydrate budget because a start
     re-dispatch is hydrate-then-start and must not race an in-flight original
-    dispatch (#822/#847). ``held_start_grace_seconds`` is the SHORTER grace applied
+    dispatch. ``held_start_grace_seconds`` is the SHORTER grace applied
     only to a ``redispatch_start`` whose assigned Worker is connected AND already
-    holds a fresh-enough working set, so the start skips hydrate and is command-only
-    (issue #999): the long hydrate-based grace is pure dead waiting there, and the
-    cross-worker duplicate-live-instance race the long grace guards cannot occur on
+    holds a fresh-enough working set, so the start skips hydrate and is
+    command-only: the cross-worker duplicate-live-instance race the long grace
+    guards cannot occur on
     a re-dispatch to the same already-connected Worker (its double-start guard
     rejects a second live start). All other paths keep the full ``grace_seconds``.
     ``refused_stop_grace_seconds`` is the SHORTER grace applied to a
-    ``redispatch_stop`` whose previous stop dispatch the Worker REFUSED (issue
-    #2478): the only thing the full grace protects on that path is
-    ``> stop_timeout_seconds`` (#930, never replay a stop whose first dispatch may
+    ``redispatch_stop`` whose previous stop dispatch the Worker REFUSED: the only
+    thing the full grace protects on that path is ``> stop_timeout_seconds`` (never
+    replay a stop whose first dispatch may
     still be running), and a returned refusal is the end of that round trip. It
     also applies to either stop-side action (``redispatch_stop`` or
-    ``clear_stale_assignment``) for a stop that finished but whose write failed
-    (issue #3441): that is recorded only while no stop and no final-snapshot upload
-    can be in flight, so the #930 and #847 floors are both met. Every other path —
+    ``clear_stale_assignment``) for a stop that finished but whose write failed:
+    that is recorded only while no stop and no final-snapshot upload
+    can be in flight. Every other path —
     including a stop divergence with neither record, which may never have been
     dispatched at all — keeps the full ``grace_seconds``.
     ``backoff_base_seconds`` / ``backoff_max_seconds`` bound the per-server
@@ -548,13 +643,10 @@ class ReconcilerSettings(_Section):
     interval_seconds: int = Field(default=60, gt=0)
     grace_seconds: int = Field(default=660, gt=0)
     held_start_grace_seconds: int = Field(default=90, gt=0)
-    # No timeout-derived floor, unlike the two graces above, and that is the point
-    # (issue #2478): they budget for a round trip that may still be running, while
-    # this one is taken only once the Worker has ANSWERED — there is nothing left to
-    # outlast. The stock 30 matches ``backoff_base_seconds``, which is the same
-    # question already answered once ("how soon may the reconciler retry an action it
-    # knows failed?"), and sits below ``interval_seconds`` so the first tick after a
-    # refusal acts on it.
+    # No timeout-derived floor, unlike the two graces above: they budget for a round
+    # trip that may still be running, while this one is taken only once the Worker
+    # has ANSWERED. The stock 30 matches ``backoff_base_seconds`` and sits below
+    # ``interval_seconds``, so the first tick after a refusal acts on it.
     refused_stop_grace_seconds: int = Field(default=30, gt=0)
     backoff_base_seconds: int = Field(default=30, gt=0)
     backoff_max_seconds: int = Field(default=3600, gt=0)
@@ -570,10 +662,10 @@ class ReconcilerSettings(_Section):
                 "reconciler.backoff_base_seconds"
             )
         # backoff_max_seconds is also the slack past next_eligible_at that keeps a
-        # flapping server's backoff entry alive while it briefly sits in starting
-        # (#346). Too small a slack lets a still-diverged server in a slow modded
+        # flapping server's backoff entry alive while it briefly sits in starting.
+        # Too small a slack lets a still-diverged server in a slow modded
         # boot expire and reset its failure count, re-arming the crash-loop. Reject
-        # a slack below the floor that a plausible boot window could outlast (#353).
+        # a slack below the floor that a plausible boot window could outlast.
         if self.backoff_max_seconds < _RECONCILER_BACKOFF_EXPIRY_SLACK_FLOOR_SECONDS:
             raise ValueError(
                 "reconciler.backoff_max_seconds must be >= "
@@ -587,11 +679,11 @@ class ReconcilerSettings(_Section):
 
 
 class JarGcSettings(_Section):
-    """Reference-counted JAR-pool garbage collection cadence (D4, issue #293).
+    """JAR-pool garbage collection cadence (CONFIGURATION.md Section 5.7).
 
     The GC reclaims pooled JARs no live server row references (a bounded DB scan
-    diffed against the pool). It is gated on the control plane like the
-    snapshot/backup/reconciler loops. ``interval_seconds`` is how often the loop
+    diffed against the pool). The loop is gated on the control plane like the
+    snapshot, schedule and reconciler loops. ``interval_seconds`` is how often it
     wakes to sweep; a pool grows slowly (one entry per distinct resolved JAR), so
     a daily default is ample. A platform admin can also trigger a sweep on demand.
     """
@@ -600,10 +692,11 @@ class JarGcSettings(_Section):
 
 
 class PluginCacheGcSettings(_Section):
-    """Plugin-cache garbage collection cadence (issue #1332).
+    """Plugin-cache garbage collection cadence (CONFIGURATION.md Section 5.12).
 
     The GC reclaims cached plugin/mod blobs no ``server_plugin`` row references.
-    Gated on the control plane like the jar-pool GC. ``interval_seconds`` is how
+    It runs on the object backend only, whether or not the control plane is
+    enabled. ``interval_seconds`` is how
     often the loop wakes to sweep; a daily default matches the jar-pool GC.
     """
 
@@ -611,21 +704,19 @@ class PluginCacheGcSettings(_Section):
 
 
 class StorageSweepSettings(_Section):
-    """Crash-recovery storage sweep cadence (issue #2252).
+    """Crash-recovery storage sweep cadence (CONFIGURATION.md Section 5.15).
 
     The sweep is the backend-agnostic GC of orphan staging/snapshot prefixes
-    plus orphan in-progress multipart aborts (STORAGE.md Section 4.3). It ran
-    only once at startup; on an interval it bounds accumulation without a
-    restart. ``interval_seconds`` is how often the loop wakes to sweep; a daily
-    default matches the sibling GC loops. A pass that overlaps a live publish
-    keeps the snapshot it is still filling (issue #3893). Runs for both backends
-    unconditionally. The resource-pack GC (issue #3277) runs on the same
+    plus orphan in-progress multipart aborts (STORAGE.md Section 4.3). It runs at
+    startup and then every ``interval_seconds``, on every backend, whether or not
+    the control plane is enabled. A pass that overlaps a live publish
+    keeps the snapshot it is still filling. The resource-pack GC runs on the same
     interval, on the object backend only. Each pass, and the startup sweep, is
-    followed by the row-less backup archive reclaim (issue #4106), which deletes
+    followed by the row-less backup archive reclaim, which deletes
     a live server's archives no backup row names once
     ``rowless_archive_grace_seconds`` (7 days by default) has passed since a pass
-    first saw them so (issue #4171), and a deleted server's archives but the one
-    its delete kept once they are older than it (issue #4165). The grace must be
+    first saw them so, and a deleted server's archives but the one
+    its delete kept once they are older than it. The grace must be
     longer than any backup takes to write.
     """
 
@@ -634,7 +725,7 @@ class StorageSweepSettings(_Section):
 
 
 class PortsSettings(_Section):
-    """Game-port range for create-time auto-assignment (issue #243).
+    """Game-port range for create-time auto-assignment.
 
     The API tracks each server's Minecraft game port (``server.game_port``,
     DATABASE.md Section 7) and assigns the lowest free in-range port at create,
@@ -644,8 +735,8 @@ class PortsSettings(_Section):
     ``range_start <= range_end`` (an inverted range admits no assignable port).
 
     ``bedrock_range_start`` / ``bedrock_range_end`` bound the dedicated **UDP**
-    window for per-server public Bedrock ports (``server.bedrock_port``, issue
-    #1541), allocated when Geyser is detected among a server's plugins. An
+    window for per-server public Bedrock ports (``server.bedrock_port``),
+    allocated when a server gets a Geyser plugin that it loads. An
     independent namespace from the TCP game-port range above (TCP and UDP ports
     do not collide); the default ``19132..19231`` starts at Bedrock's
     conventional port so the first allocation lands there.
@@ -670,12 +761,12 @@ class PortsSettings(_Section):
 
 
 class MemoryLimitSettings(_Section):
-    """Operator-configurable memory-limit defaults and ceiling (issue #1069).
+    """Operator-configurable memory-limit defaults and ceiling.
 
     ``default_mb`` is the application-wide default memory allocation (MiB) for
     new servers when the create request omits ``memory_limit_mb``. ``None``
     leaves the server's limit blank. ``max_mb`` replaces the hardcoded 1 TiB
-    ceiling, and a server with a blank limit runs under it (issue #4772);
+    ceiling, and a server with a blank limit runs under it;
     ``None`` preserves the 1 TiB ceiling, and a blank limit means no limit. Both
     must be at least the validation floor (512 MiB) and ``default_mb <= max_mb``
     when both are set.
@@ -718,22 +809,21 @@ class RelaySettings(_Section):
 
     ``enabled`` is the master switch (default off, RELAY.md Section 9): it gates
     serving ``RelayService`` on the gRPC listener, exposing ``join_hostname`` on
-    server responses, and (issue #957) the session prune loop. ``credential`` is
+    server responses, and the session prune loop. ``credential`` is
     the shared secret the relay presents (a separate credential from the Worker's
     so they rotate independently, RELAY.md Section 6); ``base_domain`` builds
     ``<slug>.<base_domain>`` for ``join_hostname`` and is returned to the relay on
     Register. Both are required when ``enabled`` is true, enforced at the edge
     (app factory) like the Worker credential — declared optional here so a
     deployment that leaves the relay off need not supply them.
-    ``session_retention_days`` is the ``game_session`` prune window consumed by
-    issue #957; it is parsed and validated here only.
+    ``session_retention_days`` is the ``game_session`` prune window.
 
     ``game_port`` / ``tunnel_port`` are the relay container's published host
     binds (RELAY.md Section 13): the game listener (players join here, fixed at
     25565 to keep joins port-less) and the Worker dial-back tunnel (25665). When
     ``enabled``, the allocator excludes any of these that fall inside the
     assignable game-port range so a server is never assigned a port the relay
-    already holds on the host (issue #1002); they are otherwise unused here.
+    already holds on the host; they are otherwise unused here.
     """
 
     enabled: bool = False
@@ -741,29 +831,28 @@ class RelaySettings(_Section):
     base_domain: str | None = None
     game_port: int = Field(default=25565, gt=0, le=65535)
     tunnel_port: int = Field(default=25665, gt=0, le=65535)
-    # Bedrock ingress capability (issue #1541). ``bedrock_enabled`` gates
-    # ``bedrock_port`` allocation on Geyser detection and the Bedrock response
-    # surface; the deployment gate is ``enabled`` AND ``bedrock_enabled`` (a
+    # Bedrock ingress capability. ``bedrock_enabled`` gates
+    # ``bedrock_port`` allocation, the Bedrock response surface and the tunnel
+    # open; the deployment gate is ``enabled`` AND ``bedrock_enabled`` (a
     # Bedrock port has no meaning without the relay's UDP ingress path).
     # ``bedrock_tunnel_port`` is the relay container's published Bedrock tunnel
     # (QUIC) UDP listener host port; when the gate is on, the allocator excludes
     # it from the assignable Bedrock window like the TCP binds above.
     bedrock_enabled: bool = False
     bedrock_tunnel_port: int = Field(default=25675, gt=0, le=65535)
-    # The prune window for game_session rows (RELAY.md Section 8); consumed by
-    # issue #957. A zero/negative window is meaningless (it would prune every row
-    # or none); require a positive number of days.
+    # The prune window for game_session rows (RELAY.md Section 8). A zero window
+    # would prune every session on each pass; require a positive number of days.
     session_retention_days: int = Field(default=90, gt=0)
 
     # A blank ``${MCD_API_RELAY__CREDENTIAL}`` / ``BASE_DOMAIN`` arrives as ""
     # rather than unset; collapse it to None so the app factory's fail-fast (relay
-    # enabled without a credential or base domain) treats a blank as missing
-    # (#943, #3085).
-    _blank_values = field_validator("credential", "base_domain")(_blank_to_none)
+    # enabled without a credential or base domain) treats a blank as missing.
+    _credential = field_validator("credential")(_metadata_secret)
+    _base_domain = field_validator("base_domain")(_bare_hostname)
 
 
 class WebuiSettings(_Section):
-    """Built Web UI static-serving (CONFIGURATION.md Section 5.10, WEBUI_SPEC 7.7).
+    """Built Web UI static-serving (CONFIGURATION.md Section 5.11, WEBUI_SPEC 7.7).
 
     ``dist_dir`` points at the built SPA directory (``webui/dist``). When set, the
     API mounts it as same-origin static files with an SPA fallback, so deep links
@@ -782,9 +871,7 @@ class PasswordSettings(_Section):
     ``hash`` selects the :class:`PasswordHasher` adapter (Section 4). ``policy``
     selects the password-strength preset enforced at registration and password
     change (SECURITY.md Section 1); the preset fixes which strength rules fire.
-    ``max_length`` stays an independent DoS guard. The default preset is
-    ``middle`` (issue #536): the historical fixed posture is the ``high`` preset,
-    opt-in for operators who want it.
+    ``max_length`` stays an independent DoS guard.
     """
 
     hash: Literal["argon2", "bcrypt"] = "argon2"
@@ -827,15 +914,15 @@ class TokenSettings(_Section):
     # A blank ``${MCD_API_AUTH__TOKEN__SIGNING_KEY}`` arrives as "" rather than
     # unset; collapse it to None so the app factory's fail-fast (signing key
     # required to mount auth) treats a blank as missing rather than booting with
-    # an empty key (#939).
+    # an empty key.
     _blank_signing_key = field_validator("signing_key")(_blank_to_none)
     refresh_ttl_seconds: int = Field(default=1209600, gt=0)
     # Grace window after a refresh token is rotated within which re-presenting the
     # predecessor is treated as a legitimate concurrent refresh (a fresh pair is
-    # issued, the token family is kept) rather than theft (issue #369). Outside the
+    # issued, the token family is kept) rather than theft. Outside the
     # window the reuse still revokes the whole family. Must be positive.
     refresh_reuse_grace_seconds: int = Field(default=60, gt=0)
-    # Refresh-token httpOnly-cookie transport for the Web UI session (issue #363).
+    # Refresh-token httpOnly-cookie transport for the Web UI session.
     # The cookie name and the Secure flag are operator-configurable; the cookie's
     # Max-Age tracks ``refresh_ttl_seconds`` and its Path/SameSite are fixed in the
     # auth router (SameSite=Strict; Path=/api/auth). ``refresh_cookie_secure`` defaults
@@ -843,14 +930,14 @@ class TokenSettings(_Section):
     # stores the cookie.
     refresh_cookie_name: str = Field(default="mcd_refresh", min_length=1)
     refresh_cookie_secure: bool = True
-    # Lifetime of a backup download grant — the self-authenticating URL a browser
-    # streams a multi-GB archive from (issue #2313). Grants are TTL-only, not
+    # Lifetime of a download grant (a backup, a server export or a file) — the
+    # self-authenticating URL a browser streams it from. Grants are TTL-only, not
     # single-use, so this window is the whole exposure of one leaking into an
     # access log; it only has to cover the round trip from mint to the browser
     # starting the download.
     download_grant_ttl_seconds: int = Field(default=30, gt=0)
-    # Lifetime of the download cookie a redeemed grant is exchanged for (issue
-    # #2373) — the credential that survives an interrupted transfer, so a browser's
+    # Lifetime of the download cookie a redeemed grant is exchanged for — the
+    # credential that survives an interrupted transfer, so a browser's
     # retry authenticates after the 30 s query-string window has closed. It never
     # reaches an access log, a browser history or a Referer (httpOnly, and no URL
     # carries it), so it can be longer than the grant; it is still the window in
@@ -867,7 +954,7 @@ class TokenSettings(_Section):
     def _reject_unsupported_algorithm(cls, value: object) -> object:
         # PyJWT signs the asymmetric algorithms (RS*/PS*/ES*/EdDSA) only with the
         # optional ``cryptography`` package, which the API does not ship, so one
-        # would pass load and then fail at the first token issue (#3327). Fail
+        # would pass load and then fail at the first token issue. Fail
         # here instead, naming the one accepted value; this runs before the
         # Literal check so its generic message does not hide the reason. The
         # asymmetric explanation is added only for those families, so a typo
@@ -921,7 +1008,7 @@ class BruteForceSettings(_Section):
 
     Per-username and per-IP failure thresholds over sliding windows, lockout with
     exponential back-off, and the artificial failure delay against timing-based
-    enumeration (SECURITY.md Section 2). Defaults are the proven legacy baseline.
+    enumeration (SECURITY.md Section 2).
     """
 
     enabled: bool = True
@@ -963,14 +1050,12 @@ class RegistrationSettings(_Section):
     """Open-registration abuse controls (CONFIGURATION.md Section 7.4).
 
     ``POST /users`` is unauthenticated open registration (FR-AUTH-1); these knobs
-    cover the abuse surface that authentication's FR-AUTH-4 hardening does not
-    (issue #362). ``open`` is the master switch: turning it off makes a private,
+    cover the abuse surface that authentication's FR-AUTH-4 hardening does not.
+    ``open`` is the master switch: turning it off makes a private,
     admin-provisioned deployment reject self-registration while the admin surface
     keeps creating accounts. The per-IP cap reuses FR-AUTH-4's
     ``login_attempt``-backed sliding window and the same trusted-proxy client-IP
-    resolution. Defaults are consistent with the per-IP *login* throttle
-    (Section 7.2): no proven legacy registration baseline exists, so the login
-    per-IP knobs are the reference (issue #362).
+    resolution.
     """
 
     open: bool = True
@@ -1001,9 +1086,9 @@ class ProxySettings(_Section):
     @classmethod
     def _parse_trusted_proxies(cls, value: object) -> object:
         # Each entry is an IP or a CIDR, parsed once here; host bits are allowed.
-        # The resolver used to skip any other entry on every request, so a
-        # hostname such as `cloudflared` left the proxy untrusted and every
-        # client behind it counted as one (issue #4765). Reject it at load.
+        # An entry that is neither, such as the hostname `cloudflared`, would match
+        # no peer: the proxy would stay untrusted and every client behind it would
+        # count as one. Reject it at load.
         if not isinstance(value, list | tuple):
             return value
         networks = []
@@ -1015,11 +1100,7 @@ class ProxySettings(_Section):
 
 
 class AuthSettings(_Section):
-    """Authentication configuration (CONFIGURATION.md Section 5.3 / 7).
-
-    The password, token, brute-force, and proxy-trust sub-groups are modelled
-    here.
-    """
+    """Authentication configuration (CONFIGURATION.md Sections 5.3 and 7)."""
 
     password: PasswordSettings = Field(default_factory=PasswordSettings)
     token: TokenSettings = Field(default_factory=TokenSettings)
@@ -1031,11 +1112,11 @@ class AuthSettings(_Section):
 class Settings(BaseSettings):
     """The fully-resolved configuration injected into the wiring layer."""
 
-    # Known, deliberate asymmetry: ``extra="forbid"`` fails fast on unknown TOML
-    # keys, but unknown ``MCD_API_*`` env vars are silently ignored — env sources
-    # in pydantic-settings only feed declared fields, so stray env vars never
-    # reach this check. Accepted: the environment is shared and may legitimately
-    # carry unrelated ``MCD_API_*``-prefixed names.
+    # ``extra="forbid"`` fails fast on unknown TOML keys. The env source feeds
+    # only declared fields, so an ``MCD_API_*`` name that is under none of them is
+    # silently ignored: the environment is shared and may legitimately carry
+    # unrelated names. One under a known section reaches that section's own
+    # ``extra="forbid"`` and is fatal.
     model_config = SettingsConfigDict(
         env_prefix="MCD_API_",
         env_nested_delimiter="__",
@@ -1109,8 +1190,10 @@ class Settings(BaseSettings):
             relay["credential"] = _MASK
         database = self.database.model_dump()
         # The database URL carries the DB password (CONFIGURATION.md Section
-        # 5.2); mask it but keep the non-secret pool-sizing fields (issue #1993).
+        # 5.2); mask both but keep the non-secret pool-sizing fields.
         database["url"] = _MASK
+        if database["password"] is not None:
+            database["password"] = _MASK
         return {
             "server": self.server.model_dump(),
             "control": control,
@@ -1154,7 +1237,7 @@ def describe_settings_error(exc: ValueError | OSError) -> str:
     """One line for a :func:`load_settings` failure, at startup or in a command.
 
     pydantic's own message runs over several lines, so a ``ValidationError`` is
-    its first failing key and message and how many keys failed (issue #3942). A
+    its first failing key and message and how many keys failed. A
     config file that cannot be read or parsed is its error's type and message.
     No validator here puts a secret's value in its message. A control character,
     such as one in a quoted TOML key, is written as an escape, as the log lines

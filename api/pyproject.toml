@@ -3,148 +3,104 @@ name = "mc-server-dashboard-api"
 version = "0.0.0"
 description = "Authoritative API service for mc-server-dashboard v2"
 requires-python = ">=3.13,<3.14"
-# Runtime dependencies needed by the generated control-plane stubs at import
-# time. Ranges cap the next major (docs/dev/DEPENDENCIES.md Section 1); versions
-# respect the 7-day cooldown (Section 3) at the time they were added.
+# Each range caps the next major, or the next minor of a 0.x library
+# (docs/dev/DEPENDENCIES.md Section 1), unless its comment says otherwise.
 dependencies = [
-    # grpcio and protobuf 7.x runtime for the generated gRPC + message code. The
-    # stubs refuse a grpcio older than the GRPC_GENERATED_VERSION they embed, so
-    # the floor is that version and rises with it (#4221, pinned by
-    # tests/tooling/test_grpcio_floor.py); 1.86.0 (2026-11-30) is outside the
-    # 7-day cooldown. The cap is the next minor, as for grpcio-tools below. The
-    # protobuf major is bounded to 7 to match the generator (grpcio-tools 1.86.0
-    # emits protobuf-7 code); 7.36.2 (2026-09-17) was the newest 7.x release
-    # outside the 7-day cooldown when it moved (#4196).
+    # Runtime for the generated gRPC and message code. The stubs refuse a grpcio
+    # older than the GRPC_GENERATED_VERSION they embed, so the floor is that
+    # version and rises with it (tests/tooling/test_grpcio_floor.py). The cap is
+    # the next minor, as for grpcio-tools below, and protobuf is capped at the
+    # major that grpcio-tools generates for.
     "grpcio>=1.86.1,<1.87",
     "protobuf>=7.36.2,<8",
-    # API framework stack (ARCHITECTURE.md Section 7.4). 0.x libraries cap the
-    # next minor; 1.x+/2.x cap the next major (docs/dev/DEPENDENCIES.md Section 1). All
-    # versions respect the 7-day cooldown (Section 3); each entry's comment dates
-    # its release.
-    # 0.162.2 (2026-11-07) is the newest release outside the 7-day cooldown
-    # (Section 3) as of this change; cap the next minor. 0.142.0+ ships the
-    # native OpenTelemetry HTTP metrics the app records with (#3563).
-    "fastapi>=0.165.0,<0.166",          # 2026-11-07
-    "uvicorn>=0.57.0,<0.58",            # 2026-05-24
-    # Structured-concurrency primitives. Already in the tree through Starlette,
-    # which cancels a streaming response through an anyio cancel scope when the
-    # client disconnects; the download streams shield their resource cleanup
-    # from that scope (``anyio.CancelScope(shield=True)``, issue #3234), so the
-    # import is direct and declared. 4.14.2 (2026-07-12) is the locked version,
-    # well outside the 7-day cooldown (Section 3); cap the next major. The floor
-    # is a security floor: every release below 4.14.2 carries published
-    # advisories (#3325).
-    "anyio>=4.16.0,<5",                 # 2026-07-12
-    # WebSocket protocol implementation for uvicorn (#507). Bare uvicorn ships no
-    # WS library, so its auto-selector resolves AutoWebSocketsProtocol to None and
-    # silently downgrades every WS upgrade to plain HTTP — the live /events
-    # sockets never handshake. `websockets` is the explicit single dependency
-    # (over `uvicorn[standard]`, which would also drag in uvloop/httptools/
-    # watchfiles we don't want); uvicorn 0.48 requires ``websockets>=10.4``. 17.0.1
-    # (2026-07-31) is well outside the 7-day cooldown (Section 3); cap the next
-    # major (Section 1). uvicorn 0.48 drives the `websockets.legacy` API, which 17
-    # still ships (deprecated since 14.0) — dropping it is what would break #507,
-    # so the guard test there stays the tripwire.
-    "websockets>=17.4,<18",             # 2026-07-31
-    "pydantic-settings>=2.16.4,<3",     # 2026-06-19
-    # The upload routes' multipart reader (``http_upload.py``, issues #259,
-    # #5056) parses with python-multipart's ``MultipartParser``. 0.0.x library, so the
-    # standing cap is the next minor (Section 1); a tighter temporary cap holds
-    # below the cooldown window. 0.0.30+ (2026-05-31 onward) is inside the 7-day
-    # cooldown as of this change; 0.0.29 (2026-05-17) is outside. Lift the
-    # temporary ``<0.0.30`` cap to ``<0.1`` once 0.0.30 ages out (Section 3).
-    "python-multipart>=0.0.34,<0.0.35",  # 2026-05-17
+    # API framework stack (ARCHITECTURE.md Section 7.4).
+    "fastapi>=0.168.1,<0.169",
+    "uvicorn>=0.57.0,<0.58",
+    # Structured-concurrency primitives. Starlette cancels a streaming response
+    # through an anyio cancel scope when the client disconnects; the download
+    # streams shield their resource cleanup from that scope
+    # (``anyio.CancelScope(shield=True)``), so the import is direct and declared.
+    # Security floor: every release below 4.14.2 carries published advisories.
+    "anyio>=4.16.0,<5",
+    # WebSocket protocol implementation for uvicorn. Bare uvicorn ships none, so
+    # its auto-selector would resolve AutoWebSocketsProtocol to None and handle
+    # every WS upgrade as plain HTTP: the /events sockets would never handshake.
+    # tests/test_websocket_protocol.py guards that. Declared on its own because
+    # `uvicorn[standard]` also pulls in uvloop, httptools and watchfiles.
+    "websockets>=17.4,<18",
+    "pydantic-settings>=2.16.4,<3",
+    # The upload routes' multipart reader (``http_upload.py``) parses with
+    # python-multipart's ``MultipartParser``. Capped below the next minor: a
+    # temporary cap (docs/dev/DEPENDENCIES.md Section 1).
+    "python-multipart>=0.0.34,<0.0.35",
     # Persistence adapter: async SQLAlchemy over asyncpg, migrations via Alembic.
-    "sqlalchemy[asyncio]>=2.1.9,<3",   # 2026-05-24
-    "asyncpg>=0.32.0,<0.33",            # 2025-11-24
-    "alembic>=1.20.1,<2",               # 2026-02-10
+    "sqlalchemy[asyncio]>=2.1.9,<3",
+    "asyncpg>=0.32.0,<0.33",
+    "alembic>=1.20.1,<2",
     # Password-hashing adapters behind the PasswordHasher Port (FR-AUTH-3,
     # CONFIGURATION.md Section 5.3). argon2 is the default selector; bcrypt is
-    # the alternative. Both released well outside the 7-day cooldown (Section 3).
-    "argon2-cffi>=25.1.0,<26",          # 2025-06-03
-    "bcrypt>=5.1.0,<6",                 # 2025-09-25
+    # the alternative.
+    "argon2-cffi>=25.1.0,<26",
+    "bcrypt>=5.1.0,<6",
     # JWT access-token signing/verification behind the TokenService Port
-    # (FR-AUTH-2, CONFIGURATION.md Section 5.3). 2.15.1 (2026-09-28) is outside
-    # the 7-day cooldown (Section 3); cap the next major. The floor is a security
-    # floor: every release below 2.15.0 carries published advisories (#3319).
-    "pyjwt>=2.15.1,<3",                 # 2026-09-28
+    # (FR-AUTH-2, CONFIGURATION.md Section 5.3). Security floor: every release
+    # below 2.15.0 carries published advisories.
+    "pyjwt>=2.15.1,<3",
     # Async S3-compatible client behind the object Storage adapter (STORAGE.md
-    # Section 7.3, #105). aioboto3 wraps aiobotocore to give an asyncio S3 client
-    # with streaming bodies and multipart upload (the bounded-memory hydrate /
-    # snapshot transfer); it is confined to storage/adapters/object_client.py. 15.5.0
-    # (2025-10-30) is well outside the 7-day cooldown (Section 3); cap the next
-    # major. It ships no type stubs, handled by the mypy override below (the
-    # grpcio precedent).
-    "aioboto3>=15.5.0,<16",             # 2025-10-30
-    # Async HTTP client behind the VersionCatalog / JAR-source and Modrinth
-    # catalog adapters (ARCHITECTURE.md Section 7.3, FR-VER-2): fetch the Mojang /
-    # PaperMC manifests, download the resolved JAR, and stream Modrinth downloads.
-    # Confined to the adapters at the transport edge. This is the sole runtime HTTP
-    # client (#1764 retired the prior httpx 0.28 pin): starlette's TestClient also
-    # imports it under the `httpx2` name, and since runtime deps are installed in
-    # the test env, no separate dev pin is needed. 2.13.1 (2026-09-23) is outside
-    # the 7-day cooldown (Section 3); cap the next major. The floor is a security
-    # floor: every release below 2.12.0 carries published advisories (#3325).
-    "httpx2>=2.16.2,<3",                # 2026-09-23
-    # Prometheus exposition + metric primitives behind the /metrics endpoint
-    # (issue #282, NFR-OBS): the standard client library renders the text format
-    # and provides the Counter/Histogram/Gauge primitives and the custom-collector
-    # protocol the servers-by-state gauge uses. 0.25.0 (2026-04-09) is well outside
-    # the 7-day cooldown (Section 3); cap the next minor (0.x, Section 1).
-    "prometheus-client>=0.26.0,<0.27",  # 2026-04-09
+    # Section 7.3). aioboto3 wraps aiobotocore to give an asyncio S3 client with
+    # streaming bodies and multipart upload (the bounded-memory hydrate / snapshot
+    # transfer); src/ imports it only in storage/adapters/object_client.py. It
+    # ships no type stubs, handled by the mypy override below.
+    "aioboto3>=15.5.0,<16",
+    # The one runtime HTTP client, imported only by adapters: the version
+    # catalogs and JAR download, the Modrinth and GeyserMC catalogs, the Mojang
+    # player lookup and the storage capacity probe. starlette's TestClient imports
+    # it too, so the tests need no pin of their own. Security floor: every release
+    # below 2.12.0 carries published advisories.
+    "httpx2>=2.16.2,<3",
+    # Prometheus metric primitives and text exposition behind the /metrics
+    # endpoint (NFR-OBS).
+    "prometheus-client>=0.26.0,<0.27",
     # OpenTelemetry SDK meter provider and its Prometheus reader behind FastAPI's
-    # native HTTP request metrics (#3563): the reader renders the OTel
-    # instruments into the same process-owned registry as the metrics above.
-    # The SDK is declared directly rather than through ``fastapi[opentelemetry]``,
-    # which would also pull the OTLP exporter this deployment never uses. Both
-    # 2026-10-29, outside the 7-day cooldown (Section 3). The SDK is 1.x, so cap
-    # the next major; the exporter is a 0.x beta pinned in lockstep with the SDK
-    # (it requires ``opentelemetry-sdk~=1.45.2``), so cap the next minor.
-    "opentelemetry-sdk>=1.45.2,<2",     # 2026-10-29
-    "opentelemetry-exporter-prometheus>=0.66b2,<0.67",  # 2026-10-29
-    # Cron-expression engine behind the scheduler's NextRunCalculator Port
-    # (epic #649, issue #1835): validates 5-field expressions and computes the
-    # next occurrence with Debian-cron DST semantics. Confined to
-    # servers/adapters/ (the domain stays stdlib-only; the import-linter
-    # contract below pins that). 2.7 (2025-10-21) is well outside the 7-day
-    # cooldown (Section 3); cap the next major.
-    "cronsim>=2.9,<3",                  # 2025-10-21
+    # native HTTP request metrics: the reader renders the OTel instruments into
+    # the same process-owned registry as the metrics above. The SDK is declared
+    # directly rather than through ``fastapi[opentelemetry]``, which would also
+    # pull in the OTLP exporter this deployment never uses. The exporter requires
+    # the matching SDK minor, so the two move together.
+    "opentelemetry-sdk>=1.45.2,<2",
+    "opentelemetry-exporter-prometheus>=0.66b2,<0.67",
+    # Cron-expression engine behind the scheduler's NextRunCalculator Port:
+    # validates 5-field expressions and computes the next occurrence with
+    # Debian-cron DST semantics. Only servers/adapters/ imports it; the
+    # import-linter contract below bans it from the servers domain and
+    # application.
+    "cronsim>=2.9,<3",
 ]
 
 [dependency-groups]
 # Dev / tooling ranges cap unreviewed major versions (DEPENDENCIES.md Section 1).
 # Automated resolutions apply the 7-day cooldown, except for security updates.
 dev = [
-    # Keep the reviewed ruff 0.17 line; later 0.x lines need explicit review.
+    # Capped at the next minor; a later 0.x line needs explicit review.
     "ruff>=0.17.6,<0.18",
     "mypy>=2.4.1,<3",
     "pytest>=9.2.0,<10",
     "import-linter>=2.17,<3",
     # Control-plane codegen. grpcio-tools bundles protoc + the python/grpc
-    # generators; mypy-protobuf adds .pyi type stubs. Both pinned outside the
-    # cooldown (grpcio-tools 1.86.0 2026-11-30; mypy-protobuf 5.1.0 2026-04-28).
-    # grpcio-tools 1.86.0 requires protobuf>=7.35.1,<8, so it moves together
-    # with the protobuf runtime above.
-    "grpcio-tools>=1.86.0,<1.87",
+    # generators; mypy-protobuf adds .pyi type stubs. grpcio-tools requires the
+    # protobuf major it generates for, so it moves together with the protobuf
+    # runtime above.
+    "grpcio-tools>=1.86.1,<1.87",
     "mypy-protobuf>=5.1.0,<6",
     # Async test support for pytest (async DB-probe + endpoint tests).
     "pytest-asyncio>=1.3.0,<2",
-    # Suite-wide timeout safety net (#158): an unbounded await (e.g. a
-    # wrongly-accepted gRPC session hanging call.code() forever, PR #153 review)
-    # would otherwise hang the whole run. 2.4.0 (2025-05-05) is well outside the
-    # 7-day cooldown (Section 3); cap the next major (dev tooling, Section 1).
+    # Suite-wide timeout safety net; the reason is at `addopts` below.
     "pytest-timeout>=2.4.0,<3",
-    # Coverage measurement for CI visibility (#325): `pytest --cov=src`. 7.1.0
-    # (2026-03-21) is well outside the 7-day cooldown (Section 3); cap the next
-    # major (dev tooling, Section 1).
+    # Coverage measurement in CI: `pytest --cov=src`.
     "pytest-cov>=7.1.0,<8",
-    # Benchmark harness for `make bench-api` (issue #1122). 5.1.0 (2025-09-12)
-    # is well outside the 7-day cooldown (Section 3); cap the next major (dev
-    # tooling, Section 1).
+    # Benchmark harness for `make bench-api`.
     "pytest-benchmark>=5.3.1,<6",
-    # Parallel test execution in CI (issue #1144). 3.6.1 (2024-12-28) is well
-    # outside the 7-day cooldown (Section 3); cap the next major (dev tooling,
-    # Section 1).
+    # Parallel test execution (`-n auto`).
     "pytest-xdist>=3.8.0,<4",
 ]
 
@@ -153,14 +109,11 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.uv]
-# Match Docker and CI to preserve the lock format when re-locking (#3320).
+# Match Docker and CI to preserve the lock format when re-locking.
 required-version = "==0.13.15"
-# Security override: force setuptools past PYSEC-2026-3447 (fixed in 83.0.0).
-# setuptools was transitive via grpcio-tools up to 1.85.x; 1.86.0 no longer
-# requires it, and nothing in uv.lock resolves it now. The constraint stays as
-# a resolution constraint rather than a direct dependency, so it applies only
-# if a dependency brings setuptools back. Security fixes bypass
-# the 7-day cooldown (docs/dev/DEPENDENCIES.md Section 3 / Section 4). Advisory:
+# Security floor: PYSEC-2026-3447 is fixed in setuptools 83.0.0. Nothing in
+# uv.lock resolves setuptools, so this constrains the resolution only if a
+# dependency brings it in. Advisory:
 # https://osv.dev/vulnerability/PYSEC-2026-3447.
 constraint-dependencies = ["setuptools>=83.0.0"]
 
@@ -194,27 +147,22 @@ module = "mcsd.*"
 follow_imports = "skip"
 
 # grpcio ships no type stubs (the generated .pyi above type the messages; grpcio
-# itself does not). Treat its imports as untyped so the control-plane adapter,
-# which is the only module touching grpcio at the transport edge, type-checks
-# without third-party stub packages.
+# itself does not). Treat its imports as untyped so the fleet adapters that use
+# it at the transport edge type-check without third-party stub packages.
 [[tool.mypy.overrides]]
 module = "grpc.*"
 ignore_missing_imports = true
 
 # aioboto3 / aiobotocore / botocore ship no type stubs. Treat their imports as
 # untyped so the object client (storage/adapters/object_client.py) — the only
-# source module touching them at the transport edge — type-checks without
-# third-party stub packages (the grpcio precedent above). The live-endpoint test
-# module also imports them directly, to drop the bucket it created (issue #2614):
-# DeleteBucket is outside the bucket-scoped Port the client implements.
+# source module importing them — type-checks without third-party stub packages.
+# Tests import them too.
 [[tool.mypy.overrides]]
 module = ["aioboto3.*", "aiobotocore.*", "botocore.*"]
 ignore_missing_imports = true
 
-# asyncpg ships no type stubs. The integration-test scratch-database helper
-# (tests/integration/scratch_db.py) is the only module importing it directly —
-# the app reaches asyncpg via SQLAlchemy's URL driver, not a Python import — so
-# treat its imports as untyped (the grpcio / aioboto3 precedents above).
+# asyncpg ships no type stubs. SQLAlchemy loads it by URL; the direct imports are
+# servers/adapters/session_sink.py, for one of its error classes, and tests.
 [[tool.mypy.overrides]]
 module = "asyncpg.*"
 ignore_missing_imports = true
@@ -225,44 +173,38 @@ testpaths = ["tests"]
 # tests, while `make bench-api` still collects the directory explicitly.
 norecursedirs = ["benchmarks"]
 asyncio_mode = "auto"
-# Every async fixture is function-scoped, so each runs on its test's loop. Unset,
-# pytest-asyncio falls back to the fixture's own scope and warns on every run.
+# Set explicitly: unset, pytest-asyncio falls back to the fixture's own scope and
+# warns on every run.
 asyncio_default_fixture_loop_scope = "function"
-# Suite-wide timeout safety net (#158, pytest-timeout). A per-test cap turns an
-# unbounded await (a wrongly-accepted gRPC session hanging call.code() forever,
-# PR #153 review) into a loud failure instead of a hung run. 120s is generous:
-# the slowest DB-gated test is well under the cap, so this only fires on genuine
-# hangs. The default "signal" method (SIGALRM
-# on the main thread) is used deliberately: it interrupts the running coroutine
-# and dumps a real traceback at the hang point. The "thread" method is avoided —
-# it abandons the event loop from a watchdog thread, masking async-cleanup bugs.
-# signal is the default on Linux (CI) and the main thread runs the asyncio loop,
-# so SIGALRM lands where we want it.
+# A per-test cap turns an unbounded await (say, a wrongly accepted gRPC session
+# hanging call.code() forever) into a loud failure instead of a hung run. 120 s is
+# generous, so it only fires on genuine hangs. The "signal" method (SIGALRM on
+# the main thread, which runs the asyncio loop) interrupts the running coroutine
+# and dumps a real traceback at the hang point. The "thread" method would not
+# interrupt it: it ends the whole process from a watchdog thread.
 addopts = "--timeout=120 --timeout-method=signal --benchmark-disable"
 
 [tool.importlinter]
 root_packages = ["mc_server_dashboard_api"]
-# The fleet domain forbids importing external transport packages (grpc, the
-# generated mcsd stubs); enforcing a forbidden contract on external modules
-# requires graphing them.
+# The forbidden contracts name external packages too (grpc, httpx2, cronsim), and
+# enforcing one on an external module requires graphing it. `mcsd`, outside the
+# root package, counts as external.
 include_external_packages = true
 
-# Import-direction enforcement (ARCHITECTURE.md Section 2.2). Each bounded
-# context owns a domain / application / adapters / api quadrant; the layered
-# contract below enforces the inward dependency rule per context. The edge
-# (app factory, config, logging, middleware, dependencies) is the only place
-# that may import adapters + application, and is excluded from the layered
-# contracts. Add a new layered contract per context as contexts land.
+# Import-direction enforcement (docs/dev/DEVELOPMENT.md Section 5). Each bounded
+# context owns domain / application / adapters / api packages; `storage` and
+# `dataplane` have fewer (their notes below). No contract limits what an `api` or
+# `adapters` package, or a root-level module (app factory, config, logging,
+# middleware, dependencies), may import.
 #
-# Each context carries three contracts: the layered one, "does not import
-# adapters", and "imports no other context". The third enumerates EVERY sibling
-# top-level package under `mc_server_dashboard_api` — audit, community, core,
-# dataplane, fleet, identity, servers, storage, versions — so a reader can check
-# it against `ls src/mc_server_dashboard_api/`. An enumeration that silently
-# stops short is the defect issue #2552 closed: it reads as complete while
-# enforcing less. Any sibling deliberately left out of one of those lists
-# carries a comment saying why. Own-quadrant bans are NOT repeated in the third
-# contract — the layered and adapters contracts already cover them — and its
+# A context with a `domain` and an `application` carries three contracts: the
+# layered one, "does not import adapters", and "imports no other context". The
+# third enumerates EVERY sibling top-level package under
+# `mc_server_dashboard_api` — audit, community, core, dataplane, fleet, identity,
+# servers, storage, versions — because an enumeration that stops short reads as
+# complete while enforcing less. Any sibling deliberately left out of one of those
+# lists carries a comment saying why. Own-quadrant bans are NOT repeated in the
+# third contract — the layered and adapters contracts already cover them — and its
 # `source_modules` is domain + application wherever both exist.
 # `tests/tooling/test_context_contracts.py` holds each list to that `ls` and
 # repeats the deliberate omissions, so an omission changes in both. It also
@@ -277,9 +219,8 @@ layers = [
     "mc_server_dashboard_api.core.application",
     "mc_server_dashboard_api.core.domain",
 ]
-# `adapters` is deliberately NOT a layer here: it implements domain Ports and is
-# bound to them only in the wiring module, so it must not be importable by
-# application/api. The independence + forbidden contracts below pin that.
+# `adapters` is not a layer here. The next contract keeps it out of domain and
+# application; no contract keeps it out of `api`.
 
 # Adapters must not be imported by domain or application (ARCHITECTURE.md 2.1).
 [[tool.importlinter.contracts]]
@@ -291,14 +232,10 @@ source_modules = [
 ]
 forbidden_modules = ["mc_server_dashboard_api.core.adapters"]
 
-# Domain imports nothing internal (ARCHITECTURE.md 2.1: standard library only):
-# the own-quadrant half is the two contracts above, this one states the
-# cross-context half. At the domain/application layer core is a bounded context
-# like the rest, not a shared kernel the others may reach into — every sibling
-# contract already forbids importing `core`, so the ban is now mutual and stated
-# from both ends (#2552). It says nothing about the adapter layer, where
-# `core/adapters/database.py`'s `Base` and `core/adapters/metrics.py` are a
-# de-facto shared kernel across contexts (#2579).
+# Domain and application import no other context (DEVELOPMENT.md Section 5). At
+# that layer core is a bounded context like the rest, not a shared kernel. The
+# contract says nothing about the adapter layer, where `core/adapters/database.py`'s
+# `Base` and `core/adapters/metrics.py` are shared across contexts.
 [[tool.importlinter.contracts]]
 name = "core domain and application import no other context"
 type = "forbidden"
@@ -317,11 +254,7 @@ forbidden_modules = [
     "mc_server_dashboard_api.dataplane",
 ]
 
-# --- identity context ------------------------------------------------------
-# Mirrors the core context's shape (ARCHITECTURE.md Section 2.2): a layered
-# contract pins domain <- application <- api, and the forbidden contracts keep
-# adapters at the edge (bound to Ports only in the wiring module) and the domain
-# dependency-free. The registration use case + HTTP edge land here with #55.
+# identity context: the three contracts described above.
 [[tool.importlinter.contracts]]
 name = "identity context layers (domain <- application <- api; adapters at the edge)"
 type = "layers"
@@ -331,7 +264,6 @@ layers = [
     "mc_server_dashboard_api.identity.domain",
 ]
 
-# Adapters must not be imported by domain or application (ARCHITECTURE.md 2.1).
 [[tool.importlinter.contracts]]
 name = "identity domain and application do not import adapters"
 type = "forbidden"
@@ -359,13 +291,8 @@ forbidden_modules = [
     "mc_server_dashboard_api.core",
 ]
 
-# --- community context -----------------------------------------------------
-# Mirrors the identity context's shape (ARCHITECTURE.md Section 2.2): a layered
-# contract pins domain <- application <- api, and the forbidden contracts keep
-# adapters at the edge (bound to Ports only in the wiring module) and the domain
-# dependency-free — including no import of the identity domain (the user is
-# referenced by id value only; DATABASE.md Section 5). The application/api
-# quadrants land with the provisioning + management endpoints (#69).
+# community context: the three contracts described above. The identity domain is
+# among the banned contexts: a user is referenced by id value only.
 [[tool.importlinter.contracts]]
 name = "community context layers (domain <- application <- api; adapters at the edge)"
 type = "layers"
@@ -402,12 +329,8 @@ forbidden_modules = [
     "mc_server_dashboard_api.core",
 ]
 
-# --- fleet context ---------------------------------------------------------
-# Mirrors the other contexts' shape (ARCHITECTURE.md Section 2.2): a layered
-# contract pins domain <- application <- api, and the forbidden contracts keep
-# adapters at the edge (the gRPC server + in-memory registry are bound to Ports
-# only in the wiring module) and the domain dependency-free — including no
-# import of grpcio, which lives only in the adapter at the transport edge.
+# fleet context: the three contracts described above. The third also bans grpcio
+# and the generated stubs, which only the adapters import.
 [[tool.importlinter.contracts]]
 name = "fleet context layers (domain <- application <- api; adapters at the edge)"
 type = "layers"
@@ -426,17 +349,9 @@ source_modules = [
 ]
 forbidden_modules = ["mc_server_dashboard_api.fleet.adapters"]
 
-# Source is `domain` + `application`, like every sibling context, with no
-# `ignore_imports` (issue #2578 settled the question issue #2552 left open). The
-# one import that had kept this contract `domain`-scoped — `SetWorkerDrain`
-# reaching into `servers.domain.{clock,unit_of_work,value_objects}` to mark a
-# drained Worker's servers `desired=stopped` (FR-WRK-5) — was drift, not design:
-# it was the servers stop procedure living in `fleet/application`, while fleet
-# has had its own `Clock` all along. The procedure moved to
-# `servers/application/lifecycle.py` beside `StopServer` (they now share one
-# compare-and-set), and fleet reaches it through its own `AssignedServerStopper`
-# Port, bound at the adapter layer — the composition the servers and versions
-# comments describe.
+# Fleet stops a drained Worker's servers (FR-WRK-5) through its own
+# `AssignedServerStopper` Port, whose adapter calls
+# `servers/application/lifecycle.py`.
 [[tool.importlinter.contracts]]
 name = "fleet domain and application import no other context and no grpcio"
 type = "forbidden"
@@ -457,17 +372,9 @@ forbidden_modules = [
     "mcsd",
 ]
 
-# --- servers context -------------------------------------------------------
-# Mirrors the other contexts' shape (ARCHITECTURE.md Section 2.2): a layered
-# contract pins domain <- application <- api, and the forbidden contracts keep
-# adapters at the edge and the domain dependency-free — including no import of
-# any other context (the owning community and the assigned worker are referenced
-# by id value only, DATABASE.md Section 7; the backend enum is duplicated rather
-# than imported from fleet). The server-delete grant sweep is composed at the
-# adapter layer (the servers UnitOfWork reuses the community resource-grant
-# adapter on one session), so the domain never reaches across. The player-groups
-# slice (issue #276) lives inside this same context (servers.{domain,application,
-# adapters,api}.groups), so it is covered by these contracts and adds none.
+# servers context: the three contracts described above. The third leaves out
+# audit. The owning community and the assigned worker are referenced by id value
+# only.
 [[tool.importlinter.contracts]]
 name = "servers context layers (domain <- application <- api; adapters at the edge)"
 type = "layers"
@@ -501,50 +408,34 @@ forbidden_modules = [
     "mc_server_dashboard_api.versions",
     "mc_server_dashboard_api.dataplane",
     "mc_server_dashboard_api.core",
-    # `mc_server_dashboard_api.audit` is DELIBERATELY absent (issue #2552): the
-    # three background use cases that have no HTTP edge to record from —
-    # PruneScheduledBackups, the integrity sweep and the schedule runner — hold
-    # an `audit.domain.recorder.AuditRecorder` themselves
-    # (servers/application/{backups,integrity_sweep,schedule_runner}.py). Every
-    # operator-triggered servers operation still audits at the api layer. Adding
-    # audit here would break nine real imports, so the rule is not stated rather
-    # than exempted.
-    # The scheduler's cron engine (issue #1835) lives only in the adapter
-    # behind the NextRunCalculator Port; the domain stays stdlib-only (the
-    # fleet-domain grpc precedent).
+    # `mc_server_dashboard_api.audit` is DELIBERATELY absent: the background use
+    # cases have no HTTP edge to record from, so servers/application imports the
+    # audit domain and records through its `AuditRecorder` itself.
+    #
+    # The cron engine is imported only by the adapter behind the
+    # NextRunCalculator Port.
     "cronsim",
-    # The modrinth catalog client's HTTP transport lib lives only in the
-    # adapter (servers/adapters/modrinth_catalog.py), bound to the Port at the
-    # edge; the domain/application stay transport-free (mirrors the versions
-    # contract's httpx2 ban).
+    # The HTTP client is imported only by the adapters.
     "httpx2",
 ]
 
-# --- storage context -------------------------------------------------------
-# The storage context (#104) owns only domain + adapters in M1 (no application /
-# api quadrant yet: the data-plane consumers land in later sub-issues of epic #8).
-# So there is no layered contract to add yet; the forbidden contracts below keep
-# the Storage adapter (filesystem code) at the edge — bound to the Port only in
-# the wiring module — and the domain (the Port + value objects) dependency-free,
-# including no import of any other context: Storage returns opaque keys/handles
-# and never queries another context (STORAGE.md Section 1.1).
+# storage context: domain, integrity and adapters, with no application or api
+# package, so it has no layered contract. The forbidden contracts keep its
+# adapters and every other context out of `domain` and `integrity`: Storage
+# returns opaque keys/handles and never queries another context (STORAGE.md
+# Section 1.1).
 [[tool.importlinter.contracts]]
 name = "storage domain does not import adapters"
 type = "forbidden"
-# `integrity` is on the inward side alongside `domain` (see the note below), so
-# the adapter ban covers it too (#2579).
 source_modules = [
     "mc_server_dashboard_api.storage.domain",
     "mc_server_dashboard_api.storage.integrity",
 ]
 forbidden_modules = ["mc_server_dashboard_api.storage.adapters"]
 
-# Source is `domain` + `integrity` — NOT for lack of coverage: storage has no
-# `application` package to name (see above). `integrity` is the one subpackage
-# in the codebase outside the four quadrants; it holds the pure archive/region
-# probes that `storage/domain/{port,errors}.py` depend on, which puts it on the
-# inward side alongside `domain` rather than beside it (#2579). This contract
-# widens to include `application` the moment one lands.
+# `integrity` is the one context subpackage outside the four quadrants. It holds
+# the archive/region probes, and `storage/domain/{port,errors}.py` import its
+# region report types, which puts it on the inward side alongside `domain`.
 [[tool.importlinter.contracts]]
 name = "storage domain imports no other context"
 type = "forbidden"
@@ -563,14 +454,9 @@ forbidden_modules = [
     "mc_server_dashboard_api.core",
 ]
 
-# --- versions context ------------------------------------------------------
-# The VersionCatalog / JAR-source context (#118, ARCHITECTURE.md Section 5.1):
-# domain (the Port + value objects) <- application (list + ensure-on-start) <- api
-# (the catalog endpoints), with adapters (Mojang / PaperMC / httpx2 clients + the
-# retry-cache wrapper) at the edge. The catalog is global (no community/server
-# scope), so the domain/application import no other context — the JAR store is
-# reached through the versions-owned ``JarPool`` seam, bound to the storage
-# ``JarStore`` only at the adapter layer (the servers->fleet adapter precedent).
+# versions context: the three contracts described above. The third also bans
+# httpx2. The JAR store is reached through the versions-owned ``JarPool`` Port,
+# bound to the storage ``JarStore`` at the adapter layer.
 [[tool.importlinter.contracts]]
 name = "versions context layers (domain <- application <- api; adapters at the edge)"
 type = "layers"
@@ -608,15 +494,10 @@ forbidden_modules = [
     "httpx2",
 ]
 
-# --- audit context ---------------------------------------------------------
-# Mirrors the other contexts' shape (ARCHITECTURE.md Section 2.2): a layered
-# contract pins domain <- application <- api, and the forbidden contracts keep
-# adapters at the edge (the SQLAlchemy AuditWriter / AuditQuery and the
-# must-not-raise recorder are bound to Ports only in the wiring module) and the
-# domain dependency-free, including no import of any other context (events,
-# actor/community/target are plain id values; DATABASE.md Section 9). The audit
-# *query* api imports the community domain's AuthUser/Permission to reuse the
-# two-layer authorization seam at the edge, which the api layer is free to do.
+# audit context: the three contracts described above. Events carry the actor,
+# community and target as plain id values. The audit query api
+# imports the community domain's AuthUser/Permission for the two-layer
+# authorization seam, which no contract forbids.
 [[tool.importlinter.contracts]]
 name = "audit context layers (domain <- application <- api; adapters at the edge)"
 type = "layers"
@@ -653,38 +534,19 @@ forbidden_modules = [
     "mc_server_dashboard_api.core",
 ]
 
-# --- root-level modules (the third axis) -----------------------------------
-# The two axes above are layer ordering within a context and cross-context
-# bans. Neither says anything about the root-level modules sitting beside the
-# contexts, so an inward layer could reach `middleware` or any `http_*` edge
-# helper and no contract would fail (issue #2579). This contract is the third
-# axis, and the only one that is not per-context: no context's domain or
-# application imports a root-level module.
-#
-# `forbidden_modules` enumerates every module in
-# `ls src/mc_server_dashboard_api/*.py` except `rfc3339` — a pure RFC 3339
-# formatter with no HTTP, config or wiring dependency, which the inward layers
-# are deliberately free to import (the export manifest's `exported_at` stamp is
-# a file format, not an HTTP header) — and `archive_member`, the standard-library
-# backup archive member rule that storage's restore and the servers upload gate
-# both judge members by (issue #3579), and the end-of-archive read beside it
-# (issue #3778); and `gc_pass`, the standard-library limit on failed deletes in a
-# row at which the versions and servers GCs both end a pass (issue #3906), and the
-# resume point their next pass starts after (issue #3934); `name_characters`,
-# the standard-library rule for the characters no name may carry, which the
-# servers and community name rules both apply (issue #3988); and `member_name`,
-# the standard-library rule for how deep and how long a working set's names may
-# be, which the servers create doors judge a name by (issue #3973). Keep the
-# list in step with that `ls`: a new root-level module belongs here unless it is
-# neutral in the same way. `tests/tooling/test_root_module_contract.py` holds the
-# list to the `ls` and repeats the exemptions, so an exemption changes in both.
+# Root-level modules. No context's domain or application imports one, except the
+# shared helpers. `forbidden_modules` enumerates every module in
+# `ls src/mc_server_dashboard_api/*.py` but those helpers, which import only the
+# standard library: `rfc3339`, `archive_member`, `gc_pass`, `name_characters` and
+# `member_name`. A new root-level module belongs in the list unless it is such a
+# helper. `tests/tooling/test_root_module_contract.py` holds the list to
+# the `ls` and repeats the exemptions, so an exemption changes in both.
 [[tool.importlinter.contracts]]
 name = "no context's domain or application imports a root-level module"
 type = "forbidden"
-# Every context's inward layers. `storage` has no `application` package (see
-# above) — its inward side is `domain` + `integrity` (#2579) — and `dataplane`
-# has no inward layer at all (see the note below), so neither contributes one
-# here.
+# Every context's inward layers. `storage` has no `application` package — its
+# inward side is `domain` + `integrity` — and `dataplane` has no inward layer at
+# all, so it contributes none.
 source_modules = [
     "mc_server_dashboard_api.core.domain",
     "mc_server_dashboard_api.core.application",
@@ -733,13 +595,9 @@ forbidden_modules = [
     "mc_server_dashboard_api.webui",
 ]
 
-# --- dataplane -------------------------------------------------------------
-# `dataplane` carries no contract of its own, and that is not an oversight: it
-# is api-only by design (`dataplane/api/` is its whole content), so a layered
-# contract over it would name layers that do not exist — asserting nothing
-# while reading as coverage (issue #2579). It is already enumerated as a
-# forbidden sibling in every other context's cross-context contract. The moment
-# it gains a `domain/` or `application/` package it gets a layered and a
-# cross-context contract plus a source entry in the contract above, and the
-# adapters contract once it also has an `adapters/` package; this note is the
-# record of when that is due.
+# `dataplane` carries no contract of its own: `dataplane/api/` is its whole
+# content, so a layered contract over it would name layers that do not exist. The
+# other contexts' cross-context contracts already forbid it. A `domain/` or
+# `application/` package there needs a layered and a cross-context contract plus
+# a source entry in the contract above, and the adapters contract once it also has
+# an `adapters/` package.

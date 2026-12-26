@@ -225,7 +225,8 @@ Notes:
   only** (the API runs as a single uvicorn process); a multi-process deployment
   would need a shared lock. After any successful publish/edit return the pointer,
   generation, and publisher are in agreement. A publish that declared no
-  Worker id omits line 2 (no publisher claim, so the guard stays permissive). A
+  Worker id omits line 2 (no publisher claim, so the guard cannot prove a later
+  publisher foreign and refuses no stale base on that ground). A
   server that was never published has no `generation` marker; reading it in that
   state returns generation 0 / no publisher. A first publish that failed after its
   bump (a restore's or a first file's) leaves a marker with no pointer, the
@@ -371,12 +372,12 @@ authoritative-side stream and the atomic-publish handshake.
 | `open_hydrate_source(community_id, server_id) -> ReadStream` | Open a read stream over the current authoritative working set | The data plane reads from this to feed a Worker on start/relocation (hydrate). Reads `current/`. |
 | `begin_snapshot(community_id, server_id) -> SnapshotHandle` | Start an incoming snapshot transfer | Allocates an isolated `incoming/<transfer-id>/` staging area. |
 | `write_snapshot(handle, WriteStream, expected_base?)` | Stream the Worker's working set into staging | Writes only into staging, never `current/`. May be called incrementally. Staging a concurrent delete's prune removed mid-write is refused as `PrunedStoreError` (Section 4.1). |
-| `commit_snapshot(handle, *, publisher=None, expected_base=None, publisher_fence=None, declared_base=None) -> int` | Atomically publish the staged snapshot as the new authoritative copy; return the new generation | Atomic publish (Section 4). After return, `current/` reflects the complete transfer or the prior copy — never a partial. Bumps and returns the working-set generation counter (the new integer the Worker records as the generation its scratch is at) and records `publisher` (the producing Worker's id) alongside it in one atomic marker, read back via `current_publisher`. A `None` publisher records no id (the guard stays permissive). `declared_base` (the base the publisher declared, issue #4005) rides in the same marker, read back via `settled_stamp`; the data plane passes the request's `X-Working-Set-Base-Generation`, and `None` records none. `expected_base` is the commit-time stale re-check: the generation the data-plane publish guard validated against before the upload stream (what `current` was at guard time). The commit re-reads the generation under the per-server publish/edit lock (Section 2 generation marker) and refuses with `StaleGenerationError` when it advanced past `expected_base` — an at-rest edit or restore that landed DURING the (multi-minute) upload window — so the just-bumped `current` is not clobbered; `None` skips the re-check (no base claim). `publisher_fence` is the caller's async check that the publisher may still publish, awaited once under the same lock immediately before the publish; `False` refuses with `PublisherFencedError`. The data plane passes its assignment fence here, because the commit's slow steps before the lock (the fs staging fsync, the object copy) can outlast a release and re-placement. The fence runs while the lock is held, so it must not wait on anything that can wait on this server's lock; `None` skips it. Refuses with `IncompleteTransferError` if the transfer was not signalled complete. Refuses with `IntegrityCheckError` if the staged set contains corrupt `.mca` region files, using the single region rule set (Section 8): a non-4096-aligned tail is the normal on-disk shape of a 26.x world, not a tear, on any source — the byte-precise check catches realistic tears. Refuses with `MissingRegionsError` if the staged set dropped some-but-not-all `.mca` files of a still-live dimension (the partial-loss corruption signature) — a full-dimension delete (ALL regions of a dir gone) is allowed, only a partial loss is refused; the error carries the per-directory lost names (recovery in Section 4.5). Refused publishes do NOT bump the generation; the staging is discarded. |
+| `commit_snapshot(handle, *, publisher=None, expected_base=None, publisher_fence=None, declared_base=None) -> int` | Atomically publish the staged snapshot as the new authoritative copy; return the new generation | Atomic publish (Section 4). After return, `current/` reflects the complete transfer or the prior copy — never a partial. Bumps and returns the working-set generation counter (the new integer the Worker records as the generation its scratch is at) and records `publisher` (the producing Worker's id) alongside it in one atomic marker, read back via `current_publisher`. A `None` publisher records no id (the guard then cannot prove a later publisher foreign, so it refuses no stale base on that ground). `declared_base` (the base the publisher declared, issue #4005) rides in the same marker, read back via `settled_stamp`; the data plane passes the request's `X-Working-Set-Base-Generation`, and `None` records none. `expected_base` is the commit-time stale re-check: the generation the data-plane publish guard validated against before the upload stream (what `current` was at guard time). The commit re-reads the generation under the per-server publish/edit lock (Section 2 generation marker) and refuses with `StaleGenerationError` when it advanced past `expected_base` — another publish, a restore, an at-rest edit or a prune (`PrunedStoreError`, a subclass) that landed DURING the (multi-minute) upload window — so the just-bumped `current` is not clobbered; `None` skips the re-check. The data plane always passes the `current` it read at guard time, whether or not the Worker declared a base. `publisher_fence` is the caller's async check that the publisher may still publish, awaited once under the same lock immediately before the publish; `False` refuses with `PublisherFencedError`. The data plane passes its assignment fence here, because the commit's slow steps before the lock (the fs staging fsync, the object copy) can outlast a release and re-placement. The fence runs while the lock is held, so it must not wait on anything that can wait on this server's lock; `None` skips it. Refuses with `IncompleteTransferError` if the transfer was not signalled complete. Refuses with `IntegrityCheckError` if the staged set contains corrupt `.mca` region files, using the single region rule set (Section 8): a non-4096-aligned tail is the normal on-disk shape of a 26.x world, not a tear, on any source — the byte-precise check catches realistic tears. Refuses with `MissingRegionsError` if the staged set dropped some-but-not-all `.mca` files of a still-live dimension (the partial-loss corruption signature) — a full-dimension delete (ALL regions of a dir gone) is allowed, only a partial loss is refused; the error carries the per-directory lost names (recovery in Section 4.5). Refused publishes do NOT bump the generation; the staging is discarded. |
 | `abort_snapshot(handle)` | Discard an incomplete/failed transfer | Deletes the staging area; `current/` is untouched. Also the cleanup path for crash recovery (Section 4.3). |
 | `current_generation(community_id, server_id) -> int` | Return the current authoritative working-set generation | The counter `commit_snapshot` bumps, read back so the hydrate data plane can stamp the generation it serves (Section 8). Returns 0 when no snapshot has been published. |
 | `settled_generation(community_id, server_id) -> int` | Return the generation once no publish is in progress | `current_generation` read under the per-server publish/edit lock, so it waits for a `commit_snapshot` that has passed its `publisher_fence` and not yet flipped. A caller that commits a state the fence refuses (another Worker assigned) before this read therefore sees every publish the fence let through. The servers context's skip-hydrate decision reads the marker this way (`settled_stamp`): read after the start's placement commits, it sees every publish that passed its assignment fence, so a late publish of the previous Worker's final snapshot cannot land after the skip-hydrate decision (#3552). The snapshot upload guard reads its base this way too (#3564). Every mutation of the published working set runs whole under that lock: a commit's or a restore's bump and flip, an at-rest edit's bump and write (rollback and first-file seeding included), and a prune. So the guard sees each one either not started or complete, and one completing after the read advances the generation, which `commit_snapshot`'s `expected_base` re-check refuses. |
 | `settled_stamp(community_id, server_id) -> GenerationStamp` | Return the whole generation marker once no publish is in progress | The generation, the publisher and the declared base (issue #4005) from one read of the marker, under the same lock as `settled_generation`. Generation 0 with neither when nothing was published. The servers context's skip-hydrate decision reads it ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1). |
-| `current_publisher(community_id, server_id) -> str \| None` | Return the Worker id that published `current` | Read back from the combined `generation` marker so the publish-time generation guard (Section 8) can allow a same-Worker re-publish (lost-response self-heal) while refusing a different-Worker stale publish (A→B→A). `None` when no snapshot has been published, or the last publish declared no id (a Worker that sent no `X-Worker-Id`) — in which case the guard cannot prove a foreign publisher and stays permissive. |
+| `current_publisher(community_id, server_id) -> str \| None` | Return the publisher the generation marker records | The id the latest write of the marker recorded: a `commit_snapshot` records its Worker, and a restore or an at-rest edit an API sentinel. Read back from the combined `generation` marker so the publish-time generation guard (Section 8) can allow a same-Worker re-publish (lost-response self-heal) while refusing a different-Worker stale publish (A→B→A). `None` when no snapshot has been published, or the last write recorded no publisher (a publish that sent no `X-Worker-Id`, or a prune) — in which case the guard cannot prove a foreign publisher and refuses no stale base on that ground. |
 | `check_current_health(community_id, server_id) -> WorkingSetReport \| None` | Structurally fsck the on-disk authoritative snapshot | Walk `current/` for corrupt `.mca` region files. On fs the walk holds a reader lease, which is per process, so a publish in another process can reclaim the snapshot under it: the API's, under the integrity-sweep CLI's walk. So once the walk ends, or fails with an I/O error, it re-reads `current`: moved by a publish, the new `current` is walked (issue #3537). Read-only — never mutates `current/`. Raises `NotFoundError` if no snapshot has been published, or if `current` is gone once the walk ends (a delete's prune). `None` means the backend **examined nothing** — the answer of an adapter with no local working set to walk (object, the Section 7.3 limitation), deliberately not a healthy report, so the sweep can tell "nothing was looked at" from "looked at and clean". A backend answering `None` answers it for every server, published or not, since it reads nothing that would tell the two apart; the `NotFoundError` clause is the contract of an adapter that does examine. |
 | `prune_to_final_snapshot(community_id, server_id, *, fence=None)` | Collapse the working set to one retained `final.tar.gz` and drop the tree | The `DeleteServer` reclaim path (Section 2.1). Packs `current/` then removes `snapshots/`, `incoming/`, `versions/`, and the `current` pointer; advances the generation before the pointer goes, so the generation never goes down even when the caller's row delete then fails — carrying the current publisher forward until the pointer is gone, so a pointer that survives a failed prune keeps the publish-time guard refusing a stale different-publisher upload, and clearing it afterwards; leaves `backups/`. The pointer/symlink is invalidated the instant `final.tar.gz` is durable, so a crash-retry is idempotent and never re-packs over a good final. Fail-closed on a pack failure; bypasses the `.mca` gate so a corrupt server stays deletable; no-op if nothing is published. `fence` is the caller's async check that it still holds the exclusion it started under (`DeleteServer` passes its lifecycle lock's, DATABASE.md Section 7), awaited once under the per-server lock after `final.tar.gz` is durable and before the generation advance, or before the GC when nothing is published; what it raises propagates with nothing removed or advanced. It runs while the lock is held, so it must not wait on anything that can wait on this server's lock; `None` skips it. |
 
@@ -412,11 +413,10 @@ as its resolved JAR (`resolved_jar_sha256`, Section 8) — the authoritative
 reference set is that bounded DB scan. Snapshots and backups do **not** pin pool
 JARs: the hydrate endpoint *injects* the resolved JAR into the working-set tar at
 transfer time (Section 8), so the Worker's working dir carries `server.jar` and a
-snapshot/backup of it **embeds the JAR inside its own tar** (the Worker excludes
-nothing when packing). A restore therefore needs no pool copy, and deleting
-a server (which removes its rows, working set, and backups together) drops the
-only reference pinning its JAR. Everything in the pool referenced by no row is an
-orphan to reclaim.
+snapshot/backup of it **embeds the JAR inside its own tar**. A start after a restore
+pools the JAR again if it is gone. Deleting a server removes its row, and with it
+that server's reference. Everything in the pool referenced by no row is an orphan
+to reclaim.
 
 *Safety window.* `StartServer` ensures (downloads + stores) the resolved JAR into
 the pool **before** it commits the server row carrying that JAR's key
@@ -479,7 +479,8 @@ resource-pack GC (Section 4.3) run a pass the same way:
     orphan above them for up to two passes.
   - A key whose delete keeps failing still fails in each pass that reaches it.
     One that gets no answer ends that pass with an ERROR from the loop (and, for
-    the JAR pool, a 500 from the manual trigger) until it is fixed or removed.
+    the JAR pool, a `503 storage_unavailable` from the manual trigger) until it is
+    fixed or removed.
   - A store that is down ends each pass at its first delete as before, and the
     key moves on to the next orphan each pass.
   - A pass that walks the whole listing without ending early clears the key.
@@ -520,7 +521,7 @@ depend on a Worker.
 | `list_backup_entries(community_id, server_id) -> [BackupEntry]` | Enumerate a server's backup archives with their store times | The archives `list_backups` lists, each with `modified_at`: the file's mtime on fs, the object's `LastModified` on the object backend. The row-less archive reclaim (Section 4.3) ages a deleted server's archives by it. |
 | `record_kept_backup(community_id, server_id, BackupKey \| None)` | Record the archive `DeleteServer` keeps | Writes `kept-backup.json` at the server root (Section 2.1) in one atomic step: a temp sibling and a rename on fs, one PUT on object. It replaces any earlier record. `None` records that no archive is kept. |
 | `list_stored_servers() -> [StoredServer]` | Enumerate every server the store holds data for, with its kept-archive record | One entry per `communities/<id>/servers/<id>/` directory or prefix. A name that is not an id is skipped. The record is `None` when the server has none, or one that does not read as a record. The row-less archive reclaim (Section 4.3) reads it for the servers with no row. |
-| `restore_backup(community_id, server_id, BackupKey, *, force=False, fence=None, check_properties=None)` | Atomically republish a backup into `current/` | Atomic publish (Section 4). Caller must ensure the server is **stopped** (FR-BAK-4); `Storage` enforces atomicity, the application enforces the stop precondition. A restore replaces `current/`, so it **bumps the working-set generation** like a `commit_snapshot` — otherwise a same-Worker scratch with `held == store` would skip the post-restore hydrate on the next start and boot the PRE-restore world. The publisher is stamped with the `api-restore` sentinel (no producing Worker), so the publish-time guard (Section 8) treats an in-flight stale snapshot from a real Worker as a different-publisher publish and refuses it, closing the restore-clobber window. The extracted backup is validated through the integrity gate: a corrupt backup is refused with `IntegrityCheckError` (carrying the `WorkingSetReport`); `current/` is left untouched. Quarantining the backup is an application-layer concern — the caller receives the report and decides what to do. `force=True` (the `?force=true` API override, operator-only) publishes despite corruption and returns the `WorkingSetReport` so the caller can quarantine and audit. An archive whose bytes do not read back as a `tar.gz` at all — truncated, or damaged gzip/tar framing — raises `ArchiveUnreadableError` whatever `force` says, with `current/` untouched (Section 7.3, `UNREADABLE` vs. `QUARANTINED`). A restore **bypasses the missing-region gate (Section 4.5) by design**: that gate diffs a staged set against the prior `current/` to catch a Worker accidentally dropping live regions, but a backup is a **complete, self-consistent set captured as a whole** — it is the authoritative replacement, not an incremental delta over `current/`, so a backup that legitimately holds fewer regions than the current world (an older/smaller world being restored) is exactly the intended operation and must not be refused. The structural `.mca` integrity gate applies regardless (a backup cannot be *internally* corrupt); only the prior-set partial-loss comparison is skipped. **Restore marker↔flip window:** as in `commit_snapshot`, the generation/publisher marker is written *before* the `current` flip (Section 2 generation marker), so a failure between the two leaves the prior world live at the advanced generation with the `api-restore` publisher: holders of the old generation hydrate it again and an in-flight stale snapshot is refused. The accepted cost: a stopped Worker's unpublished scratch progress is displaced and lost by that hydrate on its next start. The per-server lock serializes the window so no concurrent publish can interleave. A failure *after* the flip — the fs parent-dir fsync, an object pointer write the store applied but whose response was lost — leaves the restored world live at the advanced generation and raises `RestorePartiallyPublishedError` carrying the `WorkingSetReport` and the failure as its `cause`. The caller treats it as a published restore whose later step failed: it quarantines a forced corrupt backup, runs its post-restore steps over the live working set, and audits a forced corrupt restore as published (#3564). On fs a replace of `current` that returned is a known flip, so a failure after it is reported as published with no re-read. A replace that raised may still have renamed (a remote filesystem such as NFS can apply a rename and report it failed), so one read of the link settles it: naming the restored snapshot, it published; naming the prior one, it did not and the failure is re-raised; anything else, or a failed read, is `RestorePublicationUnknownError`. On the object backend a failed pointer write is confirmed by re-reading the pointer (up to 3 reads with a short backoff); when no read answers, `RestorePublicationUnknownError` (same fields) says the restore may have published, and the caller handles it the same way. The copied snapshot is never deleted once its pointer write was attempted. On both backends a failed staging cleanup (on fs, its path probe can itself raise on a failing mount) is logged rather than raised over the outcome on its way out, and the sweep reclaims what is left. `fence` is the caller's async check that it still holds the exclusion it started under (`RestoreBackup` passes its lifecycle lock's, DATABASE.md Section 7), awaited once under the per-server lock after the lock-free extraction and copy and before the generation bump; what it raises propagates with nothing bumped or published. It runs while the lock is held, so it must not wait on anything that can wait on this server's lock; `None` skips it. `check_properties` is the caller's async check of the staged root `server.properties` file, given its bytes (at most 4 MiB by the member rule, Section 3.3), or `None` when the staging holds none (issue #5115). It is awaited once, without the lock, after the extraction and the integrity gate and before the copy and `fence`; what it raises propagates with nothing bumped or published. `RestoreBackup` refuses there a file that the platform keys it re-applies after the publish, or the server's next start, would take past 4 MiB; `None` skips it. |
+| `restore_backup(community_id, server_id, BackupKey, *, force=False, fence=None, check_properties=None)` | Atomically republish a backup into `current/` | Atomic publish (Section 4). Caller must ensure the server is **stopped** (FR-BAK-4); `Storage` enforces atomicity, the application enforces the stop precondition. A restore replaces `current/`, so it **bumps the working-set generation** like a `commit_snapshot` — otherwise a same-Worker scratch with `held == store` would skip the post-restore hydrate on the next start and boot the PRE-restore world. The publisher is stamped with the `api-restore` sentinel (no producing Worker), so the publish-time guard (Section 8) treats a later publish on an older base as a different-publisher publish and refuses it, unless its Worker is the assigned one and does not await a hydrate. An upload already in flight at the bump is refused by the commit's re-check of the generation. The extracted backup is validated through the integrity gate: a corrupt backup is refused with `IntegrityCheckError` (carrying the `WorkingSetReport`); `current/` is left untouched. Quarantining the backup is an application-layer concern — the caller receives the report and decides what to do. `force=True` (the `?force=true` API override, operator-only) publishes despite corruption and returns the `WorkingSetReport` so the caller can quarantine and audit. An archive whose bytes do not read back as a `tar.gz` at all — truncated, or damaged gzip/tar framing — raises `ArchiveUnreadableError` whatever `force` says, with `current/` untouched (Section 7.3, `UNREADABLE` vs. `QUARANTINED`). A restore **bypasses the missing-region gate (Section 4.5) by design**: that gate diffs a staged set against the prior `current/` to catch a Worker accidentally dropping live regions, but a backup is a **complete, self-consistent set captured as a whole** — it is the authoritative replacement, not an incremental delta over `current/`, so a backup that legitimately holds fewer regions than the current world (an older/smaller world being restored) is exactly the intended operation and must not be refused. The structural `.mca` integrity gate applies regardless (a backup cannot be *internally* corrupt); only the prior-set partial-loss comparison is skipped. **Restore marker↔flip window:** as in `commit_snapshot`, the generation/publisher marker is written *before* the `current` flip (Section 2 generation marker), so a failure between the two leaves the prior world live at the advanced generation with the `api-restore` publisher: holders of the old generation hydrate it again and an upload in flight is refused. The accepted cost: a stopped Worker's unpublished scratch progress is displaced and lost by that hydrate on its next start. The per-server lock serializes the window so no concurrent publish can interleave. A failure *after* the flip — the fs parent-dir fsync, an object pointer write the store applied but whose response was lost — leaves the restored world live at the advanced generation and raises `RestorePartiallyPublishedError` carrying the `WorkingSetReport` and the failure as its `cause`. The caller treats it as a published restore whose later step failed: it quarantines a forced corrupt backup, runs its post-restore steps over the live working set, and audits a forced corrupt restore as published (#3564). On fs a replace of `current` that returned is a known flip, so a failure after it is reported as published with no re-read. A replace that raised may still have renamed (a remote filesystem such as NFS can apply a rename and report it failed), so one read of the link settles it: naming the restored snapshot, it published; naming the prior one, it did not and the failure is re-raised; anything else, or a failed read, is `RestorePublicationUnknownError`. On the object backend a failed pointer write is confirmed by re-reading the pointer (up to 3 reads with a short backoff); when no read answers, `RestorePublicationUnknownError` (same fields) says the restore may have published, and the caller handles it the same way. The copied snapshot is never deleted once its pointer write was attempted. On both backends a failed staging cleanup (on fs, its path probe can itself raise on a failing mount) is logged rather than raised over the outcome on its way out, and the sweep reclaims what is left. `fence` is the caller's async check that it still holds the exclusion it started under (`RestoreBackup` passes its lifecycle lock's, DATABASE.md Section 7), awaited once under the per-server lock after the lock-free extraction and copy and before the generation bump; what it raises propagates with nothing bumped or published. It runs while the lock is held, so it must not wait on anything that can wait on this server's lock; `None` skips it. `check_properties` is the caller's async check of the staged root `server.properties` file, given its bytes (at most 4 MiB by the member rule, Section 3.3), or `None` when the staging holds none (issue #5115). It is awaited once, without the lock, after the extraction and the integrity gate and before the copy and `fence`; what it raises propagates with nothing bumped or published. `RestoreBackup` refuses there a file that the platform keys it re-applies after the publish, or the server's next start, would take past 4 MiB; `None` skips it. |
 | `delete_backup(community_id, server_id, BackupKey)` | Remove a backup archive | Idempotent. |
 | `open_backup(community_id, server_id, BackupKey, byte_range=None) -> ReadStream` | Stream a stored archive (or one byte range of it) in its native format | Download: yields the archive bytes **verbatim** — the adapter-internal `tar.gz` (Section 2), no recompression. `NotFoundError` for an unknown key. `byte_range` is an **inclusive** `(first, last)` pair the caller has already resolved against `backup_size`, and the stream then yields exactly `last - first + 1` bytes — how a download interrupted mid-transfer resumes. It is a real ranged read (an object-store ranged GET; a filesystem seek), never a prefix discarded off the full stream: serving the tail of a multi-GB archive must not re-read its head. |
 | `put_backup(community_id, server_id, WriteStream) -> BackupKey` | Store an uploaded archive verbatim under a fresh key | Upload: the **application** has already validated the archive (opens, reads to its gzip end, and every member passes the one archive member rule below) before this is called; `Storage` only stores the bytes, so the new backup is restorable through `restore_backup` like a created one. The gate reads each member header as restore does (issue #3828), so a header restore refuses, such as a GNU sparse map that cannot describe a file (issue #3802), is refused at upload too. |
@@ -922,8 +923,9 @@ paths are not part of this Port.
 | Operation | Purpose | Notes |
 |---|---|---|
 | `read_file(community_id, server_id, rel_path, max_bytes=None) -> bytes` | Read one file from `current/` (whole bytes) | `rel_path` is validated against traversal (Section 6). Whole-bytes by design: the small-edit / preview read, and the base64-payload `GET ?path=` route where the bytes *are* the JSON body. A large single-file **download** uses `open_file_stream`. With `max_bytes`, a larger file is `FileTooLargeToReadError`, judged from its size (an fs `fstat` of the opened file, an object `HEAD`) before any of it is read. An object read also counts the bytes its `GET` delivers and refuses past the cap, since a write can replace the object between the two. The `GET ?path=` route passes the 4 MiB edit cap (#5044). |
-| `open_file_stream(community_id, server_id, rel_path) -> ReadStream` | Open a chunked read stream over one file in `current/` | The per-file analogue of `open_hydrate_source`: a large single-file download streams without buffering the whole file in RAM. Same lease contract — the live snapshot is resolved and the active-reader lease taken on the FIRST iteration, released on finish/early-close/error (Section 4.2). `NotFoundError` for a missing file or unpublished snapshot. |
+| `open_file_stream(community_id, server_id, rel_path) -> ReadStream` | Open a chunked read stream over one file in `current/` | The per-file analogue of `open_hydrate_source`: a large single-file download streams without buffering the whole file in RAM. Same lease contract — the live snapshot is resolved and the active-reader lease taken on the FIRST iteration, released on finish/early-close/error (Section 4.3). `NotFoundError` for a missing file or unpublished snapshot. |
 | `list_dir(community_id, server_id, rel_path) -> [entry]` | Browse a directory in `current/` | Same path validation. |
+| `open_search_view(community_id, server_id) -> view` | `list_dir` and `read_file` for a file search | Answers as those two do. The object backend holds one client, one lease and one listing of the snapshot for the whole search (issue #5790). |
 | `write_file(community_id, server_id, rel_path, bytes \| BinaryIO, origin=None)` | Edit one file in `current/`, retaining the prior version | Captures the prior content into `versions/` (Section 5) before overwriting, recording `origin` beside it when one is given. The per-file write is atomic (Section 4.4). A binary file is read once, from where it stands to its end, a chunk at a time: fs copies it into the file it stages under `incoming/`, and object uploads it in 8 MiB parts, each read off the event loop. The plugin install hands over its upload's spool so (issue #3365). Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
 | `delete_file(community_id, server_id, rel_path, origin=None)` | Delete one file from `current/`, retaining the prior content | Captures the content into `versions/` (Section 5) **before** removing, so a delete is reversible by rollback exactly like an edit, recording `origin` beside it when one is given. Missing path → `NotFoundError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
 | `delete_dir(community_id, server_id, rel_path)` | Recursively delete a directory subtree from `current/` | **No** per-file version capture: file versioning (Section 5) is the fine-grained single-file mechanism, whereas whole-subtree recovery is what backups (Section 3.3) exist for; capturing a version per member of a large subtree would be a storage-amplification bomb. Missing dir → `NotFoundError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). **Not crash-atomic across the subtree:** fs uses `rmtree` (per-member unlinks); object uses a per-object delete loop. A crash mid-op leaves a partially deleted subtree at the advanced generation (Section 4.4 accepted gap). |
@@ -938,14 +940,22 @@ has no real directories** — a directory exists only as the shared key-prefix o
 its files (Section 7.3), so an *empty* directory has no key to make it visible. To
 give it one, `make_dir` writes a zero-byte `.dir` marker object under the directory
 prefix, so the otherwise-empty directory shows up in listings. `list_dir`
-filters the `.dir` marker out of its entries (`_entries_at_level`), so the API
-never surfaces it as a file. The marker is a real object, though: it rides the
-hydrate tar to the Worker (a literal `foo/.dir` file appears in the live working
-directory), is re-packed into the next snapshot, and is carried into
-`create_backup_from_current`/restore — so on object backends the empty directory
-persists as a `.dir` marker throughout the working-set lifecycle rather than as a
-true directory entry. On both backends `make_dir` bumps the generation marker
-(Section 4.4), so the store generation stays in lockstep across adapters.
+filters the `.dir` marker out of its entries (`_entries_at_level`). The marker is
+a real object, though: it rides the hydrate tar to the Worker (a literal
+`foo/.dir` file appears in the live working directory), so the API's file
+listing leaves a `.dir` file out, running and at rest, on either backend
+(issues #5253, #5258). On fs such a file is no marker but one that a restored
+object-store backup, an import or the server's own code left; the listing
+leaves it out too, so it lists neither stopped nor running, as on object. A
+read or download by its path still returns it, and on fs a search by name
+still finds it and a folder's zip still holds it. On fs the web UI deletes it
+from the viewer, which that search hit opens, or with its folder. The marker
+is re-packed into the next snapshot, and is carried into
+`create_backup_from_current`/restore — so on object backends the
+empty directory persists as a `.dir` marker throughout the working-set lifecycle
+rather than as a true directory entry. On both backends `make_dir` bumps the
+generation marker (Section 4.4), so the store generation stays in lockstep across
+adapters.
 
 **A directory emptied by `delete_file` (issue #3096).** An empty directory is not
 guaranteed to exist. After `delete_file` removes a directory's last member,
@@ -1592,9 +1602,10 @@ working-set generation** (`write_file`, `delete_file`, `delete_dir`, `make_dir`,
 `rename_file`, `rename_dir`,
 `rollback_file`) and stamps the **`api-edit` sentinel** as the publisher
 (Section 3.1). Otherwise a same-Worker scratch with `held == store` would skip the
-post-edit hydrate on the next start and boot the PRE-edit world, and that
-scratch's in-flight stale snapshot — the same Worker, `base == current` — would
-pass the publish-time guard (Section 8) and clobber the edit; the sentinel makes it
+post-edit hydrate on the next start and boot the PRE-edit world, and a
+snapshot from that scratch — the same Worker, `base == current` — would
+pass the publish-time guard (Section 8) and clobber the edit. The bump has the
+commit refuse an upload already in flight, and the sentinel makes a later one
 a different-publisher publish whose base now lags, so the guard refuses it. The
 guard still lets that publish through from the server's assigned Worker (the
 #1703 exemption, Section 8), so the application makes no such edit while a stop
@@ -1968,8 +1979,21 @@ WARN  displaced recovery tree for unknown/unassigned server found at boot; manua
    declines", below), the slot holds the set that hydrate displaced, not an older tree.
 3. **Recover the world.** Two options:
 
-   - **Repack as a new backup (recommended).** Tar the displaced tree, upload it
-     as a backup to a server (the upload-backup flow, `POST
+   - **Repack as a new backup (recommended).** Archive the displaced tree:
+
+     ```sh
+     tar czf world.tar.gz -C <scratch>/.displaced-<id> \
+       --exclude='./.mcsd_generation*' .
+     ```
+
+     A restore puts the archive's root at the server's root, so the archive holds
+     the tree's contents, not its directory: with the directory in it, the world ends
+     up one level too deep, and the next start generates a new one. The `--exclude`
+     leaves out the Worker's marker, whose name is reserved at the root (Section
+     3.4): with it, the upload is refused with `422 reserved_name`. For a working
+     set copied elsewhere, give its directory to `-C`.
+
+     Then upload `world.tar.gz` as a backup to a server (the upload-backup flow, `POST
      /api/communities/{community_id}/servers/{server_id}/backups/upload`), and restore it
      (`restore_backup`). This brings the world back into the authoritative store
      and into a new or existing server — no manual SSH to the Worker host needed
@@ -2242,7 +2266,8 @@ later refusal logs `start refused: the working set carries a torn verdict` or
 3. **Recover the world,** in one of three ways:
    - repair the archived world offline, then upload it as a backup and restore it
      (`POST /api/communities/{community_id}/servers/{server_id}/backups/upload`, then
-     `restore_backup`);
+     `restore_backup`). Pack it for the upload with the `tar` command in Section 4.6,
+     which leaves out the marker and the verdict: with either, the upload is refused;
    - restore a backup you have verified;
    - accept the store's copy as it stands, and lose what the game wrote since it was
      written. Only a sound copy recovers the server: a damaged world put in the store
@@ -2444,9 +2469,9 @@ enforces, inside the adapter, before any I/O:
   trusted, API-minted ids (Section 2), never from the `rel_path`, so cross-server
   or cross-Community access is structurally impossible.
 
-This is enforced in the adapter (not the use case) so that **every** backend gets
-the protection and a future backend cannot forget it; the rejection is a typed
-domain error so the API surface can map it to a uniform response.
+This is enforced in each adapter (not the use case), so **every** backend must
+enforce it; the rejection is a typed domain error so the API surface can map it
+to a uniform response.
 
 A refusal or a miss names the caller's path escaped (`repr`) in its message, on
 both backends (issue #3957). `rel_path` refuses C0 and DEL but not a C1
@@ -2745,7 +2770,7 @@ differ**, and `storage.backend` selects between them explicitly. Config: set
 | Key segment length | SeaweedFS's filer refuses a key whose last segment, the object's own name, is over `max_file_name_length` bytes, 255 by default. A segment before the last is not held to it. `compose.yaml` sets it to 1,024 (`WEED_FILER_OPTIONS_MAX_FILE_NAME_LENGTH`, issue #3979), because an escaped byte takes three: a file name the member-name rule admits (Section 6.2) takes up to 765 key bytes, as one of 255 bytes that are not UTF-8 does. At the default, measured on 4.41, 4.53 and 4.55 alike (issue #3979): a last segment of 255 bytes passes and one of 256 fails, counted in bytes, not characters; an earlier segment of 256 bytes passes, and so does one of 845, the longest a 1,024-byte key holds below the 177-byte staging prefix. For a last segment over 255 bytes PutObject answers `400 KeyTooLongError`, CopyObject and CompleteMultipartUpload answer `500 InternalError`, the filer logs `entry name too long`, and nothing is stored, so a restore of such a name answered 503 `storage_unavailable` (the multipart upload fails as `ObjectStoreUnavailableError`). At 1,024, measured on 4.55 with `compose.yaml`'s service (2026-12-08): last segments of 256, 258, 765, 840, 847 and 1,000 bytes store by PutObject, multipart upload and CopyObject, and list and read back unchanged, and the `live-s3` job restores a backup holding a 765-byte one. A store that moves to the setting keeps its keys ([DEPLOYMENT.md Section 5](../dev/DEPLOYMENT.md#a-long-name-in-an-object-key)). |
 | Garbage collection | Orphaned prefixes (from aborted/crashed publishes, or old prefixes after a flip) are reclaimed by a sweep keyed off the live pointer (Section 4.3). |
 | Best for | Decoupling the authoritative store from any host filesystem; durability/scale beyond local disk. |
-| Caveat | No atomic multi-object rename and no real directories — hence the pointer-flip design. List operations are prefix scans. Multi-member at-rest edits (`delete_dir`, `rename_dir`, `rename_file`) are per-object loops, not crash-atomic (Section 4.4 accepted gap). |
+| Caveat | No atomic multi-object rename and no real directories — hence the pointer-flip design. List operations are prefix scans, except a folder's listing, which asks for its level alone (`Delimiter=/`, issue #5791). SeaweedFS goes on listing a folder there after its last key is deleted (seen on 4.57), so the listing asks each folder for one key, or scans the prefix when it has more than 100 folders. Multi-member at-rest edits (`delete_dir`, `rename_dir`, `rename_file`) are per-object loops, not crash-atomic (Section 4.4 accepted gap). |
 
 **Compose deployment.** This is the **default** backend for the
 compose deployment, realized over **SeaweedFS** (Apache-2.0, master/volume,
@@ -2775,6 +2800,24 @@ copies every world file into a fresh prefix and uploads members via multipart �
 operating cost/latency scale with **operation count** (files × snapshot
 frequency), not stored size or egress; keep the snapshot interval coarse enough
 that a publish completes well within it.
+
+**A file at a removed folder's path (issue #5822).** SeaweedFS removes an
+emptied folder in the background, a few minutes after its last key is deleted
+(its `EmptyFolderCleaner`). Removing a folder queues the folder above it a
+second time, so a file stored at that folder's path between the two passes was
+deleted as if it were the empty folder. The API had answered success, and
+nothing was logged there. Only the creation of a folder takes a path out of the
+queue. So before `write_file`, `rename_file` or `rename_dir` stores a file at a
+path that holds none, the adapter deletes, puts and deletes an empty `<key>/`.
+The first delete matters: while the emptied folder still stands, the put does
+not count as a creation. That is three small requests for each new file, an
+extract's members included; overwriting a file costs none. An outage or a kill
+between the put and the last delete leaves the empty `<key>/`: listings,
+hydrates and archives pass over it and still show everything else in its parent
+folder, and the next write of the file removes it. Snapshots and restores write
+under a fresh prefix and need none. SeaweedFS does not document this behaviour.
+It was read in the 4.57 source and measured on 4.57, and a `live-s3` test fails
+when the workaround stops working, or when SeaweedFS no longer needs it.
 
 **Supported SeaweedFS version.** The one `compose.yaml` pins for the
 `seaweedfs` service. The `live-s3` job runs the same image, so it is the only
@@ -2943,6 +2986,14 @@ store raises `NotFoundError`, which the servers seam translates to
 then records `UNREADABLE`, as the sweep does for that row, and answers the same
 409. Only a backup row that does not exist answers 404 `not_found`.
 
+**The object backend's local spools.** This backend spools whole archives in the
+API's temp directory while it works: a backup, a restore, a backup health check, a
+delete's final archive, a snapshot publish and a JAR. A spool's name carries the id
+of the process that made it. So the startup sweep removes each one whose process no
+longer runs, whatever its age, before the API serves (issue #5813). An id equal to
+the API's own counts too, since a container restarted in place repeats its process
+ids. The periodic passes leave them alone.
+
 **The fs backup fsck's staging.** The fs `check_backup_health` extracts the
 archive into a new directory in Python's default temp directory (`TMPDIR`,
 normally `/tmp`) of the process that runs it, not into the store's `incoming/`
@@ -2951,9 +3002,9 @@ only its own process's staging under `incoming/`: it would remove the CLI's
 mid-walk, and the regions not yet read would count as absent, so a corrupt
 backup would come back healthy. The directory holds up to the 8 GiB
 decompressed-size cap and is removed when the check ends; a process killed
-during the check leaves it behind, as the object backend leaves its spool.
+during the check leaves it behind.
 SIGTERM and SIGHUP leave it as SIGKILL does, and no sweep reclaims it: the
-store's sweep never looks in temp. Under the bundled compose deployment the CLI
+fs store's sweep never looks in temp. Under the bundled compose deployment the CLI
 runs in the `api` container (`docker compose exec api`, as
 [`DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 5 runs it), whose temp directory
 is `/tmp`: neither the image nor `compose.yaml` sets `TMPDIR`. So the tree stays
@@ -2986,8 +3037,9 @@ Reading every archive is deliberate cost: the sweep is operator-invoked only
 config knob.
 
 **Sweep exit status.** `integrity_sweep_cli` exits 0 when the pass completed, 1
-when the store could not serve an archive read (an outage, below), 2 on a bad
-argument or configuration, with one line, and 3 when the database failed or a
+when the store could not serve an archive read (an outage, below) or the owner
+marker could not be read, 2 on a bad argument or configuration or a store that is
+not this database's (below), with one line, and 3 when the database failed or a
 server's lifecycle lock was lost (DATABASE.md Section 7). The database fails when
 it refuses a connection, at the start or mid-pass, or the driver raises an error
 (SQLAlchemy `DBAPIError`, such as a dropped connection or a terminated backend).
@@ -2999,6 +3051,15 @@ logs the traceback of a 3. Any other error ends in a traceback, and Python exits
 `OSError`s the fs adapter keeps raw, a full disk for one: a refused database
 connect is an `OSError` as well, so the command tells the two apart where it
 connects, not by type.
+
+**The sweep checks whose store it reads.** A store that is not this database's
+holds none of its archives, and neither does an fs root whose mount dropped, so
+every backup would read as missing and be marked `unreadable`, which refuses its
+restore. The sweep therefore runs only while the owner marker (Section 4.3) names
+this database's installation. It checks the marker before the pass and again
+before a missing archive marks its backup, so a store that goes away mid-pass
+stops it. Either way it exits 2. A store the API did not claim (Section 4.3) is
+refused too, until it is claimed.
 
 **Dangling-row repair.** The sweep marks a row with no archive `unreadable` but
 never deletes it. `integrity_sweep_cli --delete-dangling` is the repair (issue
@@ -3075,11 +3136,13 @@ than waiting for a full chunk.
 Supporting this, `_iter_body` translates **any** exception raised while reading a
 response body to `ObjectStoreUnavailableError`, so a teardown is a typed storage
 outcome rather than a raw third-party type crossing the Port. The breadth is
-deliberate: the shapes a short body produces are spread across three libraries and
-none is among the transport failures the other paths translate — aiohttp's
+deliberate: the shapes a short body produces are spread across three libraries, and
+two are outside the transport failures the other paths translate — aiohttp's
 `ClientPayloadError` (what a short body raises) is a *sibling* of
-`ClientConnectionError`, which is all aiobotocore's `StreamingBody.read` maps,
-and botocore's `IncompleteReadError` is a bare `BotoCoreError`. A name-based enumeration there is a standing bug, because a
+`ClientConnectionError`, and aiobotocore's `StreamingBody.read` maps only
+`ClientConnectionError` (to `ResponseStreamingError`) and `asyncio.TimeoutError`
+(to `AioReadTimeoutError`), so a `ClientPayloadError` passes through unmapped; and botocore's
+`IncompleteReadError` is a bare `BotoCoreError`. A name-based enumeration there is a standing bug, because a
 miss does not degrade the probe, it disables it. `BaseException` is not caught, so
 `GeneratorExit` and `CancelledError` still pass through.
 
@@ -3115,12 +3178,13 @@ SeaweedFS's `-volume.minFreeSpace` and of the host check in DEPLOYMENT.md
 Section 5.
 
 **The SeaweedFS answer.** Its shape was read from the SeaweedFS source at tag
-4.55, the version `compose.yaml` pins: `DiskStatus` in `volume_server.pb.go`,
-written by the volume server's `statusHandler` with `encoding/json`. Tag 4.56
-has the same code. Two live answers had that shape: 4.41 on the canonical host,
-and 4.55 run on its own outside compose (2026-12-08). A full disk has not been
-probed. Every field is `omitempty`, and the volume server drops a failed statfs
-silently:
+4.55: `DiskStatus` in `volume_server.pb.go`, written by the volume server's
+`statusHandler` with `encoding/json`. Tag 4.56 has the same code, and so does
+4.57, the version `compose.yaml` pins (read 2026-12-22: the same `DiskStatus`
+fields and `statusHandler`). Two live answers had that shape: 4.41 on the
+canonical host, and 4.55 run on its own outside compose (2026-12-08). A full
+disk has not been probed. Every field is `omitempty`, and the volume server
+drops a failed statfs silently:
 
 - A full disk has `Bavail` 0, so `free` is missing. The probe reads that as 0
   free, not as a failure.
@@ -3183,7 +3247,7 @@ credential as their `transfer_token` and the full endpoint URL as
 
 **Archive format.** A plain, uncompressed stdlib **tar stream** of the
 working-set root (the same format `open_hydrate_source` / `write_snapshot`
-produce/consume, Section 7.1). No compression: the snapshot read takes the body
+produce/consume). No compression: the snapshot read takes the body
 as a plain tar only, so a gzip, bzip2 or xz body, sound or not, is refused as
 `422 invalid_archive` (issue #3786). The Worker's pack writes plain tar. It
 refuses a member whose path below the working-set root is longer than the
@@ -3234,8 +3298,8 @@ whatever path the API emits:
 
 | Method & path | Meaning | Success | Errors |
 |---|---|---|---|
-| `GET /api/data-plane/communities/{c}/servers/{s}/working-set` | Hydrate: stream the authoritative working set as a tar (with the resolved `server.jar` injected when present). The request MUST carry `X-Worker-Id: <uuid>` (the Worker the hydrate is for, canonicalised as on the snapshot): the working set is served only to the Worker the server is assigned to (issue #4005). The check runs before the transfer slot is taken; `awaiting_hydrate` is not checked, since the hydrate is what clears it. Response always carries `X-Working-Set-Generation: <n>` (the generation of the snapshot served; 0 when no snapshot has been published). | `200` tar body | `204` no published snapshot *and* no resolved JAR (Worker starts from an empty dir, generation header still present); `422` `validation_error` (`X-Worker-Id` absent or not a UUID); `409` `worker_not_assigned` (the server is assigned to another Worker, or to none, or is not a server of that community); `503` `storage_unavailable` (the store failed before the response headers, reading the `current` pointer, the resolved JAR or the first chunk of the working set, such as an object-store outage or an fs I/O error, issue #4675; after the headers, a store read that fails or a send that stalls past its bound ends the chunked body without its terminator and closes the connection, verified on a direct uvicorn + h11 connection, issue #4812); `401` |
-| `POST /api/data-plane/communities/{c}/servers/{s}/snapshot` | Snapshot: stream a tar into staging and atomically publish it. The request MAY carry `X-Working-Set-Base-Generation: <n>` (the store generation this set was hydrated from) and `X-Worker-Id: <uuid>` (the publishing Worker, canonicalised so any spelling of its UUID compares equal to the assigned worker id), both read by the publish-time generation guard; a never-hydrated Worker omits them and the guard stays permissive. The content-integrity gate uses the single region rule set (below): a non-4096-aligned tail is the normal on-disk format of a 26.x world, not corruption (byte-precise per-chunk bounds), on any source — no request header declares a snapshot source. On success the response carries `X-Working-Set-Generation: <n>` (the new generation minted by the publish). | `204` | `400` length mismatch / incomplete; `400` `empty_snapshot` (staged an empty working set); `422` `invalid_archive` (the byte-complete body does not read as a plain, uncompressed tar — a compressed body included — does not end at its end-of-archive marker with only zeros after it, holds a member whose data runs past its last 512-byte block, goes past the header limits or holds a chain of extended headers too long to read, or carries a member ingest refuses: an absolute, `..` or non-canonical name, or a path named both as a file and as a directory, on both backends, or a link or a name the staging directory cannot hold on fs (the object backend leaves a link member out)); `409` `stale_generation` + `base_generation` + `current` (the declared base is older than the store's current generation AND that current was published by a *different* Worker — an A→B→A stale-scratch publish; a same-Worker lag is a lost response and is allowed to self-heal, and so is the lag of the server's assigned, hydrated Worker behind a different publisher's `current`, issue #1703: its live case is an instance a start adopted instead of hydrating, which lags the `api-edit` that start's EULA or group-file write stamped, issue #3865; a restore or an at-rest edit reaches it only that way: both refuse a server still assigned to a Worker, `409 server_assigned`, issue #3998, so neither lands under a stop's final snapshot, but one made after the release is still published over when a start then adopts a live instance from before it, which a start whose own hydrate is refused records as a `server:adopt_instance` audit row, issue #4004); `409` `publisher_awaiting_hydrate` (the server's assigned Worker is not known to hold the store's working set: it has not hydrated the server under this assignment, or a re-sent start marked it for a new hydrate that has not cleared the mark, its row reading `awaiting_hydrate`, issues #3890 and #4024: every publish from that Worker is refused before the upload, whatever base it declares or none, and so is one that names no Worker; a late final snapshot of its previous assignment that starts uploading after the placement is refused too, and the store wins); `409` `deleted_during_upload` + `base_generation` + `current` (a concurrent delete's retention prune ran under the per-server lock during the upload window, so the commit's re-check found the generation advanced and no live snapshot, or the prune had removed the spool or staging itself, before the commit or under one of its lock-free steps — the delete wins and the staging is discarded); `409` `publisher_not_assigned` (the `X-Worker-Id` publisher is not the server's assigned Worker while another one is, checked after the upload stream and again under the per-server lock immediately before the publish; the staging is discarded); `411` no `Content-Length`; `413` over the size cap; `422` `working_set_corrupt` + `corrupt_count` (integrity gate refused the staged set; recorded on the server, see **Worker side** below); `422` `working_set_incomplete` + `affected_count` + `directories` + `truncated` (the missing-region gate refused a staged set that dropped some-but-not-all region files of a still-live dimension; `directories` is a **bounded** per-directory list of the lost `.mca` names — `{directory, missing[]}`, capped — so the operator can drive the recovery in Section 4.5, `truncated` flags that the list was capped; the refusal is also recorded on the server with the same body, and a `204` clears it, Section 4.5); `503` `storage_unavailable` (the store failed during the publish, before the upload, under it or in the commit, such as an object-store outage or an fs I/O error, issue #4443; the prior working set stays `current` unless the fault came after the commit's flip of `current`, which leaves the upload published); `401` |
+| `GET /api/data-plane/communities/{c}/servers/{s}/working-set` | Hydrate: stream the authoritative working set as a tar (with the resolved `server.jar` injected when present). The request MUST carry `X-Worker-Id: <uuid>` (the Worker the hydrate is for, canonicalised as on the snapshot): the working set is served only to the Worker the server is assigned to (issue #4005). The check runs before the transfer slot is taken; `awaiting_hydrate` is not checked, since the hydrate is what clears it. Response always carries `X-Working-Set-Generation: <n>` (the generation of the snapshot served; 0 when no snapshot has been published). | `200` tar body | `204` no published snapshot *and* no resolved JAR (the Worker unpacks nothing, leaves the rest of its working dir as it is and records generation 0 in its marker there, creating the dir when absent; generation header still present); `422` `validation_error` (`X-Worker-Id` absent or not a UUID); `409` `worker_not_assigned` (the server is assigned to another Worker, or to none, or is not a server of that community); `503` `storage_unavailable` (the store failed before the response headers, reading the `current` pointer, the resolved JAR or the first chunk of the working set, such as an object-store outage or an fs I/O error, issue #4675; after the headers, a store read that fails or a send that stalls past its bound ends the chunked body without its terminator and closes the connection, verified on a direct uvicorn + h11 connection, issue #4812); `401` |
+| `POST /api/data-plane/communities/{c}/servers/{s}/snapshot` | Snapshot: stream a tar into staging and atomically publish it. The request MAY carry `X-Working-Set-Base-Generation: <n>` (the store generation the Worker's generation marker records: a hydrate sets it to the generation served, and a running-id snapshot that publishes advances it to the new generation only when the tree is durable and is still the one it packed, below) and `X-Worker-Id: <uuid>` (the publishing Worker, canonicalised so any spelling of its UUID compares equal to the assigned worker id), both read by the publish-time generation guard. The guard's stale-base refusal (`409 stale_generation` before the upload, below) needs both headers and its `publisher_not_assigned` fence needs `X-Worker-Id`, so it refuses a publish with neither header while the server's assigned Worker is awaiting a hydrate (`409 publisher_awaiting_hydrate`, below) and lets it through at any other time. The commit's re-check of the generation reads neither header and still applies. The content-integrity gate uses the single region rule set (below): a non-4096-aligned tail is the normal on-disk format of a 26.x world, not corruption (byte-precise per-chunk bounds), on any source — no request header declares a snapshot source. On success the response carries `X-Working-Set-Generation: <n>` (the new generation minted by the publish). | `204` | `400` `length_mismatch` (the streamed byte count differs from `Content-Length`: a short or over-long body, or a Worker that disconnected mid-upload); `400` `empty_snapshot` (staged an empty working set); `408` `chunk_idle_timeout` (no chunk of the body arrived for 120 s; the staging is discarded); `422` `validation_error` (a path id or an `X-Worker-Id` that is not a UUID, or an `X-Working-Set-Base-Generation` that is not an integer); `422` `invalid_archive` (the byte-complete body does not read as a plain, uncompressed tar — a compressed body included — does not end at its end-of-archive marker with only zeros after it, holds a member whose data runs past its last 512-byte block, goes past the header limits or holds a chain of extended headers too long to read, or carries a member ingest refuses: a link, FIFO, device or other member that is not a regular file or directory, an absolute, `..` or non-canonical name, or a path named both as a file and as a directory, on both backends, or a name the staging directory cannot hold on fs); `409` `stale_generation` + `base_generation` + `current` before the upload (the declared base is older than the store's current generation, the publish names its Worker, AND the store records a *different* publisher for that generation, a Worker or the API itself after a restore or an at-rest edit — an A→B→A stale-scratch publish among them; a same-Worker lag is a lost response and is allowed to self-heal, and so is the lag of the server's assigned, hydrated Worker behind a different publisher's `current`, issue #1703: its live case is an instance a start adopted instead of hydrating, which lags the `api-edit` that start's EULA or group-file write stamped, issue #3865; a restore or an at-rest edit reaches it only that way: both refuse a server still assigned to a Worker, `409 server_assigned`, issue #3998, so neither lands under a stop's final snapshot, but one made after the release is still published over when a start then adopts a live instance from before it, which a start whose own hydrate is refused records as a `server:adopt_instance` audit row, issue #4004); `409` `stale_generation` + `base_generation` + `current` at the commit (the commit's re-check found the store's generation advanced past the one the guard read before the upload, such as by an at-rest edit made during the upload, whatever base the publish declared, or none; `base_generation` here carries that guard-time generation, not a declared base, and the staging is discarded); `409` `publisher_awaiting_hydrate` (the server's assigned Worker is not known to hold the store's working set: it has not hydrated the server under this assignment, or a re-sent start marked it for a new hydrate that has not cleared the mark, its row reading `awaiting_hydrate`, issues #3890 and #4024: every publish from that Worker is refused before the upload, whatever base it declares or none, and so is one that names no Worker; a late final snapshot of its previous assignment that starts uploading after the placement is refused too, and the store wins); `409` `deleted_during_upload` + `base_generation` + `current` (a concurrent delete's retention prune ran under the per-server lock during the upload window, so the commit's re-check found the generation advanced and no live snapshot, or the prune had removed the spool or staging itself, before the commit or under one of its lock-free steps — the delete wins and the staging is discarded); `409` `publisher_not_assigned` (the `X-Worker-Id` publisher is not the server's assigned Worker while another one is, checked after the upload stream and again under the per-server lock immediately before the publish; the staging is discarded); `411` `content_length_required` (no `Content-Length`); `413` `snapshot_too_large` (a `Content-Length`, or a streamed byte count, over the 50 GiB cap); `422` `working_set_corrupt` + `corrupt_count` (integrity gate refused the staged set; recorded on the server, see **Worker side** below); `422` `working_set_incomplete` + `affected_count` + `directories` + `truncated` (the missing-region gate refused a staged set that dropped some-but-not-all region files of a still-live dimension; `directories` is a **bounded** per-directory list of the lost `.mca` names — `{directory, missing[]}`, capped — so the operator can drive the recovery in Section 4.5, `truncated` flags that the list was capped; the refusal is also recorded on the server with the same body, and a `204` clears it, Section 4.5); `503` `storage_unavailable` (the store failed during the publish, before the upload, under it or in the commit, such as an object-store outage or an fs I/O error, issue #4443; the prior working set stays `current` unless the fault came after the commit's flip of `current`, which leaves the upload published); `503` `database_unavailable` (the database failed when the server's assignment was read, before or after the upload; nothing is published); `500` `internal_error` (any other fault, such as a standing condition of the store, `ENOSPC` or `EACCES`, which stays a raw `OSError`, Section 3); `401` `worker_credential_rejected` (no `Authorization: Bearer` credential, a wrong one, or none configured on the API) |
 
 **`X-Worker-Id` trust.** The `X-Worker-Id` the guard reads is **not**
 authenticated within the shared-credential data plane: any Worker holding the
@@ -3298,8 +3362,13 @@ older generation replaced the scratch since. The lags that reach the allowance:
   whose own hydrate is refused records that as a `server:adopt_instance` audit
   row (issue #4004, [`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5).
 
-An unknown publisher on either side (a publish or a `current` that names no
-Worker) leaves the guard nothing to compare, so it lets the publish through.
+An unknown publisher on either side, a publish that names no Worker or a store
+marker that records no publisher (`current_publisher`, Section 3.1), leaves the
+stale-base refusal nothing to compare, so that refusal lets the publish through.
+A publish that names no Worker, whatever base it declares, is still refused
+before the upload while the server's assigned Worker awaits a hydrate
+(`409 publisher_awaiting_hydrate`), and the guard lets it through at any other
+time. The commit's re-check of the generation applies to it all the same.
 CONTROL_PLANE.md Section 5 lists what the start's wait does not cover.
 
 **JAR posture.** The resolved server JAR reaches the Worker as part of hydrate
@@ -3630,12 +3699,15 @@ release:
   still proceeds. The deliberate exception is the Worker's
   `working_set_absent` refusal: it holds no working set for the id, so there was
   nothing to capture and the line is INFO, not loss.
-- **The snapshot dispatch timed out, or the HTTP request was cancelled** — the
-  assignment is HELD. The Worker session is healthy and the transfer is still
+- **The snapshot dispatch timed out, or the task waiting on it was cancelled**
+  (the reconciler's at API shutdown, for example; a client that disconnects does
+  not cancel it) — the assignment is HELD. The Worker session is healthy and the
+  transfer is still
   uploading (the control plane has no command-cancel, so abandoning the pending
   result signals nothing to the Worker: it uploads to completion and may publish
   late); releasing would reopen the very race above, whereas an upload that
-  lands while the row is still held publishes against the base it hydrated from.
+  lands while the row is still held publishes against the base the Worker's
+  generation marker records.
   The Worker's late `CommandResult` releases the hold as soon as the upload
   settles, unless it is a refusal below, and the reconciler is the backstop
   once the stop grace lapses.

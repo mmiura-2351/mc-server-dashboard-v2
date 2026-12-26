@@ -119,8 +119,7 @@ the caller to re-supply their current password, verified against the stored hash
 before the action proceeds: password change (`PUT /users/me/password`, the
 `current_password` field) and account deletion (`DELETE /users/me`, the
 `password` field). A wrong current password returns the same uniform
-`401 invalid_credentials` that login returns — never a distinct "wrong password"
-signal — so neither endpoint can be used as a password-confirmation oracle. This
+`401 invalid_credentials` that login returns. This
 re-auth check sits behind a valid access token and is therefore *not* fed into
 the Section 2 brute-force counters (those defend the unauthenticated login
 surface against username enumeration).
@@ -269,8 +268,7 @@ rows in the shared table are not pruned before their wider window elapses:
   [`CONFIGURATION.md`](CONFIGURATION.md) Section 7.2), independent of any login.
   This closes the gap the on-success trigger leaves: a failures-only attack
   against an account that never logs in would otherwise grow the table unbounded.
-  The loop drives only the database, so it runs on every API process regardless of
-  the control plane.
+  The loop drives only the database, so it runs regardless of the control plane.
 
 `account_lockout` has no TTL and no prune, and its size follows the names
 attempted, not the accounts. A name gets a row, keyed on the name folded with
@@ -327,7 +325,9 @@ the operator runs. The API therefore resolves the client IP as follows
   is the client IP; forwarded headers are ignored.
 - When `trust_forwarded_headers` is true, the forwarded-for header is honoured
   **only** when the immediate peer is on the `trusted_proxies` allow-list
-  (IPs/CIDRs). Otherwise the immediate peer is used.
+  (IPs/CIDRs). Otherwise the immediate peer is used. Several header lines read
+  as one list, in order, so a proxy that adds its own line is read like one that
+  appends to the client's (issue #5451).
 
 The request scheme follows the same trust (issue #4909). From a trusted peer the
 API takes the right-most `X-Forwarded-Proto` value, the one that peer added,
@@ -492,8 +492,46 @@ route's dependencies, and its authentication is one of those dependencies. An
 upload route's multipart form is read, and its file parts spooled to disk, by
 the API's route class before FastAPI's handler runs
 (`api/src/mc_server_dashboard_api/http_upload.py`, issue #5056), so before
-those dependencies too. So a route's 401 comes after its body has been read. The API bounds how much a caller without a credential can
-make it read (issues #3365, #3561):
+those dependencies too. So on a route that declares a JSON body, and on an
+upload route sent a `multipart/form-data` request, the 401 comes after the body
+has been read.
+
+Everywhere else a route's dependencies run before any of its body is read:
+
+- the data-plane snapshot route
+  (`POST /api/data-plane/communities/{c}/servers/{s}/snapshot`), which reads its
+  body itself, after its Worker-credential dependency has passed;
+- every route that declares no body: every `GET` and `HEAD` route, the
+  data-plane hydrate among them (a body on those is refused before the route,
+  below), and the writes that take none, such as a server's start and stop;
+- an upload route sent a request whose `Content-Type` is not
+  `multipart/form-data`: the route class leaves its body unread.
+
+There, on a route that requires a credential, a request without a valid one
+gets the 401 before any of its body is read for the route, whatever length it
+declares or sends, and never the 413 `credential_required_for_body` below. The
+one exception is a `GET` or `HEAD` that carries a body, which gets the 413 of the
+next paragraph instead. The snapshot route answers
+`401 worker_credential_rejected` even to a length past its own 50 GiB cap. The
+unread body is then read and dropped, or the connection closes, as after any
+early answer (the last item below).
+
+A `GET`, `HEAD` or `OPTIONS` request that carries a body is answered
+`413 request_too_large` by the body-limit middleware before any route runs, so
+before that 401 and with or without a credential, and the connection closes once
+the answer is sent. A `Content-Length` above zero is refused with none of the
+body read. A body sent with `Transfer-Encoding` is read until its first bytes
+and refused there: at most one message from the ASGI server, which holds what
+the server had buffered and can join several HTTP chunks. If it ends without
+any, the request is answered as one without a body: a proxy in front can
+forward a bodiless HTTP/2 request that way (cloudflared on its HTTP/2 transport,
+when the end of the stream comes late). No route reads such a body, but a
+streaming download watches the request for the client going away for as long as
+it streams, and that watch would read and drop the body, bounded only by how
+long the download lasts.
+
+On a route that reads the body first, the API bounds how much a caller without
+a credential can make it read (issues #3365, #3561):
 
 - At a request's first body read, the body-limit middleware
   (`api/src/mc_server_dashboard_api/http_body_limit.py`) checks the request's
@@ -523,9 +561,9 @@ make it read (issues #3365, #3561):
   (`http_body_limit.py`, `EARLY_ANSWER_DISCARD_BYTES`).
 
 So a request without a valid credential cannot make the API read more than the
-anonymous limit, plus at most one chunk as the server received it, before its
-401. No route keeps a list of public routes, and no route changes how it
-receives its request.
+anonymous limit, plus at most the rest of the one ASGI server message that
+crosses it, which can join several HTTP chunks, before its 401. No route keeps a
+list of public routes, and no route changes how it receives its request.
 
 A refusal on one of the six upload routes, these 413s included, leaves one INFO
 line on `mc_server_dashboard_api.http_body_limit`: the method, the route's path
@@ -536,13 +574,14 @@ request, so a caller can make this one no more often than that one.
 
 The accepted costs (#3560):
 
-- A request without a valid credential that declares more than the limit gets
-  413, not 401. That includes an upload sent with an expired token. The Web UI
-  client refreshes an expired or expiring token before it sends a body past the
-  limit, and treats `credential_required_for_body` as a 401: it refreshes once
-  and retries once (WEBUI_SPEC.md Section 7.1).
-- A route decides 403 and 404 after it has read the body, within its own limit.
-  This affects only callers with a valid credential.
+- On a route that reads the body first, a request without a valid credential
+  that declares more than the limit gets 413, not 401. That includes an upload
+  sent with an expired token. The Web UI client refreshes an expired or expiring
+  token before it sends a body past the limit, and treats
+  `credential_required_for_body` as a 401: it refreshes once and retries once
+  (WEBUI_SPEC.md Section 7.1).
+- Such a route decides 403 and 404 after it has read the body, within its own
+  limit. This affects only callers with a valid credential.
 - The account and the token's expiry are checked once, when the body starts.
   The user verified then is the one the route receives (`get_current_user`
   takes it from the request's state), so a token that expires, or an account
@@ -1273,14 +1312,23 @@ security model, and the following remain true:
     working set (the replaced tree is parked aside,
     [`STORAGE.md`](STORAGE.md) Section 4.6). The comparison is `>=`, so 0 is
     below only a store that has published: `held == store == 0` skips too.
-  - as the base generation of a snapshot. Before staging, the publish is
-    refused only when all of these hold: a base is declared (the worker sends
-    none for 0), it is *below* the store's current generation, both the
-    publishing worker and the worker that published current are known and
-    differ, and the publishing worker is not the one currently assigned to the
-    server. A forged high base is never below, so that guard cannot fire; a
-    forged low one can at most get the server's own publish refused, and not
-    even that while its worker is the assigned one.
+  - as the base generation of a snapshot. Two checks before staging read the
+    server's assignment or the store's generation, and only the second reads
+    the base. The first (`publisher_awaiting_hydrate`) refuses every publish
+    that names the server's assigned worker, or names none, while that worker
+    awaits a hydrate ([`STORAGE.md`](STORAGE.md) Section 8), and no other.
+    The second (`stale_generation`) refuses a publish the first let through
+    when, and only when, all of these hold: a base is declared (the worker
+    sends none for 0), it is *below* the store's current generation, the
+    publish names its worker, the store records a different publisher for that
+    generation (a worker, or the API itself after a restore or an at-rest
+    edit), and the publishing worker is not assigned to the server or, if it
+    is, awaits a hydrate. The second check reads the assignment again, so it
+    sees a worker that came to await a hydrate after the first check's read. A
+    forged base cannot change the first check. A forged high base is never
+    below, so the second cannot fire; a forged low one can at most get the
+    server's own publish refused, and not even that while its worker is the
+    assigned one and does not await a hydrate.
 
   None of this reaches another server or the store's bookkeeping: both
   comparisons are scoped to the one server, and the generation a publish
@@ -1291,8 +1339,10 @@ security model, and the following remain true:
   the worker's current registration (issue #4005). The
   remaining publish fence does not read the marker: at commit, a publish from
   a known worker is refused when a *different* worker is assigned to the
-  server — and allowed when the server has no assignment at all, which is the
-  window a stopped server's final snapshot uses. What a server gains is over **its own lineage**: it can keep
+  server. It is allowed when its own worker is the assigned one, as at a stopped
+  server's final snapshot, which publishes before the assignment is released
+  ([`STORAGE.md`](STORAGE.md) Section 8), and when the server has no assignment
+  at all. What a server gains is over **its own lineage**: it can keep
   running the working set it holds where the store has moved on without it, and
   then publish that set as the newest generation. The store moves on without
   the worker when a backup is restored or a file is edited while the server is

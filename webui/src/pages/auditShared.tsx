@@ -1,25 +1,25 @@
 /**
  * Shared audit pieces used by both the community-scoped Audit tab
  * (CommunityAuditTab, WEBUI_SPEC.md 6.10) and the platform-admin global Audit
- * page (AdminAuditPage, WEBUI_SPEC.md 6.12). Both render the same filter inputs,
- * map them to the same query params (operation/actor/since/until + limit/offset),
- * and render the same row shape; the global view adds a `community` filter and a
- * Community column on top. Factored here so the two stay in lockstep without
- * copy-paste (issue #479).
+ * page (AdminAuditPage, WEBUI_SPEC.md 6.12). Both render the same filter
+ * inputs, map them to the same query params (operation/actor/since/until), and
+ * render the same row shape; the global view adds a `community` filter and a
+ * Community column on top.
  */
 
+import { useId, useState } from "react";
 import type { components } from "../api/schema";
+import { ActionButton } from "../components/ActionControl.tsx";
+import { FieldError, fieldErrorProps } from "../components/FieldError.tsx";
 import { ResizableTable } from "../components/ResizableColumns.tsx";
 import { type TranslationKey, t } from "../i18n/index.ts";
 
 type AuditRecordResponse = components["schemas"]["AuditRecordResponse"];
 
-// The audit `operation` codes the backend emits (the `<resource>:<action>`
-// constants in api audit/domain/operations.py), mapped to their label keys.
-// Kept as an explicit map (the codebase's reason→key convention, e.g.
-// AdminUsersPage) so an unmapped/unknown code is a plain `undefined` lookup that
-// {@link operationLabel} falls back from — the table never breaks if the backend
-// adds a code ahead of this dictionary (#643).
+// The audit `operation` codes the backend records (the `<resource>:<action>`
+// constants in api audit/domain/operations.py), mapped to their label keys. An
+// explicit map, so a code the backend adds ahead of this dictionary is a plain
+// `undefined` lookup that {@link operationLabel} falls back from.
 const OPERATION_LABEL_KEY: Record<string, TranslationKey> = {
   "auth:login": "communitySettings.audit.op.auth:login",
   "auth:logout": "communitySettings.audit.op.auth:logout",
@@ -133,16 +133,15 @@ const TARGET_TYPE_LABEL_KEY: Record<string, TranslationKey> = {
   plugin: "communitySettings.audit.targetType.plugin",
 };
 
-// Human-readable label for an audit `operation` code; an unmapped/unknown code
-// falls back to its raw value (#643). Display-only — filtering still uses the
-// raw code.
+// Human-readable label for an audit `operation` code; an unknown code falls
+// back to its raw value. Display-only — filtering uses the raw code.
 export function operationLabel(operation: string): string {
   const key = OPERATION_LABEL_KEY[operation];
   return key === undefined ? operation : t(key);
 }
 
 // Human-readable label for a `target_type` prefix (file/user/server/…); an
-// unmapped value falls back to the raw type, mirroring operationLabel (#643).
+// unmapped value falls back to the raw type, like operationLabel.
 export function targetTypeLabel(targetType: string): string {
   const key = TARGET_TYPE_LABEL_KEY[targetType];
   return key === undefined ? targetType : t(key);
@@ -169,7 +168,7 @@ export const EMPTY_FILTERS: AuditFilters = {
   until: "",
 };
 
-// A v1-v5 UUID, the shape the backend's `actor` query param parses.
+// The hyphenated UUID form, which the backend's `actor` query param parses.
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -205,6 +204,14 @@ export function applyAuditParams(
   }
 }
 
+// The filters a table row fills with its own value, and the ids of their inputs,
+// where focus goes then: the row can be gone from the filtered list.
+export type RowFilter = "operation" | "actor";
+const ROW_FILTER_INPUT_ID: Record<RowFilter, string> = {
+  operation: "audit-filter-operation",
+  actor: "audit-filter-actor",
+};
+
 // The operation/actor/since/until inputs shared by both views. The community
 // filter (global view only) is rendered by the caller before these. Strings come
 // from the communitySettings.audit.* dictionary, reused across both views.
@@ -217,11 +224,13 @@ export function AuditFilterFields({
   actorError: boolean;
   onChange: (next: AuditFilters) => void;
 }) {
+  const actorErrorId = useId();
   return (
     <>
       <label className="field">
         {t("communitySettings.audit.filterOperation")}
         <input
+          id={ROW_FILTER_INPUT_ID.operation}
           type="text"
           value={draft.operation}
           placeholder={t("communitySettings.audit.filterOperationPlaceholder")}
@@ -231,15 +240,18 @@ export function AuditFilterFields({
       <label className="field">
         {t("communitySettings.audit.filterActor")}
         <input
+          id={ROW_FILTER_INPUT_ID.actor}
           type="text"
+          aria-label={t("communitySettings.audit.filterActor")}
+          {...fieldErrorProps(actorError && actorErrorId)}
           value={draft.actor}
           placeholder={t("communitySettings.audit.filterActorPlaceholder")}
           onChange={(e) => onChange({ ...draft, actor: e.target.value })}
         />
         {actorError ? (
-          <span className="field-error">
+          <FieldError id={actorErrorId}>
             {t("communitySettings.audit.filterActorInvalid")}
-          </span>
+          </FieldError>
         ) : null}
       </label>
       <label className="field">
@@ -264,12 +276,14 @@ export function AuditFilterFields({
 
 // The audit-record table. The global view passes `showCommunity` to add a
 // Community column (the community-scoped view omits it: every row is the same
-// community).
+// community). `onFilter` applies a row's own value as a filter.
 export function AuditTable({
   records,
+  onFilter,
   showCommunity = false,
 }: {
   records: AuditRecordResponse[];
+  onFilter: (filter: RowFilter, value: string) => void;
   showCommunity?: boolean;
 }) {
   // Keyed per view: the global view's extra Community column shifts column
@@ -294,6 +308,7 @@ export function AuditTable({
           <AuditRow
             key={entry.id}
             entry={entry}
+            onFilter={onFilter}
             showCommunity={showCommunity}
           />
         ))}
@@ -304,19 +319,26 @@ export function AuditTable({
 
 function AuditRow({
   entry,
+  onFilter,
   showCommunity,
 }: {
   entry: AuditRecordResponse;
+  onFilter: (filter: RowFilter, value: string) => void;
   showCommunity: boolean;
 }) {
-  // Raw "type:id" target (type/id alone shown bare), kept verbatim for the hover
-  // title; the displayed type prefix is humanized and the id is shown as a
-  // resolved name when the backend supplies one (#682), falling back to the raw
-  // UUID otherwise.
+  const [open, setOpen] = useState(false);
+  const detailsId = useId();
+  const filterBy = (filter: RowFilter, value: string) => {
+    onFilter(filter, value);
+    document.getElementById(ROW_FILTER_INPUT_ID[filter])?.focus();
+  };
+  // Raw "type:id" target (type/id alone shown bare), kept verbatim for the
+  // hover title; the displayed type prefix is humanized and the id is shown as
+  // a resolved name when the backend supplies one, falling back to the raw id
+  // otherwise.
   const rawTarget = [entry.target_type, entry.target_id]
     .filter((part) => part !== null)
     .join(":");
-  // Prefer the resolved name over the raw id for the target's id part (#682).
   const targetIdPart = entry.target_name ?? entry.target_id;
   const displayTarget =
     entry.target_type !== null
@@ -325,32 +347,73 @@ function AuditRow({
           .join(": ")
       : (targetIdPart ?? rawTarget);
   // The actor's resolved username if available, else the raw id, else the
-  // system-actor label (#682).
+  // system-actor label.
   const actor =
     entry.actor_username ??
     entry.actor_id ??
     t("communitySettings.audit.systemActor");
   // The actor's raw id stays discoverable on hover; the system actor has none.
   const actorTitle = entry.actor_id ?? actor;
-  // The community's resolved name if available, else the raw id (#682).
+  // The community's resolved name if available, else the raw id.
   const community = entry.community_name ?? entry.community_id;
   const targetText = rawTarget === "" ? "—" : displayTarget;
-  // `title` reveals the full value on hover for the long, often-ellipsizable
-  // id/operation/target columns (#519). Hover-only (no keyboard affordance);
-  // see #496's a11y posture. The operation/target/actor/community titles carry
-  // the raw code/id so the underlying value stays discoverable after the
-  // humanization and id→name resolution (#643, #682).
+  const time = new Date(entry.created_at).toLocaleString();
+  // `title` reveals the raw code/id on hover, which no key does. The two that
+  // the filters take are text in the details row, which the time opens.
   return (
-    <tr>
-      <td>{new Date(entry.created_at).toLocaleString()}</td>
-      {showCommunity ? (
-        <td title={entry.community_id ?? undefined}>{community ?? "—"}</td>
-      ) : null}
-      <td title={actorTitle}>{actor}</td>
-      <td title={entry.operation}>{operationLabel(entry.operation)}</td>
-      <td>{entry.outcome}</td>
-      <td title={rawTarget === "" ? undefined : rawTarget}>{targetText}</td>
-    </tr>
+    <>
+      <tr>
+        <td>
+          <button
+            type="button"
+            className="audit-details-toggle"
+            aria-expanded={open}
+            aria-controls={open ? detailsId : undefined}
+            aria-label={t("communitySettings.audit.details", { time })}
+            onClick={() => setOpen((prev) => !prev)}
+          >
+            <span aria-hidden="true">{open ? "▾" : "▸"}</span> {time}
+          </button>
+        </td>
+        {showCommunity ? (
+          <td title={entry.community_id ?? undefined}>{community ?? "—"}</td>
+        ) : null}
+        <td title={actorTitle}>{actor}</td>
+        <td title={entry.operation}>{operationLabel(entry.operation)}</td>
+        <td>{entry.outcome}</td>
+        <td title={rawTarget === "" ? undefined : rawTarget}>{targetText}</td>
+      </tr>
+      {open && (
+        <tr id={detailsId} className="audit-details">
+          <td colSpan={showCommunity ? 6 : 5}>
+            {entry.actor_id !== null && (
+              <div>
+                {t("communitySettings.audit.filterActor")}{" "}
+                <code>{entry.actor_id}</code>
+                <button
+                  type="button"
+                  className="btn sm ghost"
+                  onClick={() => filterBy("actor", entry.actor_id ?? "")}
+                >
+                  {t("communitySettings.audit.filterByActor")}
+                </button>
+              </div>
+            )}
+            <div>
+              {t("communitySettings.audit.operationCode")}{" "}
+              <code>{entry.operation}</code>
+              <button
+                type="button"
+                className="btn sm ghost"
+                onClick={() => filterBy("operation", entry.operation)}
+              >
+                {t("communitySettings.audit.filterByOperation")}
+              </button>
+            </div>
+          </td>
+        </tr>
+      )}
+    </>
   );
 }
 
@@ -371,22 +434,22 @@ export function AuditPaging({
 }) {
   return (
     <div className="audit-paging">
-      <button
+      <ActionButton
         type="button"
         className="btn sm ghost"
         disabled={offset === 0 || isFetching}
         onClick={onPrev}
       >
         {t("communitySettings.audit.prev")}
-      </button>
-      <button
+      </ActionButton>
+      <ActionButton
         type="button"
         className="btn sm ghost"
         disabled={!hasNext || isFetching}
         onClick={onNext}
       >
         {t("communitySettings.audit.next")}
-      </button>
+      </ActionButton>
     </div>
   );
 }

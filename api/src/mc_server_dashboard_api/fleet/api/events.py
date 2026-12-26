@@ -1,11 +1,13 @@
-"""WebSocket relay of a server's real-time events (Section 6.13, FR-MON-1..4).
+"""WebSocket relay of a server's real-time events (REQUIREMENTS.md Section 6.13,
+FR-MON-1..4).
 
 ``GET /communities/{community_id}/servers/{server_id}/events?streams=...`` upgrades
-to a WebSocket that streams the server's status / log / metrics / notification
-events as typed JSON frames. Authorization is the same two-layer gate as the REST
+to a WebSocket that streams the server's status / log / metrics / notification events as
+typed JSON frames. Authorization is the same two-layer gate as the REST
 server routes (``server:read``, per-resource), enforced *before* the upgrade is
 accepted so the Layer-1 no-existence-signal posture holds during the handshake
-(Section 6.4): a non-member, an unknown server, and a server in another community
+(REQUIREMENTS.md Section 6.4): a non-member, an unknown server, and a server in another
+community
 are all rejected with the same close code, indistinguishable from one another.
 
 Close codes (application range, RFC 6455 4000-4999) mirror the REST status the
@@ -22,18 +24,18 @@ same condition would produce:
 - ``4419`` — the access token the socket was opened with has expired (mid-stream
   only; see below);
 - ``1013`` — the standard Try Again Later: a database read failed on a
-  transient database error, or got no answer in time (#3313, #3426). At the
+  transient database error, or got no answer in time. At the
   handshake the socket is refused with it before accept, and so it is once the
   handshake's one deadline,
   :data:`~mc_server_dashboard_api.dependencies.WS_HANDSHAKE_DEADLINE_SECONDS`,
   has passed — shared by the authentication and the gate, and re-checked at
-  accept (#3440). Mid-stream a re-check, a status snapshot or a
+  accept. Mid-stream a re-check, a status snapshot or a
   community-stream membership lookup that fails, or gets no answer within
   :data:`~mc_server_dashboard_api.dependencies.WS_DATABASE_TIMEOUT_SECONDS`,
   closes with it. Either is logged as one WARNING line; any other error still
   propagates.
 
-The socket lives no longer than the access token it was opened with (#1862):
+The socket lives no longer than the access token it was opened with:
 that token is its only credential, so at the instant it would stop
 verifying the socket closes with ``4419`` — distinct from the handshake's
 ``4401`` so a client knows to refresh its session before reconnecting rather
@@ -43,13 +45,12 @@ close code. Nothing is delivered after the expiry, however busy the stream.
 
 Authentication and authorization are re-checked mid-stream, every
 :data:`_REAUTHZ_INTERVAL_SECONDS` of wall-clock time and regardless of stream
-traffic (#3227). The re-check first re-runs the handshake's authentication —
+traffic. The re-check first re-runs the handshake's authentication —
 the check REST applies to every request — so an account deactivated or deleted
 after accept is closed ``4401`` within one interval, as its next REST call
 would be rejected 401. It then re-runs the two-layer gate for the user as just
 re-read, so a member removed or a grant revoked stops receiving within the same
-interval, closed with the code the accept-time gate would have used. The
-re-check is a user load plus two indexed queries.
+interval, closed with the code the accept-time gate would have used.
 
 Delivery is best-effort and decoupled from REST (FR-MON-4): if no event ever
 arrives, the socket simply stays quiet; a slow client that overflows its buffer
@@ -57,10 +58,10 @@ gets a ``gap`` frame and keeps the newest events. Nothing else depends on a
 subscriber, so a closed socket never affects the control plane or REST.
 
 Missed events are never replayed, so every status subscription opens with a
-``snapshot`` frame of the persisted observed and desired states (#3428) and
-assigned Worker (#3818) of its scope, and gets a
-fresh one right after every ``gap`` frame whose overflow dropped status events
-(#1795), or on the community stream server-set events (#3308): a
+``snapshot`` frame of the persisted observed and desired states and
+assigned Worker of its scope, and gets a
+fresh one right after every ``gap`` frame whose overflow dropped status events,
+or on the community stream server-set events: a
 (re)connecting or overflowed client converges from the stream alone, whatever
 its own resync discipline. The snapshot is read after the
 subscription is registered, so no transition falls between the two
@@ -70,7 +71,7 @@ The endpoints are send-only, but the socket is still read: a companion reader
 task drains (and discards) anything the client sends, because uvicorn surfaces
 a client disconnect only through ``receive()`` or a failing send — without the
 reader, a client gone from a quiet topic would park its handler forever and
-leak the subscription and its re-authz queries (#1695).
+leak the subscription and its re-authz queries.
 """
 
 from __future__ import annotations
@@ -152,29 +153,28 @@ _CLOSE_FORBIDDEN = 4403
 _CLOSE_NOT_FOUND = 4404
 # HTTP 419 "Authentication Timeout": a previously valid credential has lapsed.
 _CLOSE_TOKEN_EXPIRED = 4419
-# RFC 6455 "Try Again Later": the database could not answer the check (#3313).
+# RFC 6455 "Try Again Later": the database could not answer the check.
 _CLOSE_TRY_AGAIN_LATER = 1013
 
 # How often authentication and the two-layer authorization gate are re-run
-# (wall-clock deadline). A constant, not a config knob: the check is a user load
-# and two indexed queries, and a minute is a tight-enough bound on how long a
-# deactivated account or a removed member can keep receiving without adding
-# query load.
+# (wall-clock deadline). A constant, not a config knob: the check is a few small
+# queries, and a minute is a tight-enough bound on how long a deactivated account or a
+# removed member can keep receiving without adding query load.
 _REAUTHZ_INTERVAL_SECONDS = 60.0
 
-# The ``stream`` of the status snapshot frame (#1795). Synthesised by this
+# The ``stream`` of the status snapshot frame. Synthesised by this
 # endpoint from persisted state, never published on the bus, so it is not an
 # :class:`EventStream`.
 _SNAPSHOT_STREAM = "snapshot"
 
 # The streams a snapshot carries, so a gap that dropped one of them is followed
 # by a fresh snapshot (:func:`_relay`): the states, and on the community stream
-# the server set (#3308).
+# the server set.
 _SNAPSHOT_CARRIES = frozenset({EventStream.STATUS, EventStream.SERVERS})
 
 # The buffered events a snapshot supersedes, discarded right before it is read
 # (:func:`_relay`): those of the streams it carries, and the metrics samples
-# published before the read (#4808).
+# published before the read.
 _SNAPSHOT_SUPERSEDES = _SNAPSHOT_CARRIES | {EventStream.METRICS}
 
 # The streams a client may subscribe to (the gap marker is always delivered and
@@ -312,14 +312,14 @@ async def community_events(
     ],
     bus: Annotated[RealTimeEvents, Depends(get_real_time_events)],
 ) -> None:
-    """Stream operator events for every server of one community (#288, #1836).
+    """Stream operator events for every server of one community.
 
     The community-level analogue of :func:`server_events`: the two-layer gate is
     applied before accept (and re-applied mid-stream), but at community scope —
-    ``server:read`` with no specific resource, the honest gate for a stream that
+    ``server:read`` with no specific resource, the gate for a stream that
     carries the lifecycle of all the community's servers. Only the STATUS,
     NOTIFICATION and SERVERS streams are forwarded (lifecycle transitions,
-    operator notices and the servers created and deleted, #3308); log/metrics
+    operator notices and the servers created and deleted); log/metrics
     are per-server detail.
 
     Fan-out is a firehose subscription over the relay filtered by community
@@ -329,10 +329,8 @@ async def community_events(
     bounded lookup; servers created after connect are picked up because the
     firehose carries every server's events.
 
-    Worker online/offline/draining transitions are *not* included: worker state
-    changes never flow through this relay today (the registry mutates in place and
-    publishes nothing), so there is no honest event source to fan out — only
-    the per-server STATUS and NOTIFICATION fan-out ships here.
+    Worker online/offline/draining transitions are *not* included: worker state changes
+    never flow through this relay (the registry mutates in place and publishes nothing).
     """
 
     if authentication is None:
@@ -401,7 +399,7 @@ async def _accept(websocket: WebSocket, handshake: WsHandshakeDeadline) -> bool:
     """Accept the socket, or refuse it ``1013`` if its handshake ran out of time.
 
     The deadline is re-checked here, right before accept, because a phase can
-    answer just as it passes (#3440): by then the server may have dropped the
+    answer just as it passes: by then the server may have dropped the
     connection, and accepting it would be accepting a dead handshake.
     """
 
@@ -418,7 +416,7 @@ async def _client_gone(websocket: WebSocket) -> None:
 
     The endpoints are send-only, so anything the client does send is read and
     discarded; draining is what lets the server observe the eventual
-    ``websocket.disconnect`` message (#1695).
+    ``websocket.disconnect`` message.
     """
 
     while True:
@@ -440,8 +438,8 @@ async def _relay(
 
     When ``snapshot`` is given, its frame is sent first, and again right after
     a delivered GAP marker when ``take_dropped`` reports drops of the streams
-    it carries (status, and the community stream's server set, #3308)
-    recorded since the previous accounting check (#1795): the stream replays
+    it carries (status, and the community stream's server set)
+    recorded since the previous accounting check: the stream replays
     nothing, so the snapshot is what lets a (re)connecting or overflowed client
     converge without a REST round-trip. A gap that dropped only other streams
     cost the client no status, so it reads nothing — a slow client on a chatty
@@ -454,12 +452,12 @@ async def _relay(
       published from then on reaches the buffer.
     - Right before the snapshot is read, the buffered status events are
       discarded. Each was published before the read, and every observed-state
-      write is committed before it is published (#3212), so the read sees it
+      write is committed before it is published, so the read sees it
       or a newer state. Delivering it after the snapshot could only roll the
       client back. The same holds for a buffered server-set event: its
       creation or deletion committed before the read, which lists the server
-      set as it left it. The buffered metrics samples are discarded with them
-      (#4808): every sample published before the read, which may include one
+      set as it left it. The buffered metrics samples are discarded with them:
+      every sample published before the read, which may include one
       published after the status write the read sees. The snapshot carries
       no metrics, and a client clears its samples on a snapshot that puts the
       server at rest, so a sample from before the stop, delivered after it,
@@ -469,9 +467,9 @@ async def _relay(
       snapshot, in order. One that raced the read may repeat what the snapshot
       showed, which is harmless: status frames are idempotent sets. It may also
       be older than the snapshot — published during the read, then overtaken
-      by a write the read saw. Every observed-state change publishes (#3212),
+      by a write the read saw. Every observed-state change publishes,
       and two writes of one server publish in commit order, whichever
-      connection's commit returns first (#3307), so the newer write's own
+      connection's commit returns first, so the newer write's own
       event follows and the client ends on the newer state.
 
     No event is held outside the buffer while a snapshot is read: the next one
@@ -484,26 +482,26 @@ async def _relay(
     ``encode`` returns an event's frame text, or ``None`` for an event this
     subscriber must not receive (the community stream's membership lookup,
     which may await). The same rule applies to it: a client gone while it was
-    awaited is sent nothing (#3225).
+    awaited is sent nothing.
 
     Every database read of the relay — the snapshot, the membership lookup and
     the re-check — is bounded by :func:`ws_database_read`: one that fails on a
     transient database error or gets no answer in time closes the socket
-    ``1013`` (#3313, #3426).
+    ``1013``.
 
     Each turn of the loop races four outcomes: the next buffered event (encoded
     and sent), the wall-clock re-authz deadline expiring (``reauthorize``
     re-authenticates and re-runs the accept-time gate; a denial closes the
     socket with its code), the
     access token reaching ``expires_at`` (the socket closes ``4419`` before any
-    further delivery, #1862), and the client disconnecting. Both deadlines are
+    further delivery), and the client disconnecting. Both deadlines are
     absolute wall-clock time so a busy stream cannot postpone either. The expiry
     is enforced across the whole relay, not only the wait: a snapshot read, a
     delivery or a re-authz still in flight at that instant is cancelled, so a
     slow lookup can neither hold the socket open past expiry nor send on the
     lapsed credential. Disconnect
     is observed by a companion reader task (:func:`_client_gone`) because a
-    client gone from a quiet topic never wakes the delivery wait (#1695). The
+    client gone from a quiet topic never wakes the delivery wait. The
     pending-event task is kept across re-checks, so no event is dropped; every
     exit path — disconnect, subscription end, revocation, expiry, an exception,
     cancellation on server shutdown — discards both helper tasks. The caller
@@ -598,7 +596,7 @@ async def _relay(
 
     # The token's expiry bounds every await of the relay — snapshot reads,
     # deliveries (the community membership lookup) and re-authz alike — so
-    # work still in flight at expiry is cancelled and never sends (#1862).
+    # work still in flight at expiry is cancelled and never sends.
     lapse = asyncio.timeout_at(expiry)
     disconnected = asyncio.create_task(_client_gone(websocket))
     try:
@@ -657,7 +655,7 @@ async def _in_community(
     """Return whether ``event``'s server belongs to ``community_id`` (cached).
 
     An event that carries its community is routed by it, with no lookup: the
-    deletion of a server has no row left to look up (#3308).
+    deletion of a server has no row left to look up.
     """
 
     if event.community_id is not None:
@@ -696,7 +694,7 @@ async def _unless_unavailable(
 
     A database that cannot answer — a transient failure, or no answer before
     the handshake's ``deadline`` — says nothing about the user's access, so it
-    is no denial code (#3313, #3426, #3440; :func:`ws_database_read` logs it).
+    is no denial code (:func:`ws_database_read` logs it).
     Any other error propagates. ``outcome`` names what the ``1013`` does.
     """
 
@@ -711,11 +709,11 @@ async def _reauthorize(
     reauthenticate: WsReauthentication,
     authorize: Callable[..., Awaitable[int | None]],
 ) -> int | None:
-    """The mid-stream re-check: re-authenticate, then re-run the gate (#3227).
+    """The mid-stream re-check: re-authenticate, then re-run the gate.
 
     Authentication is re-run exactly as REST runs it per request, so whatever
-    makes the next REST call a 401 — today a deactivated or deleted account —
-    closes the socket ``4401``. The gate then runs for the user as re-read,
+    makes the next REST call a 401 — a deactivated or deleted account — closes the
+    socket ``4401``. The gate then runs for the user as re-read,
     as it does on REST, not as the handshake saw them.
     """
 
@@ -774,8 +772,8 @@ async def _authorize(
     """Run the two-layer gate; return a close code on denial, else ``None``.
 
     Layer-1 membership and the cross-community existence check both collapse to
-    ``4404`` (no existence signal, Section 6.4); a member lacking ``server:read``
-    is ``4403``. Used both before accept and on the mid-stream re-check.
+    ``4404`` (no existence signal, REQUIREMENTS.md Section 6.4); a member lacking
+    ``server:read`` is ``4403``. Used both before accept and on the mid-stream re-check.
     """
 
     # Layer-1: a non-member gets no existence signal (same posture as REST 404).
@@ -806,7 +804,7 @@ async def _authorize(
 
 
 def _frame(event: RealTimeEvent) -> dict[str, object]:
-    """Render an event as the wire frame ``{stream, ts, payload}`` (Section 6.13).
+    """Render an event as the wire frame ``{stream, ts, payload}``.
 
     ``ts`` carries the Worker's authoritative ``emitted_at`` when the event has
     one, so a queued subscriber sees true event time; it falls back to the
@@ -845,10 +843,10 @@ async def _server_snapshot(
     and its Worker (or ``null``), the working-set condition (or ``null``), the
     backup retention policy (or ``null``), whether the creation has yet to
     finish and the Worker that holds the working set torn (or ``null``), as the
-    REST server read reports them, read from the one row (#3428, #3818, #3281,
-    #4054, #3977, #900, #4169, #4068, #3204), and whether
+    REST server read reports them, read from the one row,
+    and whether
     the server has an enabled backup schedule, read from its schedules after
-    the row (#4167). The live ``detail`` of a state other than ``crashed`` is
+    the row. The live ``detail`` of a state other than ``crashed`` is
     not persisted, so it has no counterpart here.
     """
 
@@ -886,10 +884,10 @@ async def _community_snapshot(
     each server's observed and desired states, assigned Worker, last crash,
     final-snapshot refusal, failed final snapshot and its Worker, working-set
     condition, backup retention policy, whether its creation has yet to finish
-    and the Worker that holds its working set torn, read by the one list query
-    (#3428, #3818, #3281, #4054, #3977, #900, #4169, #4068, #3204), and whether
+    and the Worker that holds its working set torn, read by the one list query,
+    and whether
     it has an enabled backup
-    schedule, read by one more (#4167) — the community frame shape,
+    schedule, read by one more — the community frame shape,
     server-agnostic like the GAP marker. The
     list is the community's whole server set, exactly what the stream's
     community-level ``server:read`` gate already lets the subscriber see (the
@@ -1000,8 +998,7 @@ def _encoded(
     The bus hands every subscriber of a topic the *same* event object (frozen,
     built fresh per publish, never mutated afterwards), so the first delivery
     encodes the frame and stashes the text in ``slot`` on the instance; the
-    remaining deliveries reuse it — O(events) serializations instead of
-    O(events x subscribers) (#1701). The stash goes through ``__dict__``
+    remaining deliveries reuse it. The stash goes through ``__dict__``
     because the dataclass is frozen; it is invisible to equality/repr and is
     not carried over by ``dataclasses.replace``.
 
@@ -1011,8 +1008,7 @@ def _encoded(
     gap's timestamp forever). A gap is per-subscriber anyway, so no sharing is
     lost.
 
-    ``json.dumps`` arguments mirror Starlette's ``send_json`` so the wire bytes
-    are unchanged; ``send_text`` delivers the shared text.
+    ``json.dumps`` arguments mirror Starlette's ``send_json``.
     """
 
     if event.stream is EventStream.GAP:

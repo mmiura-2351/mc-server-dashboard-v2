@@ -6,12 +6,15 @@ import { ApiError, api } from "../api/client.ts";
 import { attachmentsKeys, groupsKeys } from "../api/communityQueryKeys.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
+import { ActionButton } from "../components/ActionControl.tsx";
+import { QueryStatus } from "../components/QueryStatus.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { formatDateTime } from "../format.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
+import { serverKey } from "./serverKey.ts";
 
 type GroupResponse = components["schemas"]["GroupResponse"];
 type GameSessionResponse = components["schemas"]["GameSessionResponse"];
@@ -41,7 +44,7 @@ function playerErrorMessage(error: unknown): TranslationKey {
       return "players.error.serverMustBeStopped";
     case "server_busy":
       return "players.error.serverBusy";
-    // The API's database is down (issue #4010), not the server's Worker.
+    // The API's database is down, not the server's Worker.
     case "database_unavailable":
       return "common.databaseUnavailable";
   }
@@ -54,15 +57,33 @@ function playerErrorMessage(error: unknown): TranslationKey {
   return "players.error.generic";
 }
 
+interface PlayersTabProps {
+  communityId: string;
+  serverId: string;
+  can: Can;
+}
+
+// The groups and the sessions each follow their own read permission.
 export function ServerPlayersTab({
   communityId,
   serverId,
   can,
-}: {
-  communityId: string;
-  serverId: string;
-  can: Can;
-}) {
+}: PlayersTabProps) {
+  return (
+    <section className="players">
+      {can("group:read") ? (
+        <GroupsView communityId={communityId} serverId={serverId} can={can} />
+      ) : (
+        <p className="sub">{t("players.noRead")}</p>
+      )}
+      {can("session:read") && (
+        <SessionsView communityId={communityId} serverId={serverId} />
+      )}
+    </section>
+  );
+}
+
+function GroupsView({ communityId, serverId, can }: PlayersTabProps) {
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
   const queryClient = useQueryClient();
@@ -81,7 +102,7 @@ export function ServerPlayersTab({
       ),
   });
 
-  // Source for the attach picker; only needed to manage attachments.
+  // The attach picker's groups, read only when attachments can be managed.
   const community = useQuery({
     queryKey: groupsKeys.list(communityId),
     queryFn: ({ signal }) =>
@@ -95,49 +116,81 @@ export function ServerPlayersTab({
   });
 
   // Attach/detach changes the relation from both ends, so invalidate the whole
-  // attachment prefix: this refreshes this server's group list here and the
-  // group's server list in CommunityGroupsTab wherever it is mounted (#473).
-  const invalidate = () =>
-    queryClient.invalidateQueries({
+  // attachment prefix: this server's group list here and the group's server
+  // list in CommunityGroupsTab. Not returned: the buttons are free at the
+  // answer.
+  const invalidate = () => {
+    void queryClient.invalidateQueries({
       queryKey: attachmentsKeys.all(communityId),
     });
+  };
+  // This list without the group, and with it when it is attached. In the API's
+  // order, so that no row moves when the list is read again.
+  const showAttached = (group: GroupResponse, isAttached: boolean) =>
+    queryClient.setQueryData<GroupResponse[]>(
+      attachmentsKeys.forServer(communityId, serverId),
+      (groups) =>
+        groups
+          ?.filter((g) => g.id !== group.id)
+          .concat(isAttached ? group : [])
+          .sort((a, b) => (a.id < b.id ? -1 : 1)),
+    );
   const onError = (error: unknown) => {
     if (onForbidden(error)) {
+      return;
+    }
+    // Another member may have deleted the group, removed it from the server, or
+    // deleted the server. The page's own read tells of the last one; the
+    // attachments are read again whatever the answer.
+    if (error instanceof ApiError && error.reason === "not_found") {
+      showToast(t("communitySettings.groups.attachmentGone"), "error");
+      void queryClient.invalidateQueries({
+        queryKey: groupsKeys.list(communityId),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: serverKey(communityId, serverId),
+      });
       return;
     }
     showToast(t(playerErrorMessage(error)), "error");
   };
 
   const attach = useMutation({
-    mutationFn: (groupId: string) =>
+    mutationFn: (group: GroupResponse) =>
       api.put(
         apiPath(
           "/api/communities/{community_id}/groups/{group_id}/servers/{server_id}",
           {
             community_id: communityId,
-            group_id: groupId,
+            group_id: group.id,
             server_id: serverId,
           },
         ),
       ),
-    onSuccess: () => showToast(t("players.attached"), "success"),
+    onSuccess: (_data, group) => {
+      showAttached(group, true);
+      showToast(t("players.attached"), "success");
+    },
     onSettled: invalidate,
     onError,
   });
 
   const detach = useMutation({
-    mutationFn: (groupId: string) =>
+    mutationFn: (group: GroupResponse) =>
       api.delete(
         apiPath(
           "/api/communities/{community_id}/groups/{group_id}/servers/{server_id}",
           {
             community_id: communityId,
-            group_id: groupId,
+            group_id: group.id,
             server_id: serverId,
           },
         ),
       ),
-    onSuccess: () => showToast(t("players.detached"), "success"),
+    onSuccess: (_data, group) => {
+      showAttached(group, false);
+      showToast(t("players.detached"), "success");
+    },
     onSettled: invalidate,
     onError,
   });
@@ -145,24 +198,27 @@ export function ServerPlayersTab({
   const attachedState = classifyQueryResult(attached);
 
   if (attachedState.kind === "pending") {
-    return <p className="sub">{t("players.loading")}</p>;
+    return <QueryStatus>{t("players.loading")}</QueryStatus>;
   }
-  // Error only when there is nothing to show (the initial load failed). A
-  // failed background refetch retains `data`, so the cached list keeps
-  // rendering through transient API blips (#1797).
+  // Error only when there is nothing to show: a failed background refetch keeps
+  // `data`, so the cached list keeps rendering.
   if (attachedState.kind === "error") {
-    return <p className="field-error">{t("players.loadError")}</p>;
+    return (
+      <p className="field-error" role="alert">
+        {t("players.loadError")}
+      </p>
+    );
   }
 
   const attachedGroups = attachedState.data;
   const attachedIds = new Set(attachedGroups.map((g) => g.id));
+  const communityState = classifyQueryResult(community);
   const communityGroups = community.data ?? [];
-  // Picker = community groups not already attached (WEBUI_SPEC.md 6.8).
   const candidates = communityGroups.filter((g) => !attachedIds.has(g.id));
   const busy = attach.isPending || detach.isPending;
 
   return (
-    <section className="players">
+    <>
       <div className="card">
         <h2>{t("players.heading")}</h2>
         {attachedGroups.length === 0 ? (
@@ -175,14 +231,14 @@ export function ServerPlayersTab({
                 group={group}
                 action={
                   canManage ? (
-                    <button
+                    <ActionButton
                       type="button"
                       className="btn sm danger"
                       disabled={busy}
-                      onClick={() => detach.mutate(group.id)}
+                      onClick={() => detach.mutate(group)}
                     >
                       {t("players.detach")}
-                    </button>
+                    </ActionButton>
                   ) : null
                 }
               />
@@ -194,11 +250,14 @@ export function ServerPlayersTab({
       {canManage && (
         <div className="card">
           <h2>{t("players.attachHeading")}</h2>
-          {community.isPending ? (
-            // Until the community groups list resolves, the empty-state copy
-            // below would misreport "no groups" (community.data is undefined);
-            // show the loading message instead of flashing it (#665).
-            <p className="sub">{t("players.loading")}</p>
+          {communityState.kind === "pending" ? (
+            // Until the community's groups resolve, the empty-state copy below
+            // would misreport "no groups".
+            <QueryStatus>{t("players.loading")}</QueryStatus>
+          ) : communityState.kind === "error" ? (
+            <p className="field-error" role="alert">
+              {t("players.loadError")}
+            </p>
           ) : candidates.length === 0 ? (
             <p className="sub">
               {communityGroups.length === 0
@@ -212,14 +271,14 @@ export function ServerPlayersTab({
                   key={group.id}
                   group={group}
                   action={
-                    <button
+                    <ActionButton
                       type="button"
                       className="btn sm"
                       disabled={busy}
-                      onClick={() => attach.mutate(group.id)}
+                      onClick={() => attach.mutate(group)}
                     >
                       {t("players.attach")}
-                    </button>
+                    </ActionButton>
                   }
                 />
               ))}
@@ -234,11 +293,7 @@ export function ServerPlayersTab({
           {t("players.manageLink")}
         </Link>
       </p>
-
-      {can("session:read") && (
-        <SessionsView communityId={communityId} serverId={serverId} />
-      )}
-    </section>
+    </>
   );
 }
 
@@ -262,11 +317,10 @@ function sessionsUrl(
   return `${base}?${params.toString()}` as "/api/communities/{community_id}/servers/{server_id}/sessions";
 }
 
-// Source badge for a session row (issue #1928). `source` is a free-form string
-// on the wire (`java` / `bedrock` / `unspecified`). Java and Bedrock get a
-// labeled badge; Bedrock's tooltip flags it as a flow-session that records only
-// the player's IP — the claimed username/UUID are unavailable (issues #1912,
-// #1904). Legacy `unspecified` rows (and any unexpected value) stay neutral.
+// Source badge for a session row. `source` is a free-form string on the wire
+// (`java` / `bedrock` / `unspecified`). Bedrock's tooltip says that a flow
+// session has no claimed username or UUID. An `unspecified` row has no recorded
+// source, and it and any unexpected value stay neutral.
 function sourceCell(source: string): ReactNode {
   if (source === "java") {
     return (
@@ -304,77 +358,78 @@ function SessionsView({
 
   const sessions: GameSessionResponse[] = query.data?.sessions ?? [];
   const hasPrev = offset > 0;
+  // The answer carries no total, so the page after a full last one is empty.
   const hasNext = sessions.length === SESSIONS_PAGE_SIZE;
 
   return (
     <div className="card">
       <h2>{t("sessions.heading")}</h2>
       {queryState.kind === "pending" ? (
-        <p className="sub">{t("sessions.loading")}</p>
-      ) : /* Error only when there is nothing to show (initial load failed).
-           A failed background refetch retains `data`, so the cached list
-           keeps rendering through transient API blips (#1805). */
+        <QueryStatus>{t("sessions.loading")}</QueryStatus>
+      ) : /* Error only when there is nothing to show: a failed background
+           refetch keeps `data`, so the cached list keeps rendering. */
       queryState.kind === "error" ? (
-        <p className="field-error">{t("sessions.loadError")}</p>
+        <p className="field-error" role="alert">
+          {t("sessions.loadError")}
+        </p>
       ) : sessions.length === 0 ? (
-        <p className="sub">{t("sessions.empty")}</p>
+        <p className="sub">
+          {t(hasPrev ? "sessions.noMore" : "sessions.empty")}
+        </p>
       ) : (
-        <>
-          <table className="sessions-table">
-            <thead>
-              <tr>
-                <th>{t("sessions.col.source")}</th>
-                <th>{t("sessions.col.hostname")}</th>
-                <th>{t("sessions.col.playerIp")}</th>
-                <th>{t("sessions.col.username")}</th>
-                <th>{t("sessions.col.start")}</th>
-                <th>{t("sessions.col.end")}</th>
+        <table className="sessions-table">
+          <thead>
+            <tr>
+              <th>{t("sessions.col.source")}</th>
+              <th>{t("sessions.col.hostname")}</th>
+              <th>{t("sessions.col.playerIp")}</th>
+              <th>{t("sessions.col.username")}</th>
+              <th>{t("sessions.col.start")}</th>
+              <th>{t("sessions.col.end")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {sessions.map((s) => (
+              <tr key={s.id}>
+                <td>{sourceCell(s.source)}</td>
+                <td>{s.hostname ?? t("sessions.valueUnknown")}</td>
+                <td>{s.player_ip ?? t("sessions.valueUnknown")}</td>
+                <td>{s.username ?? t("sessions.valueUnknown")}</td>
+                <td>
+                  {s.started_at !== null
+                    ? formatDateTime(s.started_at)
+                    : t("sessions.valueUnknown")}
+                </td>
+                <td>
+                  {s.ended_at !== null
+                    ? formatDateTime(s.ended_at)
+                    : t("sessions.active")}
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {sessions.map((s) => (
-                <tr key={s.id}>
-                  <td>{sourceCell(s.source)}</td>
-                  <td>{s.hostname ?? t("sessions.valueUnknown")}</td>
-                  <td>{s.player_ip ?? t("sessions.valueUnknown")}</td>
-                  <td>{s.username ?? t("sessions.valueUnknown")}</td>
-                  <td>
-                    {s.started_at !== null
-                      ? formatDateTime(s.started_at)
-                      : t("sessions.valueUnknown")}
-                  </td>
-                  <td>
-                    {s.ended_at !== null
-                      ? formatDateTime(s.ended_at)
-                      : t("sessions.active")}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {(hasPrev || hasNext) && (
-            <div className="pagination">
-              <button
-                type="button"
-                className="btn sm"
-                disabled={!hasPrev || query.isFetching}
-                onClick={() =>
-                  setOffset(Math.max(0, offset - SESSIONS_PAGE_SIZE))
-                }
-              >
-                {t("sessions.prev")}
-              </button>
-              <button
-                type="button"
-                className="btn sm"
-                disabled={!hasNext || query.isFetching}
-                onClick={() => setOffset(offset + SESSIONS_PAGE_SIZE)}
-              >
-                {t("sessions.next")}
-              </button>
-            </div>
-          )}
-        </>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {/* Outside the states above, so that no page is a dead end. */}
+      {(hasPrev || hasNext) && (
+        <div className="pagination">
+          <ActionButton
+            type="button"
+            className="btn sm"
+            disabled={!hasPrev || query.isFetching}
+            onClick={() => setOffset(Math.max(0, offset - SESSIONS_PAGE_SIZE))}
+          >
+            {t("sessions.prev")}
+          </ActionButton>
+          <ActionButton
+            type="button"
+            className="btn sm"
+            disabled={!hasNext || query.isFetching}
+            onClick={() => setOffset(offset + SESSIONS_PAGE_SIZE)}
+          >
+            {t("sessions.next")}
+          </ActionButton>
+        </div>
       )}
     </div>
   );

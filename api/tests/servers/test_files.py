@@ -1,15 +1,16 @@
 """Use-case tests for file management with state branching (Section 6.9, 6.10).
 
-Exercises :mod:`servers.application.files` against fakes (no DB, no real Storage),
-per TESTING.md Section 4. Verifies the 6.9 state matrix:
+Exercises :mod:`servers.application.files` per TESTING.md Section 4, against fakes but
+for the listing tests that compare an at-rest listing with a running one, which use real
+Storage. Verifies the 6.9 state matrix:
 
-- at rest (desired=stopped, observed in {stopped, unknown}) -> Storage seam;
+- at rest (desired=stopped, observed in {stopped, crashed, unknown}) -> Storage seam;
 - running (desired=running, observed=running, worker assigned) -> control plane;
 - disconnected worker on the running path -> WorkerUnavailableError;
 - a transitional/mismatched state -> ServerFilesUnsettledError;
 
-plus the edit-size cap, rollback's at-rest-only rule, and the Worker file-status
--> servers-error translation.
+plus the write caps, the at-rest-only rule of the mutations besides the write, and the
+Worker file-status -> servers-error translation.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ import subprocess
 import tarfile
 import tempfile
 import threading
+import time
 import tracemalloc
 import uuid
 import zipfile
@@ -39,17 +41,19 @@ from collections.abc import (
     Callable,
     Iterable,
     Iterator,
+    Sequence,
 )
 from collections.abc import Set as AbstractSet
 from dataclasses import replace
 from pathlib import Path
-from typing import IO, BinaryIO
+from typing import IO, Any, BinaryIO, NoReturn
 
 import pytest
 
 from mc_server_dashboard_api.servers.adapters.author_directory import (
     IdentityAuthorDirectory,
 )
+from mc_server_dashboard_api.servers.adapters.file_store import StorageFileStoreAdapter
 from mc_server_dashboard_api.servers.application import files, platform_properties
 from mc_server_dashboard_api.servers.application.files import (
     MAX_EDIT_BYTES,
@@ -83,6 +87,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
+    ArchiveTooLargeError,
     CommandDispatchError,
     FileAlreadyExistsError,
     FileTooLargeError,
@@ -97,6 +102,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
 )
 from mc_server_dashboard_api.servers.domain.file_store import (
     ArchiveTally,
+    ExportEntry,
     FileEntry,
     FileEntryKind,
     FileStore,
@@ -118,7 +124,13 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 )
 from mc_server_dashboard_api.storage.adapters.fs import _write_tar_gz
 from mc_server_dashboard_api.storage.domain.errors import PathTraversalError
+from mc_server_dashboard_api.storage.domain.value_objects import (
+    CommunityId as StorageCommunityId,
+)
 from mc_server_dashboard_api.storage.domain.value_objects import RelPath
+from mc_server_dashboard_api.storage.domain.value_objects import (
+    ServerId as StorageServerId,
+)
 from tests import gzip_shapes
 from tests.identity.fakes import FakeUnitOfWork as IdentityFakeUnitOfWork
 from tests.servers import archive_cap_shapes
@@ -129,10 +141,13 @@ from tests.servers.executor_starvation import (
 )
 from tests.servers.fakes import FakeControlPlane, FakeUnitOfWork
 from tests.servers.streamed_upload import FaultingSpool, ThreadRecordingSpool
+from tests.storage.conftest import build_harness
 from tests.storage.helpers import (
     INVALID_SPARSE_LAYOUTS,
     SPARSE_EXTENSION_CUTS,
+    drain,
     tar_cut_in_a_sparse_extension_block,
+    tar_stream,
     tar_with_an_invalid_sparse_layout,
 )
 
@@ -145,16 +160,13 @@ _NO_USERS = IdentityAuthorDirectory(IdentityFakeUnitOfWork())
 def _canonical(rel_path: str) -> str:
     """``rel_path`` as production keys it, through the adapter's own value object.
 
-    ``StorageFileStoreAdapter`` builds a ``RelPath`` from the raw string before
-    every Storage call, and ``RelPath`` normalises away ``.`` components and
-    redundant separators -- so ``"./"`` is the root and ``"world/"``, ``"./world"``
-    and ``"world//"`` are all ``world``. Deciding a directory's existence on the
-    raw string instead refuses those aliases, which is #2887's divergence in the
-    opposite direction: a false red rather than a false green, but an infidelity
-    either way. Reused rather than re-derived, so the fake cannot drift from the
-    rule it is modelling. A traversal rejection is translated exactly as the
-    adapter's ``_rel_path`` translates it, so no storage error crosses back into
-    the servers layer.
+    ``StorageFileStoreAdapter`` builds a ``RelPath`` from the raw string before every
+    Storage call, and ``RelPath`` normalises away ``.`` components and redundant
+    separators -- so ``"./"`` is the root and ``"world/"``, ``"./world"`` and
+    ``"world//"`` are all ``world``. Reused rather than re-derived, so the fake cannot
+    drift from the rule it is modelling. A traversal rejection is translated exactly as
+    the adapter's ``_rel_path`` translates it, so no storage error crosses back into the
+    servers layer.
     """
 
     try:
@@ -166,13 +178,10 @@ def _canonical(rel_path: str) -> str:
 def _canonical_names(names: Iterable[str]) -> set[str]:
     """The seeded names as production keys them, for a membership test.
 
-    Both sides of the test go through :func:`_canonical`, never just the lookup:
-    the seeds are typed by hand and carry the same aliases a caller does (this
-    file seeds the root as ``""`` in one test and as ``"."`` in the rest), so
-    normalising one side alone would leave an alias-seeded name unanswerable under
-    the name production resolves it to. Every decision in this fake is made this
-    way, the two dir-zip streams included since issue #2976 -- they reach it
-    through ``list_dir``, which is the gate production opens them with.
+    Both sides of the test go through :func:`_canonical`, never just the lookup: the
+    seeds are typed by hand and carry the same aliases a caller does, so normalising one
+    side alone would leave an alias-seeded name unanswerable under the name production
+    resolves it to.
     """
 
     return {_canonical(name) for name in names}
@@ -190,15 +199,12 @@ def _seeded_key(
     one dirent every spelling resolves to. ``None`` when nothing is seeded there,
     which each caller reports as its own kind of miss.
 
-    Two canonical-equivalent spellings in one container are a SEEDING MISTAKE,
-    not a state to model, and this refuses them loudly rather than choosing
-    between them -- ``container`` and ``holds`` name what the refusal is about.
-    Production holds ONE thing at a canonical path, so there is no second entry
-    for a pick to be right about, and picking would answer out of a dict's
-    insertion order or a set's hash order: the same seed resolving differently
-    from run to run, which is the worst failure to debug because it reads as a
-    flake and gets re-run rather than investigated (issue #3032, generalising the
-    refusal PR #3031 gave the version ring).
+    Two canonical-equivalent spellings in one container are a SEEDING MISTAKE, not a
+    state to model, and this refuses them loudly rather than choosing between them --
+    ``container`` and ``holds`` name what the refusal is about. Production holds ONE
+    thing at a canonical path, so there is no second entry for a pick to be right about,
+    and a pick would follow a dict's insertion order or a set's hash order, so the same
+    seed could resolve differently from run to run.
     """
 
     keys = [name for name in names if _canonical(name) == path]
@@ -219,14 +225,13 @@ class FakeFileStore(FileStore):
         self.dirs: dict[str, list[FileEntry]] = {}
         self.versions: dict[str, list[str]] = {}
         # Retained version bytes keyed by (rel_path, version_id), so a test can
-        # round-trip write -> history -> rollback against the real Storage
-        # retain-before-overwrite semantics the adapter provides (FR-FILE-3).
+        # round-trip write -> history -> rollback with the retain-before-overwrite
+        # semantics real Storage provides (FR-FILE-3).
         self.version_bytes: dict[tuple[str, str], bytes] = {}
         self._version_seq = 0
         self.writes: list[tuple[str, bytes]] = []
-        # Authoritative bytes retained via retain_if_changed (the running-edit
-        # snapshot dedup, #351), so a test can assert N identical snapshots retain
-        # exactly one version.
+        # Authoritative bytes retained via retain_if_changed (the running-edit snapshot
+        # dedup), so a test can assert N identical snapshots retain exactly one version.
         self.retained: list[tuple[str, bytes]] = []
         self.rollbacks: list[tuple[str, str]] = []
         self.deleted_files: list[str] = []
@@ -236,33 +241,26 @@ class FakeFileStore(FileStore):
         self.read_paths: list[str] = []
         self.missing = False
         self.bad_path = False
-        # Leaf symlink dirents (issue #2429): the real seam REFUSES list_dir / read
-        # on one (post #2432), but delete_file acts on the dirent and succeeds. A
-        # path in ``symlink_through`` carries a link at an INTERMEDIATE component,
-        # which the adapter refuses on EVERY op, delete included -- so the route's
-        # delete dispatch cannot slip such a path past the adapter's enforcement.
+        # Leaf symlink dirents: the real seam REFUSES list_dir / read on one, but
+        # delete_file acts on the dirent and succeeds. A path in ``symlink_through``
+        # carries a link at an INTERMEDIATE component, which the adapter refuses on
+        # EVERY op, delete included -- so the use case's delete dispatch cannot slip
+        # such a path past the adapter's enforcement.
         self.symlink_leaves: set[str] = set()
         self.symlink_through: set[str] = set()
-        # Self-looping symlink dirents (``loop -> loop``). Unlike every other link
-        # shape these are NOT refused: the adapter's resolve leaves a loop literal
-        # (a non-strict realpath cannot follow it), so no symlink refusal fires and
-        # ELOOP lands in the errno sets that mean "nothing listable/readable here"
-        # -- a plain MISS from list_dir, read_file and open_file_stream alike. The
-        # name is nonetheless occupied (``path_exists`` lstats the dirent), and the
-        # mutations split: delete_file unlinks the dirent, rename refuses it. An
-        # uploaded tar can plant one (``filter="data"`` permits an internal
-        # relative symlink), so this is reachable from the product, not only over
-        # SSH (issue #2817).
+        # Self-looping symlink dirents (``loop -> loop``). Unlike every other link shape
+        # these are NOT refused: the adapter's resolve leaves a loop literal (a
+        # non-strict realpath cannot follow it), so no symlink refusal fires and ELOOP
+        # lands in the errno sets that mean "nothing listable/readable here" -- a plain
+        # MISS from list_dir, read_file and open_file_stream alike. The name is
+        # nonetheless occupied (``path_exists`` lstats the dirent), and the mutations
+        # split: delete_file unlinks the dirent, rename refuses it.
         self.symlink_loops: set[str] = set()
 
     def validate_rel_path(self, rel_path: str) -> str:
-        # The seam's string-level rule IS the canonicaliser every decision below
-        # uses -- ``StorageFileStoreAdapter.validate_rel_path`` is the same
-        # ``RelPath`` construction its other methods make. A hand-rolled
-        # ``PurePosixPath`` check was a second rule that disagreed with it: it
-        # passed a C0/DEL control character through this first gate, leaving it to
-        # be refused later inside ``list_dir``, where production refuses it here
-        # (issue #2975).
+        # The seam's string-level rule IS the canonicaliser every decision below uses:
+        # ``StorageFileStoreAdapter.validate_rel_path`` is the same ``RelPath``
+        # construction its other methods make.
         return _canonical(rel_path)
 
     async def read_file(
@@ -278,16 +276,14 @@ class FakeFileStore(FileStore):
             raise InvalidFilePathError(rel_path)
         path = _canonical(rel_path)
         if path in _canonical_names([*self.symlink_leaves, *self.symlink_through]):
-            # A symlink at ANY component is refused by the real seam (#2432) on a
-            # read exactly as on a listing -- the leaf link included, since reading
-            # it would serve the target's bytes under the link's name. Modelled
-            # here so a guard that takes a baseline read cannot pass under the
-            # fake where the adapter would refuse it (issue #2809 review).
+            # A symlink at ANY component is refused by the real seam on a read exactly
+            # as on a listing, the leaf link included: reading it would serve the
+            # target's bytes under the link's name.
             raise InvalidFilePathError(rel_path, reason="symlink_refused")
         key = _seeded_key(self.files, path, container="files", holds="file")
         if key is None:
             # A loop is inside this miss rather than beside it: ELOOP is one of the
-            # errnos the adapter reads as "no readable file" (issue #2817).
+            # errnos the adapter reads as "no readable file".
             raise ServerFileNotFoundError(str(server_id.value))
         if max_bytes is not None and len(self.files[key]) > max_bytes:
             raise FileTooLargeError(rel_path)
@@ -296,8 +292,8 @@ class FakeFileStore(FileStore):
     def open_file_stream(
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
     ) -> AsyncIterator[bytes]:
-        # Yield the seeded file in fixed-size chunks so a multi-chunk file
-        # surfaces as more than one yield (the bounded-memory contract, #265).
+        # Yield the seeded file in fixed-size chunks so a multi-chunk file surfaces as
+        # more than one yield (the bounded-memory contract).
         chunk = 4
 
         async def _gen() -> AsyncIterator[bytes]:
@@ -318,53 +314,38 @@ class FakeFileStore(FileStore):
     async def list_dir(
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
     ) -> list[FileEntry]:
-        # The adapter builds its ``RelPath`` before Storage resolves anything, so
-        # the refusal is the FIRST gate here too -- ahead of the symlink refusal and
-        # the ``missing`` miss, which is the order production gates in
-        # (``StorageFileStoreAdapter.list_dir``). The canonical form has to be in
-        # hand this early anyway: the dirents below are named paths, and deciding
-        # them on the raw string missed an aliased link where production refuses it.
+        # The adapter builds its ``RelPath`` before Storage resolves anything, so the
+        # refusal is the FIRST gate here too -- ahead of the symlink refusal and the
+        # ``missing`` miss.
         path = _canonical(rel_path)
         if path in _canonical_names([*self.symlink_leaves, *self.symlink_through]):
-            # A symlink at any component is refused by the real seam (#2432), the
-            # same 422 whether the link is the leaf or an intermediate one.
+            # A symlink at any component is refused by the real seam, the same 422
+            # whether the link is the leaf or an intermediate one.
             raise InvalidFilePathError(rel_path, reason="symlink_refused")
         if path in _canonical_names(self.symlink_loops):
-            # ELOOP is in the listing's "nothing listable here" errno set, so a
-            # loop MISSES rather than being refused like every other link (#2817).
+            # ELOOP is in the listing's "nothing listable here" errno set, so a loop
+            # MISSES rather than being refused like every other link.
             raise ServerFileNotFoundError(str(server_id.value))
         if self.missing:
             raise ServerFileNotFoundError(str(server_id.value))
-        # BOTH sides canonical: ``dirs`` keys are typed by hand and carry the same
-        # aliases the lookup does (the root is seeded as ``""`` in one test here
-        # and as ``"."`` in the rest), so normalising only the lookup would leave
-        # an alias-seeded directory unanswerable under the name it resolves to.
-        # Resolved to the ONE seeded key rather than through a canonical-keyed
-        # VIEW of the whole container: a view built by comprehension drops one of
-        # two equivalent keys by insertion order, which is the same arbitrary pick
-        # in a quieter shape -- the dropped seed never surfaces at all, so it reads
-        # as a product bug rather than a seeding one (issue #3032).
         key = _seeded_key(self.dirs, path, container="dirs", holds="directory")
         if path != "." and key is None:
-            # A non-root path that is not a seeded directory is a MISS at the real
-            # seam, never an empty listing: gone, a plain file, or reached through
-            # one all raise NotFoundError, which StorageFileStoreAdapter surfaces
-            # as ServerFileNotFoundError (#2394, #2867). The refusal is
-            # unconditional -- a permissive-by-default opt-out is what let the
-            # divergence survive here after #2885 closed it in fakes.py (#2887).
-            # The ROOT is the exemption and still lists, empty included. The #205
-            # posture (an UNPUBLISHED server lists [] for EVERY path) is broader
-            # and deliberately not modelled: this fake has no unpublished state.
+            # A non-root path that is not a seeded directory is a MISS at the real seam,
+            # never an empty listing: gone, a plain file, or reached through one all
+            # raise NotFoundError, which StorageFileStoreAdapter surfaces as
+            # ServerFileNotFoundError. The ROOT still lists, empty included. That an
+            # UNPUBLISHED server lists [] for EVERY path is deliberately not modelled:
+            # this fake has no unpublished state.
             raise ServerFileNotFoundError(str(server_id.value))
         return [] if key is None else self.dirs[key]
 
     async def path_exists(
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
     ) -> bool:
-        # A name is occupied by a seeded file or a seeded directory; the root is
-        # always there. Deliberately NOT derived from ``list_dir``: the real seam
-        # answers this one without a listing (issue #2426), because a listing
-        # refuses a symlink the name is nonetheless occupied by.
+        # A name is occupied by a seeded file or a seeded directory; the root is always
+        # there. Deliberately NOT derived from ``list_dir``: the real seam answers this
+        # one without a listing, because a listing refuses a symlink the name is
+        # nonetheless occupied by.
         if self.bad_path:
             raise InvalidFilePathError(rel_path)
         path = _canonical(rel_path)
@@ -372,8 +353,8 @@ class FakeFileStore(FileStore):
             [
                 *self.files,
                 *self.dirs,
-                # A link occupies its name whatever it points at -- a loop
-                # included, which nothing can list or read (issue #2426, #2817).
+                # A link occupies its name whatever it points at -- a loop included,
+                # which nothing can list or read.
                 *self.symlink_leaves,
                 *self.symlink_loops,
             ]
@@ -396,9 +377,8 @@ class FakeFileStore(FileStore):
         path = _canonical(rel_path)
         if path == ".":
             # The root names a directory, not a file: both backends refuse it with
-            # ``PathTraversalError`` ahead of any write (issue #542), which the
-            # adapter surfaces as ``InvalidFilePathError``. Storing it would hold a
-            # file named ``.`` (issue #3091).
+            # ``PathTraversalError`` ahead of any write, which the adapter surfaces as
+            # ``InvalidFilePathError``.
             raise InvalidFilePathError(rel_path)
         # The file a spelling names, or the canonical form when it names nothing
         # yet: a write lands ON the seeded entry rather than beside it under the
@@ -426,22 +406,19 @@ class FakeFileStore(FileStore):
         if self.bad_path:
             raise InvalidFilePathError(rel_path)
         path = _canonical(rel_path)
-        # Mirror Storage.retain_file_version: retain the current authoritative
-        # bytes as a version unless they equal the newest retained version, and
-        # treat a missing authoritative copy as a no-op (#351). Never mutates
-        # ``current/``.
+        # Mirror Storage.retain_file_version: retain the current authoritative bytes as
+        # a version unless they equal the newest retained version, and treat a missing
+        # authoritative copy as a no-op. Never mutates ``current/``.
         key = _seeded_key(self.files, path, container="files", holds="file")
         if key is None:
             return None
         existing = self._history(path)
         if existing:
             newest = existing[0]
-            # The newest id and its bytes are joined on the canonical path, not on
-            # the spelling each happens to be seeded under: production compares the
+            # The newest id and its bytes are joined on the canonical path, not on the
+            # spelling each happens to be seeded under: production compares the
             # authoritative copy against the newest member of the one ring the path
-            # names (``FsStorage._matches_newest_version``), so a history at ``f``
-            # whose bytes sit at ``./f`` is one version, not a miss that churns a
-            # spurious second copy into the ring.
+            # names (``FsStorage._matches_newest_version``).
             if self._retained(path, newest) == self.files[key]:
                 return None
         self._version_seq += 1
@@ -476,15 +453,13 @@ class FakeFileStore(FileStore):
             raise InvalidFilePathError(rel_path)
         path = _canonical(rel_path)
         if path in _canonical_names(self.symlink_through):
-            # The adapter refuses a mutation reached through an intermediate link
-            # (#2432), so the route's delete dispatch does not defeat it (#2429).
+            # The adapter refuses a mutation reached through an intermediate link, so
+            # the use case's delete dispatch does not defeat it.
             raise InvalidFilePathError(rel_path, reason="symlink_refused")
-        # Resolved over the UNION because that is where the pick lived: the two
-        # sets are searched as one dirent table, so a duplicate ACROSS them is
-        # refused here too -- a name carries one dirent, and a link is either a
-        # loop or it is not. The stakes are higher than a wrong read: the discard
-        # below removes the spelling that was resolved, so a surviving twin would
-        # leave a deleted name still answering ``path_exists`` (issue #3032).
+        # Resolved over the UNION, so a duplicate ACROSS the two sets is refused here
+        # too: a name carries one dirent, and a link is either a loop or it is not. The
+        # discard below removes the spelling that was resolved, so a surviving twin
+        # would leave a deleted name still answering ``path_exists``.
         dirent = _seeded_key(
             [*self.symlink_leaves, *self.symlink_loops],
             path,
@@ -492,9 +467,8 @@ class FakeFileStore(FileStore):
             holds="dirent",
         )
         if dirent is not None:
-            # A leaf symlink is unlinked as the dirent it is, a looping one
-            # included (#2429) -- the dirent that EXISTS, whatever spelling the
-            # caller reached it by.
+            # A leaf symlink is unlinked as the dirent it is, a looping one included --
+            # the dirent that EXISTS, whatever spelling the caller reached it by.
             self.symlink_leaves.discard(dirent)
             self.symlink_loops.discard(dirent)
             self.deleted_files.append(rel_path)
@@ -509,8 +483,8 @@ class FakeFileStore(FileStore):
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
     ) -> None:
         # The same membership the listing decides on, canonical on both sides: the
-        # adapter builds one ``RelPath`` per call, so a directory that LISTS under
-        # a spelling deletes under it too (issue #2975).
+        # adapter builds one ``RelPath`` per call, so a directory that LISTS under a
+        # spelling deletes under it too.
         if _canonical(rel_path) not in _canonical_names(self.dirs):
             raise ServerFileNotFoundError(str(server_id.value))
         self.deleted_dirs.append(rel_path)
@@ -529,7 +503,7 @@ class FakeFileStore(FileStore):
         # gate order ``rename_dir`` pins.
         destination = _canonical(to_path)
         if source in _canonical_names([*self.symlink_leaves, *self.symlink_loops]):
-            # Rename is one of the mutations a leaf link refuses outright (#2429).
+            # Rename is one of the mutations a leaf link refuses outright.
             raise InvalidFilePathError(from_path, reason="symlink_refused")
         key = _seeded_key(self.files, source, container="files", holds="file")
         if key is None:
@@ -537,9 +511,8 @@ class FakeFileStore(FileStore):
         # An occupied destination is OVERWRITTEN, as the real seam does it (fs
         # ``os.rename``, the object backend's copy): the never-clobber 409 is
         # ``RenameFile``'s pre-check, and a refusal here as well would keep
-        # ``test_rename_existing_destination_is_conflict`` green with that
-        # pre-check deleted. Landing on the seeded spelling, as ``write_file``
-        # does, is what keeps two spellings of one path out of ``files`` (#3071).
+        # ``test_rename_existing_destination_is_conflict`` green with that pre-check
+        # deleted. The move lands on the seeded spelling, as ``write_file`` does.
         taken = _seeded_key(self.files, destination, container="files", holds="file")
         self.files[taken or destination] = self.files.pop(key)
 
@@ -599,7 +572,7 @@ class FakeFileStore(FileStore):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        extra: list[tuple[str, bytes]],
+        extra: Sequence[ExportEntry],
     ) -> AsyncIterator[bytes]:
         return self._download_dir_gen(community_id, server_id, rel_path, extra=extra)
 
@@ -609,7 +582,7 @@ class FakeFileStore(FileStore):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        extra: list[tuple[str, bytes]],
+        extra: Sequence[ExportEntry],
         max_members: int,
         max_bytes: int,
     ) -> ArchiveTally:
@@ -624,27 +597,20 @@ class FakeFileStore(FileStore):
         server_id: ServerId,
         rel_path: str,
         *,
-        extra: list[tuple[str, bytes]],
+        extra: Sequence[ExportEntry],
     ) -> AsyncIterator[bytes]:
-        # ONE body for both dir-zip streams because production builds them from
-        # one: ``StorageFileStoreAdapter.download_dir`` and ``.export_dir`` both
-        # return its ``_download_dir_gen``, differing only in the ``extra``
-        # entries appended after the subtree. Two bodies here let ``download_dir``
-        # stream placeholder bytes and ``export_dir`` zip every seeded file
-        # whatever ``rel_path`` named (issue #3091). A generator, as the adapter's
-        # is, so nothing is decided until the caller pulls the first chunk.
+        # ONE body for both dir-zip streams because production builds them from one:
+        # ``StorageFileStoreAdapter.download_dir`` and ``.export_dir`` both return its
+        # ``_download_dir_gen``, differing only in the ``extra`` entries appended after
+        # the subtree. A generator, as the adapter's is, so nothing is decided until the
+        # caller pulls the first chunk.
         #
-        # The gate is the walk's first listing, of ``rel_path`` itself. The
-        # adapter's body opens with a LISTING -- ``view.list_dir(_rel_path(
-        # rel_path))`` on the pinned working set -- whose miss is
-        # ``ServerFileNotFoundError`` and whose refusal is ``InvalidFilePathError``
-        # before a byte of zip exists, and the Port states the view's miss and
-        # refusal sets are exactly ``FileStore.list_dir``'s. So the faithful gate
-        # is this fake's own ``list_dir``: reused rather than restated, no third
-        # path rule beside the one #2975 left (issue #2976). Production lists the
-        # root once more AHEAD of the walk only because ``_walk_files`` skips a
-        # directory that misses or is refused on descent (#2394, #2427); this walk
-        # does not model that skip, so its first listing refuses on its own.
+        # The gate is the walk's first listing, of ``rel_path`` itself, as the adapter's
+        # body opens with a listing whose miss is ``ServerFileNotFoundError`` and whose
+        # refusal is ``InvalidFilePathError`` before a byte of zip exists. Production
+        # lists the root once more AHEAD of the walk because ``_walk_files`` skips a
+        # directory that misses or is refused on descent; this walk does not model that
+        # skip, so its first listing refuses on its own.
         path = _canonical(rel_path)
         base = "" if path == "." else path
         buf = io.BytesIO()
@@ -679,6 +645,8 @@ class FakeFileStore(FileStore):
                         child[len(base) + 1 :] if base else child, self.files[key]
                     )
             for arcname, content in extra:
+                # The export of a client-only mod's jar uses the shared fake.
+                assert isinstance(content, bytes)
                 zf.writestr(arcname, content)
         yield buf.getvalue()
 
@@ -692,12 +660,10 @@ class FakeFileStore(FileStore):
         (``ObjectStorage._versions_prefix``) -- so two spellings of one path name
         the same ring.
 
-        Two canonical-equivalent keys are therefore a SEEDING MISTAKE, not a state
-        to model, and :func:`_seeded_key` refuses them loudly rather than choosing
-        between them. Merging them instead would have to invent an order the model
-        does not define: ``{"f": ["v1"], "./f": ["v2"]}`` reads as ``["v1", "v2"]``
-        or ``["v2", "v1"]`` purely by which spelling was typed first, and a pin on
-        either is a pin on nothing.
+        Two canonical-equivalent keys are therefore a SEEDING MISTAKE, not a state to
+        model, and :func:`_seeded_key` refuses them loudly rather than choosing between
+        them. Merging them instead would have to invent an order the model does not
+        define.
 
         ``version_bytes`` answers the neighbouring question on its COMPOUND key:
         ``("f", "v1")`` and ``("./f", "v2")`` are two ids in ONE ring, which
@@ -730,22 +696,20 @@ class FakeFileStore(FileStore):
     def _retained(self, path: str, version_id: str) -> bytes | None:
         """The bytes retained for ``path`` (canonical) at ``version_id``.
 
-        Matched on the COMPOUND key, both halves at once. The id is a member of the
-        ring the canonical path names (``versions/<parts>/<id>`` in both backends),
-        so resolving the path half to ONE spelling first and then looking the id up
-        inside it reports a version missing that is really there -- and, resolved out
-        of a set, could do it differently from run to run, which reads as a flake
-        rather than as the divergence it is.
+        Matched on the COMPOUND key, both halves at once. The id is a member of the ring
+        the canonical path names (``versions/<parts>/<id>`` in both backends), so
+        resolving the path half to ONE spelling first and then looking the id up inside
+        it would report a version missing that is really there.
 
         Resolved over the ``version_bytes`` keys rather than over ``versions``: a
         test can seed retained bytes without a history list (and does), so the
         version read has to answer from what is actually there.
 
         The refusal :func:`_seeded_key` carries applies PER ID, which is what the
-        compound key makes it mean here: two ids under two spellings are two
-        members of one ring and stay legal, while one id under two spellings is a
-        single version holding two different sets of bytes -- which
-        ``versions/<parts>/<id>`` cannot be in either backend (issue #3032).
+        compound key makes it mean here: two ids under two spellings are two members of
+        one ring and stay legal, while one id under two spellings is a single version
+        holding two different sets of bytes -- which ``versions/<parts>/<id>`` cannot be
+        in either backend.
         """
 
         names = [
@@ -843,18 +807,12 @@ def _seed(uow: FakeUnitOfWork, server: Server) -> None:
     uow.servers.seed(server)
 
 
-# --- the fake's own directory contract (issue #2887) -----------------------
-
-
 async def test_file_store_list_dir_on_an_unknown_directory_reports_not_found() -> None:
-    # ``StorageFileStoreAdapter.list_dir`` translates Storage's ``NotFoundError``
-    # into ``ServerFileNotFoundError``, and both backends raise it for a non-root
-    # path that lists nothing -- gone, a plain file, or reached through one
-    # (``FsStorage._list_dir`` via ``_list_entries``, ``ObjectStorage.list_dir``'s
-    # empty-prefix miss). Answering ``[]`` there instead is the forgiving
-    # direction: ``_path_is_dir`` never reaches its not-found fallback, so every
-    # caller that branches file-vs-directory takes the directory branch whatever
-    # the test intended (#2867). Pinned against the live backends in
+    # ``StorageFileStoreAdapter.list_dir`` translates Storage's ``NotFoundError`` into
+    # ``ServerFileNotFoundError``, and both backends raise it for a non-root path that
+    # lists nothing -- gone, a plain file, or reached through one. Answering ``[]``
+    # there instead would send every caller that branches file-vs-directory down the
+    # directory branch, whatever the test intended. Pinned against the live backends in
     # ``tests/storage/test_port_contract.py``.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
@@ -878,13 +836,10 @@ async def test_file_store_list_dir_on_an_unknown_directory_reports_not_found() -
 
 @pytest.mark.parametrize("root", ["", ".", "./"])
 async def test_file_store_list_dir_on_the_root_is_empty_not_a_miss(root: str) -> None:
-    # The other half of the same contract: the ROOT always lists, empty included
-    # -- an empty working set is empty, not missing (``ObjectStorage.list_dir``
-    # guards its miss with ``and sub``; the fs backend's listing of the snapshot
-    # root has nothing to miss) -- so the refusal above must not swallow it. EVERY
-    # spelling ``RelPath`` normalises to empty ``parts``, and the empty one is
-    # reachable rather than theoretical: ``?path=`` reaches ``ListDir`` verbatim
-    # (``path: Annotated[str, Query()] = "."`` in servers/api/files.py).
+    # The other half of the same contract: the ROOT always lists, empty included -- an
+    # empty working set is empty, not missing -- so the refusal above must not swallow
+    # it. EVERY spelling ``RelPath`` normalises to empty ``parts``, the empty one
+    # included, which ``?path=`` can send.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
 
@@ -902,13 +857,10 @@ async def test_file_store_list_dir_on_the_root_is_empty_not_a_miss(root: str) ->
 async def test_file_store_list_dir_answers_every_spelling_of_a_directory(
     alias: str,
 ) -> None:
-    # The refusal above must not fire on a path production would have RESOLVED to
-    # a seeded directory. ``StorageFileStoreAdapter`` builds a ``RelPath`` before
-    # every call and ``RelPath`` normalises away ``.`` components and redundant
-    # separators, so all four spellings reach the backends as ``world``. Deciding
-    # on the raw string refuses three of them -- the divergence #2887 closed, in
-    # the opposite direction: a false red rather than a false green, but an
-    # infidelity either way.
+    # The refusal above must not fire on a path production would have RESOLVED to a
+    # seeded directory. ``StorageFileStoreAdapter`` builds a ``RelPath`` before every
+    # call and ``RelPath`` normalises away ``.`` components and redundant separators, so
+    # all four spellings reach the backends as ``world``.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     entry = FileEntry(name="level.dat", kind=FileEntryKind.FILE, size=1)
@@ -922,10 +874,9 @@ async def test_file_store_list_dir_answers_every_spelling_of_a_directory(
 
 
 async def test_file_store_list_dir_answers_a_directory_seeded_under_an_alias() -> None:
-    # Both sides are canonicalised, not just the lookup: a ``dirs`` key is typed by
-    # hand too, and this file already seeds the root as ``""`` in one test and as
-    # ``"."`` in the rest. Normalising only the lookup would leave an alias-seeded
-    # directory unanswerable under the name production resolves it to.
+    # Both sides are canonicalised, not just the lookup: a ``dirs`` key is typed by hand
+    # too, and normalising only the lookup would leave an alias-seeded directory
+    # unanswerable under the name production resolves it to.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     entry = FileEntry(name="level.dat", kind=FileEntryKind.FILE, size=1)
@@ -939,12 +890,10 @@ async def test_file_store_list_dir_answers_a_directory_seeded_under_an_alias() -
 
 
 async def test_file_store_list_dir_refuses_a_symlink_under_every_spelling() -> None:
-    # The last raw comparison in the fake (issue #2975): the listing decided its
-    # symlink refusal on the raw string, so an aliased link MISSED here where
-    # production resolves the spelling first and then refuses the link it finds
-    # (#2432). The leaf and the intermediate link are both pinned; the LOOP is not,
-    # because it misses either way -- raw or canonical, ``list_dir`` answers the
-    # same ``ServerFileNotFoundError``, so a pin there would redden for nothing.
+    # Production resolves the spelling first and then refuses the link it finds, so an
+    # aliased link must not MISS here. The leaf and the intermediate link are both
+    # pinned; the LOOP is not, because it misses either way -- raw or canonical,
+    # ``list_dir`` answers the same ``ServerFileNotFoundError``.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.symlink_leaves.add("alias")
@@ -968,13 +917,11 @@ async def test_file_store_list_dir_refuses_a_symlink_under_every_spelling() -> N
 async def test_file_store_delete_dir_answers_every_spelling_of_a_directory(
     alias: str,
 ) -> None:
-    # The aliasing the listing already answers, on the mutation that follows it:
-    # ``StorageFileStoreAdapter.delete_dir`` builds its ``RelPath`` from the raw
-    # string exactly as ``list_dir`` does, so all four spellings reach the backends
-    # as ``world`` and delete it. Deciding on the raw string instead 404s three of
-    # them -- a directory that LISTS under a spelling and is then missing at the
-    # delete, which is a divergence the fake invents (issue #2975). The recorded
-    # path stays the argument as passed, like every other observation list here.
+    # The aliasing the listing answers, on the mutation that follows it:
+    # ``StorageFileStoreAdapter.delete_dir`` builds its ``RelPath`` from the raw string
+    # exactly as ``list_dir`` does, so all four spellings reach the backends as
+    # ``world`` and delete it. The recorded path stays the argument as passed, like
+    # every other observation list here.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.dirs["world"] = [FileEntry(name="level.dat", kind=FileEntryKind.FILE, size=1)]
@@ -1013,9 +960,9 @@ async def test_file_store_delete_dir_answers_a_directory_seeded_under_an_alias()
 async def test_file_store_rename_dir_answers_every_spelling_of_a_directory(
     alias: str,
 ) -> None:
-    # Same rule again on the other directory mutation: the adapter canonicalises
-    # the source before Storage sees it, so every spelling of a seeded directory
-    # renames rather than 404ing (issue #2975).
+    # Same rule again on the other directory mutation: the adapter canonicalises the
+    # source before Storage sees it, so every spelling of a seeded directory renames
+    # rather than 404ing.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.dirs["world"] = [FileEntry(name="level.dat", kind=FileEntryKind.FILE, size=1)]
@@ -1083,10 +1030,9 @@ async def test_file_store_rename_dir_refuses_a_bad_destination_before_a_miss() -
 async def test_file_store_path_exists_answers_every_spelling_of_a_seeded_name(
     alias: str,
 ) -> None:
-    # ``path_exists`` is the never-clobber probe a rename consults, so answering
-    # ``False`` for a name that IS taken under another spelling is the forgiving
-    # direction: production canonicalises through the same ``RelPath`` and reports
-    # the name occupied (issue #2975).
+    # ``path_exists`` is the never-clobber probe a rename consults: production
+    # canonicalises through the same ``RelPath`` and reports a name taken under another
+    # spelling as occupied.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.dirs["world"] = [FileEntry(name="level.dat", kind=FileEntryKind.FILE, size=1)]
@@ -1106,9 +1052,8 @@ async def test_file_store_path_exists_answers_every_spelling_of_a_seeded_name(
 async def test_file_store_path_exists_answers_the_root_under_every_spelling(
     root: str,
 ) -> None:
-    # The root is always occupied, and EVERY spelling ``RelPath`` normalises to
-    # empty ``parts`` is the root -- ``"./"`` included, which the raw membership
-    # test missed even though the listing already answers it.
+    # The root is always occupied, and EVERY spelling ``RelPath`` normalises to empty
+    # ``parts`` is the root.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
 
@@ -1123,9 +1068,9 @@ async def test_file_store_path_exists_answers_the_root_under_every_spelling(
 
 
 async def test_file_store_path_exists_answers_a_name_seeded_under_an_alias() -> None:
-    # BOTH sides canonical for every source the probe consults -- the seeded files
-    # and directories, and the symlink dirents that occupy their name whatever they
-    # point at (issues #2426, #2817).
+    # BOTH sides canonical for every source the probe consults -- the seeded files and
+    # directories, and the symlink dirents that occupy their name whatever they point
+    # at.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.files["./notes.txt"] = b"x"
@@ -1156,13 +1101,10 @@ async def test_file_store_path_exists_answers_a_name_seeded_under_an_alias() -> 
     ],
 )
 def test_file_store_validate_rel_path_refuses_what_production_refuses(bad: str) -> None:
-    # One path rule, not two (issue #2975). The seam's pre-rejection is the same
-    # ``RelPath`` construction ``StorageFileStoreAdapter.validate_rel_path`` makes,
-    # so it refuses a C0/DEL control character as well as an absolute path and a
-    # ``..`` component. A hand-rolled ``PurePosixPath`` check let the control
-    # characters through this first gate and left them to be refused later, inside
-    # ``list_dir``'s canonicaliser -- production refuses them here. The traversal
-    # inputs are the adapter's own, from
+    # One path rule, not two. The seam's pre-rejection is the same ``RelPath``
+    # construction ``StorageFileStoreAdapter.validate_rel_path`` makes, so it refuses a
+    # C0/DEL control character as well as an absolute path and a ``..`` component. The
+    # traversal inputs are the adapter's own, from
     # ``test_file_store_adapter.py::test_validate_rel_path_rejects_traversal``.
     store = FakeFileStore()
 
@@ -1171,11 +1113,10 @@ def test_file_store_validate_rel_path_refuses_what_production_refuses(bad: str) 
 
 
 async def test_file_store_read_file_answers_every_spelling_of_a_seeded_file() -> None:
-    # The reviewer's case for PR #3031: production reads ``./world/level.dat`` and
-    # ``world/level.dat`` as one file, because the adapter builds a ``RelPath``
-    # before every Storage call. Both sides go through it -- the lookup (the clean
-    # seed, read under an alias) and the seeded key (the alias seed, read under the
-    # name production resolves it to).
+    # Production reads ``./world/level.dat`` and ``world/level.dat`` as one file,
+    # because the adapter builds a ``RelPath`` before every Storage call. Both sides go
+    # through it -- the lookup (the clean seed, read under an alias) and the seeded key
+    # (the alias seed, read under the name production resolves it to).
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.files["world/level.dat"] = b"clean"
@@ -1200,8 +1141,8 @@ async def test_file_store_read_file_answers_every_spelling_of_a_seeded_file() ->
 
 
 async def test_file_store_open_file_stream_answers_every_spelling() -> None:
-    # The per-file STREAM is the probe ``_path_is_dir`` settles a file on, so it
-    # has to agree with ``read_file`` about what a spelling names (issue #2817).
+    # The per-file STREAM is the probe ``_path_is_dir`` settles a file on, so it has to
+    # agree with ``read_file`` about what a spelling names.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.files["world/level.dat"] = b"clean"
@@ -1224,9 +1165,9 @@ async def test_file_store_open_file_stream_answers_every_spelling() -> None:
 
 
 async def test_file_store_read_seams_refuse_a_symlink_under_every_spelling() -> None:
-    # The symlink dirents are named paths too, so the refusal has to survive an
-    # alias: production resolves the spelling first and then refuses the link it
-    # finds (#2432), rather than missing because the string differed.
+    # The symlink dirents are named paths too, so the refusal has to survive an alias:
+    # production resolves the spelling first and then refuses the link it finds, rather
+    # than missing because the string differed.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.symlink_leaves.add("alias")
@@ -1277,13 +1218,10 @@ async def test_file_store_write_file_lands_on_the_file_a_spelling_names() -> Non
 
 @pytest.mark.parametrize("root", ["", ".", "./"])
 async def test_file_store_write_file_refuses_the_root(root: str) -> None:
-    # The root names a directory, not a file, and both backends refuse to write it
-    # with ``PathTraversalError("rel_path must name a file, not the root")``
-    # (``FsStorage._write_file``, ``ObjectStorage.write_file``, issue #542), which
-    # ``StorageFileStoreAdapter.write_file`` surfaces as ``InvalidFilePathError``.
-    # Every spelling here canonicalises to ``.``, so a fake that stored it held a
-    # FILE named ``.`` -- the forgiving direction the sibling fake in ``fakes.py``
-    # closed in #3093 (issue #3091).
+    # The root names a directory, not a file, and both backends refuse to write it with
+    # ``PathTraversalError`` (``FsStorage._write_file``, ``ObjectStorage.write_file``),
+    # which ``StorageFileStoreAdapter.write_file`` surfaces as ``InvalidFilePathError``.
+    # Every spelling here canonicalises to ``.``.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
 
@@ -1300,9 +1238,8 @@ async def test_file_store_write_file_refuses_the_root(root: str) -> None:
 
 
 async def test_file_store_retain_if_changed_answers_every_spelling() -> None:
-    # The running-edit snapshot (#351) reads the authoritative copy through the
-    # same rule, so an alias retains the seeded file instead of no-oping as a
-    # missing one.
+    # The running-edit snapshot reads the authoritative copy through the same rule, so
+    # an alias retains the seeded file instead of no-oping as a missing one.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.files["./notes.txt"] = b"seeded"
@@ -1317,9 +1254,9 @@ async def test_file_store_retain_if_changed_answers_every_spelling() -> None:
 
 
 async def test_file_store_delete_file_removes_what_a_spelling_names() -> None:
-    # Both the seeded file and the seeded symlink dirent: production unlinks the
-    # one entry every spelling resolves to (#2429), so neither can survive a
-    # delete that reached it by an alias.
+    # Both the seeded file and the seeded symlink dirent: production unlinks the one
+    # entry every spelling resolves to, so neither can survive a delete that reached it
+    # by an alias.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.files["./notes.txt"] = b"x"
@@ -1376,13 +1313,12 @@ async def test_file_store_rename_file_refuses_a_bad_destination_before_a_miss() 
 
 
 async def test_file_store_rename_file_lands_on_the_file_a_destination_names() -> None:
-    # The real seam OVERWRITES an occupied file destination -- fs ``os.rename``
-    # replaces the dirent and the object backend's copy replaces the key; the 409
-    # is ``RenameFile``'s own never-clobber pre-check, not the seam's. So the move
-    # lands on the one file the destination already names, the way ``write_file``
-    # does, rather than beside it under the canonical spelling: that left two
-    # spellings of one path in ``files``, and the next read blamed the seed for a
-    # state the fake had made itself (issue #3071).
+    # The real seam OVERWRITES an occupied file destination -- fs ``os.rename`` replaces
+    # the dirent and the object backend's copy replaces the key; the 409 is
+    # ``RenameFile``'s own never-clobber pre-check, not the seam's. So the move lands on
+    # the one file the destination already names, the way ``write_file`` does, rather
+    # than beside it under the canonical spelling, which would leave two spellings of
+    # one path in ``files``.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.files["old.txt"] = b"a"
@@ -1427,14 +1363,11 @@ async def test_file_store_version_reads_answer_every_spelling() -> None:
 
 
 async def test_file_store_retain_if_changed_dedups_across_spellings() -> None:
-    # The history and its bytes are joined on the canonical path, not on the
-    # spelling each is seeded under. Production keys the ring by ``rel_path.parts``
-    # (``FsStorage._versions_dir``, ``ObjectStorage._versions_prefix``) and compares
-    # the authoritative copy against the newest member of THAT ring
-    # (``_matches_newest_version``), so unchanged bytes retain nothing. Joining the
-    # raw spellings instead reads the newest version as absent and churns a
-    # spurious second copy of identical bytes into the ring -- the exact churn the
-    # dedup of #351 exists to prevent.
+    # The history and its bytes are joined on the canonical path, not on the spelling
+    # each is seeded under. Production keys the ring by ``rel_path.parts``
+    # (``FsStorage._versions_dir``, ``ObjectStorage._versions_prefix``) and compares the
+    # authoritative copy against the newest member of THAT ring
+    # (``_matches_newest_version``), so unchanged bytes retain nothing.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.files["f"] = b"same"
@@ -1459,11 +1392,9 @@ async def test_file_store_retain_if_changed_dedups_across_spellings() -> None:
 
 
 async def test_file_store_version_reads_span_the_spellings_of_one_history() -> None:
-    # Both backends address the ring by ``rel_path.parts``, so ``f`` and ``./f``
-    # name the same directory / key prefix: every id in that ring is readable under
-    # either spelling. Choosing one spelling first and then looking the id up inside
-    # it reports the other version missing -- out of a set, and so differently from
-    # run to run.
+    # Both backends address the ring by ``rel_path.parts``, so ``f`` and ``./f`` name
+    # the same directory / key prefix: every id in that ring is readable under either
+    # spelling.
     #
     # The RING is seeded under one spelling, because that is all production can
     # hold (two ``versions`` keys for one path is refused, below). The retained
@@ -1505,11 +1436,9 @@ async def test_file_store_refuses_a_history_seeded_under_two_spellings(
     spellings: tuple[str, str],
 ) -> None:
     # A canonical path has ONE ring at the real seam, so two ``versions`` keys that
-    # resolve to the same path are a state production cannot hold. Merging them
-    # would have to invent an order -- ``["v1", "v2"]`` or ``["v2", "v1"]`` purely
-    # by which spelling was typed first -- and a pin on either would be a pin on
-    # nothing, so the fake reports the seeding mistake instead. Parametrized over
-    # BOTH orders because the whole point is that neither is privileged.
+    # resolve to the same path are a state production cannot hold, and the fake reports
+    # the seeding mistake. Parametrized over BOTH orders because neither spelling is
+    # privileged.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     first, second = spellings
@@ -1528,11 +1457,9 @@ async def test_file_store_refuses_a_history_seeded_under_two_spellings(
 async def test_file_store_refuses_a_file_seeded_under_two_spellings(
     spellings: tuple[str, str],
 ) -> None:
-    # The same refusal the history ring gets, for the same reason: a canonical
-    # path names ONE file at the real seam, so two ``files`` keys that resolve to
-    # it are a state production cannot hold. Resolving it by picking would answer
-    # out of the dict's insertion order, and a read, a write, a delete and a
-    # rename would each act on whichever spelling was typed first (issue #3032).
+    # The same refusal the history ring gets, for the same reason: a canonical path
+    # names ONE file at the real seam, so two ``files`` keys that resolve to it are a
+    # state production cannot hold.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     first, second = spellings
@@ -1551,10 +1478,8 @@ async def test_file_store_refuses_a_file_seeded_under_two_spellings(
 async def test_file_store_refuses_a_directory_seeded_under_two_spellings(
     spellings: tuple[str, str],
 ) -> None:
-    # ``list_dir`` used to answer from a canonical-keyed VIEW of ``dirs``, which
-    # drops one of two equivalent keys by insertion order rather than reporting
-    # them -- the same pick in a different shape, and a listing is exactly where a
-    # silently dropped seed reads as a product bug rather than a seeding one.
+    # The same refusal for ``dirs``: a canonical path names one directory, and a
+    # silently dropped seed would read as a product bug rather than a seeding one.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     first, second = spellings
@@ -1576,15 +1501,9 @@ async def test_file_store_refuses_a_directory_seeded_under_two_spellings(
 async def test_file_store_refuses_a_symlink_dirent_seeded_under_two_spellings(
     container: str, spellings: tuple[str, str]
 ) -> None:
-    # One name carries ONE dirent, so two spellings of it in the link sets are the
-    # same seeding mistake. The stakes are higher here than a wrong read: the
-    # delete discards the spelling it resolved and the other survives, so a name
-    # the caller deleted still answers ``path_exists``. These two containers are
-    # SET-backed, so the surviving spelling was chosen by hash order -- the same
-    # seed resolving differently from run to run, which is the flake-shaped
-    # failure this refusal exists to make legible. The seed order is parametrized
-    # alongside the dict-backed containers even though a set cannot record it,
-    # because the point is that neither spelling is privileged anywhere.
+    # One name carries ONE dirent, so two spellings of it in the link sets are the same
+    # seeding mistake: the delete would discard the spelling it resolved and leave the
+    # other, so a name the caller deleted would still answer ``path_exists``.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     dirents: set[str] = getattr(store, container)
@@ -1603,13 +1522,10 @@ async def test_file_store_refuses_a_symlink_dirent_seeded_under_two_spellings(
 async def test_file_store_refuses_a_symlink_dirent_seeded_across_both_link_sets(
     leaf: str, loop: str
 ) -> None:
-    # ``delete_file`` resolves a dirent over the leaves/loops UNION, so one name
-    # seeded as a leaf under one spelling and as a loop under another is the same
-    # mistake as a duplicate inside either set: a name carries one dirent, and a
-    # link is a loop or it is not. A guard per set misses it -- the delete then
-    # discards one spelling and the other survives to answer ``path_exists``, with
-    # every other test still green (issue #3071). This settles the union
-    # ``delete_file`` searches, not a rule across every container (PR #3031).
+    # ``delete_file`` resolves a dirent over the leaves/loops UNION, so one name seeded
+    # as a leaf under one spelling and as a loop under another is the same mistake as a
+    # duplicate inside either set: a name carries one dirent, and a link is a loop or it
+    # is not. A guard per set would miss it.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.symlink_leaves.add(leaf)
@@ -1647,8 +1563,8 @@ async def test_file_store_refuses_one_version_id_seeded_under_two_spellings(
 
 
 async def test_file_store_rollback_restores_what_a_spelling_names() -> None:
-    # Rollback restores through ``write_file``, so it has to find the retained
-    # bytes under an alias and land them on the seeded file (#351 reversibility).
+    # Rollback restores through ``write_file``, so it has to find the retained bytes
+    # under an alias and land them on the seeded file.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.files["f"] = b"current"
@@ -1702,11 +1618,10 @@ def _export_dir(
     )
 
 
-# Both dir-zip streams are pinned by every case below because production builds
-# them from ONE body: ``StorageFileStoreAdapter.download_dir`` and ``.export_dir``
-# both return ``_download_dir_gen``, which differs only in the ``extra`` in-memory
-# entries appended after the subtree. A rule that held for one and not the other
-# would be a divergence the fake invented (issue #2976).
+# Both dir-zip streams are pinned by every case below because production builds them
+# from ONE body: ``StorageFileStoreAdapter.download_dir`` and ``.export_dir`` both
+# return ``_download_dir_gen``, which differs only in the ``extra`` in-memory entries
+# appended after the subtree.
 _DirZip = Callable[[FakeFileStore, uuid.UUID, uuid.UUID, str], AsyncIterator[bytes]]
 
 
@@ -1714,17 +1629,10 @@ _DirZip = Callable[[FakeFileStore, uuid.UUID, uuid.UUID, str], AsyncIterator[byt
 async def test_file_store_dir_zip_on_an_unknown_directory_reports_not_found(
     open_zip: _DirZip,
 ) -> None:
-    # The listing contract above, on the two methods that were left deciding
-    # nothing about the path they were handed (issue #2976). The real gate IS a
-    # listing: ``_download_dir_gen`` opens the pinned working-set view and calls
-    # ``view.list_dir(_rel_path(rel_path))`` before the zip starts, translating
-    # ``NotFoundError`` into ``ServerFileNotFoundError``. Both backends miss there
-    # for a non-root path that lists nothing -- gone, or a plain file
-    # (``_NOT_A_LISTABLE_DIR`` carries ENOTDIR for the fs view;
-    # ``_ObjectWorkingSetView.list_dir`` guards its miss with ``and sub``) -- and
-    # the Port states the view's miss set is exactly ``FileStore.list_dir``'s. So
-    # a directory nothing seeded streamed ``b"zip-bytes"`` here where production
-    # 404s: the forgiving direction, the same class as #2867, #2886 and #2887.
+    # The real gate is a listing: ``_download_dir_gen`` opens the pinned working-set
+    # view and lists ``rel_path`` before the zip starts, translating ``NotFoundError``
+    # into ``ServerFileNotFoundError``. Both backends miss there for a non-root path
+    # that lists nothing -- gone, or a plain file.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.files["world/level.dat"] = b"x"
@@ -1745,12 +1653,11 @@ async def test_file_store_dir_zip_on_an_unknown_directory_reports_not_found(
 async def test_file_store_dir_zip_refuses_a_requested_symlink(
     open_zip: _DirZip,
 ) -> None:
-    # The refusal half of the same gate: the adapter's pre-walk listing translates
-    # a refused REQUESTED path into ``InvalidFilePathError`` before a byte of zip
-    # exists, and the walk's skip of a refused child must not soften it
-    # (``test_download_dir_refuses_a_requested_root_that_escapes``, #2427). A
-    # symlink at any component is refused by the real seam (#2432), the leaf and
-    # the intermediate link alike (issue #3091).
+    # The refusal half of the same gate: the adapter's pre-walk listing translates a
+    # refused REQUESTED path into ``InvalidFilePathError`` before a byte of zip exists,
+    # and the walk's skip of a refused child must not soften it
+    # (``test_download_dir_refuses_a_requested_root_that_escapes``). A symlink at any
+    # component is refused by the real seam, the leaf and the intermediate link alike.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.symlink_leaves.add("alias")
@@ -1768,13 +1675,9 @@ async def test_file_store_dir_zip_refuses_a_requested_symlink(
 async def test_file_store_dir_zip_on_the_root_streams_rather_than_missing(
     open_zip: _DirZip, root: str
 ) -> None:
-    # The other half of the contract, and load-bearing rather than theoretical:
-    # ``ExportServer`` always passes ``rel_path="."``, so a refusal that swallowed
-    # the root would make every export a 404. Both views answer the root without a
-    # miss -- ``_FsWorkingSetView.list_dir`` and ``_ObjectWorkingSetView.list_dir``
-    # each guard the unpinned miss with ``if not rel_path.parts``, and the object
-    # backend's pinned miss with ``and sub`` -- for EVERY spelling ``RelPath``
-    # normalises to empty ``parts``.
+    # ``ExportServer`` always passes ``rel_path="."``, so a refusal that swallowed the
+    # root would make every export a 404. Both views answer the root without a miss, for
+    # EVERY spelling ``RelPath`` normalises to empty ``parts``.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
 
@@ -1787,11 +1690,8 @@ async def test_file_store_dir_zip_on_the_root_streams_rather_than_missing(
 async def test_file_store_dir_zip_answers_every_spelling_of_a_directory(
     open_zip: _DirZip, alias: str
 ) -> None:
-    # One path rule, not a third one (issue #2975): the adapter builds a
-    # ``RelPath`` here exactly as it does for the listing, so all four spellings
-    # reach the backends as ``world`` and zip it. Deciding on the raw string
-    # instead 404s three of them -- a directory that LISTS and DELETES under a
-    # spelling but cannot be downloaded under it.
+    # The adapter builds a ``RelPath`` here exactly as it does for the listing, so all
+    # four spellings reach the backends as ``world`` and zip it.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.dirs["world"] = [FileEntry(name="level.dat", kind=FileEntryKind.FILE, size=1)]
@@ -1813,16 +1713,11 @@ def _zip_infos(blob: bytes) -> list[tuple[str, bytes, int]]:
 async def test_file_store_dir_zip_streams_the_subtree_as_production_walks_it(
     open_zip: _DirZip,
 ) -> None:
-    # ``download_dir`` streamed the placeholder ``b"zip-bytes"`` for any directory
-    # that exists and ``export_dir`` zipped EVERY seeded file whatever ``rel_path``
-    # named, so a use case that downloads or exports a subdirectory and asserts on
-    # the archive passed here against an archive production never writes -- the
-    # class #3034 / #3069 closed in ``fakes.py`` (issue #3091). Production builds
-    # both streams from ``_download_dir_gen``, so the archive is pinned on both,
-    # member for member, as ``StorageFileStoreAdapter`` writes it:
+    # Production builds both streams from ``_download_dir_gen``, so the archive is
+    # pinned on both, member for member, as ``StorageFileStoreAdapter`` writes it:
     #
     # - arcnames relative to ``rel_path``, and only what sits under it
-    #   (``test_download_dir_streams_zip_of_subtree`` pins it against live fs);
+    #   (``tests/contracts/server_file_store.py`` pins it on both adapters);
     # - in ``_walk_files``' order over the listings: each level's files are zipped
     #   as met and its subdirectories pushed onto a stack, so they are descended
     #   after the files and in REVERSE listing order. Each level is seeded
@@ -1867,12 +1762,10 @@ async def test_file_store_dir_zip_streams_the_subtree_as_production_walks_it(
 async def test_file_store_dir_zip_skips_a_listed_file_nothing_holds(
     open_zip: _DirZip,
 ) -> None:
-    # A listing describes every dirent, including ones no read will serve -- a
-    # dangling symlink is listed but its read refused, a member deleted after the
-    # listing is a miss -- and ``_download_dir_gen`` SKIPS such a member rather
-    # than aborting the zip (``test_download_dir_skips_a_member_it_cannot_read``).
-    # This fake seeds a listing apart from the bytes (a listing alone is what a
-    # size lookup needs), so a listed name nothing in ``files`` holds is that
+    # A listing describes every dirent, including ones no read will serve, and
+    # ``_download_dir_gen`` SKIPS such a member rather than aborting the zip
+    # (``test_download_dir_skips_a_member_it_cannot_read``). This fake seeds a listing
+    # apart from the bytes, so a listed name nothing in ``files`` holds is that
     # unreadable member.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
@@ -1889,9 +1782,8 @@ async def test_file_store_dir_zip_skips_a_listed_file_nothing_holds(
 
 
 async def test_file_store_export_dir_appends_extra_after_the_subtree() -> None:
-    # ``extra`` is the one thing ``export_dir`` adds to ``download_dir``: the
-    # adapter writes the in-memory entries AFTER the subtree's files
-    # (``test_export_dir_appends_extra_entries``), under their own arcnames.
+    # ``extra`` is the one thing ``export_dir`` adds to ``download_dir``: the adapter
+    # writes the in-memory entries AFTER the subtree's files, under their own arcnames.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.dirs["world"] = [FileEntry(name="level.dat", kind=FileEntryKind.FILE, size=5)]
@@ -1909,9 +1801,6 @@ async def test_file_store_export_dir_appends_extra_after_the_subtree() -> None:
         ("level.dat", b"level", zipfile.ZIP_DEFLATED),
         ("export_metadata.json", b'{"format": 1}', zipfile.ZIP_DEFLATED),
     ]
-
-
-# --- read: state branching -------------------------------------------------
 
 
 async def test_read_at_rest_reads_storage() -> None:
@@ -2017,7 +1906,7 @@ async def test_read_transitional_state_is_unsettled() -> None:
 
 
 async def test_read_unknown_observed_is_at_rest() -> None:
-    # desired=stopped + observed=unknown (worker gone) still counts at rest.
+    # desired=stopped + observed=unknown (worker gone) counts at rest.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
     _seed(
@@ -2043,9 +1932,8 @@ async def test_read_unknown_observed_is_at_rest() -> None:
 
 
 async def test_crashed_observed_is_at_rest_for_read_write_and_list() -> None:
-    # desired=stopped + observed=crashed (the EULA-crash case, issue #197): a
-    # crashed process has no live working set, so file ops branch to Storage
-    # instead of 409 server_unsettled. Covers read, write, and list in one place.
+    # desired=stopped + observed=crashed (an EULA crash, say): a crashed process has no
+    # live working set, so file ops branch to Storage instead of 409 server_unsettled.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
     _seed(
@@ -2129,7 +2017,7 @@ async def test_read_running_file_access_denied_maps_to_invalid_path() -> None:
 def _running_read(
     community: uuid.UUID, server_id: uuid.UUID, outcome: CommandOutcome
 ) -> ReadFile:
-    """A ReadFile use case over a running server returning ``outcome`` (issue #548)."""
+    """A ReadFile use case over a running server returning ``outcome``."""
 
     uow = FakeUnitOfWork()
     _seed(
@@ -2275,10 +2163,9 @@ async def test_read_running_internal_failure_maps_to_dispatch_error() -> None:
 async def test_read_running_failure_logs_warning_with_server_and_kind(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # An unmapped Worker file-command failure turns into a CommandDispatchError;
-    # the Worker's message is logged at WARN with server_id and command kind
-    # context so the failure is diagnosable, while the raw message stays out of
-    # the HTTP body (issue #200).
+    # An unmapped Worker file-command failure turns into a CommandDispatchError; the
+    # Worker's message is logged at WARN with server_id and command kind context so the
+    # failure is diagnosable, while the raw message stays out of the HTTP body.
     community, server_id, worker = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
     _seed(
@@ -2313,9 +2200,6 @@ async def test_read_running_failure_logs_warning_with_server_and_kind(
     assert str(server_id) in message
 
 
-# --- write: state branching + cap ------------------------------------------
-
-
 async def test_write_at_rest_writes_storage() -> None:
     community, server_id = uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
@@ -2340,9 +2224,6 @@ async def test_write_at_rest_writes_storage() -> None:
     )
     assert store.writes == [("ops.json", b"[]")]
     assert cp.dispatched == []
-
-
-# --- write: platform-managed server.properties keys (issue #2623) -----------
 
 
 def _props_writer(
@@ -2421,10 +2302,9 @@ async def test_write_properties_leaving_platform_keys_alone_is_allowed() -> None
 async def test_write_properties_compares_the_start_the_server_gets(
     game_port: int | None, refused: str | None
 ) -> None:
-    # Java 7, 8 and 11 throw on the colour code a digit short, so a server up
-    # to Minecraft 1.13.2 reads nothing from that line on. A start of a server
-    # with a port writes the port and RCON lines before it (issue #5050); one
-    # without a port starts without them.
+    # Java 7, 8 and 11 throw on the colour code a digit short, so a server up to
+    # Minecraft 1.13.2 reads nothing from that line on. A start of a server with a port
+    # writes the port and RCON lines before it; one without a port starts without them.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     current = b"motd=hi\n" + _CURRENT_PROPS.replace(b"motd=hi\n", b"")
     use_case, store, _ = _props_writer(
@@ -2458,12 +2338,11 @@ async def test_write_properties_compares_the_start_the_server_gets(
 async def test_write_properties_a_start_would_take_past_4_mib_is_too_large(
     past: int, refused: bool
 ) -> None:
-    # The edit is at most 4 MiB, but each start of a server with a port writes
-    # its port and RCON lines, 109 bytes on port 25565, both before and after
-    # the file's other lines (issues #4769, #5050). A file that already holds
-    # those lines grows by 109 bytes. One that start would take past the 4 MiB
-    # the Worker reads is refused, as one past 4 MiB is, and the file stays as
-    # it was (#5125).
+    # The edit is at most 4 MiB, but each start of a server with a port writes its port
+    # and RCON lines, 109 bytes on port 25565, both before and after the file's other
+    # lines. A file that already holds those lines grows by 109 bytes. One that start
+    # would take past the 4 MiB the Worker reads is refused, as one past 4 MiB is, and
+    # the file stays as it was.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     use_case, store, _ = _props_writer(
         community=community,
@@ -2605,10 +2484,10 @@ async def test_write_unrelated_file_is_unaffected_by_the_guard() -> None:
     assert store.writes == [("ops.json", b"[]")]
 
 
-# What Minecraft's boot rewrite leaves in the LIVE working set: the keys the
-# seeded file omits are filled in with defaults, so the live copy legitimately
-# carries platform-managed keys the authoritative copy does not (issue #2623
-# review). The editor reads and writes THIS copy while the server runs.
+# What Minecraft's boot rewrite leaves in the LIVE working set: the keys the seeded file
+# omits are filled in with defaults, so the live copy legitimately carries
+# platform-managed keys the authoritative copy does not. The editor reads and writes
+# THIS copy while the server runs.
 _LIVE_PROPS = _CURRENT_PROPS + (
     b"resource-pack=\nresource-pack-sha1=\nrequire-resource-pack=false\n"
     b"resource-pack-prompt=\n"
@@ -2635,9 +2514,8 @@ def _running_props_writer(
 
 
 async def test_write_properties_while_running_compares_against_the_live_set() -> None:
-    # The authoritative copy is the CreateServer seed; the live set is what
-    # Minecraft rewrote on boot. A motd-only edit of the text the editor actually
-    # showed must go through — comparing it against the stale authoritative copy
+    # The live set is what Minecraft rewrote on boot. A motd-only edit of the text the
+    # editor showed must go through — comparing it against the stale authoritative copy
     # would refuse it, naming a resource-pack key the user never touched.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     use_case, _, cp = _running_props_writer(
@@ -2679,7 +2557,7 @@ async def test_write_properties_while_running_is_refused_before_dispatch() -> No
 
 
 async def test_write_properties_on_a_crashed_server_stays_unsettled() -> None:
-    # Neither resting target is well-defined on a crashed server, so the 409
+    # desired=running over observed=crashed is neither at rest nor running, so the 409
     # answers first — the platform-key guard never runs and no baseline is read.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
@@ -2746,20 +2624,18 @@ async def test_write_running_edits_control_plane() -> None:
         content=b"[]",
     )
     assert [d[0] for d in cp.dispatched] == ["edit_file"]
-    # The pre-edit authoritative bytes are snapshotted (retained as a version) so
-    # a version is retained before the worker overwrites the live working set; the
-    # authoritative current/ content is otherwise unchanged (FR-FILE-3, #344). The
-    # snapshot rides retain_if_changed, not write_file, so current/ is never
-    # re-written (#351).
+    # The pre-edit authoritative bytes are retained as a version before the worker
+    # overwrites the live working set (FR-FILE-3). The snapshot rides retain_if_changed,
+    # not write_file, so current/ is never re-written.
     assert store.retained == [("ops.json", b"[]-seed")]
     assert store.writes == []
     assert store.files["ops.json"] == b"[]-seed"
 
 
 async def test_write_running_versions_prior_authoritative_content() -> None:
-    # Regression for #344: a running edit must retain the pre-edit authoritative
-    # content as a version, so history is non-empty and rollback (once at rest)
-    # restores it — just like an at-rest edit does.
+    # A running edit must retain the pre-edit authoritative content as a version, so
+    # history is non-empty and rollback (once at rest) restores it — just like an
+    # at-rest edit does.
     community, server_id, worker = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
     _seed(
@@ -2798,7 +2674,7 @@ async def test_write_running_versions_prior_authoritative_content() -> None:
     assert versions
     uow.servers.by_id[ServerId(server_id)].desired_state = DesiredState.STOPPED
     uow.servers.by_id[ServerId(server_id)].observed_state = ObservedState.STOPPED
-    # The stop released the server once its final snapshot settled (issue #3998).
+    # The stop released the server once its final snapshot settled.
     uow.servers.by_id[ServerId(server_id)].assigned_worker_id = None
     await RollbackFile(uow=uow, file_store=store)(
         community_id=CommunityId(community),
@@ -2810,10 +2686,10 @@ async def test_write_running_versions_prior_authoritative_content() -> None:
 
 
 async def test_write_running_repeated_edits_retain_one_authoritative_version() -> None:
-    # Regression for #351: N running edits to the same file all snapshot the SAME
-    # frozen authoritative bytes (current/ stays put until the next stop-snapshot),
-    # so the dedup must retain exactly ONE version, not N — otherwise repeated edits
-    # would evict distinct at-rest versions from the bounded ring.
+    # N running edits to the same file all snapshot the SAME authoritative bytes
+    # (current/ stays put until the next snapshot), so the dedup must retain exactly ONE
+    # version, not N — otherwise repeated edits would evict distinct at-rest versions
+    # from the bounded ring.
     community, server_id, worker = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
     _seed(
@@ -2852,8 +2728,8 @@ async def test_write_running_repeated_edits_retain_one_authoritative_version() -
 
 
 async def test_write_running_absent_authoritative_file_skips_snapshot() -> None:
-    # A file created while running has no authoritative copy to snapshot, so the
-    # edit must not fail trying to version nothing (#344).
+    # A file created while running has no authoritative copy to snapshot, so the edit
+    # must not fail trying to version nothing.
     community, server_id, worker = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
     _seed(
@@ -2882,11 +2758,9 @@ async def test_write_running_absent_authoritative_file_skips_snapshot() -> None:
 
 
 async def test_write_running_new_file_creates_through_to_working_set() -> None:
-    # Regression for #544: creating a *new* file on a RUNNING server (a valid
-    # relative path with no authoritative copy yet) is create-through to the live
-    # working set — it dispatches edit_file and succeeds, NOT a misleading
-    # invalid_path rejection. invalid_path (InvalidFilePathError) is reserved for a
-    # genuinely malformed / traversal path, never "this file does not exist yet".
+    # Creating a *new* file on a RUNNING server (a valid relative path with no
+    # authoritative copy yet) is create-through to the live working set: it dispatches
+    # edit_file and succeeds. "This file does not exist yet" is no invalid_path.
     community, server_id, worker = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
     _seed(
@@ -2964,7 +2838,7 @@ async def test_write_running_traversal_rejected_before_dispatch() -> None:
 def _running_write(
     community: uuid.UUID, server_id: uuid.UUID, outcome: CommandOutcome
 ) -> WriteFile:
-    """A WriteFile use case over a running server returning ``outcome`` (issue #548)."""
+    """A WriteFile use case over a running server returning ``outcome``."""
 
     uow = FakeUnitOfWork()
     _seed(
@@ -3065,9 +2939,6 @@ async def test_write_transitional_state_is_unsettled() -> None:
         )
 
 
-# --- list / history / rollback ---------------------------------------------
-
-
 async def test_list_dir_at_rest_reads_storage() -> None:
     community, server_id = uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
@@ -3164,7 +3035,7 @@ class _RecordsListedPath(FakeControlPlane):
 async def test_list_dir_running_sends_the_root_as_the_worker_spells_it(
     root: str,
 ) -> None:
-    """A root spelling the store accepts lists the root while running too (#4741).
+    """A root spelling the store accepts lists the root while running too.
 
     The Worker lists the working-set root only as ``.`` or ``""``, so the running
     branch sends the path the store resolves, not the caller's spelling of it.
@@ -3258,6 +3129,178 @@ async def test_list_dir_running_passes_truncated_flag_through() -> None:
     )
     assert [e.name for e in listing.entries] == ["world"]
     assert listing.truncated is True
+
+
+class _ListsAWorkingDir(FakeControlPlane):
+    """A Worker that lists a real working dir as its raw directory read does."""
+
+    def __init__(self, working_dir: Path) -> None:
+        super().__init__()
+        self.working_dir = working_dir
+
+    async def list_files(
+        self, *, worker_id: WorkerId, server_id: ServerId, rel_path: str
+    ) -> CommandOutcome:
+        entries = tuple(
+            OutcomeFileEntry(
+                name=child.name,
+                kind=FileEntryKind.DIRECTORY if child.is_dir() else FileEntryKind.FILE,
+                size=0 if child.is_dir() else child.stat().st_size,
+            )
+            for child in (self.working_dir / rel_path).iterdir()
+        )
+        return CommandOutcome(
+            status=CommandStatus.OK,
+            listing=OutcomeFileListing(entries=entries, truncated=False),
+        )
+
+
+async def test_list_dir_running_lists_a_made_folder_as_at_rest(
+    tmp_path: Path,
+) -> None:
+    """A running listing holds the names the at-rest listing holds.
+
+    On the object store a folder made through the files API is kept as a
+    ``.dir`` marker, which the hydrate carries to the Worker as a file. The
+    Worker's working dir here is that hydrate unpacked, with the generation
+    marker the Worker stamps at its root and a temp a crashed stamp leaves there.
+    """
+
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    cid, sid = CommunityId(community), ServerId(server_id)
+    stored = (StorageCommunityId(community), StorageServerId(server_id))
+    storage = build_harness("object", tmp_path).storage
+    handle = await storage.begin_snapshot(*stored)
+    await storage.write_snapshot(handle, tar_stream({"eula.txt": b"eula=true\n"}))
+    await storage.commit_snapshot(handle)
+    store = StorageFileStoreAdapter(storage=storage)
+    uow = FakeUnitOfWork()
+    _seed(
+        uow,
+        _server(
+            community_id=community,
+            server_id=server_id,
+            desired=DesiredState.STOPPED,
+            observed=ObservedState.STOPPED,
+        ),
+    )
+    await MakeDir(uow=uow, file_store=store)(
+        community_id=cid, server_id=sid, rel_path="folder"
+    )
+    await WriteFile(uow=uow, control_plane=FakeControlPlane(), file_store=store)(
+        community_id=cid,
+        server_id=sid,
+        rel_path="folder/random.bin",
+        content=b"\x00" * 16,
+    )
+    working_dir = tmp_path / "working"
+    hydrate = await drain(storage.open_hydrate_source(*stored))
+    with tarfile.open(fileobj=io.BytesIO(hydrate)) as tar:
+        tar.extractall(working_dir, filter="data")
+    (working_dir / ".mcsd_generation").write_bytes(b"2\n")
+    (working_dir / ".mcsd_generation-1k2j").write_bytes(b"")
+    list_dir = ListDir(
+        uow=uow, control_plane=_ListsAWorkingDir(working_dir), file_store=store
+    )
+
+    async def names() -> dict[str, list[str]]:
+        return {
+            path: sorted(
+                e.name
+                for e in (
+                    await list_dir(community_id=cid, server_id=sid, rel_path=path)
+                ).entries
+            )
+            for path in (".", "folder")
+        }
+
+    at_rest = await names()
+    _seed(
+        uow,
+        _server(
+            community_id=community,
+            server_id=server_id,
+            desired=DesiredState.RUNNING,
+            observed=ObservedState.RUNNING,
+            worker=uuid.uuid4(),
+        ),
+    )
+
+    assert at_rest == {".": ["eula.txt", "folder"], "folder": ["random.bin"]}
+    assert await names() == at_rest
+
+
+async def test_list_dir_at_rest_on_fs_lists_a_dir_file_as_running(
+    tmp_path: Path,
+) -> None:
+    """On fs a stopped server's listing holds the names a running one holds.
+
+    A ``.dir`` file reaches an fs store by a snapshot of what the server wrote,
+    by an import, or by a restore of an object-store backup, which holds the
+    object store's folder markers. A directory named ``.dir`` is no marker.
+    """
+
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    cid, sid = CommunityId(community), ServerId(server_id)
+    stored = (StorageCommunityId(community), StorageServerId(server_id))
+    (tmp_path / "store").mkdir()
+    storage = build_harness("fs", tmp_path / "store").storage
+    handle = await storage.begin_snapshot(*stored)
+    await storage.write_snapshot(
+        handle,
+        tar_stream(
+            {
+                "folder/.dir": b"",
+                "folder/random.bin": b"\x00" * 16,
+                "other/.dir/level.dat": b"level",
+            }
+        ),
+    )
+    await storage.commit_snapshot(handle)
+    store = StorageFileStoreAdapter(storage=storage)
+    uow = FakeUnitOfWork()
+    _seed(
+        uow,
+        _server(
+            community_id=community,
+            server_id=server_id,
+            desired=DesiredState.STOPPED,
+            observed=ObservedState.STOPPED,
+        ),
+    )
+    working_dir = tmp_path / "working"
+    hydrate = await drain(storage.open_hydrate_source(*stored))
+    with tarfile.open(fileobj=io.BytesIO(hydrate)) as tar:
+        tar.extractall(working_dir, filter="data")
+    list_dir = ListDir(
+        uow=uow, control_plane=_ListsAWorkingDir(working_dir), file_store=store
+    )
+
+    async def names() -> dict[str, list[str]]:
+        return {
+            path: sorted(
+                e.name
+                for e in (
+                    await list_dir(community_id=cid, server_id=sid, rel_path=path)
+                ).entries
+            )
+            for path in ("folder", "other")
+        }
+
+    at_rest = await names()
+    _seed(
+        uow,
+        _server(
+            community_id=community,
+            server_id=server_id,
+            desired=DesiredState.RUNNING,
+            observed=ObservedState.RUNNING,
+            worker=uuid.uuid4(),
+        ),
+    )
+
+    assert at_rest == await names()
+    assert at_rest == {"folder": ["random.bin"], "other": [".dir"]}
 
 
 async def test_list_dir_running_disconnected_worker_raises_unavailable() -> None:
@@ -3526,9 +3569,6 @@ async def test_rollback_running_is_not_stopped() -> None:
     assert store.rollbacks == []
 
 
-# --- upload: state branching + validation + extraction ---------------------
-
-
 def _stopped_uow(
     community: uuid.UUID, server_id: uuid.UUID, *, game_port: int | None = None
 ) -> FakeUnitOfWork:
@@ -3731,9 +3771,9 @@ _SPOOLED_MEMBER = random.randbytes(3 * 1024 * 1024)
 async def test_upload_reads_its_spool_only_off_the_event_loop(
     filename: str, content: bytes, extract: bool
 ) -> None:
-    # The upload reads the request's spooled part itself (issue #3365): an
-    # extract on the archive pool, a file as the store writes it, every read on
-    # another thread, so a large upload stalls no other request.
+    # The upload reads the request's spooled part itself: an extract on the archive
+    # pool, a file as the store writes it, every read on another thread, so a large
+    # upload stalls no other request.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     use_case = UploadFile(uow=_stopped_uow(community, server_id), file_store=store)
@@ -3754,10 +3794,9 @@ async def test_upload_reads_its_spool_only_off_the_event_loop(
 
 
 async def test_a_fault_reading_the_spool_fails_the_extract() -> None:
-    # The extract reads the request's spool (issue #3365), a file of the API's
-    # own. A fault on any one of its reads fails the upload with that fault, as
-    # a storage fault, and writes nothing. The zip reader's own error handling
-    # took it for an archive that does not read: 422 invalid_archive.
+    # The extract reads the request's spool, a file of the API's own. A fault on any one
+    # of its reads fails the upload with that fault, as a storage fault, and writes
+    # nothing; it is not taken for an archive that does not read (422 invalid_archive).
     community, server_id = uuid.uuid4(), uuid.uuid4()
     filename, archive = "pack.zip", _zip_bytes({"a.txt": b"A", "b/c.txt": b"C"})
     clean = FaultingSpool(archive)
@@ -3788,21 +3827,20 @@ async def test_a_fault_reading_the_spool_fails_the_extract() -> None:
         assert store.writes == [], fault_on
 
 
-class _FullDisk(io.BytesIO):
-    """A temporary file on a full disk: every write fails with ``ENOSPC``."""
+class _FaultyDisk(io.BytesIO):
+    """A temporary file on a faulty disk: every write fails with ``EIO``."""
 
     def write(self, buffer: Buffer, /) -> int:
-        raise OSError(errno.ENOSPC, "No space left on device")
+        raise OSError(errno.EIO, "Input/output error")
 
 
 async def test_a_fault_writing_the_spill_fails_the_extract(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The extract decompresses the members into a temporary file of the API's
-    # own (issue #3365). A fault writing it, a full disk say, fails the upload
-    # with that fault, as a storage fault, and writes nothing: it is no fault of
-    # the archive's.
-    monkeypatch.setattr(tempfile, "TemporaryFile", _FullDisk)
+    # The extract decompresses the members into a temporary file of the API's own. A
+    # fault writing it, but for a full disk, fails the upload with that fault, as a
+    # storage fault, and writes nothing: it is no fault of the archive's.
+    monkeypatch.setattr(tempfile, "TemporaryFile", _FaultyDisk)
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     use_case = UploadFile(uow=_stopped_uow(community, server_id), file_store=store)
@@ -3816,15 +3854,15 @@ async def test_a_fault_writing_the_spill_fails_the_extract(
             content=io.BytesIO(_zip_bytes({"a.txt": b"A"})),
             extract=True,
         )
-    assert raised.value.errno == errno.ENOSPC
+    assert raised.value.errno == errno.EIO
     assert store.writes == []
 
 
 def test_a_spilled_member_reads_nothing_once_the_spill_is_closed() -> None:
-    # A write reads its member on a thread of its own, which runs on past a
-    # cancelled request and so past the spill's close (issue #3365). The
-    # spill's descriptor may name another file by then: the read fails rather
-    # than write that file's bytes into the working set.
+    # A write reads its member on a thread of its own, which runs on past a cancelled
+    # request and so past the spill's close. The spill's descriptor may name another
+    # file by then: the read fails rather than write that file's bytes into the working
+    # set.
     with files.ArchiveSpill() as spill:
         spill.fill(
             "pack.zip",
@@ -3860,9 +3898,9 @@ async def test_upload_extract_zip_slip_entry_is_invalid_path() -> None:
 
 
 async def test_upload_extract_rejection_at_entry_n_writes_nothing() -> None:
-    # The atomic-extraction posture (#269): a mid-archive rejection (here a
-    # zip-slip entry preceded by valid entries) leaves NOTHING written. The
-    # validate-first pass refuses the whole archive before the write pass begins.
+    # A mid-archive rejection (here a zip-slip entry preceded by valid entries) leaves
+    # NOTHING written: the validate-first pass refuses the whole archive before the
+    # write pass begins.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     use_case = UploadFile(uow=_stopped_uow(community, server_id), file_store=store)
@@ -3927,8 +3965,8 @@ async def test_upload_extract_size_cap_rejection_writes_nothing() -> None:
 
 
 async def test_upload_extract_entry_count_cap_rejection_writes_nothing() -> None:
-    # An entry-count cap breach must leave nothing written: the validate-first
-    # pass counts the whole archive before the write pass churns N versioned writes.
+    # An entry-count cap breach must leave nothing written: the validate-first pass
+    # counts the whole archive before the write pass begins.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     use_case = UploadFile(
@@ -3976,8 +4014,8 @@ async def test_upload_extract_zip_symlink_entry_is_invalid_path() -> None:
 async def test_upload_extract_over_size_cap_is_too_large() -> None:
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
-    # Inject a tiny cap so the fixture stays small: deflating hundreds of MiB to
-    # get past the production cap is CPU-bound and slow (#3755).
+    # Inject a tiny cap so the fixture stays small: deflating hundreds of MiB to get
+    # past the production cap is CPU-bound and slow.
     cap = 1024 * 1024
     use_case = UploadFile(
         uow=_stopped_uow(community, server_id),
@@ -4008,8 +4046,8 @@ async def test_upload_extract_over_size_cap_is_too_large() -> None:
 
 
 async def test_upload_extract_tar_over_size_cap_is_too_large() -> None:
-    # The tar.gz twin of the zip test above: each member alone is under the
-    # injected cap, so only the running total across members trips it (#3760).
+    # The tar.gz twin of the zip test above: each member alone is under the injected
+    # cap, so only the running total across members trips it.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     cap = 1024 * 1024
@@ -4069,8 +4107,7 @@ async def test_upload_extract_single_entry_bomb_aborts_mid_decompression() -> No
 def _zeros_zip(name: str, method: int) -> bytes:
     """A zip whose one member, ``name``, is 64 MiB of zeros compressed in ``method``.
 
-    Written 1 MiB at a time. The bzip2 zip is under 300 bytes, the LZMA zip about
-    10 KB (issue #4993).
+    Written 1 MiB at a time. The bzip2 zip is under 300 bytes, the LZMA zip about 10 KB.
     """
 
     buf = io.BytesIO()
@@ -4080,7 +4117,7 @@ def _zeros_zip(name: str, method: int) -> bytes:
     return buf.getvalue()
 
 
-# The methods ``zipfile`` inflates with no limit on one read (issue #4993).
+# The methods ``zipfile`` inflates with no limit on one read.
 _INFLATING_METHODS = [
     pytest.param(zipfile.ZIP_BZIP2, id="bzip2"),
     pytest.param(zipfile.ZIP_LZMA, id="lzma"),
@@ -4091,8 +4128,8 @@ _INFLATING_METHODS = [
 def test_validate_archive_reads_a_bzip2_or_lzma_member_in_bounded_memory(
     method: int,
 ) -> None:
-    # One read of a bzip2 or LZMA member inflated all of it: this 64 MiB member
-    # peaked at 141 and 149 MiB (issue #4993).
+    # One plain read of a bzip2 or LZMA member inflates all of it, here 64 MiB, so the
+    # validation must feed the decompressor in bounded pieces.
     content = io.BytesIO(_zeros_zip("big.bin", method))
 
     tracemalloc.start()
@@ -4176,8 +4213,8 @@ async def test_upload_extract_tar_gnu_sparse_bomb_is_too_large() -> None:
 
 
 async def test_upload_extract_over_entry_count_cap_is_too_large() -> None:
-    # Many tiny members: each stays well under the size cap, but the count cap
-    # rejects the archive before it can churn N versioned writes.
+    # Many tiny members: each stays well under the size cap, but the count cap rejects
+    # the archive.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     use_case = UploadFile(
@@ -4194,6 +4231,46 @@ async def test_upload_extract_over_entry_count_cap_is_too_large() -> None:
             dir_path=".",
             filename="many.zip",
             content=io.BytesIO(archive),
+            extract=True,
+        )
+
+
+@pytest.mark.parametrize(
+    ("records", "extra"),
+    [
+        pytest.param(6, 0, id="more-records-than-the-cap"),
+        pytest.param(5, 2048, id="larger-than-the-cap-admits"),
+    ],
+)
+async def test_upload_extract_refuses_a_zip_directory_before_opening_it(
+    records: int, extra: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Opening a zip builds an entry for each record in its directory. This one is only
+    # a directory, whose end record declares one entry.
+    record = (
+        struct.pack("<4s24xHHH12x", b"PK\x01\x02", 1, extra, 0) + b"a" + b"x" * extra
+    )
+    directory = record * records
+    end = struct.pack("<4s4xHHLLH", b"PK\x05\x06", 1, 1, len(directory), 0, 0)
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    use_case = UploadFile(
+        uow=_stopped_uow(community, server_id),
+        file_store=FakeFileStore(),
+        max_entries=5,
+    )
+
+    def opened(*args: object, **kwargs: object) -> NoReturn:
+        raise AssertionError("ZipFile parsed the directory before the cap")
+
+    monkeypatch.setattr(zipfile, "ZipFile", opened)
+
+    with pytest.raises(ArchiveTooLargeError):
+        await use_case(
+            community_id=CommunityId(community),
+            server_id=ServerId(server_id),
+            dir_path=".",
+            filename="directory.zip",
+            content=io.BytesIO(directory + end),
             extract=True,
         )
 
@@ -4223,8 +4300,8 @@ async def test_upload_extract_tar_over_entry_count_cap_is_too_large() -> None:
 async def test_upload_extract_counts_what_tarfile_reads_outside_member_data(
     build: Callable[[], bytes],
 ) -> None:
-    # Skipped sparse data, PAX data and a GNU long name are decompressed as much
-    # as member data is, so they count toward the same cap (issue #3810).
+    # Skipped sparse data, PAX data and a GNU long name are decompressed as much as
+    # member data is, so they count toward the same cap.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     use_case = UploadFile(
@@ -4251,9 +4328,9 @@ async def test_upload_extract_counts_what_tarfile_reads_outside_member_data(
 async def test_upload_extract_refuses_extended_headers_over_the_budget(
     build: Callable[[], bytes],
 ) -> None:
-    # tarfile holds an extended header's data whole, so what the walk reads
-    # between two members is bounded (issue #3810). The caps are the production
-    # ones: only that bound can refuse this archive.
+    # tarfile holds an extended header's data whole, so what the walk reads between two
+    # members is bounded. The caps are the production ones: only that bound can refuse
+    # this archive.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     use_case = UploadFile(uow=_stopped_uow(community, server_id), file_store=store)
@@ -4275,9 +4352,9 @@ async def test_upload_extract_refuses_extended_headers_over_the_budget(
 async def test_upload_extract_refuses_members_that_hold_too_much(
     build: Callable[[], bytes], detail: str
 ) -> None:
-    # tarfile keeps every member, with its names and a copy of the global PAX
-    # records, so what they hold is bounded (issue #3810). The caps are the
-    # production ones: only that bound can refuse this archive.
+    # A member tarfile reads holds its names and a copy of the global PAX records, so
+    # what members hold is bounded. The caps are the production ones: only that bound
+    # can refuse this archive.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     use_case = UploadFile(uow=_stopped_uow(community, server_id), file_store=store)
@@ -4299,8 +4376,8 @@ async def test_upload_extract_refuses_members_that_hold_too_much(
 async def test_upload_extract_refuses_a_chain_of_extended_headers(
     build: Callable[[], bytes],
 ) -> None:
-    # tarfile recurses once per extended header, so a long chain of them raised
-    # RecursionError, a 500 (issue #3810).
+    # tarfile recurses once per extended header, so a long chain of them would raise
+    # RecursionError.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     use_case = UploadFile(uow=_stopped_uow(community, server_id), file_store=store)
@@ -4340,9 +4417,9 @@ async def test_upload_extract_refuses_a_chain_of_extended_headers(
 async def test_upload_extract_refuses_an_unreadable_sparse_header(
     archive: bytes,
 ) -> None:
-    # The upload reads member headers as the storage walks do (issue #3828): a
-    # tar cut inside an old GNU sparse extension block raised IndexError, a
-    # 500, and a sparse header no file can have was extracted.
+    # The upload reads member headers as the storage walks do, so a tar cut inside an
+    # old GNU sparse extension block, which tarfile meets with IndexError, and a sparse
+    # header no file can have are both refused.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     use_case = UploadFile(uow=_stopped_uow(community, server_id), file_store=store)
@@ -4391,10 +4468,10 @@ async def test_upload_extract_holds_a_tar_gz_to_its_cap_to_the_byte(
 
 
 async def test_upload_extract_tar_that_seeks_back_writes_nothing() -> None:
-    # A seek back would decompress the stream again from its start, once per
-    # sparse member here, so it is refused (issues #3798, #3810). The caps are
-    # the production ones. The refusal is EndCheckedReader's: a walk that read
-    # on from where it did not seek back would be refused too, later.
+    # A seek back would decompress the stream again from its start, once per sparse
+    # member here, so it is refused. The caps are the production ones. The refusal is
+    # EndCheckedReader's: a walk that read on from where it did not seek back would be
+    # refused too, later.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     use_case = UploadFile(uow=_stopped_uow(community, server_id), file_store=store)
@@ -4423,8 +4500,8 @@ async def test_upload_extract_tar_that_seeks_back_writes_nothing() -> None:
 async def test_upload_extract_counts_directory_members_toward_the_entry_cap(
     filename: str, archive: bytes
 ) -> None:
-    # A directory member carries no bytes and is not written, but it is a member
-    # all the same, so it counts toward the entry cap (issues #3810, #3841).
+    # A directory member carries no bytes, but it is a member all the same, so it counts
+    # toward the entry cap.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     use_case = UploadFile(
@@ -4444,10 +4521,9 @@ async def test_upload_extract_counts_directory_members_toward_the_entry_cap(
 
 
 async def test_upload_extract_tar_keeps_no_member_it_walked_past() -> None:
-    # ``tarfile`` keeps every member it reads, with its PAX records, unless it
-    # is opened not to (issue #3931). 500 members holding 30 MiB of PAX
-    # comments, 7.5 Mi characters within the door's limits, are walked one
-    # member at a time, in under 12 MiB.
+    # ``tarfile`` keeps every member it reads, with its PAX records, unless it is opened
+    # not to. 500 members holding 30 MiB of PAX comments, within the door's limits, are
+    # walked one member at a time, in under 12 MiB.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     use_case = UploadFile(uow=_stopped_uow(community, server_id), file_store=store)
@@ -4512,8 +4588,6 @@ async def test_upload_extract_unknown_archive_type_is_invalid_path() -> None:
         )
 
 
-# --- an archive that does not read back (issue #3769) -----------------------
-#
 # Each fixture's bytes do not read back as the archive its filename names. Where
 # the reader gets past a first member before it fails, that member is intact, so
 # "nothing written" is not vacuous: an extraction that wrote as it read would
@@ -4619,8 +4693,8 @@ def _pax_tar_bytes(members: dict[str, bytes], **pax_headers: str) -> bytes:
 def _tar_gz_with_a_bad_sparse_field() -> bytes:
     """A gzip tar whose PAX ``GNU.sparse.size`` (a GNU sparse field) is not a number.
 
-    ``tarfile`` converts it with a bare ``int()``, so it fails as ``ValueError``,
-    which the header read reports as ``ReadError`` (issue #3828).
+    ``tarfile`` converts it with a bare ``int()``, so it fails as ``ValueError``, which
+    the header read reports as ``ReadError``.
     """
 
     return gzip.compress(_pax_tar_bytes({"a.txt": b"A"}, **{"GNU.sparse.size": "x"}))
@@ -4655,13 +4729,11 @@ _ZIP = _compressed_zip({"a.txt": b"A", "b.txt": _PAYLOAD})
 _TAR_GZ = _tar_gz_bytes({"a.txt": b"A", "b.txt": _PAYLOAD})
 _GARBAGE = b"not an archive " * 256
 
-# --- damage only a read to the gzip end finds (issue #3778) -----------------
-#
-# ``tarfile`` stops at the tar end-of-archive marker, so it never reads the gzip
-# trailer (CRC32 and ISIZE), and it reads a header that does not parse, past the
-# first, as that marker. Every archive below read "successfully" before: damage
-# only the trailer check catches, a member list cut short, or bytes restore
-# never reads. ``b.txt``'s header is the third record, after ``a.txt``'s header
+# ``tarfile`` stops at the tar end-of-archive marker, so it never reads the gzip trailer
+# (CRC32 and ISIZE), and it reads a header that does not parse, past the first, as that
+# marker. So ``tarfile`` alone reads every archive below without an error, for all the
+# damage: damage only the trailer check catches, a member list cut short, or bytes
+# restore never reads. ``b.txt``'s header is the third record, after ``a.txt``'s header
 # and its one data record; its 64 KiB of data fill whole records.
 
 _RAW_TAR = _pax_tar_bytes({"a.txt": b"A", "b.txt": _PAYLOAD})
@@ -4757,9 +4829,9 @@ _UNREADABLE_ARCHIVES = [
 ]
 
 
-# What each archive's reader raises, by its id (issue #3793), so that a fixture
-# drifting to another failure, of a sibling member or of another layer, no
-# longer passes for its own. A message is pinned only where it is the project's.
+# What each archive's reader raises, by its id, so that a fixture drifting to another
+# failure, of a sibling member or of another layer, does not pass for its own. A message
+# is pinned only where it is the project's.
 _END_MARKER = "the archive does not end at its end-of-archive marker"
 _CUT_GZIP = "the gzip stream ended before the end of a member"
 _UNREADABLE_ARCHIVE_CAUSES: dict[str, tuple[type[Exception], str]] = {
@@ -4877,7 +4949,7 @@ async def test_upload_extract_counts_the_zeros_past_the_end_marker_toward_the_ca
     None
 ):
     # The read on to the gzip end decompresses whatever follows the end-of-archive
-    # marker, so it counts toward the same cap as member data (issue #3778).
+    # marker, so it counts toward the same cap as member data.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     use_case = UploadFile(
         uow=_stopped_uow(community, server_id),
@@ -4898,8 +4970,6 @@ async def test_upload_extract_counts_the_zeros_past_the_end_marker_toward_the_ca
         )
 
 
-# --- a tar.gz from each producer reads to its gzip end (issue #3778) --------
-#
 # The read on past the end-of-archive marker takes only zeros, so it must not
 # refuse what real producers write there: two zero blocks, then zeros up to the
 # producer's record size (none at all with GNU tar's ``-b 1``).
@@ -4980,12 +5050,11 @@ async def test_upload_extract_writes_every_member_of_a_tar_gz_from_each_producer
     assert dict(store.writes) == _PRODUCED
 
 
-# What the gzip layer accepts and refuses at every gzip read site (issues #3835,
-# #3847). Some are over the request-body limit of the route tests, which share
-# the lists above.
+# What the gzip layer accepts and refuses. Some are over the request-body limit of the
+# route tests, which share the lists above.
 _GZIP_ACCEPTED = gzip_shapes.accepted(_pax_tar_bytes(_PRODUCED))
 _GZIP_REFUSED = gzip_shapes.refused(_pax_tar_bytes(_PRODUCED))
-# The member cap is named, as the header limits are (issue #3918).
+# The member cap is named, as the header limits are.
 _GZIP_REFUSAL = {"over-the-member-cap": "more than 10000 gzip members"}
 
 
@@ -5032,9 +5101,6 @@ async def test_upload_extract_of_a_gzip_stream_the_layer_refuses_writes_nothing(
     assert store.writes == []
 
 
-# --- download: state branching + file vs dir -------------------------------
-
-
 async def test_download_file_stream_at_rest() -> None:
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
@@ -5051,9 +5117,7 @@ async def test_download_file_stream_at_rest() -> None:
 
 
 async def test_download_file_stream_is_chunked_for_a_multi_chunk_file() -> None:
-    # A file larger than the seam's chunk surfaces as multiple bounded yields
-    # (the bounded-memory posture, issue #265): spy that more than one chunk
-    # flows for a multi-chunk file.
+    # A file larger than the seam's chunk surfaces as multiple bounded yields.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.files["world/region.mca"] = b"abcdefghijklmnop"  # > the fake's 4-byte chunk
@@ -5101,11 +5165,8 @@ async def test_download_running_is_unsettled() -> None:
 async def test_download_dir_zip_at_rest() -> None:
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
-    # The directory this asks for, seeded (issue #2976) -- against production an
-    # unseeded one is a 404 -- and populated, with a sibling outside it, so what
-    # the test reads back is the archive of THAT subtree. It used to assert the
-    # fake's placeholder ``b"zip-bytes"``, which pinned the fake rather than a
-    # download (issue #3091).
+    # A sibling outside the requested directory, so what the test reads back is the
+    # archive of THAT subtree.
     store.dirs["world"] = [FileEntry(name="level.dat", kind=FileEntryKind.FILE, size=5)]
     store.files["world/level.dat"] = b"level"
     store.files["server.properties"] = b"motd=hi"
@@ -5147,9 +5208,6 @@ async def test_download_is_dir_false_for_file() -> None:
         server_id=ServerId(server_id),
         rel_path="server.properties",
     )
-
-
-# --- delete (file / directory, issue #259) ---------------------------------
 
 
 async def test_delete_file_at_rest_removes_file() -> None:
@@ -5224,14 +5282,14 @@ async def test_delete_running_is_unsettled() -> None:
 
 
 async def test_delete_leaf_symlink_dispatches_to_delete_file() -> None:
-    """A leaf link's ``_path_is_dir`` probe refuses; DELETE routes it to a file
-    delete anyway (issue #2429).
+    """A leaf link's ``_path_is_dir`` probe refuses; DELETE routes it to a file delete
+    anyway.
 
-    The listing shows the link, so the delete button must remove it. The probe
-    that tells file from directory raises ``symlink_refused`` on a leaf link
-    (post #2432), so DELETE treats that as "not a directory" and dispatches to
-    ``delete_file``, which unlinks the dirent -- rather than propagating the 422
-    that leaves a now-visible broken link undeletable.
+    The listing shows the link, so the delete button must remove it. The probe that
+    tells file from directory raises ``symlink_refused`` on a leaf link, so DELETE
+    treats that as "not a directory" and dispatches to ``delete_file``, which unlinks
+    the dirent -- rather than propagating the 422 that would leave a visible broken link
+    undeletable.
     """
 
     community, server_id = uuid.uuid4(), uuid.uuid4()
@@ -5252,9 +5310,9 @@ async def test_delete_leaf_symlink_dispatches_to_delete_file() -> None:
 async def test_delete_through_an_intermediate_symlink_still_refuses() -> None:
     """The delete dispatch does not defeat the adapter's intermediate refusal.
 
-    Routing a leaf link to ``delete_file`` must not turn a path that resolves
-    THROUGH a link into a delete: the adapter still refuses it (#2432), so the
-    422 propagates rather than a spurious 204 (issue #2429).
+    Routing a leaf link to ``delete_file`` must not turn a path that resolves THROUGH a
+    link into a delete: the adapter still refuses it, so the 422 propagates rather than
+    a spurious 204.
     """
 
     community, server_id = uuid.uuid4(), uuid.uuid4()
@@ -5273,16 +5331,15 @@ async def test_delete_through_an_intermediate_symlink_still_refuses() -> None:
 
 
 async def test_delete_of_a_symlink_loop_is_still_not_found() -> None:
-    """A self-looping link stays a 404, and stays on disk (issue #2817).
+    """A self-looping link is a 404, and stays on disk.
 
-    Every other link shape is REFUSED by the listing, so the file-vs-directory
-    probe never has to decide about it. A loop is the exception: the adapter's
-    resolve leaves it literal, so nothing raises the symlink refusal and ELOOP
-    lands in the "nothing listable/readable here" errno sets — the probe's miss
-    branch runs, and what it asks there decides the answer. Asking whether the
-    NAME is occupied says yes (a link occupies its name, #2426) and would delete
-    the dirent; asking for the file's first byte, as a read does, keeps the 404
-    this has always returned.
+    Every other link shape is REFUSED by the listing, so the file-vs-directory probe
+    never has to decide about it. A loop is the exception: the adapter's resolve leaves
+    it literal, so nothing raises the symlink refusal and ELOOP lands in the "nothing
+    listable/readable here" errno sets — the probe's miss branch runs, and what it asks
+    there decides the answer. Asking whether the NAME is occupied says yes (a link
+    occupies its name) and would delete the dirent; asking for the file's first byte, as
+    a read does, answers the 404.
     """
 
     community, server_id = uuid.uuid4(), uuid.uuid4()
@@ -5301,7 +5358,7 @@ async def test_delete_of_a_symlink_loop_is_still_not_found() -> None:
 
 
 async def test_rename_of_a_symlink_loop_source_is_still_not_found() -> None:
-    """The rename side of the same path (issue #2817).
+    """The rename side of the same path.
 
     Resolving the loop as "a file" hands it to ``rename_file``, whose own resolve
     refuses a leaf link — turning the 404 into a 422 ``symlink_refused``. The
@@ -5323,14 +5380,13 @@ async def test_rename_of_a_symlink_loop_source_is_still_not_found() -> None:
 
 
 class _BodyReadTrapFileStore(FakeFileStore):
-    """Fails if a file's BODY is read to answer file-vs-directory (issue #2817).
+    """Fails if a file's BODY is read to answer file-vs-directory.
 
-    The probe confirmed a non-directory by reading the whole object back, so a
-    delete or rename of a multi-GiB file pulled all of it into memory before
-    doing anything with it. Opening the stream is not the problem — locating the
-    file is what answers the question, and one chunk is what that costs — so the
-    trap allows exactly one chunk and fails on the second. Both the whole-bytes
-    seam and a stream drained past its first chunk redden.
+    A probe that read the whole object back would pull a multi-GiB file into memory
+    before a delete or rename did anything with it. Opening the stream is not the
+    problem — locating the file is what answers the question, and one chunk is what that
+    costs — so the trap allows exactly one chunk and fails on the second. Both the
+    whole-bytes seam and a stream drained past its first chunk redden.
     """
 
     async def read_file(
@@ -5378,9 +5434,6 @@ async def test_delete_file_resolves_its_kind_without_reading_the_body() -> None:
     assert store.deleted_files == ["world/region.mca"]
 
 
-# --- mkdir (issue #259) ----------------------------------------------------
-
-
 async def test_make_dir_at_rest_creates_directory() -> None:
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
@@ -5424,7 +5477,7 @@ async def test_make_dir_running_is_unsettled() -> None:
 
 @pytest.mark.parametrize("path", [".", ""])
 async def test_make_dir_root_path_is_invalid(path: str) -> None:
-    """make_dir on the root path ('.' or '') is 422: the root always exists (#1944)."""
+    """make_dir on the root path ('.' or '') is 422: the root always exists."""
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     use_case = MakeDir(uow=_stopped_uow(community, server_id), file_store=store)
@@ -5436,9 +5489,6 @@ async def test_make_dir_root_path_is_invalid(path: str) -> None:
             rel_path=path,
         )
     assert store.made_dirs == []
-
-
-# --- rename (issue #259) ---------------------------------------------------
 
 
 async def test_rename_at_rest_moves_file() -> None:
@@ -5453,7 +5503,6 @@ async def test_rename_at_rest_moves_file() -> None:
         from_path="old.txt",
         to_path="new.txt",
     )
-    # Atomic rename via rename_file: dest present, source gone, no version capture.
     assert store.files.get("new.txt") == b"payload"
     assert "old.txt" not in store.files
 
@@ -5539,12 +5588,9 @@ async def test_rename_running_is_unsettled() -> None:
 
 
 def test_rename_docstring_notes_atomic_rename() -> None:
-    # File rename delegates to rename_file which is atomic (issue #1164).
+    # File rename delegates to rename_file, which is atomic.
     doc = RenameFile.__doc__ or ""
     assert "atomic" in doc.lower()
-
-
-# --- directory rename (issue #1191) ----------------------------------------
 
 
 async def test_rename_dir_at_rest_moves_directory() -> None:
@@ -5563,7 +5609,6 @@ async def test_rename_dir_at_rest_moves_directory() -> None:
         to_path="world",
     )
     assert store.renamed_dirs == [("old_world", "world")]
-    # File path was not touched — directory rename delegates to rename_dir.
     assert store.deleted_files == []
 
 
@@ -5614,9 +5659,6 @@ async def test_rename_dir_self_is_noop() -> None:
     )
     assert store.renamed_dirs == []
     assert store.deleted_files == []
-
-
-# --- search (name / content, issue #259) -----------------------------------
 
 
 def _search_store() -> FakeFileStore:
@@ -5725,11 +5767,10 @@ async def test_search_content_skips_oversized_file_without_reading_it() -> None:
 async def test_search_content_skips_a_listed_file_it_cannot_read() -> None:
     """One unreadable entry is skipped, not allowed to abort the whole search.
 
-    A listing describes every dirent, including ones no read will serve: a file
-    deleted between the listing and its read is the miss this pins (a dangling
-    symlink is listed too, but its read is the refusal — issue #2432 — which the
-    fs-backed tests cover). Failing the search over one such entry would cost the
-    operator every other match.
+    A listing describes every dirent, including ones no read will serve: a file deleted
+    between the listing and its read is the miss this pins (a dangling symlink is listed
+    too, but its read is the refusal, which the fs-backed tests cover). Failing the
+    search over one such entry would cost the operator every other match.
     """
 
     community, server_id = uuid.uuid4(), uuid.uuid4()
@@ -5775,10 +5816,8 @@ class _VanishingDirFileStore(FakeFileStore):
 async def test_search_skips_a_subdirectory_that_vanishes_mid_walk() -> None:
     """A subdirectory deleted mid-walk is skipped, not allowed to abort the search.
 
-    A search is a read-only pass over a live working set, so a directory going
-    away while it runs is ordinary. Losing every other match because one
-    subdirectory was deleted between its parent's listing and the descent into
-    it would be a bad trade.
+    A subdirectory can be deleted between its parent's listing and the descent into it,
+    and failing the search over it would cost the operator every other match.
     """
 
     community, server_id = uuid.uuid4(), uuid.uuid4()
@@ -5844,11 +5883,10 @@ async def test_search_surfaces_a_subdirectory_it_cannot_list() -> None:
 
 
 async def test_search_skips_a_subdirectory_whose_listing_is_refused() -> None:
-    """A listing refused as a traversal is skipped like the vanished one (#2427).
+    """A listing refused as a traversal is skipped like the vanished one.
 
-    A listed directory that has become a link out of the working set is refused
-    rather than missed, and losing every other match over one such entry is the
-    same bad trade. The zip walk treats it identically.
+    A listed directory that has become a link out of the working set is refused rather
+    than missed. The zip walk treats it identically.
     """
 
     class _EscapingDirFileStore(FakeFileStore):
@@ -5884,17 +5922,12 @@ async def test_search_skips_a_subdirectory_whose_listing_is_refused() -> None:
 
 
 async def test_search_by_name_returns_a_dirent_no_download_can_fetch() -> None:
-    """A name hit is a dirent, including one that names nothing fetchable (#2438).
+    """A name hit is a dirent, including one that names nothing fetchable.
 
-    A directory listing describes every child it found (#2418) and the name
-    branch reports what the listing reports, so the file browser shows these
-    entries too. Fetching such a hit gets what fetching it from the browser
-    gets — the read seam's refusal, which decides containment first, on the
-    resolved target: a link resolving outside the working set is an escape
-    (422) even when its target does not exist, and one resolving inside is the
-    modelled miss (404) whether it dangles or names a real file. Dropping them
-    here would leave the search and the listing disagreeing about the same
-    tree, so they are returned.
+    A directory listing describes every child it found and the name branch reports what
+    the listing reports, so the file browser shows these entries too. Fetching such a
+    hit gets what fetching it from the browser gets. Dropping them here would leave the
+    search and the listing disagreeing about the same tree, so they are returned.
     """
 
     class _RefusingLeafFileStore(FakeFileStore):
@@ -5919,11 +5952,9 @@ async def test_search_by_name_returns_a_dirent_no_download_can_fetch() -> None:
     store = _RefusingLeafFileStore()
     store.dirs["."] = [FileEntry(name="config", kind=FileEntryKind.DIRECTORY, size=0)]
     store.dirs["config"] = [
-        # A link resolving outside the working set: listed, but its read is
-        # refused as an escape.
+        # Listed, but its read is refused, as a link out of the working set is.
         FileEntry(name="outside.txt", kind=FileEntryKind.FILE, size=9),
-        # A link resolving inside it: listed, but nothing readable is behind
-        # the dirent, so its read is the modelled miss.
+        # Listed, but its read is the miss, as a member deleted since the listing is.
         FileEntry(name="dangling.txt", kind=FileEntryKind.FILE, size=7),
     ]
     use_case = SearchFiles(uow=_stopped_uow(community, server_id), file_store=store)
@@ -5963,7 +5994,44 @@ async def test_search_content_aggregate_scan_cap_sets_truncated() -> None:
     # No matches, but the scan stopped at the aggregate cap -> truncated.
     assert result.paths == []
     assert result.truncated is True
+    assert result.stopped_by == "files"
     assert len(store.read_paths) == 3
+
+
+class _HangingReadFileStore(FakeFileStore):
+    """Answers the reads up to ``b.txt``, whose read never ends."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.dirs["."] = [
+            FileEntry(name=name, kind=FileEntryKind.FILE, size=1)
+            for name in ("a.txt", "b.txt")
+        ]
+        self.files["a.txt"] = b"x"
+
+    async def read_file(self, *, rel_path: str, **kwargs: Any) -> bytes:
+        if rel_path == "b.txt":
+            await asyncio.Event().wait()
+        return await super().read_file(rel_path=rel_path, **kwargs)
+
+
+async def test_a_search_past_its_time_returns_what_it_found() -> None:
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    use_case = SearchFiles(
+        uow=_stopped_uow(community, server_id),
+        file_store=_HangingReadFileStore(),
+        max_seconds=0.05,
+    )
+
+    result = await use_case(
+        community_id=CommunityId(community),
+        server_id=ServerId(server_id),
+        query="x",
+        by="content",
+        max_results=100,
+    )
+
+    assert (result.paths, result.stopped_by) == (["a.txt"], "time")
 
 
 def test_max_search_scanned_is_ten_thousand() -> None:
@@ -5985,6 +6053,28 @@ async def test_search_bounds_results_and_sets_truncated() -> None:
     )
     assert len(result.paths) == 2
     assert result.truncated is True
+    assert result.stopped_by == "results"
+
+
+async def test_a_search_full_at_the_scan_cap_names_the_scan_cap() -> None:
+    # Two matches fill the results, and the cap of two files ends the search before a
+    # third match shows that there are more.
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    use_case = SearchFiles(
+        uow=_stopped_uow(community, server_id),
+        file_store=_search_store(),
+        max_scanned=2,
+    )
+
+    result = await use_case(
+        community_id=CommunityId(community),
+        server_id=ServerId(server_id),
+        query="",
+        by="name",
+        max_results=2,
+    )
+
+    assert (len(result.paths), result.stopped_by) == (2, "files")
 
 
 async def test_search_caps_max_results_at_ceiling() -> None:
@@ -6004,6 +6094,7 @@ async def test_search_caps_max_results_at_ceiling() -> None:
     )
     assert len(result.paths) == 3
     assert result.truncated is False
+    assert result.stopped_by is None
 
 
 async def test_search_invalid_by_is_invalid_path() -> None:
@@ -6038,15 +6129,12 @@ async def test_search_running_is_unsettled() -> None:
         )
 
 
-# --- platform-managed keys on the sibling write paths (issue #2809) --------
-#
-# The PUT guard (#2623) is not the only door to the root ``server.properties``:
-# a delete destroys ``rcon.password``, a rename removes it (or publishes
-# arbitrary content under the name), an upload overwrites the file directly or
-# through an archive member, and a rollback reinstates a stale ``server-port``.
-# Every one of them is the same invariant -- no files-API path CHANGES a key the
-# platform owns -- so each is guarded against the authoritative copy, and an
-# operation that leaves those keys byte-identical still goes through.
+# The PUT guard is not the only door to the root ``server.properties``: a delete
+# destroys the port and RCON lines, a rename removes them (or publishes arbitrary
+# content under the name), an upload overwrites the file directly or through an archive
+# member, and a rollback can reinstate a stale ``server-port``. Each is guarded against
+# the authoritative copy: it must leave the platform's keys as they are, but for
+# ``rcon.password``, which is not compared at rest.
 
 
 _KEYS_FREE_PROPS = b"motd=hi\nmax-players=20\n"
@@ -6070,8 +6158,8 @@ async def test_delete_root_properties_with_platform_keys_is_refused() -> None:
 
 
 async def test_delete_keys_free_root_properties_is_allowed() -> None:
-    # The invariant is "no write path changes a platform-managed key", not a ban
-    # on the filename: a file carrying none of them is ordinary user data.
+    # The guard is on the platform-managed keys, not on the filename: a file carrying
+    # none of them is ordinary user data.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.files["server.properties"] = _KEYS_FREE_PROPS
@@ -6152,10 +6240,9 @@ async def test_rename_keys_free_root_properties_away_is_allowed() -> None:
 
 
 async def test_rename_onto_root_properties_publishing_keys_is_refused() -> None:
-    # delete-then-rename would otherwise be a complete PUT-guard bypass: the
-    # destination is absent (never-clobber 409s an occupied one), so the source
-    # bytes are compared against an empty baseline and any platform key in them
-    # is an addition.
+    # delete-then-rename would otherwise bypass the PUT guard: the destination is absent
+    # (never-clobber 409s an occupied one), so the source bytes are compared against an
+    # empty baseline and any compared platform key in them is an addition.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.files["staged.properties"] = _CURRENT_PROPS
@@ -6189,8 +6276,7 @@ async def test_rename_onto_root_properties_with_keys_free_source_is_allowed() ->
 
 
 async def test_rename_onto_root_properties_over_the_edit_cap_is_too_large() -> None:
-    # A legitimate server.properties cannot exceed the PUT cap, so an oversized
-    # source is refused (413) rather than compared.
+    # An oversized source is refused (413) rather than compared, as the PUT refuses one.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.files["huge.bin"] = b"x" * (MAX_EDIT_BYTES + 1)
@@ -6246,8 +6332,8 @@ async def test_upload_root_properties_leaving_keys_identical_is_allowed() -> Non
 
 
 async def test_upload_extract_offending_properties_member_writes_nothing() -> None:
-    # The member is guarded in the pre-write scan, so a refusal leaves the whole
-    # archive unwritten (the #269 atomicity posture).
+    # The member is guarded in the pre-write scan, so a refusal leaves the whole archive
+    # unwritten.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.files["server.properties"] = _CURRENT_PROPS
@@ -6295,8 +6381,8 @@ async def test_upload_extract_into_a_subdir_leaves_the_root_file_unguarded() -> 
 
 
 async def test_rollback_root_properties_changing_a_platform_key_is_refused() -> None:
-    # A stale version reinstates the port/password the platform has since moved
-    # on from, so rollback is a write like any other.
+    # A stale version would reinstate a port the platform has since moved on from, so
+    # rollback is guarded like any other write.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.files["server.properties"] = _CURRENT_PROPS
@@ -6317,10 +6403,52 @@ async def test_rollback_root_properties_changing_a_platform_key_is_refused() -> 
     assert store.rollbacks == []
 
 
+# What vanilla leaves of _CURRENT_PROPS at its first start, without most of the user's
+# keys: every key it knows, with its default where the file had none.
+_VANILLA_PROPS = (
+    b"#Minecraft server properties\n#Sat Dec 26 03:37:04 UTC 2026\n"
+    b"enable-rcon=true\nlevel-type=minecraft\\:normal\nmotd=hi\n"
+    b"rcon.password=tok\nrcon.port=25575\nrequire-resource-pack=false\n"
+    b"resource-pack=\nresource-pack-id=\nresource-pack-prompt=\n"
+    b"resource-pack-sha1=\nserver-port=25565\n"
+)
+
+
+async def test_rollback_past_the_first_start_is_allowed() -> None:
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    store = FakeFileStore()
+    store.files["server.properties"] = _VANILLA_PROPS
+    store.versions["server.properties"] = ["v1"]
+    store.version_bytes[("server.properties", "v1")] = _CURRENT_PROPS
+    use_case = RollbackFile(uow=_stopped_uow(community, server_id), file_store=store)
+
+    await use_case(
+        community_id=CommunityId(community),
+        server_id=ServerId(server_id),
+        rel_path="server.properties",
+        version_id="v1",
+    )
+    assert store.rollbacks == [("server.properties", "v1")]
+
+
+async def test_write_of_vanillas_own_properties_is_allowed() -> None:
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    use_case, store, _ = _props_writer(
+        community=community, server_id=server_id, current=_CURRENT_PROPS
+    )
+    await use_case(
+        community_id=CommunityId(community),
+        server_id=ServerId(server_id),
+        rel_path="server.properties",
+        content=_VANILLA_PROPS,
+    )
+    assert store.writes == [("server.properties", _VANILLA_PROPS)]
+
+
 async def test_rollback_root_properties_with_another_rcon_password_is_allowed() -> None:
-    # Every start writes a fresh password (issue #4769), so each version retained
-    # before the last start holds an older one. At rest that value is dead: the
-    # next start replaces it, so it does not block the rollback.
+    # Each start of a server with a port writes a fresh password, so a version retained
+    # before the last start holds an older one. The comparison leaves the password out
+    # at rest, so it does not block the rollback.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.files["server.properties"] = _CURRENT_PROPS
@@ -6361,9 +6489,9 @@ async def test_rollback_root_properties_differing_only_in_user_keys_is_allowed()
 
 
 async def test_upload_oversized_root_properties_is_too_large() -> None:
-    # The comparison is a full parse of the whole body, so an upload-sized
-    # (512 MiB) body must never reach it: the file the PUT caps at
-    # MAX_EDIT_BYTES is capped identically on every other door.
+    # The comparison is a full parse of the whole body, so an upload-sized (512 MiB)
+    # body must never reach it: the MAX_EDIT_BYTES cap the PUT puts on the file holds on
+    # every other door.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.files["server.properties"] = _CURRENT_PROPS
@@ -6382,8 +6510,8 @@ async def test_upload_oversized_root_properties_is_too_large() -> None:
 
 
 async def test_upload_extract_oversized_properties_member_writes_nothing() -> None:
-    # Same cap for an archive member, and in the pre-write scan, so the refusal
-    # still leaves the whole archive unwritten (issue #269).
+    # Same cap for an archive member, and in the pre-write scan, so the refusal still
+    # leaves the whole archive unwritten.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.files["server.properties"] = _CURRENT_PROPS
@@ -6424,10 +6552,9 @@ async def test_upload_oversized_non_root_properties_is_written() -> None:
     assert store.files["backups/server.properties"] == payload
 
 
-# The doors besides the PUT that land bytes on the root server.properties (issue
-# #5127). Each lands the store's ``staged.properties`` bytes there: the upload
-# and the archive member carry them, the rollback's version holds them, and the
-# rename moves that file onto the name.
+# The doors besides the PUT that land bytes on the root server.properties. Each lands
+# the store's ``staged.properties`` bytes there: the upload and the archive member carry
+# them, the rollback's version holds them, and the rename moves that file onto the name.
 
 
 async def _properties_by_upload(
@@ -6497,14 +6624,13 @@ _PROPERTIES_DOORS = {
 async def test_a_root_properties_a_start_would_take_past_4_mib_is_too_large(
     door: str, past: int, refused: bool
 ) -> None:
-    # Each start of a server with a port writes its port and RCON lines, 109
-    # bytes on port 25565, both before and after the file's other lines, in
-    # place of the file's own lines for those keys (issues #4769, #5050). A file
-    # that start would take past the 4 MiB the Worker reads is refused on every
-    # door, as the PUT refuses it (#5125), with the working set unchanged.
-    # The root name is free: a rename never clobbers, and against that empty
-    # baseline the key guard admits a file with no platform key but the
-    # password, which it does not compare at rest.
+    # Each start of a server with a port writes its port and RCON lines, 109 bytes on
+    # port 25565, both before and after the file's other lines, in place of the file's
+    # own lines for those keys. A file that start would take past the 4 MiB the Worker
+    # reads is refused on every door, as the PUT refuses it, with the working set
+    # unchanged. The root name is free: a rename never clobbers, and against that empty
+    # baseline the key guard admits a file with no platform key but the password, which
+    # it does not compare at rest.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     password = b"rcon.password=pppppp\n"
     keys = b"motd=hi\n" + password
@@ -6531,10 +6657,10 @@ async def test_a_root_properties_a_start_would_take_past_4_mib_is_too_large(
 
 
 async def test_delete_a_symlink_named_root_properties_is_refused() -> None:
-    # The narrowing of #2429 this guard deliberately accepts: a leaf link IS the
-    # file the server reads (it follows it), and its baseline cannot be read, so
-    # the removal cannot be shown to leave the platform keys alone. Refusing is
-    # the fail-closed answer; the link is still deletable under any other name.
+    # A leaf link named server.properties stands in for the file the server reads, and
+    # its baseline cannot be read, so the removal cannot be shown to leave the platform
+    # keys alone. Refusing is the fail-closed answer; a leaf link under any other name
+    # is deletable.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.symlink_leaves.add("server.properties")
@@ -6571,9 +6697,9 @@ async def test_rollback_unknown_version_of_root_properties_is_not_found() -> Non
 
 
 async def test_rollback_to_an_oversized_version_is_too_large() -> None:
-    # What makes the route's 413 reachable: the guard compares the retained
-    # version's bytes, and the cap applies to them like any other incoming write.
-    # A version this large predates the cap every write door now enforces.
+    # What makes the route's 413 reachable: the guard compares the retained version's
+    # bytes, and the cap applies to them like any other incoming write. A version this
+    # large can be retained of a file a running server wrote.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.files["server.properties"] = _CURRENT_PROPS
@@ -6595,12 +6721,11 @@ async def test_platform_key_comparison_does_not_block_the_event_loop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # The baseline side of the comparison is uncapped by design (an oversized root
-    # server.properties must stay deletable, below), and comparing is a full parse
-    # of each side -- seconds of CPU once the baseline is large. Running that on
-    # the event loop stalls every other request for as long as the file is large
-    # (issue #2821), so it must run off it. Pinned by a comparison that blocks
-    # until loop-side code releases it: run inline, nothing could release it, and
-    # the wait below times out instead.
+    # server.properties must stay deletable, below), and comparing is a full parse of
+    # each side -- seconds of CPU once the baseline is large. On the event loop that
+    # would stall every other request, so it must run off it. Pinned by a comparison
+    # that blocks until loop-side code releases it: run inline, nothing could release
+    # it, and the wait below times out instead.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.files["server.properties"] = _KEYS_FREE_PROPS
@@ -6646,10 +6771,10 @@ async def test_platform_key_comparison_does_not_block_the_event_loop(
 async def test_an_ordinary_save_does_not_wait_for_another_servers_large_comparison(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # A crafted 4 MiB server.properties holds its comparison for 30 to 45 s
-    # (issue #5143). Another server's ordinary save must not queue behind it.
-    # Pinned by server A's comparison blocking until B's save has landed:
-    # queued behind A's, B's comparison never runs and the wait times out.
+    # A crafted 4 MiB server.properties was measured to hold its comparison for 30 to 45
+    # s. Another server's ordinary save must not queue behind it. Pinned by server A's
+    # comparison blocking until B's save has landed: queued behind A's, B's comparison
+    # never runs and the wait times out.
     community_a, server_a = uuid.uuid4(), uuid.uuid4()
     community_b, server_b = uuid.uuid4(), uuid.uuid4()
     writer_a, store_a, _ = _props_writer(
@@ -6720,11 +6845,11 @@ async def test_an_ordinary_save_does_not_wait_for_another_servers_large_comparis
 async def test_extracts_validating_together_leave_the_default_executor_free(
     monkeypatch: pytest.MonkeyPatch, slow_pass: int
 ) -> None:
-    # An extract reads the archive twice before it writes, and a crafted archive
-    # that passes the first read costs as much in the second. Both run on the
-    # archive-validation pool (issue #3843): on the default executor, a few
-    # extracts validating for minutes would take every worker from the fs
-    # Storage calls, the sweep and everything else that runs there.
+    # An extract reads the archive twice before it writes, and a crafted archive that
+    # passes the first read costs as much in the second. Both run on the
+    # archive-validation pool: on the default executor, a few such extracts would take
+    # every worker from the fs Storage calls, the sweep and everything else that runs
+    # there.
     in_flight = InFlight()
     passes: dict[int, int] = {}
     counting = threading.Lock()
@@ -6776,15 +6901,40 @@ async def test_extracts_validating_together_leave_the_default_executor_free(
     ]
 
 
+async def test_judging_deeply_nested_targets_leaves_the_event_loop_free() -> None:
+    # The members' paths are taken apart on the archive pool. On the event loop, 126
+    # levels of 4,000 members took it about half a second. The loop's thread is
+    # measured in CPU time, so a loaded host does not count.
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    store = FakeFileStore()
+    store.files["held.txt"] = b"x"
+    archive = _zip_bytes(
+        {"a/" * 126 + str(i): b"" for i in range(4000)} | {"held.txt/x": b""}
+    )
+    use_case = UploadFile(uow=_stopped_uow(community, server_id), file_store=store)
+
+    started = time.thread_time()
+    with pytest.raises(FileAlreadyExistsError):
+        await use_case(
+            community_id=CommunityId(community),
+            server_id=ServerId(server_id),
+            dir_path=".",
+            filename="deep.zip",
+            content=io.BytesIO(archive),
+            extract=True,
+        )
+    assert time.thread_time() - started < 0.2
+    assert store.writes == []
+
+
 async def test_delete_root_properties_over_the_edit_cap_is_allowed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Only the INCOMING side is capped. Capping the baseline too would leave a
-    # root server.properties larger than MAX_EDIT_BYTES -- which a restore or an
-    # import can still republish -- undeletable through the API (issue #2821), so
-    # an oversized baseline is compared, not refused. The comparison is stubbed
-    # because the real one over 4 MiB still takes ~2 s; what this pins is that the
-    # oversized baseline reaches it at all.
+    # Only the INCOMING side is capped. Capping the baseline too would leave a root
+    # server.properties larger than MAX_EDIT_BYTES -- which a running server can write
+    # -- undeletable through the API, so an oversized baseline is compared, not refused.
+    # The comparison is stubbed because the real one over 4 MiB takes seconds; what this
+    # pins is that the oversized baseline reaches it at all.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     oversized = b"motd=hi\n" * (MAX_EDIT_BYTES // 8) + b"x"
@@ -6817,16 +6967,12 @@ async def test_delete_root_properties_over_the_edit_cap_is_allowed(
     assert store.deleted_files == ["server.properties"]
 
 
-# --- no directory at the root server.properties path (issue #2812) ---------
-#
-# The key guards above compare BYTES, which is why they let a directory through:
-# a directory carries no keys and a baseline read of one raises. But a directory
-# standing at the root ``server.properties`` path is precisely what the later
-# platform-managed writes cannot survive -- the port rewrite finds a directory
-# where it must publish a file. The two doors this change closes --
-# ``make_dir`` and a directory rename's destination -- refuse it by path, before
-# any Storage call. Both create the destination's missing parents, so a path
-# UNDER the guarded name puts a directory there just as surely.
+# The key guards above compare BYTES, which is why a directory passes them: it carries
+# no keys. But a directory standing at the root ``server.properties`` path is what the
+# later platform-managed writes cannot survive -- the port rewrite finds a directory
+# where it must publish a file. ``make_dir`` and a directory rename's destination refuse
+# it by path, before any Storage write. Both create the destination's missing parents,
+# so a path UNDER the guarded name puts a directory there just as surely.
 
 
 async def test_mkdir_at_root_properties_path_is_refused() -> None:
@@ -6894,8 +7040,8 @@ async def test_rename_dir_onto_root_properties_path_is_refused() -> None:
 
 
 async def test_rename_dir_under_root_properties_path_is_refused() -> None:
-    # rename_dir creates the destination's missing parents (#2433), so this too
-    # leaves a directory at the guarded path.
+    # rename_dir creates the destination's missing parents, so this too leaves a
+    # directory at the guarded path.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.dirs["staged"] = []
@@ -6913,8 +7059,8 @@ async def test_rename_dir_under_root_properties_path_is_refused() -> None:
 
 
 async def test_rename_root_properties_directory_away_is_allowed() -> None:
-    # The cleanup path stays open: a directory already standing at the name is
-    # movable away, the same posture the delete guard takes (#2809).
+    # The cleanup path stays open: a directory already standing at the name is movable
+    # away, as it is deletable.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.dirs["server.properties"] = []
@@ -6929,14 +7075,12 @@ async def test_rename_root_properties_directory_away_is_allowed() -> None:
     assert store.renamed_dirs == [("server.properties", "stale.properties")]
 
 
-# --- the file-side doors to the same directory (issue #2846) ---------------
-#
-# Every write door creates its destination's missing parents, so a write UNDER
-# the root ``server.properties`` name leaves a DIRECTORY at the name just as
-# surely as a make-dir on it does -- and the key guards still cannot see it (a
-# directory carries no keys). Each door is refused by the destination's PARENT,
-# which is the directory the write would materialize, so writing the file
-# ITSELF stays open and only the nested shape is refused.
+# Every write door creates its destination's missing parents, so a write UNDER the root
+# ``server.properties`` name leaves a DIRECTORY at the name just as surely as a make-dir
+# on it does -- and the key guards cannot see it (a directory carries no keys). Each
+# door here is refused by the destination's PARENT, which is the directory the write
+# would materialize, so writing the file ITSELF stays open and only the nested shape is
+# refused.
 
 
 async def test_write_under_root_properties_path_is_refused() -> None:
@@ -6992,8 +7136,8 @@ async def test_upload_extract_member_under_root_properties_is_refused() -> None:
             extract=True,
         )
     assert caught.value.reason == "platform_managed_path"
-    # Scanned before the write pass, so the whole archive is refused with
-    # nothing written (the #269 atomicity posture).
+    # Scanned before the write pass, so the whole archive is refused with nothing
+    # written.
     assert store.writes == []
 
 
@@ -7037,16 +7181,14 @@ async def test_upload_extract_member_under_a_nested_properties_dir_is_allowed() 
     assert store.writes == [("backups/server.properties/notes.txt", b"X")]
 
 
-# --- the generation marker's name is reserved at the root (issue #3433) -----
-#
-# ``.mcsd_generation`` is the Worker's generation marker. The Worker stamps it at
-# the working-set root on every hydrate and leaves every root entry carrying that
-# prefix out of a snapshot, so an operator entry there is lost at best and, as a
-# directory, fails the marker write and with it every hydrate and start. Every
-# creation door refuses a destination whose FIRST component carries the prefix,
-# at rest and running alike, with 422 ``reserved_name``; a same-named entry
-# deeper in the tree is ordinary user data. Reads, deletes and a rename AWAY
-# stay open: they are how an operator clears an entry planted before the guard.
+# ``.mcsd_generation`` is the Worker's generation marker. The Worker stamps it at the
+# working-set root on every hydrate and leaves every root entry carrying that prefix out
+# of a snapshot, so an operator entry there is lost at best and, as a directory, fails
+# the marker write and with it every hydrate and start. Every creation door refuses a
+# destination whose FIRST component carries the prefix with 422 ``reserved_name``, a
+# write to a running server included; a same-named entry deeper in the tree is ordinary
+# user data. Reads, deletes and a rename AWAY stay open: they are how an operator clears
+# such an entry.
 
 _MARKER = ".mcsd_generation"
 
@@ -7104,8 +7246,8 @@ async def test_write_at_the_reserved_marker_name_is_refused(rel_path: str) -> No
 
 
 async def test_running_write_at_the_reserved_marker_name_is_refused() -> None:
-    # On a running server the write lands in the live working set, where it would
-    # overwrite the Worker's own marker and misstate the generation it holds.
+    # On a running server the write would land in the live working set, over the
+    # Worker's own marker, and misstate the generation it holds.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     cp = FakeControlPlane()
@@ -7225,7 +7367,7 @@ async def test_rename_dir_onto_the_reserved_marker_name_is_refused() -> None:
 
 
 async def test_rename_a_marker_named_dir_away_is_allowed() -> None:
-    # The recovery path for an entry planted before the guard stays open.
+    # The recovery path for an entry already at the name stays open.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.dirs[_MARKER] = []
@@ -7272,8 +7414,8 @@ async def test_delete_a_marker_named_file_at_rest_is_allowed() -> None:
 async def test_rollback_to_a_legacy_version_at_the_reserved_marker_name_is_refused(
     rel_path: str,
 ) -> None:
-    # A version retained before the guard existed would republish the reserved
-    # entry -- the child path recreating the directory on the way.
+    # Rolling back to a version retained at the reserved name would republish the entry
+    # -- the child path recreating the directory on the way.
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     store.versions[rel_path] = ["v1"]
@@ -7291,13 +7433,10 @@ async def test_rollback_to_a_legacy_version_at_the_reserved_marker_name_is_refus
     assert store.rollbacks == []
 
 
-# --- a server at rest that a Worker still holds (issue #3998) ---------------
-#
-# A stop keeps its Worker assigned until the final snapshot settles, and that
-# snapshot publishes over the store: an at-rest write made while the row is still
-# assigned is overwritten (the #1703 exemption lets the assigned Worker through).
-# Every at-rest write door therefore refuses an assigned row ``server_assigned``
-# and writes nothing, in each observed state the row reads at rest.
+# A stop keeps its Worker assigned until the final snapshot settles, and that snapshot
+# publishes over the store, so an at-rest write made while the row is still assigned
+# would be lost. Every at-rest write door therefore refuses an assigned row
+# ``server_assigned`` and writes nothing, in each observed state the row reads at rest.
 
 _AT_REST_OBSERVED = [
     ObservedState.STOPPED,

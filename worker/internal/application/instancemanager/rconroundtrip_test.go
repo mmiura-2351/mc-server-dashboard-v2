@@ -17,7 +17,7 @@ import (
 )
 
 // These tests pin the RCON round-trip durations that the quiesce's and the stop
-// flush's log lines carry (issue #4038), so how close a live reply comes to rcon's
+// flush's log lines carry, so how close a live reply comes to rcon's
 // 30 s per-leg ceiling can be read off the Worker's log. Each command takes a set
 // time on a manager clock that only the test moves and that the wall clock does
 // not follow, and each dial takes dialTime on it, which no round trip includes.

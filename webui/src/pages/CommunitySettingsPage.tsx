@@ -1,8 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
+import { type RefObject, useState } from "react";
 import { Link, useParams } from "react-router";
-import { api } from "../api/client.ts";
+import { ApiError, api } from "../api/client.ts";
 import { apiPath } from "../api/path.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
+import { useActiveCommunity } from "../permissions/ActiveCommunityProvider.tsx";
 import { type Can, useCan } from "../permissions/useCan.ts";
 import { classifyQueryResult } from "../queryState.ts";
 import { dashboardPath } from "../routes.ts";
@@ -13,6 +15,8 @@ import { CommunityGroupsTab } from "./CommunityGroupsTab.tsx";
 import { CommunityMembersTab } from "./CommunityMembersTab.tsx";
 import { CommunityRolesTab } from "./CommunityRolesTab.tsx";
 import { handleTabKeyDown, panelId, tabId, useTabHash } from "./urlState.ts";
+import { useGone } from "./useGone.ts";
+import { useMountedRef } from "./useMountedRef.ts";
 
 // Tab order mirrors the mockup (docs/ui/mockup/community-settings.html).
 const TABS = [
@@ -39,13 +43,47 @@ export function CommunitySettingsPage() {
   if (cid === undefined) {
     return null;
   }
-  return <Loaded communityId={cid} />;
+  // Keyed by the community, so a tab's state, and a delete still in flight,
+  // belong to one community.
+  return <Community key={cid} communityId={cid} />;
 }
 
-function Loaded({ communityId }: { communityId: string }) {
+function Community({ communityId }: { communityId: string }) {
+  const { communities } = useActiveCommunity();
+  // Held here and not in what the page shows: during a delete the list may drop
+  // the community first, and the page, still open, says that it is not found.
+  const pageMounted = useMountedRef();
+  // As on the dashboard, a community not in the caller's list is not found. A
+  // deleted one may still be cached, so its own query does not say.
+  if (
+    communities !== undefined &&
+    !communities.some((c) => c.id === communityId)
+  ) {
+    return <NotFound />;
+  }
+  return <Loaded communityId={communityId} pageMounted={pageMounted} />;
+}
+
+function NotFound() {
+  return (
+    <div className="empty">
+      <div className="big">{t("community.notFound.title")}</div>
+      <p className="sub">{t("community.notFound.body")}</p>
+    </div>
+  );
+}
+
+function Loaded({
+  communityId,
+  pageMounted,
+}: {
+  communityId: string;
+  pageMounted: RefObject<boolean>;
+}) {
   const can = useCan();
-  // Active tab lives in the URL hash (#514) so Back walks the tab history;
-  // #members is the default and keeps a clean URL.
+  const { communities, communitiesError } = useActiveCommunity();
+  // Active tab lives in the URL hash so Back walks the tab history; #members is
+  // the default and keeps a clean URL.
   const [tab, setTab] = useTabHash(TABS);
   const query = useQuery({
     queryKey: ["communities", communityId],
@@ -58,14 +96,36 @@ function Loaded({ communityId }: { communityId: string }) {
       ),
   });
 
-  const queryState = classifyQueryResult(query);
+  const notFound = useGone(["communities", communityId]);
+  // The read needs `community:read`, which a member may lack beside permissions
+  // that open a tab. The caller's own list then gives the community. Kept once
+  // known: a read sent again clears the query's error until it is answered, and
+  // the tab, with a dialog open in it, must stay.
+  const [denied, setDenied] = useState(false);
+  if (
+    !denied &&
+    query.error instanceof ApiError &&
+    query.error.status === 403
+  ) {
+    setDenied(true);
+  }
+  const queryState = classifyQueryResult(
+    denied && query.data === undefined
+      ? {
+          data: communities?.find((c) => c.id === communityId),
+          isError: communitiesError,
+        }
+      : query,
+  );
 
+  if (notFound) {
+    return <NotFound />;
+  }
   if (queryState.kind === "pending") {
     return <p className="sub">{t("communitySettings.loading")}</p>;
   }
-  // Full-page error only when there is nothing to show (the initial load
-  // failed). A failed background refetch retains `data`, so the cached page
-  // keeps rendering through transient API blips (#1797).
+  // Any other error only when there is nothing to show: a failed refetch keeps
+  // `data`, so the cached page keeps rendering.
   if (queryState.kind === "error") {
     return <p className="field-error">{t("communitySettings.loadError")}</p>;
   }
@@ -114,6 +174,7 @@ function Loaded({ communityId }: { communityId: string }) {
           communityId={communityId}
           community={community}
           can={can}
+          pageMounted={pageMounted}
         />
       </div>
     </>
@@ -125,11 +186,13 @@ function TabContent({
   communityId,
   community,
   can,
+  pageMounted,
 }: {
   tab: Tab;
   communityId: string;
   community: { id: string; name: string };
   can: Can;
+  pageMounted: RefObject<boolean>;
 }) {
   switch (tab) {
     case "members":
@@ -159,6 +222,12 @@ function TabContent({
     case "audit":
       return <CommunityAuditTab communityId={communityId} can={can} />;
     case "general":
-      return <CommunityGeneralTab community={community} can={can} />;
+      return (
+        <CommunityGeneralTab
+          community={community}
+          can={can}
+          pageMounted={pageMounted}
+        />
+      );
   }
 }

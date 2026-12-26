@@ -1,10 +1,10 @@
 """Integration tests for the auth use cases against PostgreSQL.
 
-Exercises the refresh-token DB paths end to end with the real SqlAlchemy
-UnitOfWork and JWT TokenService: login issues a persisted pair, refresh rotates
-it (old token rejected afterwards), and reuse of a rotated token past the grace
-window revokes the family. Runs only when ``MCD_TEST_DATABASE_URL`` is set (CI
-Postgres service).
+Exercises the refresh-token DB paths end to end with the real SqlAlchemy UnitOfWork and
+JWT TokenService: login issues a persisted pair, refresh rotates it (old token rejected
+afterwards), and reuse of a rotated token past the grace window revokes the family.
+Logout, restore, the revocation of other sessions and the login lockout run against the
+same database. Runs only when ``MCD_TEST_DATABASE_URL`` is set (CI Postgres service).
 """
 
 from __future__ import annotations
@@ -35,6 +35,7 @@ from mc_server_dashboard_api.identity.adapters.password_hasher import (
 )
 from mc_server_dashboard_api.identity.adapters.token_service import JwtTokenService
 from mc_server_dashboard_api.identity.adapters.unit_of_work import SqlAlchemyUnitOfWork
+from mc_server_dashboard_api.identity.application.change_password import ChangePassword
 from mc_server_dashboard_api.identity.application.list_sessions import ListSessions
 from mc_server_dashboard_api.identity.application.login import DummyPasswordHash, Login
 from mc_server_dashboard_api.identity.application.logout import Logout
@@ -43,13 +44,17 @@ from mc_server_dashboard_api.identity.application.restore_session import Restore
 from mc_server_dashboard_api.identity.application.revoke_other_sessions import (
     RevokeOtherSessions,
 )
-from mc_server_dashboard_api.identity.domain.entities import User
+from mc_server_dashboard_api.identity.domain.entities import RefreshToken, User
 from mc_server_dashboard_api.identity.domain.errors import (
     InvalidCredentialsError,
     InvalidRefreshTokenError,
+    RefreshTokenReuseError,
 )
+from mc_server_dashboard_api.identity.domain.password_policy import PasswordPolicy
 from mc_server_dashboard_api.identity.domain.value_objects import (
     EmailAddress,
+    RefreshTokenId,
+    RotationChainId,
     UserId,
     Username,
 )
@@ -138,8 +143,8 @@ async def test_login_then_rotate_then_reuse(engine: AsyncEngine) -> None:
     )
     pair = (await log_in_seeded(login, engine, user, _PASSWORD)).pair
 
-    # A controllable clock lets the test step the reuse past the grace window so
-    # it exercises the theft path (family revoke) deterministically (issue #369).
+    # A controllable clock lets the test step the reuse past the grace window so it
+    # exercises the theft path (family revoke) deterministically.
     clock = FakeClock(dt.datetime.now(tz=dt.timezone.utc))
     refresh = RefreshSession(
         uow=SqlAlchemyUnitOfWork(factory),
@@ -159,12 +164,12 @@ async def test_login_then_rotate_then_reuse(engine: AsyncEngine) -> None:
     with pytest.raises(InvalidRefreshTokenError):
         await refresh(refresh_token=pair.refresh_token)
 
-    # That reuse revoked the whole family, including the rotated successor, *at
-    # the current clock time*. The successor was revoked by a *family* revoke, not
-    # a rotation, so re-presenting it must fail immediately -- no clock step --
-    # even though its revocation is only an instant old: a family-revoked token is
-    # never graced (issue #369). This pins the fix that closes the hole where an
-    # attacker auto-refreshing within the window escaped the family revoke.
+    # That reuse revoked the whole family, including the rotated successor, *at the
+    # current clock time*. The successor was revoked by a *family* revoke, not a
+    # rotation, so re-presenting it must fail immediately -- no clock step -- even
+    # though its revocation is only an instant old: a family-revoked token is never
+    # graced, or an attacker auto-refreshing within the window would escape the family
+    # revoke.
     with pytest.raises(InvalidRefreshTokenError):
         await refresh(refresh_token=rotated.refresh_token)
 
@@ -172,11 +177,10 @@ async def test_login_then_rotate_then_reuse(engine: AsyncEngine) -> None:
 async def test_logout_with_a_rotated_cookie_kills_the_undelivered_successor(
     engine: AsyncEngine,
 ) -> None:
-    # Issue #3249: a refresh rotated the session but its response is still in
-    # flight when the browser logs out with the old cookie. The successor that
-    # response carries must be dead on arrival -- its late Set-Cookie would
-    # otherwise sign the browser's next user in as this one -- while the user's
-    # other sign-in stays alive.
+    # A refresh rotated the session but its response is still in flight when the browser
+    # logs out with the old cookie. The successor that response carries must be dead on
+    # arrival -- its late Set-Cookie would otherwise sign the browser's next user in as
+    # this one -- while the user's other sign-in stays alive.
     user = await _seed_user(engine)
     factory = create_session_factory(engine)
     login = Login(
@@ -221,10 +225,10 @@ async def test_logout_with_a_rotated_cookie_kills_the_undelivered_successor(
 async def test_both_transports_refresh_revokes_superseded_cookie_token(
     engine: AsyncEngine,
 ) -> None:
-    # Issue #384: a both-transports refresh uses the body token and revokes the
-    # superseded cookie token. Two logins stand in for the body token and the
-    # cookie token; afterwards the cookie token can no longer refresh, while the
-    # body token's just-issued successor still rotates (no family-wide revoke).
+    # A both-transports refresh uses the body token and revokes the superseded cookie
+    # token. Two logins stand in for the body token and the cookie token; afterwards the
+    # cookie token can no longer refresh, while the body token's just-issued successor
+    # still rotates (no family-wide revoke).
     user = await _seed_user(engine)
     factory = create_session_factory(engine)
 
@@ -268,10 +272,10 @@ async def test_both_transports_refresh_revokes_superseded_cookie_token(
 async def test_restore_yields_access_token_and_leaves_family_intact(
     engine: AsyncEngine,
 ) -> None:
-    # Issue #512: the non-rotating bootstrap. Restore validates the persisted
-    # refresh token and mints an access token WITHOUT rotating it, so repeated
-    # restores never touch the family and the cookie stays valid. The subsequent
-    # in-session /refresh still rotates and reuse-detection still applies there.
+    # The non-rotating bootstrap. Restore validates the persisted refresh token and
+    # mints an access token WITHOUT rotating it, so repeated restores never touch the
+    # family and the cookie stays valid. The subsequent in-session /refresh still
+    # rotates and reuse-detection still applies there.
     user = await _seed_user(engine)
     factory = create_session_factory(engine)
 
@@ -317,9 +321,9 @@ async def test_restore_with_revoked_token_does_not_revoke_family(
     engine: AsyncEngine,
 ) -> None:
     # A rotated predecessor re-presented to restore is rejected with the plain
-    # invalid-token error and triggers NO family revoke — restore has no rotation
-    # to disambiguate, so it never walks the theft path (issue #512). The rotated
-    # successor stays usable.
+    # invalid-token error and triggers NO family revoke — restore has no rotation to
+    # disambiguate, so it never walks the theft path. The rotated successor stays
+    # usable.
     user = await _seed_user(engine)
     factory = create_session_factory(engine)
 
@@ -368,9 +372,9 @@ async def test_restore_with_revoked_token_does_not_revoke_family(
 async def test_revoke_others_keeps_a_listed_session_its_refresh_replaced(
     engine: AsyncEngine,
 ) -> None:
-    # Issue #4534: a refresh replaces the row the session had when it was
-    # listed. The listed id names the session itself (issue #4829), so keeping
-    # it keeps the session, and the caller's next refresh still works.
+    # A refresh replaces the row the session had when it was listed. The listed id names
+    # the session itself, so keeping it keeps the session, and the caller's next refresh
+    # still works.
     user = await _seed_user(engine)
     factory = create_session_factory(engine)
     login = Login(
@@ -415,12 +419,145 @@ async def test_revoke_others_keeps_a_listed_session_its_refresh_replaced(
         await refresh(refresh_token=other_device.refresh_token)
 
 
+async def _two_devices(
+    engine: AsyncEngine, user: User, clock: FakeClock
+) -> tuple[str, str, RefreshSession]:
+    """The refresh tokens of two sign-ins, and a refresh on ``clock``."""
+
+    factory = create_session_factory(engine)
+    secrets = [_tokens().issue_refresh_token() for _ in range(2)]
+    async with SqlAlchemyUnitOfWork(factory) as uow:
+        for issued in secrets:
+            await uow.refresh_tokens.add(
+                RefreshToken(
+                    id=RefreshTokenId.new(),
+                    user_id=user.id,
+                    chain_id=RotationChainId.new(),
+                    token_hash=issued.token_hash,
+                    issued_at=clock.now(),
+                    expires_at=clock.now() + _REFRESH_TTL,
+                )
+            )
+        await uow.commit()
+    refresh = RefreshSession(
+        uow=SqlAlchemyUnitOfWork(factory),
+        tokens=_tokens(),
+        clock=clock,
+        refresh_ttl=_REFRESH_TTL,
+        reuse_grace=_REUSE_GRACE,
+    )
+    return secrets[0].secret, secrets[1].secret, refresh
+
+
+async def _assert_ended_without_a_theft_response(
+    refresh: RefreshSession, secret: str
+) -> None:
+    with pytest.raises(InvalidRefreshTokenError) as exc_info:
+        await refresh(refresh_token=secret)
+    # The route audits ``auth:refresh_reuse`` for this subclass alone.
+    assert not isinstance(exc_info.value, RefreshTokenReuseError)
+
+
+async def test_a_password_changes_session_outlives_the_old_devices_refreshes(
+    engine: AsyncEngine,
+) -> None:
+    user = await _seed_user(engine)
+    clock = FakeClock(dt.datetime.now(tz=dt.timezone.utc))
+    laptop, phone, refresh = await _two_devices(engine, user, clock)
+
+    changed = await ChangePassword(
+        uow=SqlAlchemyUnitOfWork(create_session_factory(engine)),
+        hasher=Argon2PasswordHasher(),
+        clock=clock,
+        policy=PasswordPolicy(
+            min_length=12,
+            max_length=128,
+            max_bytes=None,
+            require_complexity=True,
+            complexity_classes=3,
+            check_common_list=True,
+            forbid_user_info=True,
+            forbid_simple_patterns=True,
+            common_passwords=frozenset(),
+        ),
+        tokens=_tokens(),
+        refresh_ttl=_REFRESH_TTL,
+    )(user_id=user.id, current_password=_PASSWORD, new_password="Np4@xZ#Lq9wR")
+
+    for ended in (phone, laptop):
+        await _assert_ended_without_a_theft_response(refresh, ended)
+    await refresh(refresh_token=changed.refresh_token)
+
+
+@pytest.mark.parametrize("named_by", ["token", "session_id"])
+async def test_the_session_kept_by_revoke_others_outlives_the_other_devices_refresh(
+    engine: AsyncEngine, named_by: str
+) -> None:
+    user = await _seed_user(engine)
+    clock = FakeClock(dt.datetime.now(tz=dt.timezone.utc))
+    laptop, phone, refresh = await _two_devices(engine, user, clock)
+    factory = create_session_factory(engine)
+    async with SqlAlchemyUnitOfWork(factory) as uow:
+        kept = await uow.refresh_tokens.get_by_token_hash(
+            _tokens().hash_refresh_token(laptop)
+        )
+    assert kept is not None
+
+    await RevokeOtherSessions(
+        uow=SqlAlchemyUnitOfWork(factory), tokens=_tokens(), clock=clock
+    )(
+        user_id=user.id,
+        current_refresh_token=laptop if named_by == "token" else None,
+        keep_session_id=kept.chain_id if named_by == "session_id" else None,
+    )
+
+    await _assert_ended_without_a_theft_response(refresh, phone)
+    rotated = await refresh(refresh_token=laptop)
+    # Only a rotated token reused past the grace window is theft.
+    clock.set(clock.now() + _REUSE_GRACE + dt.timedelta(seconds=1))
+    with pytest.raises(RefreshTokenReuseError):
+        await refresh(refresh_token=laptop)
+    await _assert_ended_without_a_theft_response(refresh, rotated.refresh_token)
+
+
+@pytest.mark.parametrize("named_by", ["token", "session_id"])
+@pytest.mark.parametrize("past_grace", [True, False])
+async def test_a_thief_cannot_hide_a_reuse_by_revoking_the_other_sessions(
+    engine: AsyncEngine, named_by: str, past_grace: bool
+) -> None:
+    # The thief copies the victim's token, refreshes first and keeps that session.
+    user = await _seed_user(engine)
+    clock = FakeClock(dt.datetime.now(tz=dt.timezone.utc))
+    victims, _, refresh = await _two_devices(engine, user, clock)
+    thiefs = (await refresh(refresh_token=victims)).refresh_token
+    factory = create_session_factory(engine)
+    async with SqlAlchemyUnitOfWork(factory) as uow:
+        stored = await uow.refresh_tokens.get_by_token_hash(
+            _tokens().hash_refresh_token(thiefs)
+        )
+    assert stored is not None
+
+    await RevokeOtherSessions(
+        uow=SqlAlchemyUnitOfWork(factory), tokens=_tokens(), clock=clock
+    )(
+        user_id=user.id,
+        current_refresh_token=thiefs if named_by == "token" else None,
+        keep_session_id=stored.chain_id if named_by == "session_id" else None,
+    )
+
+    if past_grace:
+        clock.set(clock.now() + _REUSE_GRACE + dt.timedelta(seconds=1))
+    with pytest.raises(RefreshTokenReuseError):
+        await refresh(refresh_token=victims)
+    await _assert_ended_without_a_theft_response(refresh, thiefs)
+
+
 async def test_a_locked_out_login_is_not_reported_as_the_argon2_flake(
     engine: AsyncEngine,
 ) -> None:
-    # A lockout raises the same InvalidCredentialsError as the intermittent
-    # argon2 refusal of #3748. Its report must say it is a lockout, so a real
-    # lockout regression is not filed as that flake.
+    # A lockout raises the same InvalidCredentialsError as an intermittent argon2
+    # refusal. Its report must say it is a lockout, so a real lockout regression is not
+    # filed as that flake.
     user = await _seed_user(engine)
     factory = create_session_factory(engine)
     login = Login(
@@ -527,9 +664,9 @@ class _SlowVerifyHasher(StubHasher):
 async def test_concurrent_wrong_passwords_verify_at_most_the_threshold(
     engine: AsyncEngine,
 ) -> None:
-    # Issue #4534: a burst of wrong passwords from one IP, all sent before the
-    # first is verified. The per-username threshold bounds how many reach the
-    # verify; the rest are refused as locked out, with the lockout's Retry-After.
+    # A burst of wrong passwords from one IP, all sent before the first is verified. The
+    # per-username threshold bounds how many reach the verify; the rest are refused as
+    # locked out, with the lockout's Retry-After.
     factory = create_session_factory(engine)
     user = make_user()
     async with SqlAlchemyUnitOfWork(factory) as uow:
@@ -573,8 +710,8 @@ async def test_concurrent_wrong_passwords_verify_at_most_the_threshold(
 async def test_a_lockout_holds_for_every_spelling_the_lookup_finds(
     engine: AsyncEngine,
 ) -> None:
-    # Issue #4759: the lookup folds "admİn" (U+0130) onto the account
-    # "admin", so the per-username counter and lockout must fold it the same way.
+    # The lookup folds "admİn" (U+0130) onto the account "admin", so the per-username
+    # counter and lockout must fold it the same way.
     factory = create_session_factory(engine)
     user = make_user(username="admin", email="admin@example.com")
     async with SqlAlchemyUnitOfWork(factory) as uow:

@@ -1,11 +1,11 @@
-"""The integrity sweep over the real object adapter, past a dead object (#2379).
+"""The integrity sweep over the real object adapter, past a dead object.
 
-``test_integrity_sweep.py`` drives the sweep against a fake archive store; this
-wires it to :class:`StorageBackupStoreAdapter` over :class:`ObjectStorage` (on the
-in-memory S3 fake) so the probe's damage-vs-outage classification is what decides
-the row. An object whose every read delivers no byte used to classify as a store
-outage, which the sweep deliberately propagates — so one such object aborted every
-pass and no other backup in the deployment was checked again.
+``test_integrity_sweep.py`` drives the sweep against a fake archive store; this wires it
+to :class:`StorageBackupStoreAdapter` over :class:`ObjectStorage` (on the in-memory S3
+fake) so the probe's damage-vs-outage classification is what decides the row. An object
+whose every read delivers no byte must classify as damage, not as a store outage: the
+sweep deliberately propagates an outage, so one such object would abort every pass and
+leave the backups after it unchecked.
 """
 
 from __future__ import annotations
@@ -52,6 +52,7 @@ from tests.servers.fakes import (
 )
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
 from tests.storage.helpers import healthy_region_bytes, region_targz
+from tests.store_ownership import FakeStoreOwnership
 
 _NOW = dt.datetime(2026, 6, 9, 12, 0, tzinfo=dt.timezone.utc)
 
@@ -123,6 +124,7 @@ async def test_an_object_that_delivers_nothing_is_condemned_then_revised() -> No
     sweep = IntegritySweep(
         uow=uow,
         backup_store=StorageBackupStoreAdapter(storage=storage),
+        ownership=FakeStoreOwnership(),
         audit=RecordingAuditRecorder(),
     )
     # Every read of the dead object is torn down before its first byte.

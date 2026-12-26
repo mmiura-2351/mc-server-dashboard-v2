@@ -2,12 +2,11 @@
 #
 # post-checkout: auto-restore the PRIMARY checkout to `main` when it leaves it.
 #
-# The primary checkout (repo root, NOT a worktree under .claude/worktrees/) is
-# the live-deployment build source: `docker compose` builds it from compose.yaml
+# The primary checkout (the repo root, NOT a linked worktree) is the
+# live-deployment build source: `docker compose` builds it from compose.yaml
 # + .env at the repo root, so a stray checkout silently changes what the next
-# rebuild deploys (docs/dev/AGENTS.md Section 1). Agent sessions have moved
-# it off main repeatedly (#809), so the hook now auto-restores instead of just
-# warning.
+# rebuild deploys (docs/dev/AGENTS.md Section 1). So the hook restores main
+# instead of just warning.
 #
 # Override: set MCSD_ALLOW_PRIMARY_BRANCH=1 to suppress auto-restore and allow
 # an intentional off-main checkout of the primary checkout (e.g. a human
@@ -22,7 +21,8 @@
 #
 # In-operation guard: git rebase, bisect, cherry-pick, and merge all invoke
 # post-checkout internally. Auto-restoring during these operations would corrupt
-# them. The hook exits silently when any of their marker files/dirs are present.
+# them. The hook exits silently when any of their marker files/dirs are present,
+# or when the git process that runs it is the rebase that pre-rebase recorded.
 #
 # Args (git post-checkout): $1 prev HEAD, $2 new HEAD, $3 flag (1 = branch
 # checkout, 0 = file checkout).
@@ -31,15 +31,16 @@ set -euo pipefail
 # Only react to branch checkouts; file/path checkouts ($3 == 0) never move HEAD.
 [ "${3:-0}" = "1" ] || exit 0
 
-toplevel="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
+# Linked worktrees, at any path, are expected to leave main and must stay
+# silent. Only the primary checkout is the deploy source, and only there is the
+# git dir the repository's common one.
+gitdir="$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)" || exit 0
+commondir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || exit 0
+[ "$gitdir" = "$commondir" ] || exit 0
 
-# Worktrees live under .claude/worktrees/; their checkouts are expected to leave
-# main and must stay silent. Only the primary checkout is the deploy source.
-# Note: this exemption is path-convention-based, not structural — it matches
-# repos whose toplevel happens to contain /.claude/worktrees/ in their path.
-case "$toplevel" in
-	*/.claude/worktrees/*) exit 0 ;;
-esac
+# Taken on every checkout, so what a rebase that made none left goes here too.
+rebase_pid="$(cat "$gitdir/mcsd-rebase-pid" 2>/dev/null || true)"
+rm -f "$gitdir/mcsd-rebase-pid"
 
 branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || echo "")"
 [ "$branch" = "main" ] && exit 0
@@ -47,12 +48,25 @@ branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || echo "")"
 # In-operation guard: skip auto-restore when git is mid-rebase, mid-bisect,
 # mid-cherry-pick, or mid-merge. These operations invoke post-checkout internally;
 # restoring to main would corrupt the in-progress operation.
-gitdir="$(git rev-parse --git-dir 2>/dev/null)" || exit 0
-if [ -d "$gitdir/rebase-merge" ] || [ -d "$gitdir/rebase-apply" ] \
+#
+# A rebase's directory that holds only its autostash does not say that a rebase
+# runs: `git rebase --autostash <upstream> <branch>` of a branch that is up to date
+# makes one, checks the branch out and stops there. That is a stray checkout, and
+# git applies the autostash after this hook, on main again. The record of
+# pre-rebase, which git does not run then, tells a real one.
+rebasing=0
+for dir in "$gitdir/rebase-merge" "$gitdir/rebase-apply"; do
+	[ ! -d "$dir" ] || [ "$(ls -A "$dir")" = "autostash" ] || rebasing=1
+done
+if [ "$rebasing" = "1" ] \
    || [ -f "$gitdir/BISECT_LOG" ] || [ -f "$gitdir/CHERRY_PICK_HEAD" ] \
    || [ -f "$gitdir/MERGE_HEAD" ]; then
 	exit 0
 fi
+
+# A rebase with the apply backend checks out its new base before it writes its
+# state to rebase-apply/. pre-rebase recorded the git process that is about to do so.
+[ "$rebase_pid" = "$PPID" ] && exit 0
 
 # Colour helpers (only when stderr is a terminal).
 if [ -t 2 ]; then

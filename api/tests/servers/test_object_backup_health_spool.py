@@ -1,9 +1,9 @@
 """The object backend's health-check spool under cancellation and local I/O faults.
 
-Since issue #3237 the object ``check_backup_health`` writes the archive it reads to
-a local temp spool and walks its members. That spool is local disk, not the object
-store: a cancelled check must not leave it (or its fd) behind, and a transient
-fault on it is a "storage unavailable" outcome, never a verdict about the archive.
+The object ``check_backup_health`` writes the archive it reads to a local temp spool and
+walks its members. That spool is local disk, not the object store: a cancelled check
+must not leave it (or its fd) behind, and a transient fault on it is a "storage
+unavailable" outcome, never a verdict about the archive.
 """
 
 from __future__ import annotations
@@ -65,6 +65,7 @@ from tests.servers.fakes import (
 )
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
 from tests.storage.helpers import malicious_tar_with_escape, stream_of, tar_bytes
+from tests.store_ownership import FakeStoreOwnership
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 
@@ -145,9 +146,9 @@ async def test_a_check_cancelled_while_the_spool_is_created_leaves_nothing(
         fd, name = _REAL_MKSTEMP(*args, **kwargs)
         created.append((fd, name))
         allocated.set()
-        # No timeout: a hold that let go by itself would let the thread finish
-        # before the cancel it is held for (issue #3606). The ``finally`` below
-        # and the pytest timeout end a hold it never releases.
+        # No timeout: a hold that let go by itself would let the thread finish before
+        # the cancel it is held for. The ``finally`` below and the pytest timeout end a
+        # hold it never releases.
         release.wait()
         return fd, name
 
@@ -169,8 +170,8 @@ async def test_a_check_cancelled_while_the_spool_is_created_leaves_nothing(
         release.set()
 
     [(fd, name)] = created
-    # About 120 s: a bound, not a delay. The removal can stall on a loaded host
-    # (issue #3624), and the assertions below are what checks it.
+    # About 120 s: a bound, not a delay. The removal can stall on a loaded host, and the
+    # assertions below are what checks it.
     for _ in range(12_000):
         if not os.path.exists(name) and not _fd_points_at(fd, name):
             break
@@ -198,7 +199,7 @@ def _inject_eio(monkeypatch: pytest.MonkeyPatch, stage: str) -> None:
 
         monkeypatch.setattr(tempfile, "mkstemp", _failing_mkstemp)
     elif stage == "write":
-        # The probe opens its spool through the fs helper (issue #3603).
+        # The probe opens its spool through the fs helper.
         monkeypatch.setattr(
             fs,
             "open",
@@ -211,7 +212,7 @@ def _inject_eio(monkeypatch: pytest.MonkeyPatch, stage: str) -> None:
         def _failing_read(self: Any, size: int) -> bytes:
             raise OSError(errno.EIO, "injected read fault")
 
-        # The member walk reads the spool through ``GzipReader`` (issue #3835).
+        # The member walk reads the spool through ``GzipReader``.
         monkeypatch.setattr(GzipReader, "read", _failing_read)
 
 
@@ -234,6 +235,7 @@ async def test_a_spool_io_fault_is_unavailable_not_a_verdict(
     sweep = IntegritySweep(
         uow=FakeUnitOfWork(servers=servers, backups=backups),
         backup_store=StorageBackupStoreAdapter(storage=storage),
+        ownership=FakeStoreOwnership(),
         audit=RecordingAuditRecorder(),
     )
     created = _spy_spools(monkeypatch)
@@ -341,6 +343,7 @@ async def test_a_spool_removal_fault_after_a_sound_check_is_unavailable(
     sweep = IntegritySweep(
         uow=FakeUnitOfWork(servers=servers, backups=backups),
         backup_store=StorageBackupStoreAdapter(storage=storage),
+        ownership=FakeStoreOwnership(),
         audit=RecordingAuditRecorder(),
     )
     created = _spy_spools(monkeypatch)

@@ -78,9 +78,7 @@ class SqlAlchemyBackupRepository(BackupRepository):
         await self._session.execute(stmt)
 
     async def update_health(self, backup_id: BackupId, health: BackupHealth) -> None:
-        # Set just the health column on an existing row (issue #743). A staged
-        # UPDATE within the enclosing unit of work; commit is the unit of work's
-        # job. A missing id matches no row — a harmless no-op.
+        # A missing id matches no row — a harmless no-op.
         stmt = (
             update(BackupModel)
             .where(BackupModel.id == backup_id.value)
@@ -89,9 +87,8 @@ class SqlAlchemyBackupRepository(BackupRepository):
         await self._session.execute(stmt)
 
     async def update_size(self, backup_id: BackupId, size_bytes: int) -> None:
-        # Backfill the size column on a legacy NULL-size row (issue #661). A
-        # staged UPDATE within the enclosing unit of work; commit is the unit of
-        # work's job. A missing id matches no row — a harmless no-op.
+        # Backfills the size of a legacy NULL-size row. A missing id matches no row — a
+        # harmless no-op.
         stmt = (
             update(BackupModel)
             .where(BackupModel.id == backup_id.value)

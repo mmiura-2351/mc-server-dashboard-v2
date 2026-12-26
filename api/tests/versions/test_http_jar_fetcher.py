@@ -1,10 +1,10 @@
 """HTTP JAR fetcher: streamed download, size cap, typed transport errors (FR-VER-3).
 
 The real :class:`HttpxJarFetcher` is driven over an httpx2 ``MockTransport`` (no live
-network, the issue's NO-live-network rule). Verifies the happy path returns the
-bytes, an over-cap body is aborted with :class:`JarTooLargeError`, a non-2xx
-response surfaces as :class:`JarDownloadError` (both map to ``jar_unavailable``),
-and the SSRF guard refuses a URL resolving to a private IP (#1598).
+network). Verifies the happy path returns the bytes, an over-cap body is aborted with
+:class:`JarTooLargeError`, a non-2xx response surfaces as :class:`JarDownloadError`
+(both map to ``jar_unavailable``), and the SSRF guard refuses a URL resolving to a
+private IP.
 """
 
 from __future__ import annotations
@@ -118,7 +118,7 @@ async def test_non_2xx_is_download_error(monkeypatch: pytest.MonkeyPatch) -> Non
 
 @pytest.mark.asyncio
 async def test_private_ip_is_download_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A URL resolving to a private IP is refused before any request (#1598)."""
+    """A URL resolving to a private IP is refused before any request."""
 
     async def _private_resolver(_host: str) -> list[str]:
         return ["10.0.0.1"]
@@ -130,7 +130,7 @@ async def test_private_ip_is_download_error(monkeypatch: pytest.MonkeyPatch) -> 
 
 @pytest.mark.asyncio
 async def test_does_not_follow_redirect(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A 3xx redirect is surfaced, never transparently followed (#1903).
+    """A 3xx redirect is surfaced, never transparently followed.
 
     Pins the SSRF no-redirect invariant independently of the httpx2 default: the
     redirect target must never be streamed. A future httpx2 default flip or an
@@ -138,7 +138,7 @@ async def test_does_not_follow_redirect(monkeypatch: pytest.MonkeyPatch) -> None
     ``Location`` target through the same transport, which the handler would see.
 
     The request URL is the pinned-IP form (SSRF guard pins the resolved address
-    into the URL), so the handler matches on that (#1989).
+    into the URL), so the handler matches on that.
     """
 
     requested: list[str] = []
@@ -159,7 +159,7 @@ async def test_does_not_follow_redirect(monkeypatch: pytest.MonkeyPatch) -> None
 
 @pytest.mark.asyncio
 async def test_connects_to_pinned_ip(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The HTTP request goes to the resolver-stubbed IP, not the hostname (#1989).
+    """The HTTP request goes to the resolver-stubbed IP, not the hostname.
 
     Anti-rebinding regression: the SSRF guard resolves DNS and pins the IP into
     the request URL. A second DNS lookup (which could return a different, internal
@@ -179,7 +179,7 @@ async def test_connects_to_pinned_ip(monkeypatch: pytest.MonkeyPatch) -> None:
 async def test_non_ascii_host_is_download_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A non-ASCII host is refused by the guard, not left to fail encoding (#3329)."""
+    """A non-ASCII host is refused by the guard, not left to fail encoding."""
 
     requested: list[str] = []
 

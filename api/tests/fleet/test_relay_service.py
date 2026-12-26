@@ -1,4 +1,4 @@
-"""In-process integration tests for the RelayService gRPC servicer (issue #956).
+"""In-process integration tests for the RelayService gRPC servicer.
 
 Starts a real grpc.aio server on an ephemeral localhost port and dials it with a
 real RelayService client, so the relay-to-API contract is exercised end to end
@@ -10,10 +10,12 @@ real RelayService client, so the relay-to-API contract is exercised end to end
   worker offline) / TUNNEL;
 - on TUNNEL a token is minted and a TunnelDial is dispatched to the assigned
   worker carrying the registered endpoint/CA;
-- ReportSessions persists start/end events through the SessionSink (issue #957);
-- Register closes orphaned sessions absent from the active set (issue #957).
+- ReportSessions persists start/end events through the SessionSink;
+- Register closes orphaned sessions absent from the active set.
+- Register reopens the running Bedrock tunnels for a registration they were not
+  yet reopened for, and returns even when that fails.
 - a non-ASCII presented credential or token, or a configured credential with no
-  UTF-8 encoding, is rejected rather than raised (issue #3695).
+  UTF-8 encoding, is rejected rather than raised.
 """
 
 from __future__ import annotations
@@ -39,6 +41,10 @@ from mc_server_dashboard_api.fleet.adapters.relay_state import (
     BedrockTunnelTable,
     JoinTokenTable,
     RelayRegistration,
+)
+from mc_server_dashboard_api.fleet.domain.bedrock_tunnel_reopener import (
+    BedrockTunnelReopener,
+    NullBedrockTunnelReopener,
 )
 from mc_server_dashboard_api.fleet.domain.server_route_resolver import (
     ServerRoute,
@@ -112,6 +118,7 @@ class _Harness:
         token_table: JoinTokenTable | None = None,
         bedrock_tunnel_table: BedrockTunnelTable | None = None,
         session_sink: SessionSink | None = None,
+        bedrock_tunnel_reopener: BedrockTunnelReopener | None = None,
         credential: str = _CREDENTIAL,
     ) -> None:
         self.credential = credential
@@ -122,6 +129,9 @@ class _Harness:
         self.token_table = token_table or JoinTokenTable()
         self.bedrock_tunnel_table = bedrock_tunnel_table or BedrockTunnelTable()
         self.session_sink = session_sink or _RecordingSessionSink()
+        self.bedrock_tunnel_reopener = (
+            bedrock_tunnel_reopener or NullBedrockTunnelReopener()
+        )
         self.clock = FakeClock(_T0)
         self._server: aio.Server | None = None
         self._channels: list[aio.Channel] = []
@@ -144,6 +154,7 @@ class _Harness:
             ),
             session_sink=self.session_sink,
             clock=self.clock,
+            bedrock_tunnel_reopener=self.bedrock_tunnel_reopener,
         )
         port = server.add_insecure_port("127.0.0.1:0")
         await server.start()
@@ -185,6 +196,7 @@ async def _make_harness(
     token_table: JoinTokenTable | None = None,
     bedrock_tunnel_table: BedrockTunnelTable | None = None,
     session_sink: SessionSink | None = None,
+    bedrock_tunnel_reopener: BedrockTunnelReopener | None = None,
     credential: str = _CREDENTIAL,
 ) -> tuple[_Harness, RelayServiceStub]:
     harness = _Harness(
@@ -195,6 +207,7 @@ async def _make_harness(
         token_table=token_table,
         bedrock_tunnel_table=bedrock_tunnel_table,
         session_sink=session_sink,
+        bedrock_tunnel_reopener=bedrock_tunnel_reopener,
         credential=credential,
     )
     stub = await harness.start()
@@ -233,7 +246,7 @@ async def test_register_rejects_unencodable_configured_credential(
 ) -> None:
     # A configured credential with no UTF-8 encoding (a lone surrogate, as an
     # undecodable environment byte becomes) matches nothing: the call is
-    # rejected as unauthenticated rather than raised (issue #3695).
+    # rejected as unauthenticated rather than raised.
     harness, stub = await _make_harness(
         resolver=FakeResolver(), registry=registry, credential="\udcff"
     )
@@ -290,6 +303,7 @@ async def test_register_rejects_non_ascii_presented_credential(
         ),
         session_sink=_RecordingSessionSink(),
         clock=FakeClock(_T0),
+        bedrock_tunnel_reopener=NullBedrockTunnelReopener(),
     )
     context = _FakeContext([("authorization", "Bearer \u00e9")])
 
@@ -439,7 +453,7 @@ async def test_resolve_join_stopped_when_no_relay_registered(
 ) -> None:
     # The route is TUNNEL-eligible (running, online worker) but no relay has
     # registered its tunnel endpoint, so a TunnelDial would carry nothing — the
-    # servicer answers STOPPED rather than hanging (relay_server.py STOPPED arm).
+    # servicer answers STOPPED rather than hanging.
     _register_online_worker(registry)
     control_plane = ControlPlaneState()
     control_plane.open_session(WorkerId(_WORKER_ID), session=0)
@@ -465,7 +479,7 @@ async def test_resolve_join_stopped_when_worker_not_connected(
 ) -> None:
     # The worker is online in the registry (passes the liveness check) but has no
     # open outbound session, so dispatch raises WorkerNotConnectedError — the
-    # servicer answers STOPPED in-protocol (relay_server.py WorkerNotConnected arm).
+    # servicer answers STOPPED in-protocol.
     _register_online_worker(registry)
     registration = RelayRegistration()
     registration.set(endpoint="relay:25665", ca_pem="CA")
@@ -656,7 +670,7 @@ async def test_report_sessions_omits_blank_claimed_identity(
         assert sink.starts[0].username is None
         assert sink.starts[0].player_uuid is None
         # An unset proto source (SESSION_SOURCE_UNSPECIFIED, e.g. an older relay)
-        # maps to None — stored as the legacy/unspecified source (issue #1912).
+        # maps to None — stored as the legacy/unspecified source.
         assert sink.starts[0].source is None
     finally:
         await harness.stop()
@@ -666,7 +680,7 @@ async def test_report_sessions_maps_bedrock_source(
     registry: InMemoryWorkerRegistry,
 ) -> None:
     # A Bedrock flow-session (SESSION_SOURCE_BEDROCK) is threaded to the sink as
-    # "bedrock" so the history can label it honestly (issue #1912).
+    # "bedrock" so the history can label it honestly.
     sink = _RecordingSessionSink()
     harness, stub = await _make_harness(
         resolver=FakeResolver(), registry=registry, session_sink=sink
@@ -754,7 +768,7 @@ async def test_validate_bedrock_tunnel_rejects_non_ascii_token(
     registry: InMemoryWorkerRegistry,
 ) -> None:
     # The token is a proto string, so any UTF-8 reaches the compare; a non-ASCII
-    # one answers valid=false rather than failing the call (issue #3695).
+    # one answers valid=false rather than failing the call.
     table = BedrockTunnelTable()
     table.open(server_id=_SERVER_ID, bedrock_port=19132)
     harness, stub = await _make_harness(
@@ -811,5 +825,48 @@ async def test_register_closes_orphaned_sessions(
             metadata=_auth(),
         )
         assert sink.close_absent_calls == [([_SESSION_ID], _T0)]
+    finally:
+        await harness.stop()
+
+
+class _CountingReopener(BedrockTunnelReopener):
+    """Counts ``reopen_running`` calls; raises from them once ``fail`` is set."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+        self.fail = False
+
+    async def reopen_running(self, handled: set[str]) -> None:
+        self.calls += 1
+        if self.fail:
+            raise RuntimeError("reopen failed")
+
+
+async def test_register_reopens_bedrock_tunnels_for_a_new_registration(
+    registry: InMemoryWorkerRegistry,
+) -> None:
+    # A new registration (this process's first, or a new endpoint or CA)
+    # reopens the running Bedrock tunnels; the relay's periodic repeat of the
+    # same values after that reopen does not; and a failing reopen does not
+    # fail the Register.
+    reopener = _CountingReopener()
+    harness, stub = await _make_harness(
+        resolver=FakeResolver(), registry=registry, bedrock_tunnel_reopener=reopener
+    )
+    try:
+        request = pb.RegisterRequest(tunnel_endpoint="relay:25665", tunnel_ca_pem="CA")
+        await stub.Register(request, metadata=_auth())
+        assert reopener.calls == 1
+
+        await stub.Register(request, metadata=_auth())
+        assert reopener.calls == 1
+
+        reopener.fail = True
+        resp = await stub.Register(
+            pb.RegisterRequest(tunnel_endpoint="relay:25665", tunnel_ca_pem="CA-2"),
+            metadata=_auth(),
+        )
+        assert reopener.calls == 2
+        assert resp.base_domain == _BASE_DOMAIN
     finally:
         await harness.stop()

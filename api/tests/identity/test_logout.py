@@ -1,4 +1,4 @@
-"""Unit tests for the Logout use case (refresh-token revocation, FR-AUTH-3)."""
+"""Unit tests for the Logout use case (FR-AUTH-3)."""
 
 from __future__ import annotations
 
@@ -87,6 +87,32 @@ async def test_logout_revokes_the_token() -> None:
     assert uow.commits == 1
 
 
+@pytest.mark.parametrize("own", [{"body"}, {"cookie"}, {"body", "cookie"}, set()])
+async def test_logout_ends_only_the_sessions_of_the_named_user(own: set[str]) -> None:
+    # The cookie is the browser's, so it may be of a user who signed in in another
+    # tab since.
+    uow = FakeUnitOfWork()
+    user_id = UserId.new()
+    hashes = {
+        secret: _seed(
+            uow, secret=secret, user_id=user_id if secret in own else UserId.new()
+        )
+        for secret in ("body", "cookie")
+    }
+
+    left_alone = await _logout(uow)(
+        refresh_token="body", superseded_token="cookie", user_id=user_id
+    )
+
+    assert left_alone == {"body", "cookie"} - own
+    ended = {
+        secret
+        for secret, token_hash in hashes.items()
+        if uow.refresh_tokens.by_hash[token_hash].revoked_at is not None
+    }
+    assert ended == own
+
+
 async def test_logout_unknown_token_is_idempotent() -> None:
     uow = FakeUnitOfWork()
     await _logout(uow)(refresh_token="never-issued")
@@ -96,7 +122,7 @@ async def test_logout_unknown_token_is_idempotent() -> None:
 
 async def test_logout_revokes_both_body_and_superseded_cookie_token() -> None:
     # Both-transports logout: the body token is revoked as ``logout`` and the
-    # superseded cookie token is revoked too, as ``superseded`` (issue #384).
+    # superseded cookie token is revoked too, as ``superseded``.
     uow = FakeUnitOfWork()
     body_hash = _seed(uow, secret="body-token")
     cookie_hash = _seed(uow, secret="cookie-token")
@@ -122,7 +148,7 @@ async def test_logout_same_token_in_both_transports_is_not_double_revoked() -> N
 
 
 async def test_logout_unknown_superseded_token_is_idempotent() -> None:
-    # A malformed / never-issued cookie token alongside a valid body token must not
+    # A never-issued cookie token alongside a valid body token must not
     # fail logout.
     uow = FakeUnitOfWork()
     body_hash = _seed(uow, secret="body-token")
@@ -136,7 +162,7 @@ async def test_logout_unknown_superseded_token_is_idempotent() -> None:
 async def test_logout_superseding_a_rotated_cookie_revokes_its_successor() -> None:
     # The cookie's session was rotated by a refresh whose response is still in
     # flight; the cookie's whole chain ends, so that successor cannot revive the
-    # session the browser just replaced (issue #3251).
+    # session the browser just replaced.
     uow = FakeUnitOfWork()
     chain = RotationChainId.new()
     rotated_at = _NOW - dt.timedelta(seconds=5)
@@ -167,7 +193,7 @@ async def test_logout_superseding_a_rotated_cookie_revokes_its_successor() -> No
 async def test_logout_with_a_rotated_token_revokes_its_successor() -> None:
     # The refresh that rotated ``old`` is still in flight when the browser logs
     # out with ``old``: the successor it minted must die with the session, or its
-    # late Set-Cookie revives the session in that browser (issue #3249).
+    # late Set-Cookie revives the session in that browser.
     uow = FakeUnitOfWork()
     user, chain = UserId.new(), RotationChainId.new()
     rotated_at = _NOW - dt.timedelta(seconds=5)
@@ -232,7 +258,7 @@ async def test_no_token_of_a_logged_out_chain_refreshes(
 ) -> None:
     # Whichever token of the session logout was given, neither the successor nor
     # the rotated predecessor -- still inside the reuse grace window -- can mint a
-    # new pair afterwards (issue #3249).
+    # new pair afterwards.
     uow = FakeUnitOfWork()
     user, chain = UserId.new(), RotationChainId.new()
     _seed(
@@ -261,7 +287,7 @@ async def test_an_expired_token_leaves_its_sessions_live_successor_refreshable(
 ) -> None:
     # A token past its expires_at names no session, as it does on refresh, so
     # presenting it ends nothing, though its session went on in a live
-    # successor (issue #4829).
+    # successor.
     uow = FakeUnitOfWork()
     user, chain = UserId.new(), RotationChainId.new()
     _seed(

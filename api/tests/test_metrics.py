@@ -1,8 +1,8 @@
-"""Endpoint tests for the Prometheus exposition (issues #282, #2565).
+"""Endpoint tests for the Prometheus exposition.
 
 The exposition is served by the **observability app** on its own listener, not
-by the public API app: `/api/metrics` was reachable from the internet because
-the Cloudflare tunnel forwards the whole hostname to `api:8000` (issue #2565).
+by the public API app: the Cloudflare tunnel forwards the whole hostname to
+`api:8000`, so a path the public API serves is reachable from the internet.
 
 The scrape-time session factory and worker registry are overridden with fakes
 (NFR-TEST-1) so no real database or gRPC fleet is touched. The endpoint must
@@ -10,12 +10,12 @@ render the Prometheus text exposition format with the key series present, label
 HTTP requests by route template (not raw path), and keep serving when the DB is
 down (the servers-by-state query failure is swallowed and counted).
 
-The HTTP request metrics are FastAPI's native OpenTelemetry ones (issue #3563),
-under the semantic-convention names: ``http_server_request_duration_seconds``
-(whose ``_count`` is the request count) labelled ``http_route``,
-``http_request_method`` and ``http_response_status_code``. FastAPI reads its
-OpenTelemetry settings from the environment unless told otherwise, so the
-last test here pins that no environment variable can start an OTLP export.
+The HTTP request metrics are FastAPI's native OpenTelemetry ones, under the
+semantic-convention names: ``http_server_request_duration_seconds`` (whose ``_count`` is
+the request count) labelled ``http_route``, ``http_request_method`` and
+``http_response_status_code``. FastAPI reads its OpenTelemetry settings from the
+environment unless told otherwise, so the last test here pins that no environment
+variable can start an OTLP export.
 """
 
 import logging
@@ -144,8 +144,6 @@ def api_client(shared_app: FastAPI) -> Iterator[TestClient]:
 
 
 def test_metrics_absent_from_the_public_api_app(api_client: TestClient) -> None:
-    # The exposition must not be reachable on the public API port at all: the
-    # Cloudflare tunnel forwards the whole hostname to api:8000 (issue #2565).
     assert api_client.get("/api/metrics").status_code == 404
 
 
@@ -157,7 +155,6 @@ def test_metrics_renders_prometheus_text(
     resp = client.get("/metrics")
     assert resp.status_code == 200
     assert resp.headers["content-type"].startswith("text/plain")
-    # The body parses as valid Prometheus exposition.
     # The parser strips the ``_total`` suffix from counter family names.
     names = {family.name for family in text_string_to_metric_families(resp.text)}
     assert "http_server_request_duration_seconds" in names
@@ -170,18 +167,16 @@ def test_metrics_db_down_still_serves_and_counts_failure(client: TestClient) -> 
     resp = client.get("/metrics")
     assert resp.status_code == 200
     after = _scrape_failures(client)
-    # The DB-down scrape was swallowed (200) and the failure counter advanced.
     assert after > before
 
 
 def test_metrics_labels_by_full_route_template_not_raw_path(
     api_client: TestClient, client: TestClient
 ) -> None:
-    # Hit a templated route with a concrete id; the label must be the template,
-    # with the ``/api`` prefix of the parent router included (FastAPI 0.137+
-    # dropped include prefixes from ``scope["route"]``, issue #3470). The API app
-    # serves the request; the series live in the process-wide registry that the
-    # observability app renders.
+    # A templated route hit with a concrete id: the label must be the template, with the
+    # ``/api`` prefix of the parent router included (FastAPI leaves include prefixes out
+    # of ``scope["route"]`` since 0.137). The API app serves the request; the series
+    # live in the process-wide registry that the observability app renders.
     community_id = "123e4567-e89b-12d3-a456-426614174000"
     before = _request_counts(client)
     api_client.get(f"/api/communities/{community_id}")
@@ -193,8 +188,7 @@ def test_metrics_labels_by_full_route_template_not_raw_path(
 
 
 def test_a_scrape_does_not_count_itself(client: TestClient) -> None:
-    # As before the move to FastAPI telemetry: the observability app records no
-    # HTTP metrics, so scraping it adds nothing to the request series.
+    # The observability app records no HTTP metrics.
     before = _request_counts(client)
     client.get("/metrics")
     assert _new_requests(before, _request_counts(client)) == []
@@ -211,7 +205,7 @@ def test_environment_cannot_start_otlp_export(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """``FASTAPI_OTEL_AUTO_CONFIGURE=true`` must not add an exporter (#3563).
+    """``FASTAPI_OTEL_AUTO_CONFIGURE=true`` must not add an exporter.
 
     FastAPI's telemetry defaults to reading that variable, and, when it is set,
     to adding OTLP exporters for every ``OTEL_EXPORTER_OTLP_*`` endpoint at

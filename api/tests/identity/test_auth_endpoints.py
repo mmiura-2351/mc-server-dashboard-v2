@@ -1,9 +1,4 @@
-"""Endpoint tests for /auth/* and the protected GET /users/me.
-
-The use cases are overridden with fakes so no database or JWT lib is touched
-(NFR-TEST-1). Verifies status codes, the token-pair response shape, the uniform
-401 on bad credentials/tokens, and that /users/me is gated by the Bearer header.
-"""
+"""Endpoint tests for /auth/* and GET /users/me, with the use cases faked."""
 
 from __future__ import annotations
 
@@ -20,6 +15,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from mc_server_dashboard_api.dependencies import (
+    get_audit_recorder,
     get_authenticate_request,
     get_login,
     get_logout,
@@ -49,6 +45,7 @@ from mc_server_dashboard_api.identity.domain.value_objects import (
     UserId,
     Username,
 )
+from tests.audit.fakes import RecordingAuditRecorder
 from tests.client_utils import enter_client
 from tests.identity.fakes import (
     FakeClock,
@@ -124,6 +121,7 @@ _PROVIDERS = {
     "restore": get_restore_session,
     "logout": get_logout,
     "authenticate": get_authenticate_request,
+    "recorder": get_audit_recorder,
 }
 
 
@@ -144,8 +142,6 @@ def test_login_returns_access_token() -> None:
 
 
 def test_login_sets_refresh_cookie_with_security_attributes() -> None:
-    # The SPA holds the access token in memory; the refresh token additionally
-    # rides an httpOnly cookie scoped to the auth endpoints (issue #363).
     fake = _Fake(
         result=LoginResult(
             pair=TokenPair(access_token="acc", refresh_token="ref"),
@@ -166,8 +162,7 @@ def test_login_sets_refresh_cookie_with_security_attributes() -> None:
 
 def test_login_declares_no_store() -> None:
     # The body carries an access token and the response a refresh cookie, so no
-    # cache may store either. Declared on the route rather than by a path-matching
-    # middleware, so a rename carries the declaration with it (issue #2587).
+    # cache may store either.
     fake = _Fake(
         result=LoginResult(
             pair=TokenPair(access_token="acc", refresh_token="ref"),
@@ -199,9 +194,9 @@ def test_login_invalid_credentials_returns_401() -> None:
     client = _client(login=fake)
     resp = client.post("/api/auth/login", json={"username": "alice", "password": "bad"})
     assert resp.status_code == 401
-    # RFC 9457 problem+json end-to-end through the real app factory (issue #371):
-    # the content type and type URI are part of the contract, and the 401 still
-    # carries WWW-Authenticate.
+    # RFC 9457 problem+json end-to-end through the real app factory: the content
+    # type and type URI are part of the contract, and the 401 still carries
+    # WWW-Authenticate.
     assert resp.headers["content-type"] == "application/problem+json"
     assert resp.headers["www-authenticate"] == "Bearer"
     # No detail that distinguishes unknown-user from wrong-password.
@@ -211,7 +206,7 @@ def test_login_invalid_credentials_returns_401() -> None:
 
 def test_login_locked_returns_retry_after_header() -> None:
     # When the use case raises InvalidCredentialsError with a retry_after
-    # value, the endpoint must emit a Retry-After header (issue #637).
+    # value, the endpoint must emit a Retry-After header.
     fake = _Fake(error=InvalidCredentialsError(retry_after=600))
     client = _client(login=fake)
     resp = client.post("/api/auth/login", json={"username": "alice", "password": "pw"})
@@ -232,10 +227,9 @@ def test_login_plain_failure_has_no_retry_after_header() -> None:
 
 
 def test_login_over_72_byte_password_under_bcrypt_returns_uniform_401() -> None:
-    # Regression: a >72-byte login password under a bcrypt-configured hasher must
-    # not 500 (the bcrypt adapter's verify() returns False instead of raising),
-    # preserving the uniform-401 posture. Wires the real Login + real
-    # BcryptPasswordHasher so the actual verify() path runs end to end.
+    # A >72-byte login password under a bcrypt-configured hasher must not 500: the
+    # adapter's verify() returns False instead of raising. Wires the real Login +
+    # real BcryptPasswordHasher so the actual verify() path runs end to end.
     hasher = BcryptPasswordHasher()
     now = dt.datetime(2026, 6, 4, tzinfo=dt.timezone.utc)
     user = User(
@@ -279,10 +273,10 @@ class _OutOfMemoryArgon2(argon2.PasswordHasher):
 def test_login_answers_503_when_argon2_runs_out_of_memory(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Regression for #3749: argon2 failing to allocate memory while verifying a
-    # well-formed hash is a server failure. The correct password must not be
-    # refused with the uniform 401 and counted as a failed attempt; the route
-    # answers a transient 503. Wires the real Login + real Argon2PasswordHasher.
+    # argon2 failing to allocate memory while verifying a well-formed hash is a
+    # server failure. The correct password must not be refused with the uniform 401
+    # and counted as a failed attempt; the route answers a transient 503. Wires the
+    # real Login + real Argon2PasswordHasher.
     hasher = Argon2PasswordHasher()
     monkeypatch.setattr(hasher, "_hasher", _OutOfMemoryArgon2())
     now = dt.datetime(2026, 6, 4, tzinfo=dt.timezone.utc)
@@ -320,17 +314,41 @@ def test_login_answers_503_when_argon2_runs_out_of_memory(
     assert attempts.attempts == []
 
 
+# A cookie client may send no body at all, or an empty JSON object.
+_EMPTY_BODIES = pytest.mark.parametrize(
+    "body", [None, {}], ids=["no-body", "empty-object"]
+)
+
+
 def test_refresh_returns_new_pair() -> None:
     fake = _Fake(result=TokenPair(access_token="acc2", refresh_token="ref2"))
     client = _client(refresh=fake)
     resp = client.post("/api/auth/refresh", json={"refresh_token": "ref1"})
     assert resp.status_code == 200
-    assert resp.json()["access_token"] == "acc2"
+    assert resp.json() == {
+        "access_token": "acc2",
+        "refresh_token": "ref2",
+        "token_type": "bearer",
+    }
+
+
+@_EMPTY_BODIES
+def test_refresh_by_cookie_returns_access_token_only(
+    body: dict[str, str] | None,
+) -> None:
+    # The rotated refresh token rides the httpOnly cookie alone, so a script on the
+    # page cannot read it from the body.
+    fake = _Fake(result=TokenPair(access_token="acc2", refresh_token="ref2"))
+    client = _client(refresh=fake)
+    client.cookies.set("mcd_refresh", "ref1")
+    resp = client.post("/api/auth/refresh", json=body)
+    assert resp.status_code == 200
+    assert resp.json() == {"access_token": "acc2", "token_type": "bearer"}
+    assert "mcd_refresh=ref2" in _set_cookie_header(resp, "mcd_refresh")
 
 
 def test_refresh_declares_no_store() -> None:
-    # The rotated pair is the most cache-sensitive body on the surface: it hands
-    # back both tokens (issue #2587).
+    # The rotated pair rides in the body.
     fake = _Fake(result=TokenPair(access_token="acc2", refresh_token="ref2"))
     client = _client(refresh=fake)
     resp = client.post("/api/auth/refresh", json={"refresh_token": "ref1"})
@@ -338,18 +356,12 @@ def test_refresh_declares_no_store() -> None:
     assert resp.headers["cache-control"] == "no-store"
 
 
-# A cookie client may send no body at all, or an empty JSON object (issue #4761).
-_EMPTY_BODIES = pytest.mark.parametrize(
-    "body", [None, {}], ids=["no-body", "empty-object"]
-)
-
-
 @_EMPTY_BODIES
 def test_refresh_reads_token_from_cookie_when_body_omits_it(
     body: dict[str, str] | None,
 ) -> None:
-    # Cookie clients POST an empty body; the refresh token is read from the
-    # cookie and the rotated token re-set on the cookie (issue #363).
+    # The refresh token is read from the cookie and the rotated token re-set on
+    # it.
     fake = _Fake(result=TokenPair(access_token="acc2", refresh_token="ref2"))
     client = _client(refresh=fake)
     client.cookies.set("mcd_refresh", "ref1")
@@ -362,8 +374,8 @@ def test_refresh_reads_token_from_cookie_when_body_omits_it(
 
 
 def test_refresh_prefers_body_token_over_cookie() -> None:
-    # The body-based contract wins when both are present (worker/CLI parity), and
-    # the superseded cookie token is forwarded for revocation (issue #384).
+    # The body token wins when both are present, and
+    # the superseded cookie token is forwarded for revocation.
     fake = _Fake(result=TokenPair(access_token="acc2", refresh_token="ref2"))
     client = _client(refresh=fake)
     client.cookies.set("mcd_refresh", "cookie-token")
@@ -376,7 +388,7 @@ def test_refresh_prefers_body_token_over_cookie() -> None:
 
 def test_refresh_body_only_passes_no_superseded_token() -> None:
     # Single transport (body only): nothing to supersede, so the use case is called
-    # without a superseded token (regression guard, issue #384).
+    # without a superseded token.
     fake = _Fake(result=TokenPair(access_token="acc2", refresh_token="ref2"))
     client = _client(refresh=fake)
     resp = client.post("/api/auth/refresh", json={"refresh_token": "body-token"})
@@ -386,7 +398,7 @@ def test_refresh_body_only_passes_no_superseded_token() -> None:
 
 def test_refresh_cookie_only_passes_no_superseded_token() -> None:
     # Single transport (cookie only): the cookie is the used token, not a
-    # superseded one (regression guard, issue #384).
+    # superseded one.
     fake = _Fake(result=TokenPair(access_token="acc2", refresh_token="ref2"))
     client = _client(refresh=fake)
     client.cookies.set("mcd_refresh", "cookie-token")
@@ -396,8 +408,8 @@ def test_refresh_cookie_only_passes_no_superseded_token() -> None:
 
 
 def test_refresh_body_only_emits_no_set_cookie() -> None:
-    # Body-only clients (worker/CLI) carried no cookie, so the rotated token must
-    # not ride a Set-Cookie they never asked for (issue #372).
+    # Body-only clients carried no cookie, so the rotated token must
+    # not ride a Set-Cookie they never asked for.
     fake = _Fake(result=TokenPair(access_token="acc2", refresh_token="ref2"))
     client = _client(refresh=fake)
     resp = client.post("/api/auth/refresh", json={"refresh_token": "ref1"})
@@ -406,9 +418,8 @@ def test_refresh_body_only_emits_no_set_cookie() -> None:
 
 
 def test_refresh_with_cookie_rotates_cookie_even_when_body_token_wins() -> None:
-    # Both transports present: the body token is used (precedence unchanged), but
-    # because the request carried the cookie, the rotated token is re-set on it so
-    # a browser session does not go stale (issue #372).
+    # The body token is used, but because the request carried the cookie, the
+    # rotated token is re-set on it so a browser session does not go stale.
     fake = _Fake(result=TokenPair(access_token="acc2", refresh_token="ref2"))
     client = _client(refresh=fake)
     client.cookies.set("mcd_refresh", "cookie-token")
@@ -419,6 +430,8 @@ def test_refresh_with_cookie_rotates_cookie_even_when_body_token_wins() -> None:
     ]
     cookie = _set_cookie_header(resp, "mcd_refresh")
     assert "mcd_refresh=ref2" in cookie
+    # The client sent a token in the body, so it gets that token's successor there.
+    assert resp.json()["refresh_token"] == "ref2"
 
 
 def test_refresh_without_body_or_cookie_returns_401() -> None:
@@ -438,8 +451,8 @@ def test_refresh_invalid_token_returns_401() -> None:
 
 
 def test_session_returns_access_token_only() -> None:
-    # The non-rotating bootstrap path (issue #512): a valid refresh cookie is
-    # exchanged for an access token. No refresh_token in the body, no rotation.
+    # A valid refresh cookie is exchanged for an access token. No refresh_token
+    # in the body, no rotation.
     fake = _Fake(result=RestoreResult(access_token="acc3", user_id=uuid.uuid4()))
     client = _client(restore=fake)
     client.cookies.set("mcd_refresh", "live-cookie")
@@ -450,8 +463,7 @@ def test_session_returns_access_token_only() -> None:
 
 
 def test_session_declares_no_store() -> None:
-    # The bootstrap path returns an access token, so its body is a credential
-    # too (issue #2587).
+    # The body carries an access token, so it is a credential too.
     fake = _Fake(result=RestoreResult(access_token="acc3", user_id=uuid.uuid4()))
     client = _client(restore=fake)
     client.cookies.set("mcd_refresh", "live-cookie")
@@ -461,8 +473,8 @@ def test_session_declares_no_store() -> None:
 
 
 def test_session_emits_no_set_cookie() -> None:
-    # Restore never rotates, so it must never re-set the refresh cookie — that is
-    # the whole point: a page load can no longer leave a torn rotation in the jar.
+    # Restore never rotates, so it must never re-set the refresh cookie: a page
+    # load cannot leave a torn rotation in the jar.
     fake = _Fake(result=RestoreResult(access_token="acc3", user_id=uuid.uuid4()))
     client = _client(restore=fake)
     client.cookies.set("mcd_refresh", "live-cookie")
@@ -483,8 +495,7 @@ def test_session_without_cookie_returns_401() -> None:
 
 
 def test_session_invalid_token_returns_uniform_401() -> None:
-    # An unknown / expired / revoked cookie is rejected with the same uniform 401
-    # as every other auth failure (no signal that distinguishes the cause).
+    # An unknown / expired / revoked cookie is rejected with the same uniform 401.
     fake = _Fake(error=InvalidRefreshTokenError())
     client = _client(restore=fake)
     client.cookies.set("mcd_refresh", "stale-cookie")
@@ -496,23 +507,27 @@ def test_session_invalid_token_returns_uniform_401() -> None:
 
 
 def test_logout_returns_204() -> None:
-    fake = _Fake(result=None)
+    fake = _Fake(result=frozenset())
     client = _client(logout=fake)
     resp = client.post("/api/auth/logout", json={"refresh_token": "ref"})
     assert resp.status_code == 204
-    assert fake.calls == [{"refresh_token": "ref", "superseded_token": None}]
+    assert fake.calls == [
+        {"refresh_token": "ref", "superseded_token": None, "user_id": None}
+    ]
 
 
 @_EMPTY_BODIES
 def test_logout_reads_token_from_cookie_and_clears_it(
     body: dict[str, str] | None,
 ) -> None:
-    fake = _Fake(result=None)
+    fake = _Fake(result=frozenset())
     client = _client(logout=fake)
     client.cookies.set("mcd_refresh", "ref")
     resp = client.post("/api/auth/logout", json=body)
     assert resp.status_code == 204
-    assert fake.calls == [{"refresh_token": "ref", "superseded_token": None}]
+    assert fake.calls == [
+        {"refresh_token": "ref", "superseded_token": None, "user_id": None}
+    ]
     cookie = _set_cookie_header(resp, "mcd_refresh")
     # Cleared: empty value plus an immediate expiry.
     assert 'mcd_refresh=""' in cookie or "mcd_refresh=;" in cookie
@@ -521,36 +536,76 @@ def test_logout_reads_token_from_cookie_and_clears_it(
 
 def test_logout_both_transports_forwards_superseded_cookie_token() -> None:
     # Both transports present: the body token is revoked and the superseded cookie
-    # token is forwarded for revocation too (issue #384).
-    fake = _Fake(result=None)
+    # token is forwarded for revocation too.
+    fake = _Fake(result=frozenset())
     client = _client(logout=fake)
     client.cookies.set("mcd_refresh", "cookie-token")
     resp = client.post("/api/auth/logout", json={"refresh_token": "body-token"})
     assert resp.status_code == 204
     assert fake.calls == [
-        {"refresh_token": "body-token", "superseded_token": "cookie-token"}
+        {
+            "refresh_token": "body-token",
+            "superseded_token": "cookie-token",
+            "user_id": None,
+        }
     ]
 
 
 def test_logout_body_only_emits_no_clearing_set_cookie() -> None:
-    # Body-only clients (worker/CLI) carried no cookie, so logout must not emit a
-    # clearing Set-Cookie they never asked for (issue #372).
-    fake = _Fake(result=None)
+    # Body-only clients carried no cookie, so logout must not emit a
+    # clearing Set-Cookie they never asked for.
+    fake = _Fake(result=frozenset())
     client = _client(logout=fake)
     resp = client.post("/api/auth/logout", json={"refresh_token": "ref"})
     assert resp.status_code == 204
-    assert fake.calls == [{"refresh_token": "ref", "superseded_token": None}]
+    assert fake.calls == [
+        {"refresh_token": "ref", "superseded_token": None, "user_id": None}
+    ]
     _assert_no_set_cookie(resp, "mcd_refresh")
+
+
+@pytest.mark.parametrize(
+    ("body_token", "left_alone", "cleared", "recorded"),
+    [
+        (None, {"cookie"}, False, False),
+        ("body", {"cookie"}, False, True),
+        ("body", {"body"}, True, True),
+        ("body", {"body", "cookie"}, False, False),
+    ],
+    ids=["cookie-theirs", "body-own-cookie-theirs", "body-theirs-cookie-own", "both"],
+)
+def test_logout_leaves_another_users_cookie_and_records_what_it_ended(
+    body_token: str | None, left_alone: set[str], cleared: bool, recorded: bool
+) -> None:
+    fake = _Fake(result=frozenset(left_alone))
+    recorder = RecordingAuditRecorder()
+    client = _client(logout=fake, recorder=recorder)
+    client.cookies.set("mcd_refresh", "cookie")
+    user_id = uuid.uuid4()
+    body = {"user_id": str(user_id)}
+    if body_token is not None:
+        body["refresh_token"] = body_token
+    resp = client.post("/api/auth/logout", json=body)
+    assert resp.status_code == 204
+    assert fake.calls == [
+        {
+            "refresh_token": body_token or "cookie",
+            "superseded_token": "cookie" if body_token else None,
+            "user_id": UserId(user_id),
+        }
+    ]
+    assert ("set-cookie" in resp.headers) is cleared
+    assert [e.operation for e in recorder.events] == ["auth:logout"] * recorded
 
 
 def test_logout_without_body_or_cookie_returns_204() -> None:
     # Idempotent: nothing to revoke, still a clean 204, use case not invoked.
-    fake = _Fake(result=None)
+    fake = _Fake(result=frozenset())
     client = _client(logout=fake)
     resp = client.post("/api/auth/logout", json={})
     assert resp.status_code == 204
     assert fake.calls == []
-    # No cookie was carried, so none is cleared (issue #372).
+    # No cookie was carried, so none is cleared.
     _assert_no_set_cookie(resp, "mcd_refresh")
 
 
@@ -566,7 +621,7 @@ def test_me_returns_user_with_valid_bearer() -> None:
 
 def test_me_declares_no_store() -> None:
     # Per-user data rather than a credential, but the same rule: never stored
-    # by a cache that a second user could read it from (issue #2587).
+    # by a cache that a second user could read it from.
     fake = _Fake(result=make_authentication())
     client = _client(authenticate=fake)
     resp = client.get("/api/users/me", headers={"Authorization": "Bearer good-token"})
@@ -589,11 +644,9 @@ def test_me_with_invalid_token_returns_401() -> None:
     assert resp.json()["reason"] == "invalid_token"
 
 
-# --- Request-size caps on login (issue #3689) ---------------------------------
-#
-# The username's is 512, not the 64-character write cap, so a username stored
+# The username's cap is 512, not the 64-character write cap, so a username stored
 # before that cap can still sign in, and a name the attempt store's index always
-# takes (issue #4760). The password's is a DoS bound of 1024.
+# takes. The password's is a DoS bound of 1024.
 
 
 @pytest.mark.parametrize(("field", "cap"), [("username", 512), ("password", 1024)])
@@ -625,7 +678,7 @@ def test_login_rejects_a_field_past_the_cap(field: str, cap: int) -> None:
 @pytest.mark.parametrize("username", ["   ", "\t\n", "\x1c"])
 def test_login_rejects_a_whitespace_only_username(username: str) -> None:
     # The lookup trims the name to nothing: a malformed body, not a refused
-    # login (issue #4760).
+    # login.
     fake = _Fake(error=InvalidCredentialsError())
     client = _client(login=fake)
     resp = client.post("/api/auth/login", json={"username": username, "password": "pw"})
@@ -634,8 +687,6 @@ def test_login_rejects_a_whitespace_only_username(username: str) -> None:
     assert fake.calls == []
 
 
-# --- Request-size caps on refresh and logout ----------------------------------
-#
 # A DoS bound of 256 characters on the body's refresh token; a real one is 43.
 
 
@@ -661,7 +712,8 @@ def _real_refresh_token() -> str:
 def test_refresh_and_logout_accept_a_token_within_the_cap(
     route: str, token: str
 ) -> None:
-    fake = _Fake(result=TokenPair(access_token="acc2", refresh_token="ref2"))
+    pair = TokenPair(access_token="acc2", refresh_token="ref2")
+    fake = _Fake(result=pair if route == "refresh" else frozenset())
     client = _client(**{route: fake})
     resp = client.post(f"/api/auth/{route}", json={"refresh_token": token})
     assert resp.status_code in (200, 204)

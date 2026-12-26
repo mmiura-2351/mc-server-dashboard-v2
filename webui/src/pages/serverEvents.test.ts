@@ -177,9 +177,9 @@ describe("parseServerFrame", () => {
     ).toEqual({ kind: "snapshot", state: "stopped", assignedWorkerId: null });
   });
 
-  // A refusal of the stop's final snapshot recorded while its Worker holds
-  // the server is published on its own (#4054), and the release clears it
-  // with the assignment: a frame carrying only it is not malformed (#4057).
+  // A refusal of the stop's final snapshot recorded while its Worker holds the
+  // server is published on its own, and the release clears it with the
+  // assignment: a frame carrying only it is not malformed.
   it("parses a status frame that carries only the final-snapshot refusal (#4057)", () => {
     expect(
       parseServerFrame(frame("status", { final_snapshot_refusal: "busy" })),
@@ -394,9 +394,9 @@ describe("ServerEventsClient", () => {
     expect(onDown).not.toHaveBeenCalled();
   });
 
-  // A refused handshake is a bare 1006 to the browser (#3313): after three in
-  // a row the client reads the server through REST, whose gate is the
-  // socket's, and stops once that says the server is gone.
+  // A refused handshake is a bare 1006 to the browser: after three in a row the
+  // client reads the server through REST, whose gate is the socket's, and stops
+  // once that says the server is gone.
   it("probes the server read after three failed handshakes and stops on its 404", async () => {
     const fetchMock = vi.fn(
       async () =>

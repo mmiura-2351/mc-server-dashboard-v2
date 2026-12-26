@@ -26,8 +26,9 @@ import (
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/session"
 )
 
-// realClock is the production Clock; the integration test uses real time so the
-// heartbeat interval drives genuine cadence over the wire.
+// realClock is a wall clock like the production one (clock.System); the
+// integration test uses real time so the heartbeat interval drives genuine
+// cadence over the wire.
 type realClock struct{}
 
 func (realClock) Now() time.Time                         { return time.Now() }
@@ -43,7 +44,7 @@ func (t realTimer) Stop()                 { t.t.Stop() }
 
 // fakeServer is an in-process WorkerService implementing the API side of the
 // stream lifecycle (CONTROL_PLANE.md Section 4) just enough to exercise the
-// client. It mirrors the real servicer (#83): a bad/missing credential aborts
+// client. It mirrors the real servicer: a bad/missing credential aborts
 // the stream with gRPC status UNAUTHENTICATED rather than a RegisterAck — a
 // refusal is never carried in the ack. On success it answers Register with a
 // RegisterAck, records heartbeats, and can drop the stream after the first
@@ -55,8 +56,7 @@ type fakeServer struct {
 	heartbeatEvery time.Duration
 	dropAfterFirst bool
 	// refuseRegisters is how many Registers, from the first, the server refuses
-	// with UNAVAILABLE, as the API does one its database did not answer in time
-	// (issue #4050).
+	// with UNAVAILABLE, as the API does one its database did not answer in time.
 	refuseRegisters int
 
 	mu          sync.Mutex
@@ -71,7 +71,7 @@ type fakeServer struct {
 
 func (s *fakeServer) Session(stream controlplanev1.WorkerService_SessionServer) error {
 	if !s.checkAuth(stream.Context()) {
-		// Match #83: abort with a status code; a refusal is never carried in the ack.
+		// As the real servicer: abort with a status code; a refusal is never carried in the ack.
 		return status.Error(codes.Unauthenticated, "worker credential rejected")
 	}
 
@@ -182,7 +182,7 @@ func acceptAck(every time.Duration) *controlplanev1.ApiMessage {
 }
 
 // startServer wires the fake server onto a bufconn and returns a client
-// connection plus a cleanup func.
+// connection; t.Cleanup closes the connection and stops the server.
 func startServer(t *testing.T, srv *fakeServer) *grpc.ClientConn {
 	t.Helper()
 	lis := bufconn.Listen(1024 * 1024)
@@ -255,7 +255,7 @@ func TestHappyPathRegisterAndHeartbeat(t *testing.T) {
 
 // TestRegisterAdvertisesHeldServers proves the adapter maps the domain
 // Capabilities.HeldServers (id + generation) onto the wire Register.held_servers
-// (issue #763), so the API can skip the destructive hydrate on a same-worker
+// so the API can skip the destructive hydrate on a same-worker
 // restart only when the held generation is fresh enough.
 func TestRegisterAdvertisesHeldServers(t *testing.T) {
 	srv := &fakeServer{
@@ -296,7 +296,7 @@ func TestRegisterAdvertisesHeldServers(t *testing.T) {
 
 // TestRegisterListsUnheldScratchServerIDs proves the adapter maps the domain
 // Capabilities.UnheldScratchServerIDs onto the wire
-// Register.unheld_scratch_server_ids (issue #3794), so the API checks those
+// Register.unheld_scratch_server_ids, so the API checks those
 // servers for a delete too.
 func TestRegisterListsUnheldScratchServerIDs(t *testing.T) {
 	srv := &fakeServer{
@@ -327,7 +327,7 @@ func TestRegisterListsUnheldScratchServerIDs(t *testing.T) {
 
 // TestAuthRejectStopsRunner proves a wrong-credential Worker STOPS instead of
 // reconnecting forever: the server aborts the stream with UNAUTHENTICATED (as
-// #83 does), the adapter classifies that as terminal, and the runner returns
+// the API does), the adapter classifies that as terminal, and the runner returns
 // session.ErrTerminal without ever registering.
 func TestAuthRejectStopsRunner(t *testing.T) {
 	srv := &fakeServer{
@@ -415,8 +415,8 @@ func (c *backoffClock) backoffs() []time.Duration {
 }
 
 // TestAnUnavailableRegistrationIsRetriedWithBackoff: the API refuses a
-// registration its database did not answer in time with UNAVAILABLE (issue
-// #4050). The Worker must retry it, waiting longer after each refusal rather than
+// registration its database did not answer in time with UNAVAILABLE. The
+// Worker must retry it, waiting longer after each refusal rather than
 // re-registering at once against a database that is still down, and register once
 // the API acks again.
 func TestAnUnavailableRegistrationIsRetriedWithBackoff(t *testing.T) {
@@ -456,7 +456,7 @@ func TestAnUnavailableRegistrationIsRetriedWithBackoff(t *testing.T) {
 
 // TestRegisterAdvertisesResources proves the adapter maps the domain
 // Capabilities.Resources onto the wire WorkerCapabilities.resources
-// (issue #1218), so the API's placement logic can enforce memory/CPU gates.
+// so the API's placement logic can enforce memory/CPU gates.
 func TestRegisterAdvertisesResources(t *testing.T) {
 	srv := &fakeServer{
 		wantCredential: "the-secret",
@@ -494,7 +494,7 @@ func TestRegisterAdvertisesResources(t *testing.T) {
 }
 
 // TestRegisterAndHeartbeatCarryCorrelationId proves the adapter stamps a fresh
-// UUID correlation_id on Register and Heartbeat messages (NFR-OBS-1, issue #2002)
+// UUID correlation_id on Register and Heartbeat messages (NFR-OBS-1)
 // so an operator can trace each event end to end.
 func TestRegisterAndHeartbeatCarryCorrelationId(t *testing.T) {
 	srv := &fakeServer{

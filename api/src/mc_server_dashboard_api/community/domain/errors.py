@@ -1,7 +1,7 @@
 """Domain errors for the community context.
 
-Raised by the pure domain (value objects, entities) on invariant violations.
-They carry no framework type and are translated to transport errors at the edge.
+Raised by the domain, the use cases and the persistence adapters. They carry no
+framework type and are translated to transport errors at the edge.
 """
 
 from __future__ import annotations
@@ -31,18 +31,16 @@ class InvalidPermissionError(CommunityError):
 class UnknownPermissionError(CommunityError):
     """A shape-valid permission code is absent from the authoritative catalog.
 
-    Raised when an operation code (REQUIREMENTS.md Appendix A) is checked against
-    the catalog and not found — e.g. a role/grant carrying a code no operation
-    uses, or a permission requirement naming a non-existent operation.
+    Also raised for a catalogued code a role or a grant may not carry.
     """
 
 
 class CommunityAlreadyExistsError(CommunityError):
-    """Creation hit the community name uniqueness constraint."""
+    """A creation or a rename hit the community name uniqueness constraint."""
 
 
 class RoleAlreadyExistsError(CommunityError):
-    """Creation hit the per-community role name uniqueness constraint."""
+    """A creation or a rename hit the per-community role name constraint."""
 
 
 class MembershipAlreadyExistsError(CommunityError):
@@ -56,20 +54,15 @@ class ResourceGrantAlreadyExistsError(CommunityError):
 class OwnerUserNotFoundError(CommunityError):
     """The initial owner named for a community provisioning is not a known user.
 
-    Provisioning validates the owner through the unit of work's
-    :class:`UserExistenceChecker` (FR-COMM-2, issue #3217); an unknown user id,
-    or one whose account a concurrent deletion removed first, raises this rather
-    than violating the ``membership.user_id`` foreign key.
+    An unknown user id, or one whose account a concurrent deletion removed first.
     """
 
 
 class MemberUserNotFoundError(CommunityError):
     """The user named for a manual member-add is not a known user.
 
-    Adding a member validates the user through the unit of work's
-    :class:`UserExistenceChecker` (FR-MEM-1, issue #3856); an unknown user id or
-    username, or an account a concurrent deletion removed first, raises this
-    rather than violating the ``membership.user_id`` foreign key.
+    An unknown user id or username, or an account a concurrent deletion removed
+    first.
     """
 
 
@@ -77,9 +70,9 @@ class CommunityNotFoundError(CommunityError):
     """The targeted community does not exist (read/update/delete on a missing id).
 
     Also raised by a write in a community deleted after the route's gate admitted
-    the caller (issue #2967): a member add whose INSERT fails its foreign key
-    onto ``community``, or a write that finds the community gone when it holds
-    it against the deletion (issue #4021).
+    the caller: a member add whose INSERT fails its foreign key onto
+    ``community``, or a write that finds the community gone when it holds it
+    against the deletion.
     """
 
 
@@ -88,8 +81,7 @@ class CommunityHasServersError(CommunityError):
 
     A community deletion only removes database rows: it cannot stop a server or
     apply the storage retention a server deletion performs. Its servers are
-    therefore deleted first, one by one, through the server deletion (issue
-    #3218).
+    therefore deleted first, one by one, through the server deletion.
     """
 
 
@@ -106,38 +98,41 @@ class MemberRolesChangedError(CommunityError):
 
     A role change replaces the member's whole set, so one made from a set that
     another change has replaced since would undo that change unseen. It is
-    refused, and nothing is written (issue #4097).
+    refused, and nothing is written.
     """
 
 
 class RoleNotFoundError(CommunityError):
     """The targeted role does not exist in the community.
 
-    Raised when assigning a role the community does not own — either a wholly
-    unknown role id or, security-critically, a role belonging to a *different*
-    community (cross-community assignment, FR-AUTHZ-4). The
-    ``membership_role`` FK accepts any role id, so the use case must validate the
-    role's ``community_id`` matches; a mismatch is reported as not-found, giving
-    no signal about another community's roles.
+    Also raised for a role that belongs to a *different* community (FR-AUTHZ-4),
+    so nothing signals another community's roles.
+    """
+
+
+class RolePermissionsChangedError(CommunityError):
+    """A role's permissions are no longer the ones the caller's edit started from.
+
+    An edit replaces the role's whole set, so one made from a set that another
+    edit has replaced since would undo that edit unseen, and give back a
+    permission it removed. It is refused, and nothing is written.
     """
 
 
 class PresetRoleNotEditableError(CommunityError):
     """An attempt was made to edit or delete a seeded preset role.
 
-    The preset Owner role (FR-COMM-4) is what keeps a community administrable: its
-    permission set must remain the full community-scoped catalog, and it must
-    always exist. The simplest honest guard (issue #71) is to make preset roles
-    immutable and undeletable; editing or deleting one raises this.
+    The preset Owner role (FR-COMM-4) is what keeps a community administrable: it
+    must always exist and grant the full community-scoped catalog, so preset
+    roles are immutable and undeletable.
     """
 
 
 class InvalidGrantResourceTypeError(CommunityError):
-    """A resource grant named a ``resource_type`` outside the M1 catalog.
+    """A resource grant named a ``resource_type`` no grant supports.
 
-    ``resource_type`` is a CHECK-constrained enum (DATABASE.md Section 6; ``server``
-    in M1). A value outside it is rejected in the use case rather than tripping the
-    database CHECK.
+    ``server`` is the only one. A value outside it is rejected in the use case
+    rather than tripping the database CHECK (DATABASE.md Section 6).
     """
 
 
@@ -152,31 +147,25 @@ class GrantTargetNotMemberError(CommunityError):
 class GrantResourceNotFoundError(CommunityError):
     """The resource a grant targets does not exist in the community.
 
-    A resource grant attaches permissions to a specific resource (FR-AUTHZ-2).
-    Granting on a ``resource_id`` that names no resource in the community (a
-    fabricated id, or one from another community) raises this rather than
-    persisting a dangling grant that surfaces as a ghost in the grant listing and
-    ``me/permissions`` (issue #361). Reported as not-found at the edge, mirroring
-    the no-existence-signal posture for resources outside the community.
+    A ``resource_id`` that names no resource in the community (a fabricated id, or
+    one from another community). Reported as not-found at the edge, so nothing
+    signals a resource outside the community.
     """
 
 
 class ResourceGrantNotFoundError(CommunityError):
     """The targeted resource grant does not exist in the community.
 
-    Raised by revoke-grant when the named grant id is unknown or, security-
-    critically, belongs to a *different* community (cross-community access, the
-    same posture as :class:`RoleNotFoundError`): reported as not-found so no signal
-    about another community's grants leaks.
+    Also raised for a grant that belongs to a *different* community, so nothing
+    signals another community's grants.
     """
 
 
 class PermissionCeilingExceededError(CommunityError):
     """The actor tried to confer permissions they do not themselves hold.
 
-    The grant-only-what-you-hold ceiling (issue #1595) requires that every
-    permission being conferred through a role or grant is already held by the
-    actor. ``exceeded`` lists the sorted codes the actor lacks.
+    Every permission conferred through a role or grant must already be held by
+    the actor. ``exceeded`` lists the sorted codes the actor lacks.
     """
 
     def __init__(self, exceeded: list[str]) -> None:
@@ -185,7 +174,7 @@ class PermissionCeilingExceededError(CommunityError):
 
 
 class GatePermissionMissingError(CommunityError):
-    """The actor no longer holds the permission that gates a conferral (#3245).
+    """The actor no longer holds the permission that gates a conferral.
 
     The route admits a role or grant conferral on ``role:manage`` or
     ``grant:manage``; the conferral checks it again under the ceiling's locks,
@@ -199,9 +188,9 @@ class GatePermissionMissingError(CommunityError):
 
 
 class LastOwnerRemovalError(CommunityError):
-    """Removing this member would leave the community with no Owner-role holder.
+    """The change would leave the community with no Owner-role holder.
 
-    The preset Owner role (FR-COMM-4) is what keeps a community administrable; if
-    the member being removed is the only one holding it, the community would be
-    orphaned. The remove-member use case rejects this rather than allow it.
+    The preset Owner role (FR-COMM-4) is what keeps a community administrable.
+    Raised by a member removal, or a role change, that would take it from its only
+    holder.
     """

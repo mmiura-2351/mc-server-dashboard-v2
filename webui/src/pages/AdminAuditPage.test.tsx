@@ -1,17 +1,18 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearAccessToken } from "../auth/tokenStore.ts";
 import { t } from "../i18n/index.ts";
 import { renderApp } from "../test/render.tsx";
 
-// Global admin Audit page (#479). Driven through the real router and providers
-// via renderApp; a fetch mock dispatches on URL so a single test can stand up
-// /users/me, the community list, and the platform-admin global `/api/audit`
-// endpoint (path carries the query string).
-
 const COMMUNITY = { id: "11111111-1111-1111-1111-111111111111", name: "Alpha" };
-// A second community the admin is NOT a member of: it must still appear in the
-// picker, proving it is sourced from the admin-wide endpoint (#489).
+// A community the admin is NOT a member of: it must still appear in the picker,
+// which lists every community.
 const OTHER_COMMUNITY = {
   id: "33333333-3333-3333-3333-333333333333",
   name: "Bravo",
@@ -66,9 +67,8 @@ const ADMIN = {
 };
 const MEMBER = { ...ADMIN, is_platform_admin: false };
 
-// Wire the fetch mock for a signed-in user with the given admin flag. The audit
-// endpoint returns the given records; the bootstrap refresh and any unmatched
-// URL fall through to a token response.
+// Wire the fetch mock for a signed-in user with the given admin flag. Any URL
+// not matched here gets a token response, the bootstrap refresh among them.
 function signedInAs(
   user: typeof ADMIN,
   records: unknown[],
@@ -96,7 +96,6 @@ function signedInAs(
   });
 }
 
-// Pull the global audit-endpoint calls (the path carries the query string).
 function auditCalls(): string[] {
   return fetchMock.mock.calls
     .map((c) => (typeof c[0] === "string" ? c[0] : String(c[0])))
@@ -132,14 +131,11 @@ describe("AdminAuditPage", () => {
 
     renderApp({ path: "/admin/audit" });
 
-    // Operation code humanized to its readable label (#643).
     expect(
       await screen.findByText(t("communitySettings.audit.op.server:start")),
     ).toBeInTheDocument();
-    // The global view shows the community column.
     const communityCells = screen.getAllByText(COMMUNITY.id);
     expect(communityCells.length).toBeGreaterThan(0);
-    // The community cell carries the full id as a hover title (#519).
     expect(communityCells[0].closest("td")).toHaveAttribute(
       "title",
       COMMUNITY.id,
@@ -161,16 +157,13 @@ describe("AdminAuditPage", () => {
 
     renderApp({ path: "/admin/audit" });
 
-    // Actor shows the resolved username; the raw id stays in the hover title.
     const actorCell = (await screen.findByText("alice")).closest("td");
     expect(actorCell).toHaveAttribute("title", "u9");
-    // Target shows the humanized type prefix + the resolved server name; the raw
-    // "type:id" stays in the title.
+    // The title keeps the raw "type:id".
     const targetCell = screen
       .getByText(`${t("communitySettings.audit.targetType.server")}: survival`)
       .closest("td");
     expect(targetCell).toHaveAttribute("title", "server:s9");
-    // Community column shows the resolved name; the raw id stays in the title.
     // "Alpha" also appears as a picker option, so scope to the table cell.
     const communityCell = screen
       .getAllByText("Alpha")
@@ -194,23 +187,20 @@ describe("AdminAuditPage", () => {
 
     renderApp({ path: "/admin/audit" });
 
-    // Actor falls back to the raw id.
     expect((await screen.findByText("u9")).closest("td")).toHaveAttribute(
       "title",
       "u9",
     );
-    // Target falls back to the humanized type + raw id.
     expect(
       screen.getByText(`${t("communitySettings.audit.targetType.server")}: s9`),
     ).toBeInTheDocument();
-    // Community falls back to the raw id.
     const communityCells = screen.getAllByText(COMMUNITY.id);
     expect(communityCells.length).toBeGreaterThan(0);
   });
 
   it("warns that the community picker is truncated when more communities exist than one page", async () => {
     // The picker requests one page (limit=100); report a larger total so the
-    // hint surfaces, mirroring the Provision owner picker (#476/#488).
+    // hint shows.
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url === "/api/users/me") return Promise.resolve(jsonResponse(ADMIN));
@@ -248,8 +238,7 @@ describe("AdminAuditPage", () => {
     renderApp({ path: "/admin/audit" });
     await screen.findByText(t("communitySettings.audit.op.server:start"));
 
-    // No truncation hint at all: match the static, value-free tail of the
-    // single interpolated sentence (last segment after the final placeholder).
+    // Match the hint's static tail, after its last placeholder.
     const truncatedTail = t("admin.audit.communitiesTruncated")
       .split("}")
       .pop();
@@ -345,6 +334,32 @@ describe("AdminAuditPage", () => {
     });
   });
 
+  it("announces what a filter found in one status line (#5891)", async () => {
+    signedInAs(ADMIN, [record()]);
+    renderApp({ path: "/admin/audit" });
+    const count = t("communitySettings.audit.count", { count: 1 });
+    const status = (await screen.findByText(count)).closest("p");
+    expect(status).toHaveRole("status");
+
+    signedInAs(ADMIN, []);
+    const filterBy = (operation: string) => {
+      fireEvent.change(
+        screen.getByLabelText(t("communitySettings.audit.filterOperation")),
+        { target: { value: operation } },
+      );
+      fireEvent.click(screen.getByText(t("communitySettings.audit.apply")));
+    };
+    // The second filter ends in the same words, and is announced as well.
+    for (const operation of ["server:start", "server:stop"]) {
+      filterBy(operation);
+      expect(status).toHaveTextContent(t("communitySettings.audit.loading"));
+      await waitFor(() =>
+        expect(status).toHaveTextContent(t("communitySettings.audit.empty")),
+      );
+    }
+    expect(status).toBeInTheDocument();
+  });
+
   it("rejects a non-UUID actor inline without issuing a request", async () => {
     signedInAs(ADMIN, [record()]);
 
@@ -368,6 +383,40 @@ describe("AdminAuditPage", () => {
     expect(auditCalls().length).toBe(before);
   });
 
+  it("filters by an entry's operation from its row, with the keyboard", async () => {
+    const entry = record({ operation: "member:add" });
+    signedInAs(ADMIN, [entry]);
+    renderApp({ path: `/admin/audit?community=${COMMUNITY.id}` });
+
+    // Enter on a focused button is a click.
+    const press = (name: string) => {
+      const button = screen.getByRole("button", { name });
+      button.focus();
+      expect(button).toHaveFocus();
+      fireEvent.click(button);
+    };
+    await screen.findByText(t("communitySettings.audit.op.member:add"));
+    press(
+      t("communitySettings.audit.details", {
+        time: new Date(entry.created_at).toLocaleString(),
+      }),
+    );
+    expect(screen.getByText("member:add")).toBeInTheDocument();
+    press(t("communitySettings.audit.filterByOperation"));
+
+    await waitFor(() => {
+      const url = new URL(auditCalls().at(-1) as string, "http://x");
+      expect(url.searchParams.get("operation")).toBe("member:add");
+      expect(url.searchParams.get("community")).toBe(COMMUNITY.id);
+    });
+    // The row can be gone from the filtered list, so focus goes to the filter.
+    const input = screen.getByLabelText(
+      t("communitySettings.audit.filterOperation"),
+    );
+    expect(input).toHaveValue("member:add");
+    expect(input).toHaveFocus();
+  });
+
   it("restores filters from the URL query string on load (deep link / reload)", async () => {
     signedInAs(ADMIN, [record()]);
     const ACTOR = "22222222-2222-2222-2222-222222222222";
@@ -384,7 +433,6 @@ describe("AdminAuditPage", () => {
       expect(url.searchParams.get("operation")).toBe("member:add");
       expect(url.searchParams.get("actor")).toBe(ACTOR);
     });
-    // The inputs reflect the restored filters.
     expect(
       (
         screen.getByLabelText(
@@ -399,6 +447,56 @@ describe("AdminAuditPage", () => {
         ) as HTMLSelectElement
       ).value,
     ).toBe(COMMUNITY.id);
+  });
+
+  it("shows a community filter that the picker does not list (#5679)", async () => {
+    const GONE = "77777777-7777-7777-7777-777777777777";
+    signedInAs(ADMIN, [record()]);
+    renderApp({ path: `/admin/audit?community=${GONE}` });
+
+    const picker = await screen.findByLabelText(
+      t("admin.audit.filterCommunity"),
+    );
+    await within(picker).findByRole("option", { name: "Alpha" });
+    expect(picker).toHaveDisplayValue(
+      t("admin.audit.filterCommunityUnlisted", { id: GONE }),
+    );
+    fireEvent.change(picker, { target: { value: "" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("communitySettings.audit.apply") }),
+    );
+    await waitFor(() =>
+      expect(auditCalls().at(-1)).not.toContain("community="),
+    );
+  });
+
+  it("keeps the focus on Next, ignoring it while a page loads (#5874)", async () => {
+    signedInAs(
+      ADMIN,
+      Array.from({ length: 50 }, (_, i) => record({ id: `a${i}` })),
+    );
+    renderApp({ path: "/admin/audit" });
+    const next = await screen.findByRole("button", {
+      name: t("communitySettings.audit.next"),
+    });
+    await waitFor(() => expect(next).toBeEnabled());
+
+    act(() => next.focus());
+    for (const offset of ["50", "100", "150"]) {
+      fireEvent.click(next);
+      // The browser takes the focus off a natively disabled control.
+      expect(next).toHaveAttribute("aria-disabled", "true");
+      expect(next).toBeEnabled();
+      fireEvent.click(next);
+      await waitFor(() => expect(next).not.toHaveAttribute("aria-disabled"));
+      const url = new URL(auditCalls().at(-1) as string, "http://x");
+      expect(url.searchParams.get("offset")).toBe(offset);
+    }
+    expect(next).toHaveFocus();
+    // Once the focus leaves it, it is natively disabled like any other.
+    fireEvent.click(next);
+    act(() => next.blur());
+    expect(next).toBeDisabled();
   });
 
   it("pages forward with an increased offset", async () => {

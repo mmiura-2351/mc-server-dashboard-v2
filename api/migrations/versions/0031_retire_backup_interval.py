@@ -1,58 +1,29 @@
 """retire FR-BAK-3 backup_interval_hours into a backup schedule
 
-Data-only cutover (epic #649, issue #1840). The legacy FR-BAK-3 per-server
-backup cadence rode the ``backup_interval_hours`` reserved key on
-``server.config``; it is now a first-class ``backup`` schedule (the ``schedule``
-table, created by 0029). This migration converts each server that carries the
-key into an equivalent enabled interval ``backup`` schedule and strips the key,
-so exactly one cadence runner (the general scheduler, #1838) drives backups.
+Data only. Replaces the ``backup_interval_hours`` key of ``server.config``
+(FR-BAK-3) with an equivalent row of the ``schedule`` table, so that one scheduler
+runs every backup.
 
-**Upgrade.** For every server whose config holds ``backup_interval_hours``:
+**Upgrade.** For every server whose config holds the key:
 
-- validate the historical value first: only a JSON *number* that is a whole
-  number of hours ``>= 1`` (and small enough that ``hours * 3600`` fits the
-  ``interval_seconds`` int4 column) is convertible. The legacy CREATE path never
-  validated this key (only PATCH did), so a zero/negative/non-integer value can
-  exist; converting one would produce a schedule row the runner's domain
-  hydration rejects on every tick. An invalid value is **stripped without
-  creating a schedule** and WARN-logged with the server id and the bad value —
-  a skipped row beats an aborted deploy;
-- for a valid value, insert a ``schedule`` row: ``action = 'backup'``,
-  ``interval_seconds = hours * 3600`` (always >= 3600, comfortably above the
-  domain's 60 s interval floor), ``enabled = true``, an empty ``{}`` payload,
-  ``timezone = 'UTC'``, ``cron = NULL``. The name is ``"Scheduled backup"``, or
-  ``"Scheduled backup N"`` on conflict, so the ``UNIQUE(server_id, name)``
-  constraint is never violated by a schedule the operator already created via
-  the CRUD API (#1846);
-- set ``next_run_at = now() + offset`` where ``offset`` is a per-row
-  Python-computed ``random() * min(interval_seconds, 3600)`` seconds. An
-  enabled schedule with ``next_run_at`` NULL is never picked up by the runner's
-  due query, so it MUST be set. The offset makes each migrated schedule become
-  due within roughly one hour of the migration (not after a full multi-day
-  interval), while the per-row randomness staggers a fleet so they do not all
-  fire at the same instant — mirroring the FR-BAK-3 precedent of re-backing-up
-  each server shortly after an API restart within a jitter window. The offset
-  is computed in Python and bound as a single float parameter: SQL-side
-  ``random() * least(:param, ...) * interval`` arithmetic breaks under
-  asyncpg's parameter typing (untyped parameters degrade to text and the
-  ``double precision * text`` multiply has no operator).
+- An invalid value is logged at WARNING and creates no schedule. A server create
+  did not validate the key, so any JSON value can be stored, and the runner could
+  not load a schedule made from an invalid one. Aborting the upgrade for it would
+  be worse than losing it.
+- A valid value becomes an enabled ``backup`` schedule with that interval. Its name
+  is ``"Scheduled backup"``, or ``"Scheduled backup N"`` where the server already
+  has a schedule of that name (``UNIQUE(server_id, name)``).
+- ``next_run_at`` is set to a random time within the first hour: the runner never
+  picks up an enabled schedule whose ``next_run_at`` is NULL, and the randomness
+  keeps the servers from all backing up at once. The offset is computed in Python,
+  because the same arithmetic in SQL fails on asyncpg's untyped parameters.
+- The key is removed from the config.
 
-- strip ``backup_interval_hours`` from the config blob.
-
-**Behavior change (documented, breaking).** A failed scheduled backup no longer
-retries every scheduler tick. It now gets the runner's bounded retry (one, ~30
-minutes later) plus an operator notification, then waits for the next
-occurrence (schedule_runner.py).
-
-**Downgrade (best-effort, lossy).** Reconstructs ``backup_interval_hours`` from
-every enabled interval ``backup`` schedule whose interval is a whole number of
-hours and deletes that schedule. This cannot perfectly reverse the cutover: it
-also reverts whole-hour interval ``backup`` schedules created directly via the
-CRUD API (indistinguishable from a migrated one), it cannot represent a sub-hour
-interval as an integer-hours key (such schedules are left in place), it does not
-resurrect an invalid value the upgrade stripped, and it drops schedule-only
-attributes (name, jitter, run history). A server carrying several such schedules
-keeps only the last one's interval in the restored key.
+**Downgrade.** Lossy. Every enabled ``backup`` schedule whose interval is a whole
+number of hours becomes the key again and is deleted, also one that was created as
+a schedule. Its name and run history are lost, and of several on one server only
+the last one's interval is kept. A schedule with any other interval stays, and a
+value the upgrade dropped does not return.
 
 Revision ID: 0031_retire_backup_interval
 Revises: 0030_schedule_permissions
@@ -79,9 +50,7 @@ _LOG = logging.getLogger(__name__)
 
 _SECONDS_PER_HOUR = 3600
 _BASE_NAME = "Scheduled backup"
-# ``interval_seconds`` is int4; a converted value must fit or the INSERT aborts
-# the whole migration. 596523 hours (~68 years) — anything above is a typo, and
-# it is skipped-and-logged like the other invalid shapes.
+# ``interval_seconds`` is int4, and a value past it would abort the migration.
 _MAX_HOURS = (2**31 - 1) // _SECONDS_PER_HOUR
 
 _INSERT_SCHEDULE = sa.text(
@@ -96,13 +65,9 @@ _INSERT_SCHEDULE = sa.text(
 
 
 def _valid_hours(raw: str | None, typ: str | None) -> int | None:
-    """The value as a positive whole number of hours, or ``None`` if invalid.
+    """The value as a whole number of hours, or ``None`` if invalid.
 
-    The legacy CREATE path never validated ``backup_interval_hours`` (only PATCH
-    did), so a stored value can be any JSON type or number. Convertible means: a
-    JSON number, integral, ``>= 1``, and small enough that ``hours * 3600`` fits
-    the int4 ``interval_seconds`` column. Everything else returns ``None`` and
-    the caller strips the key without creating a schedule.
+    Valid is a JSON number, integral, from 1 to ``_MAX_HOURS``.
     """
 
     if typ != "number" or raw is None:
@@ -114,12 +79,7 @@ def _valid_hours(raw: str | None, typ: str | None) -> int | None:
 
 
 def _unique_name(conn: sa.engine.Connection, server_id: uuid.UUID) -> str:
-    """A ``"Scheduled backup"`` name that does not collide for this server.
-
-    Falls back to ``"Scheduled backup 2"``, ``3``, ... so the migration never
-    trips ``UNIQUE(server_id, name)`` against a schedule the operator already
-    created via the CRUD API (#1846).
-    """
+    """A ``"Scheduled backup"`` name that no schedule of this server has."""
 
     existing = {
         row[0]

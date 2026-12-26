@@ -1,4 +1,4 @@
-"""Adapters for the servers :class:`StoreCapacity` seam (issue #4151).
+"""Adapters for the servers :class:`StoreCapacity` seam.
 
 ``WatchedStoreCapacity`` takes a reading from a storage :class:`CapacityProbe`
 once a minute, on a lifespan task, and answers every reader from the last one,

@@ -1,9 +1,8 @@
-"""The :class:`CatalogRefresh` use case: cache invalidation per type (issue #286).
+"""The :class:`CatalogRefresh` use case: cache invalidation per type.
 
-The use case drops the in-process manifest-cache entries that belong to a server
-type (or all types), so the next catalog GET refetches from the source. It owns
-the per-type URL-prefix map and translates ``server_type`` -> the cache entries to
-clear; an unknown type is :class:`UnknownServerTypeError`.
+The use case drops the in-process manifest-cache entries under the URL prefix of a
+server type (or of all types), so the next listing asks the source; a type without a
+prefix is :class:`UnknownServerTypeError`.
 """
 
 from __future__ import annotations

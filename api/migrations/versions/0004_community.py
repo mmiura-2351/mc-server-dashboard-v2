@@ -1,13 +1,9 @@
 """community: community, membership, role, membership_role, resource_grant
 
-Creates the community tables exactly per docs/app/DATABASE.md Sections 5-6: the
-``community`` ownership unit (with the nullable, M1-unused ``max_*`` quota
-columns), the ``membership`` (user, community) join unique per pair, the
-community-scoped ``role`` with names unique per community, the
-``membership_role`` join, and the polymorphic ``resource_grant`` (no FK on
-``resource_id`` by design). FK ``ON DELETE CASCADE`` behaviors implement the
-community-delete and member-removal cascades documented in Section 10; the
-``user_id`` FKs target the identity ``user`` table.
+Creates the community tables: ``community``, with two nullable ``max_*`` quota
+columns that nothing reads, ``membership``, ``role``, ``membership_role`` and
+``resource_grant``. Their ``ON DELETE CASCADE`` foreign keys carry out community
+deletion and member removal (DATABASE.md Section 10).
 
 Revision ID: 0004_community
 Revises: 0003_brute_force
@@ -60,7 +56,6 @@ def upgrade() -> None:
             name="fk_membership_community_id_community",
             ondelete="CASCADE",
         ),
-        # A user is a member of a community at most once (DATABASE.md Section 5).
         sa.UniqueConstraint(
             "user_id", "community_id", name="uq_membership_user_community"
         ),
@@ -87,7 +82,6 @@ def upgrade() -> None:
             name="fk_role_community_id_community",
             ondelete="CASCADE",
         ),
-        # Role names are unique per community, not globally (DATABASE.md 5).
         sa.UniqueConstraint("community_id", "name", name="uq_role_community_name"),
     )
 
@@ -116,8 +110,7 @@ def upgrade() -> None:
         sa.Column("user_id", postgresql.UUID(as_uuid=True), nullable=False),
         sa.Column("community_id", postgresql.UUID(as_uuid=True), nullable=False),
         sa.Column("resource_type", sa.String(), nullable=False),
-        # No FK on resource_id by design: resource_type is polymorphic, so the
-        # reference is soft and swept by use cases (DATABASE.md Sections 6, 10).
+        # No FK here; 0039 adds one to ``server``, the only resource_type.
         sa.Column("resource_id", postgresql.UUID(as_uuid=True), nullable=False),
         sa.Column("permissions", postgresql.ARRAY(sa.String()), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
@@ -135,14 +128,12 @@ def upgrade() -> None:
             name="fk_resource_grant_community_id_community",
             ondelete="CASCADE",
         ),
-        # One grant row per member per resource (DATABASE.md Section 6).
         sa.UniqueConstraint(
             "user_id",
             "resource_type",
             "resource_id",
             name="uq_resource_grant_user_resource",
         ),
-        # resource_type is a CHECK-constrained enum; server in M1 (DATABASE.md 6).
         sa.CheckConstraint(
             "resource_type IN ('server')",
             name="ck_resource_grant_resource_type",

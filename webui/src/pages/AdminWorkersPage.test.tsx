@@ -4,10 +4,6 @@ import { clearAccessToken } from "../auth/tokenStore.ts";
 import { t } from "../i18n/index.ts";
 import { renderApp } from "../test/render.tsx";
 
-// Workers fleet page (#477). Driven through the real router/providers via
-// renderApp; a fetch mock dispatches on URL+method so a single case can stand
-// up the session bootstrap, the fleet list, and the drain/undrain endpoints.
-
 function jsonResponse(body: unknown): Response {
   return new Response(JSON.stringify(body), {
     status: 200,
@@ -31,14 +27,13 @@ const ADMIN = {
   is_platform_admin: true,
 };
 
-// Pinned "now" so the heartbeat-age fixtures below and the relative-time
-// assertions in the render test see a deterministic clock (#614). Without it the
-// wall-clock can cross the 5s→6s boundary between fixture construction and
-// assertion under parallel load, flaking "5s ago" into "6s ago".
+// Pinned so the heartbeat-age fixtures and the relative-time assertions see one
+// deterministic clock: a wall clock can cross the 5s→6s boundary between them
+// under load.
 const NOW = new Date("2026-01-01T00:00:00Z");
 
 // worker-a: online (3 GiB / 4 cores, recent heartbeat), capped at 8.
-// worker-b: draining, with no cap (max_servers 0, #4540).
+// worker-b: draining, with no cap (max_servers 0).
 const WORKERS = {
   workers: [
     {
@@ -78,10 +73,11 @@ function methodOf(init: RequestInit | undefined): string {
 
 // Wire a signed-in admin. `onDrain` is invoked for the drain/undrain calls so a
 // case can assert the request shape or force an error; `workers` replaces the
-// fleet list.
+// fleet list, and `apiVersion` is what GET /api/version reports.
 function signedIn(
   onDrain?: (url: string, init: RequestInit | undefined) => Response,
   workers: unknown = WORKERS,
+  apiVersion = "0.9.2",
 ) {
   fetchMock.mockImplementation(
     (input: RequestInfo | URL, init?: RequestInit) => {
@@ -93,6 +89,8 @@ function signedIn(
         return Promise.resolve(jsonResponse({}));
       if (url === "/api/workers" && methodOf(init) === "GET")
         return Promise.resolve(jsonResponse(workers));
+      if (url === "/api/version")
+        return Promise.resolve(jsonResponse({ version: apiVersion }));
       if (/^\/api\/workers\/[^/]+\/drain$/.test(url) && onDrain !== undefined)
         return Promise.resolve(onDrain(url, init));
       return Promise.resolve(tokenResponse());
@@ -108,45 +106,36 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  // Restore the real clock for tests that pin it with setSystemTime (#614); a
-  // no-op for the cases that never pinned it.
   vi.useRealTimers();
 });
 
 describe("admin workers page", () => {
   it("renders the fleet with humanized bytes and heartbeat age", async () => {
-    // Freeze the clock at NOW so heartbeatAge sees a deterministic now and the
-    // relative-time assertions below stay stable (#614). Without fake timers,
-    // setSystemTime fakes only Date: it never advances, while setTimeout stays
-    // real so findBy* and react-query still progress. A clock that follows
-    // real time (shouldAdvanceTime) rendered "6s ago" once the render ran
-    // ≥500 ms late on a loaded host (#3880).
+    // Without fake timers, setSystemTime fakes only Date: it never advances,
+    // while setTimeout stays real so findBy* and react-query still progress. A
+    // clock that follows real time (shouldAdvanceTime) would render "6s ago"
+    // once the render ran ≥500 ms late on a loaded host.
     vi.setSystemTime(NOW);
 
     signedIn();
 
     renderApp({ path: "/admin/workers" });
 
-    // Both workers, their versions, and status pills render.
     expect(await screen.findByText("worker-a")).toBeInTheDocument();
     expect(screen.getByText("worker-b")).toBeInTheDocument();
     expect(screen.getByText("online")).toBeInTheDocument();
     expect(screen.getByText("draining")).toBeInTheDocument();
 
-    // Drivers render as badges.
     expect(screen.getByText("process")).toBeInTheDocument();
 
-    // Resources: 4 cores · 3.0 GiB (humanizeBytes shared util).
     expect(
       screen.getByText(`4${t("admin.workers.cpuCores")} · 3.0 GiB`),
     ).toBeInTheDocument();
 
-    // Heartbeat age is humanized (recent → seconds, older → minutes).
     expect(screen.getByText("5s ago")).toBeInTheDocument();
     expect(screen.getByText("2m ago")).toBeInTheDocument();
 
-    // Load: a capped worker shows assigned / max; max_servers 0 means no cap,
-    // so worker-b shows ∞ rather than "1 / 0" (#4540).
+    // max_servers 0 means no cap, so worker-b shows ∞ rather than "1 / 0".
     const rowOf = (id: string) => {
       const row = screen.getByText(id).closest("tr");
       if (row === null) throw new Error(`no row for ${id}`);
@@ -155,6 +144,66 @@ describe("admin workers page", () => {
     expect(rowOf("worker-a").getByText("2 / 8")).toBeInTheDocument();
     expect(rowOf("worker-b").getByText("1 / ∞")).toBeInTheDocument();
     expect(rowOf("worker-b").queryByText("1 / 0")).not.toBeInTheDocument();
+  });
+
+  it("shows the API's version and marks only a Worker on another release tag", async () => {
+    // Only a release deploy stamps a bare tag, and it rebuilds every component.
+    // A build of main reads <tag>-N-g<sha>, so after a selective rebuild either
+    // side can be one: those pairs are one deployment and stay unmarked.
+    const workerAt = (id: string, version: string) => ({
+      ...WORKERS.workers[0],
+      id,
+      version,
+    });
+    const mark = t("admin.workers.otherRelease");
+    const rowOf = (id: string) => {
+      const row = screen.getByText(id).closest("tr");
+      if (row === null) throw new Error(`no row for ${id}`);
+      return within(row);
+    };
+
+    signedIn(
+      undefined,
+      {
+        workers: [
+          workerAt("w-older", "v0.1.0"),
+          workerAt("w-same", "v0.2.0"),
+          workerAt("w-main", "v0.1.0-3-g1a2b3c4"),
+          workerAt("w-dev", "0.0.0-dev"),
+        ],
+      },
+      "v0.2.0",
+    );
+    const first = renderApp({ path: "/admin/workers" });
+
+    // The line and the table come from two requests: wait for both.
+    expect(await screen.findByText("w-older")).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        t("admin.workers.apiVersion", { version: "v0.2.0" }),
+      ),
+    ).toBeInTheDocument();
+    expect(rowOf("w-older").getByText(mark)).toBeInTheDocument();
+    for (const id of ["w-same", "w-main", "w-dev"]) {
+      expect(rowOf(id).queryByText(mark)).not.toBeInTheDocument();
+    }
+    first.unmount();
+
+    // The API's own version built from main: no Worker is marked against it.
+    signedIn(
+      undefined,
+      { workers: [workerAt("w-older", "v0.1.0")] },
+      "v0.2.0-0-g5d6e7f8",
+    );
+    renderApp({ path: "/admin/workers" });
+
+    expect(await screen.findByText("w-older")).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        t("admin.workers.apiVersion", { version: "v0.2.0-0-g5d6e7f8" }),
+      ),
+    ).toBeInTheDocument();
+    expect(rowOf("w-older").queryByText(mark)).not.toBeInTheDocument();
   });
 
   it("drains an online worker after confirm with PUT /workers/{id}/drain", async () => {
@@ -166,13 +215,11 @@ describe("admin workers page", () => {
 
     renderApp({ path: "/admin/workers" });
 
-    // worker-a is online → its action button drains.
     const drainButton = await screen.findByRole("button", {
       name: t("admin.workers.drain"),
     });
     fireEvent.click(drainButton);
 
-    // Confirm dialog appears; confirm fires the request.
     const confirm = await screen.findByRole("button", {
       name: t("admin.workers.drainConfirm"),
     });
@@ -186,6 +233,44 @@ describe("admin workers page", () => {
     });
   });
 
+  it("keeps another Worker's dialog open when the cancelled one is answered (#5678)", async () => {
+    signedIn();
+    const routed = fetchMock.getMockImplementation();
+    let answer: (value: Response) => void = () => {};
+    fetchMock.mockImplementation(
+      (input: RequestInfo | URL, init?: RequestInit) =>
+        String(input) === "/api/workers/worker-a/drain"
+          ? new Promise<Response>((resolve) => {
+              answer = resolve;
+            })
+          : routed?.(input, init),
+    );
+    renderApp({ path: "/admin/workers" });
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("admin.workers.drain") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("admin.workers.drainConfirm") }),
+    );
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([url]) => String(url).endsWith("/drain")),
+      ).toBe(true),
+    );
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    fireEvent.click(
+      screen.getByRole("button", { name: t("admin.workers.undrain") }),
+    );
+    answer(jsonResponse({ servers_stopped: 0 }));
+
+    expect(
+      await screen.findByText(t("admin.workers.drained")),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(t("admin.workers.undrainDialogBody")),
+    ).toBeInTheDocument();
+  });
+
   it("shows convergence warning in the drain confirm dialog", async () => {
     signedIn();
 
@@ -195,7 +280,6 @@ describe("admin workers page", () => {
       await screen.findByRole("button", { name: t("admin.workers.drain") }),
     );
 
-    // The convergence warning must be visible inside the dialog before confirming.
     expect(
       await screen.findByText(t("admin.workers.drainDialogConvergenceWarning")),
     ).toBeInTheDocument();
@@ -220,7 +304,6 @@ describe("admin workers page", () => {
       }),
     );
 
-    // The toast must report the count of marked servers.
     expect(
       await screen.findByText(t("admin.workers.drainedCount", { count: 3 })),
     ).toBeInTheDocument();
@@ -254,8 +337,8 @@ describe("admin workers page", () => {
   });
 
   it("offers Undrain for an offline drained worker and sends DELETE /workers/{id}/drain", async () => {
-    // Issue #4804: liveness wins in `status`, so a drained Worker that went
-    // offline reads `offline`; the row goes by the `drained` flag instead.
+    // Liveness wins in `status`, so a drained Worker that went offline reads
+    // `offline`; the row goes by the `drained` flag instead.
     const calls: { url: string; method: string }[] = [];
     signedIn(
       (url, init) => {

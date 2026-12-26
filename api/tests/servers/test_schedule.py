@@ -1,4 +1,4 @@
-"""Unit tests for the schedule domain model (epic #649, issue #1835).
+"""Unit tests for the schedule domain model.
 
 Pure, stdlib-only domain: the ``Schedule`` entity invariants (name, timezone,
 per-action payload), the cron-XOR-interval cadence value object, and the
@@ -67,9 +67,6 @@ def _schedule(
     )
 
 
-# --- enums -------------------------------------------------------------------
-
-
 def test_action_enum_matches_check_constraint_values() -> None:
     assert {a.value for a in ScheduleAction} == {
         "command",
@@ -87,9 +84,6 @@ def test_run_outcome_enum_matches_check_constraint_values() -> None:
         "skipped",
         "unknown",
     }
-
-
-# --- cadence (cron XOR interval) ----------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -118,9 +112,6 @@ def test_cadence_rejects_invalid_inputs(construct: Callable[[], Cadence]) -> Non
 
 def test_cadence_accepts_the_minimum_interval() -> None:
     assert Cadence.from_interval(60).interval_seconds == 60
-
-
-# --- schedule invariants -------------------------------------------------------
 
 
 def test_name_is_trimmed() -> None:
@@ -164,9 +155,6 @@ def test_disabled_schedule_must_carry_no_next_run() -> None:
 def test_enabled_schedule_carries_next_run() -> None:
     schedule = _schedule(enabled=True, next_run_at=_NOW)
     assert schedule.next_run_at == _NOW
-
-
-# --- per-action payload ---------------------------------------------------------
 
 
 def test_command_action_requires_command_line() -> None:
@@ -223,8 +211,8 @@ def test_other_actions_reject_warning_steps(action: ScheduleAction) -> None:
 
 
 def test_backup_defaults_to_only_when_running() -> None:
-    # Issue #2236: a backup schedule built without an explicit choice backs up
-    # only while its server is running.
+    # A backup schedule built without an explicit choice backs up only while its server
+    # is running.
     assert _schedule(action=ScheduleAction.BACKUP).only_when_running is True
 
 
@@ -260,8 +248,8 @@ def test_other_actions_carry_no_only_when_running(action: ScheduleAction) -> Non
 def test_other_actions_reject_only_when_running(
     action: ScheduleAction, value: bool
 ) -> None:
-    # The flag is backup-only (owner decision on #2236): a non-backup schedule
-    # must not carry a value that would read as meaningful.
+    # The flag is backup-only: a non-backup schedule must not carry a value that would
+    # read as meaningful.
     command = "say hi" if action is ScheduleAction.COMMAND else None
     with pytest.raises(InvalidSchedulePayloadError):
         _schedule(action=action, command=command, only_when_running=value)
@@ -299,15 +287,9 @@ def test_blank_warning_message_rejected() -> None:
 @pytest.mark.parametrize("bad", ["stop\nsay op", "stop\rsay op"])
 def test_multiline_warning_message_rejected(bad: str) -> None:
     # The runner turns the message into a console line (``say <message>``), so a
-    # newline must never smuggle a second command — same posture as ``command``.
+    # newline must never smuggle a second command, as for ``command``.
     with pytest.raises(InvalidSchedulePayloadError):
         WarningStep(offset_minutes=5, message=bad)
-
-
-# --- schedule runs ---------------------------------------------------------------
-
-
-# --- interval next-run math -------------------------------------------------------
 
 
 def test_jitter_is_deterministic_per_schedule() -> None:
@@ -337,10 +319,8 @@ def test_next_interval_run_is_strictly_after() -> None:
     first = next_interval_run(schedule_id, interval_seconds=3600, after=_NOW)
     assert first > _NOW
     assert first - _NOW <= dt.timedelta(seconds=3600)
-    # Asking again from the returned instant advances (strictly-after contract):
-    # ``first`` IS an occurrence, so with float math a microsecond-rounded
-    # recompute could land back on it (the regression the exact integer
-    # arithmetic pins down).
+    # Asking again from the returned instant advances: ``first`` IS an occurrence, so
+    # with float math a microsecond-rounded recompute could land back on it.
     second = next_interval_run(schedule_id, interval_seconds=3600, after=first)
     assert second > first
 

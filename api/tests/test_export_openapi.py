@@ -21,8 +21,8 @@ def _clear_settings_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "MCD_API_AUTH__TOKEN__SIGNING_KEY",
         "MCD_API_CONTROL__ENABLED",
         "MCD_API_CONTROL__TLS__INSECURE",
-        # The docs surface is off by default (issue #2568); the export reads
-        # ``app.openapi()`` in-process, so it must not depend on the HTTP route.
+        # The docs surface is off by default; the export reads ``app.openapi()``
+        # in-process, so it must not depend on the HTTP route.
         "MCD_API_DOCS__ENABLED",
     ):
         monkeypatch.delenv(name, raising=False)
@@ -47,6 +47,17 @@ def test_export_output_is_deterministic(tmp_path: Path) -> None:
     export(second)
 
     assert first.read_text(encoding="utf-8") == second.read_text(encoding="utf-8")
+
+
+def test_export_ignores_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Read, this URL would be refused, and pydantic's message quotes it.
+    monkeypatch.setenv(
+        "MCD_API_DATABASE__URL", "postgresql+asyncpg://mcsd:own@S3ntinel:tail@db/mcsd"
+    )
+
+    assert main([str(tmp_path / "openapi.json")]) == 0
 
 
 def test_main_requires_exactly_one_argument() -> None:

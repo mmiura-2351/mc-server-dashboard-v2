@@ -7,17 +7,16 @@ stage into ``incoming/`` -> move into a fresh ``snapshots/<id>/`` -> atomic
 another) -> parent-dir fsync -> reclaim the superseded snapshot. Single-file
 writes (Section 4.4) stage under ``incoming/`` + fsync + atomic rename onto the
 target, capturing the prior version first (Section 5). Path-traversal containment
-(Section 6) is enforced here because every backend must get it and a future backend
-cannot forget it.
+(Section 6) is enforced here, as every backend must enforce it.
 
 The same code serves the ``remote-fs`` family (Section 7.2) when ``<root>`` is a
 POSIX mount honouring symlinks + atomic same-dir rename + atomic rename between
 directories + close-to-open consistency; no separate code path is required.
 
 Wire format: the hydrate/snapshot byte stream is a **tar stream** of the working
-set (stdlib :mod:`tarfile`); the data-plane transport (epic #8) carries it
-verbatim. Backups are self-contained ``tar.gz`` archives; the archive codec is
-adapter-internal (STORAGE.md Section 2): gzip in M1, with zstd deferred.
+set (stdlib :mod:`tarfile`); the data-plane transport carries it verbatim.
+Backups are self-contained ``tar.gz`` archives; the archive codec is
+adapter-internal (STORAGE.md Section 2).
 
 Blocking filesystem/tar work runs in a worker thread via
 :func:`asyncio.to_thread` so the async Port methods do not stall the event loop.
@@ -45,6 +44,7 @@ import json
 import logging
 import os
 import posixpath
+import re
 import shutil
 import stat
 import tarfile
@@ -72,6 +72,7 @@ from mc_server_dashboard_api.archive_member import (
     GzipReader,
     HeaderCheckedTarInfo,
     is_canonical_name,
+    traversal_reason,
     without_tar_root_prefix,
 )
 from mc_server_dashboard_api.member_name import key_bytes
@@ -153,16 +154,16 @@ if TYPE_CHECKING:
 
     from mc_server_dashboard_api.storage.adapters.ownership import FsStoreOwnership
 
-# Read/stream chunk size for hydrate / JAR egress.
 _LOG = logging.getLogger(__name__)
 
+# Read/stream chunk size for hydrate / JAR egress.
 _CHUNK = 1024 * 1024
 _DEFAULT_VERSION_RETENTION = 10
-# Age threshold below which a spool temp file is left alone by the sweep (issue
-# #903). ``sweep()`` runs at startup and on an interval (issue #2252), so it can
+# Age threshold below which a spool temp file is left alone by the sweep.
+# ``sweep()`` runs at startup and on an interval, so it can
 # meet a ``.backup.*.tmp`` spool or a ``versions/`` capture temp that a live write
 # is still filling. No lease or lock pins those, so this mtime guard is what keeps
-# them safe, as the lease guard does for ``incoming/`` (issue #183). It holds
+# them safe, as the lease guard does for ``incoming/``. It holds
 # because every write refreshes the mtime and each writer fills its spool from a
 # local source without pausing (the leased ``current/``, an upload body already in
 # memory, a local file), so a live spool is never this stale.
@@ -171,24 +172,23 @@ _SPOOL_SWEEP_MIN_AGE_S = 3600
 # Decompressed-size cap for restore extraction. The compressed archive body is
 # bounded on the way in, but a gzip member can expand ~1000x; the cumulative
 # DECOMPRESSED bytes are counted as members are extracted so a bomb cannot fill the
-# disk (#287). 8 GiB bounds the amplification while covering a real Minecraft
-# world; a constant is intentional (no config knob requested). Every byte of the
+# disk. 8 GiB bounds the amplification while covering a real Minecraft
+# world. Every byte of the
 # decompressed stream counts, as at the upload gate, whose cap is the same 8 GiB,
-# and the backup writer stays under it (issue #3859).
+# and the backup writer stays under it.
 _DEFAULT_MAX_RESTORE_BYTES = 8 * 1024 * 1024 * 1024
 
 # The most members a backup the writer writes may hold, files and directories:
 # the backup upload gate's entry cap, so a backup the platform writes uploads
-# again (issue #3932). Restore has no entry cap.
+# again. Restore has no entry cap.
 _DEFAULT_MAX_BACKUP_ENTRIES = 1_000_000
 
-# The backoff of ``_under_server_lock``'s wait for the server lock (issues #3552,
-# #3569).
+# The backoff of ``_under_server_lock``'s wait for the server lock.
 _LOCK_POLL_INITIAL_SECONDS = 0.005
 _LOCK_POLL_MAX_SECONDS = 0.1
 
 # How long a thread that holds the server lock waits for a fence it runs on the
-# event loop (issue #3948). A fence answers in milliseconds, and the lifecycle
+# event loop. A fence answers in milliseconds, and the lifecycle
 # lock's check bounds itself at about 7 s, so this bound only stops a fence the
 # loop never runs, or one with no bound of its own. A minute is far past both, and
 # short next to the minutes a large world's prune holds the lock to pack it. The
@@ -197,14 +197,12 @@ _FENCE_TIMEOUT_SECONDS = 60.0
 _FENCE_POLL_SECONDS = 0.1
 
 # The errnos every fs Port operation translates to a retryable "store unavailable"
-# outcome (issues #2555, #3316). The object backend answers a backend 5xx /
-# transport failure with ``ObjectStoreUnavailableError`` on every Port operation
-# (issues #2378, #2405); the fs backend — the M1 default — used to re-raise its raw
-# ``OSError`` unchanged, so the identical physical fault was a 503 on one backend
-# and an opaque 500 on the other. Translating these at the fs Port boundary (the
-# ``_translating_io_faults_on`` class decorator below, and the stream generators
-# for the bytes a stream yields) closes that split: the servers seams map
-# :class:`StorageUnavailableError` to the same ``503 storage_unavailable`` for both.
+# outcome. The object backend answers a backend 5xx / transport failure with
+# ``ObjectStoreUnavailableError`` on every Port operation; translating these at the
+# fs Port boundary (the ``_translating_io_faults_on`` class decorator below, and
+# the stream generators for the bytes a stream yields) gives the same physical
+# fault the same answer: the servers seams map :class:`StorageUnavailableError` to
+# ``503 storage_unavailable`` for both.
 #
 # TRANSLATED — transient device/mount faults a retry can plausibly clear:
 #   EIO    a low-level I/O error reading/writing the medium
@@ -213,7 +211,7 @@ _FENCE_POLL_SECONDS = 0.1
 #   ESTALE a stale handle — the remote-fs (Section 7.2) mount moved under us
 #   EBUSY  the resource is busy (a transient mount/lock contention)
 #
-# TRANSLATED — the networked-mount transport family (issue #2716). Same remote-fs
+# TRANSLATED — the networked-mount transport family. Same remote-fs
 # (Section 7.2) rationale as ESTALE, one step lower in the stack: there the handle
 # went stale, here the transport to the file server broke. A disconnected or
 # timed-out mount is transient and retryable, which is what a 503 says:
@@ -224,7 +222,7 @@ _FENCE_POLL_SECONDS = 0.1
 #   ENETDOWN     the local network is down
 #   ENETUNREACH  the file server's network is unreachable
 #
-# TRANSLATED — this process is out of file descriptors (issue #3989):
+# TRANSLATED — this process is out of file descriptors:
 #   EMFILE       ``delete_dir`` and the rename measure hold a descriptor a level
 #                of the tree they walk, so a few deep walks at once can meet the
 #                limit; the descriptors come free as the other work ends
@@ -233,16 +231,15 @@ _FENCE_POLL_SECONDS = 0.1
 # hide the real cause from the operator, so these stay a 500 (the honest "the server
 # is misconfigured / out of resources" signal), deliberately NOT translated:
 #   EACCES, EPERM  a permission/ownership problem — a permanently misconfigured
-#                  backup directory is not a transient outage (the issue's explicit
-#                  steer; EACCES was called out as arguable and is decided as 500)
+#                  backup directory is not a transient outage
 #   EROFS          the filesystem is read-only; on ext4 this is often the terminal
 #                  state after the kernel remounts ro on errors — an operator must
-#                  act, retrying never clears it, so it stays a 500 (arguable, stated)
+#                  act, retrying never clears it, so it stays a 500
 #   ENOSPC, EDQUOT the disk / quota is full — a resource-exhaustion condition an
 #                  operator resolves, not a transient the client should hammer
 #
 # EXCLUDED as "not this file" — already the read side's miss set (``NotFoundError``,
-# issue #2394, ``_NOT_A_READABLE_FILE``) and disjoint from the set above by
+# ``_NOT_A_READABLE_FILE``) and disjoint from the set above by
 # construction: ENOENT, EISDIR, ENOTDIR, ELOOP, ENAMETOOLONG. ENOENT in particular
 # stays the existing miss.
 _STORE_UNAVAILABLE_ERRNOS = frozenset(
@@ -262,10 +259,10 @@ _STORE_UNAVAILABLE_ERRNOS = frozenset(
     }
 )
 
-# The part of the set above that says the store itself is gone, not one file
-# (issue #3871): the device vanished, the remote-fs mount went stale, or its
+# The part of the set above that says the store itself is gone, not one file:
+# the device vanished, the remote-fs mount went stale, or its
 # transport broke, so every later delete would fail too, often after a timeout. EIO
-# is one of them (issue #3906): a soft NFS mount reports a server that stopped
+# is one of them: a soft NFS mount reports a server that stopped
 # answering as EIO, and an unlink reads no file data, so a bad block in one file is
 # an unlikely cause. EBUSY is left out because it is about one file (a file in use),
 # and a GC pass skips such a file and goes on rather than ending. EMFILE is left out
@@ -283,16 +280,15 @@ _C = TypeVar("_C", bound=type)
 def _translating_io_faults() -> Iterator[None]:
     """Translate a transient I/O ``OSError`` into :class:`StorageUnavailableError`.
 
-    The fs counterpart of the object client's ``_translating_backend_faults``
-    (issue #2555): a transient device/mount fault (``_STORE_UNAVAILABLE_ERRNOS``)
+    The fs counterpart of the object client's ``_translating_backend_faults``:
+    a transient device/mount fault (``_STORE_UNAVAILABLE_ERRNOS``)
     surfaces as the same retryable storage type the object backend raises, which the
     servers seams then map to the identical ``503 storage_unavailable``.
 
     The fs adapter applies it at the Port (:func:`_translating_io_faults_on`). The
     object adapter's local I/O is its spools alone, so there the helpers that run a
-    spool's jobs off the loop apply it, each to the fault of its own job (issue
-    #4226): what the caller's stream raises as it is spooled is no job's fault and
-    keeps its type.
+    spool's jobs off the loop apply it, each to the fault of its own job: what the
+    caller's stream raises as it is spooled is no job's fault and keeps its type.
 
     Every other ``OSError`` propagates unchanged: the excluded standing conditions
     (EACCES / EPERM / EROFS / ENOSPC / EDQUOT) stay a 500, and the read-side miss
@@ -313,7 +309,7 @@ def _translating_io_faults() -> Iterator[None]:
 def _translating_io_faults_on(port: type[abc.ABC]) -> Callable[[_C], _C]:
     """Apply :func:`_translating_io_faults` to every method of the Port ``port``.
 
-    The whole adapter has one errno posture (issues #2555, #3316): each abstract
+    The whole adapter has one errno posture: each abstract
     method of ``port`` is wrapped where the decorated class defines it, so no Port
     operation, one added later included, raises a transient fault as a raw
     ``OSError``. The wrapper is the outermost layer, so the adapter's own errno
@@ -351,12 +347,58 @@ def _translating(method: Callable[..., Any]) -> Callable[..., Any]:
     return translated
 
 
-def _make_spool(prefix: str, suffix: str, directory: Path | None) -> Path:
-    """Create an empty temp file, closing its fd before returning (issue #3237)."""
+# A spool :func:`_make_spool` made in the system temp dir, by its process.
+_TEMP_DIR_SPOOL = re.compile(
+    r"\.(?:backup|final|fsck|jar|restore|snapshot)\.\w+\.(\d+)\.(?:tar\.gz|tar|tmp)"
+)
 
+
+def _make_spool(prefix: str, suffix: str, directory: Path | None) -> Path:
+    """Create an empty temp file, closing its fd before returning.
+
+    One in the system temp dir (no ``directory``) carries this process's id in its
+    name, so a later start can tell that a killed process left it
+    (:func:`reclaim_temp_dir_spools`).
+    """
+
+    if directory is None:
+        suffix = f".{os.getpid()}{suffix}"
     fd, name = tempfile.mkstemp(prefix=prefix, suffix=suffix, dir=directory)
     os.close(fd)
     return Path(name)
+
+
+def reclaim_temp_dir_spools() -> None:
+    """Remove the spools killed processes left in the system temp dir.
+
+    Call it before this process makes a spool: one that carries this process's id is
+    then an earlier process's, as in a container restarted in place, where the ids
+    repeat. One of another running process stays, such as an integrity sweep's beside
+    the API. One that cannot be removed is logged and left.
+    """
+
+    for path in Path(tempfile.gettempdir()).iterdir():
+        spool = _TEMP_DIR_SPOOL.fullmatch(path.name)
+        if spool is None or _is_another_running_process(int(spool[1])):
+            continue
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as exc:
+            _LOG.warning("could not remove the leftover spool %s: %s", path, exc)
+        else:
+            _LOG.info("removed the spool %s, which a killed process left", path)
+
+
+def _is_another_running_process(pid: int) -> bool:
+    if pid == os.getpid():
+        return False
+    try:
+        os.kill(pid, 0)
+    except (ProcessLookupError, OverflowError):
+        return False
+    except PermissionError:
+        pass
+    return True
 
 
 def _reclaim_orphan(
@@ -374,7 +416,7 @@ async def _acquire_off_loop(
     A cancel during the await does not stop the worker thread: what it goes on to
     acquire would be owned by no one. So the job is awaited shielded, and a
     cancelled caller hands the still-running job a callback that passes what it
-    acquired to ``reclaim`` once it finishes (issues #3237, #3553, #3571).
+    acquired to ``reclaim`` once it finishes.
     ``reclaim`` runs on the loop, so it must not block. A fault of the job is
     translated (:func:`_translating_io_faults`).
     """
@@ -408,7 +450,7 @@ def _release_orphaned_lease(leased: tuple[Path, Callable[[], None]]) -> None:
 
 
 def _close_orphaned_handle(handle: io.BufferedReader) -> None:
-    """Close a file whose opener was cancelled before it could own it (issue #3584)."""
+    """Close a file whose opener was cancelled before it could own it."""
 
     handle.close()
 
@@ -438,11 +480,11 @@ def _open_releasing_on_fault(
 def _release_after_read(
     release: Callable[[], None], reading: asyncio.Future[Any]
 ) -> None:
-    """Release a leased read's lease once its job finishes (issue #3577).
+    """Release a leased read's lease once its job finishes.
 
     A caller cancelled before the job finished no longer observes the job's fault,
-    so the fault is marked retrieved here (issue #3584); a caller still awaiting
-    receives it through the shield as before.
+    so the fault is marked retrieved here; a caller still awaiting receives it
+    through the shield.
     """
 
     if not reading.cancelled():
@@ -456,7 +498,7 @@ async def _create_spool(
     """Create a temp spool off the loop, reclaiming it if the caller is cancelled.
 
     The thread closes the fd itself, and a cancelled caller's spool is removed
-    once it exists (issues #3237, #3553). ``directory`` defaults to the system
+    once it exists. ``directory`` defaults to the system
     temp dir.
     """
 
@@ -465,7 +507,7 @@ async def _create_spool(
     )
 
 
-# Spool removals still running after their caller stopped waiting (issue #3237):
+# Spool removals still running after their caller stopped waiting:
 # the strong reference keeps a cancelled caller's removal alive to the end.
 _SPOOL_DISPOSALS: set[asyncio.Future[None]] = set()
 
@@ -490,7 +532,7 @@ def _spool_disposal_done(spool: Path, disposal: asyncio.Future[None]) -> None:
 
 
 def _start_spool_disposal(spool: Path) -> asyncio.Future[None]:
-    """Start removing ``spool`` off the loop as its own task (issue #3237)."""
+    """Start removing ``spool`` off the loop as its own task."""
 
     disposal = asyncio.ensure_future(asyncio.to_thread(spool.unlink, missing_ok=True))
     _SPOOL_DISPOSALS.add(disposal)
@@ -499,7 +541,7 @@ def _start_spool_disposal(spool: Path) -> asyncio.Future[None]:
 
 
 async def _discard_spool(spool: Path, *, raise_fault: bool) -> None:
-    """Remove ``spool`` off the loop, surviving cancellation (issue #3237).
+    """Remove ``spool`` off the loop, surviving cancellation.
 
     The removal runs as its own shielded task, so cancelling the caller — once or
     repeatedly, even while the removal is still queued for an executor worker —
@@ -507,8 +549,7 @@ async def _discard_spool(spool: Path, *, raise_fault: bool) -> None:
     shutdown falls back to a synchronous unlink. A failed removal is logged. With
     ``raise_fault`` it is also raised, a transient fault translated by the fs
     errno policy; without it the caller already has an outcome a cleanup fault
-    must not replace: an error propagating, or a restore that published (issue
-    #3269).
+    must not replace: an error propagating, or a restore that published.
     """
 
     disposal = _start_spool_disposal(spool)
@@ -531,11 +572,11 @@ async def _run_spool_writer(
     A cancel during the await does not stop the worker thread, and a job that
     opens the spool for writing recreates it if the cancelled caller has already
     removed it. So the job is awaited shielded, and a cancelled caller hands it a
-    callback that removes the spool again once the job finishes (issue #3553).
+    callback that removes the spool again once the job finishes.
     That caller no longer observes the job's fault, so the callback marks it
-    retrieved (issue #3595); a caller still awaiting receives it as before. A job
+    retrieved; a caller still awaiting receives it. A job
     that returns what it opened passes ``reclaim``, which the callback hands that
-    result to, as :func:`_acquire_off_loop` does (issue #3602). A fault of the job
+    result to, as :func:`_acquire_off_loop` does. A fault of the job
     is translated (:func:`_translating_io_faults`).
     """
 
@@ -577,7 +618,7 @@ def _close_logging_fault(handle: _Closable) -> None:
 
 
 def _close_abandoned(handle: _Closable) -> None:
-    """Close ``handle`` off the loop, from a loop callback (issues #3602, #3603).
+    """Close ``handle`` off the loop, from a loop callback.
 
     For a handle whose user was cancelled, so no one awaits the close: its fault is
     logged by the closing thread itself, needing no further loop turn. Off the
@@ -585,7 +626,7 @@ def _close_abandoned(handle: _Closable) -> None:
     its default executor down while cancelled jobs may still be finishing, and a
     shut-down executor refuses the close: it then runs on a thread of its own. If
     that thread cannot start either, the close runs here, on the loop: the last
-    resort, as :func:`_close_off_loop`'s (issue #3656). Either way the close and
+    resort, as :func:`_close_off_loop`'s. Either way the close and
     its log run in the caller's context.
     """
 
@@ -606,7 +647,7 @@ def _no_wake() -> None:
 
 
 class _AwaitedClose:
-    """A close run off the loop, its fault reported exactly once (issue #3611).
+    """A close run off the loop, its fault reported exactly once.
 
     While its caller awaits it, the caller raises the fault. Once that caller is
     cancelled, or its loop has closed, whichever side finds the other gone logs the
@@ -665,15 +706,15 @@ class _AwaitedClose:
 
 
 async def _close_off_loop(handle: _Closable) -> None:
-    """Close ``handle`` off the loop and wait for it, raising its fault (#3611).
+    """Close ``handle`` off the loop and wait for it, raising its fault.
 
     Shielded: a cancel while the close still waits for a worker would otherwise
     drop it, leaving the handle to the GC, so a cancelled caller's close goes on,
     its fault logged. A close the shut-down executor refuses runs on a thread of
     its own, as :func:`_close_abandoned`'s does, and is awaited the same way. If
     that thread cannot start either, the close runs here, on the loop: the last
-    resort, so the handle is still closed, and what its close does still runs
-    (issue #3618). The close and any log of its fault run in the caller's context.
+    resort, so the handle is still closed, and what its close does still runs.
+    The close and any log of its fault run in the caller's context.
     """
 
     loop = asyncio.get_running_loop()
@@ -699,7 +740,7 @@ async def _close_off_loop(handle: _Closable) -> None:
 
 
 class _OffLoopFile:
-    """A file written by executor jobs and closed after the last (issue #3603).
+    """A file written by executor jobs and closed after the last.
 
     A cancel during a job's await does not stop the job's thread, which holds the
     buffered writer's lock while it writes. Closing the file on the loop then, as a
@@ -736,7 +777,7 @@ class _OffLoopFile:
         """Close the file once its last job finishes, without waiting for it.
 
         That job's caller was cancelled and no longer observes its fault, so the
-        fault is marked retrieved first (issue #3584).
+        fault is marked retrieved first.
         """
 
         if self._last is None:
@@ -782,7 +823,7 @@ def _reclaim_late_spool(
     """Close a spool opened after its writer was cancelled, then remove it again.
 
     The cancelled writer's caller removes the spool as it unwinds, possibly before
-    the open recreates it (issue #3553), so the spool is removed once more, even if
+    the open recreates it, so the spool is removed once more, even if
     the close cannot be dispatched.
     """
 
@@ -798,17 +839,17 @@ async def _writing_off_loop(
 ) -> AsyncIterator[_OffLoopFile]:
     """Open the spool ``path`` for writing, its open, writes and close off the loop.
 
-    The open can block on slow filesystem metadata I/O, so it runs on a worker
-    (issue #3612). A caller cancelled during it gets ``CancelledError`` at once;
+    The open can block on slow filesystem metadata I/O, so it runs on a worker.
+    A caller cancelled during it gets ``CancelledError`` at once;
     the file the open goes on to return is closed, and the spool it may have
     recreated after the caller removed it is removed again. A cancelled caller
     abandons the file (:meth:`_OffLoopFile.abandon`), so ``CancelledError``
-    propagates at once. Any other exit awaits the close, as the ``with`` exit did:
+    propagates at once. Any other exit awaits the close:
     the file is closed before the caller goes on, and a fault closing it is raised.
 
     ``track`` is handed a future that is done once no thread uses the file any
     more: from before the open to the end of whichever close runs, or to the end
-    of an open that fails (issue #3653).
+    of an open that fails.
     """
 
     in_use: asyncio.Future[None] = asyncio.get_running_loop().create_future()
@@ -857,14 +898,15 @@ class FsStorage(Storage):
     """Filesystem-backed :class:`Storage`.
 
     ``version_retention`` bounds per-file retained versions (Section 5; the config
-    key is owned by CONFIGURATION.md #16). ``failure_seam`` is the crash-injection
+    key is ``storage.version_retention``, CONFIGURATION.md Section 5.2).
+    ``failure_seam`` is the crash-injection
     hook for tests (Section 4.3); production uses the no-op default.
     ``tar_member_hook`` is a test-only seam invoked just before each working-set
     member is added to the hydrate tar, so a test can inject a deterministic
     producer-thread failure and prove it surfaces to the consumer; production
     leaves it ``None``. ``ownership`` is the root's owner marker: with one, the
-    sweep runs only while the marker names this installation (Section 4.3, issue
-    #3870). The app always passes it.
+    sweep runs only while the marker names this installation (Section 4.3). The
+    app always passes it.
     """
 
     def __init__(
@@ -888,34 +930,34 @@ class FsStorage(Storage):
         # Active-reader leases: a snapshot directory an open hydrate stream is
         # reading is held here (refcounted) so a concurrent publish/sweep does not
         # reclaim it out from under the reader. Guarded by ``_lease_lock`` because
-        # leases are taken/released across worker threads (Section 4.2 reader
-        # safety). Keyed by the resolved snapshot path.
+        # leases are taken/released across worker threads (Section 4.3). Keyed by
+        # the resolved snapshot path.
         self._leases: dict[Path, int] = {}
         # Active-staging handles: the ``incoming/<transfer>/`` dir of each in-flight
         # transfer is held here for the life of its handle (begin -> commit/abort)
         # so a concurrently scheduled sweep does not reclaim its staging dir out
-        # from under the active stream (issue #183). The ``incoming/write-<id>``
+        # from under the active stream. The ``incoming/write-<id>``
         # file of a single-file write is held here from before it exists until its
-        # rename or removal (issue #3989). fs staging also has an on-disk
+        # rename or removal. fs staging also has an on-disk
         # dir, but the dir alone cannot tell an in-flight transfer from a crash
         # leftover; this in-process set is the pin. A crash leftover has no
         # in-process handle by definition, so a fresh process's sweep still reclaims
         # it. Guarded by ``_lease_lock`` alongside the reader leases.
         self._active_staging: set[Path] = set()
         # Threaded jobs still using each staging dir, and the staging dirs whose
-        # removal waits for them (issue #3583). Guarded by ``_lease_lock``.
+        # removal waits for them. Guarded by ``_lease_lock``.
         self._staging_jobs: dict[Path, set[asyncio.Future[Any]]] = {}
         self._staging_removals_due: set[Path] = set()
-        # The removals of each staging dir under way (issue #3664), each owning the
+        # The removals of each staging dir under way, each owning the
         # removal owed when it ends. Guarded by ``_lease_lock``.
         self._staging_removers: dict[Path, int] = {}
-        # In-flight publishes (issue #3893): the ``snapshots/<id>/`` dir a publish
+        # In-flight publishes: the ``snapshots/<id>/`` dir a publish
         # moves its staging into is held here from before the move until its flip,
         # so the sweep keeps it. In process only, like the staging pins: the API is
         # one process per store (STORAGE.md Section 4.3). Guarded by ``_lease_lock``.
         self._publishing: set[Path] = set()
         self._lease_lock = threading.Lock()
-        # Per-server publish/edit serialization (issue #899). Every authoritative
+        # Per-server publish/edit serialization. Every authoritative
         # mutation of ``current/`` and its generation marker — a snapshot commit, a
         # backup restore, and each in-place file edit — takes the server's lock for
         # the mutate+bump critical section. This closes the upload-window clobber the
@@ -925,12 +967,10 @@ class FsStorage(Storage):
         # created lazily and never reclaimed (one per server is negligible; reclaim
         # would re-introduce the very race the lock closes). The bump operations run
         # on worker threads (``asyncio.to_thread``), so this is a ``threading.Lock``.
-        # IN-PROCESS ONLY: this serializes within ONE uvicorn process (today's
-        # single-process deployment, consistent with the in-process staging leases). A
-        # future multi-process deployment would need a shared lock (e.g. an OS file
-        # lock on the server root) or it silently reopens this race.
+        # IN-PROCESS ONLY: this serializes within ONE process, like the in-process
+        # staging leases; the API is one process per store (STORAGE.md Section 4.3).
         # Waiters take it through ``_under_server_lock``, which never parks a thread
-        # on it (issue #3569).
+        # on it.
         self._server_locks: dict[Path, threading.Lock] = {}
         self._server_locks_guard = threading.Lock()
 
@@ -959,16 +999,16 @@ class FsStorage(Storage):
         No thread ever blocks on the server lock here. A publish that holds it
         awaits its fence on the event loop, and that fence can need the default
         executor (a DNS lookup on a DB reconnect). A worker parked on the lock would
-        take that capacity away from the fence (issues #3552, #3569). So each
+        take that capacity away from the fence. So each
         attempt only tries the lock, and runs ``work`` and releases on a worker
         thread if it got it; the wait between attempts is a sleep on the loop.
 
         ``reclaim`` is for a ``work`` that acquires something: a caller cancelled
         while ``work`` runs never receives its result, so ``reclaim`` is handed it
-        once ``work`` finishes (issue #3571).
+        once ``work`` finishes.
 
         ``staging`` is for a ``work`` that uses that staging dir: each attempt runs
-        as a job on it (:meth:`_run_on_staging`, issue #3583).
+        as a job on it (:meth:`_run_on_staging`).
         """
 
         def _reclaim_unless_held(outcome: _R | _LockHeld) -> None:
@@ -1019,8 +1059,6 @@ class FsStorage(Storage):
         finally:
             lock.release()
 
-    # --- layout helpers ----------------------------------------------------
-
     def _server_root(self, community_id: CommunityId, server_id: ServerId) -> Path:
         return (
             self._root
@@ -1057,8 +1095,6 @@ class FsStorage(Storage):
     def _jar_path(self, key: JarKey) -> Path:
         return self._jars_dir() / f"{key.sha256}.jar"
 
-    # --- active-reader leases (Section 4.2 reader safety) -------------------
-
     def _acquire_lease(self, snapshot: Path) -> None:
         with self._lease_lock:
             self._leases[snapshot] = self._leases.get(snapshot, 0) + 1
@@ -1078,7 +1114,7 @@ class FsStorage(Storage):
     def _lease_current(
         self, community_id: CommunityId, server_id: ServerId
     ) -> tuple[Path, Callable[[], None]]:
-        """Resolve current and lease it, verified against the reclaim race (#1607).
+        """Resolve current and lease it, verified against the reclaim race.
 
         After leasing, re-read ``current``. If it still matches, the lease was
         acquired before any reclaim decision. If it changed (concurrent flip),
@@ -1120,11 +1156,11 @@ class FsStorage(Storage):
 
         The caller holds a lease on ``snapshot``. A cancel during the await does not
         stop the worker thread, and the cancelled caller releases its lease as it
-        unwinds, while the thread is still reading (issue #3577). So the job takes
+        unwinds, while the thread is still reading. So the job takes
         a lease of its own, which the job's done-callback releases. The job is
         awaited shielded, so that callback runs only once the thread has finished.
         A cancelled caller hands what the job returns to ``reclaim``, as
-        :func:`_acquire_off_loop` does (issue #4186).
+        :func:`_acquire_off_loop` does.
         """
 
         self._acquire_lease(snapshot)
@@ -1142,8 +1178,6 @@ class FsStorage(Storage):
                 reading.add_done_callback(functools.partial(_reclaim_orphan, reclaim))
             raise
 
-    # --- active-staging leases (issue #183) --------------------------------
-
     def _register_staging(self, staging: Path) -> None:
         with self._lease_lock:
             self._active_staging.add(staging)
@@ -1155,8 +1189,6 @@ class FsStorage(Storage):
     def _is_staging_active(self, staging: Path) -> bool:
         with self._lease_lock:
             return staging in self._active_staging
-
-    # --- in-flight publishes (issue #3893) ----------------------------------
 
     def _register_publish(self, snapshot: Path) -> None:
         with self._lease_lock:
@@ -1181,7 +1213,7 @@ class FsStorage(Storage):
 
         A cancel during the await does not stop the worker thread, and the cancelled
         caller discards the staging as it unwinds, while the thread is still using
-        it (issue #3583). So the job is counted against the staging until it is
+        it. So the job is counted against the staging until it is
         settled, and :meth:`_discard_staging` leaves the removal to the last job
         settled. A job that has finished by the time the await ends is settled
         before the caller resumes; the job's done-callback may still only be queued
@@ -1204,7 +1236,7 @@ class FsStorage(Storage):
                 self._settle_staging_job(staging, job)
 
     def _count_on_staging(self, staging: Path, job: asyncio.Future[Any]) -> None:
-        """Count ``job`` against ``staging`` until it is settled (#3583, #3653)."""
+        """Count ``job`` against ``staging`` until it is settled."""
 
         with self._lease_lock:
             self._staging_jobs.setdefault(staging, set()).add(job)
@@ -1237,7 +1269,7 @@ class FsStorage(Storage):
         """Start a deferred removal of ``staging``, counted in ``_staging_removers``.
 
         The caller counts it, in the locked section that decides it is owed, so the
-        lease has an owner throughout (issue #3675). Its job is submitted here and
+        lease has an owner throughout. Its job is submitted here and
         counted against the staging, and the job's end ends the removal: there is
         no task that a cancel could catch before its job exists. A shut-down
         executor refuses the job, as at the loop's teardown: the removal then runs
@@ -1249,7 +1281,7 @@ class FsStorage(Storage):
         under ``incoming/`` until the next sweep pass
         (``storage_sweep.interval_seconds``, a day by default) or a restart, and
         the backup fsck's staging in local temp, which no sweep reaches, until it
-        is removed (issue #3537).
+        is removed.
         """
 
         try:
@@ -1274,12 +1306,12 @@ class FsStorage(Storage):
         self._end_staging_removal(staging)
 
     async def _discard_staging(self, staging: Path, *, raise_fault: bool) -> None:
-        """Remove ``staging`` and release its lease once no thread uses it (#3583).
+        """Remove ``staging`` and release its lease once no thread uses it.
 
         While a job counted against it (:meth:`_count_on_staging`) still runs, the
         removal is left to the end of the last one and this returns at once; a
         fault there is logged and the staging is left, which the sweep reclaims
-        under ``incoming/`` but not in local temp (issue #3537). Otherwise the
+        under ``incoming/`` but not in local temp. Otherwise the
         removal runs now.
         """
 
@@ -1294,12 +1326,12 @@ class FsStorage(Storage):
 
         A fault is raised with ``raise_fault``. Without it the caller already has
         an outcome a cleanup fault must never replace, such as a restore's
-        publication (issue #3564): the fault is logged, and the sweep reclaims the
+        publication: the fault is logged, and the sweep reclaims the
         staging, mirroring the object restore's cleanup.
 
         The removal is a job on the staging (:meth:`_run_on_staging`), so a discard
         arriving while it runs is left to its end, as :meth:`_discard_staging` does
-        for any job (issue #3664). Exactly one party then releases the lease, after
+        for any job. Exactly one party then releases the lease, after
         the final removal (:meth:`_end_staging_removal`).
         """
 
@@ -1315,7 +1347,7 @@ class FsStorage(Storage):
             self._end_staging_removal(staging)
 
     def _end_staging_removal(self, staging: Path) -> None:
-        """End one removal of ``staging``: release its lease or hand it on (#3664).
+        """End one removal of ``staging``: release its lease or hand it on.
 
         The lease is released once, by the removal that ends last with nothing left
         owed. While a removal is under way, the end of a job leaves a removal due to
@@ -1349,8 +1381,6 @@ class FsStorage(Storage):
         else:
             self._release_staging(staging)
 
-    # --- the resolve rule: containment + symlink refusal (Section 6) --------
-
     def _contained(self, base: Path, rel_path: RelPath) -> tuple[str, str]:
         """Contain ``rel_path`` under ``base``; return (literal join, realpath).
 
@@ -1363,12 +1393,12 @@ class FsStorage(Storage):
         The literal join is built under the ALREADY-REAL base, so comparing it
         against the realpath asks precisely "did resolving this path cross a
         symlink?" — the whole per-component rule, out of the realpath every resolve
-        already paid for and a string compare (issue #2432). The comparison
+        already paid for and a string compare. The comparison
         classifies every shape: a plain path matches; a symlink at any position does
         not; a loop, an over-long component and a missing path all match
         (:func:`_realpath` leaves them literal) and so fall through to the caller's
-        open, which answers them exactly as it did before. A fault while resolving a
-        component is raised, never read as "no link" (issue #4361).
+        open, which answers them. A fault while resolving a
+        component is raised, never read as "no link".
         """
 
         base_real = _realpath(base)
@@ -1386,15 +1416,14 @@ class FsStorage(Storage):
         A mutation that followed an intermediate link would edit, move or destroy
         something no read can reach and no listing describes, through a name the
         browser draws under a different parent — so the parent chain refuses here
-        exactly as it does for a read (issue #2432). ``path_exists`` resolves the
-        same way for the same reason: its old justification for following an
-        intermediate link was that the reads followed one.
+        exactly as it does for a read. ``path_exists`` resolves the
+        same way for the same reason.
 
         Returns the LITERAL join rather than the realpath, so a mutation sees the
         leaf DIRENT: a leaf link comes back as the link itself, which is what makes
         ``target.is_symlink()`` meaningful and lets each mutation act on the dirent
         the listing describes -- ``delete_file`` unlinks a leaf link, every other
-        mutation refuses it (issue #2429). Once the parent chain is clean the
+        mutation refuses it. Once the parent chain is clean the
         literal join equals the realpath for every path whose leaf is not a link,
         so this changes only the leaf-link case. (``path_exists`` calls this purely
         for the containment / parent-symlink refusal and answers from its own
@@ -1417,19 +1446,17 @@ class FsStorage(Storage):
         ``DownloadFile`` hands that size straight to a ``Content-Length`` header
         whose body then comes from this read -- a protocol abort, not a cosmetic
         mismatch -- while the content search's per-file memory cap gates on that
-        same listed size and would let a link to a huge file through (issue #2418).
-        A LISTING resolves through here too (#2426): reaching a directory by
+        same listed size and would let a link to a huge file through.
+        A LISTING resolves through here too: reaching a directory by
         following a link the listing just described as a file is the same
         contradiction one level up, and the download endpoint picks its single-file
         or directory-zip branch by probing ``list_dir`` on the entry's own path, so
         a probe that followed the link zipped a subtree for an entry the file
         browser draws as a file.
 
-        EVERY component is refused, not only the leaf (issue #2432). While an
-        intermediate one still resolved, the same ``?path=alias/inner`` returned the
-        real bytes at rest and 422 ``symlink_refused`` while running -- the Worker
-        refuses at every component -- and every probe in the tree had to know which
-        of the two rules applied to it. A working set cannot legitimately carry a
+        EVERY component is refused, not only the leaf, as the Worker refuses at
+        every component, so a path answers the same at rest and while running.
+        A working set cannot legitimately carry a
         symlink at all (uploads refuse symlink members, the Worker's snapshot tar
         skips them, hydrate rejects them), so one rule forecloses a shape that only
         arrives out of band.
@@ -1441,10 +1468,9 @@ class FsStorage(Storage):
 
         Returns the LITERAL join for the caller to open. It equals the realpath by
         construction once the comparison has passed, so this only makes explicit
-        that nothing was followed. Residue (stated, not fixed): the window between
-        this comparison and the caller's open is the same one the ``os.path.islink``
-        probe it replaces had, and at rest only operator SSH can race it. Closing it
-        wants an ``O_NOFOLLOW`` open, out of scope here (issue #2432).
+        that nothing was followed. Residue: a window remains between this
+        comparison and the caller's open, and at rest only operator SSH can race
+        it. Closing it wants an ``O_NOFOLLOW`` open.
         """
 
         literal, resolved = self._contained(base, rel_path)
@@ -1454,48 +1480,45 @@ class FsStorage(Storage):
             )
         return Path(literal)
 
-    # --- crash-recovery sweep (Section 4.3) --------------------------------
-
     def sweep(self) -> None:
         """Reclaim orphaned staging and superseded snapshots, idempotently.
 
         Keyed off the live ``current`` target (Section 4.3): for every server, every
         ``snapshots/<id>/`` not pointed at by ``current`` is unreferenced and is
         removed, and every leftover ``incoming/`` entry is removed: a transfer's
-        staging dir, or the staged file of a single-file write (issue #3989).
+        staging dir, or the staged file of a single-file write.
         Safe to re-run; never touches the snapshot ``current`` resolves to. Exposed
-        for the API startup lifespan hook, the periodic sweep loop (issue #2252),
-        and manual invocation.
+        for the API startup lifespan hook and the periodic sweep loop.
 
-        Sweep-vs-flip race (issue #1606): a concurrent publish whose new snapshot
+        Sweep-vs-flip race: a concurrent publish whose new snapshot
         directory was already in the iteration but whose pointer flip lands after
         the sweep started iterating would otherwise see the just-made-live snapshot
         as an orphan and delete it. The guard below re-reads the ``current`` symlink
         immediately before removing each candidate snapshot and skips it if the
         pointer now names it. This mirrors the object adapter's per-candidate
-        pointer re-read (issue #113).
+        pointer re-read.
 
-        In-flight publish (issue #3893): between its move into ``snapshots/`` and
+        In-flight publish: between its move into ``snapshots/`` and
         its flip, a publish's new snapshot is named by no pointer. The publish
         registers it in memory before the move and releases it only after the
         flip, and a registered candidate is skipped. The registration is read
         before the pointer, so a candidate found unregistered was either flipped
         already, which the pointer read then shows, or abandoned. A hydrate
-        reader's lease is read after the pointer, as before: it is taken on the
+        reader's lease is read after the pointer: it is taken on the
         live snapshot and outlives the flip. The registration is in process, so
         this holds for the one API process a store has; a crashed process's
         abandoned snapshot is reclaimed by the next startup sweep, before the API
         serves.
 
-        In-flight staging (issue #183): a transfer staged but not yet committed is
+        In-flight staging: a transfer staged but not yet committed is
         pinned by an in-process active-staging lease taken at ``begin_snapshot`` (and
         at ``restore_backup``) and released at commit/abort, so a sweep scheduled
         concurrently with an in-flight stage leaves its staging dir intact. A
-        single-file write's staged file is pinned the same way until its rename
-        (issue #3989). A crash leftover has no in-process handle by definition, so a
+        single-file write's staged file is pinned the same way until its rename.
+        A crash leftover has no in-process handle by definition, so a
         fresh process's sweep still reclaims it.
 
-        Ownership (issue #3870): a lease pins only this process's transfers, so on
+        Ownership: a lease pins only this process's transfers, so on
         a root another database's API also uses, the sweep would delete that API's
         staging. The pass therefore re-reads the owner marker first and is refused,
         with an ERROR, unless the marker names this installation.
@@ -1520,14 +1543,14 @@ class FsStorage(Storage):
         snapshots = server_root / "snapshots"
         if snapshots.is_dir():
             for snap in sorted(snapshots.iterdir(), key=lambda p: p.name):
-                # A snapshot a publish is still moving in is kept (issue #3893).
+                # A snapshot a publish is still moving in is kept.
                 # Checked before the pointer: a publish is released only after its
                 # flip.
                 if self._is_publishing(snap):
                     continue
                 # Re-read the live name per candidate: a concurrent publish may
                 # have flipped ``current`` onto this candidate after the iteration
-                # started (issue #1606, mirroring the object adapter's #113 guard).
+                # started, as the object adapter's sweep re-reads its pointer.
                 live = self._live_snapshot_name(server_root)
                 if snap.name != live and not self._is_leased(snap):
                     _rmtree(snap)
@@ -1536,24 +1559,23 @@ class FsStorage(Storage):
             for staging in incoming.iterdir():
                 # Skip an in-flight transfer's staging dir or a write's staged
                 # file: each is pinned by an active-staging lease until
-                # commit/abort or the write's rename (issues #183, #3989). A crash
+                # commit/abort or the write's rename. A crash
                 # leftover has no in-process handle, so it is not skipped.
                 if not self._is_staging_active(staging):
                     _rmtree(staging)
         # Sweep stale ``.backup.*.tmp`` spools left by a crash mid-pack in
-        # create_backup_from_current or mid-upload in put_backup (issue #859). These
+        # create_backup_from_current or mid-upload in put_backup. These
         # mirror the ``.final.*.tmp`` sweep prune_to_final_snapshot does at its own
         # write site; centralising backup tmp hygiene here covers both write paths.
-        # An mtime age threshold skips a spool a live write may still be filling
-        # (issue #903), so the sweep stays safe now that it also runs on an
-        # interval (issue #2252).
+        # An mtime age threshold skips a spool a live write may still be filling,
+        # since the sweep also runs on an interval.
         backups = server_root / "backups"
         if backups.is_dir():
             for stale in backups.glob(".backup.*.tmp"):
                 if _is_stale_spool(stale):
                     stale.unlink(missing_ok=True)
         # Sweep stale version-capture temp siblings (``.*.tmp``) left by a crash
-        # mid-_atomic_copy (issue #1955). These sit inside ``versions/`` subtrees;
+        # mid-_atomic_copy. These sit inside ``versions/`` subtrees;
         # rglob covers arbitrarily nested rel_path directories.
         versions_root = server_root / "versions"
         if versions_root.is_dir():
@@ -1569,8 +1591,6 @@ class FsStorage(Storage):
         # its final component.
         return Path(os.readlink(link)).name
 
-    # --- working-set hydrate / snapshot (Section 3.1) ----------------------
-
     def open_hydrate_source(
         self,
         community_id: CommunityId,
@@ -1582,10 +1602,10 @@ class FsStorage(Storage):
         # open time: a caller that opens the stream but never iterates/closes it
         # must not pin a snapshot forever (otherwise reclaim + sweep are starved).
         # Re-resolving on first read also means the leased snapshot is exactly the
-        # one whose bytes are streamed (Section 4.2 reader safety).
+        # one whose bytes are streamed (Section 4.3).
         #
-        # The generation is read atomically with the lease under the per-server lock
-        # (issue #1954): a bump between a standalone generation read and the deferred
+        # The generation is read atomically with the lease under the per-server
+        # lock: a bump between a standalone generation read and the deferred
         # lease would mislabel the served bytes, wedging the session's publishes.
         source = HydrateSource.__new__(HydrateSource)
         source.generation = None
@@ -1618,7 +1638,7 @@ class FsStorage(Storage):
         staging = self._staging_dir(community_id, server_id, transfer_id)
         await asyncio.to_thread(staging.mkdir, parents=True, exist_ok=False)
         # Pin the staging dir so a concurrent sweep skips it until commit/abort
-        # releases it (issue #183).
+        # releases it.
         self._register_staging(staging)
         return _FsSnapshotHandle(community_id, server_id, transfer_id)
 
@@ -1640,17 +1660,18 @@ class FsStorage(Storage):
         )
         # A concurrent delete's prune removes ``incoming/`` with the rest of the
         # working set, so staging gone before or while the spool is created can be
-        # that delete (issue #3481).
+        # that delete.
         if not staging.is_dir():
             await self._refuse_if_pruned(fs_handle, staging, expected_base)
             raise SnapshotHandleError("snapshot staging area is gone")
         # Spool the incoming tar to a temp file in the staging dir (disk, bounded
         # RAM — never the whole working set in memory), then stream-extract it.
-        # Extraction is sandboxed to ``staging`` (filter="data" refuses absolute /
-        # ``..`` members), so a hostile snapshot cannot escape. A file-backed spool
-        # is used rather than an os.pipe->thread bridge: it keeps RAM bounded just
-        # the same with far simpler code, and the bytes land on the same disk the
-        # extraction targets anyway.
+        # Extraction is sandboxed to ``staging`` (``_ingest_member_filter`` refuses
+        # an absolute member and any member that resolves outside ``staging``), so
+        # a hostile snapshot cannot escape. A
+        # file-backed spool is used rather than an os.pipe->thread bridge: it keeps
+        # RAM bounded just the same with far simpler code, and the bytes land on the
+        # same disk the extraction targets anyway.
         async with self._refusing_pruned_staging(fs_handle, staging, expected_base):
             with _translating_io_faults():
                 spool = await self._run_on_staging(
@@ -1664,9 +1685,9 @@ class FsStorage(Storage):
         try:
             # The write and the extraction reopen the spool by path, which a
             # concurrent delete's prune can have removed with the rest of
-            # ``incoming/`` (issue #3481).
+            # ``incoming/``.
             async with self._refusing_pruned_staging(fs_handle, staging, expected_base):
-                # The spool's open, writes and close are staging work (#3653).
+                # The spool's open, writes and close are staging work.
                 async with _writing_off_loop(
                     spool, track=functools.partial(self._count_on_staging, staging)
                 ) as out:
@@ -1697,32 +1718,32 @@ class FsStorage(Storage):
         if not staging.is_dir():
             # A concurrent delete's prune removes ``incoming/`` with the rest of the
             # working set, so a staging area gone at commit can be that delete rather
-            # than an incomplete transfer (issue #3477). Name it as the commit
+            # than an incomplete transfer. Name it as the commit
             # re-check does.
             await self._refuse_if_pruned(fs_handle, staging, expected_base)
             raise IncompleteTransferError("no completed staging area to publish")
         # The steps below run outside the server lock, so the same prune can remove
-        # the staging while they read it (issue #3481); each one names that delete.
+        # the staging while they read it; each one names that delete.
         # The "proven complete" gate (STORAGE.md Section 4.1): an empty staging area
         # is not a publishable transfer, so an empty staged dir is refused here too,
         # matching the object adapter. The end-of-stream completeness check (the
         # streamed-byte-count vs. Content-Length match) lives at the data-plane HTTP
-        # edge (STORAGE.md Section 8, issue #106): the snapshot endpoint verifies the
+        # edge (STORAGE.md Section 8): the snapshot endpoint verifies the
         # match and aborts the staging area on a mismatch, so commit is only reached
         # for a transfer proven complete.
         async with self._refusing_pruned_staging(fs_handle, staging, expected_base):
             has_entries = await self._run_on_staging(staging, _dir_has_entries, staging)
         if not has_entries:
             # The prune empties the staging before it removes the directory, so an
-            # empty staging can be that delete caught midway (issue #3481).
+            # empty staging can be that delete caught midway.
             await self._refuse_if_pruned(fs_handle, staging, expected_base)
             raise IncompleteTransferError("no staged files to publish")
-        # Content-integrity gate (issue #739): on top of the proven-complete byte
+        # Content-integrity gate: on top of the proven-complete byte
         # gate, walk the staged working set for structurally corrupt ``.mca`` region
-        # files (issue #738). Fail-closed — any corrupt region refuses the publish:
+        # files. Fail-closed — any corrupt region refuses the publish:
         # clean the staging area (mirroring abort) and raise. The ``current`` symlink
         # is never touched, so the prior good snapshot is retained automatically
-        # (last-known-good, #703). The single region rule set (issue #927): a
+        # (last-known-good). The single region rule set: a
         # non-4096-aligned tail is the normal on-disk shape of a 26.x world, not a
         # tear, on any source — the byte-precise check still catches realistic tears.
         async with self._refusing_pruned_staging(fs_handle, staging, expected_base):
@@ -1750,17 +1771,17 @@ class FsStorage(Storage):
                 )
         except (StaleGenerationError, MissingRegionsError, PublisherFencedError):
             # StaleGenerationError: the store advanced past the guard's base during
-            # the upload window (issue #899). MissingRegionsError: the staged set lost
-            # regions from a dimension that still has some (issue #854, moved under the
-            # lock by #921). PublisherFencedError: the fence refused the publisher
-            # under the lock (issue #3544). Discard the staging exactly as the other
+            # the upload window. MissingRegionsError: the staged set lost
+            # regions from a dimension that still has some, checked under the
+            # lock. PublisherFencedError: the fence refused the publisher
+            # under the lock. Discard the staging exactly as the other
             # refusal paths do (the prior ``current`` keeps the newer/good copy, no
             # bump) and re-raise.
             await self._discard_staging(staging, raise_fault=False)
             fs_handle.consumed = True
             raise
         # Publish moved the staging dir into snapshots/; release its active-staging
-        # lease so a later sweep is not blocked by a now-dead handle (issue #183).
+        # lease so a later sweep is not blocked by a now-dead handle.
         self._release_staging(staging)
         fs_handle.consumed = True
         return generation
@@ -1772,7 +1793,7 @@ class FsStorage(Storage):
         """Name a lock-free step's vanished staging as the delete that removed it.
 
         A ``FileNotFoundError`` from a step that reads the upload's spool or staging
-        becomes :class:`PrunedStoreError` when a prune ran (issue #3481); any other
+        becomes :class:`PrunedStoreError` when a prune ran; any other
         missing file propagates unchanged.
         """
 
@@ -1815,8 +1836,8 @@ class FsStorage(Storage):
     ) -> int | None:
         """The store generation if a prune ran since ``expected_base``, else None.
 
-        The prune signature of the commit re-check in ``_publish_and_bump`` (issues
-        #921, #3434): the generation moved and no ``current`` symlink is left. Read
+        The prune signature of the commit re-check in ``_publish_and_bump``:
+        the generation moved and no ``current`` symlink is left. Read
         under the server lock the prune holds for its whole run, so a prune in flight
         is observed either complete or not at all.
         """
@@ -1840,45 +1861,45 @@ class FsStorage(Storage):
         fence: Callable[[], bool] | None = None,
         declared_base: int | None = None,
     ) -> int:
-        """Bump the generation, publish the snapshot, return the generation (#763).
+        """Bump the generation, publish the snapshot, return the generation.
 
         The generation advances on every authoritative publish that replaces
         ``current/`` — a snapshot commit (the worker pushed a new working set) and a
         backup restore (:meth:`_publish_restore`). A commit's is written once the
         staging has moved into ``snapshots/``, immediately before the replace of
         ``current`` (``on_attempt``), as a restore's and an edit's lead their
-        mutation (issue #4495). A replace that lands, or a failure after it, never
+        mutation. A replace that lands, or a failure after it, never
         leaves the new world live at the old generation. A replace that fails
         leaves the prior world one generation ahead, which holders of the old one
         only hydrate again; a failed move into ``snapshots/`` bumps nothing.
 
-        The generation and the ``publisher`` (the producing Worker's id, issue #847)
+        The generation and the ``publisher`` (the producing Worker's id)
         are written as ONE atomic marker: a crash between two separate writes could
         leave the previous publisher attributed to the new generation, which would
         make the publish-time guard wrongly allow that publisher's stale republish
         and wrongly refuse the real producer's lost-response retry. A single
         temp-sibling + atomic rename makes the (generation, publisher) pair
-        all-or-nothing. The base the publisher declared (issue #4005) rides in the
+        all-or-nothing. The base the publisher declared rides in the
         same marker.
 
-        ``expected_base`` is the commit-time stale re-check (issue #899): under the
+        ``expected_base`` is the commit-time stale re-check: under the
         server lock — the same lock an in-place edit takes for its bump — re-read the
         generation and refuse if it advanced past the base the pre-stream guard
         validated against. Holding the lock across the re-check, the bump, and the
         pointer flip is what closes the window: an edit cannot land between the
-        re-check and the flip. ``None`` skips the re-check (no base claim).
+        re-check and the flip. ``None`` skips the re-check.
 
-        ``fence`` is the commit's publisher fence (issue #3544), called under the
+        ``fence`` is the commit's publisher fence, called under the
         lock immediately before the publish; ``False`` raises
         :class:`PublisherFencedError`.
 
         The lock is taken through ``_under_server_lock``, so a publish contending for
-        it holds no executor thread while it waits (issue #3569).
+        it holds no executor thread while it waits.
         """
 
         # Make the staged tree's file data durable BEFORE acquiring the lock and
-        # flipping current (issue #1943). Runs pre-lock per the #920 discipline —
-        # staging is complete and leased, so no concurrent writer can mutate it.
+        # flipping current. Runs before the lock: staging is complete and
+        # leased, so no concurrent writer can mutate it.
         await self._run_on_staging(staging, _fsync_tree, staging)
 
         server_root = self._server_root(community_id, server_id)
@@ -1889,16 +1910,16 @@ class FsStorage(Storage):
                 if current != expected_base:
                     # A moved generation with no ``current`` symlink is the
                     # unambiguous signature of a concurrent delete/prune that ran
-                    # under this same lock during the upload window (issue #921):
+                    # under this same lock during the upload window:
                     # every other mover (a publish, a restore, an edit) leaves the
                     # symlink in place, and only the prune advances the generation
-                    # while removing it (#3434). Raise the distinct subclass so the
+                    # while removing it. Raise the distinct subclass so the
                     # edge names the concurrent delete instead of "generation
                     # advanced".
                     if not self._current_link(community_id, server_id).is_symlink():
                         raise PrunedStoreError(expected_base, current)
                     raise StaleGenerationError(expected_base, current)
-            # Missing-region gate (issue #854, #921 item 2): compare the staged
+            # Missing-region gate: compare the staged
             # region-file set against the prior ``current/`` set INSIDE the lock so
             # a concurrent publish/restore cannot flip ``current`` between the
             # prior-read and the publish. The object adapter evaluates this gate
@@ -1940,16 +1961,16 @@ class FsStorage(Storage):
         *,
         fence: ExclusionFence | None = None,
     ) -> None:
-        """Publish a restored backup, bumping the generation first (issue #3564).
+        """Publish a restored backup, bumping the generation first.
 
-        The restore stamps the RESTORE_PUBLISHER sentinel (issue #873), and bumps
-        BEFORE the flip, as a commit does (issue #4495): no Worker holds the restored
+        The restore stamps the RESTORE_PUBLISHER sentinel, and bumps
+        BEFORE the flip, as a commit does: no Worker holds the restored
         world, so a flip whose bump never landed would let a same-worker scratch
-        with held == store skip the hydrate (#767) and boot the PRE-restore world,
+        with held == store skip the hydrate and boot the PRE-restore world,
         then publish it over the restore. A bump whose flip never lands only makes
         holders hydrate the prior world again.
 
-        The missing-region gate does not run (issue #3446): a restore is an
+        The missing-region gate does not run: a restore is an
         operator-chosen rollback to a complete backup, which legitimately holds
         fewer regions than the world it replaces.
 
@@ -1966,7 +1987,7 @@ class FsStorage(Storage):
         thread_fence = _thread_fence(fence)
 
         def _locked() -> Path | None:
-            # The caller's exclusion fence (issue #3927), before the bump.
+            # The caller's exclusion fence, before the bump.
             if thread_fence is not None:
                 thread_fence()
             self._bump_marker(server_root, RESTORE_PUBLISHER)
@@ -2002,8 +2023,8 @@ class FsStorage(Storage):
 
         # The move and flip run under the server lock a prune holds for its whole
         # run. The lifecycle lock that RestoreBackup and DeleteServer hold keeps a
-        # server delete out of the extraction before it (issue #3904), and each
-        # confirms it in its fence (issue #3927).
+        # server delete out of the extraction before it, and each
+        # confirms it in its fence.
         old_snapshot = await self._under_server_lock(
             community_id, server_id, _locked, staging=staging
         )
@@ -2029,7 +2050,7 @@ class FsStorage(Storage):
         """The atomic-publish core (Section 4.2), driven on a worker thread.
 
         The caller has already made the staged tree's file data durable
-        (``_fsync_tree`` in ``_publish_and_bump``, issue #1943).
+        (``_fsync_tree`` in ``_publish_and_bump``).
 
         Steps, each followed by a failure-seam boundary so a crash at any of them
         leaves ``current`` resolving to one complete snapshot (Section 4.3):
@@ -2040,15 +2061,15 @@ class FsStorage(Storage):
         The move + symlink flip are fast metadata ops (same-filesystem rename), so
         they run under the caller's per-server lock. The superseded snapshot's
         ``_rmtree`` (potentially gigabytes) is NOT done here; instead the old snapshot
-        path is RETURNED so the caller reclaims it AFTER releasing the lock (issue
-        #920), keeping the lock's critical section short. Returns ``None`` when there
+        path is RETURNED so the caller reclaims it AFTER releasing the lock,
+        keeping the lock's critical section short. Returns ``None`` when there
         is nothing to reclaim (first publish, or the old snapshot is still leased by
-        an active hydrate reader — left for the next sweep, Section 4.2 reader safety).
+        an active hydrate reader — left for the next sweep, Section 4.3).
 
         ``on_attempt`` is called with the new snapshot's name immediately before
-        the replace of ``current``, and ``on_flip`` once that replace has returned
-        (issue #3564). A commit writes its generation marker in ``on_attempt``
-        (issue #4495), so it can raise there, with nothing replaced; the moved
+        the replace of ``current``, and ``on_flip`` once that replace has returned.
+        A commit writes its generation marker in ``on_attempt``,
+        so it can raise there, with nothing replaced; the moved
         snapshot is then left to the sweep. A replace that returned flipped
         ``current``, so a later failure leaves it published. One that raised may
         still have renamed (a remote filesystem such as NFS can apply a rename and
@@ -2065,7 +2086,7 @@ class FsStorage(Storage):
         snapshot_dir = snapshots / snapshot_id.value
         # Register the new snapshot before it appears under ``snapshots/`` and
         # release it once ``current`` names it, so a concurrent sweep never takes it
-        # for an orphan (issue #3893). The sweep does not take the server lock this
+        # for an orphan. The sweep does not take the server lock this
         # runs under.
         self._register_publish(snapshot_dir)
         try:
@@ -2073,7 +2094,7 @@ class FsStorage(Storage):
             # <root> (Section 7.1 caveat), so this is an atomic move, never a copy.
             os.replace(staging, snapshot_dir)
             # Make the rename entry durable so a crash after the flip cannot lose
-            # the directory the new symlink points at (issue #1943).
+            # the directory the new symlink points at.
             _fsync_dir(snapshots)
 
             self._seam.reach(PublishPhase.AFTER_MOVE)
@@ -2104,19 +2125,19 @@ class FsStorage(Storage):
             # An active hydrate reader still streaming the superseded snapshot holds
             # a lease on it; leave it in place (the flip already made the new one
             # authoritative) and let the next sweep/publish reclaim it once the
-            # reader releases (Section 4.2 reader safety).
+            # reader releases (Section 4.3).
             if not self._is_leased(old_snapshot):
                 return old_snapshot
         return None
 
     def _marker_path(self, server_root: Path) -> Path:
         # One marker holds BOTH the generation (line 1) and the publishing Worker id
-        # (line 2, optional) — issue #847. Writing them as a single atomic file keeps
+        # (line 2, optional). Writing them as a single atomic file keeps
         # the pair consistent: a crash between two separate writes could attribute the
         # PREVIOUS publisher to the NEW generation, which would make the publish-time
         # guard wrongly allow that publisher's stale republish and wrongly refuse the
         # real producer's lost-response retry. Line 3 (optional) is the base that
-        # publisher declared (issue #4005), in the same write for the same reason.
+        # publisher declared, in the same write for the same reason.
         return server_root / "generation"
 
     def _read_marker(self, server_root: Path) -> GenerationStamp:
@@ -2133,9 +2154,9 @@ class FsStorage(Storage):
         return self._read_marker(server_root).generation
 
     def _read_publisher(self, server_root: Path) -> str | None:
-        # The Worker id recorded for the latest publish (issue #847). Absent (never
-        # published, an older Worker, or a None publisher) -> no claim, so the guard
-        # cannot prove a foreign publisher and stays permissive.
+        # The publisher recorded for the latest write: a Worker id or an API
+        # sentinel. Absent (never published, or a None publisher) -> no claim, so
+        # the stale-generation guard cannot prove a foreign publisher.
         return self._read_marker(server_root).publisher
 
     def _write_marker(
@@ -2145,9 +2166,9 @@ class FsStorage(Storage):
         publisher: str | None,
         base: int | None = None,
     ) -> None:
-        # Generation on line 1, publisher on line 2 (omitted when None — the last
-        # publish declared no id, so a stale read can never wrongly attribute current
-        # to a foreign Worker), the declared base on line 3 (issue #4005).
+        # Generation on line 1, publisher on line 2 (omitted when None — a publish
+        # that named no Worker, or a prune — so a stale read can never wrongly
+        # attribute current to a foreign Worker), the declared base on line 3.
         # Temp-sibling + fsync + atomic rename makes the marker all-or-nothing.
         body = _format_generation_marker(generation, publisher, base)
         path = self._marker_path(server_root)
@@ -2167,24 +2188,24 @@ class FsStorage(Storage):
             raise
 
     def _bump_marker(self, server_root: Path, publisher: str | None) -> None:
-        """Bump the generation in place and stamp ``publisher`` (issue #889).
+        """Bump the generation in place and stamp ``publisher``.
 
         An authoritative file edit (``write_file`` / ``delete_file`` / ``delete_dir``
         / ``make_dir`` / ``rename_file`` / ``rename_dir``) mutates ``current/``
         directly rather than flipping a fresh
         snapshot, but it still replaces the published world, so it MUST advance the
         generation exactly like ``_publish_and_bump`` does. Otherwise a same-worker
-        scratch with held == store would skip the post-edit hydrate (#767) and boot
-        the PRE-edit world, and that scratch's in-flight stale snapshot (same
-        publisher, base == current) would pass the publish-time guard and clobber the
-        edits. Stamping the API_EDIT_PUBLISHER sentinel makes that snapshot a
-        different-publisher publish whose base now lags, so the guard refuses it.
+        scratch with held == store would skip the post-edit hydrate and boot
+        the PRE-edit world, and a snapshot from that scratch (same publisher, base
+        == current) would pass the publish-time guard and clobber the edits. The
+        bump has the commit refuse an upload already in flight, and the
+        API_EDIT_PUBLISHER sentinel has the guard refuse a later publish on the
+        older base, unless its Worker is the assigned one and does not await a
+        hydrate.
         """
 
         generation = self._read_generation(server_root) + 1
         self._write_marker(server_root, generation, publisher)
-
-    # --- JAR store / reuse (Section 3.2) -----------------------------------
 
     async def put_jar(self, stream: ByteStream) -> JarKey:
         jars = self._jars_dir()
@@ -2239,8 +2260,8 @@ class FsStorage(Storage):
         if not jars.is_dir():
             return []
         # Same content-addressed ``<sha256>.jar`` namespace jar_pool_stats scans;
-        # here each entry also carries its size and mtime (the GC safety window,
-        # #293). The ``.jar.*.tmp`` stage files are excluded by the ``.jar`` suffix.
+        # here each entry also carries its size and mtime (the GC safety window).
+        # The ``.jar.*.tmp`` stage files are excluded by the ``.jar`` suffix.
         entries: list[JarPoolEntry] = []
         for entry in jars.iterdir():
             if entry.suffix != ".jar" or not entry.is_file():
@@ -2259,12 +2280,10 @@ class FsStorage(Storage):
         try:
             await asyncio.to_thread(self._jar_path(key).unlink, missing_ok=True)
         except OSError as exc:
-            # A gone store, not this JAR: the GC ends its pass (issue #3871).
+            # A gone store, not this JAR: the GC ends its pass.
             if exc.errno in _STORE_UNREACHABLE_ERRNOS:
                 raise StorageUnreachableError(f"fs storage unreachable: {exc}") from exc
             raise
-
-    # --- backup archive create / list / restore / delete (Section 3.3) -----
 
     async def create_backup_from_current(
         self,
@@ -2273,16 +2292,16 @@ class FsStorage(Storage):
         key: BackupKey | None = None,
     ) -> BackupKey:
         # Lease the live snapshot for the duration of the integrity walk + pack so a
-        # concurrent publish cannot reclaim it mid-operation (issue #1702).
+        # concurrent publish cannot reclaim it mid-operation.
         current, release = await _acquire_off_loop(
             _release_orphaned_lease, self._lease_current, community_id, server_id
         )
         try:
-            # Content-integrity gate (issue #739): never archive a known-corrupt
+            # Content-integrity gate: never archive a known-corrupt
             # world. Walk the authoritative ``current/`` working set for structurally
-            # corrupt ``.mca`` region files (issue #738) BEFORE writing the archive;
+            # corrupt ``.mca`` region files BEFORE writing the archive;
             # any corrupt region refuses the backup and no ``.tar.gz`` is written
-            # (fail-closed, #703). The single region rule set (issue #927) tolerates
+            # (fail-closed). The single region rule set tolerates
             # ``current/``'s legitimate unpadded (live-format) tail — its content was
             # already gated at publish — while still catching realistic tears.
             report = await self._read_leased(current, check_working_set, current)
@@ -2294,8 +2313,7 @@ class FsStorage(Storage):
                 key = BackupKey(uuid.uuid4().hex)
             archive = backups / f"{key.value}.tar.gz"
             # A cancel does not stop the pack's thread, which goes on to rename the
-            # archive into place; the reclaim deletes it once that thread finishes
-            # (issue #4186).
+            # archive into place; the reclaim deletes it once that thread finishes.
             await self._read_leased(
                 current,
                 self._write_backup_archive,
@@ -2317,9 +2335,9 @@ class FsStorage(Storage):
         # directory, fsync the tar's data blocks, atomically rename it into place,
         # then fsync the directory. A power cut mid-pack leaves
         # only a ``.backup.*.tmp`` spool — never a torn ``<key>.tar.gz`` listed as a
-        # normal backup (issue #837). Mirrors ``put_backup`` (the upload path) and
+        # normal backup. Mirrors ``put_backup`` (the upload path) and
         # ``prune_to_final_snapshot`` (the final-archive path). Returns ``archive``
-        # for the reclaim of a cancelled create (issue #4186).
+        # for the reclaim of a cancelled create.
         fd, tmp_name = tempfile.mkstemp(
             dir=str(archive.parent), prefix=".backup.", suffix=".tmp"
         )
@@ -2397,25 +2415,25 @@ class FsStorage(Storage):
         )
         await asyncio.to_thread(staging.mkdir, parents=True, exist_ok=False)
         # A restore stages under incoming/ exactly like a snapshot, so pin it with
-        # the same active-staging lease for the life of the operation (issue #183).
+        # the same active-staging lease for the life of the operation.
         self._register_staging(staging)
         try:
             dropped = await self._run_on_staging(
                 staging, _extract_tar_gz_into, archive, staging, self._max_restore_bytes
             )
             _warn_dropped_reserved_members(dropped, key)
-            # Restore-direction integrity gate (issue #743): walk the extracted
-            # staging for structurally corrupt ``.mca`` region files (issue #738)
-            # BEFORE publishing it into ``current``. A backup predating the create
-            # gate (#749), or an uploaded one, may carry corruption that would
+            # Restore-direction integrity gate: walk the extracted
+            # staging for structurally corrupt ``.mca`` region files
+            # BEFORE publishing it into ``current``. A backup the create gate did
+            # not check, such as an uploaded one, may carry corruption that would
             # re-poison ``current`` on restore. By default (``force=False``) a corrupt
             # staging is refused: clean it (mirroring abort) and raise so the prior
-            # ``current`` is left untouched (last-known-good, #703). With
+            # ``current`` is left untouched (last-known-good). With
             # ``force=True`` the operator override publishes anyway (better a
-            # deliberate corrupt restore than no restore, #703). The report is
+            # deliberate corrupt restore than no restore). The report is
             # returned either way so the use case can quarantine + audit a forced
             # corrupt restore; the adapter stays filesystem-only and never touches
-            # the DB. The single region rule set (issue #927): the archive may hold a
+            # the DB. The single region rule set: the archive may hold a
             # legitimate live-format (unpadded) set — its content was gated when that
             # snapshot published — so the restore gate tolerates the unpadded tail while
             # still catching realistic tears.
@@ -2424,17 +2442,18 @@ class FsStorage(Storage):
                 raise IntegrityCheckError(report)
             if check_properties is not None:
                 # The caller judges the root server.properties it rewrites once
-                # this publishes, before anything is (issue #5115).
+                # this publishes, before anything is.
                 await check_properties(
                     await self._run_on_staging(staging, _staged_properties, staging)
                 )
-            # Bump the generation on this authoritative publish (issue #873): a
+            # Bump the generation on this authoritative publish: a
             # restore replaces ``current/`` just like a snapshot commit, so it MUST
             # advance the store generation. Otherwise a same-worker scratch with
-            # held == store would skip the hydrate (#767) on the next start and boot
-            # the PRE-restore world. The sentinel publisher (RESTORE_PUBLISHER) makes
-            # the publish-time guard refuse an in-flight stale snapshot from a real
-            # Worker (different publisher), closing the restore-clobber window (#873).
+            # held == store would skip the hydrate on the next start and boot
+            # the PRE-restore world. The bump also has the commit refuse an upload
+            # already in flight, and the sentinel publisher (RESTORE_PUBLISHER) has
+            # the publish-time guard refuse a later publish on an older base, unless
+            # its Worker is the assigned one and does not await a hydrate.
             await self._publish_restore(
                 community_id, server_id, staging, report, fence=fence
             )
@@ -2447,17 +2466,17 @@ class FsStorage(Storage):
     async def check_backup_health(
         self, community_id: CommunityId, server_id: ServerId, key: BackupKey
     ) -> WorkingSetReport:
-        # One-shot fsck of an existing backup (issue #744). Extract the archive into
+        # One-shot fsck of an existing backup. Extract the archive into
         # a throwaway staging in local temp under the decompressed-byte cap (the
-        # restore path's extractor), walk it for structurally corrupt ``.mca`` files
-        # (#738), then remove the staging. Read-only: it never publishes and never
+        # restore path's extractor), walk it for structurally corrupt ``.mca``
+        # files, then remove the staging. Read-only: it never publishes and never
         # touches ``current`` — only the WorkingSetReport is returned, so the caller
         # persists the verdict (HEALTHY/QUARANTINED) in the DB. Re-running yields
         # the same report (no on-disk state drifts).
         archive = self._backup_path(community_id, server_id, key)
         if not await asyncio.to_thread(archive.is_file):
             raise NotFoundError(f"backup not found: {key.value}")
-        # Not under the store's incoming/ (issue #3537): the integrity-sweep CLI
+        # Not under the store's incoming/: the integrity-sweep CLI
         # runs this beside the API, whose sweep pins only its own process's staging
         # there and would remove this one mid-walk, so the regions not yet read
         # would count as absent. No sweep reaches local temp, so nothing pins it.
@@ -2466,11 +2485,9 @@ class FsStorage(Storage):
             await self._run_on_staging(
                 staging, _extract_tar_gz_into, archive, staging, self._max_restore_bytes
             )
-            # The single region rule set (issue #927): a backup created from an
+            # The single region rule set: a backup created from an
             # unpadded ``current/`` is itself live-format, so the fsck tolerates the
-            # unpadded tail or it would falsely quarantine a healthy backup. A backup
-            # quarantined before #925 solely for ``not_4096_aligned`` is intentionally
-            # rescued to HEALTHY on the next sweep (the verdict is loadable content);
+            # unpadded tail or it would falsely quarantine a healthy backup;
             # realistic torn shapes (location entry at/past EOF, truncation severing a
             # referenced chunk) stay caught by the byte-precise check.
             return await self._run_on_staging(staging, check_working_set, staging)
@@ -2480,7 +2497,7 @@ class FsStorage(Storage):
     async def current_generation(
         self, community_id: CommunityId, server_id: ServerId
     ) -> int:
-        # Read the counter ``commit_snapshot`` bumps (issue #763). A server with no
+        # Read the counter ``commit_snapshot`` bumps. A server with no
         # published snapshot has no counter file -> generation 0.
         server_root = self._server_root(community_id, server_id)
         return await asyncio.to_thread(self._read_generation, server_root)
@@ -2508,19 +2525,19 @@ class FsStorage(Storage):
     async def current_publisher(
         self, community_id: CommunityId, server_id: ServerId
     ) -> str | None:
-        # Read the Worker id recorded for the latest publish (issue #847 bug 3).
+        # Read the publisher the marker records: a Worker id or an API sentinel.
         server_root = self._server_root(community_id, server_id)
         return await asyncio.to_thread(self._read_publisher, server_root)
 
     async def check_current_health(
         self, community_id: CommunityId, server_id: ServerId
     ) -> WorkingSetReport:
-        # One-shot fsck of the on-disk authoritative snapshot (issue #744). Lease the
+        # One-shot fsck of the on-disk authoritative snapshot. Lease the
         # snapshot so a concurrent publish in this process cannot reclaim it
-        # mid-walk (issue #1702).
+        # mid-walk.
         #
-        # The lease is in process, so a publish in another process can (issue
-        # #3537): the API's, while the integrity-sweep CLI walks. The walk then
+        # The lease is in process, so a publish in another process can:
+        # the API's, while the integrity-sweep CLI walks. The walk then
         # fails on a vanished file, or skips the files not yet read. So once the
         # walk ends, or fails with an OSError, ``current`` is read again. Naming the
         # walked snapshot, the outcome stands: snapshot ids are fresh, and a publish
@@ -2531,7 +2548,7 @@ class FsStorage(Storage):
         # within one walk, and a walk reads only region headers.
         #
         # Read-only: it never mutates ``current``. Raises NotFoundError if nothing is
-        # published. The single region rule set (issue #927) tolerates a published
+        # published. The single region rule set tolerates a published
         # snapshot's legitimate unpadded tail or the sweep would falsely quarantine a
         # healthy live-format snapshot.
         while True:
@@ -2567,10 +2584,10 @@ class FsStorage(Storage):
         *,
         fence: ExclusionFence | None = None,
     ) -> None:
-        # The DeleteServer reclaim path (issue #777): pack ``current/`` into a single
+        # The DeleteServer reclaim path: pack ``current/`` into a single
         # retained ``final.tar.gz`` at the server root, then drop the working-set
         # tree. Backups are pruned by the caller and are left untouched here.
-        # Hold the per-server lock for the entire prune (issue #1704): this
+        # Hold the per-server lock for the entire prune: this
         # serializes against ``_publish_and_bump`` (commit_snapshot) which takes
         # the same lock, so a late commit cannot land while the prune is removing
         # the working-set tree and advancing the generation marker.
@@ -2596,7 +2613,7 @@ class FsStorage(Storage):
         # BaseException cleanup never ran), mirroring the tmp hygiene the publish
         # path applies to its staging dirs. Keeps a crash-loop from leaking spools.
         # This runs on every prune, not in ``sweep()``, and reclaims every such
-        # spool regardless of age (issue #3718): none can belong to a live prune.
+        # spool regardless of age: none can belong to a live prune.
         # Only a prune writes them, each holds the in-process server lock for its
         # whole run, pack included, and the API is a single process. This prune's
         # own spool is only created below. An age threshold here would leak a young
@@ -2613,15 +2630,15 @@ class FsStorage(Storage):
             # final.tar.gz is durable, below), so it must never re-pack — it only GCs
             # any leftover working-set tree, leaving exactly backups/ + the (possibly
             # already-written) final archive + the generation marker. The marker is
-            # KEPT: removing it would lower the generation (issue #3434).
+            # KEPT: removing it would lower the generation.
             #
-            # It is ADVANCED here too (issue #3439), with no publisher now that
+            # It is ADVANCED here too, with no publisher now that
             # ``current`` is gone: a server that never published reaches this branch
             # on its first delete, and an upload whose guard read its generation must
             # still fail the commit re-check, or that first publish lands on a server
             # being deleted. A retry advances it again, which never lowers it.
             #
-            # The caller's exclusion fence comes first (issue #3927).
+            # The caller's exclusion fence comes first.
             if fence is not None:
                 fence()
             for sub in ("snapshots", "incoming", "versions"):
@@ -2632,7 +2649,7 @@ class FsStorage(Storage):
             return
         # Pack to a temp sibling first, then atomically rename into place: the tree
         # is removed ONLY after a complete final.tar.gz exists, so a pack failure
-        # leaves the working set intact and the error propagates (fail-closed, #777).
+        # leaves the working set intact and the error propagates (fail-closed).
         final = server_root / "final.tar.gz"
         fd, tmp_name = tempfile.mkstemp(
             dir=str(server_root), prefix=".final.", suffix=".tmp"
@@ -2647,8 +2664,8 @@ class FsStorage(Storage):
             # cut could commit the unlink/GC (journaled metadata) while the tar's data
             # blocks were never flushed — a retried prune would find the marker gone,
             # take the GC-only branch, finish reclaiming the tree, and leave a
-            # torn/empty final with no source: latest state lost (#777 review). Mirrors
-            # put_backup's tmp fsync (fs.py:818) and commit_snapshot's dir fsync.
+            # torn/empty final with no source: latest state lost. Mirrors
+            # put_backup's tmp fsync and commit_snapshot's dir fsync.
             tmp_fd = os.open(tmp, os.O_RDONLY)
             try:
                 os.fsync(tmp_fd)
@@ -2659,19 +2676,19 @@ class FsStorage(Storage):
             tmp.unlink(missing_ok=True)
             raise
         _fsync_dir(server_root)
-        # The caller's exclusion fence (issue #3927), after the slow pack and before
+        # The caller's exclusion fence, after the slow pack and before
         # the first write that removes or advances anything: a refusal leaves a
         # prune that failed after its pack.
         if fence is not None:
             fence()
-        # Advance the generation BEFORE ``current`` goes (issue #3434): this is where
+        # Advance the generation BEFORE ``current`` goes: this is where
         # the prune guarantees it never lowers the store generation. DeleteServer
         # commits the row delete only AFTER this prune, so a failed commit leaves a
         # live row on this store; had the marker gone, its generation would read 0 and
         # the next publish would mint one at or below what a Worker still holds, whose
         # start would then skip the hydrate and boot that stale scratch. Advancing it,
         # rather than carrying it forward unchanged, also keeps a late commit whose
-        # guard read the pre-prune generation failing its re-check (#921/#1704), since
+        # guard read the pre-prune generation failing its re-check, since
         # the prune replaced the published world. Bumped before the unlink so a crash
         # between the two re-packs and bumps again on retry (still monotonic) rather
         # than leaving a pointer-less store at the old value.
@@ -2681,14 +2698,14 @@ class FsStorage(Storage):
         # live working set survive too, and only that publisher claim keeps the
         # publish-time guard refusing a stale different-publisher upload — whose
         # commit re-check would otherwise pass against the advanced generation and
-        # overwrite the live set (PR #3435 review). It is dropped once ``current`` is
+        # overwrite the live set. It is dropped once ``current`` is
         # gone (below).
         self._bump_marker(server_root, self._read_publisher(server_root))
         # Unlink the ``current`` symlink FIRST, the instant final.tar.gz is durable:
         # it is the one marker that says the working set is still live and re-packable.
         # A crash after this point leaves no symlink, so a retried delete raises
         # NotFoundError from ``_current_dir`` above and takes the GC-only branch — it
-        # never re-packs a half-removed snapshot tree over the good final.tar.gz (#777).
+        # never re-packs a half-removed snapshot tree over the good final.tar.gz.
         _rmtree(server_root / "current")
         # The final archive is durable and ``current`` is gone; reclaim the unpacked
         # working-set tree. The generation marker stays (see the bump above).
@@ -2702,7 +2719,7 @@ class FsStorage(Storage):
         No Worker produced the pruned (empty) store, so a surviving row's next
         publish — whose base is the 0 an empty hydrate reports — must not be refused
         as a different-publisher stale publish. The generation is rewritten
-        unchanged, never lowered (issue #3434). A no-op when no claim is recorded.
+        unchanged, never lowered. A no-op when no claim is recorded.
         """
 
         stamp = self._read_marker(server_root)
@@ -2733,11 +2750,11 @@ class FsStorage(Storage):
         byte_range: tuple[int, int] | None = None,
     ) -> ByteStream:
         # Stream the stored archive bytes verbatim (no recompression): the file is
-        # already a self-contained tar.gz (issue #281). A byte_range seeks to its
-        # first position rather than discarding a prefix (issue #2372). The stream
+        # already a self-contained tar.gz. A byte_range seeks to its
+        # first position rather than discarding a prefix. The stream
         # opens the archive on its first iteration and reports the miss itself, so
         # an unknown key and a delete racing the open take the same NotFoundError
-        # path (issue #2341).
+        # path.
         archive = self._backup_path(community_id, server_id, key)
         return _file_stream(
             archive, byte_range, not_found=f"backup not found: {key.value}"
@@ -2753,8 +2770,8 @@ class FsStorage(Storage):
         # Store the uploaded archive bytes verbatim under the provided (or fresh) key
         # (the caller already validated the archive). Stage to a temp file in
         # backups/, then atomically rename to <key>.tar.gz so a partial upload never
-        # appears as a listable backup (issue #281). fsync the directory after the
-        # rename so the rename itself is durable (issue #859) — mirrors
+        # appears as a listable backup. fsync the directory after the
+        # rename so the rename itself is durable — mirrors
         # create_backup_from_current.
         backups = self._server_root(community_id, server_id) / "backups"
         await asyncio.to_thread(backups.mkdir, parents=True, exist_ok=True)
@@ -2778,20 +2795,17 @@ class FsStorage(Storage):
     async def backup_size(
         self, community_id: CommunityId, server_id: ServerId, key: BackupKey
     ) -> int:
-        # The open IS the existence check (issue #2394): an ``is_file()`` pre-check
-        # plus a separate ``stat`` left a window in which a concurrent
+        # The open IS the existence check: an ``is_file()`` pre-check
+        # plus a separate ``stat`` would leave a window in which a concurrent
         # ``delete_backup`` made the stat raise a bare ``FileNotFoundError``, which
         # the servers-side seam does not translate (it translates
-        # :class:`NotFoundError` only) and which therefore reached the edge as a
-        # 500. This is also what ``open_backup`` resolves the archive with, so a
-        # ranged download and the size it resolves its range against cannot
-        # disagree about whether the archive exists.
+        # :class:`NotFoundError` only). This is also what ``open_backup`` resolves
+        # the archive with, so a ranged download and the size it resolves its range
+        # against cannot disagree about whether the archive exists.
         archive = self._backup_path(community_id, server_id, key)
         return await asyncio.to_thread(
             _size_of_readable, archive, f"backup not found: {key.value}"
         )
-
-    # --- file read / edit on the authoritative copy (Section 3.4) ----------
 
     async def read_file(
         self,
@@ -2813,10 +2827,10 @@ class FsStorage(Storage):
         max_bytes: int | None,
     ) -> bytes:
         # Resolve and lease the live snapshot so a concurrent publish's post-flip
-        # GC cannot delete the snapshot between resolve and read (issue #1953),
+        # GC cannot delete the snapshot between resolve and read,
         # mirroring open_file_stream's lease discipline. The lease protects the
         # snapshot DIRECTORY, not the files in it, so locating the file is left to
-        # the open rather than pre-checked here (issue #2394) -- exactly as
+        # the open rather than pre-checked here -- exactly as
         # open_file_stream does it, which is what keeps the two paths' answers
         # identical.
         current, release = self._lease_current(community_id, server_id)
@@ -2832,16 +2846,16 @@ class FsStorage(Storage):
     def open_file_stream(
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
     ) -> ByteStream:
-        # The per-file analogue of open_hydrate_source (issue #265): the live
+        # The per-file analogue of open_hydrate_source: the live
         # snapshot is resolved and leased on the FIRST iteration, not at open
         # time, so a stream opened but never consumed never pins a snapshot, and
         # the leased snapshot is exactly the one the file is read out of (Section
-        # 4.2 reader safety). The lease protects the snapshot dir from a
+        # 4.3). The lease protects the snapshot dir from a
         # concurrent publish/sweep for the whole duration of a large read -- but
         # not the file itself (delete_file unlinks in place), so locating the
-        # file is left to the open rather than pre-checked here (issue #2391).
+        # file is left to the open rather than pre-checked here.
         # The open runs in the same job as the lease, so a cancelled stream's
-        # still-running open stays leased until it finishes (issue #3577).
+        # still-running open stays leased until it finishes.
         def _open() -> tuple[io.BufferedReader, Callable[[], None]]:
             current, release = self._lease_current(community_id, server_id)
             try:
@@ -2868,16 +2882,16 @@ class FsStorage(Storage):
     def _list_dir(
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
     ) -> list[DirEntry]:
-        # A never-snapshotted server has an empty working set, not a missing one
-        # (issue #205): list it as empty rather than raising, mirroring the data
+        # A never-snapshotted server has an empty working set, not a missing one:
+        # list it as empty rather than raising, mirroring the data
         # plane's JAR-only hydrate posture for the unpublished state.
         if not self._current_link(community_id, server_id).is_symlink():
             return []
         # Lease the live snapshot so a concurrent publish's post-flip GC cannot
-        # delete the snapshot between resolve and iterdir/stat (issue #1953),
+        # delete the snapshot between resolve and iterdir/stat,
         # mirroring open_file_stream's lease discipline. The lease does not hold
         # the subtrees inside the snapshot, so the listing itself is the existence
-        # check rather than an ``is_dir()`` pre-check (issue #2394).
+        # check rather than an ``is_dir()`` pre-check.
         current, release = self._lease_current(community_id, server_id)
         try:
             target = self._safe_read_target(current, rel_path)
@@ -2913,7 +2927,7 @@ class FsStorage(Storage):
         current, release = self._lease_current(community_id, server_id)
         try:
             target = self._safe_read_target(current, rel_path)
-            # The adapter's one errno posture (issue #2555): a transient fault
+            # The adapter's one errno posture: a transient fault
             # below the directory is the retryable storage type, and a standing
             # one (EACCES on a mode-000 directory, say) stays the error it is, as
             # it does when the same directory is listed, read or made into.
@@ -2937,25 +2951,24 @@ class FsStorage(Storage):
             return not rel_path.parts
         # Lease the live snapshot for the same reason every other read does: a
         # concurrent publish's post-flip GC must not delete the snapshot between
-        # resolve and probe (issue #1953).
+        # resolve and probe.
         current, release = self._lease_current(community_id, server_id)
         try:
-            # Containment FIRST (the established ordering): a path escaping the
+            # Containment FIRST: a path escaping the
             # root is refused rather than answered, exactly as a read refuses it.
-            # The same resolve then refuses an intermediate symlink (issue #2432):
-            # the probe's old justification for following one was that the reads
-            # followed it, and that rationale dissolved with them. Never-clobber is
+            # The same resolve then refuses an intermediate symlink, as a read
+            # does. Never-clobber is
             # preserved by the rename's own resolve refusing the same path rather
             # than by an answer here.
             self._safe_target(current, rel_path)
             # ``lstat`` of the UNRESOLVED join, which is what makes this the
             # question a rename destination asks: the LEAF is described as ITSELF --
             # a symlink occupies its name whatever it points at, and a dangling one
-            # does too (issue #2426, unchanged by #2432). It ANSWERS for every path
+            # does too. It ANSWERS for every path
             # a client can ask for: a component past NAME_MAX is False, not an
-            # ENAMETOOLONG (issue #2394), and so is a name below a file (ENOTDIR) or
+            # ENAMETOOLONG, and so is a name below a file (ENOTDIR) or
             # below a link loop (ELOOP). Any other error says nothing about the name
-            # and is raised, which ``os.path.lexists`` would not do (issue #4227).
+            # and is raised, which ``os.path.lexists`` would not do.
             try:
                 os.lstat(current.joinpath(*rel_path.parts))
             except OSError as exc:
@@ -2999,12 +3012,11 @@ class FsStorage(Storage):
         # The working-set root (an empty rel_path, e.g. the file route's default
         # ``path="."``) names a directory, not a file. Writing it would target the
         # live snapshot directory itself and the atomic rename onto a directory
-        # raises IsADirectoryError (the at-rest 500, issue #542); refuse it as an
-        # invalid path instead.
+        # raises IsADirectoryError; refuse it as an invalid path instead.
         if not rel_path.parts:
             raise PathTraversalError("rel_path must name a file, not the root")
         # Resolve ``current`` and run every precondition that depends on it INSIDE
-        # the server lock (issue #899/#920): the symlink and the snapshot dir it
+        # the server lock: the symlink and the snapshot dir it
         # names are a concurrent commit's mutation targets, so resolving them outside
         # the lock would pin a snapshot dir that the commit then flips away and
         # ``_rmtree``s -- the edit would write into the dead tree, succeed, and bump
@@ -3012,33 +3024,33 @@ class FsStorage(Storage):
         # commit takes for its re-check + publish + bump, so a concurrent commit
         # cannot read a pre-edit generation and clobber this edit during its upload
         # window.
-        # A never-snapshotted server has no live snapshot to edit in place (issue
-        # #205). This check reads ``current`` and so must be under the lock too
-        # (#920): a first-snapshot commit must not flip ``current`` between the
+        # A never-snapshotted server has no live snapshot to edit in place. This
+        # check reads ``current`` and so must be under the lock too: a
+        # first-snapshot commit must not flip ``current`` between the
         # check and ``_publish_initial``'s own flip. Initialize the first
         # published version containing just this file through the same
         # atomic-publish path a snapshot uses: stage the file into an incoming/
         # dir, then flip ``current`` onto it.
         if not self._current_link(community_id, server_id).is_symlink():
             # The write is a DESTINATION mutation even on the first-publish path,
-            # so an over-long name is the same 422 as below (issue #2433).
+            # so an over-long name is the same 422 as below.
             with _dest_mutation_errnos(rel_path):
                 self._publish_initial(community_id, server_id, rel_path, data)
             return
         current = self._current_dir(community_id, server_id)
         target = self._safe_target(current, rel_path)
-        # A leaf symlink is refused, never followed (issue #2429): a write must
+        # A leaf symlink is refused, never followed: a write must
         # not edit the target the link points at, nor materialize a dangling
         # link's target. Checked before the is_dir probe below, which follows it.
         if _is_symlink(target):
             raise SymlinkRefusedError(f"rel_path {rel_path.value!r} is a symlink")
         # Translate the raw fs errnos this destination mutation can raise into
-        # the modelled storage outcomes (issue #2433): an over-long name is a 422
+        # the modelled storage outcomes: an over-long name is a 422
         # (NameTooLongError), a non-directory blocking the parent is a 409
         # (PathOccupiedError). The ``is_dir`` probe is inside the block because it
         # is what raises ENAMETOOLONG for an over-long leaf.
         with _dest_mutation_errnos(rel_path):
-            # Refuse to overwrite a directory with file bytes (issue #542): the
+            # Refuse to overwrite a directory with file bytes: the
             # atomic rename onto an existing directory raises IsADirectoryError, so
             # reject it as an invalid path rather than crashing.
             if target.is_dir():
@@ -3053,10 +3065,10 @@ class FsStorage(Storage):
                 self._capture_version(community_id, server_id, rel_path, target, origin)
             self._seam.reach(PublishPhase.AFTER_VERSION_CAPTURE)
             target.parent.mkdir(parents=True, exist_ok=True)
-            # Bump the generation on this authoritative edit (issue #889): an
+            # Bump the generation on this authoritative edit: an
             # in-place write replaces the published world just like a
             # snapshot/restore, so it advances the store generation and stamps the
-            # API_EDIT_PUBLISHER sentinel. Bumped BEFORE the write (issue #3279): a
+            # API_EDIT_PUBLISHER sentinel. Bumped BEFORE the write: a
             # failure after the rename may leave the new bytes live, and they must
             # never be live at the old generation.
             self._bump_marker(
@@ -3073,15 +3085,15 @@ class FsStorage(Storage):
         rel_path: RelPath,
         data: bytes | BinaryIO,
     ) -> None:
-        """Publish the first version of a never-snapshotted server (issue #205).
+        """Publish the first version of a never-snapshotted server.
 
         Stage just ``rel_path`` into a fresh ``incoming/`` dir, then publish it
         through :meth:`_publish` — the same symlink-flip path a snapshot commit
         uses. The staging dir is pinned with an active-staging lease for the life
-        of the operation so a concurrent sweep does not reclaim it (issue #183).
+        of the operation so a concurrent sweep does not reclaim it.
 
-        The CALLER (``_write_file``) already runs under the per-server lock (issue
-        #920) -- ``write_file`` took the lock before the never-snapshotted check that
+        The CALLER (``_write_file``) already runs under the per-server lock --
+        ``write_file`` took the lock before the never-snapshotted check that
         routes here, so the flip below cannot interleave with a concurrent commit's
         re-check and the lock is NOT re-acquired here (``threading.Lock`` is not
         reentrant).
@@ -3095,9 +3107,9 @@ class FsStorage(Storage):
             target.parent.mkdir(parents=True, exist_ok=True)
             self._atomic_write(community_id, server_id, target, data)
             # The first published version of a never-snapshotted server is still an
-            # authoritative edit (issue #889): bump past generation 0 and stamp the
+            # authoritative edit: bump past generation 0 and stamp the
             # API_EDIT_PUBLISHER sentinel so the same staleness reasoning applies.
-            # Bumped BEFORE the flip, as every edit is (issue #3279).
+            # Bumped BEFORE the flip, as every edit is.
             self._bump_marker(
                 self._server_root(community_id, server_id), API_EDIT_PUBLISHER
             )
@@ -3133,29 +3145,29 @@ class FsStorage(Storage):
         rel_path: RelPath,
         origin: VersionOrigin | None,
     ) -> None:
-        # Resolve ``current`` and check the precondition INSIDE the server lock
-        # (issue #899/#920): the resolved snapshot dir is a concurrent commit's
+        # Resolve ``current`` and check the precondition INSIDE the server lock:
+        # the resolved snapshot dir is a concurrent commit's
         # flip+``_rmtree`` target, so resolving it outside the lock would delete
         # from -- and bump over -- a dead tree. Same lock the commit's re-check
         # takes.
         current = self._current_dir(community_id, server_id)
         target = self._safe_target(current, rel_path)
-        # A leaf symlink is the one mutation a link supports besides listing
-        # (issue #2429): unlink the LINK dirent itself -- working, dangling and
+        # A leaf symlink is the one mutation a link supports besides listing:
+        # unlink the LINK dirent itself -- working, dangling and
         # looping alike -- never the target it points at. No version is
         # captured: a link has no Port-readable content to retain (the read
         # refuses it), so rollback is asymmetric here (see the Port docs).
         # Checked before ``_existing_file``, which follows the link.
         if _is_symlink(target):
-            # Bumped before the unlink, as every edit is (issue #3279).
+            # Bumped before the unlink, as every edit is.
             self._bump_marker(
                 self._server_root(community_id, server_id), API_EDIT_PUBLISHER
             )
             target.unlink()
             _fsync_dir(target.parent)
             return
-        # The path is a SOURCE, so an over-long name is a miss like a read's
-        # (issue #2433): ``_existing_file`` answers False rather than raising
+        # The path is a SOURCE, so an over-long name is a miss like a read's:
+        # ``_existing_file`` answers False rather than raising
         # ENAMETOOLONG, so it takes the not-found path below instead of a 500.
         if not _existing_file(target):
             raise NotFoundError(f"file not found: {rel_path.value!r}")
@@ -3163,8 +3175,8 @@ class FsStorage(Storage):
         # reversible by rollback exactly like an overwrite is.
         self._capture_version(community_id, server_id, rel_path, target, origin)
         self._seam.reach(PublishPhase.AFTER_VERSION_CAPTURE)
-        # Authoritative edit -> bump the generation (issue #889), before the
-        # mutation (issue #3279).
+        # Authoritative edit -> bump the generation, before the
+        # mutation.
         self._bump_marker(
             self._server_root(community_id, server_id), API_EDIT_PUBLISHER
         )
@@ -3187,29 +3199,29 @@ class FsStorage(Storage):
         # No per-file version capture (Port contract): whole-subtree recovery is
         # the backups' job (Section 3.3), and capturing a version per member would
         # be a storage-amplification bomb on a large subtree.
-        # Resolve ``current`` and check the precondition INSIDE the server lock
-        # (issue #899/#920): the resolved snapshot dir is a concurrent commit's
+        # Resolve ``current`` and check the precondition INSIDE the server lock:
+        # the resolved snapshot dir is a concurrent commit's
         # flip+``_rmtree`` target, so resolving it outside the lock would delete
         # from -- and bump over -- a dead tree. Same lock the commit's re-check
         # takes.
         current = self._current_dir(community_id, server_id)
         target = self._safe_target(current, rel_path)
         # A leaf symlink is never a directory dirent under lstat semantics,
-        # matching the listing's ``is_dir=False`` (issue #2429): a link to a
+        # matching the listing's ``is_dir=False``: a link to a
         # directory misses here rather than rmtree-ing the subtree it points at.
         # Checked before ``_existing_dir``, which follows the link.
         if _is_symlink(target):
             raise NotFoundError(f"directory not found: {rel_path.value!r}")
-        # A SOURCE path, so an over-long name is a miss (issue #2433):
+        # A SOURCE path, so an over-long name is a miss:
         # ``_existing_dir`` answers False rather than raising ENAMETOOLONG.
         if not _existing_dir(target):
             raise NotFoundError(f"directory not found: {rel_path.value!r}")
-        # Authoritative edit -> bump the generation (issue #889), before the
-        # mutation (issue #3279).
+        # Authoritative edit -> bump the generation, before the
+        # mutation.
         self._bump_marker(
             self._server_root(community_id, server_id), API_EDIT_PUBLISHER
         )
-        # rmtree is per-member unlinks — not crash-atomic (#1608).
+        # rmtree is per-member unlinks — not crash-atomic.
         shutil.rmtree(target)
         _fsync_dir(target.parent)
 
@@ -3235,37 +3247,35 @@ class FsStorage(Storage):
         from_path: RelPath,
         to_path: RelPath,
     ) -> None:
-        # No version capture (Port contract, issue #1164): a rename changes
+        # No version capture (Port contract): a rename changes
         # only the name, not the content; the caller's content-addressed cache
         # or backups cover recovery.
-        # Resolve ``current`` and check the precondition INSIDE the server lock
-        # (issue #899/#920).
+        # Resolve ``current`` and check the precondition INSIDE the server lock.
         current = self._current_dir(community_id, server_id)
         src = self._safe_target(current, from_path)
         dst = self._safe_target(current, to_path)
-        # A leaf symlink SOURCE is refused, never followed (issue #2429): a
+        # A leaf symlink SOURCE is refused, never followed: a
         # rename must not move the target the link points at. Checked before
         # ``_existing_file``, which follows the link. (A DESTINATION that names
         # a link is refused a step earlier by the route's never-clobber probe.)
         if _is_symlink(src):
             raise SymlinkRefusedError(f"rel_path {from_path.value!r} is a symlink")
         # ``from_path`` is a SOURCE (over-long -> miss), ``to_path`` a DESTINATION
-        # (over-long -> 422, a file-occupied parent -> 409) — issue #2433. A
-        # directory already at ``to_path`` is in the way too (EISDIR -> 409, issue
-        # #4351).
+        # (over-long -> 422, a file-occupied parent -> 409). A
+        # directory already at ``to_path`` is in the way too (EISDIR -> 409).
         if not _existing_file(src):
             raise NotFoundError(f"file not found: {from_path.value!r}")
         with _dest_mutation_errnos(to_path):
             dst.parent.mkdir(parents=True, exist_ok=True)
             # A directory at the destination is refused here rather than by the
-            # rename's EISDIR, which would come after the bump (issue #3279).
+            # rename's EISDIR, which would come after the bump.
             mode = _dirent_mode(dst)
             if mode is not None and stat.S_ISDIR(mode):
                 raise PathOccupiedError(
                     f"rel_path {to_path.value!r} is blocked by an existing entry"
                 )
-            # Authoritative edit -> bump the generation (issue #889), before the
-            # rename (issue #3279).
+            # Authoritative edit -> bump the generation, before the
+            # rename.
             self._bump_marker(
                 self._server_root(community_id, server_id), API_EDIT_PUBLISHER
             )
@@ -3298,20 +3308,19 @@ class FsStorage(Storage):
     ) -> None:
         # No per-file version capture (Port contract): whole-subtree recovery is
         # the backups' job (Section 3.3).
-        # Resolve ``current`` and check the precondition INSIDE the server lock
-        # (issue #899/#920).
+        # Resolve ``current`` and check the precondition INSIDE the server lock.
         current = self._current_dir(community_id, server_id)
         src = self._safe_target(current, from_path)
         dst = self._safe_target(current, to_path)
-        # A leaf symlink SOURCE is refused, never followed (issue #2429): a
+        # A leaf symlink SOURCE is refused, never followed: a
         # rename must not move the directory the link points at. Checked before
         # ``_existing_dir``, which follows the link. (A DESTINATION that names a
         # link is refused a step earlier by the route's never-clobber probe.)
         if _is_symlink(src):
             raise SymlinkRefusedError(f"rel_path {from_path.value!r} is a symlink")
         # ``from_path`` is a SOURCE (over-long -> miss), ``to_path`` a DESTINATION
-        # (over-long -> 422, a file-occupied parent -> 409) — issue #2433. Any
-        # entry already at ``to_path`` is in the way too (409, issue #3030).
+        # (over-long -> 422, a file-occupied parent -> 409). Any
+        # entry already at ``to_path`` is in the way too (409).
         if not _existing_dir(src):
             raise NotFoundError(f"directory not found: {from_path.value!r}")
         with _dest_mutation_errnos(to_path):
@@ -3320,13 +3329,13 @@ class FsStorage(Storage):
             dst.parent.mkdir(parents=True, exist_ok=True)
             # An existing destination is refused here, before the bump: rename(2)
             # would replace an empty directory, and fail on a file or a non-empty
-            # directory only after the bump (issues #3030, #3279).
+            # directory only after the bump.
             if _dirent_mode(dst) is not None:
                 raise PathOccupiedError(
                     f"rel_path {to_path.value!r} is blocked by an existing entry"
                 )
-            # Authoritative edit -> bump the generation (issue #889), before the
-            # rename (issue #3279).
+            # Authoritative edit -> bump the generation, before the
+            # rename.
             self._bump_marker(
                 self._server_root(community_id, server_id), API_EDIT_PUBLISHER
             )
@@ -3350,36 +3359,36 @@ class FsStorage(Storage):
         # fs materializes a real empty directory in the live snapshot (it rides the
         # hydrate tar's directory members). A never-snapshotted server has no live
         # snapshot, so _current_dir raises NotFoundError; mkdir requires a working
-        # set to exist first (servers seed one at create, issue #243). Idempotent:
+        # set to exist first (servers seed one at create). Idempotent:
         # an existing directory is fine (make_dir contract).
-        # Resolve ``current`` and the target INSIDE the server lock (issue
-        # #899/#920): the resolved snapshot dir is a concurrent commit's
+        # Resolve ``current`` and the target INSIDE the server lock:
+        # the resolved snapshot dir is a concurrent commit's
         # flip+``_rmtree`` target, so resolving it outside the lock would mkdir
         # into -- and bump over -- a dead tree. Same lock the commit's re-check
         # takes.
         current = self._current_dir(community_id, server_id)
         target = self._safe_target(current, rel_path)
-        # A leaf symlink is refused, never followed (issue #2429): make_dir must
+        # A leaf symlink is refused, never followed: make_dir must
         # not materialize the directory a dangling link points at, nor treat a
         # link-to-a-directory as an idempotent hit. Checked before the mkdir,
         # which follows the link.
         if _is_symlink(target):
             raise SymlinkRefusedError(f"rel_path {rel_path.value!r} is a symlink")
-        # A DESTINATION mutation (issue #2433): an over-long name is a 422
+        # A DESTINATION mutation: an over-long name is a 422
         # (NameTooLongError) and a non-directory already at the target/an ancestor
         # is a 409 (PathOccupiedError, EEXIST/ENOTDIR) — matching the never-clobber
         # 409. An existing DIRECTORY stays idempotent (``exist_ok=True``).
         with _dest_mutation_errnos(rel_path):
             # A file at an ancestor or at the name is refused here rather than by
-            # the leaf's mkdir, which would come after the bump (issue #3279).
+            # the leaf's mkdir, which would come after the bump.
             target.parent.mkdir(parents=True, exist_ok=True)
             mode = _dirent_mode(target)
             if mode is not None and not stat.S_ISDIR(mode):
                 raise PathOccupiedError(
                     f"rel_path {rel_path.value!r} is blocked by an existing entry"
                 )
-            # Authoritative edit -> bump the generation (issue #889), before the
-            # mkdir (issue #3279). An empty directory arguably adds no world
+            # Authoritative edit -> bump the generation, before the
+            # mkdir. An empty directory arguably adds no world
             # content, but bumping uniformly across every authoritative
             # ``current/`` mutation keeps the staleness invariant simple
             # (consistency over a per-op carve-out): the hydrate-skip / clobber
@@ -3404,13 +3413,13 @@ class FsStorage(Storage):
         the working set, so the rename is the only name this puts in ``target``'s
         tree; the caller has already created its parent directories. A listing, an
         export or a backup taken meanwhile sees the target's old content or its new
-        one, and never the stage (issue #3989); a hydrate waits for the per-server
+        one, and never the stage; a hydrate waits for the per-server
         lock the caller holds. The stage is leased before it exists, since the sweep
         removes every unleased entry of ``incoming/``; a stage that a dead process
-        left is the sweep's to reclaim. Its name is not built from the target's
-        (issue #3973), so a target name of 255 bytes, ``NAME_MAX``, is written as
-        on the object backend. A file ``data`` is copied a chunk at a time (issue
-        #3365). ``incoming/`` is not fsynced after the rename: a staged name that
+        left is the sweep's to reclaim. Its name is not built from the target's,
+        so a target name of 255 bytes, ``NAME_MAX``, is written as
+        on the object backend. A file ``data`` is copied a chunk at a time.
+        ``incoming/`` is not fsynced after the rename: a staged name that
         a host crash brings back is a leftover the sweep reclaims.
         """
 
@@ -3455,8 +3464,6 @@ class FsStorage(Storage):
         except BaseException:
             tmp.unlink(missing_ok=True)
             raise
-
-    # --- file version retention / rollback (Section 3.5, Section 5) ---------
 
     def _versions_dir(
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
@@ -3531,7 +3538,7 @@ class FsStorage(Storage):
         # Only beside a version still in this file's ring, checked under the lock
         # the prune takes, so no sidecar outlives its version (Section 5): one the
         # prune removed (at retention 0, the retain's own) or one this file never
-        # held gets none. An over-long name names no version, as at a read (#4521).
+        # held gets none. An over-long name names no version, as at a read.
         versions = self._versions_dir(community_id, server_id, rel_path)
         if _existing_file(versions / version_id.value):
             _write_version_origin(versions, version_id.value, origin)
@@ -3543,13 +3550,13 @@ class FsStorage(Storage):
         rel_path: RelPath,
     ) -> VersionId | None:
         # Retain the current authoritative bytes as a version unless they already
-        # equal the newest retained version (issue #351): a running edit snapshots
+        # equal the newest retained version: a running edit snapshots
         # the frozen authoritative copy before each edit, and without this dedup
         # repeated edits to one file would push identical copies into the bounded
         # ring and evict distinct at-rest versions.
         #
-        # The resolve + stat + hash + copy must run under the per-server lock
-        # (issue #1953): without it, a concurrent snapshot commit can flip
+        # The resolve + stat + hash + copy must run under the per-server lock:
+        # without it, a concurrent snapshot commit can flip
         # ``current`` and rmtree the resolved snapshot between resolve and
         # read, yielding a FileNotFoundError → 500 on the edit request.
         try:
@@ -3557,14 +3564,14 @@ class FsStorage(Storage):
         except NotFoundError:
             return None  # never-published server: nothing authoritative to retain
         target = self._safe_target(current, rel_path)
-        # A leaf symlink has no Port-readable content to retain (issue #2429):
+        # A leaf symlink has no Port-readable content to retain:
         # a no-op, matching the read refusal, checked before ``_existing_file``
         # (which follows the link and would capture the target's bytes).
         if _is_symlink(target):
             return None
         # A SOURCE read of the authoritative copy: an over-long name names
         # nothing to retain, so it is the same no-op as a missing file rather than
-        # a raw ENAMETOOLONG (issue #2433), keeping this sibling's over-long answer
+        # a raw ENAMETOOLONG, keeping this sibling's over-long answer
         # consistent with the other mutations' 404-for-a-source.
         if not _existing_file(target):
             return None  # no authoritative copy yet: nothing to retain
@@ -3600,8 +3607,8 @@ class FsStorage(Storage):
         for name in existing[:excess] if excess > 0 else []:
             # The origin first, so a fault between the two leaves no sidecar
             # without its version (Section 5). Only a regular file is a sidecar:
-            # a directory there is the ring of a file named ``<id>.meta`` from
-            # before such a name took a leading DEL (issue #5084).
+            # a directory there is a ring kept under an ``<id>.meta`` name
+            # without the leading DEL of :func:`_ring_dir_name`.
             sidecar = versions / (name + VERSION_ORIGIN_SUFFIX)
             if sidecar.is_file():
                 sidecar.unlink()
@@ -3610,12 +3617,12 @@ class FsStorage(Storage):
     def _prune_after_edit(
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
     ) -> None:
-        """Prune the file's version ring once its edit has landed (issue #4475).
+        """Prune the file's version ring once its edit has landed.
 
         Not inside the capture: an edit that fails before it lands must evict no
         version, since the oldest may be the one a rollback restores, and the
-        repeat must still find it. Best-effort, as the post-publish reclaim is
-        (issue #3269): the edit is already live, so a fault here is logged rather
+        repeat must still find it. Best-effort, as the post-publish reclaim is:
+        the edit is already live, so a fault here is logged rather
         than raised over it, and the ring stays over its size until a later edit
         of the file prunes it.
         """
@@ -3635,7 +3642,7 @@ class FsStorage(Storage):
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
     ) -> list[FileVersion]:
         versions = self._versions_dir(community_id, server_id, rel_path)
-        # An over-long path names no ring: no versions, not ENAMETOOLONG (#4521).
+        # An over-long path names no ring: no versions, not ENAMETOOLONG.
         if not await asyncio.to_thread(_existing_dir, versions):
             return []
         return await asyncio.to_thread(_list_ring, versions)
@@ -3652,7 +3659,7 @@ class FsStorage(Storage):
         versions = self._versions_dir(community_id, server_id, rel_path)
         path = versions / version_id.value
         # An over-long path or version id names no version: a miss, as a read of
-        # an over-long name is (#2394), not ENAMETOOLONG (#4521).
+        # an over-long name is, not ENAMETOOLONG.
         if not await asyncio.to_thread(_existing_file, path):
             raise NotFoundError(f"version not found: {version_id.value}")
         return await asyncio.to_thread(
@@ -3676,9 +3683,6 @@ class FsStorage(Storage):
         await self.write_file(community_id, server_id, rel_path, old, origin=origin)
 
 
-# --- module-level filesystem/tar helpers (run on worker threads) -----------
-
-
 def _as_fs_handle(handle: SnapshotHandle) -> _FsSnapshotHandle:
     if not isinstance(handle, _FsSnapshotHandle):
         raise SnapshotHandleError("handle was not issued by this adapter")
@@ -3687,7 +3691,7 @@ def _as_fs_handle(handle: SnapshotHandle) -> _FsSnapshotHandle:
 
 def _list_backup_entries(backups: Path) -> list[BackupEntry]:
     """The archives in ``backups/`` with their mtimes, as ``list_backups`` names
-    them (issue #4106). An archive deleted after the directory read is not one."""
+    them. An archive deleted after the directory read is not one."""
 
     if not backups.is_dir():
         return []
@@ -3709,7 +3713,7 @@ def _list_backup_entries(backups: Path) -> list[BackupEntry]:
 
 
 def _write_kept_backup(server_root: Path, body: bytes) -> None:
-    """Replace the server's ``kept-backup.json`` record (issue #4165): a
+    """Replace the server's ``kept-backup.json`` record: a
     temp sibling, fsynced, then an atomic rename, as the generation marker."""
 
     server_root.mkdir(parents=True, exist_ok=True)
@@ -3731,7 +3735,7 @@ def _write_kept_backup(server_root: Path, body: bytes) -> None:
 
 def _list_stored_servers(communities: Path) -> list[StoredServer]:
     """Every ``communities/<id>/servers/<id>/`` directory, with its kept-backup
-    record (issue #4165)."""
+    record."""
 
     if not communities.is_dir():
         return []
@@ -3755,7 +3759,7 @@ def _list_stored_servers(communities: Path) -> list[StoredServer]:
 
 
 def _is_stale_spool(path: Path) -> bool:
-    """True if a spool temp file is older than the sweep age threshold (issue #903).
+    """True if a spool temp file is older than the sweep age threshold.
 
     A spool whose mtime is within ``_SPOOL_SWEEP_MIN_AGE_S`` of now may belong to a
     live write still filling it, so the sweep leaves it alone; an older one is a
@@ -3775,8 +3779,8 @@ def _new_version_id() -> str:
     A zero-padded fixed-width nanosecond timestamp makes lexicographic order equal
     creation order (so :func:`list_file_versions` newest-first and the oldest-first
     pruning in :meth:`_prune_versions` are both correct); a short random suffix
-    de-collides ids minted within the same nanosecond. ``uuid1`` was unsafe here:
-    its leading ``time_low`` field wraps roughly every 429 s, so its hex was not
+    de-collides ids minted within the same nanosecond. ``uuid1`` would not do:
+    its leading ``time_low`` field wraps roughly every 429 s, so its hex is not
     monotonic and sorting could reorder versions across a wrap.
     """
 
@@ -3784,7 +3788,7 @@ def _new_version_id() -> str:
 
 
 def _ring_dir_name(part: str) -> str:
-    """The name path component ``part`` takes below ``versions/`` (issue #5084).
+    """The name path component ``part`` takes below ``versions/``.
 
     A ring keeps its versions and their origin sidecars as files named ``<id>``
     and ``<id>.meta``, beside the rings of the paths below its file. So a
@@ -3802,9 +3806,9 @@ def _ring_dir_name(part: str) -> str:
 def _ring_members(versions_dir: Path) -> list[str]:
     """Return sorted names of direct-child files matching the version-id format.
 
-    Excludes child directories (a ring kept under a version-id name from before
-    issue #5084) and dotfiles (temp files), preventing cross-ring pollution
-    (issue #1952).
+    Excludes child directories (a ring kept under a version-id name without the
+    leading DEL of :func:`_ring_dir_name`) and dotfiles (temp files), preventing
+    cross-ring pollution.
     """
 
     return sorted(
@@ -3904,7 +3908,7 @@ def _parse_generation_marker(raw: str) -> GenerationStamp:
 
 
 # The record ``DeleteServer`` writes at a server's root naming the backup archive
-# it kept there (issue #4165). Both backends share the name and the format.
+# it kept there. Both backends share the name and the format.
 KEPT_BACKUP_RECORD = "kept-backup.json"
 
 
@@ -3964,7 +3968,7 @@ def _dir_has_entries(path: Path) -> bool:
 
 
 def _crosses_a_symlink_parent(literal: str) -> bool:
-    """True when a component ABOVE ``literal``'s leaf is a symlink (issue #2432).
+    """True when a component ABOVE ``literal``'s leaf is a symlink.
 
     ``literal`` is joined under an already-real base, so its parent chain is clean
     exactly when its realpath is itself — one resolve, no per-component walk. Only
@@ -3973,8 +3977,8 @@ def _crosses_a_symlink_parent(literal: str) -> bool:
     symlink, which only operator SSH can create.
 
     Splitting leaf from parent is what lets a mutation act on a leaf link as the
-    dirent it is (issue #2429) and keeps ``path_exists``'s "a link occupies its
-    name" (issue #2426) intact while the parent chain stops being followed.
+    dirent it is and keeps ``path_exists``'s "a link occupies its
+    name" intact while the parent chain is not followed.
     """
 
     parent = os.path.dirname(literal)
@@ -3982,18 +3986,17 @@ def _crosses_a_symlink_parent(literal: str) -> bool:
 
 
 def _realpath(path: str | Path) -> str:
-    """The realpath every resolve of the Section 6 rule takes (issue #4361).
+    """The realpath every resolve of the Section 6 rule takes.
 
     A non-strict ``os.path.realpath`` swallows every ``OSError`` of a component's
     ``lstat`` and keeps that component literal, so a device fault on a link's
-    ``lstat`` read as "no link": containment and the symlink refusal both passed,
-    and the caller's open then followed the link out of the root. Here only a
-    missing component is kept literal, and any other fault is raised.
+    ``lstat`` would read as "no link": containment and the symlink refusal would
+    both pass, and the caller's open would follow the link out of the root. Here
+    only a missing component is kept literal, and any other fault is raised.
 
     A path no open can follow past some component -- below a file, a loop, an
     over-long name (:data:`_NOT_A_LISTABLE_DIR`) -- falls back to the non-strict
-    resolve, which keeps that component literal, so the caller's open answers it
-    exactly as before.
+    resolve, which keeps that component literal, so the caller's open answers it.
     """
 
     try:
@@ -4027,10 +4030,10 @@ def _log_staging_removal_fault(
 async def _reclaim_superseded(old_snapshot: Path | None) -> None:
     """Reclaim a publish's superseded snapshot, after the server lock is released.
 
-    The ``_rmtree`` can be gigabytes and must not block edits (issue #920). Safe
+    The ``_rmtree`` can be gigabytes and must not block edits. Safe
     outside the lock because every edit re-resolves ``current`` UNDER the lock after
     the flip, so once the flip is published no edit can still be writing into the
-    old tree. Best-effort (issue #3269): the publish already happened, so a fault
+    old tree. Best-effort: the publish already happened, so a fault
     here is logged and the tree left for the sweep, not raised over it.
     """
 
@@ -4079,11 +4082,11 @@ def _fence_from_thread[T](
     """Await a caller's fence on ``loop`` from a worker thread.
 
     The per-server lock is a thread lock held on that worker thread, so the fence
-    runs on the event loop while the thread waits for its answer (issues #3544,
-    #3927). An error the fence raises is raised here, on the thread. Safe because
-    no code acquires that lock on the event loop thread.
+    runs on the event loop while the thread waits for its answer. An error the
+    fence raises is raised here, on the thread. Safe because no code acquires
+    that lock on the event loop thread.
 
-    The wait is bounded (issue #3948): a fence with no answer after
+    The wait is bounded: a fence with no answer after
     ``_FENCE_TIMEOUT_SECONDS`` raises :class:`TimeoutError`, and a loop that has
     stopped raises :class:`RuntimeError`, the fence cancelled either way. The
     caller fails closed, as for a fence that refused, and its thread releases the
@@ -4121,7 +4124,7 @@ def _raise_walk_fault(exc: OSError) -> None:
 
 def _staged_properties(staging: Path) -> bytes | None:
     """The bytes of the root ``server.properties`` file a restore staged, or
-    ``None`` when the staging holds none (issue #5115). The member rule holds it
+    ``None`` when the staging holds none. The member rule holds it
     to 4 MiB, and the extraction writes no link."""
 
     path = staging / "server.properties"
@@ -4135,7 +4138,7 @@ def _fsync_tree(root: Path) -> None:
     directory entries, so a power loss after this returns cannot leave torn files
     under a directory whose entry survived. Symlinks are skipped (their target is
     not owned by the tree). A directory the walk cannot list raises, as a failed
-    fsync does, rather than being skipped with its entries unsynced (issue #4362);
+    fsync does, rather than being skipped with its entries unsynced;
     one that vanished is a prune (``_raise_walk_fault``).
     """
 
@@ -4166,7 +4169,7 @@ def _tar_stream(
     and the matching lease-release callback. Deferring it to first iteration
     means a stream that is opened but never consumed never pins a snapshot.
 
-    ``exclude`` names top-level children to skip (issue #1942).
+    ``exclude`` names top-level children to skip.
 
     The tar is generated incrementally in stream mode (``w|``) by a worker thread
     writing into one end of an ``os.pipe``; the generator reads bounded ``_CHUNK``
@@ -4185,7 +4188,7 @@ def _tar_stream(
             directory, on_close = await open_source()
             # The stream and its writer each hold the lease, and the later to finish
             # releases it: a cancel can stop the stream's wait for the writer while
-            # the writer is still reading the snapshot (issue #3577).
+            # the writer is still reading the snapshot.
             release = _released_by_last(on_close, 2)
             writing = False
             try:
@@ -4228,8 +4231,8 @@ def _tar_stream(
                     # join never hangs on early consumer close. A cancel can leave a
                     # read job that has not yet entered ``os.read``; closing under it
                     # would let another open reuse the fd number and the job read that
-                    # file instead (issue #3582), so the job's done-callback closes it,
-                    # and marks the fault no one is left to observe retrieved (#3584).
+                    # file instead, so the job's done-callback closes it,
+                    # and marks the fault no one is left to observe retrieved.
                     if reading is not None and not reading.done():
                         reading.add_done_callback(
                             functools.partial(
@@ -4280,7 +4283,7 @@ def _tar_into_fd(
 ) -> None:
     """Write a tar of ``directory`` into ``write_fd`` (stream mode), then close it.
 
-    ``exclude`` names top-level children to skip (issue #1942). ``release`` is
+    ``exclude`` names top-level children to skip. ``release`` is
     called once the writer is done reading ``directory``.
 
     Any failure other than the consumer closing early is recorded in ``holder``
@@ -4308,24 +4311,18 @@ def _tar_into_fd(
         release()
 
 
-# The ``open`` errnos that all mean "no readable file at this path" -- very nearly
-# the set the ``is_file()`` pre-check these per-file reads used to do answered
-# False for: the path is gone (ENOENT -- a delete racing the open, or a dangling
-# symlink), it names a directory (EISDIR), it is reached through a non-directory
-# (ENOTDIR), or it is a symlink that loops (ELOOP). The open that replaced the
-# pre-check (issues #2341, #2391) matched on exception TYPE, which silently
-# dropped ELOOP: it has no dedicated ``OSError`` subclass, so it escaped the
-# helper backend-native and the servers-side seam -- which translates
-# :class:`NotFoundError` only -- reported it as a 500 on a path ``read_file``
-# still answered as a clean miss (issue #2393).
+# The ``open`` errnos that all mean "no readable file at this path": the path is
+# gone (ENOENT -- a delete racing the open, or a dangling symlink), it names a
+# directory (EISDIR), it is reached through a non-directory (ENOTDIR), or it is a
+# symlink that loops (ELOOP). ELOOP has no dedicated ``OSError`` subclass, so a
+# match on exception type would miss it, and the servers-side seam, which
+# translates :class:`NotFoundError` only, would report it as a 500.
 #
-# ENAMETOOLONG is the one errno the pre-check did NOT answer False for: ``is_file``
-# / ``is_dir`` RAISE on it, so an over-long component was a 500 out of every read
-# path alike. It is folded in as a miss (issue #2394) rather than kept as an error:
-# a component longer than the filesystem allows cannot name an existing file, so
-# "no such file" is the honest answer; ``RelPath`` bounds no component length, so
-# the input arrives from an ordinary client ``?path=`` query; and answering a
-# user-supplied bad path with a 500 misattributes a client error to the server.
+# ENAMETOOLONG is a miss too, not an error: a component longer than the
+# filesystem allows cannot name an existing file, so "no such file" is the honest
+# answer; ``RelPath`` bounds no component length, so the input arrives from an
+# ordinary client ``?path=`` query; and answering a user-supplied bad path with a
+# 500 misattributes a client error to the server.
 #
 # It stays a filter rather than a bare ``except OSError``: EACCES and EIO name a
 # path that does exist, and reporting them as a missing file would hide a real
@@ -4337,15 +4334,15 @@ _NOT_A_READABLE_FILE = frozenset(
 # The same set for a directory LISTING, derived rather than restated so the two can
 # never drift: ``opendir`` has no EISDIR case (a directory is what it wants), and
 # every remaining errno means the same "nothing listable here" -- including ENOTDIR,
-# which is how a path naming a plain file reports, the miss the ``is_dir()``
-# pre-check folded together with a vanished directory (issue #2394).
+# which is how a path naming a plain file reports, a miss like a vanished
+# directory.
 _NOT_A_LISTABLE_DIR = _NOT_A_READABLE_FILE - {errno.EISDIR}
 
 
 def _is_symlink(path: Path) -> bool:
     """``Path.is_symlink`` where a name the fs cannot hold is absent, not a raise.
 
-    Sibling of :func:`_existing_file` (issues #2429, #2433). The leaf-symlink check
+    Sibling of :func:`_existing_file`. The leaf-symlink check
     every mutation runs before its over-long handling must not itself raise
     ENAMETOOLONG on a name past ``NAME_MAX``: such a name holds nothing, a symlink
     included, so it is simply not a link and the mutation's existing over-long path
@@ -4364,12 +4361,12 @@ def _is_symlink(path: Path) -> bool:
 
 
 def _existing_file(path: Path) -> bool:
-    """``Path.is_file`` where a name the fs cannot hold is absent, not a raise (#2433).
+    """``Path.is_file`` where a name the fs cannot hold is absent, not a raise.
 
     A mutation's SOURCE precheck (delete, rename-from). ``is_file`` already answers
     False for a gone / non-directory-reached / looping path, but pathlib RE-RAISES
-    ENAMETOOLONG — so an over-long source leaked as a 500 where a read answers a
-    clean miss (#2394). Folding the same ``_NOT_A_READABLE_FILE`` set here makes the
+    ENAMETOOLONG, which would make an over-long source a 500 where a read answers
+    a clean miss. Folding the same ``_NOT_A_READABLE_FILE`` set here makes the
     source precheck agree with the reads: a name that long can hold nothing, so it is
     absent. Every other ``OSError`` (EACCES / EIO — a path that DOES exist) still
     propagates, exactly as it does on the read side.
@@ -4384,8 +4381,7 @@ def _existing_file(path: Path) -> bool:
 
 
 def _existing_dir(path: Path) -> bool:
-    """``Path.is_dir`` sibling of :func:`_existing_file` for a directory source
-    (issue #2433)."""
+    """``Path.is_dir`` sibling of :func:`_existing_file` for a directory source."""
 
     try:
         return path.is_dir()
@@ -4396,7 +4392,7 @@ def _existing_dir(path: Path) -> bool:
 
 
 def _dirent_mode(path: Path) -> int | None:
-    """The ``lstat`` mode of ``path``, or ``None`` when nothing is there (#3279).
+    """The ``lstat`` mode of ``path``, or ``None`` when nothing is there.
 
     How a destination mutation refuses what its own syscall would refuse, before
     it bumps the generation. ENAMETOOLONG propagates, for the caller's
@@ -4411,19 +4407,19 @@ def _dirent_mode(path: Path) -> int | None:
 
 @contextlib.contextmanager
 def _dest_mutation_errnos(rel_path: RelPath) -> Iterator[None]:
-    """Translate a DESTINATION mutation's raw fs errnos into storage outcomes (#2433).
+    """Translate a DESTINATION mutation's raw fs errnos into storage outcomes.
 
     A mutation creating or descending to ``rel_path`` (write, make_dir, a rename
     destination) can raise, on an ordinary client request that ``RelPath`` did not
     bound:
 
     - ENAMETOOLONG — the name the caller GAVE is past the fs ``NAME_MAX``. Unlike a
-      read's over-long name (a miss, #2394), a destination the mutation cannot create
+      read's over-long name (a miss), a destination the mutation cannot create
       is a client error: :class:`NameTooLongError` (the seam maps it to 422).
     - EEXIST / ENOTDIR — a regular file already sits at the target, or an ancestor is
       a file the path has to descend through. Something is in the way, so it is the
       never-clobber's conflict: :class:`PathOccupiedError` (the seam maps it to 409).
-    - EISDIR — a file rename whose target is a directory (issue #4351). The same
+    - EISDIR — a file rename whose target is a directory. The same
       conflict, the directory being what is in the way.
 
     Every other ``OSError`` propagates unchanged (EACCES / EIO name a real failure,
@@ -4465,7 +4461,7 @@ def _open_readable_sync(path: Path, not_found: str) -> io.BufferedReader:
 async def _open_readable(path: Path, not_found: str) -> io.BufferedReader:
     """:func:`_open_readable_sync` off the event loop, for the async stream helpers.
 
-    A cancelled caller's handle is closed once the open finishes (issue #3584).
+    A cancelled caller's handle is closed once the open finishes.
     """
 
     return await _acquire_off_loop(
@@ -4479,8 +4475,8 @@ _WALK_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
 def _measure_subtree(target: Path, not_found: str, max_depth: int) -> SubtreeExtent:
-    """Measure ``target``'s subtree on its names' bytes (issue #3973), each path
-    as an object key would hold it (``member_name.key_bytes``, issue #3979).
+    """Measure ``target``'s subtree on its names' bytes, each path
+    as an object key would hold it (``member_name.key_bytes``).
 
     Each directory is opened by its name relative to its parent's descriptor, as
     the Worker's snapshot walk opens them, so no path the walk hands the kernel
@@ -4550,10 +4546,10 @@ def _list_children(target: Path, not_found: str) -> list[Path]:
     """List ``target``'s children sorted by name, reporting a miss as ``NotFoundError``.
 
     The listing IS the existence check, for the reason the open is one in
-    :func:`_open_readable_sync` (issue #2394): the reader lease pins the snapshot
-    directory, not the subtrees inside it, so a ``delete_dir`` lands between an
-    ``is_dir()`` pre-check and this ``iterdir`` and makes it raise a bare
-    ``FileNotFoundError`` -- untranslated by the servers seam, hence a 500.
+    :func:`_open_readable_sync`: the reader lease pins the snapshot
+    directory, not the subtrees inside it, so a ``delete_dir`` could land between
+    an ``is_dir()`` pre-check and this ``iterdir`` and make it raise a bare
+    ``FileNotFoundError``, which the servers seam does not translate.
     """
 
     try:
@@ -4565,16 +4561,15 @@ def _list_children(target: Path, not_found: str) -> list[Path]:
 
 
 def _list_entries(target: Path, not_found: str) -> list[DirEntry]:
-    """Describe one directory level: the shared body of both fs listings (#2414).
+    """Describe one directory level: the shared body of both fs listings.
 
-    ``_list_children`` closed the window on the listing TARGET (issue #2394); a
-    second one sat on each listed CHILD. ``iterdir`` drains an ``os.scandir`` into
+    ``_list_children`` covers the window on the listing TARGET; this covers the
+    one on each listed CHILD. ``iterdir`` drains an ``os.scandir`` into
     a list before it yields anything, so what it returns is an atomic snapshot of
     the directory, and every name in it is then described by a separate ``stat``.
-    A child unlinked in between made that stat raise a bare ``FileNotFoundError``
-    -- untranslated by the servers seam, so one unlucky delete anywhere in the
-    directory 500'd the whole listing (measured on
-    ``GET .../files?path=d&list=true``).
+    A child unlinked in between makes that stat raise a bare
+    ``FileNotFoundError``, which the servers seam does not translate, so one
+    delete anywhere in the directory would fail the whole listing.
 
     Such an entry is OMITTED: the listing then describes the directory as of a
     moment just after the snapshot, which is both what a user expects (the file is
@@ -4590,19 +4585,17 @@ def _list_entries(target: Path, not_found: str) -> list[DirEntry]:
     failure behind a short listing.
 
     The describing call is an ``lstat``: an entry is described as what the
-    DIRENT is, never as what it points at (issue #2418). A target-following
+    DIRENT is, never as what it points at. A target-following
     ``stat`` cannot describe two children that have not vanished at all — a
-    dangling symlink raises ENOENT and was therefore swallowed by the rule
-    above, and a symlink loop raises ELOOP and escaped untranslated, 500'ing the
-    whole listing. Both are real dirents ``ls`` shows; ``lstat`` succeeds on both,
-    so they need no special case and neither can fail a listing any more. It also
-    makes an unbounded walk of a cyclic directory symlink structurally impossible.
-    The cost is that a symlink to a DIRECTORY is reported as a file carrying the
-    link's own size (the target string's length) rather than as a navigable
-    directory. That is accepted: it is exactly what the Worker's running-server
-    listing already does for the same entry (``unix.Fstatat`` with
-    ``AT_SYMLINK_NOFOLLOW``), so the at-rest and running file browsers now agree,
-    as the control-plane ``FileEntry`` contract already claims they do.
+    dangling symlink raises ENOENT, which the rule above would swallow, and a
+    symlink loop raises ELOOP, which would fail the whole listing. Both are real
+    dirents ``ls`` shows; ``lstat`` succeeds on both, so they need no special
+    case. It also makes an unbounded walk of a cyclic directory symlink
+    structurally impossible. The cost is that a symlink to a DIRECTORY is
+    reported as a file carrying the link's own size (the target string's length)
+    rather than as a navigable directory. That is accepted: the Worker's
+    running-server listing does not follow the link either (``unix.Fstatat`` with
+    ``AT_SYMLINK_NOFOLLOW``), and gives the link's own size too.
     """
 
     children = _list_children(target, not_found)
@@ -4624,11 +4617,11 @@ def _list_entries(target: Path, not_found: str) -> list[DirEntry]:
         )
     # Every entry vanishing is how a ``delete_dir`` of this very directory looks
     # from here, and answering ``[]`` would report a directory that is GONE as one
-    # that exists and is empty -- a worse lie than the 500 above, and a
-    # contradiction of the miss #2394 pins. Confirming the directory afterwards is
-    # not the pre-check that issue removed: it acts on the LATER observation, and
-    # only in the one case the omission above created (a genuinely empty directory
-    # has no children to omit and never reaches it).
+    # that exists and is empty, contradicting the listing's miss for a missing
+    # directory. Confirming the directory afterwards is not a pre-check: it acts
+    # on the LATER observation, and only in the one case the omission above
+    # created (a genuinely empty directory has no children to omit and never
+    # reaches it).
     if children and not entries and not target.is_dir():
         raise NotFoundError(not_found)
     return entries
@@ -4638,7 +4631,7 @@ def _read_whole(handle: io.BufferedReader, max_bytes: int | None, name: str) -> 
     """An opened file's bytes, or past ``max_bytes`` a refusal with none read.
 
     The size judged is ``fstat`` on the handle, the file that was opened, as
-    :func:`_size_of_readable` sizes one (issue #5044).
+    :func:`_size_of_readable` sizes one.
     """
 
     if max_bytes is not None and os.fstat(handle.fileno()).st_size > max_bytes:
@@ -4654,7 +4647,7 @@ def _read_path_whole(path: Path, max_bytes: int | None, name: str) -> bytes:
 
 
 def _size_of_readable(path: Path, not_found: str) -> int:
-    """Size of a stored file, with the open as the existence check (issue #2394).
+    """Size of a stored file, with the open as the existence check.
 
     ``fstat`` on the handle rather than ``stat`` on the path, so the size reported
     is the file that was actually opened and the miss is the same
@@ -4668,7 +4661,7 @@ def _size_of_readable(path: Path, not_found: str) -> int:
 
 
 class _OffLoopReader:
-    """A file read by executor jobs, then closed (issue #3654).
+    """A file read by executor jobs, then closed.
 
     A cancel during a job's await does not stop the job's thread, which holds the
     buffered reader's lock while it reads or seeks. Closing the file then waits for
@@ -4690,7 +4683,7 @@ class _OffLoopReader:
             return await asyncio.shield(job)
         except asyncio.CancelledError:
             # The cancelled caller no longer observes the job's fault, so it is
-            # marked retrieved before the close (issue #3584).
+            # marked retrieved before the close.
             job.add_done_callback(
                 functools.partial(
                     _release_after_read,
@@ -4712,21 +4705,21 @@ def _file_stream(
 ) -> AsyncIterator[bytes]:
     """Yield a stored file's bytes in chunks (JAR / backup egress).
 
-    The open IS the existence check (issue #2341): a caller-side ``is_file()``
-    pre-check plus this lazy open left a window in which a concurrent delete made
-    the stream raise a bare ``FileNotFoundError``, which the servers-side adapter
-    seams do not translate (they translate :class:`NotFoundError` only). Opening
-    once and reporting the miss as ``NotFoundError`` (message ``not_found``)
-    removes the window rather than translating inside it. The open stays on the
+    The open IS the existence check: a caller-side ``is_file()``
+    pre-check plus this lazy open would leave a window in which a concurrent
+    delete made the stream raise a bare ``FileNotFoundError``, which the
+    servers-side adapter seams do not translate (they translate
+    :class:`NotFoundError` only). Opening once and reporting the miss as
+    ``NotFoundError`` (message ``not_found``) leaves no window. The open stays on the
     first iteration, so a stream that is opened but never consumed holds no
     descriptor.
 
     ``byte_range`` is an inclusive ``(first, last)`` pair: the handle seeks to
     ``first`` and yields exactly ``last - first + 1`` bytes, so serving the tail
-    of a multi-GB archive never reads the head (issue #2372).
+    of a multi-GB archive never reads the head.
 
     A caller cancelled during a seek or read returns at once, and the job's
-    completion closes the handle (issue #3654).
+    completion closes the handle.
     """
 
     async def _gen() -> AsyncIterator[bytes]:
@@ -4756,7 +4749,7 @@ def _file_stream(
 def _leased_file_stream(
     open_source: Callable[[], Awaitable[tuple[io.BufferedReader, Callable[[], None]]]],
 ) -> AsyncIterator[bytes]:
-    """Stream one file's bytes in chunks under an active-reader lease (issue #265).
+    """Stream one file's bytes in chunks under an active-reader lease.
 
     ``open_source`` is awaited on the first iteration: it takes the active-reader
     lease, opens the target file, and returns the handle plus the matching
@@ -4764,16 +4757,15 @@ def _leased_file_stream(
     but never consumed never pins a snapshot (mirroring :func:`_tar_stream`). The
     lease is released exactly once, once the handle's close has finished: when the
     stream finishes, is closed early, or raises. A caller cancelled during the
-    close leaves the close running, and the lease with it (issue #3618). A caller
+    close leaves the close running, and the lease with it. A caller
     cancelled during a read returns at once, and the read's completion closes the
-    handle and then releases the lease (issue #3654).
+    handle and then releases the lease.
 
-    The open IS the existence check (issue #2391, the shape :func:`_file_stream`
-    took in #2341): the lease protects the snapshot DIRECTORY, not the files in
-    it, so a ``delete_file`` unlinking in place lands between a pre-check and this
-    open and makes the stream raise a bare ``FileNotFoundError`` -- which the
-    servers-side seam does not translate (it translates :class:`NotFoundError`
-    only), so it reaches the edge as a 500. Opening through
+    The open IS the existence check, as in :func:`_file_stream`: the lease
+    protects the snapshot DIRECTORY, not the files in it, so a ``delete_file``
+    unlinking in place could land between a pre-check and this open and make the
+    stream raise a bare ``FileNotFoundError``, which the servers-side seam does
+    not translate (it translates :class:`NotFoundError` only). Opening through
     :func:`_open_readable_sync`, which reports every "names no readable file" errno
     as ``NotFoundError``, removes the window. The open stays on the first
     iteration, so a stream that is opened but never consumed holds no descriptor.
@@ -4796,7 +4788,7 @@ def _leased_file_stream(
 
 
 class _ClosedThenReleased:
-    """``handle``, whose close releases what it holds once done (#3618, #3653).
+    """``handle``, whose close releases what it holds once done.
 
     A reader's lease, or a spool's count as staging work. The release runs on the
     closing thread, so a close its cancelled caller left running still holds it
@@ -4823,11 +4815,11 @@ def _plain_member_filter(member: tarfile.TarInfo, dest: str) -> tarfile.TarInfo:
     ``tarfile.data_filter`` (Python 3.12+) refuses absolute paths, ``..`` escapes,
     devices and other unsafe members — the tar-side traversal defence — but admits
     a hard link or symlink that stays inside ``dest``. The store holds plain files
-    and directories only (issue #3371): the Worker's hydrate refuses a link member
+    and directories only: the Worker's hydrate refuses a link member
     outright, so a link taken in here would come back out in an archive no Worker
     can unpack, on every hydrate of the server. A link member is refused the way
     ``data`` refuses its unsafe ones, with a :class:`tarfile.FilterError`, and so
-    is a non-canonical name (:func:`is_canonical_name`, issue #3574), which
+    is a non-canonical name (:func:`is_canonical_name`), which
     ``data`` would accept.
     """
 
@@ -4844,12 +4836,12 @@ def _extract_tar_into(spool: Path, dest: Path) -> None:
 
     The spool is read forward, one member at a time, so the whole archive is
     never held in memory at once. A snapshot is a plain tar, so a compressed one
-    does not read as a tar at all (issue #3786). :func:`_plain_member_filter`
+    does not read as a tar at all. :func:`_plain_member_filter`
     judges each member as the walk reaches it, before that member is extracted,
     and refuses an unsafe or link member, so no link is looked up by name.
 
     The walk must end at the end-of-archive marker, with only zeros after it, or
-    the extraction raises ``ReadError`` (issue #3798): ``tarfile`` takes a header
+    the extraction raises ``ReadError``: ``tarfile`` takes a header
     it cannot read, past the first, for the end of the archive, which would
     publish the members before it alone. :class:`EndCheckedReader` tells where
     the walk stopped only in ``r:``, since in ``r|`` ``tarfile`` reads whole
@@ -4858,28 +4850,26 @@ def _extract_tar_into(spool: Path, dest: Path) -> None:
     sparse map that takes more than the member stores, and the reader refuses
     that seek as ``ReadError`` too.
 
-    The spool is read through restore's reader stack (issue #3931), the
+    The spool is read through restore's reader stack, the
     decompressor aside: :class:`CappedReader` beneath :class:`EndCheckedReader`,
     held to the storage walks' header limits (``STORAGE_HEADER_LIMITS``). Going
     past one, or a chain of extended headers too long for ``tarfile`` to read, is
     ``ReadError``. The cap is the spool's own length: the data plane bounds the
     body the spool holds, so the count refuses nothing more.
 
-    The walk keeps no member it has passed (issue #3931): ``tarfile`` is opened
+    The walk keeps no member it has passed: ``tarfile`` is opened
     not to keep the members it reads (``stream=True``), and each member is
-    extracted as the walk reaches it, as restore extracts one. ``extractall``
-    kept every directory member, to set its modification time once its entries
-    were in; a directory's time is now the one its last entry left, as after a
-    restore.
+    extracted as the walk reaches it, as restore extracts one. A directory's
+    modification time is the one its last entry left, as after a restore.
 
     A member whose name this filesystem cannot hold under ``dest``
-    (ENAMETOOLONG) is refused as a ``FilterError`` too (issue #3931), not a raw
+    (ENAMETOOLONG) is refused as a ``FilterError`` too, not a raw
     ``OSError``: the filter holds a member to the member-name rule's 847 bytes
-    first (issue #3975), but the staging directory's own path comes before a
+    first, but the staging directory's own path comes before a
     member's, under a storage root of any length. So is a member at a path an
     earlier member named as the other kind, a file where a directory goes or a
-    directory where a file goes (:func:`_named_both_ways_refused`, issue #4615),
-    which the Worker's pack never writes.
+    directory where a file goes (:func:`_named_both_ways_refused`), which the
+    Worker's pack never writes.
     """
 
     with (
@@ -4909,14 +4899,14 @@ def _extract_tar_into(spool: Path, dest: Path) -> None:
 @contextlib.contextmanager
 def _name_too_long_refused(name: str) -> Iterator[None]:
     """Refuse the member ``name`` as a ``FilterError`` if the filesystem cannot
-    hold its name (issue #3931).
+    hold its name.
 
     A component past ``NAME_MAX``, or a path past ``PATH_MAX`` once joined to the
     directory it is extracted into, raises ``ENAMETOOLONG``, from the filter's
     path resolution or from the extraction, whichever reaches the name first.
     Refused, it is a member the ingest refuses and an archive nothing can be
     restored from, rather than a raw ``OSError``. Restore and the ingest refuse
-    a member the member-name rule refuses before it gets here (issue #3975), so
+    a member the member-name rule refuses before it gets here, so
     only a path joined to a storage root longer than STORAGE.md Section 6.2
     allows still reaches ``PATH_MAX``.
     """
@@ -4933,7 +4923,7 @@ def _name_too_long_refused(name: str) -> Iterator[None]:
 
 # What extracting a member into a restore's or a snapshot ingest's staging raises
 # when an earlier member named its path, or a directory above it, as the other
-# kind (issues #3989, #4615): a file where its directory goes (EEXIST, ENOTDIR),
+# kind: a file where its directory goes (EEXIST, ENOTDIR),
 # or a directory where it goes as a file (EISDIR). The staging holds nothing but
 # the archive's own members, and the ingest's spool.
 _NAMED_BOTH_WAYS_ERRNOS = frozenset({errno.EEXIST, errno.ENOTDIR, errno.EISDIR})
@@ -4942,7 +4932,7 @@ _NAMED_BOTH_WAYS_ERRNOS = frozenset({errno.EEXIST, errno.ENOTDIR, errno.EISDIR})
 @contextlib.contextmanager
 def _named_both_ways_refused(name: str) -> Iterator[None]:
     """Refuse the member ``name`` as a ``FilterError`` if the archive names its
-    path both as a file and as a directory (issue #3989).
+    path both as a file and as a directory.
 
     The filesystem holds the restore's or the ingest's members as it extracts
     them, so the member that collides with an earlier one fails there, as an
@@ -4965,18 +4955,21 @@ def _named_both_ways_refused(name: str) -> Iterator[None]:
 
 def _ingest_member_filter(member: tarfile.TarInfo, dest: str) -> tarfile.TarInfo | None:
     """:func:`_plain_member_filter` on the member read without the tar root
-    prefix (issue #3574); the ``./`` root entry itself is skipped.
+    prefix; the ``./`` root entry itself is skipped.
 
-    A member the member-name rule refuses (:func:`member_name_reason`) is
-    refused first (issues #4607, #3975), as the Worker packs none: past its
+    A member at an absolute or ``..`` name (:func:`traversal_reason`) is refused
+    first, as the object ingest refuses one: ``data`` would take a ``..`` that
+    stays inside ``dest`` and extract the member under another name. So is a
+    member the member-name rule refuses (:func:`member_name_reason`), as the
+    Worker packs none: past its
     depth, ``tarfile`` creates a member's missing parents with the recursive
-    ``os.makedirs``, which raised ``RecursionError`` about 1,000 levels down.
+    ``os.makedirs``, which raises ``RecursionError`` about 1,000 levels down.
     """
 
     plain = without_tar_root_prefix(member)
     if plain is None:
         return None
-    if (reason := member_name_reason(plain)) is not None:
+    if (reason := traversal_reason(plain) or member_name_reason(plain)) is not None:
         raise tarfile.FilterError(f"{plain.name!r} {reason}")
     return _plain_member_filter(plain, dest)
 
@@ -4984,16 +4977,16 @@ def _ingest_member_filter(member: tarfile.TarInfo, dest: str) -> tarfile.TarInfo
 def _add_plain(tar: tarfile.TarFile, directory: Path, child: Path) -> None:
     """Add ``child`` of ``directory`` to ``tar`` as plain files and directories.
 
-    The emit-side half of :func:`_plain_member_filter` (issue #3371), for a store
+    The emit-side half of :func:`_plain_member_filter`, for a store
     that holds a link all the same — one written before the ingest refusal, or out
     of band. ``tarfile`` writes the second name of a hard-linked file as a link
     member; it goes out as a regular file with the file's bytes instead. A symlink
     or special file is left out, as the Worker's own pack leaves it out.
 
     The tree is walked with an explicit stack, each entry added with
-    ``recursive=False``: ``tarfile.add``'s own walk recursed once a directory
-    level, so a tree about 1,000 levels deep raised ``RecursionError`` (issue
-    #3859). The walk adds what that recursion added, in its order: a directory
+    ``recursive=False``: ``tarfile.add``'s own walk recurses once a directory
+    level, so a tree about 1,000 levels deep would raise ``RecursionError``. The
+    walk adds what that recursion would add, in its order: a directory
     before its entries, those sorted by name, entering each directory the filter
     keeps.
     """
@@ -5038,8 +5031,8 @@ def _write_tar_gz(
 
 
 class _CappedTarGz:
-    """A tar written gzip-compressed to ``path``, at most ``max_bytes`` long (#3859)
-    and of at most ``max_entries`` members (#3932).
+    """A tar written gzip-compressed to ``path``, at most ``max_bytes`` long
+    and of at most ``max_entries`` members.
 
     Restore and the health check count every byte of a backup's tar toward
     their decompressed-size cap, and so does the upload gate toward the same
@@ -5097,13 +5090,13 @@ class _CappedTarGz:
 
 
 class _CountedMembers(tarfile.TarFile):
-    """A ``TarFile`` that counts the members it adds (issue #3932).
+    """A ``TarFile`` that counts the members it adds.
 
     The one past :attr:`max_entries` is :class:`ArchiveTooLargeError`, refused
     before it is written. ``None`` counts without a cap.
 
     A member whose data arrives a piece at a time is written as :meth:`addfile`
-    writes it, without the data held whole (issue #4816): :meth:`addheader`, its
+    writes it, without the data held whole: :meth:`addheader`, its
     ``size`` bytes of data written to :attr:`fileobj`, then :meth:`addpadding`.
     """
 
@@ -5171,7 +5164,7 @@ class _CountedWrites(io.RawIOBase):
 
 
 def _warn_dropped_reserved_members(dropped: int, key: BackupKey) -> None:
-    """Say how many reserved root members a restore left out (issue #3433)."""
+    """Say how many reserved root members a restore left out."""
 
     if dropped:
         _LOG.warning(
@@ -5186,53 +5179,53 @@ def _extract_tar_gz_into(archive: Path, dest: Path, max_bytes: int) -> int:
     """Extract a restore ``tar.gz`` into ``dest``, traversal-safe and size-bounded.
 
     :func:`refuse_unrestorable_member` judges each member first, by the rule the
-    object backend shares (issue #3550): a link, special, absolute or ``..``
+    object backend shares: a link, special, absolute or ``..``
     member is :class:`ArchiveUnreadableError`. :func:`_plain_member_filter` then
     applies ``data_filter``'s remaining protections. On top of both, the
     DECOMPRESSED bytes are bounded by ``max_bytes``: a gzip member can expand
     ~1000x past the compressed body, so the size cap aborts a bomb
-    (:class:`ArchiveTooLargeError`) before it fills the disk (#287). The count is
+    (:class:`ArchiveTooLargeError`) before it fills the disk. The count is
     over actual bytes read, not the forgeable member header. Every byte
-    decompressed counts (issue #3859), as at the upload gate: the stream is read
+    decompressed counts, as at the upload gate: the stream is read
     through ``CappedReader``, so headers, extended-header data, skipped data,
     padding and the read past the end-of-archive marker count as member data
     does. What each file member holds counts toward the same cap on its own, as
     it is drained: for a sparse member that includes holes restore writes but
     nothing decompresses.
 
-    The walk is held to the storage walks' header limits (issue #3859,
-    ``STORAGE_HEADER_LIMITS``): at most 1 MiB of headers between two members,
+    The walk is held to the storage walks' header limits
+    (``STORAGE_HEADER_LIMITS``): at most 1 MiB of headers between two members,
     32 PAX records a member, 8 Mi characters of names, link names and PAX
-    records plus 16 Ki a member, and 1,000,000 GNU sparse regions in all (issue
-    #3869). Going past one, or a chain of extended headers too long for
+    records plus 16 Ki a member, and 1,000,000 GNU sparse regions in all. Going
+    past one, or a chain of extended headers too long for
     ``tarfile`` to read, is :class:`ArchiveUnreadableError`.
 
-    ``tarfile`` is opened not to keep the members it reads (``stream=True``,
-    issue #3931), so the walk holds one member at a time, however many.
+    ``tarfile`` is opened not to keep the members it reads (``stream=True``),
+    so the walk holds one member at a time, however many.
 
     An archive whose bytes cannot be read back — truncated, or damaged gzip / tar
-    framing — raises :class:`ArchiveUnreadableError` (issue #3230). So does one
-    holding a member the filter refuses (issue #3371): it reads, but nothing can
+    framing — raises :class:`ArchiveUnreadableError`. So does one
+    holding a member the filter refuses: it reads, but nothing can
     be restored from it, override or not, which is the verdict that error models.
     So does one holding a member whose name this filesystem cannot hold
-    (ENAMETOOLONG, issue #3931), which the object backend restores. So does one
-    that names one path both as a file and as a directory (issue #3989), as on
+    (ENAMETOOLONG), which the object backend restores. So does one
+    that names one path both as a file and as a directory, as on
     object: here the extraction of the later member fails
     (:func:`_named_both_ways_refused`), so the walk keeps no member's path.
 
-    The archive is read to its end (issue #3798), as the upload gate reads it: the
+    The archive is read to its end, as the upload gate reads it: the
     tar is decompressed by ``GzipReader`` and walked through
     :class:`EndCheckedReader`. The walk must stop at the end-of-archive marker,
     only zeros may follow it, each gzip member's header, CRC32 and ISIZE must
     check, only another gzip member or zero padding may follow one, and there
-    may be at most 10,000 of them (issue #3835); anything else is
+    may be at most 10,000 of them; anything else is
     :class:`ArchiveUnreadableError`.
 
     A member at, or under, the reserved generation-marker root name is left out
-    and counted (issue #3433): a backup stored before the name was reserved can
+    and counted: a backup stored before the name was reserved can
     carry one, and refusing it would leave that backup unrestorable. Its data is
     still read, and counted, so data that does not read is refused as any
-    member's is (issue #3798). Returns how many members were left out.
+    member's is. Returns how many members were left out.
     """
 
     total = 0
@@ -5256,7 +5249,7 @@ def _extract_tar_gz_into(archive: Path, dest: Path, max_bytes: int) -> int:
             for read in stream.members(tar):
                 # Read without the tar root prefix, judged and filtered, then
                 # renamed to where it lands: both the reserved decision and the
-                # extraction use that normalised name (issues #3433, #3574).
+                # extraction use that normalised name.
                 member = without_tar_root_prefix(read)
                 if member is None:
                     continue
@@ -5293,7 +5286,7 @@ def _extract_member_capped(
     A file member's body is drained in bounded chunks and written out; the running
     decompressed total is checked after every chunk so a single high-ratio member
     aborts mid-write rather than being fully materialized first. Writing the body by
-    hand bypasses ``extractall``, so the member's sanitized mode/mtime are reapplied
+    hand bypasses ``tar.extract``, so the member's sanitized mode/mtime are reapplied
     afterwards. A directory member carries no body, so it extracts through the
     filter with no contribution to the count. Returns the updated running total.
     ``safe`` has passed :func:`_plain_member_filter` already.
@@ -5314,8 +5307,8 @@ def _extract_member_capped(
                 break
             total = _counted(total, chunk, max_bytes)
             out.write(chunk)
-    # Streaming the body by hand drops the member metadata that ``extractall``
-    # would have applied, so restore the sanitized mode/mtime ourselves.
+    # Streaming the body by hand drops the member metadata that ``tar.extract``
+    # would apply, so restore the sanitized mode/mtime ourselves.
     os.chmod(target, safe.mode)
     os.utime(target, (safe.mtime, safe.mtime))
     return total
@@ -5325,9 +5318,9 @@ def _make_directories(directory: Path) -> None:
     """``directory.mkdir(parents=True, exist_ok=True)``, one level at a time.
 
     ``Path.mkdir`` and ``os.makedirs`` recurse once for each missing directory,
-    so a member about 1,000 directories deep raised ``RecursionError`` (issue
-    #3859), which the restore walk then reported as an archive that does not
-    read. Only ``tarfile``'s header read is reported so now (issue #3931).
+    so a member about 1,000 directories deep would raise ``RecursionError``.
+    The restore walk reports that error as an unreadable archive only from
+    ``tarfile``'s header read, so one raised here would escape the walk raw.
     """
 
     pending = [directory]
@@ -5346,7 +5339,7 @@ def _make_directories(directory: Path) -> None:
 def _drain_member_capped(
     tar: tarfile.TarFile, safe: tarfile.TarInfo, total: int, max_bytes: int
 ) -> int:
-    """Read a left-out member's data and drop it, counting the bytes (#3798).
+    """Read a left-out member's data and drop it, counting the bytes.
 
     A directory member carries no data. Returns the updated running total.
     """
@@ -5361,7 +5354,7 @@ def _drain_member_capped(
 
 
 def _counted(total: int, chunk: bytes, max_bytes: int) -> int:
-    """``total`` plus ``chunk``'s length, refused past ``max_bytes`` (#287)."""
+    """``total`` plus ``chunk``'s length, refused past ``max_bytes``."""
 
     total += len(chunk)
     if total > max_bytes:
@@ -5373,7 +5366,7 @@ def _counted(total: int, chunk: bytes, max_bytes: int) -> int:
 
 @_translating_io_faults_on(WorkingSetView)
 class _FsWorkingSetView(WorkingSetView):
-    """Pinned read-only view of a working set for the fs adapter (issue #1966).
+    """Pinned read-only view of a working set for the fs adapter.
 
     Acquires an active-reader lease on ``__aenter__`` and resolves the snapshot
     directory once. All reads go through the pinned path; a concurrent publish
@@ -5431,12 +5424,12 @@ class _FsWorkingSetView(WorkingSetView):
         assert self._pinned is not None
         target = self._storage._safe_read_target(self._pinned, rel_path)
         # The listing IS the existence check, for the same reason it is in
-        # ``FsStorage._list_dir`` (issue #2394): the view's lease pins the snapshot
+        # ``FsStorage._list_dir``: the view's lease pins the snapshot
         # DIRECTORY, and ``delete_dir`` removes a subtree inside that very
         # directory, so a pre-check here would leave the same window. The body is
         # shared so the view cannot drift from ``_list_dir`` on any of it --
-        # including how a vanished child is reported (issue #2414) and how a
-        # symlink child is described (issue #2418).
+        # including how a vanished child is reported and how a
+        # symlink child is described.
         return _list_entries(target, f"directory not found: {rel_path.value!r}")
 
     def open_file_stream(self, rel_path: RelPath) -> ByteStream:
@@ -5444,7 +5437,7 @@ class _FsWorkingSetView(WorkingSetView):
             raise NotFoundError(f"file not found: {rel_path.value!r}")
         # Resolve the target synchronously (the pinned path is stable). Reads go
         # through the read-side resolve so the view refuses a symlink component
-        # exactly as the unpinned read paths do (issues #2418, #2432).
+        # exactly as the unpinned read paths do.
         target = self._storage._safe_read_target(self._pinned, rel_path)
         return _leased_file_stream(
             functools.partial(self._open_leased, self._pinned, target, rel_path.value)
@@ -5457,9 +5450,9 @@ class _FsWorkingSetView(WorkingSetView):
 
         The stream's lease, not the view's, covers it to the end of its close: a
         consumer cancelled during the close exits the view, releasing the view's
-        lease, while the close still runs (issue #3618). It is taken on the loop
+        lease, while the close still runs. It is taken on the loop
         while the view's lease still pins ``pinned``, and covers the open on its
-        thread too (issue #3577). A caller cancelled during the open hands the lease
+        thread too. A caller cancelled during the open hands the lease
         to the open, as :meth:`FsStorage.open_file_stream`'s does: a late handle is
         closed before the lease is released, and an open that fails releases it.
         """

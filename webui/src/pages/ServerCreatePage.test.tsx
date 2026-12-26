@@ -7,17 +7,26 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import {
+  MemoryRouter,
+  type NavigateFunction,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client.ts";
 import { ToastProvider } from "../components/Toast.tsx";
 import {
   _resetForTesting as resetUploadProgress,
+  startUpload,
   useUploadProgress,
 } from "../components/useUploadProgress.ts";
 import { en } from "../i18n/en.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import { ja } from "../i18n/ja.ts";
+import { capabilitiesKey } from "../permissions/capabilities.ts";
 import { meta } from "../test/meta.ts";
 import { ServerCreatePage } from "./ServerCreatePage.tsx";
 
@@ -47,7 +56,10 @@ vi.mock("../permissions/ActiveCommunityProvider.tsx", () => ({
   useActiveCommunity: () => ({
     communityId: CID,
     setCommunityId: vi.fn(),
-    communities: [{ id: CID, name: "Sakura" }],
+    communities: [
+      { id: CID, name: "Sakura" },
+      { id: "c2", name: "Momiji" },
+    ],
   }),
 }));
 vi.mock("../permissions/useCan.ts", () => ({
@@ -73,8 +85,7 @@ function defaultGet(path: string) {
     // Default to direct mode (relay off): the port control stays visible. The
     // memory knobs come back `null` — the page reads them defensively, so
     // omitting them would be indistinguishable from an unconfigured operator
-    // and would leave the memory-limit tests passing for the wrong reason
-    // (issue #2537).
+    // and would leave the memory-limit tests passing for the wrong reason.
     return Promise.resolve(meta());
   }
   return Promise.reject(new Error(`unexpected GET ${path}`));
@@ -83,14 +94,16 @@ function defaultGet(path: string) {
 // A location probe mirrors the current path so tests can assert the
 // post-create redirect (the URL the page navigates to).
 let lastPath = "";
+let go: NavigateFunction;
 function LocationProbe() {
   const loc = useLocation();
   lastPath = loc.pathname;
+  go = useNavigate();
   return null;
 }
 
-// The page creates in the community named by the URL `:cid` (#784), so mount it
-// under a matching route. Default to the member community; pass another cid to
+// The page creates in the community named by the URL `:cid`, so mount it under
+// a matching route. Default to the member community; pass another cid to
 // exercise the not-found state for a community outside the caller's membership.
 function renderPage(path = `/communities/${CID}/servers/new`) {
   const queryClient = new QueryClient({
@@ -123,9 +136,9 @@ function activeTab(): string | null {
   );
 }
 
-// Pick the Paper type and wait for the latest-version preselect effect to
-// commit the version into state — until then Next stays disabled and a click on
-// it is a no-op, which races the rest of the walk under full-suite timing.
+// Pick the Paper type and wait for its versions to load — until then Next stays
+// disabled and a click on it is a no-op, which races the rest of the walk under
+// full-suite timing.
 async function pickTypeAndVersion() {
   fireEvent.click(await screen.findByText(t("serverCreate.type.paper")));
   await waitFor(() =>
@@ -183,13 +196,116 @@ describe("Step 1 — type & version", () => {
     await screen.findByText(t("serverCreate.type.paper"));
     expect(screen.getByText(t("serverCreate.next"))).toBeDisabled();
     fireEvent.click(screen.getByText(t("serverCreate.type.paper")));
-    // Next flips to enabled only once the preselect effect commits the version
-    // into state — anchor on that, not on the select's displayed option (which
-    // shows the first option before the effect runs and races the assertion).
+    // Next flips to enabled once the versions load.
     await waitFor(() =>
       expect(screen.getByText(t("serverCreate.next"))).toBeEnabled(),
     );
   });
+
+  it("marks only the chosen type's card as pressed", async () => {
+    renderPage();
+    const paper = await screen.findByRole("button", {
+      name: new RegExp(t("serverCreate.type.paper")),
+    });
+    expect(screen.queryByRole("button", { pressed: true })).toBeNull();
+
+    fireEvent.click(paper);
+
+    expect(screen.getAllByRole("button", { pressed: true })).toEqual([paper]);
+  });
+
+  it("changes nothing when the selected type is clicked again", async () => {
+    renderPage();
+    await pickTypeAndVersion();
+    const select = screen.getByLabelText(t("serverCreate.versionLabel"));
+    fireEvent.change(select, { target: { value: "1.21.5" } });
+
+    fireEvent.click(screen.getByText(t("serverCreate.type.paper")));
+
+    expect(select).toHaveValue("1.21.5");
+    expect(screen.getByText(t("serverCreate.next"))).toBeEnabled();
+  });
+
+  it("creates with the version the select shows, however often the type is clicked", async () => {
+    let answerVersions = (_: { versions: string[] }) => {};
+    mockApi.get.mockImplementation((path: string) =>
+      path.startsWith("/api/versions/")
+        ? new Promise((resolve) => {
+            answerVersions = resolve;
+          })
+        : defaultGet(path),
+    );
+    mockApi.post.mockResolvedValue({ id: "s1" });
+    renderPage();
+
+    // A double-click before the versions load.
+    const paper = await screen.findByText(t("serverCreate.type.paper"));
+    fireEvent.click(paper);
+    fireEvent.click(paper);
+    await screen.findByText(t("serverCreate.versionLoading"));
+    answerVersions({ versions: ["1.21.6", "1.21.5"] });
+    await waitFor(() =>
+      expect(screen.getByText(t("serverCreate.next"))).toBeEnabled(),
+    );
+
+    // Another click once they are loaded, back from step 2.
+    fireEvent.click(screen.getByText(t("serverCreate.next")));
+    fireEvent.click(await screen.findByText(t("serverCreate.back")));
+    fireEvent.click(screen.getByText(t("serverCreate.type.paper")));
+    expect(screen.getByLabelText(t("serverCreate.versionLabel"))).toHaveValue(
+      "1.21.6",
+    );
+    fireEvent.click(screen.getByText(t("serverCreate.next")));
+
+    fireEvent.change(
+      await screen.findByLabelText(t("serverCreate.nameLabel")),
+      { target: { value: "survival" } },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("serverCreate.create") }),
+    );
+    await waitFor(() => expect(mockApi.post).toHaveBeenCalled());
+    const body = JSON.parse(mockApi.post.mock.calls[0][1].body);
+    expect(body.mc_version).toBe("1.21.6");
+  });
+
+  it.each([
+    { pick: undefined, sent: "1.21.6", after: ["1.21.9", "1.21.6", "1.21.5"] },
+    { pick: "1.21.5", sent: "1.21.5", after: ["1.21.6"] },
+  ])(
+    "creates with $sent, shown on step 1, when the list changes on step 2 (#5477)",
+    async ({ pick, sent, after }) => {
+      mockApi.post.mockResolvedValue({ id: "new-id" });
+      const { queryClient } = renderPage();
+      await pickTypeAndVersion();
+      if (pick !== undefined) {
+        fireEvent.change(
+          screen.getByLabelText(t("serverCreate.versionLabel")),
+          {
+            target: { value: pick },
+          },
+        );
+      }
+      fireEvent.click(
+        screen.getByRole("button", { name: t("serverCreate.next") }),
+      );
+      fireEvent.change(screen.getByLabelText(t("serverCreate.nameLabel")), {
+        target: { value: "survival" },
+      });
+
+      await act(async () => {
+        queryClient.setQueryData(["versions", "paper"], { versions: after });
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      });
+      fireEvent.click(
+        screen.getByRole("button", { name: t("serverCreate.create") }),
+      );
+
+      await waitFor(() => expect(mockApi.post).toHaveBeenCalled());
+      const body = JSON.parse(mockApi.post.mock.calls[0][1].body);
+      expect(body).toMatchObject({ server_type: "paper", mc_version: sent });
+    },
+  );
 
   it("shows a NeoForge card when the catalog lists neoforge (#4986)", async () => {
     mockApi.get.mockImplementation((path: string) => {
@@ -619,9 +735,28 @@ describe("Step 2 — resource allocation (#715)", () => {
     ).toBeInTheDocument();
   });
 
+  it("names the operator's maximum beside a default, too (#5675)", async () => {
+    mockApi.get.mockImplementation((path: string) => {
+      if (path === "/api/meta") {
+        return Promise.resolve(
+          meta({ default_memory_limit_mb: 2048, max_memory_limit_mb: 4096 }),
+        );
+      }
+      return defaultGet(path);
+    });
+    renderPage();
+    await reachConfigStep();
+    const field = screen.getByLabelText(t("serverCreate.memoryLimitLabel"));
+    await waitFor(() => expect(field).toHaveValue(2048));
+    fireEvent.change(field, { target: { value: "8192" } });
+    expect(screen.getByText(/leave blank for the default/)).toHaveTextContent(
+      "between 512 and 4096 MiB",
+    );
+  });
+
   // A blank field takes the operator default at create when one is set, else
-  // runs under the operator max, else with no limit (#4772). The placeholder
-  // and hint say which.
+  // runs under the operator max, else with no limit. The placeholder and hint
+  // say which.
   it.each([
     {
       setting: "no operator default or max",
@@ -767,8 +902,8 @@ describe("create error surfacing", () => {
     expect(document.querySelector(".toast")).toBeNull();
   });
 
-  // The row committed but its creation did not finish (#4068): the server
-  // exists, so the wizard says so and opens it, where it can be deleted.
+  // The row committed but its creation did not finish: the server exists, so
+  // the wizard says so and opens it, where it can be deleted.
   it("opens a server created incomplete and names the remedy (503 seed_failed)", async () => {
     mockApi.post.mockRejectedValue(
       new ApiError(503, { reason: "seed_failed", server_id: "s-partial" }),
@@ -812,7 +947,7 @@ describe("create error surfacing", () => {
     ).toBeInTheDocument();
   });
 
-  // A port the schema bounds refuse lands on the port field (issue #4544).
+  // A port the schema bounds refuse lands on the port field.
   it("maps a structural validation_error on game_port to the port field", async () => {
     mockApi.post.mockRejectedValue(
       new ApiError(422, {
@@ -861,7 +996,7 @@ describe("Step 2 — server name length (#3915)", () => {
     expect(mockApi.post).not.toHaveBeenCalled();
   });
 
-  // An earlier refusal of the name must not hide why Create is held (#4511).
+  // An earlier refusal of the name must not hide why Create is held.
   it("shows the length message over an earlier server error", async () => {
     mockApi.post.mockRejectedValue(
       new ApiError(422, { reason: "invalid_server_name" }),
@@ -885,7 +1020,7 @@ describe("Step 2 — server name length (#3915)", () => {
 });
 
 describe("Step 2 — join address name (slug) field (issue #981, gated on relay #1006)", () => {
-  // The slug field is only shown when relay is enabled (#1006).
+  // The slug field is only shown when relay is enabled.
   function relayGet(path: string) {
     if (path === "/api/meta") {
       return Promise.resolve(meta({ relay_enabled: true }));
@@ -1002,26 +1137,25 @@ describe("Step 2 — join address name (slug) field (issue #981, gated on relay 
   });
 });
 
+async function submitImport() {
+  renderPage();
+  fireEvent.click(await screen.findByText(t("serverCreate.tab.import")));
+  fireEvent.change(await screen.findByLabelText(t("serverCreate.nameLabel")), {
+    target: { value: "restored" },
+  });
+  const file = new File(["zip-bytes"], "export.zip", {
+    type: "application/zip",
+  });
+  fireEvent.change(screen.getByLabelText(t("serverCreate.import.fileLabel")), {
+    target: { files: [file] },
+  });
+  fireEvent.click(screen.getByText(t("serverCreate.import.submit")));
+}
+
 describe("import tab", () => {
   it("imports a ZIP and navigates to the new server", async () => {
     mockPostFormWithProgress.mockResolvedValue({ id: "s-imported" });
-    renderPage();
-    fireEvent.click(await screen.findByText(t("serverCreate.tab.import")));
-
-    fireEvent.change(
-      await screen.findByLabelText(t("serverCreate.nameLabel")),
-      { target: { value: "restored" } },
-    );
-    const file = new File(["zip-bytes"], "export.zip", {
-      type: "application/zip",
-    });
-    fireEvent.change(
-      screen.getByLabelText(t("serverCreate.import.fileLabel")),
-      {
-        target: { files: [file] },
-      },
-    );
-    fireEvent.click(screen.getByText(t("serverCreate.import.submit")));
+    await submitImport();
 
     await waitFor(() => {
       expect(lastPath).toBe(`/communities/${CID}/servers/s-imported`);
@@ -1033,7 +1167,7 @@ describe("import tab", () => {
 
   // An archive from elsewhere is given the type and version picked, and the
   // API detects the ones left to "Detect from the archive"; an export names its
-  // own, and the API refuses the fields beside it (issue #4988).
+  // own, and the API refuses the fields beside it.
   it("sends only the type and version picked for an archive from elsewhere, and neither for an export", async () => {
     // Each import is refused, so the form stays for the next.
     mockPostFormWithProgress.mockRejectedValue(
@@ -1099,7 +1233,7 @@ describe("import tab", () => {
   });
 
   // An export of a server that accepted the EULA holds its eula.txt, and the
-  // import publishes it, so the first start passes the EULA check (#4828).
+  // import publishes it, so the first start passes the EULA check.
   it("says the source server's EULA acceptance carries over (#4828)", async () => {
     renderPage();
     fireEvent.click(await screen.findByText(t("serverCreate.tab.import")));
@@ -1149,10 +1283,10 @@ describe("import tab", () => {
       expect(lastPath).toBe(`/communities/${CID}/servers/s-imported`);
     });
 
-    // The shared upload-progress singleton must be idle after a successful
-    // import — otherwise other upload surfaces show a stale progress bar.
+    // The shared list of uploads must be empty after a successful import —
+    // otherwise other upload surfaces show a stale progress bar.
     const { result } = renderHook(() => useUploadProgress());
-    expect(result.current.active).toBe(false);
+    expect(result.current).toEqual([]);
   });
 
   it("shows the chosen filename after selecting a file", async () => {
@@ -1176,8 +1310,6 @@ describe("import tab", () => {
     expect(screen.queryByText(t("common.noFileChosen"))).toBeNull();
   });
 
-  // --- where an import failure lands (issue #3022) ---
-
   async function submitImport() {
     renderPage();
     fireEvent.click(await screen.findByText(t("serverCreate.tab.import")));
@@ -1196,12 +1328,10 @@ describe("import tab", () => {
   }
 
   it("surfaces a 409 slug_taken on import instead of failing silently (#3022)", async () => {
-    // The import route now answers 409 `slug_taken` where it used to 500. The
-    // create path routes that reason to its slug FIELD and reports it handled,
-    // but the import tab has no slug field — so delegating there swallowed the
-    // error and the operator saw NOTHING, which is worse than the generic toast
-    // the 500 used to produce. Import assigns the address itself, so the message
-    // is a plain retry rather than a field complaint.
+    // The create path routes `slug_taken` to its slug FIELD, but the import tab
+    // has no slug field, so the reason must reach a toast there. Import assigns
+    // the address itself, so the message is a plain retry rather than a field
+    // complaint.
     mockPostFormWithProgress.mockRejectedValue(
       new ApiError(409, { reason: "slug_taken" }),
     );
@@ -1223,8 +1353,8 @@ describe("import tab", () => {
     expect(lastPath).toBe(`/communities/${CID}/servers/new`);
   });
 
-  // The row committed but the import did not finish (#4068): the archive's
-  // publish or its plugin rows failed, so the server exists, incomplete.
+  // The row committed but the import did not finish: the archive's publish or
+  // its plugin rows failed, so the server exists, incomplete.
   it("opens a server imported incomplete and names the remedy (503 seed_failed)", async () => {
     mockPostFormWithProgress.mockRejectedValue(
       new ApiError(503, { reason: "seed_failed", server_id: "s-partial" }),
@@ -1240,8 +1370,27 @@ describe("import tab", () => {
     });
   });
 
-  // A delete removed the server before the import finished (#4416): the 503
-  // names no server, so the wizard stays and says to import again.
+  // Importing again fails the same way until a Bedrock port is free.
+  it("names the Bedrock ports and opens the incomplete server (503 bedrock_port_range_exhausted, #5843)", async () => {
+    mockPostFormWithProgress.mockRejectedValue(
+      new ApiError(503, {
+        reason: "bedrock_port_range_exhausted",
+        server_id: "s-partial",
+      }),
+    );
+    await submitImport();
+
+    const message = t("serverCreate.import.error.bedrock_port_range_exhausted");
+    expect((await screen.findByText(message)).closest(".toast")).not.toBeNull();
+    expect(message).toMatch(/no Bedrock port is free/);
+    expect(message).toMatch(/delete this server and import it again\.$/);
+    await waitFor(() => {
+      expect(lastPath).toBe(`/communities/${CID}/servers/s-partial`);
+    });
+  });
+
+  // A delete removed the server before the import finished: the 503 names no
+  // server, so the wizard stays and says to import again.
   it("stays on the form and says to import again when the 503 seed_failed names no server", async () => {
     mockPostFormWithProgress.mockRejectedValue(
       new ApiError(503, { reason: "seed_failed" }),
@@ -1271,7 +1420,7 @@ describe("import tab", () => {
     expect(document.querySelector(".toast")).toBeNull();
   });
 
-  // An earlier refusal of the name must not hide why Import is held (#4511).
+  // An earlier refusal of the name must not hide why Import is held.
   it("shows the length message over an earlier server error", async () => {
     mockPostFormWithProgress.mockRejectedValue(
       new ApiError(422, { reason: "invalid_server_name" }),
@@ -1289,8 +1438,8 @@ describe("import tab", () => {
     );
   });
 
-  // Once the whole body is sent the API runs the import to its end, so an
-  // abort would only hide a server that still appears (#4827).
+  // Once the whole body is sent the API runs the import to its end, so an abort
+  // would only hide a server that still appears.
   it("offers Cancel while the body uploads, not once it is all sent (#4827)", async () => {
     resetUploadProgress();
     let onProgress: (loaded: number, total: number) => void = () => {};
@@ -1316,10 +1465,10 @@ describe("import tab", () => {
       "100",
     );
     expect(cancel()).toBeNull();
-    // The store withholds it too, so no other surface offers it (#4996).
-    expect(
-      renderHook(() => useUploadProgress()).result.current.cancel,
-    ).toBeUndefined();
+    // The store withholds it too, so no other surface offers it.
+    expect(renderHook(() => useUploadProgress()).result.current).toMatchObject([
+      { cancel: undefined },
+    ]);
 
     respond({ id: "s-imported" });
     await waitFor(() => {
@@ -1327,16 +1476,12 @@ describe("import tab", () => {
     });
   });
 
-  // The bar is one shared store, so another surface's upload shows here too.
-  // The form hides Cancel for any upload whose body is sent, as it did before
-  // the import's own rule moved into the store (#4996).
+  // The uploads are one shared store, so another surface's shows here too.
+  // The form hides Cancel for any upload whose body is sent.
   it("offers no Cancel on another upload's bar once its body is sent (#4996)", async () => {
     resetUploadProgress();
-    const { result } = renderHook(() => useUploadProgress());
-    act(() => {
-      result.current.start(1000);
-      result.current.onProgress(1000, 1000);
-    });
+    const upload = startUpload("b.tar.gz", 1000);
+    upload.onProgress(1000, 1000);
     renderPage(`/communities/${CID}/servers/new#import`);
 
     expect(await screen.findByRole("progressbar")).toHaveAttribute(
@@ -1347,7 +1492,7 @@ describe("import tab", () => {
       screen.queryByRole("button", { name: t("common.cancel") }),
     ).toBeNull();
 
-    act(() => result.current.reset());
+    act(() => upload.end());
   });
 });
 
@@ -1473,6 +1618,80 @@ describe("modpack tab (#4987)", () => {
     });
   });
 
+  it("moves the focus from a picked pack to its versions, and back (#5909)", async () => {
+    renderPage(`/communities/${CID}/servers/new#modpack`);
+    fireEvent.change(
+      await screen.findByLabelText(t("serverCreate.modpack.searchLabel")),
+      { target: { value: "cobble" } },
+    );
+    const hit = await screen.findByRole("button", { name: /Cobble Pack/ });
+    act(() => hit.focus());
+    fireEvent.click(hit);
+    const region = screen.getByRole("group", {
+      name: t("serverCreate.tab.modpack"),
+    });
+    expect(region).toHaveFocus();
+
+    const versions = await screen.findByRole("radiogroup", {
+      name: /Cobble Pack/,
+    });
+    expect(region).toHaveFocus();
+    expect(region).toHaveAccessibleName(t("serverCreate.tab.modpack"));
+    expect(region).toContainElement(versions);
+
+    const back = screen.getByRole("button", { name: t("plugins.search.back") });
+    act(() => back.focus());
+    fireEvent.click(back);
+    const search = await screen.findByLabelText(
+      t("serverCreate.modpack.searchLabel"),
+    );
+    expect(region).toHaveFocus();
+    expect(region).toHaveAccessibleName(t("serverCreate.tab.modpack"));
+    expect(region).toContainElement(search);
+  });
+
+  it("announces what a search and a pack's versions came to (#5891)", async () => {
+    mockApi.get.mockImplementation((path: string) =>
+      path.includes("q=down")
+        ? Promise.reject(new ApiError(502, { reason: "x" }))
+        : modpackGet(path),
+    );
+    renderPage(`/communities/${CID}/servers/new#modpack`);
+    const box = await screen.findByLabelText(
+      t("serverCreate.modpack.searchLabel"),
+    );
+    const search = (value: string) =>
+      fireEvent.change(box, { target: { value } });
+    const status = (
+      await screen.findByText(t("serverCreate.modpack.searchLoading"))
+    ).closest("p");
+    expect(status).toHaveRole("status");
+    await waitFor(() =>
+      expect(status).toHaveTextContent(t("plugins.search.empty")),
+    );
+    search("cobble");
+    await waitFor(() =>
+      expect(status).toHaveTextContent(t("plugins.search.count", { count: 1 })),
+    );
+    search("down");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      t("serverCreate.modpack.searchError"),
+    );
+
+    search("cobble");
+    fireEvent.click(await screen.findByText("Cobble Pack"));
+    const versions = (
+      await screen.findByText(t("serverCreate.modpack.versionsLoading"))
+    ).closest("p");
+    await waitFor(() =>
+      expect(versions).toHaveTextContent(
+        t("plugins.search.versionCount", { count: 2 }),
+      ),
+    );
+    expect(versions).toHaveRole("status");
+    expect(versions).toBeInTheDocument();
+  });
+
   it("lists a version for a loader no server runs, and does not let it be picked", async () => {
     await openProject();
 
@@ -1515,6 +1734,133 @@ describe("modpack tab (#4987)", () => {
     expect(form.get("name")).toBe("packed");
   });
 
+  it("starts another community's wizard empty, and leaves it there when a create ends (#5632)", async () => {
+    let answer = (_server: { id: string }) => {};
+    mockApi.post.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    renderPage();
+    await reachConfigStep();
+    fireEvent.click(
+      screen.getByRole("button", { name: t("serverCreate.create") }),
+    );
+
+    act(() => void go("/communities/c2/servers/new"));
+    expect(
+      await screen.findByText(t("serverCreate.typeHeading")),
+    ).toBeInTheDocument();
+    await act(async () => answer({ id: "s-new" }));
+
+    expect(lastPath).toBe("/communities/c2/servers/new");
+    expect(
+      await screen.findByText(t("serverCreate.created", { name: "survival" })),
+    ).toBeInTheDocument();
+  });
+
+  // The form left, and the request it sent answered after that.
+  describe("an answer after the form was left (#5587)", () => {
+    async function submitNew() {
+      renderPage();
+      await reachConfigStep();
+      fireEvent.click(
+        screen.getByRole("button", { name: t("serverCreate.create") }),
+      );
+    }
+    const created = (name: string) => t("serverCreate.created", { name });
+    const BAD_NAME = new ApiError(422, { reason: "invalid_server_name" });
+    const INCOMPLETE = new ApiError(503, {
+      reason: "seed_failed",
+      server_id: "s-partial",
+    });
+
+    it.each([
+      ["a create", submitNew, { id: "s-new" }, () => created("survival")],
+      ["an import", submitImport, { id: "s-new" }, () => created("restored")],
+      [
+        "a modpack creation",
+        pickFromSearch,
+        CREATED,
+        () =>
+          t("serverCreate.modpack.created", {
+            mods: 3,
+            clientOnly: 1,
+            loader: "fabric-loader",
+            loaderVersion: "0.16.14",
+          }),
+      ],
+      [
+        "a create left incomplete",
+        submitNew,
+        INCOMPLETE,
+        () => t("serverCreate.error.seed_failed"),
+      ],
+      [
+        "a refusal of a field",
+        submitNew,
+        BAD_NAME,
+        () => t("serverCreate.error.invalid_server_name"),
+      ],
+    ])(
+      "shows a toast and opens nothing, for %s",
+      async (_label, submit, answer, message) => {
+        let settle = () => {};
+        const answered = new Promise((resolve, reject) => {
+          settle = () =>
+            answer instanceof Error ? reject(answer) : resolve(answer);
+        });
+        mockApi.post.mockReturnValue(answered);
+        mockPostFormWithProgress.mockReturnValue(answered);
+        await submit();
+
+        act(() => void go("/elsewhere"));
+        await act(async () => settle());
+
+        expect(lastPath).toBe("/elsewhere");
+        expect(
+          (await screen.findByText(message())).closest(".toast"),
+        ).not.toBeNull();
+      },
+    );
+  });
+
+  it.each([
+    [
+      "a create",
+      async () => {
+        renderPage();
+        await reachConfigStep();
+        fireEvent.click(
+          screen.getByRole("button", { name: t("serverCreate.create") }),
+        );
+      },
+    ],
+    ["an import", submitImport],
+    ["a modpack creation", pickFromSearch],
+  ])(
+    "names the missing permission and reads the set again when %s is refused (#5677)",
+    async (_label, submit) => {
+      const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+      const denied = new ApiError(403, {
+        reason: "forbidden",
+        permission: "server:create",
+      });
+      mockApi.post.mockRejectedValue(denied);
+      mockPostFormWithProgress.mockRejectedValue(denied);
+      await submit();
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        t("permissions.deniedNamed", { permission: "server:create" }),
+      );
+      expect(screen.getAllByRole("alert")).toHaveLength(1);
+      expect(invalidate).toHaveBeenCalledWith({
+        queryKey: capabilitiesKey(CID),
+      });
+      invalidate.mockRestore();
+    },
+  );
+
   it("names the loader of a pack no server type runs", async () => {
     mockPostFormWithProgress.mockRejectedValue(
       new ApiError(422, {
@@ -1543,8 +1889,8 @@ describe("modpack tab (#4987)", () => {
     );
   }
 
-  // A large pack outlasts the tunnel's 125 seconds (decision D2): the
-  // creation runs on, so the page must not say it failed.
+  // A large pack can outlast the tunnel's 125 seconds: the creation runs on, so
+  // the page must not say it failed.
   it.each([
     ["a lost connection on the search door", "search", new TypeError("x")],
     ["a lost upload", "upload", new ApiError(0, undefined)],

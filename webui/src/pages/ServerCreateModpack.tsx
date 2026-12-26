@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router";
 import {
   ApiError,
   api,
@@ -11,25 +10,30 @@ import {
 import { MAX_NAME_LENGTH, nameFits, serverNameBlank } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema.ts";
+import { ActionButton } from "../components/ActionControl.tsx";
+import { FieldError, fieldErrorProps } from "../components/FieldError.tsx";
 import { FilePicker } from "../components/FilePicker.tsx";
+import { QueryStatus } from "../components/QueryStatus.tsx";
 import { useToast } from "../components/Toast.tsx";
-import { UploadProgress } from "../components/UploadProgress.tsx";
-import { useUploadProgress } from "../components/useUploadProgress.ts";
+import { UploadProgressList } from "../components/UploadProgress.tsx";
+import { startUpload } from "../components/useUploadProgress.ts";
 import { t } from "../i18n/index.ts";
+import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
-import { dashboardPath } from "../routes.ts";
 import { MemoryLimitField, useMemoryLimit } from "./CreateMemoryLimitField.tsx";
 import {
   incompleteServerId,
   serverModpackErrorPresentation,
   surfaceFieldValidationError,
 } from "./serverCreateErrorPresentation.ts";
+import { watchBody } from "./unanswered.ts";
+import { useCreateOutcome } from "./useCreateOutcome.ts";
 
-// The Modpack tab of the server create wizard (WEBUI_SPEC.md 6.3, issue
-// #4987): create a server from a Modrinth modpack, picked from a search of
-// Modrinth (`POST …/servers/modpack/catalog`) or uploaded as a `.mrpack`
-// (`POST …/servers/modpack`, multipart). The server takes the pack's type and
-// version, so the form asks only for a name, a memory limit and the EULA.
+// The Modpack tab of the server create wizard (WEBUI_SPEC.md 6.3): create a
+// server from a Modrinth modpack, picked from a search of Modrinth (`POST
+// …/servers/modpack/catalog`) or uploaded as a `.mrpack` (`POST
+// …/servers/modpack`, multipart). The server takes the pack's type and version,
+// so the form asks only for a name, a memory limit and the EULA.
 //
 // A creation is one request that runs until every file of the pack is
 // downloaded and written, minutes for a large pack, so a proxy can give up on
@@ -69,8 +73,9 @@ type Pick =
   | { source: "upload"; file: File };
 
 export function ModpackForm({ communityId }: { communityId: string }) {
-  const navigate = useNavigate();
+  const { openServer, fieldError } = useCreateOutcome(communityId);
   const { showToast } = useToast();
+  const onForbidden = useOnForbidden();
   const [source, setSource] = useState<Source>("search");
   const [searchInput, setSearchInput] = useState("");
   const [projectId, setProjectId] = useState<string | null>(null);
@@ -81,8 +86,16 @@ export function ModpackForm({ communityId }: { communityId: string }) {
   const [acceptEula, setAcceptEula] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [nameError, setNameError] = useState<string | undefined>();
-  const progress = useUploadProgress();
   const nameOk = nameFits(name);
+
+  // A search result goes as soon as it is picked, and Back to search as soon as
+  // it is pressed. What shows the search or the pack's versions takes the focus
+  // from them, and stays.
+  const packRef = useRef<HTMLFieldSetElement>(null);
+  const showProject = (next: string | null) => {
+    packRef.current?.focus();
+    setProjectId(next);
+  };
 
   const pick: Pick | null =
     source === "search"
@@ -96,6 +109,7 @@ export function ModpackForm({ communityId }: { communityId: string }) {
   function send(
     chosen: Pick,
     onProgress: UploadProgressCallback,
+    signal: AbortSignal | undefined,
   ): Promise<ModpackServerResponse> {
     const memoryLimitMb =
       memoryLimit.value.trim() === "" ? null : Number(memoryLimit.value);
@@ -121,7 +135,6 @@ export function ModpackForm({ communityId }: { communityId: string }) {
     if (memoryLimitMb !== null) {
       form.append("memory_limit_mb", String(memoryLimitMb));
     }
-    const signal = progress.start(chosen.file.size);
     return postFormWithProgress(
       apiPath("/api/communities/{community_id}/servers/modpack", {
         community_id: communityId,
@@ -138,21 +151,17 @@ export function ModpackForm({ communityId }: { communityId: string }) {
     }
     setSubmitting(true);
     setNameError(undefined);
-    // Whether the whole body went out: only a whole body can start a
-    // creation. The catalog door's body is a few bytes of JSON, so it counts
-    // as sent; an upload counts once a progress event reports every byte,
-    // counted as the progress bar counts them.
-    let bodySent = pick.source === "search";
-    let total = pick.source === "upload" ? pick.file.size : 0;
+    const packBody = watchBody(pick.source === "upload" ? pick.file.size : 0);
+    const upload =
+      pick.source === "upload"
+        ? startUpload(pick.file.name, pick.file.size)
+        : undefined;
     try {
-      const created = await send(pick, (sent, size) => {
-        total = size > 0 ? size : total;
-        bodySent = sent >= total;
-        progress.onProgress(sent, size);
-      });
-      if (pick.source === "upload") {
-        progress.reset();
-      }
+      const created = await send(
+        pick,
+        packBody.watch((sent, size) => upload?.onProgress(sent, size)),
+        upload?.signal,
+      ).finally(() => upload?.end());
       showToast(
         t("serverCreate.modpack.created", {
           mods: created.modpack.mods,
@@ -162,32 +171,35 @@ export function ModpackForm({ communityId }: { communityId: string }) {
         }),
         "success",
       );
-      navigate(`${dashboardPath(communityId)}/servers/${created.server.id}`);
+      openServer(created.server.id);
     } catch (err) {
-      if (pick.source === "upload") {
-        progress.reset();
-      }
+      const showNameError = fieldError(setNameError);
       if (isUploadAbortError(err)) {
         setSubmitting(false);
         return;
       }
-      if (!surfaceFieldValidationError(err, setNameError)) {
+      if (onForbidden(err)) {
+        setSubmitting(false);
+        return;
+      }
+      if (!surfaceFieldValidationError(err, showNameError)) {
         const problem = err instanceof ApiError ? err : undefined;
         const { target, key, params } = serverModpackErrorPresentation(
           problem?.status,
           problem?.reason,
           problem?.body,
-          bodySent,
+          // The catalog door's body is a few bytes of JSON, so it counts as sent.
+          pick.source === "search" || packBody.sent,
         );
         if (target === "name") {
-          setNameError(t(key, params));
+          showNameError(t(key, params));
         } else {
           showToast(t(key, params), "error");
         }
       }
       const created = incompleteServerId(err);
       if (created !== undefined) {
-        navigate(`${dashboardPath(communityId)}/servers/${created}`);
+        openServer(created);
         return;
       }
       setSubmitting(false);
@@ -223,25 +235,32 @@ export function ModpackForm({ communityId }: { communityId: string }) {
       </div>
 
       {source === "search" ? (
-        projectId === null ? (
-          <ModpackSearch
-            communityId={communityId}
-            input={searchInput}
-            setInput={setSearchInput}
-            onSelect={setProjectId}
-          />
-        ) : (
-          <ModpackVersions
-            communityId={communityId}
-            projectId={projectId}
-            versionId={versionId}
-            onPick={setVersionId}
-            onBack={() => {
-              setProjectId(null);
-              setVersionId(null);
-            }}
-          />
-        )
+        <fieldset
+          ref={packRef}
+          aria-label={t("serverCreate.tab.modpack")}
+          tabIndex={-1}
+          className="focus-group modpack-pick"
+        >
+          {projectId === null ? (
+            <ModpackSearch
+              communityId={communityId}
+              input={searchInput}
+              setInput={setSearchInput}
+              onSelect={showProject}
+            />
+          ) : (
+            <ModpackVersions
+              communityId={communityId}
+              projectId={projectId}
+              versionId={versionId}
+              onPick={setVersionId}
+              onBack={() => {
+                showProject(null);
+                setVersionId(null);
+              }}
+            />
+          )}
+        </fieldset>
       ) : (
         <div className="field">
           <label htmlFor="modpack-file">
@@ -261,19 +280,23 @@ export function ModpackForm({ communityId }: { communityId: string }) {
         <input
           id="modpack-name"
           type="text"
+          aria-required
+          {...fieldErrorProps(
+            (!nameOk || nameError !== undefined) && "modpack-name-error",
+          )}
           value={name}
           placeholder={t("serverCreate.namePlaceholder")}
           onChange={(e) => setName(e.target.value)}
         />
         {!nameOk ? (
-          <div className="error" role="alert">
+          <FieldError id="modpack-name-error" as="div" className="error">
             {t("serverCreate.nameTooLong", { max: MAX_NAME_LENGTH })}
-          </div>
+          </FieldError>
         ) : (
           nameError !== undefined && (
-            <div className="error" role="alert">
+            <FieldError id="modpack-name-error" as="div" className="error">
               {nameError}
-            </div>
+            </FieldError>
           )
         )}
       </div>
@@ -296,15 +319,7 @@ export function ModpackForm({ communityId }: { communityId: string }) {
         )}
       </div>
 
-      {progress.active && (
-        <UploadProgress
-          loaded={progress.loaded}
-          total={progress.total}
-          percent={progress.percent}
-          elapsedMs={progress.elapsedMs}
-          onCancel={progress.cancel}
-        />
-      )}
+      <UploadProgressList />
       {submitting && (
         <p className="hint" role="status">
           {t("serverCreate.modpack.running")}
@@ -312,7 +327,7 @@ export function ModpackForm({ communityId }: { communityId: string }) {
       )}
 
       <div className="wizard-foot">
-        <button
+        <ActionButton
           type="button"
           className="btn primary"
           disabled={
@@ -325,7 +340,7 @@ export function ModpackForm({ communityId }: { communityId: string }) {
           onClick={onCreate}
         >
           {submitting ? t("serverCreate.creating") : t("serverCreate.create")}
-        </button>
+        </ActionButton>
       </div>
     </div>
   );
@@ -375,6 +390,7 @@ function ModpackSearch({
     },
   });
   const searchState = classifyQueryResult(searchQuery);
+  const hits = searchState.kind === "data" ? searchState.data.hits : undefined;
 
   return (
     <div className="field">
@@ -387,15 +403,22 @@ function ModpackSearch({
         value={input}
         onChange={(e) => onChange(e.target.value)}
       />
-      {searchState.kind === "pending" ? (
-        <p className="sub">{t("serverCreate.modpack.searchLoading")}</p>
-      ) : searchState.kind === "error" ? (
-        <p className="field-error">{t("serverCreate.modpack.searchError")}</p>
-      ) : searchState.data.hits.length === 0 ? (
-        <p className="sub">{t("plugins.search.empty")}</p>
+      {searchState.kind === "error" ? (
+        <p className="field-error" role="alert">
+          {t("serverCreate.modpack.searchError")}
+        </p>
       ) : (
+        <QueryStatus of={query} hidden={hits !== undefined && hits.length > 0}>
+          {hits === undefined
+            ? t("serverCreate.modpack.searchLoading")
+            : hits.length === 0
+              ? t("plugins.search.empty")
+              : t("plugins.search.count", { count: hits.length })}
+        </QueryStatus>
+      )}
+      {hits !== undefined && hits.length > 0 && (
         <div className="plugins-search-results">
-          {searchState.data.hits.map((hit: CatalogSearchResultResponse) => (
+          {hits.map((hit: CatalogSearchResultResponse) => (
             <button
               key={hit.project_id}
               type="button"
@@ -466,11 +489,20 @@ function ModpackVersions({
           {t("plugins.search.back")}
         </button>
       </div>
-      {detailState.kind === "pending" ? (
-        <p className="sub">{t("serverCreate.modpack.versionsLoading")}</p>
-      ) : detailState.kind === "error" ? (
-        <p className="field-error">{t("serverCreate.modpack.versionsError")}</p>
+      {detailState.kind === "error" ? (
+        <p className="field-error" role="alert">
+          {t("serverCreate.modpack.versionsError")}
+        </p>
       ) : (
+        <QueryStatus hidden={detailState.kind === "data"}>
+          {detailState.kind === "pending"
+            ? t("serverCreate.modpack.versionsLoading")
+            : t("plugins.search.versionCount", {
+                count: detailState.data.versions.length,
+              })}
+        </QueryStatus>
+      )}
+      {detailState.kind === "data" && (
         <div role="radiogroup" aria-labelledby="modpack-versions">
           <span className="group-label" id="modpack-versions">
             <bdi>{detailState.data.project.title}</bdi> ·{" "}

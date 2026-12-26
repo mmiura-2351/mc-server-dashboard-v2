@@ -1,12 +1,10 @@
-"""Use-case tests for the one-shot fsck/quarantine sweep (issue #744).
+"""Use-case tests for the one-shot integrity sweep.
 
-Exercises :class:`IntegritySweep` against fakes (no DB, no real Storage), per
-TESTING.md Section 4. The sweep enumerates every server, re-checks each backup
-(extract-and-fsck) and persists ``HEALTHY`` / ``QUARANTINED`` / ``UNREADABLE`` on
-the backup row,
-fscks the published ``current`` snapshot (report/audit only — snapshots are
-filesystem-only), audits each quarantine, and returns a summary. Re-running yields
-the same classification (idempotent).
+Exercises :class:`IntegritySweep` against fakes (no DB, no real Storage), per TESTING.md
+Section 4. The sweep enumerates every server, re-checks each backup and persists
+``HEALTHY`` / ``QUARANTINED`` / ``UNREADABLE`` on the backup row, checks the published
+``current`` snapshot (report and audit only: a snapshot has no row), audits each
+condemned backup, and returns a summary.
 """
 
 from __future__ import annotations
@@ -39,6 +37,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     BackupStorageUnavailableError,
     LifecycleLockLostError,
     ServerBusyError,
+    StoreNotOwnedError,
 )
 from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
     HeldLifecycleLock,
@@ -62,6 +61,7 @@ from tests.servers.fakes import (
     FakeServerRepository,
     FakeUnitOfWork,
 )
+from tests.store_ownership import FakeStoreOwnership
 
 _NOW = dt.datetime(2026, 6, 9, 12, 0, tzinfo=dt.timezone.utc)
 _COMMUNITY = CommunityId(uuid.uuid4())
@@ -139,6 +139,7 @@ def _wire(
     servers: list[Server],
     backups: list[Backup],
     lifecycle_lock: LifecycleLock = NullLifecycleLock(),
+    ownership: FakeStoreOwnership | None = None,
 ) -> tuple[
     IntegritySweep, FakeUnitOfWork, FakeBackupArchiveStore, RecordingAuditRecorder
 ]:
@@ -154,7 +155,11 @@ def _wire(
         store.archives.add(backup.storage_ref)
     audit = RecordingAuditRecorder()
     sweep = IntegritySweep(
-        uow=uow, backup_store=store, audit=audit, lifecycle_lock=lifecycle_lock
+        uow=uow,
+        backup_store=store,
+        audit=audit,
+        ownership=ownership or FakeStoreOwnership(),
+        lifecycle_lock=lifecycle_lock,
     )
     return sweep, uow, store, audit
 
@@ -175,6 +180,25 @@ async def test_classifies_mixed_backups_into_the_health_column() -> None:
     assert summary.servers_scanned == 1
     assert summary.backups_healthy == 1
     assert summary.backups_quarantined == 1
+
+
+async def test_a_missing_archive_is_no_verdict_once_the_store_is_not_ours() -> None:
+    # A store that goes away mid-pass, as when the fs root's mount drops, answers
+    # NotFound for every later archive.
+    sid = ServerId.new()
+    backup = _backup(sid, "kept", health=BackupHealth.HEALTHY)
+    sweep, uow, store, audit = _wire(
+        servers=[_server(sid)],
+        backups=[backup],
+        ownership=FakeStoreOwnership.foreign(),
+    )
+    store.archives.clear()
+
+    with pytest.raises(StoreNotOwnedError):
+        await sweep()
+
+    assert uow.backups.by_id[backup.id].health is BackupHealth.HEALTHY
+    assert audit.events == []
 
 
 async def test_quarantine_writes_an_audit_entry() -> None:
@@ -241,8 +265,7 @@ async def test_unpublished_server_snapshot_is_skipped() -> None:
 
 
 async def test_snapshot_on_an_unexamining_backend_is_not_counted_as_scanned() -> None:
-    """A backend that examines no snapshot at rest must not inflate the scanned
-    count (issue #2377).
+    """A backend that examines no snapshot at rest must not inflate the scanned count.
 
     On the object backend nothing about a published snapshot is read, so "scanned:
     1, flagged: 0" would be a vacuous verdict an operator cannot distinguish from a
@@ -262,14 +285,14 @@ async def test_snapshot_on_an_unexamining_backend_is_not_counted_as_scanned() ->
 
 
 async def test_dangling_backup_row_is_marked_unreadable_and_counted() -> None:
-    """A backup row whose archive is missing (crash-window dangling row) is
-    marked UNREADABLE (issue #2374) — there are no bytes to restore, the same
-    remedy as an archive the store cannot produce — counted as
-    ``backups_dangling`` in the summary, and audited as such."""
+    """A backup row whose archive is missing (crash-window dangling row) is marked
+    UNREADABLE — there are no bytes to restore, the same remedy as an archive the store
+    cannot produce — counted as ``backups_dangling`` in the summary, and audited as
+    such."""
     sid = ServerId.new()
     dangling = _backup(sid, "gone", health=BackupHealth.UNKNOWN)
     sweep, uow, store, audit = _wire(servers=[_server(sid)], backups=[dangling])
-    # Remove the archive so check_backup_health raises BackupNotFoundError.
+    # With no archive, check_backup_health raises BackupNotFoundError.
     store.archives.discard("gone")
 
     summary = await sweep()
@@ -285,10 +308,10 @@ async def test_dangling_backup_row_is_marked_unreadable_and_counted() -> None:
 
 
 async def test_unreadable_archive_is_marked_unreadable_not_quarantined() -> None:
-    """A backup whose archive cannot be streamed back in full (issue #2371) gets
-    its own verdict, UNREADABLE (issue #2374), and its own audit operation — not
-    the QUARANTINED a structurally corrupt world gets, because the remedies
-    differ: a corrupt world can still be force-restored, missing bytes cannot."""
+    """A backup whose archive cannot be streamed back in full gets its own verdict,
+    UNREADABLE, and its own audit operation — not the QUARANTINED a structurally corrupt
+    world gets, because the remedies differ: a corrupt world can still be
+    force-restored, missing bytes cannot."""
 
     sid = ServerId.new()
     unreadable = _backup(sid, "torn", health=BackupHealth.HEALTHY)
@@ -309,10 +332,8 @@ async def test_unreadable_archive_is_marked_unreadable_not_quarantined() -> None
 
 
 async def test_previously_quarantined_row_is_reclassified_by_the_next_sweep() -> None:
-    """Rows quarantined before UNREADABLE existed mix both meanings (issue #2374);
-    the owner accepted that only because the next sweep re-examines them. Pin that
-    a QUARANTINED row is re-read, not skipped: an unproducible archive moves to
-    UNREADABLE and a now-sound one to HEALTHY."""
+    """A QUARANTINED row is re-read, not skipped: an archive that cannot be produced
+    moves to UNREADABLE and a sound one to HEALTHY."""
 
     sid = ServerId.new()
     torn = _backup(sid, "torn", health=BackupHealth.QUARANTINED)
@@ -327,8 +348,8 @@ async def test_previously_quarantined_row_is_reclassified_by_the_next_sweep() ->
 
 
 async def test_unreadable_verdict_is_revised_when_the_archive_reads_back() -> None:
-    """UNREADABLE is not terminal: a later sweep that reads the archive back in
-    full returns the row to HEALTHY (issue #2374, the revisability #2379 needs)."""
+    """UNREADABLE is not terminal: a later sweep that reads the archive back in full
+    returns the row to HEALTHY."""
 
     sid = ServerId.new()
     backup = _backup(sid, "recovered", health=BackupHealth.UNREADABLE)
@@ -362,9 +383,9 @@ async def test_unreadable_archive_does_not_abort_remaining_backups() -> None:
 
 
 async def test_store_outage_during_the_probe_never_quarantines() -> None:
-    """A backend outage says nothing about an archive (issue #2371). It surfaces as
-    the availability failure it is, leaving the health column untouched — a sweep
-    run mid-outage must not condemn the deployment's backups."""
+    """A backend outage says nothing about an archive. It surfaces as the availability
+    failure it is, leaving the health column untouched — a sweep run mid-outage must not
+    condemn the deployment's backups."""
 
     sid = ServerId.new()
     backup = _backup(sid, "fine", health=BackupHealth.HEALTHY)
@@ -382,8 +403,8 @@ async def test_store_outage_during_the_probe_never_quarantines() -> None:
 async def test_store_outage_names_the_backup_the_pass_died_on(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """The operator has to be able to resume from a known point, so the abort logs
-    WHICH backup it stopped at rather than only that it stopped (issue #2371)."""
+    """The operator has to be able to resume from a known point, so the abort logs WHICH
+    backup it stopped at rather than only that it stopped."""
 
     sid = ServerId.new()
     backup = _backup(sid, "fine", health=BackupHealth.UNKNOWN)
@@ -453,9 +474,9 @@ async def test_rerunning_is_idempotent() -> None:
 
 
 async def test_dangling_row_is_still_condemned_under_the_lifecycle_lock() -> None:
-    """Holding the lifecycle lock (issue #3220) only rules out a delete in
-    flight; a row whose archive is missing with nothing deleting it is a real
-    dangling row and still gets the UNREADABLE verdict and its audit."""
+    """Holding the lifecycle lock only rules out a delete in flight; a row whose archive
+    is missing with nothing deleting it is a real dangling row and still gets the
+    UNREADABLE verdict and its audit."""
 
     sid = ServerId.new()
     dangling = _backup(sid, "gone", health=BackupHealth.HEALTHY)
@@ -467,7 +488,7 @@ async def test_dangling_row_is_still_condemned_under_the_lifecycle_lock() -> Non
 
     summary = await sweep()
 
-    # The verdict is written after a check that the lock still holds (#3927).
+    # The verdict is written after a check that the lock still holds.
     assert lock.events == [(sid, "acquire"), (sid, "check"), (sid, "release")]
     assert uow.backups.by_id[dangling.id].health is BackupHealth.UNREADABLE
     assert summary.backups_dangling == 1
@@ -478,12 +499,11 @@ async def test_dangling_row_is_still_condemned_under_the_lifecycle_lock() -> Non
 async def test_busy_backup_is_skipped_while_the_rest_of_the_server_is_swept(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """The lock is taken per backup (issue #3220). A backup whose lock stays held
-    past the wait budget (a delete in flight, a restore, ...) is skipped for
-    this run: no verdict, no audit, logged at INFO and counted apart. The server's
-    other backups still get verdicts and its snapshot is still checked. Judging
-    the row mid-delete is exactly the false "dangling" verdict the lock exists to
-    prevent."""
+    """The lock is taken per backup. A backup whose lock stays held past the wait budget
+    (a delete in flight, a restore, ...) is skipped for this run: no verdict, no audit,
+    logged at INFO and counted apart. The server's other backups still get verdicts and
+    its snapshot is still checked. Judging the row mid-delete is exactly the false
+    "dangling" verdict the lock exists to prevent."""
 
     sid = ServerId.new()
     # Newest first, so the sweep reaches it on the first (busy) acquisition. It
@@ -526,9 +546,8 @@ async def test_busy_backup_is_skipped_while_the_rest_of_the_server_is_swept(
 
 
 async def test_backup_deleted_before_its_lock_is_taken_gets_no_verdict() -> None:
-    """The row is re-read under the lock (issue #3220): a backup deleted between
-    the listing and the check is gone, not dangling, so it gets no verdict and no
-    audit."""
+    """The row is re-read under the lock: a backup deleted between the listing and the
+    check is gone, not dangling, so it gets no verdict and no audit."""
 
     sid = ServerId.new()
     doomed = _backup(sid, "doomed", health=BackupHealth.HEALTHY)
@@ -547,11 +566,10 @@ async def test_backup_deleted_before_its_lock_is_taken_gets_no_verdict() -> None
 async def test_a_sweep_that_lost_the_lock_writes_no_verdict(
     ref: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    # The lock is what keeps a backup still being deleted out of the check
-    # (issue #3220); one lost during the probe leaves no verdict safe to write
-    # (issue #3927): healthy, quarantined, or unreadable for a missing or torn
-    # archive. Nor does the log claim one: each verdict line comes only once
-    # its verdict is written (issue #4216).
+    # The lock is what keeps a backup still being deleted out of the check; one lost
+    # during the probe leaves no verdict safe to write: healthy, quarantined, or
+    # unreadable for a missing or torn archive. Nor does the log claim one: each verdict
+    # line comes only once its verdict is written.
     sid = ServerId.new()
     backup = _backup(sid, ref, health=BackupHealth.UNKNOWN)
     lock = FakeLifecycleLock()

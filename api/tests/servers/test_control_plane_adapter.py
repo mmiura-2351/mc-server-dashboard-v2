@@ -1,4 +1,4 @@
-"""Tests for the servers control-plane adapter's data-plane URL building (#106).
+"""Tests for the servers control-plane adapter's data-plane URL building.
 
 The adapter must address the data-plane endpoint for a ``(community, server)``
 scope and hand the Worker the URL + the shared credential as the transfer token.
@@ -57,6 +57,7 @@ from mc_server_dashboard_api.servers.domain.committed_resources import (
 )
 from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandStatus,
+    NoWorkerState,
     PinnedWorkerState,
     UnavailableWorkerState,
     WorkerUnavailableError,
@@ -101,11 +102,9 @@ class _CapturingFleetControlPlane(FleetControlPlane):
 
 
 def _adapter(fleet: FleetControlPlane) -> FleetControlPlaneAdapter:
-    # A real (empty) registry rather than None: since #2481 a snapshot dispatch
-    # records the Worker's declared held generation, so this seam is no longer
-    # unused by snapshot. These tests assert on URLs, timeouts and command shapes
-    # and register no Worker, and recording against an unregistered Worker is
-    # silently ignored — so the wiring is honest without changing what they pin.
+    # A real (empty) registry rather than None: a snapshot dispatch records the Worker's
+    # declared held generation. These tests register no Worker, and recording against an
+    # unregistered Worker is silently ignored.
     return FleetControlPlaneAdapter(
         registry=InMemoryWorkerRegistry(
             clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT
@@ -141,7 +140,7 @@ async def test_hydrate_builds_working_set_url_and_token() -> None:
 async def test_hydrate_outcome_carries_whether_its_swap_began(
     said: bool | None,
 ) -> None:
-    # Issue #4041: the re-sent start reads it to put back its awaiting_hydrate mark.
+    # The re-sent start reads it to put back its awaiting_hydrate mark.
     fleet = _CapturingFleetControlPlane(
         result=CommandResult(
             code=CommandResultCode.TRANSFER_FAILED, message="x", swap_began=said
@@ -160,14 +159,13 @@ async def test_hydrate_outcome_carries_whether_its_swap_began(
 @pytest.mark.parametrize(
     ("dispatch", "said", "read"),
     [
-        # Issue #3976: the start answers a member-name refusal with its reason.
+        # The start answers a member-name refusal with its reason.
         (
             "hydrate",
             FleetTransferFailureReason.MEMBER_NAME_REFUSED,
             OutcomeTransferFailureReason.MEMBER_NAME_REFUSED,
         ),
-        # Issue #900: a snapshot refused over corrupt region files is recorded on
-        # the server.
+        # A snapshot refused over corrupt region files is recorded on the server.
         (
             "snapshot",
             FleetTransferFailureReason.WORKING_SET_CORRUPT,
@@ -199,7 +197,7 @@ async def test_transfer_outcome_carries_its_named_transfer_failure(
 
 async def test_hydrate_carries_the_hydrate_timeout_override() -> None:
     # The start's hydrate phase dispatches with the longer hydrate budget so a
-    # large-world pull does not time out under the general command deadline (#822).
+    # large-world pull does not time out under the general command deadline.
     fleet = _CapturingFleetControlPlane()
     adapter = FleetControlPlaneAdapter(
         registry=None,  # type: ignore[arg-type]  # unused by hydrate
@@ -219,8 +217,8 @@ async def test_hydrate_carries_the_hydrate_timeout_override() -> None:
 
 
 async def test_a_hydrate_handed_what_is_left_of_its_budget_dispatches_with_it() -> None:
-    # A start's wait for the Worker's uploads spends the hydrate budget too, and
-    # hands the hydrate the rest (issue #3950).
+    # A start's wait for the Worker's uploads spends the hydrate budget too, and hands
+    # the hydrate the rest.
     fleet = _CapturingFleetControlPlane()
     adapter = FleetControlPlaneAdapter(
         registry=None,  # type: ignore[arg-type]  # unused by hydrate
@@ -242,9 +240,9 @@ async def test_a_hydrate_handed_what_is_left_of_its_budget_dispatches_with_it() 
 
 
 def test_an_adapter_built_without_a_hydrate_budget_has_none_to_give() -> None:
-    # The late-snapshot sink's and the snapshot cadence's adapters never hydrate,
-    # so they are built without a budget; asking one for it is a wiring error
-    # (issue #3950), not a start that waits no time at all.
+    # The late-snapshot sink's and the snapshot cadence's adapters never hydrate, so
+    # they are built without a budget; asking one for it is a wiring error, not a start
+    # that waits no time at all.
     adapter = FleetControlPlaneAdapter(
         registry=None,  # type: ignore[arg-type]  # unused here
         control_plane=_CapturingFleetControlPlane(),
@@ -257,8 +255,8 @@ def test_an_adapter_built_without_a_hydrate_budget_has_none_to_give() -> None:
 
 
 def test_the_command_expiry_margin_is_the_fleets() -> None:
-    # A start whose wait leaves the hydrate no more than this sends none: the
-    # fleet would drop it unsent (issue #3950).
+    # A start whose wait leaves the hydrate no more than this sends none: the fleet
+    # would drop it unsent.
     adapter = FleetControlPlaneAdapter(
         registry=None,  # type: ignore[arg-type]  # unused here
         control_plane=_CapturingFleetControlPlane(),
@@ -271,12 +269,12 @@ def test_the_command_expiry_margin_is_the_fleets() -> None:
 
 async def test_snapshot_carries_the_snapshot_timeout_override() -> None:
     # The stop's final snapshot dispatches with the longer snapshot budget so a
-    # large-world upload does not time out under the general command deadline and
-    # release the held assignment mid-upload, reopening the stop->re-place race
-    # (#847). Mirrors the hydrate budget (#822/#868).
+    # large-world upload does not time out under the general command deadline, which
+    # would hold the assignment until the late answer or the reconciler's stale-stop
+    # arm.
     fleet = _CapturingFleetControlPlane()
     adapter = FleetControlPlaneAdapter(
-        # A success forgets the held entry it declared nothing for (issue #4005).
+        # A success forgets the held entry it declared nothing for.
         registry=InMemoryWorkerRegistry(
             clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT
         ),
@@ -296,11 +294,9 @@ async def test_snapshot_carries_the_snapshot_timeout_override() -> None:
 
 
 async def test_stop_carries_the_stop_timeout_override() -> None:
-    # The graceful stop's worker round-trip dispatches with the longer stop budget
-    # so the worker's in-container save + docker-stop escalation does not time out
-    # under the general command deadline and 503 the user for a stop the worker
-    # actually completes, wedging the assignment and losing the final snapshot
-    # (#930). Mirrors the hydrate (#822) and snapshot (#847) budgets.
+    # The graceful stop's worker round-trip dispatches with the longer stop budget, so
+    # the Worker's save and its stop escalation do not time out under the general
+    # command deadline and answer 503 for a stop the Worker completes.
     fleet = _CapturingFleetControlPlane()
     adapter = FleetControlPlaneAdapter(
         registry=None,  # type: ignore[arg-type]  # unused by stop
@@ -318,9 +314,9 @@ async def test_stop_carries_the_stop_timeout_override() -> None:
 
 
 async def test_restart_carries_the_restart_timeout_override() -> None:
-    # The restart runs the same graceful stop leg as a stop (flush + docker-stop
-    # escalation) and then relaunches, all inside one dispatch, so it carries its
-    # own budget rather than the general command deadline (#2774).
+    # The restart runs the same graceful stop leg as a stop (flush + stop escalation)
+    # and then relaunches, all inside one dispatch, so it carries its own budget rather
+    # than the general command deadline.
     fleet = _CapturingFleetControlPlane()
     adapter = FleetControlPlaneAdapter(
         registry=None,  # type: ignore[arg-type]  # unused by restart
@@ -368,16 +364,13 @@ class _DeadlineFleetControlPlane(FleetControlPlane):
 
 
 async def test_restart_with_a_full_flush_completes_within_the_wired_budget() -> None:
-    # #2774: a restart of a responsive server always runs its pre-stop flush (60 s
-    # settle, 90 s ceiling) and, worst case, the docker-stop escalation after it —
-    # ~250 s of stop leg before the relaunch even begins. Under the stock 30 s
-    # command budget the API abandoned the dispatch mid-stop and answered 503
-    # worker_unavailable for a restart the Worker went on to carry out. Wired with
-    # the stock settings, the same restart now resolves with the Worker's answer.
+    # A restart runs the pre-stop flush and may run the stop escalation after it, which
+    # can take far longer than the 30 s command budget. Wired with the stock settings, a
+    # 250 s stop leg still resolves with the Worker's answer.
     control = ControlSettings()
     fleet = _DeadlineFleetControlPlane(
         default_timeout=control.command_timeout_seconds,
-        worker_seconds=250 + 10,  # worst-case stop leg + a relaunch
+        worker_seconds=250 + 10,  # a long stop leg + a relaunch
     )
     adapter = FleetControlPlaneAdapter(
         registry=None,  # type: ignore[arg-type]  # unused by restart
@@ -452,12 +445,10 @@ class _RaisingFleetControlPlane(FleetControlPlane):
 
 
 async def test_timeout_maps_to_worker_unavailable_with_upload_may_be_live() -> None:
-    # A CommandTimedOutError means the worker session is healthy and the transfer
-    # is still uploading (only the API future was abandoned): the final-stop
-    # snapshot must HOLD the assignment, so the flag is True (#847/#874). A direct
-    # adapter assertion guards the mapping at servers/adapters/control_plane.py:425,
-    # which lifecycle tests only hand-mimic — a regression dropping the flag would
-    # otherwise pass the suite.
+    # A CommandTimedOutError means the worker session is healthy and the transfer may
+    # still be uploading (only the API future was abandoned): the final-stop snapshot
+    # must HOLD the assignment, so the flag is True. Lifecycle tests only hand-mimic
+    # this mapping, so it is asserted on the adapter here.
     fleet = _RaisingFleetControlPlane(CommandTimedOutError("dispatch timed out"))
     adapter = _adapter(fleet)
 
@@ -473,8 +464,8 @@ async def test_timeout_maps_to_worker_unavailable_with_upload_may_be_live() -> N
 async def test_disconnect_maps_to_worker_unavailable_without_upload_may_be_live() -> (
     None
 ):
-    # A WorkerNotConnectedError means the worker is gone and the upload died with
-    # its context, so the assignment is released as before: the flag is False.
+    # A WorkerNotConnectedError means the worker is gone and the upload died with its
+    # context: the flag is False.
     fleet = _RaisingFleetControlPlane(WorkerNotConnectedError("worker gone"))
     adapter = _adapter(fleet)
 
@@ -485,7 +476,7 @@ async def test_disconnect_maps_to_worker_unavailable_without_upload_may_be_live(
             server_id=ServerId(uuid.uuid4()),
         )
     assert excinfo.value.upload_may_be_live is False
-    # Never queued: the command definitely did not run (issue #3781).
+    # Never queued: the command did not run.
     assert excinfo.value.session_ended_in_flight is False
 
 
@@ -503,10 +494,9 @@ async def test_timeout_does_not_flag_a_session_ended_in_flight() -> None:
 
 
 async def test_session_ended_in_flight_is_flagged_and_releases_the_upload() -> None:
-    # Issue #3781: the session ended while the command awaited its answer, so the
-    # command may have run. That is a disconnect all the same: the upload died with
-    # the session's context, so ``upload_may_be_live`` stays False and the
-    # final-stop snapshot releases the assignment as before (#847).
+    # The session ended while the command awaited its answer, so the command may have
+    # run. That is a disconnect all the same: the upload died with the session's
+    # context, so ``upload_may_be_live`` stays False.
     fleet = _RaisingFleetControlPlane(SessionEndedError("worker gone"))
     adapter = _adapter(fleet)
 
@@ -534,9 +524,9 @@ async def test_session_ended_in_flight_is_flagged_and_releases_the_upload() -> N
 async def test_unavailable_names_the_worker_state(
     fleet_error: Exception, worker_state: UnavailableWorkerState
 ) -> None:
-    # Issue #3820: the lifecycle routes tell the client whether the Worker is not
-    # connected or did not answer in time. The cause is named here, where it is
-    # still known; the transfer flags above are not that answer.
+    # The lifecycle routes tell the client whether the Worker is not connected or did
+    # not answer in time. The cause is named here, where it is still known; the transfer
+    # flags above are not that answer.
     adapter = _adapter(_RaisingFleetControlPlane(fleet_error))
 
     with pytest.raises(WorkerUnavailableError) as excinfo:
@@ -552,8 +542,8 @@ async def test_unavailable_names_the_worker_state(
 async def test_missing_data_plane_config_names_no_worker_state(
     base_url: str | None, credential: str | None
 ) -> None:
-    # Issue #3820: a data-plane setting the API lacks says nothing about the
-    # Worker, so no Worker state is named.
+    # A data-plane setting the API lacks says nothing about the Worker, so no Worker
+    # state is named.
     adapter = FleetControlPlaneAdapter(
         registry=None,  # type: ignore[arg-type]
         control_plane=_CapturingFleetControlPlane(),
@@ -618,7 +608,7 @@ async def test_list_files_dispatches_and_carries_listing() -> None:
                         name="link", kind=FleetFileEntryKind.SYMLINK, size=4
                     ),
                     FleetFileEntry(name="fifo", kind=FleetFileEntryKind.OTHER, size=0),
-                    # The Worker escapes a name that is not UTF-8 (issue #4586).
+                    # The Worker escapes a name that is not UTF-8.
                     FleetFileEntry(
                         name="a\x7fffb.dat", kind=FleetFileEntryKind.FILE, size=1
                     ),
@@ -653,24 +643,24 @@ async def test_list_files_dispatches_and_carries_listing() -> None:
     [
         (CommandResultCode.PORT_CONFLICT, CommandStatus.PORT_CONFLICT),
         (CommandResultCode.IMAGE_MISSING, CommandStatus.IMAGE_MISSING),
-        # server.properties is not a regular file or is too large (issue #3347).
+        # server.properties is not a regular file or is too large.
         (
             CommandResultCode.SERVER_PROPERTIES_UNREADABLE,
             CommandStatus.SERVER_PROPERTIES_UNREADABLE,
         ),
-        # The start outwaited its budget before it started (issue #3305).
+        # The start outwaited its budget before it started.
         (CommandResultCode.EXPIRED, CommandStatus.EXPIRED),
-        # The Worker's backend did not answer the start (issue #3673).
+        # The Worker's backend did not answer the start.
         (CommandResultCode.UNAVAILABLE, CommandStatus.UNAVAILABLE),
-        # The start's working set is torn (issue #3204).
+        # The start's working set is torn.
         (CommandResultCode.WORKING_SET_TORN, CommandStatus.WORKING_SET_TORN),
     ],
 )
 async def test_sanitized_start_failure_maps_to_status(
     code: CommandResultCode, status: CommandStatus
 ) -> None:
-    # The Worker's sanitized start-failure codes (issue #225) carry through the
-    # fleet result code to the servers-side outcome status.
+    # The Worker's sanitized start-failure codes carry through the fleet result code to
+    # the servers-side outcome status.
     fleet = _CapturingFleetControlPlane(result=CommandResult(code=code, message="x"))
     adapter = _adapter(fleet)
 
@@ -687,7 +677,7 @@ async def test_sanitized_start_failure_maps_to_status(
 
 
 async def test_refused_server_properties_on_a_console_command_maps_to_status() -> None:
-    # The RCON open read a server.properties the Worker refused (issue #3347).
+    # The RCON open read a server.properties the Worker refused.
     fleet = _CapturingFleetControlPlane(
         result=CommandResult(
             code=CommandResultCode.SERVER_PROPERTIES_UNREADABLE, message="x"
@@ -702,8 +692,8 @@ async def test_refused_server_properties_on_a_console_command_maps_to_status() -
 
 
 async def test_dropped_console_command_maps_to_status() -> None:
-    # RCON dropped the console command without replying (issue #3366); the
-    # Worker's dedicated code carries through to the servers-side status.
+    # RCON dropped the console command without replying; the Worker's dedicated code
+    # carries through to the servers-side status.
     fleet = _CapturingFleetControlPlane(
         result=CommandResult(code=CommandResultCode.COMMAND_DROPPED, message="x")
     )
@@ -728,8 +718,8 @@ async def test_dropped_console_command_maps_to_status() -> None:
 async def test_start_maps_server_type_to_launch_mode(
     server_type: ServerType, launch_mode: LaunchMode
 ) -> None:
-    # Forge launches via the supervised installer + args file; every other type
-    # via the historical JAR launch (issue #307).
+    # Forge launches via the supervised installer + args file; every other type via the
+    # JAR launch.
     fleet = _CapturingFleetControlPlane()
     adapter = _adapter(fleet)
 
@@ -748,7 +738,7 @@ async def test_start_maps_server_type_to_launch_mode(
 
 
 async def test_start_threads_memory_limit_bytes_to_the_command() -> None:
-    # The per-server memory limit (#706) is carried straight through onto the fleet
+    # The per-server memory limit is carried straight through onto the fleet
     # StartServerCommand in bytes; the adapter does not reinterpret it.
     fleet = _CapturingFleetControlPlane()
     adapter = _adapter(fleet)
@@ -768,7 +758,7 @@ async def test_start_threads_memory_limit_bytes_to_the_command() -> None:
 
 
 async def test_start_threads_cpu_millis_to_the_command() -> None:
-    # The per-server CPU allocation (#723) is carried straight through onto the fleet
+    # The per-server CPU allocation is carried straight through onto the fleet
     # StartServerCommand in millicores; the adapter does not reinterpret it.
     fleet = _CapturingFleetControlPlane()
     adapter = _adapter(fleet)
@@ -854,7 +844,7 @@ async def test_hydrate_without_base_url_is_worker_unavailable() -> None:
         data_plane_base_url=None,
         worker_credential="shhh",
     )
-    # The diagnostic names BOTH settings that can supply the URL (#1549).
+    # The diagnostic names BOTH settings that can supply the URL.
     with pytest.raises(
         WorkerUnavailableError,
         match=r"neither server\.data_plane_base_url nor server\.public_base_url",
@@ -864,9 +854,6 @@ async def test_hydrate_without_base_url_is_worker_unavailable() -> None:
             community_id=CommunityId(uuid.uuid4()),
             server_id=ServerId(uuid.uuid4()),
         )
-
-
-# --- is_worker_connected via the registry per-id lookup (#322) --------------
 
 
 def _registry_adapter(
@@ -923,9 +910,6 @@ def test_is_worker_connected_false_for_offline_worker() -> None:
     assert adapter.is_worker_connected(worker_id=WorkerId(worker_uuid)) is False
 
 
-# --- worker_offline_since via the registry per-id lookup (issue #3963) -------
-
-
 def test_worker_offline_since_is_the_registry_disconnect_instant() -> None:
     worker_uuid = uuid.uuid4()
     clock = FakeClock(_T0)
@@ -961,9 +945,6 @@ def test_worker_offline_since_is_none_for_an_unknown_worker() -> None:
     assert adapter.worker_offline_since(worker_id=WorkerId(uuid.uuid4())) is None
 
 
-# --- held_generation bridges UUID server-id to the registry string (#763) ----
-
-
 def test_held_generation_reflects_reported_servers() -> None:
     worker_uuid = uuid.uuid4()
     server_uuid = uuid.uuid4()
@@ -991,11 +972,11 @@ def test_held_generation_reflects_reported_servers() -> None:
 
 
 def test_record_held_generation_is_read_back_by_held_generation() -> None:
-    # Issue #2477: a server placed AFTER the Worker registered is absent from the
-    # registration advertisement, so it reads back as None. Recording the generation a
+    # A server placed AFTER the Worker registered is absent from the registration
+    # advertisement, so it reads back as None. Recording the generation a
     # hydrate/snapshot established makes it visible through the SAME seam the
-    # skip-hydrate and short-grace decisions read, with the UUID -> wire-string
-    # bridging applied on both sides.
+    # skip-hydrate and short-grace decisions read, with the UUID -> wire-string bridging
+    # applied on both sides.
     worker_uuid = uuid.uuid4()
     server_uuid = uuid.uuid4()
     clock = FakeClock(_T0)
@@ -1051,14 +1032,13 @@ _HELD_WORKER = uuid.uuid4()
 def test_holds_fresh_working_set_skips_only_for_the_workers_own_publish_from_its_held_generation(  # noqa: E501
     held: int | None, store: StoreStamp, registered_again: bool, skips: bool
 ) -> None:
-    # The skip-hydrate predicate the reconciler reuses for its short grace (#999),
-    # read through the real registry. A held generation at least the store's
-    # skips (#763). One below it skips only when the store's stamp says this
-    # Worker published the store's generation from it (issue #4005): a lost
-    # publish response, whose scratch is the tree it packed, or newer. Only an
-    # entry the API recorded in the Worker's current registration takes that:
-    # one the Worker advertised as it registered again may name a tree a power
-    # loss left older than what it packed.
+    # The skip-hydrate predicate the reconciler reuses for its short grace, read through
+    # the real registry. A held generation at least the store's skips. One below it
+    # skips only when the store's stamp says this Worker published the store's
+    # generation from it: a lost publish response, whose scratch is the tree it packed,
+    # or newer. Only an entry the API recorded in the Worker's current registration
+    # takes that: one the Worker advertised as it registered again may name a tree a
+    # power loss left older than what it packed.
     server_uuid = uuid.uuid4()
     registry = InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT)
     worker = make_worker(worker_id=str(_HELD_WORKER), at=_T0)
@@ -1084,18 +1064,17 @@ def test_holds_fresh_working_set_skips_only_for_the_workers_own_publish_from_its
     )
 
 
-# --- resource-aware placement folds committed accounting in (#710) -----------
-
 # A 4 GiB host: 4096 MiB capacity, reserve max(1024, 410) = 1024 -> 3072 usable.
 _4GIB = HostResources(cpu_cores=4, memory_bytes=4 * 1024 * 1024 * 1024)
+_8GIB = HostResources(cpu_cores=4, memory_bytes=8 * 1024 * 1024 * 1024)
 
 
 def _commit_memory(
     registry: InMemoryWorkerRegistry, worker_uuid: uuid.UUID, memory_mb: int
 ) -> None:
-    # Seed committed memory registry-side (#843): a confirmed assignment carries its
-    # declared memory, which the placement gate now reads from the registry rather
-    # than from the DB committed_by_worker snapshot.
+    # Seed committed memory registry-side: a confirmed assignment carries its declared
+    # memory, which the placement gate reads from the registry rather than from the DB
+    # committed_by_worker snapshot.
     fleet_id = FleetWorkerId(str(worker_uuid))
     server_id = str(uuid.uuid4())
     registry.reserve(fleet_id, server_id, memory_mb)
@@ -1111,14 +1090,14 @@ async def test_place_excludes_worker_over_committed_on_memory() -> None:
     _commit_memory(registry, worker_uuid, 2048)
     adapter = _registry_adapter(registry)
 
-    # Committed 2048 + request 2048 = 4096 > 3072 usable -> excluded -> None.
+    # Committed 2048 + request 2048 = 4096 > 3072 usable -> excluded.
     chosen = await adapter.place(
         server_id=ServerId(uuid.uuid4()),
         memory_limit_mb=2048,
         committed_by_worker={},
     )
 
-    assert chosen is None
+    assert chosen is NoWorkerState.INSUFFICIENT_MEMORY
 
 
 async def test_place_admits_worker_with_memory_room() -> None:
@@ -1159,9 +1138,9 @@ async def test_place_unset_request_memory_is_not_gated() -> None:
 
 
 async def test_place_cpu_tie_break_still_uses_db_committed() -> None:
-    # Committed memory now comes from the registry (#843), but committed CPU is still
-    # folded from the DB committed_by_worker snapshot as the soft tie-break: with two
-    # equally-loaded, memory-eligible workers the one carrying less declared CPU wins.
+    # Committed CPU is folded from the DB committed_by_worker snapshot as the soft
+    # tie-break: with two equally-loaded, memory-eligible workers the one carrying less
+    # declared CPU wins.
     worker_a = uuid.uuid4()
     worker_b = uuid.uuid4()
     registry = InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT)
@@ -1185,13 +1164,9 @@ async def test_place_cpu_tie_break_still_uses_db_committed() -> None:
     assert chosen == WorkerId(worker_b)
 
 
-# --- placement reservation closes the capacity race (#778) -------------------
-
-
 async def test_place_reserves_so_second_placement_sees_the_last_count_slot() -> None:
-    # Two placements against a worker with a single capacity slot: the first
-    # reserves it at decision time, so the second sees the slot taken and gets no
-    # eligible worker — the capacity race cannot oversubscribe max_servers (#778).
+    # Two placements against a worker with a single capacity slot: the first reserves it
+    # at decision time, so the second sees the slot taken and gets no eligible worker.
     worker_uuid = uuid.uuid4()
     registry = InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT)
     register_rebuilt(
@@ -1211,14 +1186,13 @@ async def test_place_reserves_so_second_placement_sees_the_last_count_slot() -> 
     )
 
     assert first == WorkerId(worker_uuid)
-    assert second is None
+    assert second is NoWorkerState.AT_SERVER_CAP
 
 
 async def test_place_reservation_folds_memory_into_the_gate() -> None:
-    # The reserved server's declared memory counts against the next placement's
-    # memory gate, so two memory-heavy starts cannot both take the last memory slot
-    # (#778). 4 GiB host -> 3072 usable; a 2048 reservation leaves room only below
-    # 1024 for the next request.
+    # The reserved server's declared memory counts against the next placement's memory
+    # gate, so two memory-heavy starts cannot both take the last memory slot. 4 GiB host
+    # -> 3072 usable; a 2048 reservation leaves 1024 for the next request.
     worker_uuid = uuid.uuid4()
     registry = InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT)
     register_rebuilt(
@@ -1239,15 +1213,14 @@ async def test_place_reservation_folds_memory_into_the_gate() -> None:
     )
 
     assert first == WorkerId(worker_uuid)
-    assert second is None
+    assert second is NoWorkerState.INSUFFICIENT_MEMORY
 
 
 async def test_place_memory_gate_survives_confirm_between_snapshot_and_place() -> None:
-    # #843 cross-axis race: B reads its DB committed-memory snapshot one await before
-    # placing; A then commits AND confirms, popping A's reserved memory. With the old
-    # split (DB snapshot + live reservations) A's memory landed in NEITHER source for
-    # B, so B oversubscribed. Now committed memory is registry-side, read in B's sync
-    # section, so A's confirmed 2048 is counted and B is excluded.
+    # B reads its DB committed-memory snapshot one await before placing; A then commits
+    # AND confirms, popping A's reserved memory. The gate reads committed memory from
+    # the registry, in B's sync section, so A's confirmed 2048 is counted and B is
+    # excluded though its snapshot misses A.
     worker_uuid = uuid.uuid4()
     registry = InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT)
     register_rebuilt(
@@ -1276,10 +1249,57 @@ async def test_place_memory_gate_survives_confirm_between_snapshot_and_place() -
         committed_by_worker=b_committed_snapshot,
     )
 
-    assert chosen_b is None
+    assert chosen_b is NoWorkerState.INSUFFICIENT_MEMORY
 
 
-# --- a pinned server is placed only on its Worker (issue #4096) ---------------
+@pytest.mark.parametrize(
+    ("fleet", "expected"),
+    [
+        # No Worker, or only one whose session is gone.
+        ([], "not_connected"),
+        (["offline"], "not_connected"),
+        (["offline", "draining"], "draining"),
+        (["draining", "server_cap", "large_server_cap"], "at_server_cap"),
+        (["memory"], "insufficient_memory"),
+        # A lower memory limit would place it on the Worker with a free slot.
+        (["server_cap", "memory"], "insufficient_memory"),
+        # A stop would free a slot, but the server fits no host here, even an idle one.
+        (["server_cap"], "insufficient_memory"),
+        (["server_cap", "draining_large"], "insufficient_memory"),
+    ],
+)
+async def test_place_names_why_no_worker_can_take_the_server(
+    fleet: list[str], expected: str
+) -> None:
+    registry = InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT)
+    for state in fleet:
+        worker = uuid.uuid4()
+        session = register_rebuilt(
+            registry,
+            make_worker(
+                worker_id=str(worker),
+                max_servers=1 if state.endswith("server_cap") else 4,
+                resources=_8GIB if "large" in state else _4GIB,
+                at=_T0,
+            ),
+        )
+        if state == "offline":
+            registry.mark_disconnected(FleetWorkerId(str(worker)), session)
+        elif state.startswith("draining"):
+            registry.set_draining(FleetWorkerId(str(worker)), True)
+        elif state.endswith("server_cap"):
+            _commit_memory(registry, worker, 0)
+    adapter = _registry_adapter(registry)
+
+    # 4096 MiB never fits the 3072 usable of a 4 GiB host. It fits an 8 GiB one.
+    chosen = await adapter.place(
+        server_id=ServerId(uuid.uuid4()),
+        memory_limit_mb=4096,
+        committed_by_worker={},
+    )
+
+    assert isinstance(chosen, NoWorkerState)
+    assert chosen.value == expected
 
 
 def _load(registry: InMemoryWorkerRegistry, worker_uuid: uuid.UUID) -> tuple[int, int]:
@@ -1370,15 +1390,12 @@ async def test_place_refuses_a_pinned_worker_that_cannot_take_the_server(
     assert {worker: _load(registry, worker) for worker in before} == before
 
 
-# --- a publish records a held generation only when the Worker declared it (#2481) ---
-#
-# The Worker decides retention branch-side and states the result on the
-# CommandResult: a running-id snapshot that stamped its generation marker
-# declares that generation, while a stopped-id snapshot (which GCs the scratch,
-# #762/#841) and a running-id snapshot whose stamp was refused (#2284) declare
-# nothing. The adapter is the single funnel every snapshot dispatch passes
-# through — periodic tick, on-demand backup, and post-stop final — so the record
-# happens here, synchronously with the outcome and with no await between reading
+# The Worker decides retention and states the result on the CommandResult: a running-id
+# snapshot that stamped its generation marker declares that generation, while a
+# stopped-id snapshot (which GCs the scratch) and a running-id snapshot whose stamp was
+# refused declare nothing. The adapter is the single funnel every snapshot dispatch
+# passes through -- periodic tick, on-demand backup, and post-stop final -- so the
+# record happens here, synchronously with the outcome and with no await between reading
 # the declaration and writing the inventory.
 
 
@@ -1417,10 +1434,10 @@ async def test_snapshot_records_the_generation_the_worker_declared() -> None:
 
 
 async def test_snapshot_records_nothing_when_the_worker_declared_nothing() -> None:
-    # The stopped-id publish: the Worker deleted the scratch right after publishing,
-    # so it declares nothing. Recording the published generation here would let a
-    # later start read held >= store, skip the hydrate, and boot into a freshly
-    # created empty directory — the #696-class rollback the gate exists to prevent.
+    # The stopped-id publish: the Worker deleted the scratch right after publishing, so
+    # it declares nothing. Recording the published generation here would let a later
+    # start read held >= store, skip the hydrate, and boot into a freshly created empty
+    # directory.
     worker_uuid, server_uuid = uuid.uuid4(), uuid.uuid4()
     registry = InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT)
     registry.register(make_worker(worker_id=str(worker_uuid), at=_T0))
@@ -1446,13 +1463,12 @@ async def test_snapshot_records_nothing_when_the_worker_declared_nothing() -> No
 async def test_a_successful_snapshot_that_declares_nothing_forgets_the_held_entry(
     code: CommandResultCode, held_after: int | None
 ) -> None:
-    # Issue #4005. A periodic snapshot of the running server published 33 and
-    # kept the scratch. The stop's final snapshot publishes 34 from base 33, and
-    # the Worker deletes the scratch, so it declares nothing (issue #3350). The
-    # store's stamp records that base, and the same-Worker skip would take the
-    # entry of 33 for the lineage of 34, over a scratch that is gone. So the
-    # success forgets it. A failed snapshot keeps it: that is the lost-response
-    # case, whose Worker still holds the tree it packed.
+    # A periodic snapshot of the running server published 33 and kept the scratch. The
+    # stop's final snapshot publishes 34 from base 33, and the Worker deletes the
+    # scratch, so it declares nothing. The store's stamp records that base, and the
+    # same-Worker skip would take the entry of 33 for the lineage of 34, over a scratch
+    # that is gone. So the success forgets it. A failed snapshot keeps it: that is the
+    # lost-response case, whose Worker still holds the tree it packed.
     worker_uuid, server_uuid = uuid.uuid4(), uuid.uuid4()
     registry = InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT)
     registry.register(make_worker(worker_id=str(worker_uuid), at=_T0))
@@ -1478,10 +1494,9 @@ async def test_a_successful_snapshot_that_declares_nothing_forgets_the_held_entr
 
 
 async def test_a_declaration_on_a_non_snapshot_command_is_not_recorded() -> None:
-    # Only a snapshot outcome may refresh the inventory. Every other dispatch
-    # shares the same _to_outcome plumbing, so the record must be attached to the
-    # snapshot call rather than to the generic dispatch path — otherwise a future
-    # command that happens to carry the field would silently widen the gate.
+    # Only a snapshot outcome may refresh the inventory. Every other dispatch shares the
+    # same _to_outcome plumbing, so the record must be attached to the snapshot call
+    # rather than to the generic dispatch path.
     worker_uuid, server_uuid = uuid.uuid4(), uuid.uuid4()
     registry = InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT)
     registry.register(make_worker(worker_id=str(worker_uuid), at=_T0))

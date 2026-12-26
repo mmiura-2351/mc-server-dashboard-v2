@@ -1,29 +1,25 @@
 """No interleaving of a revocation and a refresh may leave a session alive.
 
-A refresh rotated server-side whose response is still in flight when the browser
-logs out with the old cookie used to leave its successor valid; the late
-``Set-Cookie`` then installed it over the next user's cookie (#3249). Logout now
-revokes the presented token's whole rotation chain. The same race hit every
-revocation meant to end sessions a rotation may be extending -- the bulk
-revocations of a password change, deactivation, account deletion, theft response
-or "revoke all other sessions", and the superseded cookie of a both-transports
-logout (#3251). Each of them serializes with rotation on the owner's session
-lock, so every successor -- committed, or still being minted -- dies with the
-session. So do the last three paths that create or end a session (#3254): the
-single-session revoke ends the session's whole chain, the superseded cookie of a
-both-transports refresh has its chain revoked as logout's does, and a login
-re-checks the password and the active flag under the lock, so a password change,
-deactivation or deletion either sees its new session or refuses it.
+Were a logout to revoke only the presented token, a refresh rotated server-side whose
+response is still in flight would leave its successor valid, and the late ``Set-Cookie``
+would install it over the next user's cookie. So logout revokes the presented token's
+whole rotation chain. The same race threatens every other path that ends sessions a
+rotation may be extending: the bulk revocations of a password change, deactivation,
+account deletion, theft response or "revoke all other sessions", the single-session
+revoke, and the superseded cookie of a both-transports logout or refresh. Each of them
+serializes with rotation on the owner's session lock, so every successor, committed or
+still being minted, dies with the session. A login re-checks the password and the active
+flag under the same lock, so a password change, deactivation or deletion either sees its
+new session or refuses it.
 
-Each test pauses one use case before it commits -- after it has read the token
-it acts on and written what it decided -- then starts the other on its own
+Each test pauses one use case before it commits, after it has read the token
+it acts on and written what it decided, then starts the other on its own
 connection, waits until it has either committed or blocked on a lock, and only
 then resumes the paused one. The interleaving is therefore explicit, not timed.
 Afterwards no token of the chain may refresh.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (a real PostgreSQL); skipped
-otherwise (TESTING.md Section 5), mirroring
-``test_identity_admin_invariant_races.py``.
+otherwise (TESTING.md Section 5).
 """
 
 from __future__ import annotations
@@ -160,9 +156,9 @@ class _PausingRefreshTokenRepository(SqlAlchemyRefreshTokenRepository):
         await self._pause.hold()
 
     async def revoke_all_for_user(
-        self, user_id: UserId, *, revoked_at: dt.datetime
+        self, user_id: UserId, *, revoked_at: dt.datetime, reason: str
     ) -> None:
-        await super().revoke_all_for_user(user_id, revoked_at=revoked_at)
+        await super().revoke_all_for_user(user_id, revoked_at=revoked_at, reason=reason)
         await self._pause.hold()
 
     async def revoke_all_for_user_except(
@@ -386,7 +382,7 @@ async def test_logout_racing_a_paused_rotation_revokes_its_successor(
 
     assert logout_outcome is None
     assert await _active_secrets(engine, user) == {_OTHER_DEVICE}
-    # The successor the rotation delivered -- the late Set-Cookie -- is refused.
+    # The successor the rotation delivered, the late Set-Cookie, is refused.
     assert isinstance(pair, TokenPair)
     with pytest.raises(InvalidRefreshTokenError):
         await _refresh(SqlAlchemyUnitOfWork(create_session_factory(engine)))(
@@ -417,7 +413,7 @@ async def test_rotation_racing_a_paused_logout_mints_no_live_successor(
 
 
 async def _assert_refused(engine: AsyncEngine, outcome: object) -> None:
-    """The pair a rotation delivered -- the late ``Set-Cookie`` -- cannot refresh."""
+    """The pair a rotation delivered, the late ``Set-Cookie``, cannot refresh."""
 
     assert isinstance(outcome, TokenPair)
     with pytest.raises(InvalidRefreshTokenError):
@@ -427,6 +423,17 @@ async def _assert_refused(engine: AsyncEngine, outcome: object) -> None:
 
 
 _Revocation = Callable[[SqlAlchemyUnitOfWork, UserId], Coroutine[Any, Any, object]]
+
+
+# The session a password change starts for the client that made it.
+_CHANGED = "changed"
+
+
+class _ChangeTokens(FakeTokenService):
+    def issue_refresh_token(self) -> IssuedRefreshToken:
+        return IssuedRefreshToken(
+            secret=_CHANGED, token_hash=self.hash_refresh_token(_CHANGED)
+        )
 
 
 async def _change_password(uow: SqlAlchemyUnitOfWork, user: UserId) -> None:
@@ -442,7 +449,12 @@ async def _change_password(uow: SqlAlchemyUnitOfWork, user: UserId) -> None:
         common_passwords=frozenset(),
     )
     await ChangePassword(
-        uow=uow, hasher=StubHasher(), clock=FakeClock(_NOW), policy=policy
+        uow=uow,
+        hasher=StubHasher(),
+        clock=FakeClock(_NOW),
+        policy=policy,
+        tokens=_ChangeTokens(),
+        refresh_ttl=_REFRESH_TTL,
     )(user_id=user, current_password="Wm7!qz#Lp2vT", new_password="Np4@xZ#Lq9wR")
 
 
@@ -468,9 +480,9 @@ async def _revoke_other_sessions(uow: SqlAlchemyUnitOfWork, user: UserId) -> Non
     )(user_id=user, current_refresh_token=_OTHER_DEVICE)
 
 
-# (revocation, the sessions it spares).
+# (revocation, the sessions it spares or starts).
 _REVOCATIONS: list[tuple[_Revocation, set[str]]] = [
-    (_change_password, set()),
+    (_change_password, {_CHANGED}),
     (_deactivate, set()),
     (_admin_delete, set()),
     (_theft_response, set()),
@@ -484,7 +496,7 @@ _REVOCATION_IDS = [
     "revoke-other-sessions",
 ]
 # ``old`` refreshed is a grace-window reuse: it mints a successor without
-# revoking -- or row-locking -- anything.
+# revoking, or row-locking, anything.
 _REFRESHED = ["current", "old"]
 _REFRESHED_IDS = ["active-token", "graced-refresh"]
 
@@ -496,7 +508,7 @@ async def test_bulk_revocation_racing_a_paused_rotation_revokes_its_successor(
 ) -> None:
     # The rotation is about to mint its successor when the revocation starts.
     # Had the revocation not waited for it, its UPDATE would have chosen its rows
-    # before the successor was committed (#3251).
+    # before the successor was committed.
     user = await _seed(engine)
 
     async def rotate(uow: SqlAlchemyUnitOfWork) -> object:
@@ -519,7 +531,7 @@ async def test_rotation_racing_a_paused_bulk_revocation_mints_no_live_successor(
     # The revocation has revoked the user's tokens but not committed when the
     # refresh starts. Had the refresh not waited for it, it would have read the
     # presented token as it was before and minted a successor the revocation
-    # never saw (#3251).
+    # never saw.
     user = await _seed(engine)
 
     async def revocation(uow: SqlAlchemyUnitOfWork) -> object:
@@ -573,7 +585,7 @@ async def test_both_transports_logout_racing_a_paused_rotation_of_the_cookie(
 ) -> None:
     # The cookie's session is being rotated when a logout carrying another token
     # in its body supersedes the cookie. Revoking only the cookie token would
-    # leave the successor of its chain alive (#3251).
+    # leave the successor of its chain alive.
     user = await _seed(engine)
     await _seed_stranger(engine)
 
@@ -597,7 +609,7 @@ async def test_rotation_of_the_cookie_racing_a_paused_both_transports_logout(
 ) -> None:
     # The logout has locked both sessions and revoked the body token's when the
     # cookie's session is refreshed. Had the refresh not waited for it, it would
-    # have minted a successor of the superseded cookie's chain (#3251).
+    # have minted a successor of the superseded cookie's chain.
     user = await _seed(engine)
     await _seed_stranger(engine)
 
@@ -628,8 +640,8 @@ async def test_single_session_revoke_racing_a_paused_rotation_ends_the_session(
     engine: AsyncEngine, refreshed: str
 ) -> None:
     # The session listed with ``current`` is being rotated when the user revokes
-    # it. Revoking only the listed row would either miss it -- rotated meanwhile,
-    # a 404 -- or leave the successor alive (#3254).
+    # it. Revoking only the listed row would either miss it (rotated meanwhile,
+    # a 404) or leave the successor alive.
     user = await _seed(engine)
     session_id = await _session_id(engine, "current")
 
@@ -652,10 +664,9 @@ async def test_single_session_revoke_racing_a_paused_rotation_ends_the_session(
 async def test_rotation_racing_a_paused_single_session_revoke_mints_no_successor(
     engine: AsyncEngine, refreshed: str
 ) -> None:
-    # The revoke has ended the session but not committed when it is refreshed.
-    # Had the refresh not waited for it, it would have overwritten the
-    # revocation with its rotation, or graced the predecessor, and minted a live
-    # successor (#3254).
+    # The revoke has ended the session but not committed when it is refreshed. Had the
+    # refresh not waited for it, it would have overwritten the revocation with its
+    # rotation, or graced the predecessor, and minted a live successor.
     user = await _seed(engine)
     session_id = await _session_id(engine, "current")
 
@@ -681,7 +692,7 @@ async def test_single_session_revoke_racing_a_refresh_across_the_expiry_ends_it(
     # The session's only token expires between the two requests' clock reads:
     # the refresh read its clock a second before, the revoke a second after. The
     # revoke finds no active session, so it answers 404 unless the refresh minted
-    # one first, but either way the session ends (#4829).
+    # one first, but either way the session ends.
     user = make_user()
     chain = RotationChainId.new()
     expires_at = _NOW + dt.timedelta(seconds=1)
@@ -742,19 +753,24 @@ async def _sign_in(uow: SqlAlchemyUnitOfWork) -> object:
 
 # The revocations that end every session because the credentials behind them
 # stopped holding.
-_CREDENTIAL_REVOCATIONS = [_change_password, _deactivate, _admin_delete]
+# With each, the sessions it starts.
+_CREDENTIAL_REVOCATIONS: list[tuple[_Revocation, set[str]]] = [
+    (_change_password, {_CHANGED}),
+    (_deactivate, set()),
+    (_admin_delete, set()),
+]
 _CREDENTIAL_REVOCATION_IDS = ["change-password", "deactivate", "admin-delete"]
 
 
 @pytest.mark.parametrize(
-    "revoke", _CREDENTIAL_REVOCATIONS, ids=_CREDENTIAL_REVOCATION_IDS
+    ("revoke", "started"), _CREDENTIAL_REVOCATIONS, ids=_CREDENTIAL_REVOCATION_IDS
 )
 async def test_revocation_racing_a_paused_login_revokes_its_session(
-    engine: AsyncEngine, revoke: _Revocation
+    engine: AsyncEngine, revoke: _Revocation, started: set[str]
 ) -> None:
     # The login has checked the credentials and is about to store its session
     # when the revocation starts. Had the revocation not waited for it, it would
-    # have revoked the user's sessions before the new one was committed (#3254).
+    # have revoked the user's sessions before the new one was committed.
     user = await _seed(engine)
 
     async def revocation(uow: SqlAlchemyUnitOfWork) -> object:
@@ -763,20 +779,20 @@ async def test_revocation_racing_a_paused_login_revokes_its_session(
     signed_in, _ = await _interleave(engine, _sign_in, revocation)
 
     assert isinstance(signed_in, LoginResult)
-    assert await _active_secrets(engine, user) == set()
+    assert await _active_secrets(engine, user) == started
     await _assert_refused(engine, signed_in.pair)
 
 
 @pytest.mark.parametrize(
-    "revoke", _CREDENTIAL_REVOCATIONS, ids=_CREDENTIAL_REVOCATION_IDS
+    ("revoke", "started"), _CREDENTIAL_REVOCATIONS, ids=_CREDENTIAL_REVOCATION_IDS
 )
 async def test_login_racing_a_paused_revocation_is_refused(
-    engine: AsyncEngine, revoke: _Revocation
+    engine: AsyncEngine, revoke: _Revocation, started: set[str]
 ) -> None:
     # The revocation has changed the user and revoked their sessions but not
     # committed when the login checks the old credentials. Had the login not
     # waited for it and re-checked them, it would have stored a session the
-    # revocation never saw (#3254).
+    # revocation never saw.
     user = await _seed(engine)
 
     async def revocation(uow: SqlAlchemyUnitOfWork) -> object:
@@ -785,7 +801,7 @@ async def test_login_racing_a_paused_revocation_is_refused(
     _, login_outcome = await _interleave(engine, revocation, _sign_in)
 
     assert isinstance(login_outcome, InvalidCredentialsError)
-    assert await _active_secrets(engine, user) == set()
+    assert await _active_secrets(engine, user) == started
 
 
 # (the both-transports refresh's body token, the seeded user's sessions it
@@ -809,9 +825,9 @@ async def test_both_transports_refresh_racing_a_paused_rotation_of_the_cookie(
     engine: AsyncEngine, body: str, spared: set[str], refreshed: str
 ) -> None:
     # The cookie's session is being rotated when a refresh carrying another token
-    # in its body supersedes the cookie. Revoking only the cookie token -- which
-    # the rotation has already retired -- would leave the successor of its chain
-    # alive (#3254).
+    # in its body supersedes the cookie. Revoking only the cookie token, which
+    # the rotation has already retired, would leave the successor of its chain
+    # alive.
     user = await _seed(engine)
     await _seed_stranger(engine)
 
@@ -836,7 +852,7 @@ async def test_rotation_of_the_cookie_racing_a_paused_both_transports_refresh(
     # The both-transports refresh holds both sessions' locks when the cookie's
     # session is refreshed. Had it revoked only the cookie token, a graced
     # predecessor of the cookie's chain would mint a live successor once it
-    # waited (#3254).
+    # waited.
     user = await _seed(engine)
     await _seed_stranger(engine)
 

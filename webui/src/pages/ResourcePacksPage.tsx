@@ -1,5 +1,5 @@
 /**
- * Resource pack library management page (issue #1178).
+ * Resource pack library management page.
  *
  * Lists all resource packs, with upload (multipart), download (authenticated
  * blob), and delete (typed-confirm) actions. Available to all authenticated
@@ -11,6 +11,7 @@ import { useState } from "react";
 import {
   ApiError,
   api,
+  CREDENTIAL_REQUIRED_FOR_BODY,
   isUploadAbortError,
   postFormWithProgress,
 } from "../api/client.ts";
@@ -22,48 +23,51 @@ import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
 import { FilePicker } from "../components/FilePicker.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { useToast } from "../components/Toast.tsx";
-import { UploadProgress } from "../components/UploadProgress.tsx";
-import { useUploadProgress } from "../components/useUploadProgress.ts";
+import { UploadProgressList } from "../components/UploadProgress.tsx";
+import { trackUpload } from "../components/useUploadProgress.ts";
 import { formatDateTime, humanizeBytes, shortId } from "../format.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
+import { refusedByProxy } from "./unanswered.ts";
 
 type ResourcePackResponse = components["schemas"]["ResourcePackResponse"];
 
 const PACKS_KEY = ["resource-packs"] as const;
 
-/**
- * True for the 503 `storage_unavailable` an upload or a download answers while
- * the object store is down (issues #2455, #2458). Neither creates a pack, so
- * the operator's move is to try again — which the generic "could not…" toast
- * does not say. A delete never answers it: the API removes the pack
- * first and treats the stored file's cleanup as best-effort.
- */
-function isStorageUnavailable(error: unknown): boolean {
-  return error instanceof ApiError && error.reason === "storage_unavailable";
-}
+// The refusals that name their cause, by reason. Anything else says only which
+// action failed.
+const REASON_KEY: Record<string, TranslationKey> = {
+  // The object store is down. An upload or a download creates no pack, so
+  // trying again is the remedy. A delete never answers it: the API removes the
+  // pack first and treats the stored file's cleanup as best-effort.
+  storage_unavailable: "resourcePacks.error.storageUnavailable",
+  // The file's name, not its content: renaming the file is the remedy.
+  invalid_filename: "resourcePacks.error.invalidFilename",
+  filename_not_zip: "resourcePacks.error.notZip",
+  invalid_resource_pack: "resourcePacks.error.invalidPack",
+  // The name typed in the dialog.
+  invalid_display_name: "resourcePacks.error.invalidDisplayName",
+  upload_busy: "resourcePacks.error.uploadBusy",
+  insufficient_storage: "common.insufficientStorage",
+  // The storage backend keeps no packs at all.
+  resource_pack_store_unavailable: "resourcePacks.error.noStore",
+  // A lapsed session the client's one refresh could not mend.
+  [CREDENTIAL_REQUIRED_FOR_BODY]: "login.sessionExpired",
+  resource_pack_in_use: "resourcePacks.error.inUse",
+  not_found: "resourcePacks.error.gone",
+};
 
-/**
- * The toast for a failed upload. A 422 `invalid_filename` is the file's name,
- * not its content (issue #3907): the pack cannot be stored under that name, so
- * renaming the file is the remedy, which the generic toast does not say. A 422
- * `invalid_display_name` is the name typed in the dialog (issue #3922).
- */
-function uploadErrorKey(error: unknown): TranslationKey {
-  if (isStorageUnavailable(error)) {
-    return "resourcePacks.error.storageUnavailable";
+function errorKey(error: unknown, fallback: TranslationKey): TranslationKey {
+  if (!(error instanceof ApiError)) {
+    return fallback;
   }
-  if (error instanceof ApiError && error.reason === "invalid_filename") {
-    return "resourcePacks.error.invalidFilename";
+  if (refusedByProxy(error.status, error.reason)) {
+    return "common.uploadRefusedByProxy";
   }
-  if (error instanceof ApiError && error.reason === "invalid_display_name") {
-    return "resourcePacks.error.invalidDisplayName";
-  }
-  if (error instanceof ApiError && error.reason === "upload_busy") {
-    return "resourcePacks.error.uploadBusy";
-  }
-  return "resourcePacks.error.uploadFailed";
+  return error.reason !== undefined
+    ? (REASON_KEY[error.reason] ?? fallback)
+    : fallback;
 }
 
 export function ResourcePacksPage() {
@@ -89,6 +93,16 @@ export function ResourcePacksPage() {
     queryClient.invalidateQueries({ queryKey: PACKS_KEY });
   };
 
+  // A delete or download of a pack another user may have deleted, which leaves
+  // the list once it is read again.
+  const onPackError = (error: unknown, fallback: TranslationKey) => {
+    if (onForbidden(error)) return;
+    if (error instanceof ApiError && error.reason === "not_found") {
+      refresh();
+    }
+    showToast(t(errorKey(error, fallback)), "error");
+  };
+
   const remove = useMutation({
     mutationFn: (pack: ResourcePackResponse) =>
       api.delete(
@@ -100,17 +114,7 @@ export function ResourcePacksPage() {
       showToast(t("resourcePacks.deleted"), "success");
       refresh();
     },
-    onError: (error) => {
-      if (onForbidden(error)) return;
-      if (
-        error instanceof ApiError &&
-        error.reason === "resource_pack_in_use"
-      ) {
-        showToast(t("resourcePacks.error.inUse"), "error");
-      } else {
-        showToast(t("resourcePacks.error.deleteFailed"), "error");
-      }
-    },
+    onError: (error) => onPackError(error, "resourcePacks.error.deleteFailed"),
   });
 
   const download = useMutation({
@@ -121,17 +125,8 @@ export function ResourcePacksPage() {
         }),
         pack.filename,
       ),
-    onError: (error) => {
-      if (onForbidden(error)) return;
-      showToast(
-        t(
-          isStorageUnavailable(error)
-            ? "resourcePacks.error.storageUnavailable"
-            : "resourcePacks.error.downloadFailed",
-        ),
-        "error",
-      );
-    },
+    onError: (error) =>
+      onPackError(error, "resourcePacks.error.downloadFailed"),
   });
 
   function canDelete(pack: ResourcePackResponse): boolean {
@@ -162,7 +157,7 @@ export function ResourcePacksPage() {
         </p>
       ) : /* Error only when there is nothing to show (initial load failed).
            A failed background refetch retains `data`, so the cached page
-           keeps rendering through transient API blips (#1805). */
+           keeps rendering through transient API blips. */
       listState.kind === "error" ? (
         <p className="field-error" role="alert">
           {t("resourcePacks.loadError")}
@@ -264,30 +259,26 @@ function UploadDialog({
   const onForbidden = useOnForbidden();
   const [displayName, setDisplayName] = useState("");
   const [file, setFile] = useState<File | null>(null);
-  const progress = useUploadProgress();
 
   const upload = useMutation({
     mutationFn: ({ name, f }: { name: string; f: File }) => {
       const form = new FormData();
       form.append("display_name", name);
       form.append("file", f);
-      const signal = progress.start(f.size);
-      return postFormWithProgress(
-        "/api/resource-packs",
-        form,
-        progress.onProgress,
-        signal,
+      return trackUpload(f, (onProgress, signal) =>
+        postFormWithProgress("/api/resource-packs", form, onProgress, signal),
       );
     },
     onSuccess: () => {
-      progress.reset();
       onSuccess();
     },
     onError: (error) => {
-      progress.reset();
       if (isUploadAbortError(error)) return;
       if (onForbidden(error)) return;
-      showToast(t(uploadErrorKey(error)), "error");
+      showToast(
+        t(errorKey(error, "resourcePacks.error.uploadFailed")),
+        "error",
+      );
     },
   });
 
@@ -341,15 +332,7 @@ function UploadDialog({
         file={file}
         onSelect={setFile}
       />
-      {progress.active && (
-        <UploadProgress
-          loaded={progress.loaded}
-          total={progress.total}
-          percent={progress.percent}
-          elapsedMs={progress.elapsedMs}
-          onCancel={progress.cancel}
-        />
-      )}
+      <UploadProgressList />
     </Modal>
   );
 }

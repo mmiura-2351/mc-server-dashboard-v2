@@ -1,4 +1,4 @@
-"""The fs adapter's wait for a fence on the event loop is bounded (issue #3948).
+"""The fs adapter's wait for a fence on the event loop is bounded.
 
 The fs per-server lock is a thread lock, so a commit, a restore or a prune runs
 its caller's fence on the event loop while the worker thread that holds the lock

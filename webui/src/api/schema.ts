@@ -30,7 +30,7 @@ export interface paths {
         };
         /**
          * Admin List Servers
-         * @description List a community's servers for a platform admin, member or not (#3275).
+         * @description List a community's servers for a platform admin, member or not.
          *
          *     A read, so it records no audit event, like the other admin reads.
          */
@@ -55,7 +55,7 @@ export interface paths {
         post?: never;
         /**
          * Admin Delete Server
-         * @description Delete a community's server for a platform admin, member or not (#3275).
+         * @description Delete a community's server for a platform admin, member or not.
          *
          *     The member route's ``DeleteServer``, so the at-rest check and the storage
          *     retention of STORAGE.md Section 2.1 apply unchanged; recorded as
@@ -78,7 +78,7 @@ export interface paths {
         put?: never;
         /**
          * Admin Clear Torn Working Set
-         * @description Clear the mark that holds a server whose working set is torn (#3204).
+         * @description Clear the mark that holds a server whose working set is torn.
          *
          *     For a platform admin, member or not, once the set is recovered (STORAGE.md
          *     Section 4.7). Idempotent; recorded as ``server:admin_clear_torn_working_set``.
@@ -101,7 +101,7 @@ export interface paths {
         put?: never;
         /**
          * Admin Stop Server
-         * @description Stop a community's server for a platform admin, member or not (#3275).
+         * @description Stop a community's server for a platform admin, member or not.
          *
          *     The member route's graceful stop, with its answers and its stop budget: one
          *     server per request, recorded as ``server:admin_stop``.
@@ -122,7 +122,7 @@ export interface paths {
         };
         /**
          * Admin Server Statistics
-         * @description Count the servers observed running, in every community (#4805).
+         * @description Count the servers observed running, in every community.
          *
          *     A read, so it records no audit event, like the other admin reads.
          */
@@ -315,7 +315,7 @@ export interface paths {
         };
         /**
          * Global Backup Statistics
-         * @description Platform-wide backup usage (platform-admin axis, issue #281).
+         * @description Platform-wide backup usage (platform-admin axis).
          *
          *     The smallest honest global shape: total count, summed known bytes, the
          *     NULL-size (unknown) count, and the newest/oldest timestamps across the whole
@@ -603,7 +603,7 @@ export interface paths {
         };
         /**
          * Get Modpack Project
-         * @description A modpack project on Modrinth and every version of it (server:create, #4987).
+         * @description A modpack project on Modrinth and every version of it (server:create).
          *
          *     Each version carries its ``loaders`` and ``game_versions``. A version none
          *     of whose loaders is Fabric or Forge, the loaders a pack can make a server
@@ -630,7 +630,7 @@ export interface paths {
         };
         /**
          * Search Modpacks
-         * @description Search Modrinth for modpacks to create a server from (server:create, #4987).
+         * @description Search Modrinth for modpacks to create a server from (server:create).
          *
          *     The hits are modpack projects with a version for Fabric or Forge, the
          *     loaders a pack can make a server of. A ``q`` over 256 characters is a 422
@@ -720,14 +720,19 @@ export interface paths {
          * Create Server
          * @description Create a server in the community.
          *
-         *     **A name is at most 100 characters (issue #3915).** They are counted as code
-         *     points, once the name is trimmed. A longer name is 422
-         *     ``invalid_server_name``, the reason the rest of the server-name rule gives.
+         *     **A name is at most 100 characters.** They are counted as code points, once the name
+         *     is trimmed. A longer name is 422 ``invalid_server_name``, the reason the rest of the
+         *     server-name rule gives.
          *
-         *     **A null config (issue #3063).** ``config`` is ``{}`` when left out, and
-         *     whatever is sent is checked as the blob, so ``"config": null`` is refused
-         *     with 422 ``config_invalid_shape``. The update PATCH reads the same ``null``
-         *     as ``config`` left out (DATABASE.md Section 7).
+         *     **A null config.** ``config`` is ``{}`` when left out, and whatever is sent is
+         *     checked as the blob, so ``"config": null`` is refused with 422
+         *     ``config_invalid_shape``. The update PATCH reads the same ``null`` as ``config``
+         *     left out (DATABASE.md Section 7).
+         *
+         *     **Platform keys.** A ``config`` that carries a ``server.properties`` key the
+         *     platform manages (``server-port``, ``enable-rcon``, ``rcon.port``,
+         *     ``rcon.password`` and the four resource-pack keys) is 422 ``platform_managed_key``
+         *     with the key in the ``key`` member, before the server is created.
          */
         post: operations["create_server_api_communities__community_id__servers_post"];
         delete?: never;
@@ -748,181 +753,162 @@ export interface paths {
         /**
          * Import Server
          * @description Import a whole server from a ZIP export, or from a ZIP of a server folder
-         *     or a world (server:create, issues #274, #4988).
+         *     or a world (server:create).
          *
-         *     Multipart: the ``file`` is the zip; ``name`` comes from the request (the
-         *     name is NOT taken from the metadata, so the usual uniqueness 409 applies). The
-         *     archive's ``export_metadata.json`` is parsed and validated (wrong/missing format
-         *     or malformed -> 422 ``invalid_export_metadata``; the server_type/version run the
-         *     SAME create-path validator). A row is created with an auto-assigned game port
-         *     (#243); ``accept_eula`` is never implied. The archive contents then publish as
-         *     the initial working set through the hardened extraction (zip-slip / size / entry
-         *     caps -> 413 / 422). A publish failure after the row commits is 503
-         *     ``seed_failed``: the row cannot start, as its working set is only what was
-         *     written (issue #4065); delete it and import again. The 503 carries a
-         *     ``server_id`` only while the row still exists: once the import's lifecycle
-         *     lock is lost, a delete can remove the server, which leaves nothing to delete
-         *     (issue #4416).
+         *     Multipart: the ``file`` is the zip; ``name`` comes from the request (the name is NOT
+         *     taken from the metadata, so the usual uniqueness 409 applies). The archive's
+         *     ``export_metadata.json`` is parsed and validated (wrong/missing format or malformed
+         *     -> 422 ``invalid_export_metadata``; the server_type/version run the SAME create-path
+         *     validator). A row is created with an auto-assigned game port; ``accept_eula`` is
+         *     never implied. The archive contents then publish as the initial working set through
+         *     the hardened extraction (zip-slip / size / entry caps -> 413 / 422). A publish
+         *     failure after the row commits is 503 ``seed_failed``: the row cannot start, as its
+         *     working set is only what was written; delete it and import again. One whose Geyser
+         *     finds no free Bedrock port is 503 ``bedrock_port_range_exhausted``, with the row
+         *     left the same way: free a port before importing again. The 503 carries a
+         *     ``server_id`` only while the row still exists: once the import's lifecycle lock is
+         *     lost, a delete can remove the server, which leaves nothing to delete.
          *
-         *     **Where the server is in the archive (issue #4988).** It is read from R:
-         *     the archive's root, or its single top-level directory when the root holds
-         *     no file and exactly one directory other than ``__MACOSX`` (a directory
-         *     entry counts). Members outside R are left out, and every member below it is
-         *     written at its path relative to R. The descriptor is the
-         *     ``export_metadata.json`` at R, so an export extracted and zipped again
-         *     inside a folder still imports as an export, and is never written.
+         *     **Where the server is in the archive.** It is read from R: the archive's root, or
+         *     its single top-level directory when the root holds no file and exactly one directory
+         *     other than ``__MACOSX`` (a directory entry counts). Members outside R are left out,
+         *     and every member below it is written at its path relative to R. The descriptor is
+         *     the ``export_metadata.json`` at R, so an export extracted and zipped again inside a
+         *     folder still imports as an export, and is never written.
          *
-         *     **An archive with no descriptor (issue #4988).** It is a server folder or a
-         *     world from elsewhere, and the optional ``server_type`` and ``mc_version``
-         *     fields name what it is: the edition is ``java``, and both pass the create's
-         *     validators (422 ``invalid_server_type``, 422 ``unknown_version``, 503
-         *     ``catalog_unavailable``). A field left out is detected from the archive,
-         *     and passes the same validators: the type from the names of a server
-         *     folder's files below R (forge, fabric or paper by the files their
-         *     installers or first start write, vanilla with no jar in ``mods/`` or
-         *     ``plugins/``; a world, and a NeoForge or Quilt folder, give none), and the
-         *     version from ``Data.Version.Name`` in the ``level.dat`` of the world
-         *     ``level-name`` names (``world`` without one), read within bounds: 16 MiB,
-         *     512 levels of nesting and 1,000,000 tags. A field sent is used as it is.
-         *     One neither sent nor detected is 422 ``missing_server_type`` or 422
-         *     ``missing_mc_version``. An archive with a descriptor sent with either field
-         *     is 422 ``descriptor_present``: the descriptor names them. With
-         *     ``server.properties`` at R it is a server folder, written as it is; else
-         *     with ``level.dat`` at R a world, each member written under ``world/``, the
-         *     default ``level-name``; else 422 ``unrecognized_archive_layout``. Either
-         *     way a root ``__MACOSX/`` is left out. The server.properties gets this
-         *     server's port and RCON keys as an export's does, and a world gets one that
-         *     holds only the platform keys. Each ``.jar`` or ``.jar.disabled`` directly in
-         *     the type's content directory gets a plugin row from its own bytes, as a
-         *     backup restore gives one, and one over 512 MiB, the plugin upload's cap, is
-         *     413 ``file_too_large``. An empty field is taken as an absent one. Each of
-         *     these is refused before the row is created. The answers come in this
-         *     order: an archive that does not read, the descriptor and the fields, the
-         *     layout, the type, every member, then the version, which is read from the
-         *     members once they are judged.
+         *     **An archive with no descriptor.** It is a server folder or a world from elsewhere,
+         *     and the optional ``server_type`` and ``mc_version`` fields name what it is: the
+         *     edition is ``java``, and both pass the create's validators (422
+         *     ``invalid_server_type``, 422 ``unknown_version``, 503 ``catalog_unavailable``). A
+         *     field left out is detected from the archive, and passes the same validators: the
+         *     type from the names of a server folder's files below R (forge, fabric or paper by
+         *     the files their installers or first start write, vanilla with no jar in ``mods/`` or
+         *     ``plugins/``; a world, and a NeoForge or Quilt folder, give none), and the version
+         *     from ``Data.Version.Name`` in the ``level.dat`` of the world ``level-name`` names
+         *     (``world`` without one), read within bounds: 16 MiB, 512 levels of nesting and
+         *     1,000,000 tags. A field sent is used as it is. One neither sent nor detected is 422
+         *     ``missing_server_type`` or 422 ``missing_mc_version``. An archive with a descriptor
+         *     sent with either field is 422 ``descriptor_present``: the descriptor names them.
+         *     With ``server.properties`` at R it is a server folder, written as it is; else with
+         *     ``level.dat`` at R a world, each member written under ``world/``, the default
+         *     ``level-name``; else 422 ``unrecognized_archive_layout``. Either way a root
+         *     ``__MACOSX/`` is left out. The server.properties gets this server's port and RCON
+         *     keys as an export's does, and a world gets one that holds only the platform keys.
+         *     Each ``.jar`` or ``.jar.disabled`` directly in the type's content directory gets a
+         *     plugin row from its own bytes, as a backup restore gives one, and one over 512 MiB,
+         *     the plugin upload's cap, is 413 ``file_too_large``. An empty field is taken as an
+         *     absent one. Each of these is refused before the row is created. The answers come in
+         *     this order: an archive that does not read, the descriptor and the fields, the
+         *     layout, the type, every member, then the version, which is read from the members
+         *     once they are judged.
          *
-         *     **The caps (issue #4988).** An archive whose members decompress to more than
-         *     8 GiB in all, the size a backup is held to, or that holds more than 10,000
-         *     members, directories and ``export_metadata.json`` included, is 413
-         *     ``file_too_large``, refused before the row is created. So is a file part over
-         *     8,618,803,200 bytes, which is what the export writes of a working set at both
-         *     caps whose data deflate cannot shrink: 8 GiB, plus 8 MiB, plus 2 KiB for each
-         *     member. The request body limit is that plus 1 MiB of multipart envelope. A
-         *     zip directory larger than 10,000 members' (2 KiB each) is refused the same
-         *     way, before the archive is opened, and so is a root ``server.properties``
-         *     over 4 MiB, the most the Worker reads, or one the platform keys would take
-         *     over 4 MiB, as the import and the server's first start write them (issue
-         *     #5115).
+         *     **The caps.** An archive whose members decompress to more than 8 GiB in all, the
+         *     size a backup is held to, or that holds more than 10,000 members, directories and
+         *     ``export_metadata.json`` included, is 413 ``file_too_large``, refused before the row
+         *     is created. So is a file part over 8,618,803,200 bytes, which is what the export
+         *     writes of a working set at both caps whose data deflate cannot shrink: 8 GiB, plus 8
+         *     MiB, plus 2 KiB for each member. The request body limit is that plus 1 MiB of
+         *     multipart envelope. A zip directory larger than 10,000 members' (2 KiB each) is
+         *     refused the same way, before the archive is opened, and so is a root
+         *     ``server.properties`` over 4 MiB, the most the Worker reads, or one the platform
+         *     keys would take over 4 MiB, as the import and the server's first start write them.
          *
-         *     **The source's settings (issue #4988).** The metadata's ``config`` and
-         *     ``backup_retention`` become the new server's; an archive without them gets
-         *     this deployment's defaults. A ``config`` that is not an object, breaks the
-         *     bounds a create's is held to (64 KiB, 8 levels, no ``null``, finite
-         *     numbers) or carries a NUL or a lone surrogate, and a ``backup_retention``
-         *     that is no retention policy, are 422 ``invalid_export_metadata``, refused
-         *     before the row is created. The keys only a start writes
-         *     (``resolved_jar_sha256``, ``resolved_jar_source``,
-         *     ``delivered_jar_sha256``) are dropped, as a create drops them. A value a
-         *     create would refuse with 422 -- ``backup_interval_hours``, and a
-         *     ``snapshot_interval_seconds``, ``memory_limit_mb`` or ``cpu_millis`` of a
-         *     bad shape or out of range, such as a memory limit over this deployment's
-         *     ``memory_limit.max_mb`` -- is dropped instead, with a ``WARNING`` naming
-         *     the key, and this deployment's default applies. So is a
-         *     ``backup_retention`` with a count over 10,000, which leaves no policy.
+         *     **The source's settings.** The metadata's ``config`` and ``backup_retention`` become
+         *     the new server's; an archive without them gets this deployment's defaults. A
+         *     ``config`` that is not an object, breaks the bounds a create's is held to (64 KiB, 8
+         *     levels, no ``null``, finite numbers) or carries a NUL or a lone surrogate, and a
+         *     ``backup_retention`` that is no retention policy, are 422
+         *     ``invalid_export_metadata``, refused before the row is created. The keys only a
+         *     start writes (``resolved_jar_sha256``, ``resolved_jar_source``,
+         *     ``delivered_jar_sha256``) are dropped, as a create drops them. A value a create
+         *     would refuse with 422 -- ``backup_interval_hours``, and a
+         *     ``snapshot_interval_seconds``, ``memory_limit_mb`` or ``cpu_millis`` of a bad shape
+         *     or out of range, such as a memory limit over this deployment's
+         *     ``memory_limit.max_mb`` -- is dropped instead, with a ``WARNING`` naming the key,
+         *     and this deployment's default applies. So is a ``backup_retention`` with a count
+         *     over 10,000, which leaves no policy.
          *
-         *     **The source's schedules (issue #4988).** Each of the metadata's
-         *     ``schedules`` becomes one of the new server's, created **disabled**, so the
-         *     copy runs nothing on the source's timetable until someone enables it. Each
-         *     is held to every rule a schedule create holds its request to: the cadence,
-         *     the cron expression in its timezone, the action and its payload, the
-         *     name's length, and no two with one name. An entry that fails, or more than
-         *     1,000 entries, is 422 ``invalid_export_metadata``, refused before the row is
-         *     created. The schedules are added in the transaction that adds the row, so
-         *     a failure leaves neither. An entry's ``enabled``, and any id, author or run
-         *     time it carries, are not read. The caller needs ``server:create`` only: the
-         *     schedules are the new server's own, and disabled.
+         *     **The source's schedules.** Each of the metadata's ``schedules`` becomes one of the
+         *     new server's, created **disabled**, so the copy runs nothing on the source's
+         *     timetable until someone enables it. Each is held to every rule a schedule create
+         *     holds its request to: the cadence, the cron expression in its timezone, the action
+         *     and its payload, the name's length, and no two with one name. An entry that fails,
+         *     or more than 1,000 entries, is 422 ``invalid_export_metadata``, refused before the
+         *     row is created. The schedules are added in the transaction that adds the row, so a
+         *     failure leaves neither. An entry's ``enabled``, and any id, author or run time it
+         *     carries, are not read. The caller needs ``server:create`` only: the schedules are
+         *     the new server's own, and disabled.
          *
-         *     **An archive that does not read (issue #3769).** A body the zip reader fails
-         *     on — not a zip at all, cut short, damage the reader detects in a member, or an
-         *     encrypted member, the metadata included — is 422 ``invalid_archive``, refused
-         *     before the row is created, so nothing is left behind.
+         *     **An archive that does not read.** A body the zip reader fails on — not a zip at
+         *     all, cut short, damage the reader detects in a member, or an encrypted member, the
+         *     metadata included — is 422 ``invalid_archive``, refused before the row is created,
+         *     so nothing is left behind.
          *
-         *     **No directory may stand at the root ``server.properties`` path (issue
-         *     #2869).** A member named ``server.properties/…`` would publish that name as a
-         *     directory, which the platform's own writes cannot survive; it is 422
-         *     ``platform_managed_path``, the same answer the files-API doors give. Like every
-         *     other archive rejection it fires before the row is created, so nothing is left
-         *     behind. Only the ROOT name is guarded: a nested
+         *     **No directory may stand at the root ``server.properties`` path.** A member named
+         *     ``server.properties/…`` would publish that name as a directory, which the platform's
+         *     own writes cannot survive; it is 422 ``platform_managed_path``, the same answer the
+         *     files-API doors give. Like every other archive rejection it fires before the row is
+         *     created, so nothing is left behind. Only the ROOT name is guarded: a nested
          *     ``backups/server.properties/…`` member is ordinary user data.
          *
-         *     **The generation marker's name is reserved (issue #3433).** A member at a
-         *     root name starting ``.mcsd_generation`` — the Worker's generation marker — or
-         *     under one is 422 ``reserved_name``, refused before the row is created rather
-         *     than dropped. A same-named member deeper in the tree is ordinary user data.
+         *     **The generation marker's name is reserved.** A member at a root name starting
+         *     ``.mcsd_generation`` — the Worker's generation marker — or under one is 422
+         *     ``reserved_name``, refused before the row is created rather than dropped. A
+         *     same-named member deeper in the tree is ordinary user data.
          *
-         *     **The member-name rule (issue #3973).** A member more than 128 directory
-         *     levels deep (the root is level 0 and only directories count) is 422
-         *     ``path_too_deep``, one with a component past 255 bytes in UTF-8
-         *     ``name_too_long`` and one with a path past 847 bytes ``path_too_long``,
-         *     refused before the row is created. The characters the files-API writes refuse
-         *     are not refused here: an export carries the names its working set held,
-         *     except that it leaves out a file or directory whose own name carries a C0
-         *     control character or DEL, and a name that is not UTF-8 (a directory with
-         *     everything below it, either way), and logs a ``WARNING`` naming each
-         *     (issues #4814, #4991, #4586). A
-         *     member whose name carries a C0 control character or DEL, which the write that
-         *     publishes the member refuses (STORAGE.md Section 6), is 422
-         *     ``invalid_archive``, refused before the row is created too (issue #4008),
-         *     and so is a member that names the working-set
-         *     root, ``.`` say (issue #4002), or one below a path another member is the file
-         *     at, ``a/b`` beside ``a`` (issue #4255).
+         *     **The member-name rule.** A member more than 128 directory levels deep (the root is
+         *     level 0 and only directories count) is 422 ``path_too_deep``, one with a component
+         *     past 255 bytes in UTF-8 ``name_too_long`` and one with a path past 847 bytes
+         *     ``path_too_long``, refused before the row is created. The characters the files-API
+         *     writes refuse are not refused here: an export carries the names its working set
+         *     held, except that it leaves out a file or directory whose own name carries a C0
+         *     control character or DEL, and a name that is not UTF-8 (a directory with everything
+         *     below it, either way), and logs a ``WARNING`` naming each. A member whose name
+         *     carries a C0 control character or DEL, which the write that publishes the member
+         *     refuses (STORAGE.md Section 6), is 422 ``invalid_archive``, refused before the row
+         *     is created too, and so is a member that names the working-set root, ``.`` say, or
+         *     one below a path another member is the file at, ``a/b`` beside ``a``.
          *
-         *     A racer taking the auto-assigned game port between the assignment and the
-         *     commit that inserts the row makes the import pick a port again, once (issue
-         *     #4544); a second loss is 409 ``port_taken``. A racer taking the slug there is
-         *     409 ``slug_taken``, and an exhausted slug retry budget is 503
-         *     ``slug_exhausted`` (issue #3022) — the same answers create gives for the same
-         *     conditions.
+         *     A racer taking the auto-assigned game port between the assignment and the commit
+         *     that inserts the row makes the import pick a port again, once; a second loss is 409
+         *     ``port_taken``. A racer taking the slug there is 409 ``slug_taken``, and an
+         *     exhausted slug retry budget is 503 ``slug_exhausted`` — the same answers create
+         *     gives for the same conditions.
          *
-         *     **Only a few archive uploads at a time (issue #3912).** This route reads the
-         *     archive on the small pool the backup upload, the files upload's extract and
-         *     the creation from a modpack validate on, and counts toward the limit they
-         *     share: at most four archive uploads at a time across the four routes. One
-         *     past that is 503
-         *     ``upload_busy``, refused before its body is read, with no server
-         *     created; sending it again shortly is the remedy.
+         *     **Only a few archive uploads at a time.** This route reads the archive on the small
+         *     pool the backup upload, the files upload's extract and the creation from a modpack
+         *     validate on, and counts toward the limit they share: at most four archive uploads at
+         *     a time between them. One past that is 503 ``upload_busy``, refused before
+         *     its body is read, with no server created; sending it again shortly is the remedy.
          *
-         *     **A full temporary directory (issue #5056).** The upload is spooled to the
-         *     API's temporary directory, and the archive's members are decompressed
-         *     there before the server is created. When that directory fills
-         *     (``ENOSPC``, or ``EDQUOT`` for a quota) at either step, the import is 507
-         *     ``insufficient_storage``, with no server created, and the API logs a
-         *     WARNING naming the errno and the directory. Freeing space is the remedy.
+         *     **A full temporary directory.** The upload is spooled to the API's temporary
+         *     directory, and the archive's members are decompressed there before the server is
+         *     created. When that directory fills (``ENOSPC``, or ``EDQUOT`` for a quota) at either
+         *     step, the import is 507 ``insufficient_storage``, with no server created, and the
+         *     API logs a WARNING naming the errno and the directory. Freeing space is the remedy.
          *
-         *     **The name is checked first (issue #3988).** A ``name`` the server-name rule
-         *     refuses, one over 100 characters included (issue #3915), is 422
-         *     ``invalid_server_name``, before a slot is taken or the archive is read.
+         *     **The name is checked first.** A ``name`` the server-name rule refuses, one over 100
+         *     characters included, is 422 ``invalid_server_name``, before a slot is taken or the
+         *     archive is read.
          *
-         *     **Plugin entries are checked (issue #3988).** A plugin entry of the metadata
-         *     whose ``filename`` the plugin upload's rule refuses once sanitized, such as
-         *     one over 246 bytes in UTF-8 (issue #4232), or whose ``rel_path`` is no safe
-         *     relative path, is 422 ``invalid_export_metadata``, refused before the row is
-         *     created. So is one whose ``rel_path`` is not ``<content dir>/<name>`` for the
-         *     archive's server type (``mods/`` or ``plugins/``; a vanilla archive carries
-         *     none), whose ``<name>``, less the ``.disabled`` a disabled plugin's carries,
-         *     is over 246 bytes (issue #4232), whose ``rel_path`` is another entry's, whose
-         *     ``loader_type``, ``source`` or ``side`` is not one of its values, or which
-         *     carries a NUL or a lone surrogate in a field stored as it is given, at any
-         *     depth (issue #4002); the file name and the display name are made to fit
-         *     instead. An entry's ``"display_name": null`` is taken as a missing one. An
-         *     entry whose ``size_bytes`` is neither ``null`` nor a 64-bit integer, whose
-         *     ``sha256`` is over 64 characters, whose ``checksum_sha512`` is over 2,692 bytes
-         *     in UTF-8, or which carries a NaN or an infinity in a JSON field, at any depth,
-         *     is refused the same way (issue #4262), and so is one with a field nested more
-         *     than 8 levels deep, a scalar counted as one level and each list or object
-         *     around it as one more (issue #4332). So is one whose ``source_project_id``,
-         *     or a ``project_id`` in its ``catalog_dependencies`` or ``dependencies``, is
-         *     over 64 characters, the most a catalog route takes (issue #5108).
+         *     **Plugin entries are checked.** A plugin entry of the metadata whose ``filename``
+         *     the plugin upload's rule refuses once sanitized, such as one over 246 bytes in
+         *     UTF-8, or whose ``rel_path`` is no safe relative path, is 422
+         *     ``invalid_export_metadata``, refused before the row is created. So is one whose
+         *     ``rel_path`` is not ``<content dir>/<name>`` for the archive's server type
+         *     (``mods/`` or ``plugins/``; a vanilla archive carries none), whose ``<name>``, less
+         *     the ``.disabled`` a disabled plugin's carries, is over 246 bytes, whose ``rel_path``
+         *     is another entry's, whose ``loader_type``, ``source`` or ``side`` is not one of its
+         *     values, or which carries a NUL or a lone surrogate in a field stored as it is given,
+         *     at any depth; the file name and the display name are made to fit instead. An entry's
+         *     ``"display_name": null`` is taken as a missing one. An entry whose ``size_bytes`` is
+         *     neither ``null`` nor a 64-bit integer, whose ``sha256`` is over 64 characters, whose
+         *     ``checksum_sha512`` is over 2,692 bytes in UTF-8, or which carries a NaN or an
+         *     infinity in a JSON field, at any depth, is refused the same way, and so is one with
+         *     a field nested more than 8 levels deep, a scalar counted as one level and each list
+         *     or object around it as one more. So is one whose ``source_project_id``, or a
+         *     ``project_id`` in its ``catalog_dependencies`` or ``dependencies``, is over 64
+         *     characters, the most a catalog route takes.
          */
         post: operations["import_server_api_communities__community_id__servers_import_post"];
         delete?: never;
@@ -942,7 +928,7 @@ export interface paths {
         put?: never;
         /**
          * Create Server From Modpack
-         * @description Create a server from an uploaded Modrinth modpack (server:create, #4987).
+         * @description Create a server from an uploaded Modrinth modpack (server:create).
          *
          *     Multipart: ``file`` is the ``.mrpack``; ``name``, ``accept_eula`` and
          *     ``memory_limit_mb`` are create's. The server's type and version are the
@@ -985,9 +971,12 @@ export interface paths {
          *     ``name_too_long``, ``path_too_long`` or ``invalid_filename`` for a path the
          *     working set cannot hold; 502 ``catalog_upstream_failed`` when Modrinth or a
          *     download fails or the fetch passes 45 minutes; 503 ``storage_unavailable``
-         *     when the plugin cache fails; and the import's 409 ``port_taken`` /
+         *     when the plugin cache fails; 507 ``insufficient_storage`` when the API's
+         *     temporary directory fills; and the import's 409 ``port_taken`` /
          *     ``slug_taken`` and 503 ``port_range_exhausted`` / ``slug_exhausted``. A
-         *     failure after the row is created is 503 ``seed_failed``, as for an import.
+         *     failure after the row is created is 503 ``seed_failed``, or
+         *     ``bedrock_port_range_exhausted`` when its Geyser finds no free Bedrock port, as
+         *     for an import.
          */
         post: operations["create_server_from_modpack_api_communities__community_id__servers_modpack_post"];
         delete?: never;
@@ -1007,7 +996,7 @@ export interface paths {
         put?: never;
         /**
          * Create Server From Catalog Modpack
-         * @description Create a server from a pack's version on Modrinth (server:create, #4987).
+         * @description Create a server from a pack's version on Modrinth (server:create).
          *
          *     JSON: ``project_id`` (the id or slug) and ``version_id`` name the version,
          *     as the two read routes list them; ``name``, ``accept_eula`` and
@@ -1051,67 +1040,72 @@ export interface paths {
          * @description Edit a server's name/config/game port.
          *
          *     **Permission gate.** Every edit requires ``server:update`` (a missing
-         *     permission is 403 carrying it in the ``permission`` member, #425/#555;
-         *     Layer-1 membership is checked at the edge — non-member -> 404). The former
-         *     per-key branch (issue #458) that routed a ``backup_interval_hours`` edit to
-         *     ``backup:schedule`` is gone: the backup cadence moved to the general
-         *     scheduler (its own ``schedule:*`` surface), so that config key is retired
-         *     (#1840).
+         *     permission is 403 carrying it in the ``permission`` member; Layer-1 membership is
+         *     checked at the edge, non-member -> 404). The backup cadence is not edited here: it
+         *     belongs to the general scheduler (its own ``schedule:*`` surface), and
+         *     ``backup_interval_hours`` is a retired config key.
          *
-         *     **A name is at most 100 characters (issue #3915)**, counted as create counts
-         *     them; a longer one is 422 ``invalid_server_name``. The check is on the name
-         *     sent, even when it equals the stored one: a server stored with a longer name
-         *     keeps it, and a PATCH that leaves ``name`` out still edits the rest.
+         *     **A name is at most 100 characters**, counted as create counts them; a longer one is
+         *     422 ``invalid_server_name``. The check is on the name sent, even when it equals the
+         *     stored one: a server stored with a longer name keeps it, and a PATCH that leaves
+         *     ``name`` out still edits the rest.
          *
-         *     **A null field is not sent (issue #3063).** Every field of this PATCH reads
-         *     ``null`` as left out, so ``"config": null`` leaves the stored config
-         *     unchanged; beside it, ``memory_limit_mb`` is 422
-         *     ``memory_limit_requires_config``. A sent ``config`` replaces the stored one,
-         *     so ``"config": {}`` clears every key except the system-written
-         *     ``resolved_jar_*`` ones, which keep the row's values (DATABASE.md Section 7).
+         *     **A null field is not sent.** Every field of this PATCH reads ``null`` as left out,
+         *     so ``"config": null`` leaves the stored config unchanged; beside it,
+         *     ``memory_limit_mb`` is 422 ``memory_limit_requires_config``. A sent ``config``
+         *     replaces the stored one, so ``"config": {}`` clears every key except the
+         *     system-written ``resolved_jar_*`` ones, which keep the row's values (DATABASE.md
+         *     Section 7).
          *
-         *     **Error precedence (issue #115).** Validation runs first: config-bounds
-         *     (``config_too_large`` / ``config_invalid_shape`` / ``config_null_value``),
-         *     a retired config key (``retired_config_key``), the cadence-override
-         *     floor/maximum/shape (``invalid_snapshot_interval``; the maximum is one year,
-         *     31536000 seconds, issue #4940), and the game-port range
-         *     (``port_out_of_range``) are 422 and are evaluated before any state gating.
-         *     Only then does the state gate apply: an edit that requires the server to be at
-         *     rest but finds it running is 409 (``server_not_stopped``). So a below-floor
-         *     override (or an out-of-range port) on a running server is a 422, not a 409. A
-         *     PATCH still carrying the retired ``backup_interval_hours`` key is
-         *     ``retired_config_key`` (422).
+         *     **A concurrent edit.** ``expected_config`` is the ``config`` the caller last read,
+         *     sent beside the new one. When the server holds another config by now, and not the
+         *     one asked for either, the whole edit is refused, 409 ``config_changed`` with nothing
+         *     changed, so it does not undo the edit that made it so: read the server again and
+         *     start from what it holds. The system-written ``resolved_jar_*`` keys are left out of
+         *     the comparison. Without ``expected_config`` the config is replaced whatever it
+         *     holds. ``expected_config`` without ``config`` is a 422 validation error.
          *
-         *     **Cadence-knob split (issue #115).** A config update that touches only the
+         *     **Error precedence.** Validation runs first: config-bounds (``config_too_large`` /
+         *     ``config_invalid_shape`` / ``config_null_value``), a retired config key
+         *     (``retired_config_key``), a key the platform manages (``platform_managed_key``,
+         *     below), the cadence-override floor/maximum/shape (``invalid_snapshot_interval``;
+         *     the maximum is one year, 31536000 seconds), and the
+         *     game-port range (``port_out_of_range``) are 422 and are evaluated before any state
+         *     gating. Only then does the state gate apply: an edit that requires the server to be
+         *     at rest but finds it running is 409 (``server_not_stopped``). So a below-floor
+         *     override (or an out-of-range port) on a running server is a 422, not a 409. A PATCH
+         *     still carrying the retired ``backup_interval_hours`` key is ``retired_config_key``
+         *     (422).
+         *
+         *     **Cadence-knob split.** A config update that touches only the
          *     operationally-safe ``snapshot_interval_seconds`` key bypasses the at-rest gate
          *     and is accepted while the server runs; the snapshot scheduler picks up the new
          *     value on its next tick. Any other config change — a name change, or a
          *     game-port change — keeps the at-rest requirement.
          *
-         *     **Game port (issue #311).** A new ``game_port`` is at rest only, validated
-         *     like create (422 ``port_out_of_range`` / 409 ``port_taken``), and rewrites
-         *     ``server-port`` in the at-rest ``server.properties`` so the DB and bind port
-         *     stay in sync. The rewrite preserves every other key in the file, so a server
-         *     with no ``server.properties`` at all is refused with 409
-         *     ``server_properties_missing`` before the commit (issue #2623) — republishing a
-         *     port-only file would drop ``rcon.password`` and leave the control plane unable
-         *     to quiesce, stop, query, or send commands to the server. If the file vanishes
-         *     after that check, the deferred write answers the same 409 over a committed
-         *     port change, which is audited as a success (issue #3448). A storage failure
-         *     during the rewrite itself is 503 ``seed_failed``; that write is deferred to
-         *     after the commit (#1705), so the row carries the new port while the file may
-         *     not.
+         *     **Game port.** A new ``game_port`` is at rest only, validated like create (422
+         *     ``port_out_of_range`` / 409 ``port_taken``), and rewrites ``server-port`` in the
+         *     at-rest ``server.properties`` so the DB and bind port stay in sync. The rewrite
+         *     preserves every other key in the file, so a server with no ``server.properties`` at
+         *     all is refused with 409 ``server_properties_missing`` before the commit —
+         *     republishing a port-only file would drop ``rcon.password`` and leave the control
+         *     plane unable to quiesce, stop, query, or send commands to the server. If the file
+         *     vanishes after that check, the deferred write answers the same 409 over a committed
+         *     port change, which is audited as a success. A storage failure during the rewrite
+         *     itself is 503 ``seed_failed``; that write is deferred to after the commit, so the
+         *     row carries the new port while the file may not.
          *
-         *     **Size (issue #5125).** The Worker reads at most 4 MiB of
-         *     ``server.properties`` at start. An edit whose rewrite would leave the file
-         *     past that, as written or once the next start writes its port and RCON
-         *     settings over it (before and after the file's other lines, with a
-         *     43-character password), is 413
-         *     ``file_too_large``, before the commit, so nothing changes. It is measured
-         *     with the new port for a port change. A store outage on that read, before
-         *     the commit, is 503 ``storage_unavailable``, with nothing changed.
+         *     **Size.** The Worker reads at most 4 MiB of ``server.properties`` at start. An edit
+         *     whose rewrite would leave the file past that, as written or once the next start
+         *     writes its port and RCON settings over it (before and after the file's other lines,
+         *     with a 43-character password), is 413 ``file_too_large``, before the commit, so
+         *     nothing changes. It is measured with the new port for a port change. A store outage
+         *     on that read, before the commit, is 503 ``storage_unavailable``, with nothing
+         *     changed.
          *
-         *     **Platform keys (issue #5128).** Java 7 and 8 read some crafted lines of
+         *     **Platform keys.** A ``config`` that carries a ``server.properties`` key the
+         *     platform manages is 422 ``platform_managed_key`` naming the key, as on create.
+         *     Java 7 and 8 read some crafted lines of
          *     ``server.properties`` otherwise than later Javas do, so rewriting or
          *     removing an override's line can change which line they read as a key the
          *     platform manages. An edit whose rewrite would leave a file that a Java the
@@ -1121,19 +1115,25 @@ export interface paths {
          *     ``platform_managed_key`` naming the key, before the commit, so nothing
          *     changes. The files API repairs such a file.
          *
-         *     **Repair (issue #2825).** On a server at rest that no Worker holds, an edit
-         *     rewrites ``server.properties`` to what the row says for what the edit
-         *     carries, wherever the file says otherwise, changed or not: a ``game_port``
-         *     or a ``config`` the tracked port, and a ``config`` the overrides when it
-         *     changes them or equals the stored config. A ``config`` that changes only
-         *     other keys, such as the memory limit, leaves the file's overrides alone.
-         *     So re-sending the request that answered 503 ``seed_failed`` writes what it
-         *     did not, unless a ``config`` edit in between changed only such other keys:
-         *     the re-sent ``config`` then neither changes the overrides nor equals the
-         *     stored config, so it writes no overrides into ``server.properties``, though
-         *     it still commits and undoes that edit. Send the stored config then. An
-         *     override the failed request removed stays in the file, where the files API
-         *     can remove it.
+         *     **An interrupted restore.** An edit that writes overrides (**Repair**, below) first
+         *     finishes the steps an interrupted backup restore or plugin change left. The stored
+         *     overrides then follow the restored file, so an ``expected_config`` from before is
+         *     409 ``config_changed``. When the steps cannot be finished, the answer is 503
+         *     ``seed_failed``, or 503 ``bedrock_port_range_exhausted`` when a restored Geyser
+         *     finds no free Bedrock port, with nothing of the edit changed.
+         *
+         *     **Repair.** On a server at rest that no Worker holds, an edit rewrites
+         *     ``server.properties`` to what the row says for what the edit carries, wherever the
+         *     file says otherwise, changed or not: a ``game_port`` or a ``config`` the tracked
+         *     port, and a ``config`` the overrides when it changes them or equals the stored
+         *     config. A ``config`` that changes only other keys, such as the memory limit, leaves
+         *     the file's overrides alone. So re-sending the request that answered 503
+         *     ``seed_failed`` writes what it did not, unless a ``config`` edit in between changed
+         *     only such other keys: the re-sent ``config`` then neither changes the overrides nor
+         *     equals the stored config, so it writes no overrides into ``server.properties``,
+         *     though it still commits and undoes that edit. Send the stored config then. An
+         *     override the failed request removed stays in the file, where the files API can
+         *     remove it.
          */
         patch: operations["update_server_api_communities__community_id__servers__server_id__patch"];
         trace?: never;
@@ -1172,33 +1172,31 @@ export interface paths {
         get?: never;
         /**
          * Set Backup Retention
-         * @description Set the scheduled-backup retention policy (backup:schedule, issue #1841).
+         * @description Set the scheduled-backup retention policy (backup:schedule).
          *
-         *     The policy is `{keep_last}` XOR `{daily, weekly, monthly}`; it applies only
-         *     to `source=scheduled` backups — manual/uploaded rows are never auto-deleted.
-         *     Backups are chosen as keepers in three ranks: first those whose
-         *     `size_bytes` is recorded and whose `health` is `healthy`, `unknown` or
-         *     `unreadable`, then a `quarantined` one whose `size_bytes` is recorded, then
-         *     one whose `size_bytes` is null, whatever its `health`. A backup keeps a
-         *     keep-N slot only when too few backups of the ranks above it are left to
-         *     fill the N, and a tier bucket only when the bucket holds none of them.
-         *     Every scheduled backup no slot or bucket keeps is deleted, except one whose
-         *     `size_bytes` stays null because the store reports its archive missing: that
-         *     report can be false, so the prune leaves it (issue #4162).
-         *     Setting it starts a prune at once (best-effort), and every successful
-         *     scheduled backup run prunes thereafter. The prune runs in the background:
-         *     the answer comes once the policy is committed, before the prune ends, so a
-         *     backup listing read right after it can still hold backups the prune has yet
-         *     to delete. Each pruned backup is audited as
-         *     `backup:delete` with no actor. The write itself is audited as
-         *     `backup:set_retention` with the acting user, so the causal actor behind
-         *     those actor-less prune rows stays recoverable. The policy is readable as
-         *     `backup_retention` on the server read. An invalid shape is 422
-         *     `invalid_retention_policy`. A count above 10,000 is 422 `validation_error`
-         *     (issue #4519), and nothing is written or pruned. With `only_if_unset`
-         *     (issue #4168) the policy is set only while the server has none: a server
-         *     that has one by then answers 409 `retention_already_set`, and nothing is
-         *     written or pruned.
+         *     The policy is `{keep_last}` XOR `{daily, weekly, monthly}`; it applies only to
+         *     `source=scheduled` backups — manual/uploaded rows are never auto-deleted. The tiered
+         *     form keeps one backup of each of the most recent `daily` UTC days, `weekly` ISO
+         *     weeks and `monthly` calendar months that hold a scheduled backup; a day, week or
+         *     month that holds none does not count. Backups are chosen as keepers in three ranks:
+         *     first those whose `size_bytes` is recorded and whose `health` is `healthy`,
+         *     `unknown` or `unreadable`, then a `quarantined` one whose `size_bytes` is recorded,
+         *     then one whose `size_bytes` is null, whatever its `health`. A backup keeps a keep-N
+         *     slot only when too few backups of the ranks above it are left to fill the N, and a
+         *     day, week or month only when it holds none of them. Every other scheduled backup is
+         *     deleted, except one whose `size_bytes` stays null because the store reports its
+         *     archive missing: that report can be false, so the prune leaves it. Setting it starts
+         *     a prune at once (best-effort), and every successful scheduled backup run prunes
+         *     thereafter. The prune runs in the background: the answer comes once the policy is
+         *     committed, before the prune ends, so a backup listing read right after it can still
+         *     hold backups the prune has yet to delete. Each pruned backup is audited as
+         *     `backup:delete` with no actor. The write itself is audited as `backup:set_retention`
+         *     with the acting user, so the causal actor behind those actor-less prune rows stays
+         *     recoverable. The policy is readable as `backup_retention` on the server read. An
+         *     invalid shape is 422 `invalid_retention_policy`. A count above 10,000 is 422
+         *     `validation_error`, and nothing is written or pruned. With `only_if_unset` the
+         *     policy is set only while the server has none: a server that has one by then answers
+         *     409 `retention_already_set`, and nothing is written or pruned.
          */
         put: operations["set_backup_retention_api_communities__community_id__servers__server_id__backups_retention_put"];
         post?: never;
@@ -1223,7 +1221,7 @@ export interface paths {
         };
         /**
          * Server Backup Statistics
-         * @description A server's backup usage: count, bytes, newest/oldest (backup:read, #281).
+         * @description A server's backup usage: count, bytes, newest/oldest (backup:read).
          */
         get: operations["server_backup_statistics_api_communities__community_id__servers__server_id__backups_statistics_get"];
         put?: never;
@@ -1247,69 +1245,61 @@ export interface paths {
          * Upload Backup
          * @description Upload an off-host backup archive as a new restorable backup (backup:create).
          *
-         *     The use case reads the multipart part where it was spooled, a chunk at a time
-         *     and off the event loop (issue #3365): it validates the archive (opens +
-         *     traversal-safe entries), then stores it. An archive over 8 GiB plus 8 MiB is
-         *     413 ``too_large``: no backup the platform writes is larger (issue #3932).
-         *     A non-archive / unsafe member is 422 ``invalid_archive``,
-         *     whose ``detail`` names the refusal (for a member, its name and the reason; a
-         *     name over 256 characters is cut to its first 256 and marked
-         *     ``…(truncated, N chars)``); an over-cap archive is 413. An archive of more
-         *     than 1,000,000 members, files and directories, is ``invalid_archive``
-         *     (issue #3932): no backup the platform writes holds more.
-         *     The archive is read to its gzip end (issue #3778), so a damaged one is
-         *     ``invalid_archive`` too: a header past the first that does not read, no
-         *     end-of-archive marker, anything but zeros past it, a gzip CRC32 or ISIZE
-         *     that does not match, or bytes after the gzip stream that are neither another
-         *     gzip member nor zero padding. So are more than 10,000 gzip members, and a
-         *     gzip member header whose CRC does not match or that sets a reserved flag bit
-         *     (issue #3835). So are a sparse member whose map reaches past
-         *     its stored data, which would make the reader seek back, or has more than
-         *     10,000 regions (issue #3869), a chain of extended
-         *     headers too long for the reader, and a walk over the header limits, whose
-         *     ``detail`` names the limit: more than 1 MiB of headers before a member,
-         *     extended headers included, or members that hold more than 32 PAX records
-         *     each, global ones included, or more than 8 Mi characters of names, link
-         *     names and PAX records plus 16 Ki a member (issues #3810, #3932), or more
-         *     than 1,000,000 GNU sparse regions in all (issue #3869), the limits restore
+         *     The use case reads the multipart part where it was spooled, a chunk at a time and
+         *     off the event loop: it validates the archive (opens + traversal-safe entries), then
+         *     stores it. An archive over 8 GiB plus 8 MiB is 413 ``too_large``: no backup the
+         *     platform writes is larger. A non-archive / unsafe member is 422 ``invalid_archive``,
+         *     whose ``detail`` names the refusal (for a member, its name and the reason; a name
+         *     over 256 characters is cut to its first 256 and marked ``…(truncated, N chars)``);
+         *     an over-cap archive is 413. An archive of more than 1,000,000 members, files and
+         *     directories, is ``invalid_archive``: no backup the platform writes holds more. The
+         *     archive is read to its gzip end, so a damaged one is ``invalid_archive`` too: a
+         *     header past the first that does not read, no end-of-archive marker, anything but
+         *     zeros past it, a gzip CRC32 or ISIZE that does not match, or bytes after the gzip
+         *     stream that are neither another gzip member nor zero padding. So are more than
+         *     10,000 gzip members, and a gzip member header whose CRC does not match or that sets
+         *     a reserved flag bit. So are a sparse member whose map reaches past its stored data,
+         *     which would make the reader seek back, or has more than 10,000 regions, a chain of
+         *     extended headers too long for the reader, and a walk over the header limits, whose
+         *     ``detail`` names the limit: more than 1 MiB of headers before a member, extended
+         *     headers included, or members that hold more than 32 PAX records each, global ones
+         *     included, or more than 8 Mi characters of names, link names and PAX records plus 16
+         *     Ki a member, or more than 1,000,000 GNU sparse regions in all, the limits restore
          *     holds a backup to.
          *
-         *     **No directory may stand at the root ``server.properties`` path (issue
-         *     #2869).** A restore republishes the archive's members verbatim as the working
-         *     set, so a member named ``server.properties/…`` would stand that name as a
-         *     directory, which the platform's own writes cannot survive. It is refused here,
-         *     before the archive is stored, as 422 ``platform_managed_path`` — the same
-         *     answer the files-API doors give. Only the ROOT name is guarded: a nested
-         *     ``backups/server.properties/…`` member is ordinary user data. A root
-         *     ``server.properties`` file over 4 MiB, the most the Worker reads at start,
-         *     is 422 ``invalid_archive``, which a restore would refuse too (issue #5065).
+         *     **No directory may stand at the root ``server.properties`` path.** A restore
+         *     republishes the archive's members verbatim as the working set, so a member named
+         *     ``server.properties/…`` would stand that name as a directory, which the platform's
+         *     own writes cannot survive. It is refused here, before the archive is stored, as 422
+         *     ``platform_managed_path`` — the same answer the files-API doors give. Only the ROOT
+         *     name is guarded: a nested ``backups/server.properties/…`` member is ordinary user
+         *     data. A root ``server.properties`` file over 4 MiB, the most the Worker reads at
+         *     start, is 422 ``invalid_archive``, which a restore would refuse too.
          *
-         *     **The generation marker's name is reserved (issue #3433).** A member at a
-         *     root name starting ``.mcsd_generation`` — the Worker's generation marker — or
-         *     under one is 422 ``reserved_name``, refused before the archive is stored. A
-         *     same-named member deeper in the tree is ordinary user data.
+         *     **The generation marker's name is reserved.** A member at a root name starting
+         *     ``.mcsd_generation`` — the Worker's generation marker — or under one is 422
+         *     ``reserved_name``, refused before the archive is stored. A same-named member deeper
+         *     in the tree is ordinary user data.
          *
-         *     **The member-name rule (issue #3973).** A member more than 128 directory
-         *     levels deep (the root is level 0 and only directories count), with a
-         *     component past 255 bytes in UTF-8 or with a path past 847 bytes is 422
-         *     ``invalid_archive``, refused before the archive is stored; its ``detail``
-         *     names the member and the reason (``path_too_deep``, ``name_too_long`` or
-         *     ``path_too_long``). The characters the files-API writes refuse are not
-         *     refused here: a backup the platform wrote of names a running server created
+         *     **The member-name rule.** A member more than 128 directory levels deep (the root is
+         *     level 0 and only directories count), with a component past 255 bytes in UTF-8 or
+         *     with a path past 847 bytes is 422 ``invalid_archive``, refused before the archive is
+         *     stored; its ``detail`` names the member and the reason (``path_too_deep``,
+         *     ``name_too_long`` or ``path_too_long``). The characters the files-API writes refuse
+         *     are not refused here: a backup the platform wrote of names a running server created
          *     uploads again.
          *
-         *     **A path is a file or a directory, never both (issue #3989).** An archive
-         *     with a file member and another member at its path or below it, in either
-         *     order, is 422 ``invalid_archive``, refused before it is stored: no restore
-         *     can hold both. Its ``detail`` names the path.
+         *     **A path is a file or a directory, never both.** An archive with a file member and
+         *     another member at its path or below it, in either order, is 422 ``invalid_archive``,
+         *     refused before it is stored: no restore can hold both. Its ``detail`` names the
+         *     path.
          *
-         *     **Only a few archive uploads at a time (issue #3843).** This route, the files
-         *     upload's extract and the server import validate on one small pool of two
-         *     threads, and admit at most four archive uploads at a time between them. One
-         *     past that is 503 ``upload_busy``, refused before its archive is
-         *     read, with nothing stored; sending it again shortly is the remedy. Once its
-         *     body is read, an upload whose client disconnects still runs to its end and is
-         *     stored.
+         *     **Only a few archive uploads at a time.** This route, the files upload's extract,
+         *     the server import and the creation from a modpack validate on one small pool of two
+         *     threads, and admit at most four archive uploads at a time between them. One past
+         *     that is 503 ``upload_busy``, refused before its archive is read, with nothing
+         *     stored; sending it again shortly is the remedy. Once its body is read, an upload
+         *     whose client disconnects still runs to its end and is stored.
          */
         post: operations["upload_backup_api_communities__community_id__servers__server_id__backups_upload_post"];
         delete?: never;
@@ -1347,7 +1337,7 @@ export interface paths {
         };
         /**
          * Download Backup
-         * @description Stream a backup archive in its native ``tar.gz`` format (backup:read, #281).
+         * @description Stream a backup archive in its native ``tar.gz`` format (backup:read).
          *
          *     No recompression: the exact stored bytes stream out with a ``.tar.gz``
          *     attachment. An unknown / cross-community backup is 404 (no existence signal).
@@ -1355,24 +1345,22 @@ export interface paths {
          *     The response declares the archive's exact size as ``Content-Length``, so a
          *     client can show download progress and refuse an over-cap archive up front.
          *
-         *     **Resumable** (issue #2372): the response declares ``Accept-Ranges: bytes``
-         *     and an ``ETag``, and a single ``Range`` request is served as ``206`` over a
-         *     ranged read of the stored bytes — a multi-GB archive is never re-read from
-         *     the start to serve its tail. An interrupted transfer therefore resumes
-         *     instead of restarting.
+         *     **Resumable**: the response declares ``Accept-Ranges: bytes`` and an ``ETag``, and a
+         *     single ``Range`` request is served as ``206`` over a ranged read of the stored bytes
+         *     — a multi-GB archive is never re-read from the start to serve its tail. An
+         *     interrupted transfer therefore resumes instead of restarting.
          *
-         *     The caller authenticates with the usual Bearer access token, or — for a
-         *     browser that cannot set a header on a plain navigation — with a short-lived
-         *     ``?grant=`` minted by ``POST .../download-grant`` (issue #2313). Redeeming a
-         *     grant also sets an httpOnly download cookie, which is what authenticates the
-         *     browser's retry once the grant's own short window has closed (issue #2373).
-         *     Whichever credential arrives, the same ``backup:read`` gate decides and the
-         *     response body is identical.
+         *     The caller authenticates with the usual Bearer access token, or — for a browser that
+         *     cannot set a header on a plain navigation — with a short-lived ``?grant=`` minted by
+         *     ``POST .../download-grant``. Redeeming a grant also sets an httpOnly download
+         *     cookie, which is what authenticates the browser's retry once the grant's own short
+         *     window has closed. Whichever credential arrives, the same ``backup:read`` gate
+         *     decides and the response body is identical.
          *
-         *     **Probe** (issue #2383): a ``HEAD`` answers with the ``GET``'s status and
-         *     headers and no body, so a client learns the size and that resumption is
-         *     offered without starting a transfer. It is the same endpoint behind the same
-         *     gate; only the archive stream and the audit record are skipped.
+         *     **Probe**: a ``HEAD`` answers with the ``GET``'s status and headers and no body, so
+         *     a client learns the size and that resumption is offered without starting a transfer.
+         *     It is the same endpoint behind the same gate; only the archive stream and the audit
+         *     record are skipped.
          */
         get: operations["download_backup_api_communities__community_id__servers__server_id__backups__backup_id__download_get"];
         put?: never;
@@ -1381,7 +1369,7 @@ export interface paths {
         options?: never;
         /**
          * Download Backup
-         * @description Stream a backup archive in its native ``tar.gz`` format (backup:read, #281).
+         * @description Stream a backup archive in its native ``tar.gz`` format (backup:read).
          *
          *     No recompression: the exact stored bytes stream out with a ``.tar.gz``
          *     attachment. An unknown / cross-community backup is 404 (no existence signal).
@@ -1389,24 +1377,22 @@ export interface paths {
          *     The response declares the archive's exact size as ``Content-Length``, so a
          *     client can show download progress and refuse an over-cap archive up front.
          *
-         *     **Resumable** (issue #2372): the response declares ``Accept-Ranges: bytes``
-         *     and an ``ETag``, and a single ``Range`` request is served as ``206`` over a
-         *     ranged read of the stored bytes — a multi-GB archive is never re-read from
-         *     the start to serve its tail. An interrupted transfer therefore resumes
-         *     instead of restarting.
+         *     **Resumable**: the response declares ``Accept-Ranges: bytes`` and an ``ETag``, and a
+         *     single ``Range`` request is served as ``206`` over a ranged read of the stored bytes
+         *     — a multi-GB archive is never re-read from the start to serve its tail. An
+         *     interrupted transfer therefore resumes instead of restarting.
          *
-         *     The caller authenticates with the usual Bearer access token, or — for a
-         *     browser that cannot set a header on a plain navigation — with a short-lived
-         *     ``?grant=`` minted by ``POST .../download-grant`` (issue #2313). Redeeming a
-         *     grant also sets an httpOnly download cookie, which is what authenticates the
-         *     browser's retry once the grant's own short window has closed (issue #2373).
-         *     Whichever credential arrives, the same ``backup:read`` gate decides and the
-         *     response body is identical.
+         *     The caller authenticates with the usual Bearer access token, or — for a browser that
+         *     cannot set a header on a plain navigation — with a short-lived ``?grant=`` minted by
+         *     ``POST .../download-grant``. Redeeming a grant also sets an httpOnly download
+         *     cookie, which is what authenticates the browser's retry once the grant's own short
+         *     window has closed. Whichever credential arrives, the same ``backup:read`` gate
+         *     decides and the response body is identical.
          *
-         *     **Probe** (issue #2383): a ``HEAD`` answers with the ``GET``'s status and
-         *     headers and no body, so a client learns the size and that resumption is
-         *     offered without starting a transfer. It is the same endpoint behind the same
-         *     gate; only the archive stream and the audit record are skipped.
+         *     **Probe**: a ``HEAD`` answers with the ``GET``'s status and headers and no body, so
+         *     a client learns the size and that resumption is offered without starting a transfer.
+         *     It is the same endpoint behind the same gate; only the archive stream and the audit
+         *     record are skipped.
          */
         head: operations["download_backup_api_communities__community_id__servers__server_id__backups__backup_id__download_head"];
         patch?: never;
@@ -1423,7 +1409,7 @@ export interface paths {
         put?: never;
         /**
          * Issue Backup Download Grant
-         * @description Mint a self-authenticating download URL for one backup (backup:read, #2313).
+         * @description Mint a self-authenticating download URL for one backup (backup:read).
          *
          *     A multi-GB archive cannot be buffered into a Blob just to attach a Bearer
          *     header, so the browser needs a URL that authenticates itself. The grant is
@@ -1435,8 +1421,8 @@ export interface paths {
          *     (WEBUI_SPEC.md Section 7.7).
          *
          *     The pre-flight is the download's own: the row lookup, then the archive's size
-         *     from the store, the stat or HEAD the download's ``HEAD`` probe makes (issue
-         *     #4758). So an unknown / cross-server backup is 404 (no existence signal), as is
+         *     from the store, the stat or HEAD the download's ``HEAD`` probe makes.
+         *     So an unknown / cross-server backup is 404 (no existence signal), as is
          *     a row whose archive is missing, and a store outage is 503
          *     ``storage_unavailable``; none of them gets a grant. The Web UI mints first, so
          *     a grant for a download that cannot succeed would have the browser save the
@@ -1465,45 +1451,45 @@ export interface paths {
          * Restore Backup
          * @description Restore a backup; requires the server stopped (FR-BAK-4 -> 409 if running).
          *
-         *     The restore validates the extracted backup against the integrity gate (#743): a
-         *     corrupt backup is refused with 500 ``working_set_corrupt`` (the use case has
-         *     quarantined it). ``?force=true`` is the operator override — it publishes a
-         *     known-corrupt backup anyway (#703), records a distinct ``backup:force_restore``
-         *     audit entry naming who forced it and the corrupt count, and quarantines it. The
-         *     create-direction gate (#749) has no such override. An ``unreadable`` backup
-         *     (#2374) is refused with 409 ``backup_unreadable`` whatever ``force`` says: its
-         *     archive could not be read back, so there is nothing to restore. So is one
-         *     holding a member whose path is past the member-name rule's 847 bytes (#4278),
-         *     which no object key holds, before anything is published, and one whose root
-         *     ``server.properties`` is over 4 MiB, the most the Worker reads at start
-         *     (#5065), with the working set left as it was. That answer carries a
-         *     ``detail`` saying so, since the platform's own backup of a working set
-         *     holding such a file is one; the restore marks the backup ``unreadable``,
-         *     so a later attempt is refused without one. So is one whose root
-         *     ``server.properties`` would be over 4 MiB once this server's platform keys
-         *     (its port, RCON keys and resource pack) are written to it, as the restore
-         *     and the server's next start write them (#5115), before
-         *     anything is published; its answer carries a ``detail`` saying so too, and
-         *     the backup is not marked, as the cause is this server's keys as much as
-         *     the archive. So is one whose
-         *     archive is missing from the store (#4824), which the restore marks
-         *     ``unreadable``; 404 ``not_found`` is for a backup that does not exist.
+         *     The restore validates the extracted backup against the integrity gate: a corrupt
+         *     backup is refused with 500 ``working_set_corrupt`` (the use case has quarantined
+         *     it). ``?force=true`` is the operator override — it publishes a known-corrupt backup
+         *     anyway, records a distinct ``backup:force_restore`` audit entry naming who forced it
+         *     and the corrupt count, and quarantines it. The create-direction gate has no such
+         *     override. An ``unreadable`` backup is refused with 409 ``backup_unreadable``
+         *     whatever ``force`` says: its archive could not be read back, so there is nothing to
+         *     restore. So is one holding a member whose path is past the member-name rule's 847
+         *     bytes, which no object key holds, before anything is published, and one whose root
+         *     ``server.properties`` is over 4 MiB, the most the Worker reads at start, with the
+         *     working set left as it was. That answer carries a ``detail`` saying so, since the
+         *     platform's own backup of a working set holding such a file is one; the restore marks
+         *     the backup ``unreadable``, so a later attempt is refused without one. So is one
+         *     whose root ``server.properties`` would be over 4 MiB once this server's platform
+         *     keys (its port, RCON keys and resource pack) are written to it, as the restore and
+         *     the server's next start write them, before anything is published; its answer carries
+         *     a ``detail`` saying so too, and the backup is not marked, as the cause is this
+         *     server's keys as much as the archive. So is one whose archive is missing from the
+         *     store, which the restore marks ``unreadable``; 404 ``not_found`` is for a backup
+         *     that does not exist.
          *
-         *     Two steps follow the publish, and a failure in either is a 503 over a working
-         *     set that IS restored — retrying the restore heals both: ``seed_failed`` when
-         *     the platform-managed ``server.properties`` keys could not be re-applied
-         *     (#2621), ``plugin_reconcile_incomplete`` when the restored plugin directory
-         *     could not be read, leaving the plugin rows unreconciled (#3221). A Geyser the
-         *     restored plugins hold that finds no free Bedrock port leaves them unreconciled
-         *     too, answering the install routes' 503 ``bedrock_port_range_exhausted``, or
-         *     409 ``bedrock_port_taken`` for a concurrent allocation (#4823). The store
-         *     itself can also fail after it published, answering ``publish_incomplete``, or
-         *     fail to confirm whether it published, answering ``publish_unknown`` (#3564);
-         *     both steps still run over that working set. A lifecycle lock lost after the
-         *     publish skips the steps, answering ``restore_incomplete``; lost before it,
-         *     nothing is restored and the answer is ``lifecycle_lock_lost`` (#3927). Any
-         *     failure after the publish is audited ``error``, under ``backup:force_restore``
-         *     when a forced corrupt backup was the one published (#3269).
+         *     The server's stored ``server.properties`` overrides then follow the restored file:
+         *     each takes the value the file holds, and one the file does not set is dropped. The
+         *     other ``config`` keys, such as the memory limit, stay.
+         *
+         *     Two steps follow the publish, and a failure in either is a 503 over a working set
+         *     that IS restored — retrying the restore heals both: ``seed_failed`` when the
+         *     platform-managed ``server.properties`` keys could not be re-applied,
+         *     ``plugin_reconcile_incomplete`` when the restored plugin directory could not be
+         *     read, leaving the plugin rows unreconciled. A Geyser the restored plugins hold that
+         *     finds no free Bedrock port leaves them unreconciled too, answering the install
+         *     routes' 503 ``bedrock_port_range_exhausted``, or 409 ``bedrock_port_taken`` for a
+         *     concurrent allocation. The store itself can also fail after it published, answering
+         *     ``publish_incomplete``, or fail to confirm whether it published, answering
+         *     ``publish_unknown``; both steps still run over that working set. A lifecycle lock
+         *     lost after the publish skips the steps, answering ``restore_incomplete``; lost
+         *     before it, nothing is restored and the answer is ``lifecycle_lock_lost``. Any
+         *     failure after the publish is audited ``error``, under ``backup:force_restore`` when
+         *     a forced corrupt backup was the one published.
          */
         post: operations["restore_backup_api_communities__community_id__servers__server_id__backups__backup_id__restore_post"];
         delete?: never;
@@ -1526,6 +1512,10 @@ export interface paths {
          * @description Install a plugin/mod from the Modrinth catalog (plugin:manage).
          *
          *     A ``project_id`` over 64 characters is a 422 before Modrinth is asked.
+         *
+         *     The steps an interrupted backup restore or plugin change left are finished first.
+         *     When they cannot be, the answer is 503 ``seed_failed``, or 503
+         *     ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
          */
         post: operations["install_from_catalog_api_communities__community_id__servers__server_id__catalog_install_post"];
         delete?: never;
@@ -1587,7 +1577,7 @@ export interface paths {
         };
         /**
          * List Client Mods
-         * @description List a server's enabled client-relevant plugins (plugin:read, issue #1308).
+         * @description List a server's enabled client-relevant plugins (plugin:read).
          */
         get: operations["list_client_mods_api_communities__community_id__servers__server_id__client_mods_get"];
         put?: never;
@@ -1607,25 +1597,24 @@ export interface paths {
         };
         /**
          * Download Client Modpack
-         * @description Download a server's client mods as a zip (plugin:read, issue #1308).
+         * @description Download a server's client mods as a zip (plugin:read).
          *
-         *     **Probe** (issue #2560): a ``HEAD`` answers with the ``GET``'s status and
-         *     headers and no body, so a client learns the modpack is available under the
-         *     same ``plugin:read`` gate without building it. The zip is assembled on the fly
-         *     from a variable jar set, so its size is not known ahead of the stream: neither
-         *     the ``GET`` nor the probe declares a ``Content-Length``, and the probe learns
-         *     existence rather than size.
+         *     **Probe**: a ``HEAD`` answers with the ``GET``'s status and headers and no body, so
+         *     a client learns the modpack is available under the same ``plugin:read`` gate without
+         *     building it. The zip is assembled on the fly from a variable jar set, so its size is
+         *     not known ahead of the stream: neither the ``GET`` nor the probe declares a
+         *     ``Content-Length``, and the probe learns existence rather than size.
          *
-         *     A jar the modpack needs that is missing from the content-addressed cache
-         *     answers ``409`` ``plugin_jar_missing`` (issue #3323), and a cache outage
-         *     ``503`` ``storage_unavailable`` (issue #3233) -- both for the first jar, which
-         *     the ``GET`` opens before the headers. Nothing changes either way; removing the
-         *     plugin and installing it again restores its jar. The probe opens no jar, so it
-         *     answers neither.
+         *     Jars the modpack needs that are missing from the content-addressed cache answer
+         *     ``409`` ``plugin_jar_missing``, whose ``plugins`` member holds the ``id`` and
+         *     ``display_name`` of each plugin whose jar is missing, and a cache outage ``503``
+         *     ``storage_unavailable`` -- both before the headers: the ``GET`` looks for every
+         *     jar first. Nothing changes either way; removing the plugin and installing it again
+         *     restores its jar. The probe looks for no jar, so it answers neither.
          *
-         *     A later jar missing or unreachable is met with the body already flowing: the
+         *     A jar that goes missing or unreachable later is met with the body flowing: the
          *     connection closes before the zip's final chunk, so the client sees an
-         *     incomplete transfer rather than a complete ``mods.zip`` (issue #3321).
+         *     incomplete transfer rather than a complete ``mods.zip``.
          */
         get: operations["download_client_modpack_api_communities__community_id__servers__server_id__client_mods_download_get"];
         put?: never;
@@ -1634,25 +1623,24 @@ export interface paths {
         options?: never;
         /**
          * Download Client Modpack
-         * @description Download a server's client mods as a zip (plugin:read, issue #1308).
+         * @description Download a server's client mods as a zip (plugin:read).
          *
-         *     **Probe** (issue #2560): a ``HEAD`` answers with the ``GET``'s status and
-         *     headers and no body, so a client learns the modpack is available under the
-         *     same ``plugin:read`` gate without building it. The zip is assembled on the fly
-         *     from a variable jar set, so its size is not known ahead of the stream: neither
-         *     the ``GET`` nor the probe declares a ``Content-Length``, and the probe learns
-         *     existence rather than size.
+         *     **Probe**: a ``HEAD`` answers with the ``GET``'s status and headers and no body, so
+         *     a client learns the modpack is available under the same ``plugin:read`` gate without
+         *     building it. The zip is assembled on the fly from a variable jar set, so its size is
+         *     not known ahead of the stream: neither the ``GET`` nor the probe declares a
+         *     ``Content-Length``, and the probe learns existence rather than size.
          *
-         *     A jar the modpack needs that is missing from the content-addressed cache
-         *     answers ``409`` ``plugin_jar_missing`` (issue #3323), and a cache outage
-         *     ``503`` ``storage_unavailable`` (issue #3233) -- both for the first jar, which
-         *     the ``GET`` opens before the headers. Nothing changes either way; removing the
-         *     plugin and installing it again restores its jar. The probe opens no jar, so it
-         *     answers neither.
+         *     Jars the modpack needs that are missing from the content-addressed cache answer
+         *     ``409`` ``plugin_jar_missing``, whose ``plugins`` member holds the ``id`` and
+         *     ``display_name`` of each plugin whose jar is missing, and a cache outage ``503``
+         *     ``storage_unavailable`` -- both before the headers: the ``GET`` looks for every
+         *     jar first. Nothing changes either way; removing the plugin and installing it again
+         *     restores its jar. The probe looks for no jar, so it answers neither.
          *
-         *     A later jar missing or unreachable is met with the body already flowing: the
+         *     A jar that goes missing or unreachable later is met with the body flowing: the
          *     connection closes before the zip's final chunk, so the client sees an
-         *     incomplete transfer rather than a complete ``mods.zip`` (issue #3321).
+         *     incomplete transfer rather than a complete ``mods.zip``.
          */
         head: operations["download_client_modpack_api_communities__community_id__servers__server_id__client_mods_download_head"];
         patch?: never;
@@ -1667,7 +1655,7 @@ export interface paths {
         };
         /**
          * Download Client Mrpack
-         * @description Download a server's client mods as a Modrinth modpack (plugin:read, #4990).
+         * @description Download a server's client mods as a Modrinth modpack (plugin:read).
          *
          *     The mods of ``mods.zip``, as ``<server name>.mrpack``: an index naming the
          *     Minecraft version and the loader build a start resolves, which lists each
@@ -1677,10 +1665,11 @@ export interface paths {
          *     The ``GET`` begins the pack before the headers, as the ``mods.zip`` download
          *     does, so these answer a status and no pack: ``502``
          *     ``catalog_upstream_failed`` when the Modrinth lookup fails, ``503``
-         *     ``catalog_unavailable`` when the loader version cannot be resolved, and, for
-         *     the first embedded jar, ``409`` ``plugin_jar_missing`` and ``503``
-         *     ``storage_unavailable``. A later embedded jar missing or unreachable closes
-         *     the connection before the pack's final chunk.
+         *     ``catalog_unavailable`` when the loader version cannot be resolved, ``409``
+         *     ``plugin_jar_missing`` when the cache lacks an embedded jar, with the
+         *     ``plugins`` of the ``mods.zip`` download's, and ``503``
+         *     ``storage_unavailable`` when it is down. An embedded jar that goes missing or
+         *     unreachable later closes the connection before the pack's final chunk.
          *
          *     **Probe**: a ``HEAD`` answers with the ``GET``'s headers and no body. It
          *     resolves no loader, looks nothing up and opens no jar. Neither declares a
@@ -1693,7 +1682,7 @@ export interface paths {
         options?: never;
         /**
          * Download Client Mrpack
-         * @description Download a server's client mods as a Modrinth modpack (plugin:read, #4990).
+         * @description Download a server's client mods as a Modrinth modpack (plugin:read).
          *
          *     The mods of ``mods.zip``, as ``<server name>.mrpack``: an index naming the
          *     Minecraft version and the loader build a start resolves, which lists each
@@ -1703,10 +1692,11 @@ export interface paths {
          *     The ``GET`` begins the pack before the headers, as the ``mods.zip`` download
          *     does, so these answer a status and no pack: ``502``
          *     ``catalog_upstream_failed`` when the Modrinth lookup fails, ``503``
-         *     ``catalog_unavailable`` when the loader version cannot be resolved, and, for
-         *     the first embedded jar, ``409`` ``plugin_jar_missing`` and ``503``
-         *     ``storage_unavailable``. A later embedded jar missing or unreachable closes
-         *     the connection before the pack's final chunk.
+         *     ``catalog_unavailable`` when the loader version cannot be resolved, ``409``
+         *     ``plugin_jar_missing`` when the cache lacks an embedded jar, with the
+         *     ``plugins`` of the ``mods.zip`` download's, and ``503``
+         *     ``storage_unavailable`` when it is down. An embedded jar that goes missing or
+         *     unreachable later closes the connection before the pack's final chunk.
          *
          *     **Probe**: a ``HEAD`` answers with the ``GET``'s headers and no body. It
          *     resolves no loader, looks nothing up and opens no jar. Neither declares a
@@ -1742,62 +1732,64 @@ export interface paths {
         };
         /**
          * Export Server
-         * @description Export a whole server as a streamed ZIP at rest (issue #274).
+         * @description Export a whole server as a streamed ZIP at rest.
          *
-         *     Gated by ``file:read``: an export is a bulk read of the whole working set, so
-         *     it reuses the file-read permission (and the per-resource grant) rather than a
-         *     dedicated code -- the same permission the directory download uses. At rest only
-         *     (Section 6.9): a running server is 409 ``server_unsettled`` (the authoritative
-         *     copy is only well-defined at rest). A server whose create seed or import did
-         *     not finish is 409 ``creation_incomplete`` (issue #4069): its archive would
-         *     import as a whole server that can start. The zip carries the working set plus
-         *     an ``export_metadata.json`` descriptor, which holds the server's ``config``,
-         *     less the keys only a start writes, and its ``backup_retention`` (issue
-         *     #4988). It holds the server's schedules, which an import creates disabled,
-         *     only when the caller also holds ``schedule:read`` on the server: they carry
-         *     console commands and warning text. Without it the descriptor has none, and
-         *     the import creates none (issue #4988). One the import
-         *     would refuse as past its 2 MiB cap is 409 ``export_metadata_too_large``,
-         *     before any byte is sent (issue #5025), and one of more than the 1,000
-         *     schedules an import re-creates is 409 ``export_too_many_schedules`` (issue
-         *     #4988). So is a zip past the import's archive caps (issue #4988): more
-         *     than 10,000 members, the descriptor among them, so more than 9,999 files, is
-         *     409 ``export_too_many_files``, and members that decompress to more than 8 GiB,
-         *     the descriptor's bytes included, are 409 ``export_too_large``. The working set
-         *     is listed to count them, and no file is read. Recorded under
-         *     ``server:export``.
+         *     Gated by ``file:read``: an export is a bulk read of the whole working set, so it
+         *     reuses the file-read permission (and the per-resource grant) rather than a dedicated
+         *     code -- the same permission the directory download uses. At rest only (Section 6.9):
+         *     a running server is 409 ``server_unsettled`` (the authoritative copy is only
+         *     well-defined at rest). A server whose create seed or import did not finish is 409
+         *     ``creation_incomplete``: its archive would import as a whole server that can start.
          *
-         *     The zip is built incrementally, so it carries no ``Content-Length`` and a
-         *     browser cannot cap it up front; a multi-GB export is therefore fetched as a
-         *     plain navigation to a URL carrying a short-lived ``?grant=`` minted by
-         *     ``POST .../export/download-grant`` instead of being buffered into a Blob to
-         *     attach a Bearer header (issue #2352). Redeeming a grant also sets an httpOnly
-         *     download cookie, which authenticates the browser's retry of an interrupted
-         *     transfer once the grant's own window has closed (issue #2373). Every
-         *     credential runs the same ``file:read`` gate, and the response is identical.
+         *     The steps an interrupted backup restore or plugin change left are finished first, as
+         *     a start finishes them, since the plugin rows would not match the files. A failure
+         *     there is a start's 503 ``seed_failed``, or 503 ``bedrock_port_range_exhausted`` when
+         *     a restored Geyser finds no free Bedrock port. While another operation holds the
+         *     server it is 409 ``server_busy``.
+         *
+         *     The zip carries the working set plus an ``export_metadata.json`` descriptor, which
+         *     holds the server's ``config``, less the keys only a start writes, and its
+         *     ``backup_retention``. It holds the server's schedules, which an import creates
+         *     disabled, only when the caller also holds ``schedule:read`` on the server: they
+         *     carry console commands and warning text. Without it the descriptor has none, and the
+         *     import creates none. One the import would refuse as past its 2 MiB cap is 409
+         *     ``export_metadata_too_large``, before any byte is sent, and one of more than the
+         *     1,000 schedules an import re-creates is 409 ``export_too_many_schedules``. So is a
+         *     zip past the import's archive caps: more than 10,000 members, the descriptor among
+         *     them, so more than 9,999 files, is 409 ``export_too_many_files``, and members that
+         *     decompress to more than 8 GiB, the descriptor's bytes included, are 409
+         *     ``export_too_large``. The working set is listed to count them, and no file is read.
+         *     Recorded under ``server:export``.
+         *
+         *     The zip is built incrementally, so it carries no ``Content-Length`` and a browser
+         *     cannot cap it up front; a multi-GB export is therefore fetched as a plain navigation
+         *     to a URL carrying a short-lived ``?grant=`` minted by ``POST
+         *     .../export/download-grant`` instead of being buffered into a Blob to attach a Bearer
+         *     header. Redeeming a grant also sets an httpOnly download cookie, which authenticates
+         *     the browser's retry of an interrupted transfer once the grant's own window has
+         *     closed. Every credential runs the same ``file:read`` gate, and the response is
+         *     identical.
          *
          *     A file of 2 GiB or more is written in zip64 form, and so is one up to about
-         *     a twentieth smaller, which deflate could take past 2 GiB; every smaller one
-         *     is written as before. Without it the zip broke off once such a file was
-         *     sent (issue #4988).
+         *     a twentieth smaller, which deflate could take past 2 GiB. Without it the zip would
+         *     break off once such a file was sent.
          *
-         *     The response names itself ``{server name}.zip`` via ``Content-Disposition``
-         *     (issue #2357), so a client that navigates the URL without supplying a filename
-         *     -- a pasted grant link, a CLI fetch -- does not save the last path segment,
-         *     ``export``. A server name is free-form, so the header is built by the shared
-         *     hardened helper (RFC 5987 ``filename*``, no traversal, no injection).
+         *     The response names itself ``{server name}.zip`` via ``Content-Disposition``, so a
+         *     client that navigates the URL without supplying a filename -- a pasted grant link, a
+         *     CLI fetch -- does not save the last path segment, ``export``. A server name is
+         *     free-form, so the header is built by the shared hardened helper (RFC 5987
+         *     ``filename*``, no traversal, no injection).
          *
-         *     **Probe** (issue #2383): a ``HEAD`` answers with the ``GET``'s status and
-         *     headers and no body -- notably *no* ``Content-Length``, since the ``GET``
-         *     declares none either. It is the same endpoint behind the same gate; only the
-         *     zip stream and the audit record are skipped.
+         *     **Probe**: a ``HEAD`` answers with the ``GET``'s status and headers and no body --
+         *     notably *no* ``Content-Length``, since the ``GET`` declares none either. It is the
+         *     same endpoint behind the same gate; only the zip stream and the audit record are
+         *     skipped.
          *
-         *     **Status before bytes** (issue #3317): the ``GET`` begins its zip stream
-         *     before the response headers are written, so a storage outage is a 503
-         *     ``storage_unavailable``, not a 200 whose body never arrives. The count of the
-         *     archive's members runs before that, and answers the same 503 (issue #4988).
-         *     A failure once the body is flowing closes the connection with the body
-         *     unfinished (issue #3321).
+         *     **Status before bytes**: the ``GET`` begins its zip stream before the response
+         *     headers are written, so a storage outage is a 503 ``storage_unavailable``, not a 200
+         *     whose body never arrives. The count of the archive's members runs before that, and
+         *     answers the same 503. A failure once the body is flowing closes the connection with
+         *     the body unfinished.
          */
         get: operations["export_server_api_communities__community_id__servers__server_id__export_get"];
         put?: never;
@@ -1806,62 +1798,64 @@ export interface paths {
         options?: never;
         /**
          * Export Server
-         * @description Export a whole server as a streamed ZIP at rest (issue #274).
+         * @description Export a whole server as a streamed ZIP at rest.
          *
-         *     Gated by ``file:read``: an export is a bulk read of the whole working set, so
-         *     it reuses the file-read permission (and the per-resource grant) rather than a
-         *     dedicated code -- the same permission the directory download uses. At rest only
-         *     (Section 6.9): a running server is 409 ``server_unsettled`` (the authoritative
-         *     copy is only well-defined at rest). A server whose create seed or import did
-         *     not finish is 409 ``creation_incomplete`` (issue #4069): its archive would
-         *     import as a whole server that can start. The zip carries the working set plus
-         *     an ``export_metadata.json`` descriptor, which holds the server's ``config``,
-         *     less the keys only a start writes, and its ``backup_retention`` (issue
-         *     #4988). It holds the server's schedules, which an import creates disabled,
-         *     only when the caller also holds ``schedule:read`` on the server: they carry
-         *     console commands and warning text. Without it the descriptor has none, and
-         *     the import creates none (issue #4988). One the import
-         *     would refuse as past its 2 MiB cap is 409 ``export_metadata_too_large``,
-         *     before any byte is sent (issue #5025), and one of more than the 1,000
-         *     schedules an import re-creates is 409 ``export_too_many_schedules`` (issue
-         *     #4988). So is a zip past the import's archive caps (issue #4988): more
-         *     than 10,000 members, the descriptor among them, so more than 9,999 files, is
-         *     409 ``export_too_many_files``, and members that decompress to more than 8 GiB,
-         *     the descriptor's bytes included, are 409 ``export_too_large``. The working set
-         *     is listed to count them, and no file is read. Recorded under
-         *     ``server:export``.
+         *     Gated by ``file:read``: an export is a bulk read of the whole working set, so it
+         *     reuses the file-read permission (and the per-resource grant) rather than a dedicated
+         *     code -- the same permission the directory download uses. At rest only (Section 6.9):
+         *     a running server is 409 ``server_unsettled`` (the authoritative copy is only
+         *     well-defined at rest). A server whose create seed or import did not finish is 409
+         *     ``creation_incomplete``: its archive would import as a whole server that can start.
          *
-         *     The zip is built incrementally, so it carries no ``Content-Length`` and a
-         *     browser cannot cap it up front; a multi-GB export is therefore fetched as a
-         *     plain navigation to a URL carrying a short-lived ``?grant=`` minted by
-         *     ``POST .../export/download-grant`` instead of being buffered into a Blob to
-         *     attach a Bearer header (issue #2352). Redeeming a grant also sets an httpOnly
-         *     download cookie, which authenticates the browser's retry of an interrupted
-         *     transfer once the grant's own window has closed (issue #2373). Every
-         *     credential runs the same ``file:read`` gate, and the response is identical.
+         *     The steps an interrupted backup restore or plugin change left are finished first, as
+         *     a start finishes them, since the plugin rows would not match the files. A failure
+         *     there is a start's 503 ``seed_failed``, or 503 ``bedrock_port_range_exhausted`` when
+         *     a restored Geyser finds no free Bedrock port. While another operation holds the
+         *     server it is 409 ``server_busy``.
+         *
+         *     The zip carries the working set plus an ``export_metadata.json`` descriptor, which
+         *     holds the server's ``config``, less the keys only a start writes, and its
+         *     ``backup_retention``. It holds the server's schedules, which an import creates
+         *     disabled, only when the caller also holds ``schedule:read`` on the server: they
+         *     carry console commands and warning text. Without it the descriptor has none, and the
+         *     import creates none. One the import would refuse as past its 2 MiB cap is 409
+         *     ``export_metadata_too_large``, before any byte is sent, and one of more than the
+         *     1,000 schedules an import re-creates is 409 ``export_too_many_schedules``. So is a
+         *     zip past the import's archive caps: more than 10,000 members, the descriptor among
+         *     them, so more than 9,999 files, is 409 ``export_too_many_files``, and members that
+         *     decompress to more than 8 GiB, the descriptor's bytes included, are 409
+         *     ``export_too_large``. The working set is listed to count them, and no file is read.
+         *     Recorded under ``server:export``.
+         *
+         *     The zip is built incrementally, so it carries no ``Content-Length`` and a browser
+         *     cannot cap it up front; a multi-GB export is therefore fetched as a plain navigation
+         *     to a URL carrying a short-lived ``?grant=`` minted by ``POST
+         *     .../export/download-grant`` instead of being buffered into a Blob to attach a Bearer
+         *     header. Redeeming a grant also sets an httpOnly download cookie, which authenticates
+         *     the browser's retry of an interrupted transfer once the grant's own window has
+         *     closed. Every credential runs the same ``file:read`` gate, and the response is
+         *     identical.
          *
          *     A file of 2 GiB or more is written in zip64 form, and so is one up to about
-         *     a twentieth smaller, which deflate could take past 2 GiB; every smaller one
-         *     is written as before. Without it the zip broke off once such a file was
-         *     sent (issue #4988).
+         *     a twentieth smaller, which deflate could take past 2 GiB. Without it the zip would
+         *     break off once such a file was sent.
          *
-         *     The response names itself ``{server name}.zip`` via ``Content-Disposition``
-         *     (issue #2357), so a client that navigates the URL without supplying a filename
-         *     -- a pasted grant link, a CLI fetch -- does not save the last path segment,
-         *     ``export``. A server name is free-form, so the header is built by the shared
-         *     hardened helper (RFC 5987 ``filename*``, no traversal, no injection).
+         *     The response names itself ``{server name}.zip`` via ``Content-Disposition``, so a
+         *     client that navigates the URL without supplying a filename -- a pasted grant link, a
+         *     CLI fetch -- does not save the last path segment, ``export``. A server name is
+         *     free-form, so the header is built by the shared hardened helper (RFC 5987
+         *     ``filename*``, no traversal, no injection).
          *
-         *     **Probe** (issue #2383): a ``HEAD`` answers with the ``GET``'s status and
-         *     headers and no body -- notably *no* ``Content-Length``, since the ``GET``
-         *     declares none either. It is the same endpoint behind the same gate; only the
-         *     zip stream and the audit record are skipped.
+         *     **Probe**: a ``HEAD`` answers with the ``GET``'s status and headers and no body --
+         *     notably *no* ``Content-Length``, since the ``GET`` declares none either. It is the
+         *     same endpoint behind the same gate; only the zip stream and the audit record are
+         *     skipped.
          *
-         *     **Status before bytes** (issue #3317): the ``GET`` begins its zip stream
-         *     before the response headers are written, so a storage outage is a 503
-         *     ``storage_unavailable``, not a 200 whose body never arrives. The count of the
-         *     archive's members runs before that, and answers the same 503 (issue #4988).
-         *     A failure once the body is flowing closes the connection with the body
-         *     unfinished (issue #3321).
+         *     **Status before bytes**: the ``GET`` begins its zip stream before the response
+         *     headers are written, so a storage outage is a 503 ``storage_unavailable``, not a 200
+         *     whose body never arrives. The count of the archive's members runs before that, and
+         *     answers the same 503. A failure once the body is flowing closes the connection with
+         *     the body unfinished.
          */
         head: operations["export_server_api_communities__community_id__servers__server_id__export_head"];
         patch?: never;
@@ -1878,7 +1872,7 @@ export interface paths {
         put?: never;
         /**
          * Issue Export Download Grant
-         * @description Mint a self-authenticating download URL for a server export (file:read, #2352).
+         * @description Mint a self-authenticating download URL for a server export (file:read).
          *
          *     A multi-GB export cannot be buffered into a Blob just to attach a Bearer
          *     header, so the browser needs a URL that authenticates itself. The grant is
@@ -1887,22 +1881,21 @@ export interface paths {
          *     export re-runs the full ``file:read`` gate on redemption.
          *
          *     The pre-flight is not optional: an export at rest is the *precondition*, and a
-         *     running server is the common failure. Minting regardless would have the
-         *     browser save the download's ``problem+json`` under the export filename, so the
-         *     same 404 / 409 the download returns is returned here instead, and the 409
-         *     records the DENIED ``server:export`` row the download would have recorded —
-         *     once the Web UI mints first the download is never reached, and the denial
-         *     would otherwise vanish from the audit log. The pre-flight also builds the
-         *     descriptor, so one the import would refuse is the download's 409
-         *     ``export_metadata_too_large`` (issue #5025), and one of more schedules
-         *     than the import re-creates is the download's 409
-         *     ``export_too_many_schedules`` (issue #4988). It holds the schedules, as the
-         *     download's does, only when the caller holds ``schedule:read`` on the server.
-         *     It also counts the zip's
-         *     members, so one past the import's archive caps is the download's 409
-         *     ``export_too_many_files`` or ``export_too_large`` (issue #4988). The count
-         *     lists the working set, which the zip does first, so a store outage is the
-         *     download's 503 ``storage_unavailable`` (issue #4758).
+         *     running server is the common failure. Minting regardless would have the browser save
+         *     the download's ``problem+json`` under the export filename, so the same 404 / 409 the
+         *     download returns is returned here instead, and the 409 records the DENIED
+         *     ``server:export`` row the download would have recorded — once the Web UI mints first
+         *     the download is never reached, and the denial would otherwise vanish from the audit
+         *     log. The pre-flight also builds the descriptor, so one the import would refuse is
+         *     the download's 409 ``export_metadata_too_large``, and one of more schedules than the
+         *     import re-creates is the download's 409 ``export_too_many_schedules``. It holds the
+         *     schedules, as the download's does, only when the caller holds ``schedule:read`` on
+         *     the server. It also counts the zip's members, so one past the import's archive caps
+         *     is the download's 409 ``export_too_many_files`` or ``export_too_large``. The count
+         *     lists the working set, which the zip does first, so a store outage is the download's
+         *     503 ``storage_unavailable``. The steps an interrupted backup restore or plugin
+         *     change left are finished here, with the same 409 ``server_busy``, 503
+         *     ``seed_failed`` and 503 ``bedrock_port_range_exhausted``.
          *
          *     Nothing is audited on success: bytes leave the system at redemption, which
          *     records ``server:export`` with this same subject as actor.
@@ -1935,48 +1928,45 @@ export interface paths {
          * @description Edit a file, branching on server state (Section 6.9).
          *
          *     A successful write is audited (``file:write``); a write refused because the
-         *     server is unsettled is recorded DENIED, matching the upload posture (issue
-         *     #263).
+         *     server is unsettled is recorded DENIED, matching the upload posture.
          *
-         *     **Platform-managed keys (issue #2623).** A write to the root-level
-         *     ``server.properties`` may not change the keys the platform owns —
-         *     ``server-port`` (tracks the DB ``game_port``), the RCON triple the control
-         *     plane reaches the server with, and the resource-pack keys written from the
-         *     assignment row. Such a write is 422 ``platform_managed_key`` with the
-         *     offending key in the ``key`` member. The comparison is against the file's
+         *     **Platform-managed keys.** A write to the root-level ``server.properties`` may not
+         *     change the keys the platform owns — ``server-port`` (tracks the DB ``game_port``),
+         *     the RCON triple the control plane reaches the server with, and the resource-pack
+         *     keys written from the assignment row. Such a write is 422 ``platform_managed_key``
+         *     with the offending key in the ``key`` member. The comparison is against the file's
          *     current bytes, so leaving those keys untouched — the ordinary case for editing
-         *     ``motd`` or ``max-players`` — passes; removing one, or appending a second line
-         *     for one, counts as changing it.
+         *     ``motd`` or ``max-players`` — passes; removing one, or appending a second line for
+         *     one, counts as changing it. A resource-pack key that is absent on one side and the
+         *     server's default on the other does not: the server reads both the same, and writes
+         *     those lines itself at its first start.
          *
-         *     **Size (issue #5125).** For a server with a port, a write of the root
-         *     ``server.properties`` that the server's next start would take past 4 MiB,
-         *     the most the Worker reads, writing its port and RCON settings over it
-         *     (before and after the file's other lines, with a 43-character password),
-         *     is 413 ``file_too_large``, as a file past 4 MiB is.
+         *     **Size.** For a server with a port, a write of the root ``server.properties`` that
+         *     the server's next start would take past 4 MiB, the most the Worker reads, writing
+         *     its port and RCON settings over it (before and after the file's other lines, with a
+         *     43-character password), is 413 ``file_too_large``, as a file past 4 MiB is.
          *
-         *     **No directory may stand at that path (issue #2846).** A write to a path
-         *     UNDER the root ``server.properties`` name creates the name as a directory on
-         *     the way, which the key guard above cannot see (a directory carries no keys)
-         *     and the platform's own writes cannot survive; it is 422
-         *     ``platform_managed_path``. Writing the file itself is unaffected.
+         *     **No directory may stand at that path.** A write to a path UNDER the root
+         *     ``server.properties`` name creates the name as a directory on the way, which the key
+         *     guard above cannot see (a directory carries no keys) and the platform's own writes
+         *     cannot survive; it is 422 ``platform_managed_path``. Writing the file itself is
+         *     unaffected.
          *
-         *     **The generation marker's name is reserved (issue #3433).** A write, at rest
-         *     or running, to a root name starting ``.mcsd_generation`` — the Worker's
-         *     generation marker — or under one is 422 ``reserved_name``. A same-named entry
-         *     deeper in the tree is ordinary user data. A path with a component named
-         *     exactly ``.dir``, at any depth, is 422 ``reserved_name`` too: the object
-         *     store's directory marker (issue #4538).
+         *     **The generation marker's name is reserved.** A write, at rest or running, to a root
+         *     name starting ``.mcsd_generation`` — the Worker's generation marker — or under one
+         *     is 422 ``reserved_name``. A same-named entry deeper in the tree is ordinary user
+         *     data. A path with a component named exactly ``.dir``, at any depth, is 422
+         *     ``reserved_name`` too: the object store's directory marker.
          *
-         *     **The member-name rule (issues #3969, #3973).** A path more than 128
-         *     directory levels deep is 422 ``path_too_deep`` (the root is level 0 and only
-         *     directories count, so a file path may have 129 components), one with a
-         *     component past 255 bytes in UTF-8 ``name_too_long`` and one past 847 bytes
-         *     ``path_too_long``, on either storage backend. A path carrying a ``\``, a C1
-         *     control character, a line or paragraph separator, a lone surrogate or a
-         *     Unicode noncharacter in any component is 422 ``invalid_name_character``; C0
-         *     and DEL stay ``invalid_path``. A NUL in a request string never reaches that
-         *     check: the request rule refuses it as ``validation_error`` (issue #4520).
-         *     Running or at rest alike, before the Worker is asked.
+         *     **The member-name rule.** A path more than 128 directory levels deep is 422
+         *     ``path_too_deep`` (the root is level 0 and only directories count, so a file path
+         *     may have 129 components), one with a component past 255 bytes in UTF-8
+         *     ``name_too_long`` and one past 847 bytes ``path_too_long``, on either storage
+         *     backend. A path carrying a ``\``, a C1 control character, a line or paragraph
+         *     separator, a lone surrogate or a Unicode noncharacter in any component is 422
+         *     ``invalid_name_character``; C0 and DEL stay ``invalid_path``. A NUL in a request
+         *     string never reaches that check: the request rule refuses it as
+         *     ``validation_error``. Running or at rest alike, before the Worker is asked.
          */
         put: operations["write_file_api_communities__community_id__servers__server_id__files_put"];
         post?: never;
@@ -1989,15 +1979,15 @@ export interface paths {
          *     traversal-unsafe one is 422. A file delete retains the prior content (rollback
          *     can resurrect it); a directory delete does not (backups cover whole subtrees).
          *
-         *     **Platform-managed keys (issue #2809).** Deleting the root
-         *     ``server.properties`` removes every key in it, ``rcon.password`` — which
-         *     lives nowhere else — included, so a delete that would drop a platform-owned
-         *     key is 422 ``platform_managed_key`` with that key in the ``key`` member. A
-         *     root ``server.properties`` carrying none of those keys still deletes.
+         *     **Platform-managed keys.** Deleting the root ``server.properties`` removes every key
+         *     in it, ``rcon.password`` — which lives nowhere else — included, so a delete that
+         *     would drop a platform-owned key is 422 ``platform_managed_key`` with that key in the
+         *     ``key`` member. A root ``server.properties`` carrying none of those keys still
+         *     deletes.
          *
-         *     **A store outage is 503 ``storage_unavailable``** (issue #3317). The delete
-         *     may have been applied, in part or in whole: a directory goes entry by entry.
-         *     A repeat deletes what is left, or answers 404 once nothing is.
+         *     **A store outage is 503 ``storage_unavailable``**. The delete may have been applied,
+         *     in part or in whole: a directory goes entry by entry. A repeat deletes what is left,
+         *     or answers 404 once nothing is.
          */
         delete: operations["delete_file_api_communities__community_id__servers__server_id__files_delete"];
         options?: never;
@@ -2018,36 +2008,32 @@ export interface paths {
          * Make Directory
          * @description Create an (empty) directory at rest (file:edit, FR-FILE-*).
          *
-         *     At rest only (Section 6.9): a running server is 409 ``server_unsettled``. The
-         *     path is traversal-validated (422); the root path is rejected since the root
-         *     always exists (issue #1944). The root ``server.properties`` path — and
-         *     anything under it, whose missing parents make_dir creates — is 422
-         *     ``platform_managed_path``: the platform's writes need a file there, not a
-         *     directory (issue #2812). Both backends materialize the directory
-         *     (fs: real empty directory; object storage: zero-byte ``.dir`` marker,
-         *     issue #1125). A root name starting ``.mcsd_generation`` — the Worker's
-         *     generation marker — or a path under one is 422 ``reserved_name`` (issue
-         *     #3433); a same-named directory deeper in the tree is ordinary user data. A
-         *     path with a component named exactly ``.dir``, that marker's name, is 422
-         *     ``reserved_name`` at any depth (issue #4538).
+         *     At rest only (Section 6.9): a running server is 409 ``server_unsettled``. The path
+         *     is traversal-validated (422); the root path is rejected since the root always
+         *     exists. The root ``server.properties`` path — and anything under it, whose missing
+         *     parents make_dir creates — is 422 ``platform_managed_path``: the platform's writes
+         *     need a file there, not a directory. Both backends materialize the directory (fs:
+         *     real empty directory; object storage: zero-byte ``.dir`` marker). A root name
+         *     starting ``.mcsd_generation`` — the Worker's generation marker — or a path under one
+         *     is 422 ``reserved_name``; a same-named directory deeper in the tree is ordinary user
+         *     data. A path with a component named exactly ``.dir``, that marker's name, is 422
+         *     ``reserved_name`` at any depth.
          *
          *     The content directory's own name, a managed jar in it -- a ``.jar`` or
          *     ``.jar.disabled`` at its top level -- or a path below such a name is 409
-         *     ``content_dir_protected`` (issue #4557), as a write of it is: the Plugin API
-         *     alone manages it.
+         *     ``content_dir_protected``, as a write of it is: the Plugin API alone manages it.
          *
-         *     **The member-name rule (issues #3969, #3973).** A path more than 128
-         *     directory levels deep is 422 ``path_too_deep`` (the root is level 0 and only
-         *     directories count, so a file path may have 129 components), one with a
-         *     component past 255 bytes in UTF-8 ``name_too_long`` and one past 842 bytes,
-         *     the path cap of 847 less the 5 bytes of the object store's ``.dir`` marker,
-         *     ``path_too_long``, on either storage backend (issue #3979). A path carrying
-         *     a ``\``, a C1 control character, a line or paragraph separator, a lone
-         *     surrogate or a Unicode noncharacter in any component is 422
-         *     ``invalid_name_character``; C0 and DEL stay ``invalid_path``. A NUL in a
-         *     request string never reaches that check: the request rule refuses it as
-         *     ``validation_error`` (issue #4520). The new directory counts as a level, so
-         *     it may have 128 components.
+         *     **The member-name rule.** A path more than 128 directory levels deep is 422
+         *     ``path_too_deep`` (the root is level 0 and only directories count, so a file path
+         *     may have 129 components), one with a component past 255 bytes in UTF-8
+         *     ``name_too_long`` and one past 842 bytes, the path cap of 847 less the 5 bytes of
+         *     the object store's ``.dir`` marker, ``path_too_long``, on either storage backend. A
+         *     path carrying a ``\``, a C1 control character, a line or paragraph separator, a
+         *     lone surrogate or a Unicode noncharacter in any component is 422
+         *     ``invalid_name_character``; C0 and DEL stay ``invalid_path``. A NUL in a request
+         *     string never reaches that check: the request rule refuses it as
+         *     ``validation_error``. The new directory counts as a level, so it may have 128
+         *     components.
          */
         post: operations["make_directory_api_communities__community_id__servers__server_id__files_directories_post"];
         delete?: never;
@@ -2071,27 +2057,25 @@ export interface paths {
          *     directory streams as a zip built incrementally over the Storage read stream
          *     (bounded memory); a file streams its bytes with an attachment disposition.
          *
-         *     The directory zip is built incrementally, so it carries no ``Content-Length``
-         *     and a browser cannot cap it up front; a multi-GB ``world`` is therefore fetched
-         *     as a plain navigation to a URL carrying a short-lived ``?grant=`` minted by
-         *     ``POST .../files/download-grant`` instead of being buffered into a Blob to
-         *     attach a Bearer header (issue #2352). Redeeming a grant also sets an httpOnly
-         *     download cookie, which authenticates the browser's retry of an interrupted
-         *     transfer once the grant's own window has closed (issue #2373). Every
-         *     credential runs the same ``file:read`` gate, and the response is identical.
+         *     The directory zip is built incrementally, so it carries no ``Content-Length`` and a
+         *     browser cannot cap it up front; a multi-GB ``world`` is therefore fetched as a plain
+         *     navigation to a URL carrying a short-lived ``?grant=`` minted by ``POST
+         *     .../files/download-grant`` instead of being buffered into a Blob to attach a Bearer
+         *     header. Redeeming a grant also sets an httpOnly download cookie, which authenticates
+         *     the browser's retry of an interrupted transfer once the grant's own window has
+         *     closed. Every credential runs the same ``file:read`` gate, and the response is
+         *     identical.
          *
-         *     **Probe** (issue #2383): a ``HEAD`` answers with the ``GET``'s status and
-         *     headers and no body — a single file's ``Content-Length`` when it is known, and
-         *     none at all for the incrementally built directory zip, exactly as the ``GET``
-         *     declares them. It is the same endpoint behind the same gate; only the bytes
-         *     and the audit record are skipped.
+         *     **Probe**: a ``HEAD`` answers with the ``GET``'s status and headers and no body — a
+         *     single file's ``Content-Length`` when it is known, and none at all for the
+         *     incrementally built directory zip, exactly as the ``GET`` declares them. It is the
+         *     same endpoint behind the same gate; only the bytes and the audit record are skipped.
          *
-         *     **Status before bytes** (issue #3234): the ``GET`` begins its stream before
-         *     the response headers are written, so a path that went away after the
-         *     file/directory dispatch is a 404 and a storage outage a 503
-         *     ``storage_unavailable``, not a 200 whose body never arrives. A failure once
-         *     the body is flowing closes the connection with the body unfinished, so the
-         *     client sees an incomplete transfer, never a complete file (issue #3321).
+         *     **Status before bytes**: the ``GET`` begins its stream before the response headers
+         *     are written, so a path that went away after the file/directory dispatch is a 404 and
+         *     a storage outage a 503 ``storage_unavailable``, not a 200 whose body never arrives.
+         *     A failure once the body is flowing closes the connection with the body unfinished,
+         *     so the client sees an incomplete transfer, never a complete file.
          */
         get: operations["download_file_api_communities__community_id__servers__server_id__files_download_get"];
         put?: never;
@@ -2106,27 +2090,25 @@ export interface paths {
          *     directory streams as a zip built incrementally over the Storage read stream
          *     (bounded memory); a file streams its bytes with an attachment disposition.
          *
-         *     The directory zip is built incrementally, so it carries no ``Content-Length``
-         *     and a browser cannot cap it up front; a multi-GB ``world`` is therefore fetched
-         *     as a plain navigation to a URL carrying a short-lived ``?grant=`` minted by
-         *     ``POST .../files/download-grant`` instead of being buffered into a Blob to
-         *     attach a Bearer header (issue #2352). Redeeming a grant also sets an httpOnly
-         *     download cookie, which authenticates the browser's retry of an interrupted
-         *     transfer once the grant's own window has closed (issue #2373). Every
-         *     credential runs the same ``file:read`` gate, and the response is identical.
+         *     The directory zip is built incrementally, so it carries no ``Content-Length`` and a
+         *     browser cannot cap it up front; a multi-GB ``world`` is therefore fetched as a plain
+         *     navigation to a URL carrying a short-lived ``?grant=`` minted by ``POST
+         *     .../files/download-grant`` instead of being buffered into a Blob to attach a Bearer
+         *     header. Redeeming a grant also sets an httpOnly download cookie, which authenticates
+         *     the browser's retry of an interrupted transfer once the grant's own window has
+         *     closed. Every credential runs the same ``file:read`` gate, and the response is
+         *     identical.
          *
-         *     **Probe** (issue #2383): a ``HEAD`` answers with the ``GET``'s status and
-         *     headers and no body — a single file's ``Content-Length`` when it is known, and
-         *     none at all for the incrementally built directory zip, exactly as the ``GET``
-         *     declares them. It is the same endpoint behind the same gate; only the bytes
-         *     and the audit record are skipped.
+         *     **Probe**: a ``HEAD`` answers with the ``GET``'s status and headers and no body — a
+         *     single file's ``Content-Length`` when it is known, and none at all for the
+         *     incrementally built directory zip, exactly as the ``GET`` declares them. It is the
+         *     same endpoint behind the same gate; only the bytes and the audit record are skipped.
          *
-         *     **Status before bytes** (issue #3234): the ``GET`` begins its stream before
-         *     the response headers are written, so a path that went away after the
-         *     file/directory dispatch is a 404 and a storage outage a 503
-         *     ``storage_unavailable``, not a 200 whose body never arrives. A failure once
-         *     the body is flowing closes the connection with the body unfinished, so the
-         *     client sees an incomplete transfer, never a complete file (issue #3321).
+         *     **Status before bytes**: the ``GET`` begins its stream before the response headers
+         *     are written, so a path that went away after the file/directory dispatch is a 404 and
+         *     a storage outage a 503 ``storage_unavailable``, not a 200 whose body never arrives.
+         *     A failure once the body is flowing closes the connection with the body unfinished,
+         *     so the client sees an incomplete transfer, never a complete file.
          */
         head: operations["download_file_api_communities__community_id__servers__server_id__files_download_head"];
         patch?: never;
@@ -2143,7 +2125,7 @@ export interface paths {
         put?: never;
         /**
          * Issue File Download Grant
-         * @description Mint a self-authenticating download URL for one path (file:read, #2352).
+         * @description Mint a self-authenticating download URL for one path (file:read).
          *
          *     A multi-GB directory zip cannot be buffered into a Blob just to attach a
          *     Bearer header, so the browser needs a URL that authenticates itself. The grant
@@ -2160,11 +2142,10 @@ export interface paths {
          *
          *     The pre-flight reuses ``DownloadFile.is_dir``, so a missing path is 404, a
          *     traversal-unsafe one 422 ``invalid_path``, one with a path-component symlink 422
-         *     ``symlink_refused`` (issue #2432), and a running server 409
-         *     ``server_unsettled`` — exactly what the download returns. The 409 records the
-         *     DENIED ``file:download`` row the download would have recorded; once the Web UI
-         *     mints first the download is never reached, and the denial would otherwise
-         *     vanish from the audit log.
+         *     ``symlink_refused``, and a running server 409 ``server_unsettled`` — exactly what
+         *     the download returns. The 409 records the DENIED ``file:download`` row the download
+         *     would have recorded; once the Web UI mints first the download is never reached, and
+         *     the denial would otherwise vanish from the audit log.
          *
          *     Nothing is audited on success: bytes leave the system at redemption, which
          *     records ``file:download`` with this same subject as actor.
@@ -2187,10 +2168,10 @@ export interface paths {
          * List File History
          * @description List retained prior versions of a file, newest first (file:history).
          *
-         *     Each version is the content from before a change, with its size and the
-         *     change that replaced it: the user who made it, their username, and its
-         *     audit operation code (issue #4989). The three are null when nothing was
-         *     recorded, and the username is null when the user no longer exists.
+         *     Each version is the content from before a change, with its size and the change that
+         *     replaced it: the user who made it, their username, and its audit operation code. The
+         *     three are null when nothing was recorded, and the username is null when the user no
+         *     longer exists.
          */
         get: operations["list_file_history_api_communities__community_id__servers__server_id__files_history_get"];
         put?: never;
@@ -2218,56 +2199,51 @@ export interface paths {
          *     paths are traversal-validated (422 on a bad path); a missing source is 404 and
          *     an existing destination is 409 ``destination_exists`` (rename never clobbers).
          *
-         *     **Platform-managed keys (issue #2809).** Both ends are guarded: renaming the
-         *     root ``server.properties`` away removes the keys the platform owns, and
-         *     renaming another file onto that name publishes its bytes there — either is
-         *     422 ``platform_managed_key`` with the offending key in the ``key`` member. A
-         *     source larger than the edit cap is 413 rather than compared.
+         *     **Platform-managed keys.** Both ends are guarded: renaming the root
+         *     ``server.properties`` away removes the keys the platform owns, and renaming another
+         *     file onto that name publishes its bytes there — either is 422
+         *     ``platform_managed_key`` with the offending key in the ``key`` member. A source
+         *     larger than the edit cap is 413 rather than compared.
          *
-         *     **Size (issue #5127).** For a server with a port, renaming onto the root
+         *     **Size.** For a server with a port, renaming onto the root
          *     ``server.properties`` a file that the server's next start would take past
          *     4 MiB is 413 ``file_too_large``, as a ``PUT`` of it is, with nothing moved.
          *
-         *     **A directory may not land on that path (issues #2812, #2846).** Renaming a
-         *     DIRECTORY onto the root ``server.properties`` name — or renaming anything, a
-         *     FILE included, to a path under it, whose missing parents the rename creates —
-         *     is 422 ``platform_managed_path``: the platform's writes need a file there.
-         *     Moving a directory already standing at that name away is the cleanup path and
-         *     still works.
+         *     **A directory may not land on that path.** Renaming a DIRECTORY onto the root
+         *     ``server.properties`` name — or renaming anything, a FILE included, to a path under
+         *     it, whose missing parents the rename creates — is 422 ``platform_managed_path``: the
+         *     platform's writes need a file there. Moving a directory already standing at that
+         *     name away is the cleanup path and still works.
          *
-         *     **The generation marker's name is reserved (issue #3433).** A destination at
-         *     a root name starting ``.mcsd_generation`` — the Worker's generation marker —
-         *     or under one is 422 ``reserved_name``, and so is a destination with a
-         *     component named exactly ``.dir``, the object store's directory marker (issue
-         *     #4538). The source is not guarded, so an entry planted there before the guard
-         *     can still be moved away.
+         *     **The generation marker's name is reserved.** A destination at a root name starting
+         *     ``.mcsd_generation`` — the Worker's generation marker — or under one is 422
+         *     ``reserved_name``, and so is a destination with a component named exactly ``.dir``,
+         *     the object store's directory marker. The source is not guarded, so an entry already
+         *     there can be moved away.
          *
-         *     **The member-name rule (issues #3969, #3973).** A path more than 128
-         *     directory levels deep is 422 ``path_too_deep`` (the root is level 0 and only
-         *     directories count, so a file path may have 129 components), one with a
-         *     component past 255 bytes in UTF-8 ``name_too_long`` and one past 847 bytes
-         *     ``path_too_long``, on either storage backend. A path carrying a ``\``, a C1
-         *     control character, a line or paragraph separator, a lone surrogate or a
-         *     Unicode noncharacter in any component is 422 ``invalid_name_character``; C0
-         *     and DEL stay ``invalid_path``. A NUL in a request string never reaches that
-         *     check: the request rule refuses it as ``validation_error`` (issue #4520).
-         *     A rename's destination is judged for depth and length only where the move
-         *     grows them: the depth when it has more components than the source, a
-         *     directory's destination counting as a level, the length when it has more
-         *     bytes. A directory rename also judges the names the move creates below the
-         *     destination the same way, so a subtree that would end up too deep or too
-         *     long is refused with nothing moved. So a name already past a limit can still
-         *     be renamed at its own level, to a longer name too, and the names below are
-         *     not judged by their characters. The source is not judged, so a name created
-         *     before the rule can be renamed to one it admits.
+         *     **The member-name rule.** A path more than 128 directory levels deep is 422
+         *     ``path_too_deep`` (the root is level 0 and only directories count, so a file path
+         *     may have 129 components), one with a component past 255 bytes in UTF-8
+         *     ``name_too_long`` and one past 847 bytes ``path_too_long``, on either storage
+         *     backend. A path carrying a ``\``, a C1 control character, a line or paragraph
+         *     separator, a lone surrogate or a Unicode noncharacter in any component is 422
+         *     ``invalid_name_character``; C0 and DEL stay ``invalid_path``. A NUL in a request
+         *     string never reaches that check: the request rule refuses it as
+         *     ``validation_error``. A rename's destination is judged for depth and length only
+         *     where the move grows them: the depth when it has more components than the source, a
+         *     directory's destination counting as a level, the length when it has more bytes. A
+         *     directory rename also judges the names the move creates below the destination the
+         *     same way, so a subtree that would end up too deep or too long is refused with
+         *     nothing moved. So a name already past a limit can still be renamed at its own level,
+         *     to a longer name too, and the names below are not judged by their characters. The
+         *     source is not judged, so a name the rule refuses can be renamed to one it admits.
          *
-         *     **A store outage is 503 ``storage_unavailable``** (issue #3317). The rename
-         *     may have been applied, in part or in whole. On the object backend it copies
-         *     the source, then deletes it, so both names can stand. For a directory, the
-         *     destination can be complete while the source is partial, or the reverse, so
-         *     check both before deleting either. A repeat finishes it, or answers 409
-         *     ``destination_exists`` while both names stand and 404 once the source is
-         *     gone.
+         *     **A store outage is 503 ``storage_unavailable``**. The rename may have been applied,
+         *     in part or in whole. On the object backend it copies the source, then deletes it, so
+         *     both names can stand. For a directory, the destination can be complete while the
+         *     source is partial, or the reverse, so check both before deleting either. A repeat
+         *     finishes it, or answers 409 ``destination_exists`` while both names stand and 404
+         *     once the source is gone.
          */
         post: operations["rename_file_api_communities__community_id__servers__server_id__files_rename_post"];
         delete?: never;
@@ -2292,37 +2268,35 @@ export interface paths {
          *     Requires the server at rest (Section 6.9): rollback republishes the
          *     authoritative copy, so it is 409 while running. A successful rollback is
          *     audited (``file:rollback``); a rollback refused because the server is not
-         *     stopped is recorded DENIED (issue #263).
+         *     stopped is recorded DENIED.
          *
-         *     **Platform-managed keys (issue #2809).** Republishing a retained version of
-         *     the root ``server.properties`` is a write of those bytes, so a version that
-         *     differs from the file's current content in a platform-owned key — a stale
-         *     ``server-port`` or ``rcon.password`` — is 422 ``platform_managed_key`` with
-         *     the offending key in the ``key`` member. A version differing only in the
-         *     user's own keys rolls back normally.
+         *     **Platform-managed keys.** Republishing a retained version of the root
+         *     ``server.properties`` is a write of those bytes, so a version that differs from the
+         *     file's current content in a platform-owned key — a stale ``server-port`` or
+         *     ``rcon.password`` — is 422 ``platform_managed_key`` with the offending key in the
+         *     ``key`` member. A version differing only in the user's own keys rolls back normally.
          *
-         *     **Size (issue #5127).** For a server with a port, a version of the root
+         *     **Size.** For a server with a port, a version of the root
          *     ``server.properties`` that the server's next start would take past 4 MiB is
          *     413 ``file_too_large``, as a ``PUT`` of it is, with nothing changed.
          *
-         *     A path at a root name starting ``.mcsd_generation`` — the Worker's generation
-         *     marker — or under one is 422 ``reserved_name`` (issue #3433), even for a
-         *     version retained before the name was reserved. So is a path with a component
-         *     named exactly ``.dir``, the object store's directory marker (issue #4538).
+         *     A path at a root name starting ``.mcsd_generation`` — the Worker's generation marker
+         *     — or under one is 422 ``reserved_name``, even for a version retained before the name
+         *     was reserved. So is a path with a component named exactly ``.dir``, the object
+         *     store's directory marker.
          *
          *     A rollback of a file that no longer exists creates its name again, so the
-         *     member-name rule judges it first (issue #4008): 422 ``path_too_deep``,
-         *     ``name_too_long`` or ``path_too_long``, as a write of that path answers. A
-         *     file still there rolls back in place whatever its name.
+         *     member-name rule judges it first: 422 ``path_too_deep``, ``name_too_long`` or
+         *     ``path_too_long``, as a write of that path answers. A file still there rolls back in
+         *     place whatever its name.
          *
          *     The content directory's own name, a managed jar in it -- a ``.jar`` or
-         *     ``.jar.disabled`` at its top level -- or a path below such a name (issue
-         *     #4557) is 409 ``content_dir_protected`` (issue #4542), as a write of it is:
-         *     the Plugin API alone manages it.
+         *     ``.jar.disabled`` at its top level -- or a path below such a name is 409
+         *     ``content_dir_protected``, as a write of it is: the Plugin API alone manages it.
          *
-         *     **A store outage is 503 ``storage_unavailable``** (issue #3317). The file
-         *     may already hold the restored bytes. A failed edit evicts no version (issue
-         *     #4475), so the same rollback again restores it.
+         *     **A store outage is 503 ``storage_unavailable``**. The file may already hold the
+         *     restored bytes. A failed edit evicts no version, so the same rollback again restores
+         *     it.
          */
         post: operations["rollback_file_api_communities__community_id__servers__server_id__files_rollback_post"];
         delete?: never;
@@ -2344,11 +2318,11 @@ export interface paths {
          * Search Files
          * @description Search the authoritative copy by name or content at rest (file:read).
          *
-         *     At rest only (Section 6.9): a running server is 409 ``server_unsettled``,
-         *     matching the other three mutations' posture (search reads the authoritative
-         *     Storage copy, which is only well-defined at rest). ``by`` must be ``name`` or
-         *     ``content`` (else 422). Results are bounded; ``truncated`` flags a clipped
-         *     result.
+         *     At rest only (Section 6.9): a running server is 409 ``server_unsettled``, as the
+         *     search reads the authoritative Storage copy, which is only well-defined at rest.
+         *     ``by`` must be ``name`` or ``content`` (else 422). Results, the files scanned and
+         *     the time taken are bounded; ``truncated`` flags a clipped result, and
+         *     ``stopped_by`` names the limit it met: ``results``, ``files`` or ``time``.
          */
         post: operations["search_files_api_communities__community_id__servers__server_id__files_search_post"];
         delete?: never;
@@ -2375,102 +2349,102 @@ export interface paths {
          *     ``extract=true`` a zip / tar.gz is expanded under ``path`` with per-entry
          *     traversal validation (zip-slip defence) and a total-extracted-size cap.
          *
-         *     **An archive that does not read (issue #3769).** With ``extract=true``, a body
-         *     the zip / tar.gz reader fails on (not an archive at all, cut short, damage the
-         *     reader detects, an encrypted member or an unsupported compression method) is
-         *     422 ``invalid_archive``. The whole archive is read before the first write, so
-         *     nothing is written. A tar.gz is read to its gzip end (issue #3778), so these
-         *     are ``invalid_archive`` too: a header past the first that does not read, no
-         *     end-of-archive marker, anything but zeros past it, a gzip CRC32 or ISIZE
-         *     that does not match, and bytes after the gzip stream that are neither
-         *     another gzip member nor zero padding. So are more than 10,000 gzip members,
-         *     and a gzip member header whose CRC does not match or that sets a reserved
-         *     flag bit (issue #3835). So are a sparse member whose map
-         *     reaches past its stored data, which would make the reader seek back, and a
-         *     chain of extended headers too long for the reader (issue #3810). So is a
-         *     sparse member whose map has more than 10,000 regions (issue #3869). So is a
-         *     walk over the header limits, whose ``detail`` names the limit: more than
-         *     1 MiB of headers before a member, extended headers included, or members that
-         *     hold more than 32 PAX records each, global ones included, or more than 8 Mi
-         *     characters of names, link names and PAX records in all (issue #3810), or
-         *     more than 1,000,000 GNU sparse regions in all (issue #3869).
-         *     Every byte a tar.gz decompresses counts toward the extracted-size cap,
-         *     headers, extended-header data and skipped member data included (issue
-         *     #3810).
+         *     **An archive past a cap.** With ``extract=true``, an archive of more than 10,000
+         *     entries, directories included, or whose members unpack to more than 512 MiB in all,
+         *     is 413 ``archive_too_large``, however small the upload is, with nothing written. An
+         *     upload over 512 MiB itself is 413 ``file_too_large``.
          *
-         *     **Platform-managed keys (issue #2809).** An upload landing on the root
-         *     ``server.properties`` — directly, or as an archive member — may not change
-         *     the keys the platform owns; such an upload is 422 ``platform_managed_key``
-         *     with the offending key in the ``key`` member. An offending archive member is
-         *     caught before any write, so the whole extract is refused with nothing
-         *     written.
+         *     **An archive that does not read.** With ``extract=true``, a body the zip / tar.gz
+         *     reader fails on (not an archive at all, cut short, damage the reader detects, an
+         *     encrypted member or an unsupported compression method) is 422 ``invalid_archive``.
+         *     The whole archive is read before the first write, so nothing is written. A tar.gz is
+         *     read to its gzip end, so these are ``invalid_archive`` too: a header past the first
+         *     that does not read, no end-of-archive marker, anything but zeros past it, a gzip
+         *     CRC32 or ISIZE that does not match, and bytes after the gzip stream that are neither
+         *     another gzip member nor zero padding. So are more than 10,000 gzip members, and a
+         *     gzip member header whose CRC does not match or that sets a reserved flag bit. So are
+         *     a sparse member whose map reaches past its stored data, which would make the reader
+         *     seek back, and a chain of extended headers too long for the reader. So is a sparse
+         *     member whose map has more than 10,000 regions. So is a walk over the header limits,
+         *     whose ``detail`` names the limit: more than 1 MiB of headers before a member,
+         *     extended headers included, or members that hold more than 32 PAX records each,
+         *     global ones included, or more than 8 Mi characters of names, link names and PAX
+         *     records in all, or more than 1,000,000 GNU sparse regions in all. Every byte a
+         *     tar.gz decompresses counts toward the extracted-size cap, headers, extended-header
+         *     data and skipped member data included.
          *
-         *     **Size (issue #5127).** For a server with a port, an upload landing on the
-         *     root ``server.properties``, directly or as an archive member, that the
-         *     server's next start would take past 4 MiB is 413 ``file_too_large``, as a
-         *     ``PUT`` of it is, caught before any write, so nothing is written.
+         *     **Platform-managed keys.** An upload landing on the root ``server.properties`` —
+         *     directly, or as an archive member — may not change the keys the platform owns; such
+         *     an upload is 422 ``platform_managed_key`` with the offending key in the ``key``
+         *     member. An offending archive member is caught before any write, so the whole extract
+         *     is refused with nothing written.
          *
-         *     **No directory may stand at that path (issue #2846).** An upload landing
-         *     UNDER the root ``server.properties`` name — ``path`` naming it, or an archive
-         *     member named ``server.properties/…`` — creates the name as a directory, which
-         *     the platform's own writes cannot survive; it is 422
-         *     ``platform_managed_path``, refused in the same pre-write scan (nothing
-         *     written). The check is on the resulting path, so the same member extracted
-         *     into a subdirectory is ordinary user data.
+         *     **Size.** For a server with a port, an upload landing on the root
+         *     ``server.properties``, directly or as an archive member, that the server's next
+         *     start would take past 4 MiB is 413 ``file_too_large``, as a ``PUT`` of it is, caught
+         *     before any write, so nothing is written.
          *
-         *     **The generation marker's name is reserved (issue #3433).** An upload or
-         *     archive member landing at a root name starting ``.mcsd_generation`` — the
-         *     Worker's generation marker — or under one is 422 ``reserved_name``, refused in
-         *     the same pre-write scan on the resulting path. So is one whose resulting path
-         *     has a component named exactly ``.dir``, the object store's directory marker
-         *     (issue #4538), with one exception on extract: an empty member whose last
-         *     component is ``.dir`` is that marker, as a backup of the object store holds
-         *     an empty folder. It makes its folder as a make-dir would, judged as one, and
-         *     is not written as a file; a ``.dir`` member with content is refused.
+         *     **No directory may stand at that path.** An upload landing UNDER the root
+         *     ``server.properties`` name — ``path`` naming it, or an archive member named
+         *     ``server.properties/…`` — creates the name as a directory, which the platform's own
+         *     writes cannot survive; it is 422 ``platform_managed_path``, refused in the same
+         *     pre-write scan (nothing written). The check is on the resulting path, so the same
+         *     member extracted into a subdirectory is ordinary user data.
          *
-         *     **The member-name rule (issues #3969, #3973).** A path more than 128
-         *     directory levels deep is 422 ``path_too_deep`` (the root is level 0 and only
-         *     directories count, so a file path may have 129 components), one with a
-         *     component past 255 bytes in UTF-8 ``name_too_long`` and one past 847 bytes
-         *     ``path_too_long``, on either storage backend. A path carrying a ``\``, a C1
-         *     control character, a line or paragraph separator, a lone surrogate or a
-         *     Unicode noncharacter in any component is 422 ``invalid_name_character``; C0
-         *     and DEL stay ``invalid_path``. A NUL in a request string never reaches that
-         *     check: the request rule refuses it as ``validation_error`` (issue #4520).
-         *     Judged on the resulting path, of the upload and of each member once
-         *     joined to ``path``, in the same pre-write scan, so one refused member
-         *     refuses the whole extract with nothing written.
+         *     **The generation marker's name is reserved.** An upload or archive member landing at
+         *     a root name starting ``.mcsd_generation`` — the Worker's generation marker — or
+         *     under one is 422 ``reserved_name``, refused in the same pre-write scan on the
+         *     resulting path. So is one whose resulting path has a component named exactly
+         *     ``.dir``, the object store's directory marker, with one exception on extract: an
+         *     empty member whose last component is ``.dir`` is that marker, as a backup of the
+         *     object store holds an empty folder. It makes its folder as a make-dir would, judged
+         *     as one, and is not written as a file; a ``.dir`` member with content is refused.
          *
-         *     **A member the store cannot hold (issue #4317).** With ``extract=true``, a
-         *     member landing on the working-set root or a directory is 422
-         *     ``invalid_path``, and one landing below a file is 409 ``destination_exists``,
-         *     whether the store holds that directory or file already or an earlier member
-         *     creates it. Every member is judged before the first write, so one such member
-         *     refuses the whole extract with nothing written. Duplicate members are
-         *     admitted, and the last one wins.
+         *     **The member-name rule.** A path more than 128 directory levels deep is 422
+         *     ``path_too_deep`` (the root is level 0 and only directories count, so a file path
+         *     may have 129 components), one with a component past 255 bytes in UTF-8
+         *     ``name_too_long`` and one past 847 bytes ``path_too_long``, on either storage
+         *     backend. A path carrying a ``\``, a C1 control character, a line or paragraph
+         *     separator, a lone surrogate or a Unicode noncharacter in any component is 422
+         *     ``invalid_name_character``; C0 and DEL stay ``invalid_path``. A NUL in a request
+         *     string never reaches that check: the request rule refuses it as
+         *     ``validation_error``. Judged on the resulting path, of the upload and of each member
+         *     once joined to ``path``, in the same pre-write scan, so one refused member refuses
+         *     the whole extract with nothing written.
          *
-         *     **The archive is read before the server is locked (issue #3917).** With
-         *     ``extract=true`` the archive is read, and each member judged by its own path,
-         *     before the server's lifecycle lock is taken, so no lifecycle operation on the
-         *     server waits while it is read. A refusal from that read comes ahead of a 409
-         *     ``server_unsettled``, ``server_assigned`` or ``server_busy``. The checks
-         *     against the stored files (``platform_managed_key``, and a member landing on a
-         *     directory or below a file) still come after them.
+         *     **A member the store cannot hold.** With ``extract=true``, a member landing on the
+         *     working-set root or a directory is 422 ``invalid_path``, and one landing below a
+         *     file is 409 ``destination_exists``, whether the store holds that directory or file
+         *     already or an earlier member creates it. Every member is judged before the first
+         *     write, so one such member refuses the whole extract with nothing written. Duplicate
+         *     members are admitted, and the last one wins.
          *
-         *     **Only a few extracts at a time (issue #3843).** With ``extract=true`` this
-         *     route and the backup upload validate on one small pool of two threads, and
-         *     admit at most four archive uploads at a time between them. One
-         *     past that is 503 ``upload_busy``, refused before its body is read, with
+         *     **The archive is read before the server is locked.** With ``extract=true`` the
+         *     archive is read, and each member judged by its own path and against the members
+         *     before it, before the server's lifecycle lock is taken, so no lifecycle operation on
+         *     the server waits while it is read. A refusal from that read comes ahead of a 409
+         *     ``server_unsettled``, ``server_assigned`` or ``server_busy``. The checks against the
+         *     stored files (``platform_managed_key``, and a member landing on a directory or below
+         *     a file that the store holds) still come after them.
+         *
+         *     **Only a few archive uploads at a time.** With ``extract=true`` this route, the
+         *     backup upload, the server import and the creation from a modpack validate on one
+         *     small pool of two threads, and admit at most four archive uploads at a time between
+         *     them. One past that is 503 ``upload_busy``, refused before its body is read, with
          *     nothing written; sending it again shortly is the remedy. An upload without
          *     ``extract`` is never refused this way.
          *
-         *     **A name no file can carry (issue #3922).** The part's filename names the file
-         *     written under ``path``, so one that is blank, carries a control character, a
-         *     line or paragraph separator (issue #3988), a lone surrogate or a Unicode
-         *     noncharacter, contains ``/`` or ``\``, or is over 255 bytes in UTF-8 is 422
-         *     ``invalid_filename``, refused before a slot is taken
-         *     or the upload is read (the API has spooled it by then). The path
-         *     rules above still apply to the name that passes.
+         *     **A full temporary directory.** With ``extract=true`` the members are decompressed
+         *     into the API's temporary directory before the first write. When that directory fills
+         *     (``ENOSPC``, or ``EDQUOT`` for a quota), the upload is 507 ``insufficient_storage``,
+         *     with nothing written, and the API logs a WARNING.
+         *
+         *     **A name no file can carry.** The part's filename names the file written under
+         *     ``path``, so one that is blank, carries a control character, a line or paragraph
+         *     separator, a lone surrogate or a Unicode noncharacter, contains ``/`` or ``\``, or
+         *     is over 255 bytes in UTF-8 is 422 ``invalid_filename``, refused before a slot is
+         *     taken or the upload is read (the API has spooled it by then). The path rules above
+         *     still apply to the name that passes.
          */
         post: operations["upload_file_api_communities__community_id__servers__server_id__files_upload_post"];
         delete?: never;
@@ -2490,15 +2464,15 @@ export interface paths {
          * Read File Version
          * @description Read a specific retained version's content (file:read, preview).
          *
-         *     Reached from the history drawer (``file:history``-gated to list versions),
-         *     this previews a prior version's bytes read-only before a rollback. It returns
-         *     file content, so it is gated by ``file:read`` like the current-file read
-         *     route — ``file:history`` enumerates versions but does not grant content
-         *     access. Authoritative-only like ``/history``; an unknown path/version is 404,
-         *     a traversal-unsafe path is 422 ``invalid_path``, a malformed version id is
-         *     422 ``invalid_version_id``, and a version past the read route's cap is 413
-         *     ``file_too_large`` (issue #5044). The bytes are base64-encoded for JSON
-         *     transport, matching the read route.
+         *     Reached from the history drawer (``file:history``-gated to list versions), this
+         *     previews a prior version's bytes read-only before a rollback. It returns file
+         *     content, so it is gated by ``file:read`` like the current-file read route —
+         *     ``file:history`` enumerates versions but does not grant content access.
+         *     Authoritative-only like ``/history``; an unknown path/version is 404, a
+         *     traversal-unsafe path is 422 ``invalid_path``, a malformed version id is 422
+         *     ``invalid_version_id``, and a version past the read route's cap is 413
+         *     ``file_too_large``. The bytes are base64-encoded for JSON transport, matching the
+         *     read route.
          */
         get: operations["read_file_version_api_communities__community_id__servers__server_id__files_version_get"];
         put?: never;
@@ -2543,25 +2517,26 @@ export interface paths {
          * Install Plugin
          * @description Install a plugin jar via multipart upload (plugin:manage).
          *
-         *     The jar's filename names its file in the server's content directory, so a
-         *     name no file can carry is 422 ``invalid_filename``: one that is blank,
-         *     carries a control character, a line or paragraph separator, a lone surrogate
-         *     or a Unicode noncharacter, contains ``/`` or ``\``, or is over 246 bytes in
-         *     UTF-8, which leaves room for the ``.disabled`` a disabled plugin's file
-         *     carries (issue #3988). The display name is stored stripped, under the
-         *     resource-pack upload's rule (issue #3957). Stripped, one that is empty or
-         *     shows as empty (no character outside Unicode ``Cf``, ``Zs``, ``Zl`` and
-         *     ``Zp``, issue #4002), over 200 characters, or carries a control character, a
-         *     line or paragraph separator or a lone surrogate is 422
-         *     ``invalid_display_name``. Both are refused before the upload is read
-         *     (the API has spooled it by then, issue #3922), the filename first.
+         *     The jar's filename names its file in the server's content directory, so a name no
+         *     file can carry is 422 ``invalid_filename``: one that is blank, carries a control
+         *     character, a line or paragraph separator, a lone surrogate or a Unicode
+         *     noncharacter, contains ``/`` or ``\``, or is over 246 bytes in UTF-8, which leaves
+         *     room for the ``.disabled`` a disabled plugin's file carries. The display name is
+         *     stored stripped, under the resource-pack upload's rule. Stripped, one that is empty
+         *     or shows as empty (no character outside Unicode ``Cf``, ``Zs``, ``Zl`` and ``Zp``),
+         *     over 200 characters, or carries a control character, a line or paragraph separator
+         *     or a lone surrogate is 422 ``invalid_display_name``. Both are refused before the
+         *     upload is read (the API has spooled it by then), the filename first.
          *
-         *     **Only a few at a time (issue #3917).** The jar's manifest is read on the
-         *     small pool the archive uploads validate on. This route and the resource-pack
-         *     upload admit at most four uploads at a time between them, apart from the
-         *     archive uploads' four. One past that is 503 ``upload_busy``, refused after
-         *     the two names are checked and before the upload is read, with nothing
-         *     installed; sending it again shortly is the remedy.
+         *     **Only a few at a time.** The jar's manifest is read on the small pool the archive
+         *     uploads validate on. This route and the resource-pack upload admit at most four
+         *     uploads at a time between them, apart from the archive uploads' four. One past that
+         *     is 503 ``upload_busy``, refused after the two names are checked and before the
+         *     upload is read, with nothing installed; sending it again shortly is the remedy.
+         *
+         *     The steps an interrupted backup restore or plugin change left are finished first.
+         *     When they cannot be, the answer is 503 ``seed_failed``, or 503
+         *     ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
          */
         post: operations["install_plugin_api_communities__community_id__servers__server_id__plugins_post"];
         delete?: never;
@@ -2581,17 +2556,28 @@ export interface paths {
         put?: never;
         /**
          * Resolve Plugin Dependencies
-         * @description Plan dependency auto-resolution (plugin:read, issue #1309).
+         * @description Plan dependency auto-resolution (plugin:read).
          *
          *     Computes the transitive closure of the server's required deps. Each entry's
          *     ``status`` is one of:
          *
          *     * ``already_satisfied`` -- present in range.
-         *     * ``needs_enable`` -- only disabled plugins provide it, and an enabled plugin
-         *       or an import requires it; ``disabled_providers`` names them.
+         *     * ``needs_enable`` -- an enabled plugin or an import requires it, and only
+         *       disabled plugins provide it, or provide it in range; ``disabled_providers``
+         *       names the ones to enable.
+         *     * ``needs_server_side`` -- a plugin on the server or an import requires it, and
+         *       the copy to use is a ``client`` plugin, which is not on the server;
+         *       ``client_providers`` names each. Nothing is imported beside it.
+         *     * ``needs_client_side`` -- the same for a requirer that players load and a
+         *       ``server`` plugin, which the client modpack leaves out; ``server_providers``
+         *       names each.
+         *     * ``needs_other_version`` -- the mod is installed, but only at versions outside
+         *       the range; ``out_of_range_providers`` names each. Nothing is imported beside it.
          *     * ``needs_import`` -- a Modrinth project@version to install
          *       (``will_import``).
-         *     * ``unresolvable`` -- no Modrinth match.
+         *     * ``unresolvable`` -- no Modrinth match, or the project is installed and its jar
+         *       does not provide the dep, or the plugins that require it need different
+         *       versions and no one copy meets them all (``exclusive_ranges``).
          *     * ``depth_exceeded`` -- missing at ``depth`` 10 or deeper, so it is
          *       reported rather than looked up.
          *
@@ -2617,16 +2603,19 @@ export interface paths {
         put?: never;
         /**
          * Apply Plugin Resolution
-         * @description Apply dependency auto-resolution (plugin:manage, issue #1309).
+         * @description Apply dependency auto-resolution (plugin:manage).
          *
-         *     Installs each non-blocked needs-import dep from Modrinth onto the server via
-         *     the catalog install path, then re-plans. At-rest gated (409
-         *     ``server_unsettled`` while the server is running); a per-dep install failure
-         *     is isolated and reported in ``failed``; a blocked dep (conflicting, or
-         *     required only by blocked imports) is never installed. A store outage stops
-         *     the apply with ``503`` ``storage_unavailable`` (issue #3317): each dep it
-         *     reached is installed whole or taken back, so a repeat plans again from what
-         *     stands and installs the rest.
+         *     Installs each non-blocked needs-import dep from Modrinth onto the server via the
+         *     catalog install path, then re-plans. At-rest gated (409 ``server_unsettled`` while
+         *     the server is running); a per-dep install failure is isolated and reported in
+         *     ``failed``; a blocked dep (conflicting, or required only by blocked imports) is
+         *     never installed. A store outage stops the apply with ``503``
+         *     ``storage_unavailable``: each dep it reached is installed whole or taken back, so a
+         *     repeat plans again from what stands and installs the rest.
+         *
+         *     The steps an interrupted backup restore or plugin change left are finished first.
+         *     When they cannot be, the answer is 503 ``seed_failed``, or 503
+         *     ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
          */
         post: operations["apply_plugin_resolution_api_communities__community_id__servers__server_id__plugins_resolve_apply_post"];
         delete?: never;
@@ -2664,11 +2653,11 @@ export interface paths {
         };
         /**
          * Validate Plugins
-         * @description Validate the server's installed plugin set (plugin:read, issue #1307).
+         * @description Validate the server's installed plugin set (plugin:read).
          *
-         *     Returns the phase-B dependency/compatibility checklist (missing required
-         *     deps, version-unsatisfied deps, conflicts, MC-version mismatch). Read-only:
-         *     it never mutates the set.
+         *     Returns the dependency/compatibility checklist (missing required deps,
+         *     version-unsatisfied deps, conflicts, MC-version mismatch). Read-only: it never
+         *     mutates the set.
          */
         get: operations["validate_plugins_api_communities__community_id__servers__server_id__plugins_validate_get"];
         put?: never;
@@ -2697,12 +2686,16 @@ export interface paths {
          * Remove Plugin
          * @description Remove an installed plugin (plugin:manage).
          *
-         *     The jar is deleted before the plugin's record (issue #3317). A store outage
-         *     on that delete is read back: when the read-back finds the jar gone the
-         *     removal finishes and the route answers ``204``; otherwise it answers ``503``
-         *     ``storage_unavailable`` with the plugin still listed and its jar in place, or
-         *     already gone when the delete landed and the read-back failed too, so the
-         *     request is safe to send again.
+         *     The jar is deleted before the plugin's record. A store outage on that delete is read
+         *     back: when the read-back finds the jar gone the removal finishes and the route
+         *     answers ``204``; otherwise it answers ``503`` ``storage_unavailable`` with the
+         *     plugin still listed and its jar in place, or already gone when the delete landed and
+         *     the read-back failed too, so the request is safe to send again.
+         *
+         *     The steps an interrupted backup restore or plugin change left are finished first.
+         *     When they cannot be, the answer is 503 ``seed_failed``, or 503
+         *     ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
+         *     A plugin that the finished restore does not hold is 404 ``not_found``.
          */
         delete: operations["remove_plugin_api_communities__community_id__servers__server_id__plugins__plugin_id__delete"];
         options?: never;
@@ -2743,22 +2736,24 @@ export interface paths {
          * Disable Plugin
          * @description Disable an enabled plugin (plugin:manage).
          *
-         *     The new state is committed before the working set is reconciled, and taken
-         *     back when that step fails (issue #4001), so the plugin list stays as it was,
-         *     unless a store outage struck after the step landed: then the state stands
-         *     and the route answers as on success (issue #4231). A store outage otherwise
-         *     answers ``503`` ``storage_unavailable``, and the request is safe to send
-         *     again (issue #3317), unless it struck the check of the name the jar goes
-         *     to: the name is checked again, and an entry it refuses as in the way is a
-         *     ``409`` ``destination_exists`` (issue #4699). A path the store or the
-         *     member-name rule refuses (issue #4008) is a 422 that names it, such as
-         *     ``name_too_long``.
-         *     When that step needs the plugin's jar -- the working-set file is gone -- and
-         *     the jar is missing from the content-addressed cache too, the route answers
-         *     ``409`` ``plugin_jar_missing`` (issue #3323) over the committed state: the
-         *     plugin list shows it, the working set holds no file for the plugin, and
+         *     The new state is committed before the working set is reconciled, and taken back when
+         *     that step fails, so the plugin list stays as it was, unless a store outage struck
+         *     after the step landed: then the state stands and the route answers as on success. A
+         *     store outage otherwise answers ``503`` ``storage_unavailable``, and the request is
+         *     safe to send again, unless it struck the check of the name the jar goes to: the name
+         *     is checked again, and an entry it refuses as in the way is a ``409``
+         *     ``destination_exists``. A path the store or the member-name rule refuses is a 422
+         *     that names it, such as ``name_too_long``. When that step needs the plugin's jar --
+         *     the working-set file is gone -- and the jar is missing from the content-addressed
+         *     cache too, the route answers ``409`` ``plugin_jar_missing`` over the committed
+         *     state: the plugin list shows it, the working set holds no file for the plugin, and
          *     repeating the request is a no-op. Removing the plugin and installing it again
          *     restores its jar.
+         *
+         *     The steps an interrupted backup restore or plugin change left are finished first.
+         *     When they cannot be, the answer is 503 ``seed_failed``, or 503
+         *     ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
+         *     A plugin that the finished restore does not hold is 404 ``not_found``.
          */
         post: operations["disable_plugin_api_communities__community_id__servers__server_id__plugins__plugin_id__disable_post"];
         delete?: never;
@@ -2780,22 +2775,29 @@ export interface paths {
          * Enable Plugin
          * @description Enable a disabled plugin (plugin:manage).
          *
-         *     The new state is committed before the working set is reconciled, and taken
-         *     back when that step fails (issue #4001), so the plugin list stays as it was,
-         *     unless a store outage struck after the step landed: then the state stands
-         *     and the route answers as on success (issue #4231). A store outage otherwise
-         *     answers ``503`` ``storage_unavailable``, and the request is safe to send
-         *     again (issue #3317), unless it struck the check of the name the jar goes
-         *     to: the name is checked again, and an entry it refuses as in the way is a
-         *     ``409`` ``destination_exists`` (issue #4699). A path the store or the
-         *     member-name rule refuses (issue #4008) is a 422 that names it, such as
-         *     ``name_too_long``.
-         *     When that step needs the plugin's jar -- the working-set file is gone -- and
-         *     the jar is missing from the content-addressed cache too, the route answers
-         *     ``409`` ``plugin_jar_missing`` (issue #3323) over the committed state: the
-         *     plugin list shows it, the working set holds no file for the plugin, and
+         *     The new state is committed before the working set is reconciled, and taken back when
+         *     that step fails, so the plugin list stays as it was, unless a store outage struck
+         *     after the step landed: then the state stands and the route answers as on success. A
+         *     store outage otherwise answers ``503`` ``storage_unavailable``, and the request is
+         *     safe to send again, unless it struck the check of the name the jar goes to: the name
+         *     is checked again, and an entry it refuses as in the way is a ``409``
+         *     ``destination_exists``. A path the store or the member-name rule refuses is a 422
+         *     that names it, such as ``name_too_long``. When that step needs the plugin's jar --
+         *     the working-set file is gone -- and the jar is missing from the content-addressed
+         *     cache too, the route answers ``409`` ``plugin_jar_missing`` over the committed
+         *     state: the plugin list shows it, the working set holds no file for the plugin, and
          *     repeating the request is a no-op. Removing the plugin and installing it again
          *     restores its jar.
+         *
+         *     Enabling Geyser allocates the server's Bedrock port when the
+         *     deployment's Bedrock gate is on, as an install does. With none free the answer is
+         *     503 ``bedrock_port_range_exhausted``, or 409 ``bedrock_port_taken`` for a concurrent
+         *     allocation, and nothing is changed.
+         *
+         *     The steps an interrupted backup restore or plugin change left are finished first.
+         *     When they cannot be, the answer is 503 ``seed_failed``, or 503
+         *     ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
+         *     A plugin that the finished restore does not hold is 404 ``not_found``.
          */
         post: operations["enable_plugin_api_communities__community_id__servers__server_id__plugins__plugin_id__enable_post"];
         delete?: never;
@@ -2815,27 +2817,34 @@ export interface paths {
         put?: never;
         /**
          * Set Plugin Side
-         * @description Override an installed plugin's side (plugin:manage, issue #1308).
+         * @description Override an installed plugin's side (plugin:manage).
          *
-         *     Changing the side re-materializes the working set: a client-only jar is
-         *     removed from the running server, and a server-relevant jar is materialized
-         *     from the content-addressed cache. At-rest gated (409 ``server_unsettled``).
+         *     Changing the side re-materializes the working set: a jar made client-only is removed
+         *     from it, and a server-relevant jar is materialized from the content-addressed cache.
+         *     At-rest gated (409 ``server_unsettled``).
          *
-         *     The new side is committed before the working set is reconciled, and taken
-         *     back when that step fails (issue #4001), so the plugin list stays as it was,
-         *     unless a store outage struck after the step landed: then the side stands
-         *     and the route answers as on success (issue #4231). A store outage otherwise
-         *     answers ``503`` ``storage_unavailable``, and the request is safe to send
-         *     again (issue #3317), unless it struck the check of the name the jar goes
-         *     to: the name is checked again, and an entry it refuses as in the way is a
-         *     ``409`` ``destination_exists`` (issue #4699). A path the store or the
-         *     member-name rule refuses (issue #4008) is a 422 that names it, such as
-         *     ``name_too_long``.
-         *     When the jar to materialize is missing from the cache, the route answers
-         *     ``409`` ``plugin_jar_missing`` (issue #3323) over the committed side: the
-         *     plugin list shows it, the working set holds no file for the plugin, and
+         *     The new side is committed before the working set is reconciled, and taken back when
+         *     that step fails, so the plugin list stays as it was, unless a store outage struck
+         *     after the step landed: then the side stands and the route answers as on success. A
+         *     store outage otherwise answers ``503`` ``storage_unavailable``, and the request is
+         *     safe to send again, unless it struck the check of the name the jar goes to: the name
+         *     is checked again, and an entry it refuses as in the way is a ``409``
+         *     ``destination_exists``. A path the store or the member-name rule refuses is a 422
+         *     that names it, such as ``name_too_long``. When the jar to materialize is missing
+         *     from the cache, the route answers ``409`` ``plugin_jar_missing`` over the committed
+         *     side: the plugin list shows it, the working set holds no file for the plugin, and
          *     repeating the request is a no-op. Removing the plugin and installing it again
          *     restores its jar.
+         *
+         *     A side that makes the server load Geyser allocates the server's Bedrock port when
+         *     the deployment's Bedrock gate is on, as an install does. With none free the answer
+         *     is 503 ``bedrock_port_range_exhausted``, or 409 ``bedrock_port_taken`` for a
+         *     concurrent allocation, and nothing is changed.
+         *
+         *     The steps an interrupted backup restore or plugin change left are finished first.
+         *     When they cannot be, the answer is 503 ``seed_failed``, or 503
+         *     ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
+         *     A plugin that the finished restore does not hold is 404 ``not_found``.
          */
         post: operations["set_plugin_side_api_communities__community_id__servers__server_id__plugins__plugin_id__side_post"];
         delete?: never;
@@ -2856,6 +2865,11 @@ export interface paths {
         /**
          * Update Plugin
          * @description Execute a plugin update to a specific version (plugin:manage).
+         *
+         *     The steps an interrupted backup restore or plugin change left are finished first.
+         *     When they cannot be, the answer is 503 ``seed_failed``, or 503
+         *     ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
+         *     A plugin that the finished restore does not hold is 404 ``not_found``.
          */
         post: operations["update_plugin_api_communities__community_id__servers__server_id__plugins__plugin_id__update_post"];
         delete?: never;
@@ -2895,14 +2909,15 @@ export interface paths {
         put?: never;
         /**
          * Release Server Without Snapshot
-         * @description Release a server its Worker holds after refusing the final snapshot (#4055).
+         * @description Release a server its Worker holds after refusing the final snapshot.
          *
          *     Or one whose final snapshot keeps meeting the end of the Worker's session
-         *     (``final_snapshot_failure`` = ``session_ended``, #4007).
+         *     (``final_snapshot_failure`` = ``session_ended``).
          *
-         *     Not a ``/stop`` parameter: ``force`` means "kill now" only, and this gives up
-         *     the progression since the last snapshot, so it has its own route, audit
-         *     operation and confirmation. It sends the Worker nothing.
+         *     Not a ``/stop`` parameter: ``force`` only cuts the shutdown short (it skips the
+         *     flush and the RCON stop), while this gives up the progression since the last
+         *     snapshot, so it has its own route, audit operation and confirmation. It sends the
+         *     Worker nothing.
          */
         post: operations["release_server_without_snapshot_api_communities__community_id__servers__server_id__release_without_snapshot_post"];
         delete?: never;
@@ -2920,48 +2935,45 @@ export interface paths {
         };
         /**
          * Get Resource Pack Assignment
-         * @description Get the resource pack assignment for a server (server:read, issue #1177).
+         * @description Get the resource pack assignment for a server (server:read).
          *
-         *     "No pack assigned" is a normal state of a valid server, so it returns 200
-         *     with a null body rather than 404; 404 is reserved for an unknown or
-         *     forbidden server (issue #2238).
+         *     "No pack assigned" is a normal state of a valid server, so it returns 200 with a
+         *     null body rather than 404; 404 is reserved for an unknown or forbidden server.
          */
         get: operations["get_resource_pack_assignment_api_communities__community_id__servers__server_id__resource_pack_get"];
         put?: never;
         /**
          * Assign Resource Pack
-         * @description Assign a resource pack to a server (server:update, issue #1177).
+         * @description Assign a resource pack to a server (server:update).
          *
          *     A ``server.properties`` the pack keys would take past 4 MiB, the most the
          *     Worker reads at start, as written or once the server's next start writes
          *     its port and RCON settings over it, is 413 ``file_too_large``, before the
-         *     assignment changes (issue #5125).
+         *     assignment changes.
          *
-         *     A ``server.properties`` that a Java the server may run on would read, once
-         *     its next start writes its port and RCON settings over it, with a pack key
-         *     other than the one the assign writes, or with another platform-managed key
-         *     otherwise than before, is 422 ``platform_managed_key`` naming the key,
-         *     before the assignment changes (issues #5120, #5128). Java 7 and 8 read some
-         *     crafted lines otherwise than later Javas do; the files API repairs such a
-         *     file.
+         *     A ``server.properties`` that a Java the server may run on would read, once its next
+         *     start writes its port and RCON settings over it, with a pack key other than the one
+         *     the assign writes, or with another platform-managed key otherwise than before, is
+         *     422 ``platform_managed_key`` naming the key, before the assignment changes. Java 7
+         *     and 8 read some crafted lines otherwise than later Javas do; the files API repairs
+         *     such a file.
          */
         post: operations["assign_resource_pack_api_communities__community_id__servers__server_id__resource_pack_post"];
         /**
          * Unassign Resource Pack
-         * @description Unassign the resource pack from a server (server:update, issue #1177).
+         * @description Unassign the resource pack from a server (server:update).
          *
-         *     A ``server.properties`` past 4 MiB once its pack keys are cleared, as written
-         *     or once the server's next start writes its port and RCON settings over it,
-         *     is 413 ``file_too_large``, before the file or the assignment changes (issue
-         *     #5125). A file the server reads the same once cleared is not written, so
-         *     the assignment is removed whatever the file's size.
+         *     A ``server.properties`` past 4 MiB once its pack keys are cleared, as written or
+         *     once the server's next start writes its port and RCON settings over it, is 413
+         *     ``file_too_large``, before the file or the assignment changes. A file the server
+         *     reads the same once cleared is not written, so the assignment is removed whatever
+         *     the file's size.
          *
          *     A ``server.properties`` that a Java the server may run on would still read
          *     a pack key from, once its next start writes its port and RCON settings over
          *     it, or would read another platform-managed key from otherwise than before,
          *     is 422 ``platform_managed_key`` naming the key, before the file or the
-         *     assignment changes, whether or not the clear writes the file (issues
-         *     #5120, #5128).
+         *     assignment changes, whether or not the clear writes the file.
          */
         delete: operations["unassign_resource_pack_api_communities__community_id__servers__server_id__resource_pack_delete"];
         options?: never;
@@ -3198,7 +3210,7 @@ export interface paths {
         };
         /**
          * Read Server Worker
-         * @description The Worker the server is pinned to, or `null` for automatic (issue #4096).
+         * @description The Worker the server is pinned to, or `null` for automatic.
          *
          *     Needs `server:read` and `worker:manage`, which only the platform-admin flag
          *     gives: a member without it gets 403 naming the permission it lacks. A
@@ -3208,7 +3220,7 @@ export interface paths {
         get: operations["read_server_worker_api_communities__community_id__servers__server_id__worker_get"];
         /**
          * Set Server Worker
-         * @description Pin the server to a Worker, or back to automatic with `null` (issue #4096).
+         * @description Pin the server to a Worker, or back to automatic with `null`.
          *
          *     A pinned server is placed only on that Worker: a start it cannot take is
          *     409 `pinned_worker_unavailable`, with `worker_state` `not_connected`,
@@ -3254,96 +3266,90 @@ export interface paths {
          *     cross the boundary, so a misdeclared length cannot spool the whole body to disk
          *     before the mismatch is caught.
          *
-         *     A publish-time generation guard (issue #847) refuses, BEFORE staging, a publish
-         *     whose declared base generation (the store generation this Worker hydrated from)
-         *     is OLDER than the store's current generation AND whose current was published by a
-         *     DIFFERENT Worker: the set it holds was hydrated from a now-superseded state that
-         *     another Worker has already advanced past, so committing it would clobber that
-         *     newer authoritative copy with stale progression (the A->B->A stale-scratch case).
+         *     A publish-time generation guard refuses, BEFORE staging, a publish whose
+         *     declared base generation (the store generation the Worker's generation marker
+         *     records) is OLDER than the store's current generation, when the publish names
+         *     its Worker, the store records a DIFFERENT publisher for that generation (a
+         *     Worker, or the API itself after a restore or an at-rest edit), and the
+         *     publishing Worker is not the assigned one or awaits a hydrate (409
+         *     ``stale_generation``): committing it would clobber that newer authoritative
+         *     copy with stale progression (the A->B->A stale-scratch case among them).
          *
-         *     Publisher identity is what keeps the guard from wedging a lost publish-response
-         *     (issue #847 bug 3): a Worker that published generation N+1 but lost the HTTP
+         *     Publisher identity is what keeps the guard from wedging a lost
+         *     publish-response: a Worker that published generation N+1 but lost the HTTP
          *     response keeps its local marker at base N, so its next publish declares base
-         *     N < current N+1 — but it is the SAME Worker that produced current, so the guard
-         *     ALLOWS it and the publish self-heals (advancing the store again) instead of
-         *     refusing forever. An absent base-generation header (never hydrated / older
-         *     Worker), a base at or ahead of current, or an unknown current-publisher (an older
-         *     publish that recorded no id) all skip the refusal — the guard stays permissive,
-         *     and #847's primary fix (the API holds the assignment across the final snapshot)
-         *     already prevents the genuine stale cross-worker publish from arising. The guard is
-         *     defense-in-depth on the data plane, where the only prior protection was the
-         *     Worker-side per-stream ctx cancel.
+         *     N < current N+1 — but it is the SAME Worker that produced current, so the
+         *     stale-base refusal lets it through and the publish self-heals (advancing the
+         *     store again) instead of refusing forever. An absent base-generation header (a
+         *     marker that reads 0), a base at or ahead of current, a publish that names no
+         *     Worker, or a store marker that records no publisher (nothing published yet, a
+         *     publish that sent no ``X-Worker-Id``, or a prune) all skip the stale-base
+         *     refusal. The checks below still apply: the awaiting-hydrate refusal to each of
+         *     them, the commit-time assignment fence to each that names its Worker, and the
+         *     commit's re-check of the generation to all. The API holding the assignment
+         *     across the final snapshot already prevents the genuine stale cross-worker
+         *     publish from arising, so the guard is defense-in-depth on the data plane.
          *
          *     The pre-stream guard runs ONCE, before the (multi-minute) upload stream, so an
-         *     at-rest edit (issue #889) or a backup restore (issue #873) can land AFTER it
-         *     passes and the commit would silently clobber that just-bumped ``current`` (issue
-         *     #899). To close the upload window, the base the guard validated against — the
-         *     store's ``current`` at guard time — is threaded into ``commit_snapshot`` as
-         *     ``expected_base``; the commit re-reads the generation under the same per-server
+         *     at-rest edit or a backup restore can land AFTER it passes, and the commit would
+         *     then silently clobber that just-bumped ``current``. To close the upload window, the
+         *     base the guard validated against, the store's ``current`` at guard time, is
+         *     re-checked: the commit re-reads the generation under the same per-server
          *     serialization the bump uses and refuses (409 ``stale_generation``, the same
          *     contract as the pre-stream refusal) when it advanced past that base. The staging
          *     is discarded and the newer ``current`` is kept, so the Worker re-bases on its next
-         *     start — the same convergence as the pre-stream refusal. One re-check outcome is
-         *     NOT an advance: a concurrent delete's retention prune (issue #777) can run under
-         *     the same per-server lock during the upload window, advancing the generation and
-         *     removing the live snapshot, so the re-check finds the generation moved and no
-         *     working set left. That case is refused with a DISTINCT 409 ``deleted_during_upload``
-         *     (issue #921) so the outcome names the concurrent delete rather than the misleading
-         *     "generation advanced"; the staging is discarded and the delete wins.
+         *     start. A concurrent delete's retention prune can run under the same per-server lock
+         *     during the upload window too, advancing the generation and removing the live
+         *     snapshot. The re-check then finds no working set left, and that case is refused with
+         *     a DISTINCT 409 ``deleted_during_upload``, which names the concurrent delete; the
+         *     staging is discarded and the delete wins.
          *
-         *     An assignment-aware fence (issue #1703) adds a second input: the server's
-         *     currently-assigned worker id. The pre-stream guard ALLOWS a stale-base publish
-         *     from a different publisher when that publisher IS the assigned worker. Its
-         *     original case, an old worker's late final snapshot advancing the store behind a
-         *     re-placed one, is closed by the fences below (issue #3544) and by the start's
-         *     settled read of the generation (issue #3552). The live case is adoption (issue
-         *     #3865): a start writes ``eula.txt`` or owed group files, stamping an
-         *     ``api-edit`` ``current``, then adopts the instance its placed worker already
-         *     runs instead of hydrating it, and that instance's base lags the sentinel. A
-         *     restore or an at-rest edit reaches the allowance only through that same
-         *     adoption: the doors refuse a server still assigned to a worker
-         *     (``Server.is_quiescent``, issue #3998), so none lands under a stop's final
-         *     snapshot, but one made after the release is still published over when a start
-         *     then adopts a live instance from before it, which a start whose own hydrate
-         *     is refused records as a ``server:adopt_instance`` audit row (issue #4004). A
-         *     commit-time fence re-reads the assignment AFTER the
-         *     upload stream and refuses when the publisher is NOT the currently-assigned worker
-         *     (409 ``publisher_not_assigned``): this prevents a late commit from a re-placed
-         *     worker from wedging the new session. The commit runs the same fence again under
-         *     the per-server publish lock, immediately before the publish (issue #3544), so a
-         *     commit that stalls past a release and re-placement is refused there too. The
-         *     fence is permissive when no worker is assigned (``None``): the held-assignment
-         *     final-snapshot window and the post-clear no-replacement case must still land.
+         *     The pre-stream guard ALLOWS a stale-base publish from a different publisher when
+         *     that publisher IS the assigned Worker and does not await a hydrate. That case is
+         *     adoption: a start writes ``eula.txt`` or owed group files, stamping an ``api-edit``
+         *     ``current``, then adopts the instance its placed worker already runs instead of
+         *     hydrating it, and that instance's base lags the sentinel. A restore or an at-rest
+         *     edit reaches the allowance only through that same adoption: the doors refuse a
+         *     server still assigned to a worker (``Server.is_quiescent``), so none lands under a
+         *     stop's final snapshot, but one made after the release is still published over when a
+         *     start then adopts a live instance from before it, which a start whose own hydrate is
+         *     refused records as a ``server:adopt_instance`` audit row.
+         *
+         *     A commit-time fence re-reads the assignment AFTER the upload stream and refuses a
+         *     publish that names its Worker while another worker is assigned (409
+         *     ``publisher_not_assigned``): this prevents a late commit from a re-placed worker
+         *     from wedging the new session. The commit runs the same fence again under the
+         *     per-server publish lock, immediately before the publish, so a commit that stalls
+         *     past a release and re-placement is refused there too. The fence passes when the
+         *     publisher is the assigned worker, the held-assignment final-snapshot window
+         *     included, and when no worker is assigned (``None``), the post-clear no-replacement
+         *     case: both must still land.
          *
          *     A placement whose Worker is not known to hold the store's working set
-         *     (``awaiting_hydrate``: it has not hydrated the server under this assignment,
-         *     issue #3890, or a re-sent start marked it for a new hydrate that has not cleared
-         *     the mark, issue #4024) accepts no publish from that Worker at all, before the
-         *     upload (409 ``publisher_awaiting_hydrate``): its scratch may be a leftover older
-         *     than the store, whatever base it declares. No base (a scratch whose generation
-         *     marker reads 0), a stale base, one whose ``current`` it published itself and the
-         *     current one are all refused, and so is a publish that does not name its Worker,
-         *     which cannot be told from it. A late final snapshot of that Worker's previous
-         *     assignment that starts uploading after the placement is refused the same way:
-         *     its scratch stays on the Worker, and the store wins. An upload that passed this
-         *     check before the placement was marked still commits, since the commit-time fence
-         *     stays keyed on the Worker id.
+         *     (``awaiting_hydrate``: it has not hydrated the server under this assignment, or a
+         *     re-sent start marked it for a new hydrate that has not cleared the mark) accepts no
+         *     publish from that Worker at all, before the upload (409
+         *     ``publisher_awaiting_hydrate``): its scratch may be a leftover older than the store,
+         *     whatever base it declares. No base (a scratch whose generation marker reads 0), a
+         *     stale base, one whose ``current`` it published itself and the current one are all
+         *     refused, and so is a publish that does not name its Worker, which cannot be told
+         *     from it. A late final snapshot of that Worker's previous assignment that starts
+         *     uploading after the placement is refused the same way: its scratch stays on the
+         *     Worker, and the store wins. An upload that passed this check before the placement
+         *     was marked still commits, since the commit-time fence stays keyed on the Worker id.
          *
-         *     A publish that names its Worker counts as in flight from the moment it
-         *     arrives until it has committed or been refused (issue #3950). A start that
-         *     hydrates that Worker waits for it first, so the hydrate serves what it
-         *     publishes: a Worker's command can end before the commit of its upload does,
-         *     and a Worker hydrated in between would run on the older generation while the
-         *     commit published a world that run does not contain.
+         *     A publish that names its Worker counts as in flight from the moment it arrives until
+         *     it has committed or been refused. A start that hydrates that Worker waits for it
+         *     first, so the hydrate serves what it publishes: a Worker's command can end before
+         *     the commit of its upload does, and a Worker hydrated in between would run on the
+         *     older generation while the commit published a world that run does not contain.
          *
-         *     The content-integrity gate uses the single region rule set (issue #927): a
-         *     non-4096-aligned tail is the normal on-disk shape of a 26.x world, not a tear, on
-         *     every snapshot source. The earlier source-keyed strict/live split (issue #923)
-         *     relied on a ``stopped => 4096-padded`` invariant that does not survive a
-         *     sweep-stop timeout, SIGKILL, OOM, or crash — so the strict rule refused the
-         *     stop-leg checkpoint exactly when it is the last chance to capture the world. The
-         *     byte-precise check still catches realistic tears (a referenced chunk overrunning
-         *     EOF, an entry past EOF, a severed prefix).
+         *     The content-integrity gate uses one region rule set for every snapshot source: a
+         *     non-4096-aligned tail is the normal on-disk shape of a 26.x world, not a tear. A
+         *     stopped world is not always padded either (a sweep-stop timeout, SIGKILL, OOM or
+         *     crash leaves it unpadded), and refusing it would lose the stop-leg checkpoint, the
+         *     last chance to capture that world. The byte-precise check still catches realistic
+         *     tears (a referenced chunk overrunning EOF, an entry past EOF, a severed prefix).
          */
         post: operations["publish_snapshot_api_data_plane_communities__community_id__servers__server_id__snapshot_post"];
         delete?: never;
@@ -3363,26 +3369,23 @@ export interface paths {
          * Hydrate Working Set
          * @description Stream the authoritative working set + resolved JAR as a tar (hydrate).
          *
-         *     Closes the M1 JAR slot (STORAGE.md Section 8, ARCHITECTURE.md Section 7.3): when
-         *     the server has a resolved JAR recorded (start ensured it into the pool), it is
+         *     When the server has a resolved JAR recorded (start ensured it into the pool), it is
          *     injected into the hydrate tar at the conventional ``server.jar`` relpath so the
-         *     Worker launches against it without ever fetching JARs itself (FR-VER-3). The
-         *     JAR is serialised as one EOF-less tar member and prepended before the working
-         *     set, which keeps its own trailing end-of-archive marker, so the concatenation
-         *     is a single valid archive.
+         *     Worker launches against it without ever fetching JARs itself (FR-VER-3, STORAGE.md
+         *     Section 8, ARCHITECTURE.md Section 7.3). The JAR is serialised as one EOF-less tar
+         *     member and prepended before the working set, which keeps its own trailing
+         *     end-of-archive marker, so the concatenation is a single valid archive.
          *
-         *     The 204 posture is preserved only when there is *nothing* to send — no
-         *     published snapshot and no resolved JAR. With a resolved JAR but no snapshot
-         *     (e.g. a never-started-then-started fresh server), the body is a tar carrying
-         *     just ``server.jar`` so the Worker can still launch.
+         *     The answer is 204 only when there is *nothing* to send: no published snapshot and no
+         *     resolved JAR. With a resolved JAR but no snapshot, the body is a tar carrying just
+         *     ``server.jar`` so the Worker can still launch.
          *
-         *     The working set is served only to the Worker the server is assigned to
-         *     (issue #4005), named by the required ``X-Worker-Id`` header: absent or not a
-         *     UUID is 422, and another Worker, or a server with no assignment, is 409
-         *     ``worker_not_assigned``. A start sends its hydrate to the Worker it placed the
-         *     server on. ``awaiting_hydrate`` is not checked: the hydrate is what clears it.
-         *     The check runs before the transfer slot is taken, so a refused GET holds no
-         *     slot and no lease.
+         *     The working set is served only to the Worker the server is assigned to, named by the
+         *     required ``X-Worker-Id`` header: absent or not a UUID is 422, and another Worker, or
+         *     a server with no assignment, is 409 ``worker_not_assigned``. A start sends its
+         *     hydrate to the Worker it placed the server on. ``awaiting_hydrate`` is not checked:
+         *     the hydrate is what clears it. The check runs before the transfer slot is taken, so
+         *     a refused GET holds no slot and no lease.
          */
         get: operations["hydrate_working_set_api_data_plane_communities__community_id__servers__server_id__working_set_get"];
         put?: never;
@@ -3439,7 +3442,7 @@ export interface paths {
         };
         /**
          * Available Ports
-         * @description Return the next ``count`` free in-range ports (issue #243).
+         * @description Return the next ``count`` free in-range ports.
          */
         get: operations["available_ports_api_ports_available_get"];
         put?: never;
@@ -3459,7 +3462,7 @@ export interface paths {
         };
         /**
          * Check Port
-         * @description Report whether ``port`` is in range and currently free (issue #243).
+         * @description Report whether ``port`` is in range and currently free.
          */
         get: operations["check_port_api_ports_check__port__get"];
         put?: never;
@@ -3479,23 +3482,19 @@ export interface paths {
         };
         /**
          * Public Download Resource Pack
-         * @description Public download endpoint for Minecraft clients (no auth, issue #1176).
+         * @description Public download endpoint for Minecraft clients (no auth).
          *
-         *     Validates that ``filename`` matches the stored filename (404 otherwise). It is
-         *     the rest of the path, so a stored name with a ``/`` matches too, escaped or not
-         *     (issue #3922). The response declares the pack's exact size as
-         *     ``Content-Length``, which the game client shows as download progress.
+         *     Validates that ``filename`` matches the stored filename (404 otherwise). It is the
+         *     rest of the path, so a stored name with a ``/`` matches too, escaped or not. The
+         *     response declares the pack's exact size as ``Content-Length``, which the game client
+         *     shows as download progress.
          *
-         *     **Probe** (issue #2632): a ``HEAD`` answers with the ``GET``'s status and
-         *     headers and no body, so a resumable-download client — this is the
-         *     unauthenticated URL a Minecraft client fetches at join time, and it declares a
-         *     ``Content-Length``, so it has a real reason to probe first — learns the size,
-         *     from the store's size probe below, without starting a transfer. The route
-         *     offers no ``Accept-Ranges``, so the probe reports the size but not resumption.
+         *     **Probe**: a ``HEAD`` answers with the ``GET``'s status and headers and no body, so
+         *     a client learns the size without starting a transfer. The route offers no
+         *     ``Accept-Ranges``, so the probe reports the size but not resumption.
          *     The ``200`` carries the same ``public, max-age=3600, immutable`` the ``GET``
-         *     declares, and the size-probe ``404`` its ``no-store``, so an edge (the one URL
-         *     a shared cache demonstrably stores, issues #2588 / #2589) does not cache a
-         *     probe differently from the download.
+         *     declares, and the size-probe ``404`` its ``no-store``, so a shared cache does not
+         *     cache a probe differently from the download.
          */
         get: operations["public_download_resource_pack_api_public_resource_packs__resource_pack_id___filename__get"];
         put?: never;
@@ -3504,23 +3503,19 @@ export interface paths {
         options?: never;
         /**
          * Public Download Resource Pack
-         * @description Public download endpoint for Minecraft clients (no auth, issue #1176).
+         * @description Public download endpoint for Minecraft clients (no auth).
          *
-         *     Validates that ``filename`` matches the stored filename (404 otherwise). It is
-         *     the rest of the path, so a stored name with a ``/`` matches too, escaped or not
-         *     (issue #3922). The response declares the pack's exact size as
-         *     ``Content-Length``, which the game client shows as download progress.
+         *     Validates that ``filename`` matches the stored filename (404 otherwise). It is the
+         *     rest of the path, so a stored name with a ``/`` matches too, escaped or not. The
+         *     response declares the pack's exact size as ``Content-Length``, which the game client
+         *     shows as download progress.
          *
-         *     **Probe** (issue #2632): a ``HEAD`` answers with the ``GET``'s status and
-         *     headers and no body, so a resumable-download client — this is the
-         *     unauthenticated URL a Minecraft client fetches at join time, and it declares a
-         *     ``Content-Length``, so it has a real reason to probe first — learns the size,
-         *     from the store's size probe below, without starting a transfer. The route
-         *     offers no ``Accept-Ranges``, so the probe reports the size but not resumption.
+         *     **Probe**: a ``HEAD`` answers with the ``GET``'s status and headers and no body, so
+         *     a client learns the size without starting a transfer. The route offers no
+         *     ``Accept-Ranges``, so the probe reports the size but not resumption.
          *     The ``200`` carries the same ``public, max-age=3600, immutable`` the ``GET``
-         *     declares, and the size-probe ``404`` its ``no-store``, so an edge (the one URL
-         *     a shared cache demonstrably stores, issues #2588 / #2589) does not cache a
-         *     probe differently from the download.
+         *     declares, and the size-probe ``404`` its ``no-store``, so a shared cache does not
+         *     cache a probe differently from the download.
          */
         head: operations["public_download_resource_pack_api_public_resource_packs__resource_pack_id___filename__head"];
         patch?: never;
@@ -3552,26 +3547,30 @@ export interface paths {
         };
         /**
          * List Resource Packs
-         * @description List all resource packs (authenticated, issue #1176).
+         * @description List all resource packs (authenticated).
          */
         get: operations["list_resource_packs_api_resource_packs_get"];
         put?: never;
         /**
          * Upload Resource Pack
-         * @description Upload a resource pack (server:update in any community, issue #1176).
+         * @description Upload a resource pack (server:update in any community).
          *
          *     The display name is stored stripped. Stripped, one that is empty or shows as
-         *     empty (no character outside Unicode ``Cf``, ``Zs``, ``Zl`` and ``Zp``, issue
-         *     #4002), over 200 characters, or carries a control character, a line or
-         *     paragraph separator or a lone surrogate is 422 ``invalid_display_name``
-         *     (issues #3922, #3988).
+         *     empty (no character outside Unicode ``Cf``, ``Zs``, ``Zl`` and ``Zp``), over 200
+         *     characters, or carries a control character, a line or paragraph separator or a lone
+         *     surrogate is 422 ``invalid_display_name``.
          *
-         *     **Only a few at a time (issue #3917).** The pack is validated on the small
-         *     pool the archive uploads validate on. This route and the plugin upload admit
-         *     at most four uploads at a time between them, apart from the archive uploads'
-         *     four. One past that is 503 ``upload_busy``, refused after the filename and
-         *     the display name are checked and before the upload is read, with nothing
-         *     stored; sending it again shortly is the remedy.
+         *     **Only a few at a time.** The pack is validated on the small pool the archive
+         *     uploads validate on. This route and the plugin upload admit at most four uploads at
+         *     a time between them, apart from the archive uploads' four. One past that is 503
+         *     ``upload_busy``, refused after the filename and the display name are checked and
+         *     before the upload is read, with nothing stored; sending it again shortly is the
+         *     remedy.
+         *
+         *     **A full temporary directory.** A pack nested in the uploaded zip, or one whose
+         *     ``pack.mcmeta`` is not at the root, is written to the API's temporary directory.
+         *     When that directory fills (``ENOSPC``, or ``EDQUOT`` for a quota), the upload is 507
+         *     ``insufficient_storage``, with nothing stored, and the API logs a WARNING.
          */
         post: operations["upload_resource_pack_api_resource_packs_post"];
         delete?: never;
@@ -3592,12 +3591,11 @@ export interface paths {
         post?: never;
         /**
          * Delete Resource Pack
-         * @description Delete a resource pack (uploader or platform admin, issue #1176).
+         * @description Delete a resource pack (uploader or platform admin).
          *
-         *     A store outage does not fail this route (issue #2458): the pack row is deleted
-         *     and committed before the blob is touched, so the pack is gone either way and
-         *     the blob cleanup is best-effort. A 503 here would ask for a retry that could
-         *     only be answered 404.
+         *     A store outage does not fail this route: the pack row is deleted and committed
+         *     before the blob is touched, so the pack is gone either way and the blob cleanup is
+         *     best-effort. A 503 here would ask for a retry that could only be answered 404.
          */
         delete: operations["delete_resource_pack_api_resource_packs__resource_pack_id__delete"];
         options?: never;
@@ -3614,15 +3612,14 @@ export interface paths {
         };
         /**
          * Download Resource Pack
-         * @description Download a resource pack (authenticated, issue #1176).
+         * @description Download a resource pack (authenticated).
          *
          *     The response declares the pack's exact size as ``Content-Length``, so a client
          *     can show download progress and refuse an over-cap pack up front.
          *
-         *     **Probe** (issue #2560): a ``HEAD`` answers with the ``GET``'s status and
-         *     headers and no body, so a client learns the size — from the store's size probe
-         *     below — without starting a transfer. The route offers no ``Accept-Ranges``, so
-         *     the probe reports the size but not resumption.
+         *     **Probe**: a ``HEAD`` answers with the ``GET``'s status and headers and no body, so
+         *     a client learns the size without starting a transfer. The route offers no
+         *     ``Accept-Ranges``, so the probe reports the size but not resumption.
          */
         get: operations["download_resource_pack_api_resource_packs__resource_pack_id__download_get"];
         put?: never;
@@ -3631,15 +3628,14 @@ export interface paths {
         options?: never;
         /**
          * Download Resource Pack
-         * @description Download a resource pack (authenticated, issue #1176).
+         * @description Download a resource pack (authenticated).
          *
          *     The response declares the pack's exact size as ``Content-Length``, so a client
          *     can show download progress and refuse an over-cap pack up front.
          *
-         *     **Probe** (issue #2560): a ``HEAD`` answers with the ``GET``'s status and
-         *     headers and no body, so a client learns the size — from the store's size probe
-         *     below — without starting a transfer. The route offers no ``Accept-Ranges``, so
-         *     the probe reports the size but not resumption.
+         *     **Probe**: a ``HEAD`` answers with the ``GET``'s status and headers and no body, so
+         *     a client learns the size without starting a transfer. The route offers no
+         *     ``Accept-Ranges``, so the probe reports the size but not resumption.
          */
         head: operations["download_resource_pack_api_resource_packs__resource_pack_id__download_head"];
         patch?: never;
@@ -3654,7 +3650,7 @@ export interface paths {
         };
         /**
          * Store Capacity
-         * @description The store's capacity for the admin Overview (platform-admin axis, #4151).
+         * @description The store's capacity for the admin Overview (platform-admin axis).
          *
          *     Answers from the reading the lifespan's watch took last, so it never waits
          *     on the store and never fails for want of a reading: that is ``unknown``.
@@ -3733,7 +3729,7 @@ export interface paths {
         };
         /**
          * List Sessions
-         * @description List the caller's active (non-revoked, non-expired) sessions (issue #387).
+         * @description List the caller's active (non-revoked, non-expired) sessions.
          */
         get: operations["list_sessions_api_users_me_sessions_get"];
         put?: never;
@@ -3762,6 +3758,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/version": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Version */
+        get: operations["version_api_version_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/versions": {
         parameters: {
             query?: never;
@@ -3771,7 +3784,7 @@ export interface paths {
         };
         /**
          * List Server Types
-         * @description List the server types the catalog can resolve at M1.
+         * @description List the server types the catalog can resolve.
          */
         get: operations["list_server_types_api_versions_get"];
         put?: never;
@@ -3793,16 +3806,15 @@ export interface paths {
         put?: never;
         /**
          * Jar Pool Gc
-         * @description Reclaim pooled JARs no live server row references (platform admin, #293).
+         * @description Reclaim pooled JARs no live server row references (platform admin).
          *
-         *     A bounded scan diffing the pool against the live reference set, skipping JARs
-         *     inside the safety window; returns how many JARs it listed, what it freed, and
-         *     how many JARs it skipped because their delete failed (issue #3871). Five failed
-         *     deletes in a row end the pass early, and the orphans it never reached count in
-         *     neither total (issue #3906). Audited like the catalog refresh. Refused with 409
-         *     ``store_not_owned`` when the store's owner marker names another database
-         *     (STORAGE.md Section 4.3, issue #3870); the ``detail`` names the marker and both
-         *     installations, and the refusal is logged.
+         *     A bounded scan diffing the pool against the live reference set, skipping JARs inside
+         *     the safety window; returns how many JARs it listed, what it freed, and how many JARs
+         *     it skipped because their delete failed. Five failed deletes in a row end the pass
+         *     early, and the orphans it never reached count in neither total. Audited like the
+         *     catalog refresh. Refused with 409 ``store_not_owned`` when the store's owner marker
+         *     names another database (STORAGE.md Section 4.3); the ``detail`` names the marker and
+         *     both installations, and the refusal is logged.
          */
         post: operations["jar_pool_gc_api_versions_jar_pool_gc_post"];
         delete?: never;
@@ -3820,7 +3832,7 @@ export interface paths {
         };
         /**
          * Jar Pool Stats
-         * @description Count + total bytes of the pooled JARs (platform admin, issue #286).
+         * @description Count + total bytes of the pooled JARs (platform admin).
          */
         get: operations["jar_pool_stats_api_versions_jar_pool_stats_get"];
         put?: never;
@@ -3917,10 +3929,10 @@ export interface components {
     schemas: {
         /**
          * AccessTokenResponse
-         * @description Access-token-only response — used by login (#636) and session restore (#512).
+         * @description Access-token-only response: login, session restore, and a refresh by cookie.
          *
-         *     No ``refresh_token``: login delivers it via the httpOnly cookie; restore
-         *     does not rotate, so there is no new refresh secret to hand back.
+         *     No ``refresh_token``: login and a refresh by cookie deliver it via the httpOnly
+         *     cookie; restore does not rotate, so there is no new refresh secret to hand back.
          */
         AccessTokenResponse: {
             /** Access Token */
@@ -3933,12 +3945,12 @@ export interface components {
         };
         /**
          * AddMemberRequest
-         * @description Identify the user to add by *exactly one* of id or exact username.
+         * @description Identify the user to add by *exactly one* of id or username
+         *     (whole name, any case).
          *
-         *     ``user_id`` is the original contract; ``username`` (issue #355) lets a
-         *     community owner who lacks the platform-admin user listing name the account
-         *     directly. Supplying both or neither is a 422 validation error, so the caller
-         *     must choose one unambiguous identifier.
+         *     ``username`` lets a community owner who lacks the platform-admin user listing
+         *     name the account directly. Supplying both or neither is a 422 validation error,
+         *     so the caller must choose one unambiguous identifier.
          */
         AddMemberRequest: {
             /** User Id */
@@ -3996,17 +4008,16 @@ export interface components {
          * AdminServerResponse
          * @description What a platform admin sees of a server: enough to stop and delete it.
          *
-         *     ``name`` identifies the server to the admin and is the delete's typed
-         *     confirmation. The two states and ``worker_assigned`` decide whether a stop or
-         *     a delete applies: a delete needs the server at rest (``desired_state``
-         *     ``stopped``, ``observed_state`` stopped, crashed or unknown) with no Worker
-         *     still holding it, and under a stopped intent a stop applies only while one
-         *     does. ``final_snapshot_refusal`` is the member read's: it says a refused
-         *     final snapshot holds the server, so a stop that finds its Worker gone is
-         *     worded as one that releases nothing (#4344). ``working_set_torn_worker_id``
-         *     names the Worker that holds the server's working set torn, which holds the
-         *     server until the admin clears it (#3204). Nothing of the server's content
-         *     (configuration, join address, crash detail, backups) is here.
+         *     ``name`` identifies the server to the admin and is the delete's typed confirmation.
+         *     The two states and ``worker_assigned`` decide whether a stop or a delete applies: a
+         *     delete needs the server at rest (``desired_state`` ``stopped``, ``observed_state``
+         *     stopped, crashed or unknown) with no Worker still holding it, and under a stopped
+         *     intent a stop applies only while one does. ``final_snapshot_refusal`` is the member
+         *     read's: it says a refused final snapshot holds the server, so a stop that finds its
+         *     Worker gone is worded as one that releases nothing. ``working_set_torn_worker_id``
+         *     names the Worker that holds the server's working set torn, which holds the server
+         *     until the admin clears it. Nothing of the server's content (configuration, join
+         *     address, crash detail, backups) is here.
          */
         AdminServerResponse: {
             /** Desired State */
@@ -4026,7 +4037,7 @@ export interface components {
         };
         /**
          * AdminServerStatisticsResponse
-         * @description The servers across every community, for the admin Overview (#4805).
+         * @description The servers across every community, for the admin Overview.
          *
          *     ``running`` counts the servers whose observed state is ``running``: what the
          *     Workers reported, not the placement load.
@@ -4096,7 +4107,7 @@ export interface components {
          * @description Public view of one audit-log row (DATABASE.md Section 9).
          *
          *     ``actor_username``/``target_name``/``community_name`` are read-time display
-         *     fields resolved from the live tables (issue #682); they are ``None`` when the
+         *     fields resolved from the live tables; they are ``None`` when the
          *     soft-referenced subject was deleted or has no name source, in which case the
          *     client falls back to the raw id.
          */
@@ -4129,7 +4140,7 @@ export interface components {
         };
         /**
          * AvailablePortsResponse
-         * @description The next free in-range game ports, ascending (issue #243).
+         * @description The next free in-range game ports, ascending.
          */
         AvailablePortsResponse: {
             /** Ports */
@@ -4137,7 +4148,7 @@ export interface components {
         };
         /**
          * BackupDownloadGrantResponse
-         * @description A short-lived, self-authenticating backup download URL (issue #2313).
+         * @description A short-lived, self-authenticating backup download URL.
          *
          *     ``download_url`` is same-origin relative (WEBUI_SPEC.md Section 7.7) and
          *     already carries the grant, so a client hands it straight to ``<a download>``.
@@ -4190,7 +4201,7 @@ export interface components {
         };
         /**
          * BackupStatisticsResponse
-         * @description Backup usage for a scope (one server, or the whole platform; issue #281).
+         * @description Backup usage for a scope (one server, or the whole platform).
          *
          *     ``total_bytes`` sums only the rows with a recorded ``size_bytes``;
          *     ``unknown_size_count`` is the number of legacy NULL-size rows excluded from it.
@@ -4451,7 +4462,7 @@ export interface components {
         };
         /**
          * ClientModsResponse
-         * @description A server's enabled client-relevant plugins (issue #1308).
+         * @description A server's enabled client-relevant plugins.
          */
         ClientModsResponse: {
             /** Plugins */
@@ -4459,7 +4470,7 @@ export interface components {
         };
         /**
          * CommunityResponse
-         * @description Public view of a community (DATABASE.md Section 5; quotas unused in M1).
+         * @description Public view of a community (DATABASE.md Section 5).
          */
         CommunityResponse: {
             /** Id */
@@ -4584,7 +4595,7 @@ export interface components {
         };
         /**
          * EffectivePermissionsResponse
-         * @description The caller's community-wide codes and per-resource grants (issue #354).
+         * @description The caller's community-wide codes and per-resource grants.
          */
         EffectivePermissionsResponse: {
             /** Grants */
@@ -4604,7 +4615,7 @@ export interface components {
         };
         /**
          * FileDownloadGrantResponse
-         * @description A short-lived, self-authenticating file download URL (issue #2352).
+         * @description A short-lived, self-authenticating file download URL.
          *
          *     ``download_url`` is same-origin relative (WEBUI_SPEC.md Section 7.7) and
          *     already carries the path and the grant, so a client hands it straight to
@@ -4622,7 +4633,7 @@ export interface components {
         };
         /**
          * FileEntryKind
-         * @description What a listed entry itself is, judged without following a link (#3359).
+         * @description What a listed entry itself is, judged without following a link.
          *
          *     Only a ``FILE`` can be opened and only a ``DIRECTORY`` browsed into; a running
          *     server's listing can also hold a ``SYMLINK`` or an ``OTHER`` (FIFO, socket,
@@ -4633,7 +4644,7 @@ export interface components {
         /**
          * FileVersionResponse
          * @description One retained version: the content from before a change, with who made
-         *     that change and how (issue #4989).
+         *     that change and how.
          */
         FileVersionResponse: {
             /** Changed By */
@@ -4721,7 +4732,7 @@ export interface components {
         };
         /**
          * GroupResponse
-         * @description Public view of a player group (issue #276).
+         * @description Public view of a player group.
          */
         GroupResponse: {
             /** Community Id */
@@ -4751,13 +4762,12 @@ export interface components {
         };
         /**
          * JarPoolGcResponse
-         * @description What a JAR-pool GC pass scanned and reclaimed (issue #293).
+         * @description What a JAR-pool GC pass scanned and reclaimed.
          *
-         *     ``scanned`` is the number of JARs the pass listed. ``failed`` counts the JARs
-         *     whose delete failed: the pass skipped each one and went on, so a 200 alone does
-         *     not say every orphan went (issue #3871). After five failed deletes in a row the
-         *     pass ends early, and the orphans it never reached count in neither ``deleted``
-         *     nor ``failed`` (issue #3906).
+         *     ``scanned`` is the number of JARs the pass listed. ``failed`` counts the JARs whose
+         *     delete failed: the pass skipped each one and went on, so a 200 alone does not say
+         *     every orphan went. After five failed deletes in a row the pass ends early, and the
+         *     orphans it never reached count in neither ``deleted`` nor ``failed``.
          */
         JarPoolGcResponse: {
             /** Deleted */
@@ -4771,7 +4781,7 @@ export interface components {
         };
         /**
          * JarPoolStatsResponse
-         * @description Count + total bytes of the pooled JARs (issue #286).
+         * @description Count + total bytes of the pooled JARs.
          */
         JarPoolStatsResponse: {
             /** Count */
@@ -4790,6 +4800,8 @@ export interface components {
         LogoutRequest: {
             /** Refresh Token */
             refresh_token?: string | null;
+            /** User Id */
+            user_id?: string | null;
         };
         /** McMismatchResponse */
         McMismatchResponse: {
@@ -4807,7 +4819,7 @@ export interface components {
          *     ``username`` is ``null`` only when the id does not resolve in the identity
          *     store — unreachable in normal operation given the ``ON DELETE CASCADE`` FK
          *     from ``membership`` to ``user`` (DATABASE.md Section 5); it is a defensive
-         *     fallback so a UI client always receives the member row (issue #78).
+         *     fallback so a UI client always receives the member row.
          */
         MemberResponse: {
             /** Membership Id */
@@ -4841,7 +4853,7 @@ export interface components {
         };
         /**
          * MetaResponse
-         * @description Deployment facts the Web UI reads before a server exists (issue #1002).
+         * @description Deployment facts the Web UI reads before a server exists.
          */
         MetaResponse: {
             /** Bedrock Enabled */
@@ -4855,7 +4867,7 @@ export interface components {
         };
         /**
          * MissingCatalogDependencyResponse
-         * @description A required Modrinth catalog dep no installed project covers (issue #1321).
+         * @description A required Modrinth catalog dep no installed project covers.
          */
         MissingCatalogDependencyResponse: {
             /** Disabled */
@@ -4882,7 +4894,7 @@ export interface components {
         };
         /**
          * MissingRegionDirectoryResponse
-         * @description The lost region files of one region directory (issue #900).
+         * @description The lost region files of one region directory.
          */
         MissingRegionDirectoryResponse: {
             /** Directory */
@@ -4892,7 +4904,7 @@ export interface components {
         };
         /**
          * ModpackCatalogCreateRequest
-         * @description A pack's version on Modrinth to create a server from (issue #4987).
+         * @description A pack's version on Modrinth to create a server from.
          *
          *     ``project_id`` is the project's id or slug.
          */
@@ -4918,7 +4930,7 @@ export interface components {
         };
         /**
          * ModpackSummary
-         * @description What a creation from a modpack did (issue #4987).
+         * @description What a creation from a modpack did.
          *
          *     ``loader`` and ``loader_version`` are what the pack asked for; the server
          *     runs the loader build the platform resolves. ``mods`` counts the plugin rows
@@ -5048,7 +5060,7 @@ export interface components {
         };
         /**
          * PluginValidationResponse
-         * @description The phase-B dependency/compatibility checklist for a server's plugin set.
+         * @description The dependency/compatibility checklist for a server's plugin set.
          */
         PluginValidationResponse: {
             /** Conflicts */
@@ -5064,7 +5076,7 @@ export interface components {
         };
         /**
          * PortCheckResponse
-         * @description Availability of a single game port (issue #243).
+         * @description Availability of a single game port.
          */
         PortCheckResponse: {
             /** Available */
@@ -5076,10 +5088,10 @@ export interface components {
         };
         /**
          * PreviewScheduleRequest
-         * @description Cadence + timezone for a dry-run next-runs computation (issue #1867).
+         * @description Cadence + timezone for a dry-run next-runs computation.
          *
          *     ``schedule_id`` names the schedule being edited, so an interval preview is
-         *     that schedule's exact grid, jitter included (issue #4796).
+         *     that schedule's exact grid, jitter included.
          */
         PreviewScheduleRequest: {
             /** Cron */
@@ -5138,7 +5150,7 @@ export interface components {
         };
         /**
          * RefreshResponse
-         * @description The catalogs the refresh invalidated (issue #286).
+         * @description The catalogs the refresh invalidated.
          */
         RefreshResponse: {
             /** Invalidated */
@@ -5165,7 +5177,7 @@ export interface components {
         };
         /**
          * RenameRequest
-         * @description Source and destination rel-paths for a rename (issue #259).
+         * @description Source and destination rel-paths for a rename.
          */
         RenameRequest: {
             /** From */
@@ -5180,6 +5192,8 @@ export interface components {
         ResolutionEntryResponse: {
             /** Blocked */
             blocked: boolean;
+            /** Client Providers */
+            client_providers: string[];
             /** Conflicting */
             conflicting: boolean;
             /** Dep Identifier */
@@ -5188,19 +5202,25 @@ export interface components {
             depth: number;
             /** Disabled Providers */
             disabled_providers: string[];
+            /** Exclusive Ranges */
+            exclusive_ranges: boolean;
             /** Kind */
             kind: string;
+            /** Out Of Range Providers */
+            out_of_range_providers: string[];
             /** Required By */
             required_by: string | null;
             /** Required Range */
             required_range: string;
+            /** Server Providers */
+            server_providers: string[];
             /** Status */
             status: string;
             will_import: components["schemas"]["WillImportResponse"] | null;
         };
         /**
          * ResolutionPlanResponse
-         * @description The dependency-resolution plan plus the phase-B validation checklist.
+         * @description The dependency-resolution plan plus the validation checklist.
          */
         ResolutionPlanResponse: {
             /** Entries */
@@ -5272,14 +5292,13 @@ export interface components {
         };
         /**
          * RetentionPolicyBody
-         * @description The scheduled-backup retention policy (issue #1841).
+         * @description The scheduled-backup retention policy.
          *
-         *     Exactly one form: keep-N (``keep_last`` >= 1, tiers omitted) or tiered
-         *     (``daily`` / ``weekly`` / ``monthly`` each >= 0, at least one > 0,
-         *     ``keep_last`` omitted). The use case validates; a violation is 422
-         *     ``invalid_retention_policy``. Each count is at most 10,000 (issue #4519), a
-         *     sanity bound the schema checks: a larger one is 422 ``validation_error``.
-         *     The same shape is the response of a successful PUT.
+         *     Exactly one form: keep-N (``keep_last`` >= 1, tiers omitted) or tiered (``daily`` /
+         *     ``weekly`` / ``monthly`` each >= 0, at least one > 0, ``keep_last`` omitted). The
+         *     use case validates; a violation is 422 ``invalid_retention_policy``. Each count is
+         *     at most 10,000, a sanity bound the schema checks: a larger one is 422
+         *     ``validation_error``. The same shape is the response of a successful PUT.
          */
         RetentionPolicyBody: {
             /** Daily */
@@ -5322,14 +5341,13 @@ export interface components {
          * @description What a schedule does when it fires (``ck_schedule_action`` CHECK enum).
          *
          *     ``COMMAND`` sends a console command line; ``START`` / ``STOP`` / ``RESTART``
-         *     drive the server lifecycle; ``BACKUP`` takes a backup (the FR-BAK-3 cadence
-         *     folds into this action at #1840).
+         *     drive the server lifecycle; ``BACKUP`` takes a backup (the FR-BAK-3 cadence).
          * @enum {string}
          */
         ScheduleAction: "command" | "start" | "stop" | "restart" | "backup";
         /**
          * ScheduleResponse
-         * @description Public view of a schedule (issue #1837).
+         * @description Public view of a schedule.
          */
         ScheduleResponse: {
             /** Action */
@@ -5378,17 +5396,16 @@ export interface components {
          * ScheduleRunOutcome
          * @description How one execution ended (``ck_schedule_run_outcome`` CHECK enum).
          *
-         *     ``SKIPPED`` records a fired occurrence whose precondition was unmet (e.g.
-         *     stopping a server that is not running) — an honest history entry, not a
-         *     failure. ``UNKNOWN`` records an action whose result the Worker did not confirm
-         *     (issues #3660, #3781): it may have run, or may still take effect, so it is not
-         *     a failure either.
+         *     ``SKIPPED`` records a fired occurrence whose precondition was unmet (e.g. stopping a
+         *     server that is not running), which is not a failure. ``UNKNOWN`` records an action
+         *     whose result the Worker did not confirm: it may have run, or may still take effect,
+         *     so it is not a failure either.
          * @enum {string}
          */
         ScheduleRunOutcome: "success" | "failure" | "skipped" | "unknown";
         /**
          * ScheduleRunResponse
-         * @description Public view of one recorded schedule execution (issue #1837).
+         * @description Public view of one recorded schedule execution.
          */
         ScheduleRunResponse: {
             /** Detail */
@@ -5411,7 +5428,7 @@ export interface components {
         };
         /**
          * SearchRequest
-         * @description A name/content search query with a result cap (issue #259).
+         * @description A name/content search query with a result cap.
          */
         SearchRequest: {
             /**
@@ -5427,10 +5444,15 @@ export interface components {
             /** Query */
             query: string;
         };
-        /** SearchResponse */
+        /**
+         * SearchResponse
+         * @description ``stopped_by`` names the limit that ended a ``truncated`` search, else null.
+         */
         SearchResponse: {
             /** Paths */
             paths: string[];
+            /** Stopped By */
+            stopped_by: ("results" | "files" | "time") | null;
             /** Truncated */
             truncated: boolean;
         };
@@ -5446,7 +5468,7 @@ export interface components {
         };
         /**
          * ServerExportDownloadGrantResponse
-         * @description A short-lived, self-authenticating server-export download URL (issue #2352).
+         * @description A short-lived, self-authenticating server-export download URL.
          *
          *     ``download_url`` is same-origin relative (WEBUI_SPEC.md Section 7.7) and
          *     already carries the grant, so a client hands it straight to ``<a download>``.
@@ -5530,7 +5552,7 @@ export interface components {
         };
         /**
          * ServerTypesResponse
-         * @description The server types the catalog can resolve at M1 (issue #286).
+         * @description The server types the catalog can resolve.
          */
         ServerTypesResponse: {
             /** Server Types */
@@ -5538,7 +5560,7 @@ export interface components {
         };
         /**
          * ServerWorkerBody
-         * @description The Worker the server is pinned to, or ``null`` for automatic (#4096).
+         * @description The Worker the server is pinned to, or ``null`` for automatic.
          *
          *     The key is required: ``null`` is a choice, automatic placement, so a body
          *     that leaves it out is a 422 rather than a clear.
@@ -5549,13 +5571,12 @@ export interface components {
         };
         /**
          * SessionResponse
-         * @description Safe metadata for one active refresh-token session (issue #387).
+         * @description Safe metadata for one active refresh-token session.
          *
-         *     Addressed by ``id``, an opaque session id that stays the same across every
-         *     refresh of the session (issue #4829). ``created_at`` and ``expires_at`` are
-         *     those of the session's newest active refresh token, so a refresh moves them.
-         *     The token hash/secret is deliberately never exposed. No client-hint field is
-         *     included because none is stored.
+         *     Addressed by ``id``, an opaque session id that stays the same across every refresh
+         *     of the session. ``created_at`` and ``expires_at`` are those of the session's newest
+         *     active refresh token, so a refresh moves them. The token hash/secret is deliberately
+         *     never exposed. No client-hint field is included because none is stored.
          */
         SessionResponse: {
             /**
@@ -5588,7 +5609,7 @@ export interface components {
         };
         /**
          * SetPluginSideRequest
-         * @description Manual side override for an installed plugin (issue #1308).
+         * @description Manual side override for an installed plugin.
          */
         SetPluginSideRequest: {
             /** Side */
@@ -5598,9 +5619,9 @@ export interface components {
          * SetRetentionPolicyRequest
          * @description The retention policy to set, and whether to set it only while unset.
          *
-         *     ``only_if_unset`` (issue #4168) sets the policy only while the server has
-         *     none: when one is set by then, such as from another session, the write is
-         *     refused with 409 ``retention_already_set`` and changes nothing.
+         *     ``only_if_unset`` sets the policy only while the server has none: when one is set by
+         *     then, such as from another session, the write is refused with 409
+         *     ``retention_already_set`` and changes nothing.
          */
         SetRetentionPolicyRequest: {
             /** Daily */
@@ -5619,7 +5640,7 @@ export interface components {
         };
         /**
          * StoreCapacityResponse
-         * @description The store's free space as last measured (issue #4151, STORAGE.md 7.5).
+         * @description The store's free space as last measured (STORAGE.md 7.5).
          *
          *     ``probe`` names what measures it (``fs`` or ``seaweedfs``), ``None`` on a
          *     backend with nothing to measure it. ``level`` is ``low`` below
@@ -5671,8 +5692,18 @@ export interface components {
             /** Username */
             username?: string | null;
         };
-        /** UpdateRoleRequest */
+        /**
+         * UpdateRoleRequest
+         * @description A new name, a new permission set, or both; what is left out is kept.
+         *
+         *     ``permissions`` replaces the whole set, so it needs ``expected_permissions``,
+         *     the set the caller last read. When the role holds another set by now, the
+         *     edit is refused (409 ``permissions_changed``) rather than undo the edit that
+         *     made it so. One without the other is a 422 validation error.
+         */
         UpdateRoleRequest: {
+            /** Expected Permissions */
+            expected_permissions?: string[] | null;
             /** Name */
             name?: string | null;
             /** Permissions */
@@ -5708,6 +5739,10 @@ export interface components {
         UpdateServerRequest: {
             /** Config */
             config?: unknown;
+            /** Expected Config */
+            expected_config?: {
+                [key: string]: unknown;
+            } | null;
             /** Game Port */
             game_port?: number | null;
             /** Memory Limit Mb */
@@ -5742,10 +5777,17 @@ export interface components {
             /** Username */
             username: string;
         };
+        /** VersionResponse */
+        VersionResponse: {
+            /** Version */
+            version: string;
+        };
         /** VersionUnsatisfiedResponse */
         VersionUnsatisfiedResponse: {
             /** Depends On */
             depends_on: string;
+            /** Exclusive Ranges */
+            exclusive_ranges: boolean;
             /** Mod Id */
             mod_id: string;
             /** Present Version */
@@ -5755,7 +5797,7 @@ export interface components {
         };
         /**
          * VersionsResponse
-         * @description The versions offered for a server type (issue #286).
+         * @description The versions offered for a server type.
          */
         VersionsResponse: {
             /** Versions */
@@ -5763,7 +5805,7 @@ export interface components {
         };
         /**
          * WarningStepBody
-         * @description A pre-action player-warning step for a stop/restart schedule (#1839).
+         * @description A pre-action player-warning step for a stop/restart schedule.
          */
         WarningStepBody: {
             /** Message */
@@ -5823,7 +5865,7 @@ export interface components {
         };
         /**
          * WorkingSetConditionResponse
-         * @description The snapshot last refused for the server's working set (issue #900).
+         * @description The snapshot last refused for the server's working set.
          *
          *     ``working_set_incomplete`` carries the body of the data plane's ``422``
          *     (STORAGE.md Section 4.5): ``directories`` names the lost region files, both
@@ -6600,7 +6642,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TokenResponse"];
+                    "application/json": components["schemas"]["TokenResponse"] | components["schemas"]["AccessTokenResponse"];
                 };
             };
             /** @description Validation Error */
@@ -13250,6 +13292,44 @@ export interface operations {
             };
             /** @description Validation Error */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    version_api_version_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionResponse"];
+                };
+            };
+            /** @description No valid credential */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

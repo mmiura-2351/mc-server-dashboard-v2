@@ -28,9 +28,8 @@ def test_server_name_rejects_blank() -> None:
 
 # A server name is shown in every list and names its export's file, so it carries
 # no control character, and no lone surrogate, which has no UTF-8 encoding and so
-# could not be stored (issue #3957). Nor a line or paragraph separator (Unicode
-# ``Zl`` and ``Zp``), which breaks the line as a control character does (issue
-# #3988).
+# could not be stored. Nor a line or paragraph separator (Unicode
+# ``Zl`` and ``Zp``), which breaks the line as a control character does.
 @pytest.mark.parametrize(
     "name",
     [
@@ -54,7 +53,7 @@ def test_server_name_rejects_a_control_character_or_lone_surrogate(name: str) ->
 
 # A name with no character outside the format characters (Unicode ``Cf``, such
 # as U+200B) and the spaces and separators (``Zs``, ``Zl``, ``Zp``) renders as
-# empty, so it is refused as a blank one is (issue #4002).
+# empty, so it is refused as a blank one is.
 @pytest.mark.parametrize(
     "name",
     [
@@ -73,7 +72,7 @@ def test_server_name_rejects_a_name_that_renders_as_empty(name: str) -> None:
     [
         pytest.param("サバイバル\u3000二", id="japanese"),
         pytest.param("\U0001f468\u200d\U0001f469 a\u202eb", id="zwj-and-bidi"),
-        # A format character inside a name stays (issue #4002).
+        # A format character inside a name stays.
         pytest.param("\U0001f468\u200d\U0001f469", id="zwj-emoji"),
         pytest.param("\u200bsurvival", id="u+200b-and-a-letter"),
     ],
@@ -99,21 +98,20 @@ _SERVER_TYPE_MIGRATION = (
     Path(__file__).resolve().parents[2]
     / "migrations"
     / "versions"
-    / "0063_server_type_neoforge.py"
+    / "0068_server_type_neoforge.py"
 )
 
 
 def _migration_check_values() -> set[str]:
     """The ``server_type`` values the latest migration's CHECK admits.
 
-    Loads migration 0063 and parses its ``_NEW_CHECK`` ``IN (...)`` clause so the
-    enum is pinned to what the database actually enforces -- enum-vs-migration
-    drift (the #267 bug class) then fails this test instead of only a 500 against
-    a real database.
+    Loads migration 0068 and parses its ``_NEW_CHECK`` ``IN (...)`` clause so the
+    enum is pinned to what the database enforces: drift between the two then fails this
+    test instead of only a 500 against a real database.
     """
 
     spec = importlib.util.spec_from_file_location(
-        "_server_type_migration_0063", _SERVER_TYPE_MIGRATION
+        "_server_type_migration_0068", _SERVER_TYPE_MIGRATION
     )
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -124,8 +122,6 @@ def _migration_check_values() -> set[str]:
 def test_server_type_values_match_database_check_enum() -> None:
     documented = {"vanilla", "paper", "fabric", "forge", "neoforge"}
     assert {t.value for t in ServerType} == documented
-    # And the migration's CHECK must admit exactly that set: the enum and the
-    # live schema constraint can never silently diverge (issue #267).
     assert _migration_check_values() == documented
 
 
@@ -135,8 +131,7 @@ def test_desired_state_values_match_database_check_enum() -> None:
 
 def test_observed_state_values_mirror_the_wire_enum() -> None:
     # The persisted vocabulary equals the control-plane ``ServerState`` vocabulary
-    # (CONTROL_PLANE.md Section 6). ``unknown`` joined the wire enum in issue #2474,
-    # so it is no longer an API-only inference.
+    # (docs/app/CONTROL_PLANE.md Section 6).
     assert {s.value for s in ObservedState} == {
         "starting",
         "running",

@@ -1,19 +1,17 @@
-"""Schedule CRUD use cases for the general scheduler (epic #649, issue #1837).
+"""Schedule CRUD use cases.
 
 These run *after* the route's authorization dependency has admitted the caller
-(Layer-1 membership: non-member -> 404, Section 6.4), so they assume a member and
-do the data work plus the Layer-2 permission decision the write gate defers to
-them.
+(Layer-1 membership: a non-member gets 404), so they assume a member and do the
+data work plus the Layer-2 permission decision the write gate defers to them.
 
 **Write gate is two-layer (anti-escalation).** A create/update/delete of a
 schedule requires ``schedule:manage`` *and* the permission for the action the
-schedule performs — ``command`` -> ``server:command``, ``start`` ->
-``server:start``, ``stop`` -> ``server:stop``, ``restart`` -> ``server:restart``,
-``backup`` -> ``backup:schedule``. So ``schedule:manage`` alone cannot be used to
-make the system run an action the caller could not run directly (e.g. schedule a
-console command without ``server:command``). The write routes hand the use case a
-resource-scoped ``authorize(code)`` callable (Layer-1 already checked at the edge)
-and the use case denies on the first required code the caller lacks. The
+schedule performs (:data:`_ACTION_PERMISSION`). So ``schedule:manage`` alone cannot
+be used to make the system run an action the caller could not run directly (e.g.
+schedule a console command without ``server:command``). The write
+routes hand the use case a resource-scoped ``authorize(code)`` callable (Layer-1
+already checked at the edge) and the use case denies on the first required code the
+caller lacks. The
 per-action warning steps on a stop/restart schedule are a fixed ``say`` broadcast
 the runner sends — not arbitrary console commands — so they need only the
 stop/restart permission, never ``server:command``.
@@ -84,9 +82,6 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 
 _SCHEDULE_MANAGE_PERMISSION = "schedule:manage"
 
-# The action's own permission the write gate also requires (anti-escalation):
-# a schedule may only be created/edited to perform an action the caller is itself
-# authorized to perform.
 _ACTION_PERMISSION: dict[ScheduleAction, str] = {
     ScheduleAction.COMMAND: "server:command",
     ScheduleAction.START: "server:start",
@@ -108,9 +103,8 @@ Authorize = Callable[[str], Awaitable[bool]]
 async def _authorize_write(authorize: Authorize, action: ScheduleAction) -> None:
     """Enforce the two-layer write gate, denying on the first missing code.
 
-    ``schedule:manage`` is checked first (a wholly unauthorized caller is denied
-    on it), then the action's own permission (anti-escalation). The missing code
-    is carried on :class:`PermissionDeniedError` so the edge names it in the 403.
+    The missing code is carried on :class:`PermissionDeniedError` so the edge names
+    it in the 403.
     """
 
     for code in (_SCHEDULE_MANAGE_PERMISSION, _ACTION_PERMISSION[action]):
@@ -145,12 +139,11 @@ async def _load_schedule_ref(
     server_id: ServerId,
     schedule_id: ScheduleId,
 ) -> ScheduleRef:
-    """Resolve a schedule for a write that does not need the entity (issue #2712).
+    """Resolve a schedule for a write that does not need the entity.
 
     The same cross-scope not-found posture as :func:`_load_schedule`, but over
-    the un-hydrated :class:`ScheduleRef`, so a row the domain cannot load — one
-    the runner quarantined and the quarantine log tells the operator to delete —
-    still resolves for the delete it names.
+    the un-hydrated :class:`ScheduleRef`, so a row the domain cannot load still
+    resolves for a delete.
     """
 
     await _require_server(uow, community_id, server_id)
@@ -188,14 +181,11 @@ def _validate_warning_offsets(schedule: Schedule) -> None:
     """Reject an interval schedule whose warning cannot precede its own cadence.
 
     A warning ``offset_minutes`` before the action can only be sent if that
-    offset is shorter than the interval; at ``offset_minutes * 60 >=
-    interval_seconds`` the warning instant falls on or before the previous
-    occurrence, so the runner can never send it on time and logs a missed
-    warning on every occurrence (issue #1852). Cron cadences have no fixed
-    period, so the check does not apply to them. This is enforced here, at
-    create/update, rather than as a :class:`Schedule` invariant, so the runner
-    can still load — and keep logging (#1850) — any pre-existing row that
-    violates it (the domain entity is reconstructed from every persisted row).
+    offset is shorter than the interval; otherwise the warning instant falls on or
+    before the previous occurrence, so the runner could never send it on time.
+    Cron cadences have no fixed period, so the check does not apply to them. It is
+    enforced here rather than as a :class:`Schedule` invariant, so the runner can
+    still load a stored row that violates it.
     """
 
     interval = schedule.cadence.interval_seconds
@@ -250,15 +240,14 @@ def new_schedule(
     and each warning offset against an interval cadence. So are the bounds the
     create request's schema holds its fields to: a cron expression of at most
     :data:`MAX_CRON_LENGTH` characters, refused before anything else so no
-    longer one is parsed (issue #5095), an interval of at most
-    :data:`MAX_INTERVAL_SECONDS`, a command of at most one console line, and a
-    warning message of at most what ``say`` leaves of one. The routes' schema
-    refuses those first; an import's descriptor, which no schema reads, meets
-    them here (issue #4988). A failure is an :class:`InvalidScheduleError`.
-    Built at ``now``, with no ``next_run_at``, and no name compared with the
-    server's other schedules: both are the caller's. So is ``schedule_id``: an
-    import checks its entries on a worker thread, where minting an id would let
-    that thread hold the event loop off (issue #4988).
+    longer one is parsed, an interval of at most :data:`MAX_INTERVAL_SECONDS`, a
+    command of at most one console line, and a warning message of at most what
+    ``say`` leaves of one. The routes' schema refuses those first; an import's
+    descriptor, which no schema reads, meets them here. A failure is an
+    :class:`InvalidScheduleError`. Built at ``now``, with no ``next_run_at``, and
+    no name compared with the server's other schedules: both are the caller's. So
+    is ``schedule_id``: an import checks its entries on a worker thread, where
+    minting an id would let that thread hold the event loop off.
     """
 
     if cron is not None and len(cron) > MAX_CRON_LENGTH:
@@ -359,9 +348,9 @@ class CreateSchedule:
                 )
             if action is ScheduleAction.BACKUP:
                 # Live tabs follow whether the server has an enabled backup
-                # schedule (issue #4167). Read before the add: a read after it
-                # would flush the INSERT, out of reach of the commit's
-                # translation of a duplicate name into a 409.
+                # schedule. Read before the add: a read after it would flush the
+                # INSERT, out of reach of the commit's translation of a duplicate
+                # name into a 409.
                 await self.uow.servers.lock(server_id)
                 await self.uow.servers.announce_backup_schedule(
                     server_id,
@@ -408,15 +397,13 @@ class ReadSchedule:
 class UpdateSchedule:
     """Edit a schedule (schedule:manage + the action's permission).
 
-    A partial (PATCH) edit: a field left unset (``None``) keeps its current value
-    (``only_when_running`` included — a backup schedule's flag is always a
-    ``bool``, so ``None`` never means "clear"); ``warning_steps=[]`` clears the
-    steps (distinct from omitting the field). The
-    action itself is immutable — to run a different action, delete and recreate
-    (each gated) — so the write gate always checks the *existing* action's
-    permission. The entity is rebuilt via :func:`dataclasses.replace` so its
-    invariants re-run, and ``next_run_at`` is recomputed when the result is
-    enabled (``None`` when disabled).
+    A partial (PATCH) edit: a field left unset (``None``) keeps its current value;
+    ``warning_steps=[]`` clears the steps. The action itself is immutable, so the
+    write gate always checks the *existing* action's permission. The entity is
+    rebuilt via :func:`dataclasses.replace` so its invariants re-run.
+    ``next_run_at`` is recomputed when the edit changes the cadence, the timezone or
+    ``enabled`` (``None`` when disabled). Any other edit keeps it, so an occurrence
+    due and still waiting for the runner is not dropped.
     """
 
     uow: UnitOfWork
@@ -444,6 +431,16 @@ class UpdateSchedule:
                 self.uow, community_id, server_id, schedule_id
             )
             await _authorize_write(authorize, existing.action)
+            backup = existing.action is ScheduleAction.BACKUP
+            if backup:
+                await self.uow.servers.lock(server_id)
+            # Read again under the row lock: the runner may have advanced the
+            # schedule since, and writing the occurrence it ran back would run it
+            # a second time.
+            locked = await self.uow.schedules.lock(schedule_id)
+            if locked is None:
+                raise ScheduleNotFoundError(str(schedule_id.value))
+            existing = locked
             cadence = existing.cadence
             if cron is not None or interval_seconds is not None:
                 cadence = Cadence(cron=cron, interval_seconds=interval_seconds)
@@ -472,7 +469,7 @@ class UpdateSchedule:
                 updated_at=now,
             )
             # After the entity, which has checked the timezone. A new zone
-            # alone can leave the expression with no occurrence (issue #4807).
+            # alone can leave the expression with no occurrence.
             if updated.cadence.cron is not None and (
                 cron is not None or timezone is not None
             ):
@@ -483,16 +480,20 @@ class UpdateSchedule:
                     self.uow, server_id, updated.name, exclude_id=schedule_id
                 )
             if new_enabled:
-                updated = replace(
-                    updated, next_run_at=_next_run_at(updated, now, self.calculator)
+                keeps_timing = existing.enabled and (
+                    (updated.cadence, updated.timezone)
+                    == (existing.cadence, existing.timezone)
                 )
-            backup = updated.action is ScheduleAction.BACKUP
-            if backup:
-                await self.uow.servers.lock(server_id)
+                updated = replace(
+                    updated,
+                    next_run_at=existing.next_run_at
+                    if keeps_timing
+                    else _next_run_at(updated, now, self.calculator),
+                )
             await self.uow.schedules.update(updated)
             if backup:
                 # Live tabs follow whether the server has an enabled backup
-                # schedule (issue #4167).
+                # schedule.
                 await self.uow.servers.announce_backup_schedule(
                     server_id, await _has_enabled_backup_schedule(self.uow, server_id)
                 )
@@ -504,11 +505,9 @@ class UpdateSchedule:
 class DeleteSchedule:
     """Delete a schedule (schedule:manage + the action's permission).
 
-    Resolved through the un-hydrated :class:`ScheduleRef` rather than the entity
-    (issue #2712): delete is the one action the quarantine log (issue #2150) asks
-    an operator to take on a corrupt row, so it must not depend on the domain
-    being able to load that row. The write gate is unchanged — the action comes
-    off the ref.
+    Resolved through the un-hydrated :class:`ScheduleRef` rather than the entity: a
+    delete is what the quarantine log asks an operator to do with a corrupt row,
+    so it must not depend on the domain being able to load that row.
     """
 
     uow: UnitOfWork
@@ -532,7 +531,7 @@ class DeleteSchedule:
             await self.uow.schedules.delete(schedule_id)
             if backup:
                 # Live tabs follow whether the server has an enabled backup
-                # schedule (issue #4167).
+                # schedule.
                 await self.uow.servers.announce_backup_schedule(
                     server_id, await _has_enabled_backup_schedule(self.uow, server_id)
                 )
@@ -567,13 +566,13 @@ class PreviewSchedule:
     Validates the cadence and timezone using the same domain rules as create,
     so its 422 reasons match exactly. Returns UTC datetimes.
 
-    An interval cadence lists the epoch-anchored grid the runner fires on
-    (issue #4796). With ``schedule_id`` the grid carries that schedule's jitter,
-    so the list is its exact next runs; the id only seeds the jitter's hash, so
-    no row is read. Without it, as before a create, the grid is unshifted: the
-    saved schedule fires a fixed offset below 10% of the interval after each
-    grid instant, so its first run can come before the first listed time when
-    ``now`` is within that offset after an instant.
+    An interval cadence lists the epoch-anchored grid the runner fires on. With
+    ``schedule_id`` the grid carries that schedule's jitter, so the list is its
+    exact next runs; the id only seeds the jitter's hash, so no row is read.
+    Without it, as before a create, the grid is unshifted: the saved schedule
+    fires a fixed offset below 10% of the interval after each grid instant, so its
+    first run can come before the first listed time when ``now`` is within that
+    offset after an instant.
     """
 
     clock: Clock

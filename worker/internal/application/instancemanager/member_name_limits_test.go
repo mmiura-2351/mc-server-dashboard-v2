@@ -8,8 +8,8 @@ import (
 )
 
 // The settle scan's and the tree sync's depth bounds, and the bounds of the path
-// an edit writes, are the ones the API's member-name rule holds (issues #3973,
-// #3976), pinned to the shared contract file.
+// an edit writes, are the ones the API's member-name rule holds, pinned to the
+// shared contract file.
 func TestBoundsAreTheMemberNameRule(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "proto", "contract", "member_name_limits.json"))
 	if err != nil {

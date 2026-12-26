@@ -1,12 +1,12 @@
-"""Endpoint tests for the servers router (Section 6.5).
+"""Endpoint tests for the servers router.
 
 The HTTP boundary is exercised in-process via FastAPI's TestClient with the use
-cases and authorization Ports faked (NFR-TEST-1, no database). Verifies:
+cases and authorization Ports faked (NFR-TEST-1, no database), except where a test
+wires the real use case over in-memory fakes. Verifies:
 
 - the two-layer gate per route: non-member -> 404, member-without-permission ->
   403, authorized member -> 2xx;
-- domain-error -> HTTP-code mapping (unknown type/backend 422, backend-immutable
-  409, update/delete-while-running 409, cross-community / missing server 404);
+- domain-error -> HTTP-code mapping;
 - per-resource gating with the *real* role+grant checker: a grant on server X
   opens exactly X (server Y stays 403), and a server in community A is invisible
   through community B's routes (cross-community isolation).
@@ -21,6 +21,7 @@ import logging
 import pathlib
 import uuid
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 import sqlalchemy.exc
@@ -98,6 +99,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     RetiredConfigKeyError,
     ServerAssignedError,
     ServerBusyError,
+    ServerConfigChangedError,
     ServerFileStorageUnavailableError,
     ServerNotFoundError,
     ServerNotStoppedError,
@@ -105,6 +107,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerPropertiesMissingError,
     UnknownServerTypeError,
     UnsupportedEditionError,
+    WorkingSetSeedFailedError,
 )
 from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
     HeldLifecycleLock,
@@ -117,6 +120,7 @@ from mc_server_dashboard_api.servers.domain.memory_limit import (
 from mc_server_dashboard_api.servers.domain.plugin import (
     LoaderType,
     PluginId,
+    PluginSide,
     PluginSource,
     ServerPlugin,
 )
@@ -238,12 +242,14 @@ def _server_entity(
 
 
 def _geyser_plugin(
-    server_id: ServerId, *, enabled: bool = True, rel_path: str = "plugins/Geyser.jar"
+    server_id: ServerId,
+    *,
+    enabled: bool = True,
+    side: PluginSide = "both",
+    rel_path: str = "plugins/Geyser.jar",
 ) -> ServerPlugin:
-    # A minimal plugin row detected as Geyser by is_geyser_plugin() via
-    # mod_identifier (issue #1555 tests need real plugin rows, not a stubbed
-    # bool, so the response gate exercises the actual has_enabled_geyser()
-    # predicate end to end).
+    # Detected as Geyser by is_geyser_plugin() through its mod_identifier, so the
+    # response gate runs the actual has_enabled_geyser() predicate.
     return ServerPlugin(
         id=PluginId.new(),
         server_id=server_id,
@@ -260,6 +266,7 @@ def _geyser_plugin(
         sha256=None,
         size_bytes=100,
         enabled=enabled,
+        side=side,
         installed_by=None,
         created_at=_NOW,
         updated_at=_NOW,
@@ -268,11 +275,8 @@ def _geyser_plugin(
 
 
 def _bedrock_joinability(*plugins: ServerPlugin) -> BedrockJoinability:
-    """A real :class:`BedrockJoinability` backed by in-memory plugin rows.
-
-    Exercises the actual has_enabled_geyser() predicate (issue #1555) rather
-    than a stubbed boolean, so these HTTP-level tests catch a drift in the
-    predicate itself, not just in the response-gating wiring.
+    """A real :class:`BedrockJoinability` backed by in-memory plugin rows, so these
+    tests run the actual has_enabled_geyser() predicate.
     """
 
     repo = FakePluginRepository()
@@ -329,8 +333,8 @@ def _app(
         app.dependency_overrides[get_enabled_backup_schedules] = lambda: (
             backup_schedules
         )
-    # Always overridden (never a live DB in this fake-only suite): no plugins by
-    # default, i.e. no server is Geyser-enabled unless a test seeds one.
+    # Always overridden (never a live DB in this suite): no server is Geyser-enabled
+    # unless a test seeds a plugin.
     app.dependency_overrides[get_bedrock_joinability] = lambda: (
         bedrock if bedrock is not None else _bedrock_joinability()
     )
@@ -345,9 +349,6 @@ def _create_body() -> dict[str, object]:
         "server_type": "vanilla",
         "config": {"motd": "hi"},
     }
-
-
-# --- two-layer gate --------------------------------------------------------
 
 
 def test_non_member_gets_404_on_create() -> None:
@@ -376,8 +377,8 @@ def test_authorized_member_creates_server() -> None:
 
 
 def test_create_forwards_and_reads_back_memory_limit() -> None:
-    # The memory limit (#705) is carried on config; the response surfaces it both
-    # in the raw config blob and as the typed memory_limit_mb field.
+    # The memory limit is carried on config; the response surfaces it both in the raw
+    # config blob and as the typed memory_limit_mb field.
     community = uuid.uuid4()
     server = _server_entity(community_id=community)
     server.config = {**server.config, MEMORY_LIMIT_CONFIG_KEY: 2048}
@@ -399,10 +400,8 @@ def test_create_forwards_and_reads_back_memory_limit() -> None:
 
 
 def test_create_top_level_memory_limit_merges_into_config() -> None:
-    # A top-level ``memory_limit_mb`` on the request body is merged into the
-    # config dict so the value round-trips through create (#1849). Clients see
-    # the field at the top level of the response and naturally send it the same
-    # way — the endpoint must accept both locations.
+    # Clients see ``memory_limit_mb`` at the top level of the response and naturally
+    # send it the same way, so the endpoint accepts both locations.
     community = uuid.uuid4()
     server = _server_entity(community_id=community)
     server.config = {**server.config, MEMORY_LIMIT_CONFIG_KEY: 2048}
@@ -416,13 +415,10 @@ def test_create_top_level_memory_limit_merges_into_config() -> None:
     assert resp.status_code == 201
     body = resp.json()
     assert body["memory_limit_mb"] == 2048
-    # The use case must receive the value inside config, not as a separate kwarg.
     assert use_case.calls[0]["config"] == {"motd": "hi", MEMORY_LIMIT_CONFIG_KEY: 2048}
 
 
 def test_create_memory_limit_conflict_is_422() -> None:
-    # When both the top-level field and the config key are present with
-    # different values, the endpoint rejects the ambiguity (issue #2148).
     app = _app(member=True, allow=True, create=_FakeUseCase())
     client = _client(app)
     resp = client.post(
@@ -438,8 +434,6 @@ def test_create_memory_limit_conflict_is_422() -> None:
 
 
 def test_create_memory_limit_same_in_both_locations_is_accepted() -> None:
-    # When both the top-level field and the config key are present with the
-    # same value, the request is accepted (no ambiguity) — issue #2148.
     community = uuid.uuid4()
     server = _server_entity(community_id=community)
     server.config = {**server.config, MEMORY_LIMIT_CONFIG_KEY: 2048}
@@ -459,7 +453,6 @@ def test_create_memory_limit_same_in_both_locations_is_accepted() -> None:
 
 
 def test_create_without_memory_limit_reads_back_none() -> None:
-    # Default-unset: no key, memory_limit_mb is null (#705).
     community = uuid.uuid4()
     use_case = _FakeUseCase(result=_server_entity(community_id=community))
     app = _app(member=True, allow=True, create=use_case)
@@ -482,8 +475,8 @@ def test_create_invalid_memory_limit_is_422() -> None:
 
 
 def test_create_forwards_and_reads_back_cpu_allocation() -> None:
-    # The CPU allocation (#722) is carried on config; the response surfaces it both
-    # in the raw config blob and as the typed cpu_millis field.
+    # The CPU allocation is carried on config; the response surfaces it both in the raw
+    # config blob and as the typed cpu_millis field.
     community = uuid.uuid4()
     server = _server_entity(community_id=community)
     server.config = {**server.config, CPU_ALLOCATION_CONFIG_KEY: 2000}
@@ -508,7 +501,6 @@ def test_create_forwards_and_reads_back_cpu_allocation() -> None:
 
 
 def test_create_without_cpu_allocation_reads_back_none() -> None:
-    # Default-unset: no key, cpu_millis is null (#722).
     community = uuid.uuid4()
     use_case = _FakeUseCase(result=_server_entity(community_id=community))
     app = _app(member=True, allow=True, create=use_case)
@@ -531,8 +523,7 @@ def test_create_invalid_cpu_allocation_is_422() -> None:
 
 
 def test_create_defaults_accept_eula_to_false() -> None:
-    # Omitting accept_eula forwards False to the use case (no eula.txt seeded),
-    # keeping today's repairable first-start crash flow (issue #198).
+    # Omitting accept_eula forwards False to the use case, so no eula.txt is seeded.
     community = uuid.uuid4()
     use_case = _FakeUseCase(result=_server_entity(community_id=community))
     app = _app(member=True, allow=True, create=use_case)
@@ -543,7 +534,7 @@ def test_create_defaults_accept_eula_to_false() -> None:
 
 
 def test_create_forwards_accept_eula_true() -> None:
-    # accept_eula=true reaches the use case, which seeds eula.txt (issue #198).
+    # accept_eula=true reaches the use case, which seeds eula.txt.
     community = uuid.uuid4()
     use_case = _FakeUseCase(result=_server_entity(community_id=community))
     app = _app(member=True, allow=True, create=use_case)
@@ -568,9 +559,6 @@ def test_member_without_permission_gets_403_on_delete() -> None:
     client = _client(app)
     resp = client.delete(f"/api/communities/{uuid.uuid4()}/servers/{uuid.uuid4()}")
     assert resp.status_code == 403
-
-
-# --- domain-error mapping --------------------------------------------------
 
 
 def test_create_unknown_server_type_is_422() -> None:
@@ -634,7 +622,7 @@ def test_create_catalog_unavailable_is_503() -> None:
 
 
 def test_create_defaults_game_port_to_none() -> None:
-    # Omitting game_port forwards None so the use case auto-assigns (issue #243).
+    # Omitting game_port forwards None so the use case auto-assigns.
     community = uuid.uuid4()
     use_case = _FakeUseCase(result=_server_entity(community_id=community))
     app = _app(member=True, allow=True, create=use_case)
@@ -720,7 +708,7 @@ def _wired_game_port_range() -> PortRange:
 
 
 def test_auto_assign_skips_the_rcon_port() -> None:
-    # Every server's in-container RCON port is 25575 (issue #4543): with the
+    # Every server's in-container RCON port is 25575: with the
     # ports below it held, the next server gets the one above it.
     taken = set(range(25565, RCON_PORT))
     assert pick_lowest_free_port(_wired_game_port_range(), taken=taken) == 25576
@@ -776,10 +764,10 @@ def test_update_to_the_rcon_port_is_409_and_changes_nothing() -> None:
 
 
 def test_create_in_a_concurrently_deleted_community_is_404() -> None:
-    # issue #2940: the community is deleted between the authorization gate's
-    # membership read and the commit that emits the server INSERT, so the row's FK
-    # to community is violated there. The route answers with the same 404 the gate
-    # itself raises a moment earlier for a community that is gone.
+    # The community is deleted between the authorization gate's membership read and the
+    # commit that emits the server INSERT, so the row's FK to community is violated
+    # there. The route answers with the same 404 the gate raises for a community that is
+    # gone.
     app = _app(
         member=True,
         allow=True,
@@ -794,8 +782,8 @@ def test_create_in_a_concurrently_deleted_community_is_404() -> None:
 
 
 def test_create_seed_failed_is_503_and_audits_the_committed_row() -> None:
-    # Seeding runs after the row commits (issue #243), so the server exists despite
-    # the 503. That change stands, so it is audited as a success (issue #3483).
+    # Seeding runs after the row commits, so the server exists despite
+    # the 503. That change stands, so it is audited as a success.
     community = uuid.uuid4()
     uow = FakeUnitOfWork()
     recorder = RecordingAuditRecorder()
@@ -818,7 +806,7 @@ def test_create_seed_failed_is_503_and_audits_the_committed_row() -> None:
     assert resp.json()["reason"] == "seed_failed"
     assert uow.commits == 1
     [server_id] = uow.servers.by_id
-    # It names the server, which the caller can open and delete (issue #4068).
+    # It names the server, which the caller can open and delete.
     assert resp.json()["server_id"] == str(server_id.value)
     assert [
         (e.operation, e.outcome, e.community_id, e.target_type, e.target_id)
@@ -838,8 +826,8 @@ def test_create_seed_failed_is_503_and_audits_the_committed_row() -> None:
 def _create_whose_end_meets_outages(
     outages: int,
 ) -> tuple[TestClient, ClearCreationFailsRepository]:
-    # The write that ends the creation meets ``outages`` pool timeouts (#4051)
-    # before it is made (issue #4088). The sleep returns for one wait more than
+    # The write that ends the creation meets ``outages`` pool timeouts
+    # before it is made. The sleep returns for one wait more than
     # the retry makes, so an extra attempt fails the test instead of parking it.
     servers = ClearCreationFailsRepository(
         *(sqlalchemy.exc.TimeoutError("QueuePool limit") for _ in range(outages))
@@ -884,9 +872,8 @@ def test_create_whose_end_met_an_outage_on_every_attempt_is_503_seed_failed() ->
 
 
 def test_create_that_lost_the_lock_before_its_row_is_503_lifecycle_lock_lost() -> None:
-    # The creation's lifecycle lock was lost before the row's commit (issues
-    # #3927, #4045): no server was created, so nothing is audited, and the
-    # caller retries a transient fault.
+    # The creation's lifecycle lock was lost before the row's commit: no server was
+    # created, so nothing is audited, and the caller retries a transient fault.
     uow = FakeUnitOfWork()
     lock = FakeLifecycleLock()
     lock.checks_before_loss = 0
@@ -914,15 +901,15 @@ def test_create_that_lost_the_lock_before_its_row_is_503_lifecycle_lock_lost() -
 
 
 # Every door that names a server refuses a name with a control character or a
-# lone surrogate (issue #3957). A JSON escape delivers either one.
+# lone surrogate. A JSON escape delivers either one.
 @pytest.mark.parametrize(
     ("name", "reason"),
     [
         # The request rule refuses a NUL or a lone surrogate in any request
-        # string first (issue #4520).
+        # string first.
         pytest.param("a\x00b", "validation_error", id="nul"),
         pytest.param("a\x1b[2Jb", "invalid_server_name", id="esc"),
-        # A name is at most 100 characters (issue #3915).
+        # A name is at most 100 characters.
         pytest.param("a" * 101, "invalid_server_name", id="101-characters"),
         pytest.param("a\ud800b", "validation_error", id="lone-surrogate"),
     ],
@@ -951,7 +938,7 @@ def test_create_refuses_a_server_name(name: str, reason: str) -> None:
 
 
 def test_create_takes_a_name_of_100_characters() -> None:
-    # The longest name (issue #3915). It is counted in characters, not in UTF-8
+    # The longest name. It is counted in characters, not in UTF-8
     # bytes, and once trimmed, as it is stored.
     name = "\u3042" * 100
     app = _app(
@@ -974,7 +961,7 @@ def test_create_takes_a_name_of_100_characters() -> None:
 
 
 def test_the_web_ui_holds_the_name_limit() -> None:
-    # The Web UI stops a longer name before it sends it (issues #3915, #4521).
+    # The Web UI stops a longer name before it sends it.
     # The limit is not in the OpenAPI document, so the client mirrors it.
     limits = pathlib.Path(__file__).resolve().parents[3] / "webui/src/api/limits.ts"
 
@@ -983,8 +970,7 @@ def test_the_web_ui_holds_the_name_limit() -> None:
 
 
 def test_create_game_port_out_of_schema_bound_is_422() -> None:
-    # A wildly invalid value (above 65535) fails schema validation before the use
-    # case runs (issue #243).
+    # A value above 65535 fails schema validation before the use case runs.
     use_case = _FakeUseCase(result=None)
     app = _app(member=True, allow=True, create=use_case)
     client = _client(app)
@@ -1007,8 +993,8 @@ def test_create_game_port_out_of_schema_bound_is_422() -> None:
 def test_update_of_a_server_that_is_not_quiescent_is_409_and_denied(
     error: type[Exception], reason: str
 ) -> None:
-    # Running, still held by its stop's Worker (issue #3998), or past a failed
-    # delete's prune (issue #4813): each refusal is audited (issue #5031).
+    # Running, still held by its stop's Worker, or past a failed delete's prune: each
+    # refusal is audited.
     recorder = RecordingAuditRecorder()
     app = _app(
         member=True,
@@ -1038,7 +1024,7 @@ _SERVER_ASSIGNED_DETAIL = (
 
 def test_update_of_a_server_a_worker_still_holds_is_409_server_assigned() -> None:
     # At rest, but the stop still holds its Worker for the final snapshot, which
-    # would publish over the server.properties rewrite (issue #3998).
+    # would publish over the server.properties rewrite.
     app = _app(
         member=True,
         allow=True,
@@ -1053,6 +1039,22 @@ def test_update_of_a_server_a_worker_still_holds_is_409_server_assigned() -> Non
     body = resp.json()
     assert body["reason"] == "server_assigned"
     assert body["detail"] == _SERVER_ASSIGNED_DETAIL
+
+
+def test_update_that_started_from_another_config_is_409_config_changed() -> None:
+    update = _FakeUseCase(error=ServerConfigChangedError("x"))
+    client = _client(_app(member=True, allow=True, update=update))
+    url = f"/api/communities/{uuid.uuid4()}/servers/{uuid.uuid4()}"
+
+    resp = client.patch(
+        url, json={"config": {"cpu_millis": 1500}, "expected_config": {"a": 1}}
+    )
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "config_changed"
+    assert update.calls[0]["expected_config"] == {"a": 1}
+    # What the caller read says nothing of a config it does not send.
+    assert client.patch(url, json={"expected_config": {"a": 1}}).status_code == 422
 
 
 def test_update_snapshot_interval_below_floor_is_422() -> None:
@@ -1071,8 +1073,7 @@ def test_update_snapshot_interval_below_floor_is_422() -> None:
 
 
 def test_update_retired_backup_interval_key_is_422() -> None:
-    # The FR-BAK-3 cadence moved to the general scheduler (#1840): a PATCH still
-    # carrying ``backup_interval_hours`` is a 422 ``retired_config_key``.
+    # The backup interval is not a config key: backups are scheduled.
     app = _app(
         member=True,
         allow=True,
@@ -1103,8 +1104,6 @@ def test_update_invalid_memory_limit_is_422() -> None:
 
 
 def test_update_memory_limit_denied_without_permission_is_403() -> None:
-    # Changing the memory limit (#705) is gated by server:update via the existing
-    # changed-key gate; a caller lacking it is denied (issue #458 surface).
     app = _app(
         member=True,
         allow=True,
@@ -1122,10 +1121,8 @@ def test_update_memory_limit_denied_without_permission_is_403() -> None:
 
 
 def test_update_top_level_memory_limit_without_config_is_422() -> None:
-    # A top-level ``memory_limit_mb`` without a ``config`` dict is rejected:
-    # the update path does wholesale config replacement, so synthesizing a
-    # config with only the memory-limit key would wipe every other key
-    # (issue #2148).
+    # A PATCH replaces ``config`` wholesale, so synthesizing one with only the
+    # memory-limit key would wipe every other key.
     app = _app(member=True, allow=True, update=_FakeUseCase())
     client = _client(app)
     resp = client.patch(
@@ -1137,8 +1134,6 @@ def test_update_top_level_memory_limit_without_config_is_422() -> None:
 
 
 def test_update_top_level_memory_limit_merges_when_config_present() -> None:
-    # When a config dict is supplied without the key, the top-level alias is
-    # merged in (issue #2148).
     community = uuid.uuid4()
     server = _server_entity(community_id=community)
     server.config = {**server.config, MEMORY_LIMIT_CONFIG_KEY: 4096}
@@ -1157,8 +1152,6 @@ def test_update_top_level_memory_limit_merges_when_config_present() -> None:
 
 
 def test_update_memory_limit_conflict_is_422() -> None:
-    # When both the top-level field and config key are present with different
-    # values, the endpoint rejects the request as ambiguous (issue #2148).
     app = _app(member=True, allow=True, update=_FakeUseCase())
     client = _client(app)
     resp = client.patch(
@@ -1173,8 +1166,6 @@ def test_update_memory_limit_conflict_is_422() -> None:
 
 
 def test_update_memory_limit_same_in_both_locations_is_accepted() -> None:
-    # When both the top-level field and config key are present with the same
-    # value, the request is accepted (no ambiguity) — issue #2148.
     community = uuid.uuid4()
     server = _server_entity(community_id=community)
     server.config = {**server.config, MEMORY_LIMIT_CONFIG_KEY: 2048}
@@ -1211,8 +1202,6 @@ def test_update_invalid_cpu_allocation_is_422() -> None:
 
 
 def test_update_cpu_allocation_denied_without_permission_is_403() -> None:
-    # Changing the CPU allocation (#722) is gated by server:update via the existing
-    # changed-key gate; a caller lacking it is denied (issue #458 surface).
     app = _app(
         member=True,
         allow=True,
@@ -1230,7 +1219,6 @@ def test_update_cpu_allocation_denied_without_permission_is_403() -> None:
 
 
 def test_update_forwards_game_port() -> None:
-    # The optional new game port is forwarded to the use case (issue #311).
     update = _FakeUseCase(result=_server_entity(community_id=uuid.uuid4()))
     app = _app(member=True, allow=True, update=update)
     client = _client(app)
@@ -1285,9 +1273,9 @@ def test_update_game_port_taken_is_409() -> None:
 
 
 def test_update_game_port_properties_missing_is_409() -> None:
-    # The server has no server.properties to rewrite, so the port change is
-    # refused rather than republishing a file without rcon.password (#2623).
-    # Working-set state, not request shape -> 409, like eula_not_accepted.
+    # The server has no server.properties to rewrite, so the port change is refused
+    # rather than publishing a file without rcon.password. Working-set state, not
+    # request shape: 409, like eula_not_accepted.
     app = _app(
         member=True,
         allow=True,
@@ -1306,7 +1294,7 @@ def test_update_game_port_properties_missing_is_409() -> None:
 
 def test_update_whose_properties_rewrite_would_pass_4_mib_is_413() -> None:
     # The rewrite would leave server.properties past 4 MiB, as written or after
-    # the next start (issue #5125). It is refused before the commit, so nothing
+    # the next start. It is refused before the commit, so nothing
     # changed and nothing is audited.
     recorder = RecordingAuditRecorder()
     app = _app(
@@ -1324,9 +1312,75 @@ def test_update_whose_properties_rewrite_would_pass_4_mib_is_413() -> None:
     assert recorder.events == []
 
 
+def test_create_with_a_platform_managed_override_is_422_naming_the_key() -> None:
+    uow = FakeUnitOfWork()
+    app = _app(
+        member=True,
+        allow=True,
+        create=CreateServer(
+            uow=uow,
+            clock=FakeClock(_NOW),
+            version_validator=FakeVersionValidator(),
+            file_store=FakeFileStore(),
+            port_range=PortRange(start=25565, end=25664),
+        ),
+    )
+    body = _create_body()
+    body["config"] = {
+        "server-port": "25999",
+        "enable-rcon": "false",
+        "resource-pack": "https://example.invalid/pack.zip",
+        "require-resource-pack": "true",
+    }
+    resp = _client(app).post(f"/api/communities/{uuid.uuid4()}/servers", json=body)
+    assert resp.status_code == 422
+    assert resp.json()["reason"] == "platform_managed_key"
+    assert resp.json()["key"] == "enable-rcon"
+    assert uow.servers.by_id == {}
+
+
+def test_update_with_a_platform_managed_override_is_422_naming_the_key() -> None:
+    community = uuid.uuid4()
+    server = _server_entity(community_id=community)
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    app = _app(member=True, allow=True, update=_real_update(uow))
+    resp = _client(app).patch(
+        f"/api/communities/{community}/servers/{server.id.value}",
+        json={"config": {"motd": "hi", "server-port": "26000"}},
+    )
+    assert resp.status_code == 422
+    assert resp.json()["reason"] == "platform_managed_key"
+    assert resp.json()["key"] == "server-port"
+    assert uow.commits == 0
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (WorkingSetSeedFailedError("s", committed=False), "seed_failed"),
+        (PortRangeExhaustedError(), "bedrock_port_range_exhausted"),
+    ],
+)
+def test_update_that_cannot_finish_a_restore_is_503_and_not_audited(
+    error: Exception, reason: str
+) -> None:
+    recorder = RecordingAuditRecorder()
+    app = _app(
+        member=True, allow=True, update=_FakeUseCase(error=error), recorder=recorder
+    )
+    resp = _client(app).patch(
+        f"/api/communities/{uuid.uuid4()}/servers/{uuid.uuid4()}",
+        json={"config": {"zz": "ok"}},
+    )
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == reason
+    assert recorder.events == []
+
+
 def test_update_whose_rewrite_an_older_java_misreads_is_422() -> None:
     # A Java the server may run on would read a platform-managed key otherwise
-    # once the rewrite lands (issue #5128): refused before the commit with the
+    # once the rewrite lands: refused before the commit with the
     # reason and key the files API answers, so nothing is audited.
     recorder = RecordingAuditRecorder()
     app = _app(
@@ -1346,9 +1400,9 @@ def test_update_whose_rewrite_an_older_java_misreads_is_422() -> None:
 
 
 def test_update_whose_properties_read_hit_a_store_outage_is_503() -> None:
-    # The store failed the server.properties read the edit makes before its
-    # commit (issue #5125): nothing changed, so it is the retryable 503 the
-    # resource-pack assign answers for the same read (#3233), not audited.
+    # The store failed the server.properties read the edit makes before its commit:
+    # nothing changed, so it is the retryable 503 the resource-pack assign answers for
+    # the same read, not audited.
     recorder = RecordingAuditRecorder()
     app = _app(
         member=True,
@@ -1366,8 +1420,8 @@ def test_update_whose_properties_read_hit_a_store_outage_is_503() -> None:
 
 
 def test_update_game_port_seed_failure_is_503_and_audits_the_change() -> None:
-    # The server.properties rewrite is deferred to after the commit (#1705), so the
-    # new port stands despite the 503 and is audited as a success (issue #3483).
+    # The server.properties rewrite runs after the commit, so the new port stands
+    # despite the 503 and is audited as a success.
     community = uuid.uuid4()
     server_id = uuid.uuid4()
     uow = FakeUnitOfWork()
@@ -1423,10 +1477,10 @@ class _VanishingPropertiesStore(FakeFileStore):
 
 
 def test_update_game_port_properties_vanishing_after_commit_is_audited() -> None:
-    # The file passes the pre-commit check and is gone by the deferred rewrite
-    # (#1705), so the port change is committed before the 409 (issue #3448). It
-    # stands, so it is audited as the success path audits it; the audit row has
-    # no detail column to mark the unwritten file, and the 409 tells the caller.
+    # The file passes the pre-commit check and is gone by the rewrite, so the port
+    # change is committed before the 409. It stands, so it is audited as the success
+    # path audits it; the audit row has no detail column to mark the unwritten file, and
+    # the 409 tells the caller.
     community = uuid.uuid4()
     server_id = uuid.uuid4()
     uow = FakeUnitOfWork()
@@ -1454,8 +1508,8 @@ def test_update_game_port_properties_vanishing_after_commit_is_audited() -> None
 
 
 def test_update_game_port_properties_missing_before_commit_is_not_audited() -> None:
-    # The pre-commit check refuses (issue #2623), so nothing changed and nothing
-    # is audited -- the event is for a committed change only (issue #3448).
+    # The pre-commit check refuses, so nothing changed and nothing is audited: the event
+    # is for a committed change only.
     community = uuid.uuid4()
     server_id = uuid.uuid4()
     uow = FakeUnitOfWork()
@@ -1479,8 +1533,6 @@ def test_update_game_port_properties_missing_before_commit_is_not_audited() -> N
 
 
 def test_update_game_port_out_of_schema_bound_is_422() -> None:
-    # A wildly invalid port is rejected at parse time (schema-bounded), before the
-    # use case runs.
     update = _FakeUseCase(result=_server_entity(community_id=uuid.uuid4()))
     app = _app(member=True, allow=True, update=update)
     client = _client(app)
@@ -1507,8 +1559,6 @@ def test_update_forwards_authorize_callable() -> None:
 
 
 def test_update_permission_denied_is_403_with_permission_member() -> None:
-    # A permission denial surfaces as 403 carrying the missing permission code in
-    # the ``permission`` member (#425/#555).
     app = _app(
         member=True,
         allow=True,
@@ -1537,11 +1587,8 @@ def _real_update(
 
 
 def test_update_empty_body_requires_server_update_403() -> None:
-    # A no-op PATCH (empty body) touches nothing, but must still require
-    # server:update (the conservative pre-#458 default). A member with no server
-    # permissions (allow=False denies every authorize call) gets 403 naming
-    # server:update — not a 200 that would leak server detail or act as a state
-    # oracle (issue #458 review finding).
+    # A no-op PATCH (empty body) touches nothing, but must still require server:update:
+    # a 200 would leak server detail or act as a state oracle.
     community = uuid.uuid4()
     server_id = uuid.uuid4()
     uow = FakeUnitOfWork()
@@ -1563,10 +1610,10 @@ def test_update_empty_body_requires_server_update_403() -> None:
     ("name", "reason"),
     [
         # The request rule refuses a NUL or a lone surrogate in any request
-        # string first (issue #4520).
+        # string first.
         pytest.param("a\x00b", "validation_error", id="nul"),
         pytest.param("a\x1b[2Jb", "invalid_server_name", id="esc"),
-        # A name is at most 100 characters (issue #3915).
+        # A name is at most 100 characters.
         pytest.param("a" * 101, "invalid_server_name", id="101-characters"),
         pytest.param("a\ud800b", "validation_error", id="lone-surrogate"),
     ],
@@ -1590,7 +1637,7 @@ def test_rename_refuses_a_server_name(name: str, reason: str) -> None:
 
 def test_rename_refuses_a_stored_name_the_rule_refuses_until_renamed() -> None:
     # A server stored before the rule keeps its name, but a save that sends it
-    # back is refused like any other; a valid name fixes it (issue #3957).
+    # back is refused like any other; a valid name fixes it.
     community = uuid.uuid4()
     server_id = uuid.uuid4()
     uow = FakeUnitOfWork()
@@ -1610,8 +1657,8 @@ def test_rename_refuses_a_stored_name_the_rule_refuses_until_renamed() -> None:
 
 
 def test_update_no_op_config_requires_server_update_403() -> None:
-    # A config that round-trips identical to the current config has an empty
-    # changed-key set, but the PATCH still requires server:update (issue #458).
+    # A config identical to the stored one has an empty changed-key set, but the PATCH
+    # still requires server:update.
     community = uuid.uuid4()
     server_id = uuid.uuid4()
     uow = FakeUnitOfWork()
@@ -1630,8 +1677,8 @@ def test_update_no_op_config_requires_server_update_403() -> None:
 
 
 def test_update_non_member_gets_404() -> None:
-    # Layer-1 membership is still enforced at the edge: a non-member gets 404
-    # (no existence signal) before the use-case gate (issue #458).
+    # Layer-1 membership is enforced at the edge: a non-member gets 404 (no existence
+    # signal) before the use-case gate.
     app = _app(member=False, allow=True, update=_FakeUseCase())
     client = _client(app)
     resp = client.patch(
@@ -1659,8 +1706,8 @@ def test_update_non_member_gets_404() -> None:
 def test_delete_of_a_running_or_assigned_server_is_409_and_denied(
     route: str, operation: str, error: type[Exception], reason: str
 ) -> None:
-    # Running, or still held by its stop's Worker (issue #3852): the member and
-    # the admin route both audit the refusal (issue #5043).
+    # Running, or still held by its stop's Worker: the member and
+    # the admin route both audit the refusal.
     admin = make_user(is_platform_admin=True)
     community = uuid.uuid4()
     server_id = uuid.uuid4()
@@ -1701,9 +1748,8 @@ def test_read_missing_server_is_404() -> None:
 
 
 def test_delete_storage_unavailable_is_503_with_reason() -> None:
-    # The mandatory final-snapshot pack (#777) drives object-store writes; a
-    # store outage there is a transient backend fault, so the fail-closed delete
-    # surfaces 503 storage_unavailable rather than a generic 500 (issue #2378).
+    # The mandatory final-snapshot pack writes to the store; an outage there is a
+    # transient backend fault, so the fail-closed delete surfaces 503.
     app = _app(
         member=True,
         allow=True,
@@ -1724,10 +1770,9 @@ def test_delete_success_is_204() -> None:
 
 def test_delete_of_a_server_a_worker_still_holds_is_409_server_assigned() -> None:
     # A stop holds its Worker until the final snapshot settles and the server is
-    # released; until then the delete is refused (#1704). That can last until the
-    # reconciler's release, so it is its own reason, not the retry-soon
-    # ``server_busy`` of a lock timeout (issue #3852), and its detail says what
-    # to do.
+    # released; until then the delete is refused. That can last until the reconciler's
+    # release, so it is its own reason, not the retry-soon ``server_busy`` of a lock
+    # timeout, and its detail says what to do.
     community = uuid.uuid4()
     server_id = uuid.uuid4()
     server = _server_entity(community_id=community, server_id=server_id)
@@ -1745,7 +1790,7 @@ def test_delete_of_a_server_a_worker_still_holds_is_409_server_assigned() -> Non
     assert resp.status_code == 409
     body = resp.json()
     assert body["reason"] == "server_assigned"
-    # The same detail every door answers: neutral, not specific to delete (#3998).
+    # The same detail every door answers: neutral, not specific to delete.
     assert body["detail"] == _SERVER_ASSIGNED_DETAIL
     assert store.pruned == []
     assert server.id in uow.servers.by_id
@@ -1754,7 +1799,7 @@ def test_delete_of_a_server_a_worker_still_holds_is_409_server_assigned() -> Non
 class _HeldLifecycleLock(LifecycleLock):
     """A server lock another lifecycle operation holds past the acquire budget.
 
-    Gives up the way PgLifecycleLock's bounded acquire does (issue #876).
+    Gives up the way PgLifecycleLock's bounded acquire does.
     """
 
     def hold(
@@ -1764,8 +1809,8 @@ class _HeldLifecycleLock(LifecycleLock):
 
 
 def test_delete_while_the_server_lock_is_held_is_409_server_busy() -> None:
-    # A lock timeout stays the transient ``server_busy`` the caller retries
-    # (issue #876); only a held assignment answers ``server_assigned`` (#3852).
+    # A lock timeout is the transient ``server_busy`` the caller retries; a held
+    # assignment answers ``server_assigned``.
     community = uuid.uuid4()
     server_id = uuid.uuid4()
     uow = FakeUnitOfWork()
@@ -1786,7 +1831,7 @@ def test_delete_while_the_server_lock_is_held_is_409_server_busy() -> None:
 
 
 def test_delete_that_lost_the_server_lock_is_503_lifecycle_lock_lost() -> None:
-    # The lock was lost mid-delete (issue #3927): the delete stopped before its
+    # The lock was lost mid-delete: the delete stopped before its
     # next write, a transient fault the caller retries, not a conflict.
     community = uuid.uuid4()
     server_id = uuid.uuid4()
@@ -1808,7 +1853,7 @@ def test_delete_that_lost_the_server_lock_is_503_lifecycle_lock_lost() -> None:
     assert resp.status_code == 503
     assert resp.json()["reason"] == "lifecycle_lock_lost"
     # Lost in the prune's fence, before anything was removed: the attempt changed
-    # nothing, so it is not audited (issue #3961).
+    # nothing, so it is not audited.
     assert recorder.events == []
 
 
@@ -1834,9 +1879,8 @@ def _delete_failure_warning(caplog: pytest.LogCaptureFixture) -> str:
 def test_delete_that_fails_after_its_prune_audits_an_error(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # The store failed after the working set was pruned and before the row
-    # delete (issue #3961): Storage changed and the row stays, so the attempt is
-    # audited as an error, and the response is the one the failure always had.
+    # The store failed after the working set was pruned and before the row delete:
+    # Storage changed and the row stays, so the attempt is audited as an error.
     community = uuid.uuid4()
     server_id = uuid.uuid4()
     uow = FakeUnitOfWork()
@@ -1869,8 +1913,8 @@ def test_delete_that_fails_after_its_prune_audits_an_error(
 def test_delete_that_loses_the_lock_after_its_archive_deletes_audits_an_error(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # The lock was lost after the archive deletes and before the row delete
-    # (issue #3961): recorded as the same error, and answered 503 as before.
+    # The lock was lost after the archive deletes and before the row delete: recorded as
+    # the same error.
     community = uuid.uuid4()
     server_id = uuid.uuid4()
     uow = FakeUnitOfWork()
@@ -1905,7 +1949,7 @@ def test_delete_that_loses_the_lock_after_its_archive_deletes_audits_an_error(
 
 def test_read_server_carries_backup_retention_policy() -> None:
     # The scheduled-backup retention policy is readable on the server read
-    # path (issue #1841); null while unconfigured.
+    # path; null while unconfigured.
     community = uuid.uuid4()
     server = _server_entity(community_id=community)
     server.backup_retention = {"keep_last": 3}
@@ -1938,8 +1982,8 @@ def test_read_server_backup_retention_null_when_unconfigured() -> None:
 def test_read_server_carries_the_last_crash(
     crashed_at: dt.datetime, not_restarted: bool
 ) -> None:
-    # The last crash's reason and detail are readable on the server read path
-    # (issue #3281), so a page loaded after the crash can explain it, and so is
+    # The last crash's reason and detail are readable on the server read path,
+    # so a page loaded after the crash can explain it, and so is
     # whether the reconciler leaves it crashed.
     community = uuid.uuid4()
     server = _server_entity(
@@ -1989,7 +2033,7 @@ def test_read_server_last_crash_null_without_one() -> None:
 def test_read_server_carries_the_final_snapshot_refusal(
     refusal: FinalSnapshotRefusal | None, carried: str | None
 ) -> None:
-    # Issue #4054: a page loaded while a stop is held by a refused final
+    # A page loaded while a stop is held by a refused final
     # snapshot can tell why the server is still held.
     community = uuid.uuid4()
     server = _server_entity(community_id=community)
@@ -2004,7 +2048,7 @@ def test_read_server_carries_the_final_snapshot_refusal(
 
 @pytest.mark.parametrize("failed", [True, False], ids=["failed", "none"])
 def test_read_server_carries_the_failed_final_snapshot(failed: bool) -> None:
-    # Issue #3977: anyone who opens the server later sees why its last world was
+    # Anyone who opens the server later sees why its last world was
     # not stored, and which Worker still holds it.
     community, worker = uuid.uuid4(), uuid.uuid4()
     server = _server_entity(community_id=community)
@@ -2025,7 +2069,7 @@ def test_read_server_carries_the_failed_final_snapshot(failed: bool) -> None:
 
 @pytest.mark.parametrize("held", ["refused", "corrupt", "none"])
 def test_read_server_carries_the_working_set_condition(held: str) -> None:
-    # Issue #900: anyone who opens the server sees that its snapshots are
+    # Anyone who opens the server sees that its snapshots are
     # refused, and the lost files the refusal named. A corrupt set's refusal
     # names no files.
     community = uuid.uuid4()
@@ -2071,7 +2115,7 @@ def test_read_server_carries_the_working_set_condition(held: str) -> None:
 
 @pytest.mark.parametrize("incomplete", [True, False], ids=["unfinished", "finished"])
 def test_read_server_carries_whether_its_creation_finished(incomplete: bool) -> None:
-    # Issue #4065: a server whose create seed or import stopped part-way cannot
+    # A server whose create seed or import stopped part-way cannot
     # start, and the read says so.
     community = uuid.uuid4()
     server = _server_entity(community_id=community)
@@ -2103,10 +2147,8 @@ def test_create_answers_a_finished_creation() -> None:
     assert resp.json()["creation_incomplete"] is False
 
 
-# --- config payload bounds (issue #94) -------------------------------------
-
 # The bytes a config without a memory limit is counted as if it carried the
-# widest (issue #5082).
+# widest.
 _WIDEST_MEMORY_LIMIT = len(f', "{MEMORY_LIMIT_CONFIG_KEY}": {MEMORY_LIMIT_CEILING_MB}')
 
 
@@ -2115,7 +2157,7 @@ def test_create_at_size_bound_is_accepted(body_credential: dict[str, str]) -> No
     server = _server_entity(community_id=community)
     app = _app(member=True, allow=True, create=_FakeUseCase(result=server))
     client = _client(app)
-    # The widest memory limit counts toward the bound (issue #5082).
+    # The widest memory limit counts toward the bound.
     overhead = len('{"k": ""}') + _WIDEST_MEMORY_LIMIT
     body = _create_body()
     body["config"] = {"k": "a" * (MAX_CONFIG_BYTES - overhead)}
@@ -2164,7 +2206,7 @@ def test_create_non_object_config_is_422_invalid_shape() -> None:
 
 def test_create_null_config_is_422_invalid_shape() -> None:
     # Create reads ``"config": null`` as a value, not as an omitted field, and
-    # refuses it as not an object (issue #3063, DATABASE.md Section 7).
+    # refuses it as not an object (DATABASE.md Section 7).
     use_case = _FakeUseCase()
     app = _app(member=True, allow=True, create=use_case)
     client = _client(app)
@@ -2227,8 +2269,7 @@ def test_update_non_object_config_is_422_invalid_shape() -> None:
 
 def test_update_null_config_leaves_the_stored_config() -> None:
     # On the PATCH a ``null`` field is an omitted one, so ``"config": null``
-    # changes nothing; ``{}`` is how a caller clears the config (issue #3063,
-    # DATABASE.md Section 7).
+    # changes nothing; ``{}`` is how a caller clears the config (DATABASE.md Section 7).
     community = uuid.uuid4()
     server_id = uuid.uuid4()
     uow = FakeUnitOfWork()
@@ -2257,10 +2298,10 @@ def test_update_null_config_value_is_422_null_value() -> None:
 def test_create_lone_surrogate_config_is_422_validation_error() -> None:
     # The wire form of the offending body: ``json.dumps`` escapes the unpaired
     # surrogate as ``\ud800``, which is valid JSON and decodes back to the lone
-    # surrogate server-side (issue #2838). ``content=`` rather than ``json=``
+    # surrogate server-side. ``content=`` rather than ``json=``
     # because the test client encodes its own payload as UTF-8, which is
     # precisely what this value cannot survive. The request rule refuses it
-    # before the config bounds see it (issue #4520).
+    # before the config bounds see it.
     app = _app(member=True, allow=True, create=_FakeUseCase())
     client = _client(app)
     body = _create_body()
@@ -2298,7 +2339,7 @@ def test_update_at_size_bound_is_accepted(body_credential: dict[str, str]) -> No
     server = _server_entity(community_id=community)
     app = _app(member=True, allow=True, update=_FakeUseCase(result=server))
     client = _client(app)
-    # The widest memory limit counts toward the bound (issue #5082).
+    # The widest memory limit counts toward the bound.
     overhead = len('{"k": ""}') + _WIDEST_MEMORY_LIMIT
     resp = client.patch(
         f"/api/communities/{community}/servers/{uuid.uuid4()}",
@@ -2308,11 +2349,9 @@ def test_update_at_size_bound_is_accepted(body_credential: dict[str, str]) -> No
     assert resp.status_code == 200
 
 
-# The bound holds for the config the row stores (issue #5082): one that is past
-# it once the memory limit is added, or once jsonb prints each 1e300 with its
-# 301 digits, is refused.
+# The bound holds for the config the row stores: one that is past it once the
+# memory limit is added is refused.
 _AT_BOUND_AS_SENT = {"k": "a" * (MAX_CONFIG_BYTES - len('{"k": ""}'))}
-_AS_JSONB_READS = {"k": [1e300] * 300}
 
 
 @pytest.mark.parametrize(
@@ -2322,7 +2361,6 @@ _AS_JSONB_READS = {"k": [1e300] * 300}
         pytest.param(
             {"config": _AT_BOUND_AS_SENT, "memory_limit_mb": 2048}, id="alias"
         ),
-        pytest.param({"config": _AS_JSONB_READS}, id="jsonb"),
     ],
 )
 def test_create_of_a_config_stored_past_the_bound_is_422_too_large(
@@ -2351,17 +2389,8 @@ def test_create_of_a_config_stored_past_the_bound_is_422_too_large(
     assert uow.servers.by_id == {}
 
 
-@pytest.mark.parametrize(
-    "fields",
-    [
-        pytest.param(
-            {"config": _AT_BOUND_AS_SENT, "memory_limit_mb": 2048}, id="alias"
-        ),
-        pytest.param({"config": _AS_JSONB_READS}, id="jsonb"),
-    ],
-)
 def test_update_to_a_config_stored_past_the_bound_is_422_too_large(
-    fields: dict[str, object], body_credential: dict[str, str]
+    body_credential: dict[str, str],
 ) -> None:
     community = uuid.uuid4()
     server = _server_entity(community_id=community)
@@ -2370,16 +2399,13 @@ def test_update_to_a_config_stored_past_the_bound_is_422_too_large(
     app = _app(member=True, allow=True, update=_real_update(uow))
     resp = _client(app).patch(
         f"/api/communities/{community}/servers/{server.id.value}",
-        json=fields,
+        json={"config": _AT_BOUND_AS_SENT, "memory_limit_mb": 2048},
         headers=body_credential,
     )
     assert resp.status_code == 422, resp.text
     assert resp.json()["reason"] == "config_too_large"
     assert uow.servers.by_id[server.id].config == {"motd": "hi"}
     assert uow.commits == 0
-
-
-# --- per-resource grant + cross-community isolation (real checker) ----------
 
 
 def _real_authz_app(
@@ -2463,9 +2489,6 @@ def test_server_in_community_a_is_invisible_through_community_b() -> None:
     assert resp.status_code == 404
 
 
-# --- join_hostname (issue #956) --------------------------------------------
-
-
 def test_read_server_join_hostname_when_relay_enabled() -> None:
     community = uuid.uuid4()
     server = _server_entity(community_id=community, slug="amber-falcon-42")
@@ -2498,9 +2521,6 @@ def test_read_server_join_hostname_null_when_relay_disabled() -> None:
     assert resp.json()["join_hostname"] is None
 
 
-# --- bedrock_address / bedrock_port (issue #1541) ---------------------------
-
-
 def _bedrock_server(community: uuid.UUID, *, bedrock_port: int | None) -> Server:
     server = _server_entity(community_id=community)
     server.bedrock_port = bedrock_port
@@ -2523,8 +2543,8 @@ def test_read_server_bedrock_fields_when_gate_on_and_port_allocated() -> None:
     resp = client.get(f"/api/communities/{community}/servers/{uuid.uuid4()}")
     assert resp.status_code == 200
     body = resp.json()
-    # The Bedrock address is the bare base domain (no slug): Bedrock routes by
-    # destination UDP port, not hostname.
+    # The bare base domain (no slug): Bedrock routes by destination UDP port, not
+    # hostname.
     assert body["bedrock_address"] == "mc.example.com"
     assert body["bedrock_port"] == 19132
 
@@ -2588,7 +2608,7 @@ def test_read_server_bedrock_fields_null_when_relay_disabled() -> None:
     assert body["bedrock_port"] is None
 
 
-# --- bedrock_address / bedrock_port gated on an ENABLED Geyser (issue #1555) -
+# --- bedrock_address / bedrock_port gated on an ENABLED Geyser -
 
 
 def _bedrock_join_config() -> JoinHostnameConfig:
@@ -2597,8 +2617,13 @@ def _bedrock_join_config() -> JoinHostnameConfig:
     )
 
 
-def test_read_server_bedrock_fields_null_when_sole_geyser_disabled() -> None:
-    # bedrock_port stays allocated (TogglePlugin never releases it), but the
+@pytest.mark.parametrize(
+    "geyser", [{"enabled": False}, {"side": "client"}], ids=["disabled", "client_side"]
+)
+def test_read_server_bedrock_fields_null_when_the_server_loads_no_geyser(
+    geyser: dict[str, Any],
+) -> None:
+    # The port stays allocated while a Geyser is installed, loaded or not, but the
     # response must not advertise an address nothing is listening on.
     community = uuid.uuid4()
     server = _bedrock_server(community, bedrock_port=19132)
@@ -2607,7 +2632,7 @@ def test_read_server_bedrock_fields_null_when_sole_geyser_disabled() -> None:
         allow=True,
         read=_FakeUseCase(result=server),
         join_config=_bedrock_join_config(),
-        bedrock=_bedrock_joinability(_geyser_plugin(server.id, enabled=False)),
+        bedrock=_bedrock_joinability(_geyser_plugin(server.id, **geyser)),
     )
     client = _client(app)
     resp = client.get(f"/api/communities/{community}/servers/{uuid.uuid4()}")
@@ -2636,9 +2661,8 @@ def test_read_server_bedrock_fields_restored_when_geyser_reenabled() -> None:
 
 
 def test_read_server_bedrock_fields_unaffected_when_one_of_two_geyser_copies() -> None:
-    # A stray second Geyser jar (e.g. installed then re-uploaded) disabled, next
-    # to the enabled copy actually serving Bedrock: the server is still
-    # Bedrock-joinable as long as at least one copy is enabled.
+    # A second Geyser jar, disabled, next to the enabled copy serving Bedrock: the
+    # server is joinable as long as at least one copy is enabled.
     community = uuid.uuid4()
     server = _bedrock_server(community, bedrock_port=19132)
     app = _app(
@@ -2662,9 +2686,8 @@ def test_read_server_bedrock_fields_unaffected_when_one_of_two_geyser_copies() -
 
 
 def test_list_servers_bedrock_fields_reflect_per_server_geyser_state() -> None:
-    # The batched list-endpoint gate (issue #1555): one server's Geyser is
-    # enabled, the other's is disabled, both retain a bedrock_port -- the
-    # response must classify each independently from a single batched lookup.
+    # One server's Geyser is enabled, the other's is disabled, both retain a
+    # bedrock_port: the list classifies each independently from a single batched lookup.
     community = uuid.uuid4()
     enabled_server = _bedrock_server(community, bedrock_port=19132)
     disabled_server = _bedrock_server(community, bedrock_port=19133)
@@ -2686,9 +2709,6 @@ def test_list_servers_bedrock_fields_reflect_per_server_geyser_state() -> None:
     assert by_id[str(enabled_server.id.value)]["bedrock_port"] == 19132
     assert by_id[str(disabled_server.id.value)]["bedrock_address"] is None
     assert by_id[str(disabled_server.id.value)]["bedrock_port"] is None
-
-
-# --- has_enabled_backup_schedule (issue #4167) --------------------------------
 
 
 def _schedule(

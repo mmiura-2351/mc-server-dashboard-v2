@@ -43,8 +43,8 @@ failure status codes of the four endpoints:
 |---|---|---|---|
 | `POST /api/auth/login` | `200` | access token only + `Set-Cookie` (always) | `401` invalid credentials |
 | `POST /api/auth/session` | `200` | access token only; **no `Set-Cookie`** (does not rotate) | `401` invalid/expired/revoked cookie, **or** no cookie |
-| `POST /api/auth/refresh` | `200` | rotated access + refresh pair; `Set-Cookie` only if the request carried the cookie | `401` invalid/expired/revoked token, **or** no token in either transport |
-| `POST /api/auth/logout` | `204` | empty; clearing `Set-Cookie` only if the request carried the cookie | — (idempotent; see below) |
+| `POST /api/auth/refresh` | `200` | access token, plus the rotated refresh token only if the request sent one in its body; `Set-Cookie` only if the request carried the cookie | `401` invalid/expired/revoked token, **or** no token in either transport |
+| `POST /api/auth/logout` | `204` | empty; clearing `Set-Cookie` only if the request carried the cookie, and not another user's (below) | — (idempotent; see below) |
 
 Notable contract points, each verifiable in the router:
 
@@ -65,7 +65,7 @@ Notable contract points, each verifiable in the router:
   the uniform `401`. Because restore never rotates, a re-presented rotated
   predecessor is just an invalid token here — it does **not** trip
   reuse-detection and does **not** revoke the family (that responsibility stays on
-  `/auth/refresh`; see Section 4). Worker / CLI clients do not use this endpoint;
+  `/auth/refresh`; see Section 4). Non-browser clients do not use this endpoint;
   they use `/auth/refresh`, which rotates the refresh token they hold.
 - **`POST /auth/refresh`** with an empty / `{}` body **and** no cookie returns
   `401` *without invoking the use case* — a uniform `401`, not the `422` a missing
@@ -79,9 +79,17 @@ Notable contract points, each verifiable in the router:
   `422`. Logout is idempotent: with nothing to revoke it is a clean `204` and
   emits no enumeration signal. A token past its `expires_at` is an unknown one
   here too, as on refresh and restore: it revokes nothing, even when its
-  session went on in a successor. A malformed body (e.g. a present-but-empty
-  `refresh_token`, which violates `min_length=1`) does fail validation with
-  `422`.
+  session went on in a successor. The body may name the caller's own user in
+  `user_id`, as the web UI does. The browser's tabs share the cookie, so it may be
+  of another user, who has signed in in another tab since. Each presented token
+  is then judged by itself: a session of another user than the named one is left
+  alone. The `204` clears a cookie that the request carried unless its session was
+  left alone, whatever became of the body token's. A logout is recorded unless
+  every presented token's session was left alone. The value is taken as given: it
+  can only narrow what the presented tokens end. It does tell a caller who holds a
+  token whether that is another user's. A malformed body (e.g. a
+  present-but-empty `refresh_token`, which violates `min_length=1`) does fail
+  validation with `422`.
 
 The `401` responses carry `WWW-Authenticate: Bearer`.
 
@@ -174,6 +182,19 @@ branches on exactly one contract:
   dispatched. Each start is refused so until that Worker can take the server
   or a platform admin changes the pin
   ([`CONFIGURATION.md`](CONFIGURATION.md) Section 5.6).
+- A `503` with `reason: "no_eligible_worker"` from a server's `start` adds a
+  `worker_state` member naming why no Worker can take a server that is not
+  pinned (#5787): `"not_connected"` when no Worker has finished registering
+  with the running API or their sessions are gone, `"draining"` when none
+  takes placements and one or more connected ones are drained,
+  `"at_server_cap"` when every one that takes placements is at its advertised
+  server cap, and `"insufficient_memory"` when one or more have a free slot
+  but none of those the memory the server declares, or when none would have
+  that memory even with nothing running, whatever its slots. The server stays
+  stopped and unassigned, and nothing is dispatched. The state is about the
+  Workers registered with the running API so far. Just after an API restart, any
+  of the four can clear by waiting, once a Worker that can take the server
+  registers. Otherwise only `"not_connected"` may.
 - A `503` with `reason: "worker_not_yet_reconnected"` from a server's `stop`
   says the stop would have released the server from a Worker that has not
   registered with the API since it started, while less than
@@ -209,11 +230,25 @@ branches on exactly one contract:
   would have, so the Web UI can open it (issue #4068). It is absent when a
   delete removed that server before the request ended, which leaves nothing
   to open (issue #4416). The same reason on other routes does not carry it.
+  A `503` with `reason: "bedrock_port_range_exhausted"` from an import or a
+  modpack creation adds it too (issue #5843): the server's Geyser found no free
+  Bedrock port, so its plugin rows did not finish.
+- A `409` with `reason: "plugin_jar_missing"` from a client-modpack download
+  (`GET …/client-mods/download` and `…/client-mods/mrpack`) adds a `plugins`
+  extension member: `{id, display_name}` of every plugin whose jar is missing
+  (issue #5836). The same reason on other routes, which name one plugin in
+  their path, does not carry it.
 - A `413` with `reason: "credential_required_for_body"` refuses a body past
   64 KiB that carries no valid credential: none, an invalid one, an expired
   token, or a deactivated account's ([`SECURITY.md`](SECURITY.md) Section 5).
   It carries no other member. It stands in for the route's `401`, so a client
-  refreshes its access token and sends the request again. A body past the
+  refreshes its access token and sends the request again. Only a route that
+  reads the body before it checks the caller gives it: one that declares a
+  JSON body, or an upload route sent `multipart/form-data`. The data-plane
+  snapshot route, a route that requires a credential and declares no body, and
+  an upload route sent another content type answer their `401` first, at any
+  size; a body that is not empty on a `GET`, `HEAD` or `OPTIONS` is
+  `413 request_too_large` before any route runs. A body past the
   route's own cap is a different `413` reason (`request_too_large`,
   `file_too_large`, ...) and does not ask for a refresh. So is a request
   that would leave a file past its cap, such as a settings `PATCH` or a
@@ -235,9 +270,13 @@ branches on exactly one contract:
   which is retryable as well.
 - A `507` with `reason: "insufficient_storage"` says the API's temporary
   directory filled (`ENOSPC`, or `EDQUOT` for a quota) while an upload's file
-  part was spooled there, on any of the six multipart upload routes, or while a
-  server import decompressed its archive's members there, before the server is
-  created (issue #5056). It carries no other member. The API logs one WARNING
+  part was spooled there, on any of the six multipart upload routes, while a
+  server import or a files upload's extract decompressed its archive's members
+  there, while a resource-pack upload wrote a nested or repacked pack there, or
+  while a creation from a modpack wrote its pack and the files it downloads
+  there (issues #5056, #5459, #5659). No server, server file or resource pack is
+  created or changed. A jar that a modpack creation had already downloaded stays
+  in the plugin cache until its garbage collection. It carries no other member. The API logs one WARNING
   line naming the errno and the directory. Freeing space is the remedy; the
   same request then succeeds. A full store is not answered so: it keeps the
   answers its routes give ([`STORAGE.md`](STORAGE.md) Section 3). Any other
@@ -266,14 +305,16 @@ emitted outside `/auth/*` by the user-management endpoints (registration
 
 ## 3. Token transport: body vs cookie
 
-The refresh token rides two transports: the JSON body that worker / CLI clients
+The refresh token rides two transports: the JSON body that non-browser clients
 use, and an httpOnly cookie for the Web UI session
 ([`WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 7.1). Login returns only the access
 token in the body and delivers the refresh token solely via the cookie. Refresh
-returns the full access + refresh pair in the body whichever transport carried
-the token, so the body-based rotation contract is the same for every client.
+answers in the transport the token came by: a request that sent a refresh token
+in its body gets the full access + refresh pair in the body, and one that sent
+only the cookie gets the access token alone, with the rotated refresh token in
+the cookie. So the Web UI's page script never reads a refresh token.
 
-**Cookie attributes** (set on login):
+**Cookie attributes** (set on login and on a password change):
 
 ```
 Set-Cookie: <name>=<token>; HttpOnly; Secure; SameSite=Strict; Path=/api/auth; Max-Age=<refresh TTL>
@@ -304,13 +345,14 @@ router — the security posture, not knobs.
   the request still succeeds.
 - **Cookie emission follows cookie *presence*, not which token was used.**
   Refresh re-sets (rotates) the cookie, and logout clears it,
-  **only when the request itself carried the cookie**. A body-only request
+  **only when the request itself carried the cookie** (and, on logout, not when it
+  is another user's than the body's `user_id`, Section 1). A body-only request
   therefore leaves the response headers byte-for-byte unchanged — no rotated or
   clearing `Set-Cookie` that a non-browser client never asked for. A request that
   carries *both* a body token and the cookie uses the body token **and** still
   rotates the cookie the browser sent (otherwise that browser would be left with
-  a stale cookie). Login is the exception: it always sets the cookie, because it
-  is the entry point that grants it.
+  a stale cookie). Login and a password change are the exceptions: they always set
+  the cookie, because they start the session it belongs to.
 
 ### Caching: what may store these responses
 
@@ -324,6 +366,7 @@ client may rely on, not an implementation detail:
 | `POST /auth/session` `200` | `no-store` |
 | `POST /auth/refresh` `200` | `no-store` |
 | `POST /auth/logout` `204` | *(none)* |
+| `PUT /users/me/password` `204` | `no-store` |
 | `GET /users/me/sessions` `200` | `no-store` |
 | `DELETE /users/me/sessions` `204` | `no-store` |
 | `DELETE /users/me/sessions/{id}` `204` | *(none)* |
@@ -335,16 +378,17 @@ rename carries the declaration with it; the security-headers middleware stamps
 no `Cache-Control` of its own.
 
 The three token responses declare it because their bodies **are** credentials —
-the access token from login and from restore, the rotated access + refresh pair
-from refresh — and because the same declaration covers the refresh cookie riding
-alongside, which the cookie spec pointedly does not protect (RFC 6265 Section 3:
-the presence of a `Set-Cookie` header field "does not preclude HTTP caches from
-storing and reusing a response"). The guarantee is unconditional rather than
-contingent on the credential the request carried: RFC 9111 Section 3.5 keeps a
-shared cache from reusing a response only when the request carried
-`Authorization`, and the Web UI reaches `/auth/session` and `/auth/refresh` with
-the refresh cookie instead. `GET /users/me/sessions` is per-user data rather than
-a credential and is treated the same way, for the same reason.
+the access token from login, from restore and from refresh, which also returns
+the rotated refresh token to a request that sent one in its body — and because
+the same declaration covers the refresh cookie riding alongside, which the
+cookie spec pointedly does not protect (RFC 6265 Section 3: the presence of a
+`Set-Cookie` header field "does not preclude HTTP caches from storing and
+reusing a response"). The guarantee is unconditional rather than contingent on
+the credential the request carried: RFC 9111 Section 3.5 keeps a shared cache
+from reusing a response only when the request carried `Authorization`, and the
+Web UI reaches `/auth/session` and `/auth/refresh` with the refresh cookie
+instead. `GET /users/me/sessions` is per-user data rather than a credential and
+is treated the same way, for the same reason.
 
 The responses that declare nothing have nothing a cache could hand to a second
 client: a `204` carries no body, and the problem+json error bodies are identical
@@ -360,7 +404,8 @@ to the target URI. Logout sends neither, so that covers the response carrying th
 *clearing* `Set-Cookie` too — which in any case removes a credential rather than
 granting one. `DELETE /users/me/sessions` declares `no-store` on its `204`
 regardless, so both methods on that exact path state one policy; its per-id
-sibling does not, and nothing turns on the difference.
+sibling does not, and nothing turns on the difference. `PUT /users/me/password`
+declares it for the refresh cookie its `204` sets.
 
 ### Download grants — the third credential kind
 
@@ -497,7 +542,11 @@ builds the export's `export_metadata.json`, so one the import would refuse is
 than the import re-creates is 409 `export_too_many_schedules` (issue #4988),
 and its listing counts the
 files the export would write, so an archive past the import's caps is 409
-`export_too_many_files` or `export_too_large` (issue #4988). Issuance is
+`export_too_many_files` or `export_too_large` (issue #4988). Before that, the
+export mint finishes the steps an interrupted backup restore or plugin change
+left, as a server start does, and answers its 503 `seed_failed` or
+`bedrock_port_range_exhausted` when it cannot, or 409 `server_busy` while
+another operation holds the server (issue #5846). Issuance is
 not audited on success: bytes leave the system at redemption, which records the
 download's own operation with the grant's subject as actor. A mint that *fails*
 its pre-flight does record the DENIED row the download would have recorded —
@@ -520,16 +569,25 @@ window** disambiguates (`auth.token.refresh_reuse_grace_seconds`, default
 | Presented token | Within grace window | Outside window / any time |
 |---|---|---|
 | rotated predecessor (revoked by rotation) | `200` + fresh pair, **family intact** | `401`, **whole family revoked** + `auth:refresh_reuse` DENIED audit event |
-| family- / logout- / `user_revoked`-revoked token | `401`, whole family revoked + DENIED audit event | same |
-| superseded-revoked token | `401` (no family action, not audited) | same |
+| rotated token of a session kept by "revoke all others" (`rotated_ungraced`, Section 7) | `401`, **whole family revoked** + `auth:refresh_reuse` DENIED audit event | same |
+| token revoked for any other cause | `401` (no family action, not audited) | same |
 | unknown / expired token | `401` (no family action, not audited) | same |
 
-Only a *rotation*-revoked predecessor is ever graced. A token revoked by a family
-revoke (the theft response, or password change / deactivate / delete), by logout
-or by a session revoke (`user_revoked`, Section 7) is never graced —
-re-presenting it stays on the theft path regardless of how recent the revocation
-is. The grace-window predecessor is **not** re-revoked,
-so repeated reuse cannot roll the window forward and keep a leaked token alive.
+Only a rotated predecessor is ever graced or taken for theft. A token revoked for any other cause — a password change
+(`password_change`), a deactivation (`deactivated`), a logout (`logout`), a
+session revoke (`user_revoked`, Section 7), the theft response (`family`) or a
+cookie that lost to a body token (`superseded`, Section 3) — is a plain `401`
+(`InvalidRefreshTokenError`), however recent the revocation. Its session was ended
+on purpose, and a second device left open goes on presenting it, so taking that
+for theft would end the sessions begun since (issue #5705). It is not graced
+either, so an attacker cannot escape a revocation by re-presenting a just-revoked
+successor. Each such revocation re-stamps the rotated predecessors of the
+sessions it ends to its own cause, so none of those is graced or taken for theft
+afterwards. The session that "revoke all others" keeps is still alive, so its
+rotated predecessors only lose the grace (`rotated_ungraced`): a reuse of one is
+theft at any time. Otherwise a thief who refreshed first could keep that session
+and have the victim's next refresh answered as an ordinary sign-out. The
+grace-window predecessor is **not** re-revoked, so repeated reuse cannot roll the window forward and keep a leaked token alive.
 
 **Logout revokes the rotation chain.** Every refresh token belongs to the
 *rotation chain* its login started; a rotation's successor joins the presented
@@ -542,9 +600,8 @@ late response's `Set-Cookie` then installs the successor — over the cookie of
 whoever signs in next in that browser. The successor is already revoked, so the
 worst case is that the next user is signed out, never that they act as the
 logged-out user. Logout itself touches no other chain, so the user's other
-sessions stay signed in; re-presenting a token of the logged-out chain to
-`/auth/refresh` is a `logout`-revoked token in the table above, and that theft
-response does revoke them, while `/auth/session` answers it with a plain `401`.
+sessions stay signed in, and re-presenting a token of the logged-out chain, to
+`/auth/refresh` or `/auth/session`, is a plain `401` that revokes nothing.
 A token past its `expires_at` names no session on any endpoint: as the table's
 last row treats it on refresh, logout treats it as unknown and revokes nothing,
 and so does a both-transports request whose superseded cookie has expired
@@ -563,11 +620,13 @@ active. A login racing a password change, deactivation or deletion is therefore
 either refused with the uniform `401`, or its new session is revoked along with
 the others; it never leaves a session behind that the revocation did not see.
 
-A *superseded* both-transports cookie token (Section 3) is treated differently:
-it was revoked because the body token won precedence, so no client holds it and it
-is **not** evidence of theft. Re-presenting it is therefore a plain `401`
-(`InvalidRefreshTokenError`) — it does **not** trip reuse detection or revoke the
-family, which would otherwise log out the benign device that owned the cookie.
+**A password change keeps the client that made it signed in** (issue #5705).
+`PUT /users/me/password` revokes every session of the user, then starts a new one
+and answers `204` with its refresh cookie, set as login sets it (Section 3). The
+other devices are signed out: each one's next refresh is a plain `401`, which does
+not end the new session. The new session has an `id` of its own (Section 7),
+because the access token does not say which old session made the change, and the
+refresh cookie, confined to `/api/auth`, is not sent.
 
 **`/auth/session` does not rotate; the rotation/reuse-detection mechanism lives
 entirely on `/auth/refresh`, and restore therefore lacks one *incidental* theft
@@ -576,9 +635,9 @@ token without revoking or re-issuing the refresh token, so it can never create a
 torn rotation in the first place — which is exactly why the Web UI bootstrap uses
 it instead of `/auth/refresh`. Rotation and reuse-detection are entirely on
 `/auth/refresh`, the periodic in-session path: against an *active* victim a
-stolen refresh token is invalidated the moment the legitimate holder's next
-*refresh* rotates it (which revokes the stolen cookie), and re-presenting a
-rotated token to `/auth/refresh` trips the family revoke above. The gap is
+stolen refresh token is revoked when the legitimate holder's next *refresh*
+rotates it, and re-presenting it to `/auth/refresh` after the grace window trips
+the family revoke above. The gap is
 the *idle* victim: a thief who replays the cookie **exclusively** against
 `/auth/session` never collides with a rotation, so it raises no reuse signal and
 can quietly mint access tokens until the refresh TTL expires.
@@ -587,7 +646,7 @@ That *detection* gap is closed by making the signal **explicit** rather than
 incidental: every successful restore emits an `auth:session_restore` SUCCESS
 audit row attributed to the session's user (see Section 6). The eviction model is
 untouched — restore never revokes — but the gap is not *invisible*: a thief
-minting access tokens against an idle victim leaves a per-family restore trail an
+minting access tokens against an idle victim leaves a per-user restore trail an
 operator can review, and an anomalous burst (or restores while the legitimate
 user believes they are logged out) is observable. This is proportionate to the
 minor severity (the cookie is httpOnly, so the threat boundary is host/network
@@ -620,13 +679,11 @@ refreshes are easy to trigger. Within the grace window they are safe:
 
 Baseline: `SameSite=Strict` + `Path=/api/auth` on the refresh cookie.
 `SameSite=Strict` keeps the browser from attaching the cookie to
-cross-site requests; `Path=/api/auth` confines it to the auth endpoints. Refresh
-returns the rotated tokens in the response body and performs no state change on
-behalf of an ambient session, so it is not a useful CSRF target. The residual
-surface is logout-by-forced-request, whose only effect is to end the victim's own
-session. A stricter posture — require a custom `X-Requested-With` header that
-cross-origin callers cannot set without a CORS preflight — is recorded in the
-router docstring as an optional upgrade; it is not provided.
+cross-site requests; `Path=/api/auth` confines it to the auth endpoints. The
+residual surface is a forced same-site request: a refresh rotates the victim's own
+session, and a logout ends it. A stricter posture — require a custom
+`X-Requested-With` header that cross-origin callers cannot set without a CORS
+preflight — is not provided.
 
 The **download cookie** (Section 3) is the second ambient credential
 and adds no CSRF surface worth mitigating. It carries the same `SameSite=Strict`,
@@ -646,9 +703,9 @@ status code returned to the client:
 | login success | `auth:login` | `SUCCESS` | the authenticated user |
 | login failure | `auth:login` | `DENIED` | none (enumeration defence; the username / IP record lives in the `login_attempt` table) |
 | refresh success | `auth:refresh` | `SUCCESS` | — |
-| refresh reuse (family revoked) | `auth:refresh_reuse` | `DENIED` | the affected user (target: user) |
+| reuse of a rotated token past the grace window (family revoked, Section 4) | `auth:refresh_reuse` | `DENIED` | the affected user (target: user) |
 | session restore success | `auth:session_restore` | `SUCCESS` | the session's user (target: user) |
-| logout (token presented) | `auth:logout` | `SUCCESS` | — |
+| logout (token presented, and not every one left alone as another user's, Section 1) | `auth:logout` | `SUCCESS` | — |
 | revoke one session (hit) | `auth:session_revoke` | `SUCCESS` | the caller (target: user) |
 | revoke all other sessions | `auth:session_revoke` | `SUCCESS` | the caller (target: user) |
 
@@ -662,12 +719,13 @@ owned by another user — all `404`) records **no** row: it changed nothing and 
 not a security signal. Listing (`GET /users/me/sessions`) is a read and is not
 audited.
 
-A plain unknown / expired refresh token is **not** audited — it is not a
-token-theft signal, so auditing it would be noise. `/auth/session` follows the
+A refresh token that is unknown, expired, or revoked for any cause but rotation is
+**not** audited — it is not a token-theft signal, so auditing it would be noise:
+a device left open after a password change or a session revoke presents one. `/auth/session` follows the
 same rule on failure: a missing, unknown, or revoked cookie stays a silent `401`
 with no row (no enumeration signal). A *successful* restore, however, **is**
 audited (`auth:session_restore`): restore never rotates, so it lacks the
-incidental reuse signal `/auth/refresh` carries, and this explicit per-family
+incidental reuse signal `/auth/refresh` carries, and this explicit per-user
 SUCCESS row stands in for it — it lets operators see session-restore activity
 against an idle victim's cookie even though restore never revokes the family
 (Section 4).
@@ -721,12 +779,17 @@ operation is scoped to the caller's user id, so an id that is unknown,
 malformed, **or** owned by another user all return the same
 `404 session_not_found` — never `403` — so the endpoint leaks neither the
 session's existence nor its owner; a session that has already ended, or whose
-tokens have all expired, is a `404` too. A revoked session cannot refresh (a
-`user_revoked` token is never graced in the reuse window; Section 4).
+tokens have all expired, is a `404` too. A revoked session cannot refresh: its
+next refresh is a plain `401`, which ends no other session (Section 4).
 
 **Revoke all others** (`DELETE /users/me/sessions`) is everywhere-else logout. It
 keeps the caller's **current** session alive and revokes the rest, also stamping
-`revoked_reason = 'user_revoked'`. The caller names the session to keep in an
+`revoked_reason = 'user_revoked'`. The kept session outlives the other devices'
+next refreshes, which are plain `401`s (Section 4); it keeps its refresh token, so
+the response sets no cookie. The kept session's own rotated tokens become
+`rotated_ungraced` in both ways below: one that is presented again, even within
+the grace window, is taken for theft and ends every session (Section 4). The
+caller names the session to keep in an
 optional JSON body, in one of two ways:
 
 - `{ "refresh_token": "<secret>" }` — the session's refresh token. Only the row
@@ -736,7 +799,7 @@ optional JSON body, in one of two ways:
   the spared token is still active, so the refresh that waited rotates it and its
   new token stays valid.
 - `{ "keep_session_id": "<id>" }` — a session `id` from **List**. The whole
-  session is kept, tokens a refresh minted after the listing included. An `id`
+  session is kept, a token a refresh minted after the listing included. An `id`
   that is unknown, malformed, or owned by another user keeps nothing.
 
 With neither, the current session cannot be identified, so **all** the caller's

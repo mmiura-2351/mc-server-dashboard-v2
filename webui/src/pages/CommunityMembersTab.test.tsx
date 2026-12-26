@@ -6,6 +6,7 @@ import { ApiError } from "../api/client.ts";
 import { setAccessToken } from "../auth/tokenStore.ts";
 import { ToastProvider } from "../components/Toast.tsx";
 import { t } from "../i18n/index.ts";
+import { capabilitiesKey } from "../permissions/capabilities.ts";
 import type { Can } from "../permissions/useCan.ts";
 import { CommunitySettingsPage } from "./CommunitySettingsPage.tsx";
 
@@ -62,8 +63,6 @@ function role(over: Record<string, unknown> = {}) {
   };
 }
 
-// Route `api.get` by path: the page reads the community, the Members tab reads
-// the member list and (when the picker is shown) the role list.
 function routeGet(opts: { members?: unknown[]; roles?: unknown[] }) {
   mockApi.get.mockImplementation((path: string) => {
     if (path === `/api/communities/${CID}/members`) {
@@ -72,7 +71,6 @@ function routeGet(opts: { members?: unknown[]; roles?: unknown[] }) {
     if (path === `/api/communities/${CID}/roles`) {
       return Promise.resolve(opts.roles ?? []);
     }
-    // Bare community fetch.
     return Promise.resolve(community());
   });
 }
@@ -98,7 +96,6 @@ function renderPage() {
   return { ...result, queryClient };
 }
 
-// The Members tab is the default tab, so the page lands on it directly.
 async function awaitMembers() {
   await screen.findAllByText("Sakura");
 }
@@ -115,7 +112,6 @@ function unassignButton(roleName: string) {
   });
 }
 
-// Toggle the named roles in the row's picker, then apply.
 async function pickRoles(...names: string[]) {
   fireEvent.click(assignButton());
   for (const name of names) {
@@ -128,7 +124,6 @@ async function pickRoles(...names: string[]) {
   );
 }
 
-// Every request the page has sent, reads included.
 function requestCount() {
   return Object.values(mockApi).reduce((n, m) => n + m.mock.calls.length, 0);
 }
@@ -314,7 +309,28 @@ describe("CommunityMembersTab", () => {
     });
   });
 
-  // #4097: a swap was a POST and a DELETE, each with a list read behind it.
+  it("reads the caller's permissions again after a change of their own roles (#5671)", async () => {
+    routeGet({ members: [member()], roles: [role()] });
+    const listed = mockApi.get.getMockImplementation();
+    mockApi.get.mockImplementation((path: string) =>
+      path === "/api/users/me"
+        ? Promise.resolve({ id: "u1", username: "alice" })
+        : listed?.(path),
+    );
+    mockApi.put.mockResolvedValue(undefined);
+    const { queryClient } = renderPage();
+    queryClient.setQueryData(capabilitiesKey(CID), {});
+    await screen.findByText("Owner");
+    fireEvent.click(unassignButton("Owner"));
+
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryState(capabilitiesKey(CID))?.isInvalidated,
+      ).toBe(true),
+    );
+  });
+
+  // A swap is one PUT, with no list read behind it.
   it("swaps roles with one request, shown before it is answered", async () => {
     routeGet({
       members: [member({ roles: [{ id: "r1", name: "Moderator" }] })],
@@ -393,7 +409,6 @@ describe("CommunityMembersTab", () => {
         name: t("communitySettings.members.remove"),
       }),
     );
-    // The confirm explains role/grant revocation.
     expect(
       screen.getByText(t("communitySettings.members.removeDialogBody")),
     ).toBeInTheDocument();
@@ -408,6 +423,100 @@ describe("CommunityMembersTab", () => {
         `/api/communities/${CID}/members/u1`,
       );
     });
+  });
+
+  it("shows the community as not found once a user has removed themselves (#5628)", async () => {
+    let isMember = true;
+    mockApi.get.mockImplementation((path: string) => {
+      if (path === "/api/users/me") {
+        return Promise.resolve({ id: "u1", username: "alice" });
+      }
+      if (!isMember) {
+        return Promise.reject(new ApiError(404, { reason: "not_found" }));
+      }
+      if (path === `/api/communities/${CID}/members`) {
+        return Promise.resolve([member()]);
+      }
+      return Promise.resolve(
+        path === `/api/communities/${CID}/roles` ? [] : community(),
+      );
+    });
+    mockApi.delete.mockImplementation(() => {
+      isMember = false;
+      return Promise.resolve(undefined);
+    });
+    const { queryClient } = renderPage();
+    // The switcher's list.
+    queryClient.setQueryData(["communities"], [community()]);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: t("communitySettings.members.remove"),
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("communitySettings.members.removeConfirm"),
+      }),
+    );
+
+    expect(
+      await screen.findByText(t("community.notFound.title")),
+    ).toBeInTheDocument();
+    expect(queryClient.getQueryState(["communities"])?.isInvalidated).toBe(
+      true,
+    );
+  });
+
+  it("says that a member someone else removed is gone, and drops the row (#5670)", async () => {
+    routeGet({ members: [member({ username: "alice" })], roles: [] });
+    mockApi.delete.mockRejectedValue(
+      new ApiError(404, { reason: "not_found" }),
+    );
+    renderPage();
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: t("communitySettings.members.remove"),
+      }),
+    );
+    routeGet({ members: [], roles: [] });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("communitySettings.members.removeConfirm"),
+      }),
+    );
+
+    expect(
+      await screen.findByText(t("communitySettings.members.gone")),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("alice")).toBeNull());
+  });
+
+  it("reads members and roles again when a role change finds either gone (#5670)", async () => {
+    routeGet({
+      members: [member({ roles: [] })],
+      roles: [role({ id: "r1", name: "Moderator" })],
+    });
+    mockApi.put.mockRejectedValue(new ApiError(404, { reason: "not_found" }));
+    renderPage();
+    await screen.findByText("alice");
+    fireEvent.click(assignButton());
+    fireEvent.click(
+      await screen.findByRole("menuitemcheckbox", { name: "Moderator" }),
+    );
+    routeGet({ members: [member({ roles: [] })], roles: [] });
+    fireEvent.click(
+      screen.getByRole("menuitem", {
+        name: t("communitySettings.members.applyRoles"),
+      }),
+    );
+
+    expect(
+      await screen.findByText(t("communitySettings.members.roleChangeGone")),
+    ).toBeInTheDocument();
+    fireEvent.click(assignButton());
+    await waitFor(() =>
+      expect(screen.queryByRole("menuitemcheckbox")).toBeNull(),
+    );
   });
 
   it("surfaces a removal failure with the remove-specific copy", async () => {

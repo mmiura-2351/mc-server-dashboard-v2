@@ -11,8 +11,8 @@ from mc_server_dashboard_api.core.domain.health import DatabasePing, HealthRepor
 class CheckHealth:
     """Probe dependencies and produce a :class:`HealthReport`.
 
-    The service is healthy iff every checked dependency is reachable; in M1 that
-    is the database alone.
+    The service is healthy iff the database, the one dependency checked, is
+    reachable.
     """
 
     database: DatabasePing

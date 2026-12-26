@@ -1,4 +1,4 @@
-"""A conferral must not commit after the authority it relied on was revoked (#3241).
+"""A conferral must not commit after the authority it relied on was revoked.
 
 The permission ceiling lets an actor confer only what they hold. Each race test
 pauses one conferral -- role create, role update, member role change or grant
@@ -11,9 +11,9 @@ commits first, while the actor still held the permission) or, had it committed
 first, the conferral is rejected. A conferral never commits after the revocation.
 
 The same holds for the gate that admitted the conferral, ``role:manage`` or
-``grant:manage`` (#3245): the route checks it before the conferral's
-transaction, so a revocation can commit in between, and the conferral's own
-check under the ceiling's locks then refuses it.
+``grant:manage``: the route checks it before the conferral's transaction, so a
+revocation can commit in between, and the conferral's own check under the ceiling's
+locks then refuses it.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (a real PostgreSQL); skipped
 otherwise (TESTING.md Section 5), mirroring ``test_community_stale_role_writes.py``.
@@ -93,21 +93,19 @@ from mc_server_dashboard_api.community.domain.value_objects import (
     UserId,
 )
 from mc_server_dashboard_api.core.adapters.database import create_session_factory
-from mc_server_dashboard_api.fleet.adapters.real_time_events import (
-    InProcessRealTimeEvents,
-)
 from mc_server_dashboard_api.identity.adapters.unit_of_work import (
     SqlAlchemyUnitOfWork as IdentityUnitOfWork,
-)
-from mc_server_dashboard_api.servers.adapters.unit_of_work import (
-    SqlAlchemyUnitOfWork as ServersUnitOfWork,
 )
 from mc_server_dashboard_api.servers.application.manage_server import DeleteServer
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId as ServersCommunityId,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import ServerId
-from tests.integration.races import await_settled, race_database
+from tests.integration.races import (
+    ServerDeletePidUnitOfWork,
+    await_settled,
+    race_database,
+)
 from tests.servers.fakes import FakeBackupArchiveStore
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
@@ -428,6 +426,7 @@ async def _update_role(world: _World, uow: SqlAlchemyUnitOfWork) -> object:
         role_id=world.ops,
         actor_id=world.manager,
         permissions={_STOP, _START},
+        expected_permissions={_STOP},
     )
 
 
@@ -459,6 +458,7 @@ async def _remove_start_from_role(world: _World, uow: SqlAlchemyUnitOfWork) -> N
         role_id=world.managers,
         actor_id=world.owner,
         permissions={_ROLE_MANAGE, _GRANT_MANAGE, _STOP},
+        expected_permissions={_ROLE_MANAGE, _GRANT_MANAGE, _STOP, _START},
     )
 
 
@@ -487,6 +487,7 @@ async def _add_delete_to_starters(world: _World, uow: SqlAlchemyUnitOfWork) -> N
         role_id=world.starters,
         actor_id=world.owner,
         permissions={_START, _DELETE},
+        expected_permissions={_START},
     )
 
 
@@ -597,10 +598,10 @@ async def _conferred_rows(engine: AsyncEngine) -> list[list[object]]:
 async def test_conferral_admitted_before_its_gate_is_revoked_is_refused(
     engine: AsyncEngine, conferral: _Conferral, gate: Permission
 ) -> None:
-    # The route's gate admits the manager in a transaction of its own. The owner
-    # then takes the gate's permission, and only it, from Managers before the
-    # conferral's transaction starts. The manager keeps server:start, so the
-    # ceiling alone would let the conferral commit (#3245).
+    # The route's gate admits the manager in a transaction of its own. The owner then
+    # takes the gate's permission, and only it, from Managers before the conferral's
+    # transaction starts. The manager keeps server:start, so the ceiling alone would let
+    # the conferral commit.
     world = await _world(engine)
     checker = RoleGrantPermissionChecker(SqlAlchemyUnitOfWork(world.factory))
     assert await checker.can(
@@ -613,6 +614,7 @@ async def test_conferral_admitted_before_its_gate_is_revoked_is_refused(
         role_id=world.managers,
         actor_id=world.owner,
         permissions={_ROLE_MANAGE, _GRANT_MANAGE, _STOP, _START} - {gate},
+        expected_permissions={_ROLE_MANAGE, _GRANT_MANAGE, _STOP, _START},
     )
     before = await _conferred_rows(engine)
 
@@ -699,14 +701,13 @@ async def _actor_rows(world: _World, actor: UserId) -> int:
 async def test_self_conferral_racing_the_actor_removal_does_not_deadlock(
     engine: AsyncEngine, kind: str, actor_is_owner: bool, removal_first: bool
 ) -> None:
-    # The actor confers to themselves -- a role assignment or a grant, both
-    # inserting a row under their own membership -- while they are removed. The
-    # conferral locks the actor's authority below that membership, and the
-    # removal deletes the membership and cascades to the same rows; whichever
-    # holds its first lock is paused there, the other runs into it, and both
-    # must then settle without a deadlock: the removal succeeds and the
-    # conferral either committed first (and was cascaded away) or is rejected,
-    # the membership and the authority under it being gone.
+    # The actor confers to themselves -- a role assignment or a grant, both inserting a
+    # row under their own membership -- while they are removed. The conferral locks the
+    # actor's authority below that membership, and the removal deletes the membership
+    # and cascades to the same rows; whichever goes first is paused holding its locks,
+    # the other runs into it, and both must then settle without a deadlock: the removal
+    # succeeds and the conferral either committed first (and was cascaded away) or is
+    # rejected, the membership and the authority under it being gone.
     world = await _world(engine)
     actor = await _add_co_owner(world) if actor_is_owner else world.manager
 
@@ -750,12 +751,11 @@ async def test_self_conferral_racing_the_actor_removal_does_not_deadlock(
 
 async def test_crossed_role_changes_do_not_deadlock(engine: AsyncEngine) -> None:
     # Two Owners each take the Owner role from the other, in one change that also
-    # assigns a role. Each change locks the other's membership for update and
-    # holds its own actor's. A third transaction holds the lower membership until
-    # both wait, the change of that membership first: had the other change locked
-    # the higher one before waiting, the two would deadlock. The second to run
-    # would take the last Owner role (#4097), but its actor lost role:manage with
-    # the Owner role the first took (#3245).
+    # assigns a role. Each change locks the other's membership for update and holds its
+    # own actor's. A third transaction holds the lower membership until both wait, the
+    # change of that membership first: had the other change locked the higher one before
+    # waiting, the two would deadlock. The second to run would take the last Owner role,
+    # but its actor lost role:manage with the Owner role the first took.
     world = await _world(engine)
     owners = [world.owner, await _add_co_owner(world)]
     async with SqlAlchemyUnitOfWork(world.factory) as uow:
@@ -803,8 +803,8 @@ async def test_crossed_role_changes_do_not_deadlock(engine: AsyncEngine) -> None
 async def test_concurrent_role_changes_of_a_member_lose_neither(
     engine: AsyncEngine,
 ) -> None:
-    # Two changes of one member from the same set of roles. The second waits for
-    # the first, and is then refused: it would undo it unseen (#4097).
+    # Two changes of one member from the same set of roles. The second waits for the
+    # first, and is then refused: it would undo it unseen.
     world = await _world(engine)
 
     def change(
@@ -834,35 +834,6 @@ async def test_concurrent_role_changes_of_a_member_lose_neither(
     assert await _held_roles(world, world.member) == {world.starters}
 
 
-class _DeletePidServersUnitOfWork(ServersUnitOfWork):
-    """Servers unit of work reporting the pid of the transaction that deletes.
-
-    :class:`DeleteServer` enters its unit of work three times (a community check
-    before its lifecycle lock (issue #4220), an at-rest check, then the deleting
-    transaction); the third entry is the one a lock would block.
-    """
-
-    def __init__(
-        self,
-        session_factory: async_sessionmaker[AsyncSession],
-        pid: asyncio.Future[int],
-    ) -> None:
-        super().__init__(session_factory, InProcessRealTimeEvents())
-        self._pid = pid
-        self._entries = 0
-
-    async def __aenter__(self) -> _DeletePidServersUnitOfWork:
-        await super().__aenter__()
-        self._entries += 1
-        if self._entries == 3:
-            assert self._session is not None
-            value = (
-                await self._session.execute(text("SELECT pg_backend_pid()"))
-            ).scalar_one()
-            self._pid.set_result(value)
-        return self
-
-
 async def test_grant_creation_on_the_actor_grant_survives_a_server_deletion(
     engine: AsyncEngine,
 ) -> None:
@@ -880,7 +851,7 @@ async def test_grant_creation_on_the_actor_grant_survives_a_server_deletion(
     pid: asyncio.Future[int] = asyncio.get_running_loop().create_future()
     deletion = asyncio.create_task(
         DeleteServer(
-            uow=_DeletePidServersUnitOfWork(world.factory, pid),
+            uow=ServerDeletePidUnitOfWork(world.factory, pid),
             backup_store=FakeBackupArchiveStore(),
         )(
             community_id=ServersCommunityId(world.community_id.value),
@@ -888,6 +859,7 @@ async def test_grant_creation_on_the_actor_grant_survives_a_server_deletion(
         )
     )
     await _await_settled(world.engine, deletion, pid)
+    assert not deletion.done()
     pause.resume.set()
     results = await asyncio.gather(creation, deletion, return_exceptions=True)
 
@@ -958,6 +930,7 @@ async def test_managers_editing_each_others_roles_do_not_deadlock(
             role_id=co_managers.id,
             actor_id=world.manager,
             permissions={_ROLE_MANAGE, _START, _STOP},
+            expected_permissions={_ROLE_MANAGE, _START},
         )
     )
     await pause.reached.wait()
@@ -968,6 +941,7 @@ async def test_managers_editing_each_others_roles_do_not_deadlock(
             role_id=world.managers,
             actor_id=co_manager,
             permissions={_ROLE_MANAGE, _GRANT_MANAGE, _STOP, _START},
+            expected_permissions={_ROLE_MANAGE, _GRANT_MANAGE, _STOP, _START},
         )
     )
     await _await_settled(world.engine, second, pid)

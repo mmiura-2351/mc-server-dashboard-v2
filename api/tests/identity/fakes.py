@@ -1,8 +1,7 @@
 """In-memory fakes for the identity Ports used by the auth use-case tests.
 
-Keeps the use cases under test against fakes (no database, no JWT lib), per
-TESTING.md Section 4. The fake UnitOfWork shares its repositories across nested
-``async with`` blocks and tracks commits so tests can assert atomicity.
+The fake UnitOfWork shares its repositories across nested ``async with`` blocks and
+counts commits so tests can assert atomicity.
 """
 
 from __future__ import annotations
@@ -21,8 +20,8 @@ from mc_server_dashboard_api.identity.domain.community_ownership import (
     CommunityOwnership,
 )
 from mc_server_dashboard_api.identity.domain.entities import (
-    REVOKED_FAMILY,
-    REVOKED_ROTATED,
+    REVOKED_ROTATED_UNGRACED,
+    ROTATED_CAUSES,
     RefreshToken,
     User,
 )
@@ -73,22 +72,15 @@ class FakeUserRepository(UserRepository):
     def __init__(self) -> None:
         self.by_id: dict[UserId, User] = {}
         # Counts lock_with_active_admins calls so guard tests can assert the lock
-        # is taken on every path that may reduce the active-admin set (#260).
+        # is taken on every path that may reduce the active-admin set.
         self.lock_calls = 0
 
     @staticmethod
     def _copy(user: User) -> User:
-        # Detach the row from the caller's entity in both directions (issue
-        # #2516, applying the rule #2505 set for the servers fakes): a writer's
-        # INSERT/UPDATE has already serialized the values, and a reader's SELECT
-        # materializes a fresh entity, so no in-memory edit may cross this
-        # boundary either way. Aliasing is more forgiving than production, and
-        # that is the direction that can absorb a mutant a persisted-state
-        # assertion should have caught.
-        #
-        # Copy depth: a ``User`` carries no mutable field -- every one is a
-        # scalar, a datetime, or a frozen value object -- so a new entity is the
-        # full depth.
+        # Detach the row from the caller's entity in both directions, as a
+        # database does: aliasing would let an in-memory edit reach the stored row
+        # and hide a missing write from a persisted-state assertion. A ``User``
+        # carries no mutable field, so a new entity is the full depth.
         return replace(user)
 
     def seed(self, user: User) -> None:
@@ -122,8 +114,8 @@ class FakeUserRepository(UserRepository):
         return {uid: user.username for uid, user in self.by_id.items() if uid in wanted}
 
     # The writers mirror the adapter's ``UPDATE user ... WHERE id = :id``: a
-    # missing id matches no row, so nothing is written and no row appears (#2557),
-    # and each writes only the columns its operation owns (#3214).
+    # missing id matches no row, so nothing is written and no row appears,
+    # and each writes only the columns its operation owns.
 
     async def update_profile(
         self,
@@ -200,8 +192,7 @@ class FakeUserRepository(UserRepository):
         return len(self.by_id)
 
     async def lock_for_bootstrap(self) -> int:
-        # No real lock in-memory; return the live count so the first-user
-        # bootstrap decision is exercised exactly as against the DB adapter (#909).
+        # No real lock in-memory; just the live count.
         return len(self.by_id)
 
     async def count_active_platform_admins(self) -> int:
@@ -210,8 +201,7 @@ class FakeUserRepository(UserRepository):
         )
 
     async def lock_with_active_admins(self, user_id: UserId) -> tuple[User | None, int]:
-        # No real lock in-memory; record the call and return the live state so
-        # guard logic is exercised exactly as against the DB adapter (#260).
+        # No real lock in-memory; record the call and return the live state.
         self.lock_calls += 1
         return await self.get_by_id(user_id), await self.count_active_platform_admins()
 
@@ -222,9 +212,7 @@ class FakeRefreshTokenRepository(RefreshTokenRepository):
 
     @staticmethod
     def _copy(token: RefreshToken) -> RefreshToken:
-        # Same rule as :meth:`FakeUserRepository._copy` (issue #2516); a
-        # ``RefreshToken`` likewise carries no mutable field. The ``revoke*``
-        # writers already rebuild the row through :func:`_with_revoked`.
+        # As :meth:`FakeUserRepository._copy`: no mutable field here either.
         return replace(token)
 
     def seed(self, token: RefreshToken) -> None:
@@ -272,7 +260,7 @@ class FakeRefreshTokenRepository(RefreshTokenRepository):
                 continue
             if token.revoked_at is None:
                 self.by_hash[token_hash] = _with_revoked(token, revoked_at, reason)
-            elif token.revoked_reason == REVOKED_ROTATED:
+            elif token.revoked_reason in ROTATED_CAUSES:
                 # COALESCE semantics: keep the rotation time, drop the grace.
                 self.by_hash[token_hash] = _with_revoked(
                     token, token.revoked_at, reason
@@ -286,21 +274,19 @@ class FakeRefreshTokenRepository(RefreshTokenRepository):
             self.by_hash[token_hash] = _with_revoked(existing, revoked_at, reason)
 
     async def revoke_all_for_user(
-        self, user_id: UserId, *, revoked_at: dt.datetime
+        self, user_id: UserId, *, revoked_at: dt.datetime, reason: str
     ) -> None:
         for token_hash, token in list(self.by_hash.items()):
             if token.user_id != user_id:
                 continue
             if token.revoked_at is None:
-                self.by_hash[token_hash] = _with_revoked(
-                    token, revoked_at, REVOKED_FAMILY
-                )
-            elif token.revoked_reason == REVOKED_ROTATED:
-                # Re-stamp rotated predecessors to 'family' so the grace
-                # window no longer admits them (issue #1960). Preserve the
+                self.by_hash[token_hash] = _with_revoked(token, revoked_at, reason)
+            elif token.revoked_reason in ROTATED_CAUSES:
+                # Re-stamp rotated predecessors so the grace
+                # window no longer admits them. Preserve the
                 # original revoked_at (COALESCE semantics).
                 self.by_hash[token_hash] = _with_revoked(
-                    token, token.revoked_at, REVOKED_FAMILY
+                    token, token.revoked_at, reason
                 )
 
     async def list_active_for_user(
@@ -343,21 +329,27 @@ class FakeRefreshTokenRepository(RefreshTokenRepository):
         revoked_at: dt.datetime,
         reason: str,
     ) -> None:
+        kept = self.by_hash.get(keep_token_hash) if keep_token_hash else None
+        kept_chains = {keep_session_id, kept.chain_id if kept else None}
         for token_hash, token in list(self.by_hash.items()):
             if token.user_id != user_id:
                 continue
             if keep_token_hash is not None and token_hash == keep_token_hash:
                 continue
-            if token.chain_id == keep_session_id:
-                continue
             if token.revoked_at is None:
+                if token.chain_id == keep_session_id:
+                    continue
                 self.by_hash[token_hash] = _with_revoked(token, revoked_at, reason)
-            elif token.revoked_reason == REVOKED_ROTATED:
+            elif token.revoked_reason in ROTATED_CAUSES:
                 # Re-stamp rotated predecessors so the grace window no longer
-                # admits them (issue #2172). Preserve the original revoked_at
+                # admits them. Preserve the original revoked_at
                 # (COALESCE semantics).
                 self.by_hash[token_hash] = _with_revoked(
-                    token, token.revoked_at, reason
+                    token,
+                    token.revoked_at,
+                    REVOKED_ROTATED_UNGRACED
+                    if token.chain_id in kept_chains
+                    else reason,
                 )
 
     async def delete_expired(self, *, now: dt.datetime, limit: int) -> int:
@@ -401,7 +393,7 @@ class FakeUnitOfWork(UnitOfWork):
         self.ownership = ownership or FakeCommunityOwnership()
         self.commits = 0
         # How many ``async with`` blocks are open now, so a test can tell whether
-        # slow work ran inside a transaction (#3861).
+        # slow work ran inside a transaction.
         self.open_blocks = 0
 
     async def __aenter__(self) -> "FakeUnitOfWork":
@@ -444,7 +436,7 @@ _GRANT_EXPIRY = dt.datetime(2026, 6, 4, 12, 0, 30, tzinfo=dt.timezone.utc)
 
 
 # Fixed expiry for the fake's access tokens: like the grant deadline, the real
-# instant is the JWT adapter's concern (#1862).
+# instant is the JWT adapter's concern.
 FAKE_ACCESS_EXPIRY = dt.datetime(2026, 6, 4, 12, 15, tzinfo=dt.timezone.utc)
 
 
@@ -540,7 +532,7 @@ class RecordingFailureDelay(LoginFailureDelay):
 
 
 class RecordingSleeper(Sleeper):
-    """Records requested sleep durations instead of really sleeping (TESTING 4)."""
+    """Records requested sleep durations instead of really sleeping."""
 
     def __init__(self) -> None:
         self.sleeps: list[dt.timedelta] = []
@@ -549,8 +541,7 @@ class RecordingSleeper(Sleeper):
         self.sleeps.append(duration)
 
 
-# Marker the fake uses to isolate registration rows from login failure counts,
-# mirroring the SqlAlchemy adapter's private discriminator (issue #362).
+# Marks registration rows, as the SqlAlchemy adapter's private marker does.
 _REGISTRATION_REASON = "registration"
 
 
@@ -621,8 +612,7 @@ class FakeLoginAttemptStore(LoginAttemptStore):
         )
 
     async def record_registration(self, *, ip: str, at: dt.datetime) -> None:
-        # Registration rows reuse the table with the "registration" marker so they
-        # are isolated from the login failure counts (issue #362).
+        # A success, so the login failure counts skip the row.
         await self.record_attempt(
             username="", ip=ip, success=True, failure_reason=_REGISTRATION_REASON, at=at
         )
@@ -716,7 +706,7 @@ def make_authentication(
     """A handshake's authentication whose token lapses ``expires_in`` from now.
 
     Relative to the wall clock because the events WebSocket ends its session at
-    that instant (#1862); the default hour outlives any test.
+    that instant; the default hour outlives any test.
     """
 
     return Authentication(

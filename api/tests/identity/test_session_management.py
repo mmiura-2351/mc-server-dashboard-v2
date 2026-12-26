@@ -1,13 +1,4 @@
-"""Unit tests for the session-management use cases (issue #387).
-
-Cover the three use cases against fakes (no DB, NFR-TEST-1):
-
-- :class:`ListSessions` returns only the caller's active sessions.
-- :class:`RevokeSession` revokes only the caller's own session and reports a miss
-  (so the edge can 404) for an unknown id or one owned by another user.
-- :class:`RevokeOtherSessions` keeps the presented session alive and revokes the
-  rest, and revoked sessions can no longer refresh.
-"""
+"""Unit tests for ListSessions, RevokeSession and RevokeOtherSessions."""
 
 from __future__ import annotations
 
@@ -27,7 +18,10 @@ from mc_server_dashboard_api.identity.domain.entities import (
     REVOKED_USER,
     RefreshToken,
 )
-from mc_server_dashboard_api.identity.domain.errors import RefreshTokenReuseError
+from mc_server_dashboard_api.identity.domain.errors import (
+    InvalidRefreshTokenError,
+    RefreshTokenReuseError,
+)
 from mc_server_dashboard_api.identity.domain.value_objects import (
     RefreshTokenId,
     RotationChainId,
@@ -59,9 +53,6 @@ def _token(
         revoked_at=revoked_at,
         revoked_reason=revoked_reason,
     )
-
-
-# --- ListSessions ----------------------------------------------------------
 
 
 async def test_list_returns_only_callers_active_sessions() -> None:
@@ -101,9 +92,6 @@ async def test_list_orders_newest_first() -> None:
     assert [s.id for s in sessions] == [newer.id, older.id]
 
 
-# --- RevokeSession ---------------------------------------------------------
-
-
 async def test_revoke_one_revokes_only_the_target_with_user_reason() -> None:
     uow = FakeUnitOfWork()
     alice = UserId.new()
@@ -127,7 +115,7 @@ async def test_revoke_one_with_a_listed_id_ends_the_session_a_refresh_extended()
     None
 ):
     # The listed id names the session, not its token row: a refresh after the
-    # listing changes nothing about what it ends (issue #4829).
+    # listing changes nothing about what it ends.
     uow = FakeUnitOfWork()
     alice = UserId.new()
     uow.refresh_tokens.seed(_token(user_id=alice, secret="login"))
@@ -147,7 +135,7 @@ async def test_revoke_one_with_a_listed_id_ends_the_session_a_refresh_extended()
     )
 
     assert revoked is True
-    with pytest.raises(RefreshTokenReuseError):
+    with pytest.raises(InvalidRefreshTokenError):
         await refresh(refresh_token=newest)
 
 
@@ -178,9 +166,6 @@ async def test_revoke_one_other_users_session_reports_miss_and_keeps_it() -> Non
 
     assert revoked is False
     assert uow.refresh_tokens.by_hash["hash::bobs"].revoked_at is None
-
-
-# --- RevokeOtherSessions ---------------------------------------------------
 
 
 def _revoke_others(uow: FakeUnitOfWork) -> RevokeOtherSessions:
@@ -251,7 +236,7 @@ async def test_revoked_session_can_no_longer_refresh() -> None:
 
 
 async def test_revoke_others_by_session_id_keeps_that_session() -> None:
-    """keep_session_id identifies the session to spare by its id (issue #606)."""
+    """keep_session_id identifies the session to spare by its id."""
     uow = FakeUnitOfWork()
     alice = UserId.new()
     bob = UserId.new()
@@ -296,13 +281,10 @@ async def test_revoke_others_keep_session_id_without_refresh_token_revokes_rest(
     assert uow.refresh_tokens.by_hash["hash::gone2"].revoked_at == _NOW
 
 
-# --- Issue #2172: revoke-others closes the rotated-predecessor grace escape --
-
-
 async def test_revoke_others_stolen_rotated_predecessor_rejected() -> None:
-    """A stolen rotated predecessor cannot replay after revoke-others (#2172).
+    """A stolen rotated predecessor cannot replay after revoke-others.
 
-    Scenario: token A was rotated to B at T0. A is stolen. The user triggers
+    Token A was rotated to B at T0. A is stolen. The user triggers
     "log out other devices" keeping session C at T0+10s. The attacker presents
     A at T0+20s (within the 60s grace window). Because revoke_all_for_user_except
     re-stamps A from 'rotated' to 'user_revoked', the grace check rejects it.
@@ -332,9 +314,6 @@ async def test_revoke_others_stolen_rotated_predecessor_rejected() -> None:
         uow=uow, tokens=FakeTokenService(), clock=FakeClock(t_revoke)
     )(user_id=alice, current_refresh_token="kept-c")
 
-    # T0+20s: attacker presents stolen token A — still within the 60s window
-    # since A's original revoked_at (T0), but reason is now 'user_revoked'
-    # so the grace check must reject it.
     t_attack = t0 + dt.timedelta(seconds=20)
     refresh = RefreshSession(
         uow=uow,
@@ -343,13 +322,13 @@ async def test_revoke_others_stolen_rotated_predecessor_rejected() -> None:
         refresh_ttl=_TTL,
         reuse_grace=grace,
     )
-    with pytest.raises(RefreshTokenReuseError):
+    with pytest.raises(InvalidRefreshTokenError):
         await refresh(refresh_token="stolen-a")
 
 
 async def test_revoke_others_restamps_rotated_preserving_revoked_at() -> None:
     """After revoke-others: rotated predecessor's reason changes, revoked_at stays;
-    superseded rows untouched; other users untouched (#2172)."""
+    superseded rows untouched; other users untouched."""
     uow = FakeUnitOfWork()
     alice = UserId.new()
     bob = UserId.new()
@@ -380,7 +359,7 @@ async def test_revoke_others_restamps_rotated_preserving_revoked_at() -> None:
     assert rp.revoked_at == t_rotated
     assert rp.revoked_reason == REVOKED_USER
 
-    # Superseded: untouched (not in the WHERE clause).
+    # Superseded: untouched.
     sp = uow.refresh_tokens.by_hash["hash::superseded-tok"]
     assert sp.revoked_at == t_rotated
     assert sp.revoked_reason == REVOKED_SUPERSEDED
@@ -397,50 +376,65 @@ async def test_revoke_others_restamps_rotated_preserving_revoked_at() -> None:
     assert uow.refresh_tokens.by_hash["hash::bobs"].revoked_at is None
 
 
-async def test_revoke_others_kept_sessions_rotated_predecessor_restamped() -> None:
-    """Tradeoff: the kept session C's own rotated predecessor P is re-stamped;
-    retrying with P raises RefreshTokenReuseError (#2172).
-
-    This is an accepted regression vs. the predecessor being graceable -- the
-    security fix (closing the grace escape) takes priority over preserving
-    retry semantics for the kept session's predecessor chain.
-    """
+@pytest.mark.parametrize("named_by", ["token", "session_id"])
+@pytest.mark.parametrize(
+    "ago",
+    [dt.timedelta(seconds=10), dt.timedelta(hours=1)],
+    ids=["in_grace", "past_it"],
+)
+async def test_a_reuse_in_the_session_kept_by_revoke_others_is_still_theft(
+    named_by: str, ago: dt.timedelta
+) -> None:
+    # A thief who refreshed first keeps their own session with the call. The victim's
+    # next refresh, with the token that rotated, must still end it.
     uow = FakeUnitOfWork()
     alice = UserId.new()
-    grace = dt.timedelta(seconds=60)
-
-    # P was rotated to C at T0.
-    t0 = _NOW
-    predecessor_p = _token(
+    chain = RotationChainId.new()
+    victims = _token(
         user_id=alice,
-        secret="predecessor-p",
-        revoked_at=t0,
+        secret="victims",
+        revoked_at=_NOW - ago,
         revoked_reason=REVOKED_ROTATED,
     )
-    kept_c = _token(user_id=alice, secret="kept-c")
-    other = _token(user_id=alice, secret="other")
-    for tok in (predecessor_p, kept_c, other):
+    thiefs = _token(user_id=alice, secret="thiefs")
+    victims.chain_id = thiefs.chain_id = chain
+    for tok in (victims, thiefs):
         uow.refresh_tokens.seed(tok)
 
-    # T0+5s: user revokes other sessions, keeping C.
-    t_revoke = t0 + dt.timedelta(seconds=5)
-    await RevokeOtherSessions(
-        uow=uow, tokens=FakeTokenService(), clock=FakeClock(t_revoke)
-    )(user_id=alice, current_refresh_token="kept-c")
+    await _revoke_others(uow)(
+        user_id=alice,
+        current_refresh_token="thiefs" if named_by == "token" else None,
+        keep_session_id=chain if named_by == "session_id" else None,
+    )
 
-    # P is re-stamped to 'user_revoked' (no longer graceable).
-    p = uow.refresh_tokens.by_hash["hash::predecessor-p"]
-    assert p.revoked_reason == REVOKED_USER
-    assert p.revoked_at == t0  # preserved
-
-    # T0+10s: retry with P (within the original 60s window) is rejected.
-    t_retry = t0 + dt.timedelta(seconds=10)
+    assert uow.refresh_tokens.by_hash["hash::thiefs"].revoked_at is None
     refresh = RefreshSession(
         uow=uow,
         tokens=FakeTokenService(),
-        clock=FakeClock(t_retry),
+        clock=FakeClock(_NOW),
         refresh_ttl=_TTL,
-        reuse_grace=grace,
+        reuse_grace=dt.timedelta(seconds=60),
     )
     with pytest.raises(RefreshTokenReuseError):
-        await refresh(refresh_token="predecessor-p")
+        await refresh(refresh_token="victims")
+    assert uow.refresh_tokens.by_hash["hash::thiefs"].revoked_at == _NOW
+
+
+async def test_a_kept_sessions_rotated_token_ends_with_the_session() -> None:
+    # Once the kept session is ended too, its old tokens are no sign of theft.
+    uow = FakeUnitOfWork()
+    alice = UserId.new()
+    old = _token(
+        user_id=alice, secret="old", revoked_at=_NOW, revoked_reason=REVOKED_ROTATED
+    )
+    kept = _token(user_id=alice, secret="kept")
+    old.chain_id = kept.chain_id
+    for tok in (old, kept):
+        uow.refresh_tokens.seed(tok)
+    await _revoke_others(uow)(user_id=alice, current_refresh_token="kept")
+
+    await RevokeSession(uow=uow, clock=FakeClock(_NOW))(
+        user_id=alice, session_id=kept.chain_id
+    )
+
+    assert uow.refresh_tokens.by_hash["hash::old"].revoked_reason == REVOKED_USER

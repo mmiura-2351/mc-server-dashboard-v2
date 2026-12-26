@@ -1,18 +1,9 @@
-"""Endpoint tests for the server-files router (Section 6.10).
+"""Endpoint tests for the server-files router.
 
-The HTTP boundary is exercised in-process via FastAPI's TestClient with the use
-cases and authorization Ports faked (NFR-TEST-1, no database). Verifies:
-
-- the two-layer gate per route (non-member -> 404, member-without-permission ->
-  403, authorized member -> 2xx);
-- the servers-file-error -> HTTP-code mapping (missing 404, traversal 422,
-  oversized 413, transitional 409, disconnected worker 503);
-- base64 bytes-faithful read/write;
-- per-resource gating with the real role+grant checker: a per-resource
-  ``file:read`` grant on server X opens exactly X's files;
-- the file download grant (issue #2352): the mint's gate and pre-flight,
-  redemption without an ``Authorization`` header, and the grant's binding to one
-  ``?path=``.
+The HTTP boundary is exercised in-process via FastAPI's TestClient over faked
+authorization Ports and no database, but for the per-resource grant test, which runs the
+real role+grant checker. A test runs its use case faked, or the real one over fakes or
+real Storage where the answer depends on it.
 """
 
 from __future__ import annotations
@@ -23,9 +14,11 @@ import datetime as dt
 import errno
 import io
 import json
+import logging
 import os
 import random
 import tarfile
+import tempfile
 import uuid
 import zipfile
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -37,6 +30,7 @@ import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.types import Message
 
 from mc_server_dashboard_api.audit.domain import operations as ops
 from mc_server_dashboard_api.audit.domain.events import Outcome
@@ -245,7 +239,7 @@ def _client(app: object) -> TestClient:
 
 
 class _FakeUpload:
-    """Fake :class:`UploadFile`, carrying its exact call signature (#2522)."""
+    """Fake :class:`UploadFile`, carrying its exact call signature."""
 
     def __init__(self, *, error: Exception | None = None) -> None:
         self._error = error
@@ -280,9 +274,9 @@ class _FakeUpload:
 class _FakeDownload:
     """Fake :class:`DownloadFile` with its file/dir method surface.
 
-    The four methods mirror the real class's signatures exactly, down to the ids
-    this double never reads (#2522); ``_app``'s ``download`` parameter names this
-    class, so a shapeless stand-in cannot be substituted for it.
+    The four methods mirror the real class's signatures exactly, down to the ids this
+    double never reads; ``_app``'s ``download`` parameter names this class, so a
+    shapeless stand-in cannot be substituted for it.
     """
 
     def __init__(
@@ -330,8 +324,8 @@ class _FakeDownload:
         async def _gen() -> AsyncIterator[bytes]:
             if self._stream_error is not None:
                 raise self._stream_error
-            # Yield in two chunks (when non-empty) so the route's StreamingResponse
-            # is exercised as a real stream, not a single buffered blob (#265).
+            # Yield in two chunks (when non-empty) so the route's StreamingResponse is
+            # exercised as a real stream, not a single buffered blob.
             half = len(content) // 2
             try:
                 if half:
@@ -484,9 +478,6 @@ def _bearer() -> dict[str, str]:
     return {"Authorization": f"Bearer {_tokens.issue_access_token(_user.id)}"}
 
 
-# --- two-layer gate --------------------------------------------------------
-
-
 def test_non_member_gets_404_on_read() -> None:
     app = _app(member=False, allow=True, read=_FakeUseCase(result=b""))
     client = _client(app)
@@ -503,9 +494,6 @@ def test_member_without_permission_gets_403_on_write() -> None:
         json={"content_base64": ""},
     )
     assert resp.status_code == 403
-
-
-# --- read / write happy paths (bytes-faithful base64) ----------------------
 
 
 def test_read_returns_base64_content() -> None:
@@ -555,9 +543,9 @@ def test_list_surfaces_truncated_flag() -> None:
 async def test_a_listed_name_that_is_not_utf8_is_shown_escaped(
     tmp_path: Path,
 ) -> None:
-    # A name is bytes, and one that is not UTF-8 failed the listing's JSON
-    # encoding with a 500 (issue #4586). It is shown as an object key holds it.
-    # Through the real route, ListDir and fs Storage.
+    # A name is bytes, and one that is not UTF-8 has no JSON encoding, so the listing
+    # shows it as an object key holds it, not a 500. Through the real route, ListDir and
+    # fs Storage.
     community, server = uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
     uow.servers.seed(_stopped_server(community, server))
@@ -651,9 +639,6 @@ def test_write_invalid_base64_is_422() -> None:
     assert resp.json()["reason"] == "invalid_base64"
 
 
-# --- error mapping ---------------------------------------------------------
-
-
 def test_read_missing_file_is_404() -> None:
     app = _app(
         member=True,
@@ -685,8 +670,8 @@ def test_read_traversal_is_422() -> None:
 
 
 def test_read_is_a_directory_surfaces_reason() -> None:
-    # A running-server read of a directory (issue #548): the refined reason rides
-    # through to the 422 body rather than the misleading invalid_path.
+    # A running-server read of a directory: the refined reason rides through to the 422
+    # body rather than the misleading invalid_path.
     app = _app(
         member=True,
         allow=True,
@@ -699,11 +684,10 @@ def test_read_is_a_directory_surfaces_reason() -> None:
 
 
 def test_read_symlink_refused_surfaces_reason() -> None:
-    # The reason both branches now produce for a path-component symlink: the Worker
-    # for a running server, Storage for one at rest (issue #2432). It must ride
-    # through to the 422 body, because that reason is what selects the browser's
-    # "Symbolic links are not allowed." sentence -- the one answer the operator gets
-    # for the same click in either state.
+    # The reason both branches produce for a path-component symlink: the Worker for a
+    # running server, Storage for one at rest. It must ride through to the 422 body,
+    # because that reason is what selects the browser's "Symbolic links are not
+    # allowed." sentence.
     app = _app(
         member=True,
         allow=True,
@@ -718,7 +702,7 @@ def test_read_symlink_refused_surfaces_reason() -> None:
 
 
 def test_read_payload_too_large_is_413() -> None:
-    # A running-server read past the control-plane cap (issue #548) -> 413.
+    # A running-server read past the control-plane cap -> 413.
     app = _app(member=True, allow=True, read=_FakeUseCase(error=FileTooLargeError("x")))
     client = _client(app)
     resp = client.get(_url(uuid.uuid4(), uuid.uuid4()), params={"path": "big.bin"})
@@ -731,16 +715,16 @@ def test_read_payload_too_large_is_413() -> None:
 _UNREAD_PEAK = 1024 * 1024
 
 
-# Two writes on the fs backend, at most 8 fsyncs, at 10 s each plus 30 s (#3651).
+# Two writes on the fs backend, at most 8 fsyncs, at 10 s each plus 30 s.
 @pytest.mark.timeout(8 * 10 + 30)
 @pytest.mark.parametrize("route", ["file", "version"])
 @pytest.mark.parametrize("backend", ["fs", "object"])
 async def test_a_stopped_read_past_the_edit_cap_is_refused_before_it_is_read(
     backend: str, route: str, shared_app: FastAPI, tmp_path: Path
 ) -> None:
-    # A stopped server's file and a retained version are capped at the 4 MiB a
-    # running read is, with the running read's 413 (issue #5044). The store's
-    # size refuses them, so the request holds none of the file.
+    # A stopped server's file and a retained version are capped at the 4 MiB a running
+    # read is, with the running read's 413. The store's size refuses them, so the
+    # request holds none of the file.
     community, server = uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
     uow.servers.seed(_stopped_server(community, server))
@@ -773,8 +757,8 @@ async def test_a_stopped_read_past_the_edit_cap_is_refused_before_it_is_read(
     url = _url(community, server, "/version" if route == "version" else "")
 
     async with shared_app.router.lifespan_context(shared_app):
-        # The app's first request builds what later ones reuse, about 2 MiB: an
-        # untraced one first, so the peak is this request's own.
+        # The app's first request builds what later ones reuse: an untraced one first,
+        # so the peak is this request's own.
         await _request(app, "GET", url, iter(()), query="path=absent&version_id=1")
         result, peak = await traced_peak(
             _request(app, "GET", url, iter(()), query=query)
@@ -859,8 +843,8 @@ def test_write_of_the_longest_base64_reaches_the_use_case(
 def test_write_of_a_longer_base64_is_413_undecoded(
     monkeypatch: pytest.MonkeyPatch, body_credential: dict[str, str]
 ) -> None:
-    # One character past the bound (issue #3363): refused as the over-size edit
-    # it is, before the string is decoded.
+    # One character past the bound: refused as the over-size edit it is, before the
+    # string is decoded.
     def decode(*_args: object, **_kwargs: object) -> bytes:
         raise AssertionError("an over-long content_base64 was decoded")
 
@@ -930,8 +914,8 @@ def test_write_traversal_is_422() -> None:
 
 
 def test_write_symlink_refused_surfaces_reason() -> None:
-    # A running-server write onto a refused symlink (issue #548) -> 422 with the
-    # honest reason rather than invalid_path.
+    # A running-server write onto a refused symlink -> 422 with the honest reason rather
+    # than invalid_path.
     app = _app(
         member=True,
         allow=True,
@@ -948,8 +932,7 @@ def test_write_symlink_refused_surfaces_reason() -> None:
 
 
 def test_write_name_too_long_surfaces_reason() -> None:
-    # An over-long destination name is a modelled 422, not a bare ENAMETOOLONG 500
-    # (issue #2433).
+    # An over-long destination name is a modelled 422, not a bare ENAMETOOLONG 500.
     app = _app(
         member=True,
         allow=True,
@@ -966,8 +949,8 @@ def test_write_name_too_long_surfaces_reason() -> None:
 
 
 def test_write_platform_managed_key_is_422_naming_the_key() -> None:
-    # A hand edit of server.properties that moves a platform-owned key is refused
-    # and the response says which key is off limits (issue #2623).
+    # A hand edit of server.properties that moves a platform-owned key is refused and
+    # the response says which key is off limits.
     app = _app(
         member=True,
         allow=True,
@@ -986,7 +969,7 @@ def test_write_platform_managed_key_is_422_naming_the_key() -> None:
 
 
 def test_write_under_a_file_parent_is_409() -> None:
-    # A non-directory blocking a needed parent is the never-clobber 409 (issue #2433).
+    # A non-directory blocking a needed parent is the never-clobber 409.
     app = _app(
         member=True,
         allow=True,
@@ -1002,17 +985,14 @@ def test_write_under_a_file_parent_is_409() -> None:
     assert resp.json()["reason"] == "destination_exists"
 
 
-# --- history / rollback ----------------------------------------------------
-
-
-# 14 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 14 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(14 * 10 + 30)
 async def test_a_write_lists_its_user_operation_and_size_in_the_history(
     tmp_path: Path,
 ) -> None:
-    # A version records who changed the file away from it, and how (issue
-    # #4989). Through the real PUT and history routes, WriteFile,
-    # ListFileVersions, the identity-backed directory and fs Storage.
+    # A version records who changed the file away from it, and how. Through the real PUT
+    # and history routes, WriteFile, ListFileVersions, the identity-backed directory and
+    # fs Storage.
     community, server = uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
     uow.servers.seed(_stopped_server(community, server))
@@ -1053,15 +1033,15 @@ async def test_a_write_lists_its_user_operation_and_size_in_the_history(
     }
 
 
-# 8 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 8 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(8 * 10 + 30)
 async def test_a_running_edit_the_worker_refuses_leaves_no_user_on_the_version(
     tmp_path: Path,
 ) -> None:
-    # A running edit retains the authoritative copy before the Worker edits the
-    # live set (#344). Its user belongs on that version only once the Worker
-    # accepts the edit (issue #4989): the next edit's retain dedups against the
-    # version and records nothing, so a refused user's name would stay on it.
+    # A running edit retains the authoritative copy before the Worker edits the live
+    # set. Its user belongs on that version only once the Worker accepts the edit: the
+    # next edit's retain dedups against the version and records nothing, so a refused
+    # user's name would stay on it.
     community, server = uuid.uuid4(), uuid.uuid4()
     row = _stopped_server(community, server)
     row.desired_state = DesiredState.RUNNING
@@ -1119,15 +1099,15 @@ async def test_a_running_edit_the_worker_refuses_leaves_no_user_on_the_version(
     }
 
 
-# 8 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 8 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(8 * 10 + 30)
 @pytest.mark.parametrize("backend", ["fs", "object"])
 async def test_an_accepted_running_edit_at_retention_0_leaves_no_sidecar(
     backend: str, tmp_path: Path
 ) -> None:
-    # At retention 0 the retain's own prune removes the version it captured, so
-    # the accepted edit's user has no version to go beside (issue #4989): it is
-    # not recorded, rather than left in a sidecar nothing lists or prunes.
+    # At retention 0 the retain's own prune removes the version it captured, so the
+    # accepted edit's user has no version to go beside: it is not recorded, rather than
+    # left in a sidecar nothing lists or prunes.
     community, server = uuid.uuid4(), uuid.uuid4()
     row = _stopped_server(community, server)
     row.desired_state = DesiredState.RUNNING
@@ -1175,9 +1155,9 @@ class _OriginOutageFileStore(FakeFileStore):
 
 
 def test_a_running_edit_whose_user_is_not_recorded_is_audited_as_made() -> None:
-    # The Worker applied the edit, then recording its user hit a store outage
-    # (issue #4989). The edit stands, so it is audited as the success path does;
-    # the 503 tells the caller the store is failing.
+    # The Worker applied the edit, then recording its user hit a store outage. The edit
+    # stands, so it is audited as the success path does; the 503 tells the caller the
+    # store is failing.
     community, server = uuid.uuid4(), uuid.uuid4()
     row = _stopped_server(community, server)
     row.desired_state = DesiredState.RUNNING
@@ -1212,9 +1192,9 @@ def test_a_running_edit_whose_user_is_not_recorded_is_audited_as_made() -> None:
 def test_a_files_change_passes_its_user_and_operation_to_the_store(
     door: str,
 ) -> None:
-    # Each Files change records its user and operation with the version it
-    # captures (issue #4989). A write to a running server records them on the
-    # authoritative copy it retains. Through the real routes and use cases.
+    # Each Files change records its user and operation with the version it captures. A
+    # write to a running server records them on the authoritative copy it retains.
+    # Through the real routes and use cases.
     community, server = uuid.uuid4(), uuid.uuid4()
     row = _stopped_server(community, server)
     if door == "running-write":
@@ -1288,16 +1268,16 @@ def test_a_files_change_passes_its_user_and_operation_to_the_store(
     assert store.origins == [VersionOrigin(actor_id=user.id.value, operation=operation)]
 
 
-# 28 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 28 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(28 * 10 + 30)
 async def test_a_history_entry_with_no_known_origin_or_user_lists_nulls(
     tmp_path: Path,
 ) -> None:
-    # A version with no origin lists null for all three fields, and one whose
-    # user is gone lists the id with a null username (issue #4989). An
-    # operation this API never records, a lone surrogate here, lists as no
-    # origin, so stored text cannot break the response or reach the drawer.
-    # Through the real history route, ListFileVersions and fs Storage.
+    # A version with no origin lists null for all three fields, and one whose user is
+    # gone lists the id with a null username. An operation this API never records, a
+    # lone surrogate here, lists as no origin, so stored text cannot break the response
+    # or reach the drawer. Through the real history route, ListFileVersions and fs
+    # Storage.
     community, server = uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
     uow.servers.seed(_stopped_server(community, server))
@@ -1437,7 +1417,7 @@ def test_version_traversal_is_422() -> None:
 
 def test_version_malformed_version_id_is_422() -> None:
     # A version_id outside the retained-version charset is bad client input, not an
-    # internal fault: 422 invalid_version_id, never a 500 (issue #1527).
+    # internal fault: 422 invalid_version_id, never a 500.
     app = _app(
         member=True,
         allow=True,
@@ -1483,7 +1463,7 @@ def test_rollback_while_running_is_409() -> None:
 
 def test_rollback_malformed_version_id_is_422() -> None:
     # Same posture as the preview route: a malformed version_id is 422
-    # invalid_version_id, never a 500 (issue #1527).
+    # invalid_version_id, never a 500.
     app = _app(
         member=True,
         allow=True,
@@ -1500,8 +1480,8 @@ def test_rollback_malformed_version_id_is_422() -> None:
 
 
 def test_rollback_forwards_the_path_refusal_reason() -> None:
-    # A rollback to a reserved root path (issue #3433) answers the reason the
-    # other doors give, not a blanket invalid_path.
+    # A rollback to a reserved root path answers the reason the other doors give, not a
+    # blanket invalid_path.
     app = _app(
         member=True,
         allow=True,
@@ -1519,16 +1499,15 @@ def test_rollback_forwards_the_path_refusal_reason() -> None:
     assert resp.json()["reason"] == "reserved_name"
 
 
-# 19 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 19 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(19 * 10 + 30)
 @pytest.mark.parametrize("backend", ["fs", "object"])
 async def test_a_rollback_below_a_file_is_409_destination_exists(
     backend: str, tmp_path: Path
 ) -> None:
-    # A rollback writes the version back at its path. Once ``a`` is a file, that
-    # path needs ``a`` as a directory (issue #4318): fs refused it and the route
-    # answered 500; the object backend wrote below the file and listed ``a``
-    # twice. Through the real route, RollbackFile and Storage.
+    # A rollback writes the version back at its path. Once ``a`` is a file, that path
+    # needs ``a`` as a directory, so the rollback is refused on either backend. Through
+    # the real route, RollbackFile and Storage.
     community, server = uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
     uow.servers.seed(_stopped_server(community, server))
@@ -1584,7 +1563,7 @@ async def test_a_rollback_below_a_file_is_409_destination_exists(
     assert [(e.name, e.kind) for e in root] == [("a", FileEntryKind.FILE)]
 
 
-# 12 fsyncs, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 @pytest.mark.parametrize(
     ("door", "path", "version_id", "status", "body"),
@@ -1603,12 +1582,10 @@ async def test_an_over_long_name_at_a_version_door_is_a_miss_on_fs(
     body: dict[str, object] | None,
     tmp_path: Path,
 ) -> None:
-    # Once a file is edited, fs holds a version ring, and a 300-byte path
-    # component or version_id asked of it raised a raw ENAMETOOLONG, a 500
-    # (issue #4521). Such a name holds nothing, so each door answers what it
-    # answers for a path or version that is not there, as a read of an
-    # over-long name does (#2394). Through the real routes, the use cases and
-    # Storage.
+    # Once a file is edited, fs holds a version ring, and a 300-byte path component or
+    # version_id asked of it raises ENAMETOOLONG. Such a name holds nothing, so each
+    # door answers what it answers for a path or version that is not there, as a read of
+    # an over-long name does. Through the real routes, the use cases and Storage.
     community, server = uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
     uow.servers.seed(_stopped_server(community, server))
@@ -1652,10 +1629,9 @@ async def test_an_over_long_name_at_a_version_door_is_a_miss_on_fs(
 
 
 def test_a_rollback_of_a_managed_jar_is_409_content_dir_protected() -> None:
-    # The Plugin API alone manages a top-level jar in the content directory. A
-    # rollback there restored a removed plugin's jar with no row, or put old
-    # bytes behind a live row's sha256 (issue #4542). Through the real route
-    # and RollbackFile.
+    # The Plugin API alone manages a top-level jar in the content directory. A rollback
+    # there would restore a removed plugin's jar with no row, or put old bytes behind a
+    # live row's sha256. Through the real route and RollbackFile.
     community, server = uuid.uuid4(), uuid.uuid4()
     paper = _stopped_server(community, server)
     paper.server_type = ServerType.PAPER
@@ -1676,9 +1652,6 @@ def test_a_rollback_of_a_managed_jar_is_409_content_dir_protected() -> None:
     assert resp.status_code == 409
     assert resp.json()["reason"] == "content_dir_protected"
     assert "rollback" not in [op for _, op in file_store.events]
-
-
-# --- upload ----------------------------------------------------------------
 
 
 def test_upload_single_file_is_204() -> None:
@@ -1763,6 +1736,44 @@ def test_upload_over_cap_is_413() -> None:
     assert resp.json()["reason"] == "file_too_large"
 
 
+@pytest.mark.parametrize(
+    ("max_entries", "max_bytes", "extract", "reason"),
+    [
+        (2, 10_000, True, "archive_too_large"),
+        (10, 1000, True, "archive_too_large"),
+        (10, 100, False, "file_too_large"),
+    ],
+    ids=["too many entries", "too much unpacked", "a plain upload over its cap"],
+)
+def test_an_extract_past_an_archive_cap_has_its_own_413(
+    max_entries: int, max_bytes: int, extract: bool, reason: str
+) -> None:
+    # The upload itself can be far under the file cap, so its reason would mislead.
+    community, server = uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_stopped_server(community, server))
+    store = FakeFileStore()
+    upload = UploadFile(
+        uow=uow, file_store=store, max_bytes=max_bytes, max_entries=max_entries
+    )
+    app = _app(member=True, allow=True)
+    cast(FastAPI, app).dependency_overrides[get_upload_file] = lambda: upload
+    body = io.BytesIO()
+    with zipfile.ZipFile(body, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name in ("a.txt", "b.txt", "c.txt"):
+            zf.writestr(name, b"0" * 500)
+
+    resp = _client(app).post(
+        _url(community, server, "/upload"),
+        params={"path": ".", "extract": str(extract).lower()},
+        files={"file": ("pack.zip", body.getvalue(), "application/zip")},
+    )
+
+    assert resp.status_code == 413
+    assert resp.json()["reason"] == reason
+    assert store.writes == []
+
+
 def test_upload_unreadable_archive_is_422_invalid_archive() -> None:
     app = _app(
         member=True,
@@ -1780,12 +1791,49 @@ def test_upload_unreadable_archive_is_422_invalid_archive() -> None:
     assert "detail" not in resp.json()
 
 
+def _on_a_full_disk() -> BinaryIO:
+    # A real buffered file whose every write fails with ENOSPC, so its flush and
+    # its close meet the full disk too.
+    return open("/dev/full", "w+b")  # noqa: SIM115
+
+
+def test_an_extract_that_fills_the_temporary_directory_is_507_and_writes_nothing(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    community, server = uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_stopped_server(community, server))
+    store = FakeFileStore()
+    app = _app(member=True, allow=True)
+    cast(FastAPI, app).dependency_overrides[get_upload_file] = lambda: UploadFile(
+        uow=uow, file_store=store
+    )
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("a.txt", b"a")
+    monkeypatch.setattr(tempfile, "TemporaryFile", _on_a_full_disk)
+    caplog.set_level(logging.WARNING)
+
+    resp = _client(app).post(
+        _url(community, server, "/upload"),
+        params={"path": ".", "extract": "true"},
+        files={"file": ("pack.zip", archive.getvalue(), "application/zip")},
+    )
+
+    assert resp.status_code == 507
+    assert resp.json()["reason"] == "insufficient_storage"
+    [record] = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert "ENOSPC" in record.getMessage()
+    assert tempfile.gettempdir() in record.getMessage()
+    assert store.files == {}
+
+
 @pytest.mark.parametrize(("filename", "content"), _UNREADABLE_ARCHIVES)
 def test_upload_extract_of_an_unreadable_archive_is_422_and_writes_nothing(
     filename: str, content: bytes
 ) -> None:
-    # The real UploadFile behind the route (issue #3769): the archive reader's
-    # own exception used to escape as a 500 internal_error.
+    # The real UploadFile behind the route: the archive reader's own exception is a
+    # verdict about the upload, not a 500 internal_error.
     community, server = uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
     uow.servers.seed(_stopped_server(community, server))
@@ -1826,8 +1874,8 @@ def test_upload_extract_of_an_unreadable_archive_is_422_and_writes_nothing(
 def test_upload_extract_of_headers_tarfile_cannot_hold_is_422_and_writes_nothing(
     build: Callable[[], bytes], detail: str | None
 ) -> None:
-    # Headers over the walk's limits are named in the detail, as at the backup
-    # upload; a chain of extended headers tarfile cannot read was a 500 (#3810).
+    # Headers over the walk's limits are named in the detail, as at the backup upload; a
+    # chain of extended headers tarfile cannot read is a 422 too.
     community, server = uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
     uow.servers.seed(_stopped_server(community, server))
@@ -1852,9 +1900,9 @@ def test_upload_extract_of_headers_tarfile_cannot_hold_is_422_and_writes_nothing
 async def test_upload_extract_of_a_member_below_a_file_is_409_and_writes_nothing(
     tmp_path: Path,
 ) -> None:
-    # fs refuses a write below a file only when it reaches that member, which left
-    # the members before it written and answered 500 (issue #4317). Through the
-    # real route, UploadFile and fs Storage.
+    # fs refuses a write below a file only when it reaches that member, by when the
+    # members before it are written, so the extract checks every target first. Through
+    # the real route, UploadFile and fs Storage.
     community, server = uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
     uow.servers.seed(_stopped_server(community, server))
@@ -1892,10 +1940,8 @@ async def test_upload_extract_of_a_member_below_a_file_is_409_and_writes_nothing
 async def test_an_upload_below_a_file_is_409_destination_exists(
     backend: str, extract: bool, tmp_path: Path
 ) -> None:
-    # An upload into a path that is a file needs that name as a directory (issue
-    # #4318). fs refused it and the route answered 500; the object backend wrote
-    # below the file and listed the name twice. Through the real route,
-    # UploadFile and Storage.
+    # An upload into a path that is a file needs that name as a directory, so it is
+    # refused on either backend. Through the real route, UploadFile and Storage.
     community, server = uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
     uow.servers.seed(_stopped_server(community, server))
@@ -1942,9 +1988,6 @@ async def test_an_upload_below_a_file_is_409_destination_exists(
     assert [(e.name, e.kind) for e in root] == [("a.txt", FileEntryKind.FILE)]
 
 
-# --- download --------------------------------------------------------------
-
-
 def test_download_file_returns_bytes() -> None:
     raw = bytes(range(256))
     app = _app(
@@ -1958,26 +2001,26 @@ def test_download_file_returns_bytes() -> None:
     )
     assert resp.status_code == 200
     assert resp.content == raw
-    # The single-file branch streams (issue #265) with a Content-Length from the
-    # cheap size lookup when known.
+    # The single-file branch streams with a Content-Length from the cheap size lookup
+    # when known.
     assert resp.headers["content-length"] == str(len(raw))
     cd = resp.headers["content-disposition"]
     assert cd.startswith("attachment; ")
     assert 'filename="level.dat"' in cd
     assert "filename*=UTF-8''level.dat" in cd
-    # An ordinary download carries no body, and its response is left alone by
-    # the early-answer policy (issue #3365).
+    # An ordinary download carries no body, and its response is left alone by the
+    # early-answer policy.
     assert "connection" not in resp.headers
 
 
 @pytest.mark.parametrize(
     "framing", [{"Content-Length": "1024"}, {"Transfer-Encoding": "chunked"}]
 )
-def test_download_of_a_request_carrying_a_body_still_streams_whole(
+def test_download_of_a_request_carrying_a_body_is_refused(
     framing: dict[str, str],
 ) -> None:
-    # A GET may carry a body nobody reads; the early-answer policy (issue #3365)
-    # then closes the connection, and must not cost the download a byte.
+    # No route reads a GET's body, but the streaming download would read and
+    # drop it while it streams; it is refused before the route runs.
     raw = bytes(range(256))
     app = _app(
         member=True, allow=True, download=_FakeDownload(is_dir=False, file_content=raw)
@@ -1990,8 +2033,9 @@ def test_download_of_a_request_carrying_a_body_still_streams_whole(
         headers={**_bearer(), **framing},
         content=iter([b"x" * 1024]),
     )
-    assert resp.status_code == 200
-    assert resp.content == raw
+    assert resp.status_code == 413
+    assert resp.json()["reason"] == "request_too_large"
+    assert resp.headers["connection"] == "close"
 
 
 def test_download_dir_returns_zip_stream() -> None:
@@ -2056,9 +2100,6 @@ def test_download_running_is_409() -> None:
     assert resp.json()["reason"] == "server_unsettled"
 
 
-# --- download Content-Disposition (RFC 6266 / 5987) ------------------------
-
-
 def test_download_filename_with_quote_is_sanitized() -> None:
     # A file named evil".zip must not break out of the quoted-string and inject
     # extra Content-Disposition parameters; the quote is replaced in the ASCII
@@ -2078,8 +2119,8 @@ def test_download_filename_with_quote_is_sanitized() -> None:
 
 
 def test_download_unicode_filename_does_not_500() -> None:
-    # A legitimate Unicode name (ワールド.zip) used to 500 when Starlette latin-1
-    # encoded the header; it now succeeds with an ASCII fallback + UTF-8 filename*.
+    # A legitimate Unicode name has no latin-1 form, which is how Starlette encodes the
+    # header; it goes out as an ASCII fallback plus a UTF-8 filename*.
     app = _app(member=True, allow=True, download=_FakeDownload(is_dir=False))
     client = _client(app)
     resp = client.get(
@@ -2094,11 +2135,9 @@ def test_download_unicode_filename_does_not_500() -> None:
     assert "%E3%83" in cd  # UTF-8 percent-encoding of the kana
 
 
-# --- only a few extracts at a time (issue #3843) ----------------------------
-#
-# The files extract and the backup upload validate on one small pool, so they
-# admit only a few archive uploads at a time between them and refuse the rest
-# at once, before the body is read into memory.
+# The files extract shares one small validation pool with the other archive upload
+# doors, so they admit only a few uploads at a time between them and refuse the rest at
+# once, before the use case reads the archive.
 
 
 def _with_admission(app: object, admission: ArchiveUploadAdmission) -> None:
@@ -2204,8 +2243,6 @@ def test_an_extract_holds_a_slot_until_it_ends(
         pass
 
 
-# --- the upload's filename (issue #3922) ------------------------------------
-#
 # The part's filename becomes a file name under ``path``, so the upload refuses
 # one no file can carry, as the resource-pack upload does. The path rules of the
 # use case still apply on top.
@@ -2242,7 +2279,7 @@ def test_upload_accepts_a_unicode_filename(filename: str) -> None:
 
 
 def test_upload_refuses_the_filename_before_reading_the_body() -> None:
-    # The use case is what reads the part (issue #3365).
+    # The use case is what reads the part.
     upload = _FakeUpload()
     app = _app(member=True, allow=True, upload=upload)
     resp = post_raw_upload(
@@ -2270,9 +2307,6 @@ def test_extract_refuses_the_filename_before_taking_a_slot() -> None:
     assert resp.status_code == 422
     assert resp.json()["reason"] == "invalid_filename"
     assert upload.calls == []
-
-
-# --- audit recording -------------------------------------------------------
 
 
 def test_write_success_records_file_write_audit() -> None:
@@ -2323,8 +2357,8 @@ def test_write_unsettled_records_denied_audit() -> None:
 def test_a_lost_lifecycle_lock_is_503_and_audited_as_an_error(
     route: str, operation: str
 ) -> None:
-    # The lock was lost before the write it guards (issue #3927), as a busy lock
-    # is refused before it: both are audited.
+    # The lock was lost before the write it guards, as a busy lock is refused before it:
+    # both are audited.
     recorder = RecordingAuditRecorder()
     error = LifecycleLockLostError("x")
     use_case: dict[str, Any] = {
@@ -2379,10 +2413,9 @@ def test_a_lost_lifecycle_lock_is_503_and_audited_as_an_error(
 def test_a_held_or_partly_deleted_server_is_409_and_denied(
     route: str, operation: str, error: type[Exception], reason: str
 ) -> None:
-    # At rest, but the stop still holds its Worker for the final snapshot, which
-    # would publish over the write (issue #3998); or its delete got past its
-    # prune (issue #4813). Each is refused and audited like an unsettled server,
-    # under its own reason (issue #5031).
+    # At rest, but the stop still holds its Worker for the final snapshot, which would
+    # publish over the write; or its delete got past its prune. Each is refused and
+    # audited like an unsettled server, under its own reason.
     recorder = RecordingAuditRecorder()
     raised = error("x")
     use_case: dict[str, Any] = {
@@ -2417,8 +2450,8 @@ def test_a_held_or_partly_deleted_server_is_409_and_denied(
 
 
 def test_write_validation_failure_is_not_audited() -> None:
-    # 422 (invalid path) raises before the audit record, matching the existing
-    # posture: validation rejects are not audited.
+    # A 422 (invalid path) is raised before the audit record: a validation reject is not
+    # audited.
     recorder = RecordingAuditRecorder()
     app = _app(
         member=True,
@@ -2541,8 +2574,8 @@ def test_download_unsettled_records_denied_audit() -> None:
 
 
 def test_download_validation_failure_is_not_audited() -> None:
-    # 422 (invalid path) raises before the audit record, matching the existing
-    # posture: validation rejects are not audited.
+    # A 422 (invalid path) is raised before the audit record: a validation reject is not
+    # audited.
     recorder = RecordingAuditRecorder()
     app = _app(
         member=True,
@@ -2558,9 +2591,6 @@ def test_download_validation_failure_is_not_audited() -> None:
     )
     assert resp.status_code == 422
     assert recorder.events == []
-
-
-# --- rename (issue #259) ---------------------------------------------------
 
 
 def test_rename_is_204_and_passes_paths() -> None:
@@ -2624,7 +2654,7 @@ def test_rename_traversal_is_422() -> None:
 
 def test_rename_to_over_long_destination_surfaces_name_too_long() -> None:
     # An over-long rename destination is a modelled 422 name_too_long, not a bare
-    # ENAMETOOLONG 500 — the route forwards exc.reason (issue #2433).
+    # ENAMETOOLONG 500 — the route forwards exc.reason.
     app = _app(
         member=True,
         allow=True,
@@ -2682,9 +2712,6 @@ def test_rename_unsettled_records_denied_audit() -> None:
     assert recorder.events[0].outcome is Outcome.DENIED
 
 
-# --- delete (issue #259) ---------------------------------------------------
-
-
 def test_delete_is_204_and_passes_path() -> None:
     delete = _FakeUseCase()
     app = _app(member=True, allow=True, delete=delete)
@@ -2732,9 +2759,6 @@ def test_delete_success_records_audit() -> None:
     assert recorder.events[0].outcome is Outcome.SUCCESS
 
 
-# --- mkdir (issue #259) ----------------------------------------------------
-
-
 def test_mkdir_is_204_and_passes_path() -> None:
     mkdir = _FakeUseCase()
     app = _app(member=True, allow=True, mkdir=mkdir)
@@ -2768,7 +2792,7 @@ def test_mkdir_traversal_is_422() -> None:
 
 def test_mkdir_over_long_name_surfaces_name_too_long() -> None:
     # An over-long directory name is a modelled 422 name_too_long, not a bare
-    # ENAMETOOLONG 500 — the route forwards exc.reason (issue #2433).
+    # ENAMETOOLONG 500 — the route forwards exc.reason.
     app = _app(
         member=True,
         allow=True,
@@ -2784,7 +2808,7 @@ def test_mkdir_over_long_name_surfaces_name_too_long() -> None:
 
 def test_mkdir_onto_a_file_is_409() -> None:
     # make_dir onto a name held by a file (or an ancestor that is a file) is the
-    # never-clobber 409, not a raw EEXIST/ENOTDIR 500 (issue #2433).
+    # never-clobber 409, not a raw EEXIST/ENOTDIR 500.
     app = _app(
         member=True,
         allow=True,
@@ -2827,10 +2851,9 @@ def test_mkdir_success_records_audit() -> None:
 def test_a_mkdir_at_or_below_a_managed_jar_name_is_409_content_dir_protected(
     path: str,
 ) -> None:
-    # A folder at a managed jar's name -- made directly, or as the missing parent
-    # of a deeper one -- could be made but then neither deleted nor renamed,
-    # since both refuse that name (issue #4557). Through the real route and
-    # MakeDir.
+    # A folder at a managed jar's name -- made directly, or as the missing parent of a
+    # deeper one -- could then neither be deleted nor renamed, since both refuse that
+    # name. Through the real route and MakeDir.
     community, server = uuid.uuid4(), uuid.uuid4()
     paper = _stopped_server(community, server)
     paper.server_type = ServerType.PAPER
@@ -2851,11 +2874,8 @@ def test_a_mkdir_at_or_below_a_managed_jar_name_is_409_content_dir_protected(
     assert "make-dir" not in [op for _, op in file_store.events]
 
 
-# --- search (issue #259) ---------------------------------------------------
-
-
-def test_search_returns_paths_and_truncated() -> None:
-    result = SearchResult(paths=["config/ops.json"], truncated=True)
+def test_search_returns_paths_and_the_limit_that_ended_it() -> None:
+    result = SearchResult(paths=["config/ops.json"], stopped_by="files")
     search = _FakeUseCase(result=result)
     app = _app(member=True, allow=True, search=search)
     client = _client(app)
@@ -2866,7 +2886,7 @@ def test_search_returns_paths_and_truncated() -> None:
     assert resp.status_code == 200
     body = resp.json()
     assert body["paths"] == ["config/ops.json"]
-    assert body["truncated"] is True
+    assert (body["truncated"], body["stopped_by"]) == (True, "files")
     assert search.calls[0]["query"] == "ops"
     assert search.calls[0]["by"] == "name"
     assert search.calls[0]["max_results"] == 50
@@ -2908,7 +2928,7 @@ def test_search_success_records_audit() -> None:
     app = _app(
         member=True,
         allow=True,
-        search=_FakeUseCase(result=SearchResult(paths=[], truncated=False)),
+        search=_FakeUseCase(result=SearchResult(paths=[], stopped_by=None)),
         recorder=recorder,
     )
     client = _client(app)
@@ -2918,9 +2938,55 @@ def test_search_success_records_audit() -> None:
     assert recorder.events[0].outcome is Outcome.SUCCESS
 
 
+async def test_a_search_ends_quietly_when_its_client_disconnects() -> None:
+    # An exception out of the app is what the server logs as an ERROR.
+    started = asyncio.Event()
+    cancelled = False
+
+    async def search(**_: object) -> SearchResult:
+        nonlocal cancelled
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
+        raise AssertionError
+
+    app = cast(FastAPI, _app(member=True, allow=True))
+    app.dependency_overrides[get_search_files] = lambda: search
+    body = [b'{"query": "x"}']
+
+    async def receive() -> Message:
+        if body:
+            return {"type": "http.request", "body": body.pop(), "more_body": False}
+        await started.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(_: Message) -> None:
+        pass
+
+    path = _url(uuid.uuid4(), uuid.uuid4(), "/search")
+    scope = {
+        "type": "http",
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "headers": [(b"content-type", b"application/json")],
+        "client": ("127.0.0.1", 1),
+        "server": ("testserver", 80),
+    }
+    await asyncio.wait_for(app(scope, receive, send), 10)
+
+    assert cancelled
+
+
 def test_search_refuses_a_lone_surrogate_in_the_query() -> None:
-    # A lone surrogate has no UTF-8 encoding, so the real use case, which
-    # encodes the query, would fail on it (issue #4520).
+    # A lone surrogate has no UTF-8 encoding, so the real use case, which encodes the
+    # query, would fail on it.
     community, server = uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
     uow.servers.seed(_stopped_server(community, server))
@@ -2942,9 +3008,8 @@ def test_search_refuses_a_lone_surrogate_in_the_query() -> None:
 async def test_a_found_name_that_is_not_utf8_is_shown_escaped(
     tmp_path: Path,
 ) -> None:
-    # A name that is not UTF-8 failed the search's JSON encoding with a 500
-    # (issue #4603). It is shown as the listing shows it (issue #4586). Through
-    # the real route, SearchFiles and fs Storage.
+    # A name that is not UTF-8 has no JSON encoding; it is shown as the listing shows
+    # it. Through the real route, SearchFiles and fs Storage.
     community, server = uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
     uow.servers.seed(_stopped_server(community, server))
@@ -2965,10 +3030,11 @@ async def test_a_found_name_that_is_not_utf8_is_shown_escaped(
     )
 
     assert resp.status_code == 200
-    assert resp.json() == {"paths": ["a\x7fffb.dat"], "truncated": False}
-
-
-# --- per-resource grant (real checker) -------------------------------------
+    assert resp.json() == {
+        "paths": ["a\x7fffb.dat"],
+        "truncated": False,
+        "stopped_by": None,
+    }
 
 
 def test_file_read_grant_on_one_server_opens_exactly_that_server() -> None:
@@ -3003,9 +3069,6 @@ def test_file_read_grant_on_one_server_opens_exactly_that_server() -> None:
 
     blocked = client.get(_url(community, server_y), params={"path": "f"})
     assert blocked.status_code == 403
-
-
-# --- RelPath control-char hardening, end-to-end edge (issue #266) -----------
 
 
 _NOW_SERVER = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
@@ -3058,8 +3121,7 @@ def _real_write_app(
 @pytest.mark.parametrize(
     ("bad", "reason"),
     [
-        # The request rule refuses a NUL in any request string first (issue
-        # #4520).
+        # The request rule refuses a NUL in any request string first.
         ("foo\x00bar", "validation_error"),
         ("config\r\nx", "invalid_path"),
         ("a\x1fb", "invalid_path"),
@@ -3094,13 +3156,11 @@ def test_write_unicode_path_is_accepted(tmp_path: object) -> None:
     assert resp.status_code == 204
 
 
-# --- an edit at the cap, in the JSON serializations a client may send --------
-#
-# A JSON encoder may write the ``/`` of the base64 alphabet as ``\/`` (PHP's
-# does by default), which doubles that character on the wire. The body limit has
-# to carry the file cap in that serialization too (PR #3364 review, B1); the
-# bound on the PARSED string is the same either way. These run through the real
-# router, body limit and WriteFile, over real fs Storage.
+# A JSON encoder may write the ``/`` of the base64 alphabet as ``\/`` (PHP's does by
+# default), which doubles that character on the wire. The body limit has to carry the
+# file cap in that serialization too; the bound on the PARSED string is the same either
+# way. These run through the real router, body limit and WriteFile, over real fs
+# Storage.
 
 # Every byte value, so the base64 uses its whole alphabet -- "/" included.
 _MIXED_AT_CAP = bytes(range(256)) * (MAX_EDIT_BYTES // 256)
@@ -3197,9 +3257,6 @@ def test_write_body_limit_is_exact(
         assert _MIXED_AT_CAP in _stored(tmp_path)
 
 
-# --- file download grants (issue #2352) ------------------------------------
-
-
 def _mint(
     client: TestClient, community: uuid.UUID, server: uuid.UUID, path: str
 ) -> httpx2.Response:
@@ -3257,12 +3314,10 @@ def test_file_download_grant_for_a_traversal_path_is_422() -> None:
 
 
 def test_file_download_grant_for_a_symlink_path_surfaces_the_symlink_reason() -> None:
-    # The mint is the operator-visible failure point on the download surface: since
-    # issue #2352 the Web UI mints a grant BEFORE any download, so a symlink path is
-    # refused here and the download is never reached. Collapsing the reason to
-    # invalid_path made the browser say "Invalid path" for a path the read route
-    # already answers "Symbolic links are not allowed." for -- the parity issue
-    # #2432 exists to reach, on the one at-rest read surface it had missed.
+    # The Web UI mints a grant BEFORE any download, so a symlink path is refused here
+    # and the download is never reached. The mint must give the reason the read route
+    # gives, or the browser would say "Invalid path" for a path the read answers
+    # "Symbolic links are not allowed." for.
     app = _app(
         member=True,
         allow=True,
@@ -3277,9 +3332,8 @@ def test_file_download_grant_for_a_symlink_path_surfaces_the_symlink_reason() ->
 
 
 def test_download_of_a_symlink_path_surfaces_the_symlink_reason() -> None:
-    # The redemption side of the same surface: a grant minted before the link was
-    # planted, or a direct Bearer download, still has to answer with the reason the
-    # read route gives rather than a blanket invalid_path (issue #2432).
+    # A grant minted before the link was planted, or a direct Bearer download, still has
+    # to answer with the reason the read route gives rather than a blanket invalid_path.
     app = _app(
         member=True,
         allow=True,
@@ -3333,7 +3387,7 @@ def test_file_download_grant_response_is_not_cached_and_reports_expiry() -> None
 
 
 def test_minting_a_file_grant_records_no_audit_event() -> None:
-    # Bytes leave the system at redemption, not at issuance (issue #2352).
+    # Bytes leave the system at redemption, not at issuance.
     recorder = RecordingAuditRecorder()
     app = _app(
         member=True, allow=True, download=_FakeDownload(is_dir=True), recorder=recorder
@@ -3452,7 +3506,7 @@ def test_file_grant_is_rejected_under_another_server_or_community() -> None:
 
 
 def test_export_grant_is_rejected_at_the_file_download() -> None:
-    # The resource prefixes separate the two surfaces (issue #2352).
+    # The resource prefixes separate the two surfaces.
     community, server = uuid.uuid4(), uuid.uuid4()
     app = _app(member=True, allow=True, download=_FakeDownload(is_dir=True))
     client = _client(app)
@@ -3572,13 +3626,11 @@ def test_file_download_without_any_credential_is_401() -> None:
     assert resp.status_code == 401
 
 
-# --- the file download cookie (issue #2373) ---------------------------------
-#
-# The file download shares one mechanism with the backup and export downloads
-# (``require_download_access`` + ``download_cookie``), and the property matrix is
-# pinned once in test_backup_endpoints.py. What is per-route here is the Path
-# scope — which cannot name the ``?path=`` this route is keyed by, so two paths on
-# one server share a cookie slot — and that the retry of *this* URL resumes.
+# The file download shares one download-cookie mechanism with the backup and export
+# downloads (``require_download_access`` + ``download_cookie``), and the property matrix
+# is pinned once in test_backup_endpoints.py. What is per-route here is the Path scope —
+# which cannot name the ``?path=`` this route is keyed by, so two paths on one server
+# share a cookie slot — and that the retry of *this* URL resumes.
 
 
 def _file_cookie_header(
@@ -3664,9 +3716,6 @@ def test_file_cookie_is_rejected_under_another_server_or_community() -> None:
     assert other_community.status_code == 401
 
 
-# --- Cache-Control on the served download (issue #2491) ---------------------
-
-
 @pytest.mark.parametrize(("path", "is_dir"), [("world", True), ("level.dat", False)])
 def test_file_download_declares_no_store_under_every_credential(
     path: str, is_dir: bool
@@ -3699,11 +3748,9 @@ def test_file_download_declares_no_store_under_every_credential(
         assert resp.headers["cache-control"] == "no-store"
 
 
-# --- the HEAD probe (issue #2383) ------------------------------------------
-#
-# A download client asks HEAD first, to learn what the transfer would be before
-# starting it. Per credential and per branch, like the Cache-Control section
-# above: the gate is what a future auth change could silently drop a route from.
+# A download client asks HEAD first, to learn what the transfer would be before starting
+# it. Pinned per credential and per branch: the gate is what an auth change could
+# silently drop a route from.
 
 
 @pytest.mark.parametrize(("path", "is_dir"), [("world", True), ("level.dat", False)])
@@ -3752,8 +3799,7 @@ def test_file_head_answers_the_gets_headers_under_every_credential(
 def test_file_head_neither_opens_the_download_nor_records_one(
     path: str, is_dir: bool
 ) -> None:
-    # Returning the right headers is easy; doing it without opening the bytes is
-    # the point of the probe (issue #2383). And a probe is not a download, so it
+    # The probe answers without opening the bytes, and a probe is not a download, so it
     # records nothing: an audited HEAD would inflate the file:download count.
     community, server = uuid.uuid4(), uuid.uuid4()
     download = _FakeDownload(
@@ -3777,8 +3823,8 @@ def test_file_head_neither_opens_the_download_nor_records_one(
 def test_file_head_names_the_working_set_root_root_zip(
     params: dict[str, str],
 ) -> None:
-    # The default path is ".", whose basename is "." itself: the root was named
-    # "..zip", which a browser saves as "zip" (issue #4997).
+    # The default path is ".", whose basename is "." itself, and a browser saves "..zip"
+    # as "zip": the root's zip takes a name of its own.
     community, server = uuid.uuid4(), uuid.uuid4()
     app = _app(member=True, allow=True, download=_FakeDownload(is_dir=True))
 
@@ -3799,9 +3845,8 @@ def test_file_head_names_the_working_set_root_root_zip(
 async def test_file_head_names_and_sizes_a_file_path_as_the_store_resolves_it(
     path: str,
 ) -> None:
-    # The store resolves both spellings to world/level.dat. The name came from
-    # the raw string, "download", and with "/." the size lookup split it into
-    # "world/level.dat" and ".", so no Content-Length (issue #4997).
+    # The store resolves both spellings to world/level.dat, so the name and the
+    # Content-Length must come from that path, not from the raw string.
     community, server = uuid.uuid4(), uuid.uuid4()
     app, file_store, _ = _real_download_app(community, server, RecordingAuditRecorder())
     await _seed_level_dat(file_store, community, server)
@@ -3899,11 +3944,9 @@ def test_file_head_without_credentials_is_401() -> None:
     assert resp.status_code == 401
 
 
-# --- platform-managed keys: the sibling write routes (issue #2809) ---------
-#
-# The PUT is not the only route that reaches the root server.properties, so the
-# 422 contract the Web UI reads (``platform_managed_key`` plus the offending
-# ``key``) is pinned on every route that can now refuse for that reason.
+# The 422 contract the Web UI reads (``platform_managed_key`` plus the offending
+# ``key``) is pinned on the routes besides the PUT that can refuse a change to the root
+# server.properties.
 
 
 def test_delete_platform_managed_key_is_422_naming_the_key() -> None:
@@ -3991,11 +4034,11 @@ def test_rollback_platform_managed_key_is_422_naming_the_key() -> None:
 
 
 def test_delete_symlink_refused_renders_invalid_path() -> None:
-    # The DELETE route deliberately does NOT forward exc.reason (unlike the PUT
-    # and rename routes): a refused path is one 422 invalid_path whatever refused
-    # it. So a symlink standing in for the root server.properties — which the
-    # platform-key guard now refuses rather than unlinks (issue #2809) — renders
-    # invalid_path, not symlink_refused. Pinned so the choice is deliberate.
+    # The DELETE route deliberately does NOT forward exc.reason (unlike the PUT and
+    # rename routes): a refused path is one 422 invalid_path whatever refused it. So a
+    # symlink standing in for the root server.properties — which the platform-key guard
+    # refuses rather than unlinks — renders invalid_path, not symlink_refused. Pinned so
+    # the choice is deliberate.
     app = _app(
         member=True,
         allow=True,
@@ -4010,10 +4053,9 @@ def test_delete_symlink_refused_renders_invalid_path() -> None:
 
 
 def test_rollback_oversized_version_is_413() -> None:
-    # Centralizing the cap inside the shared guard made FileTooLargeError
-    # reachable from rollback: it reads the retained version to compare it, and a
-    # legacy oversized version of the root server.properties predates the cap
-    # every write door now enforces. Without this mapping it escapes as a 500.
+    # FileTooLargeError is reachable from rollback: it reads the retained version of the
+    # root server.properties to compare it, and refuses one past the edit cap. Without
+    # this mapping it escapes as a 500.
     app = _app(
         member=True, allow=True, rollback=_FakeUseCase(error=FileTooLargeError("x"))
     )
@@ -4027,11 +4069,9 @@ def test_rollback_oversized_version_is_413() -> None:
     assert resp.json()["reason"] == "file_too_large"
 
 
-# --- no directory at the root server.properties path (issue #2812) ---------
-#
-# The two routes this change closes answer 422 with the
-# ``platform_managed_path`` reason, pinned per route so the Web UI's switch on
-# ``reason`` sees the same contract from both.
+# A directory at the root server.properties path is refused with 422
+# ``platform_managed_path``, pinned per route so the Web UI's switch on ``reason`` sees
+# the same contract from the make-dir and the directory rename.
 
 
 def test_mkdir_at_root_properties_path_is_422_platform_managed_path() -> None:
@@ -4072,11 +4112,8 @@ def test_rename_dir_onto_root_properties_path_is_422_platform_managed_path() -> 
     assert resp.json()["reason"] == "platform_managed_path"
 
 
-# --- the file-side doors to the same directory (issue #2846) ---------------
-#
-# The write / upload / file-rename family reaches that directory too, by
-# creating the destination's parents. Same 422 ``platform_managed_path``, so the
-# Web UI's switch on ``reason`` sees ONE contract across every door.
+# The write / upload / file-rename family reaches that directory too, by creating the
+# destination's parents. Same 422 ``platform_managed_path``.
 
 
 def test_write_under_root_properties_path_is_422_platform_managed_path() -> None:
@@ -4138,8 +4175,6 @@ def test_upload_under_root_properties_path_is_422_platform_managed_path() -> Non
     assert resp.json()["reason"] == "platform_managed_path"
 
 
-# --- a content directory that is a regular file (issue #4350) ---------------
-#
 # The content directory is guarded while it is a directory. A regular file at
 # its name holds no managed jar and is in the way of every one, so the Files
 # tab's delete and rename clear it, on either backend. Through the real routes,
@@ -4231,19 +4266,16 @@ async def test_renaming_the_content_dir_name_is_refused_only_for_a_directory(
     ) == (shape == "dir")
 
 
-# --- store outage (issue #3233) --------------------------------------------
-
-
 def _outage() -> ServerFileStorageUnavailableError:
     return ServerFileStorageUnavailableError("x")
 
 
 _Request = tuple[str, str, dict[str, object]]
 
-# Every route whose store outage is answered 503: the reads, which leave nothing
-# behind, and the writes, whose repeat finishes the change or answers a 404 or a
-# 409 showing what stands (issue #3317). Each entry is the ``_app`` keyword
-# naming the use case, then the request that reaches it.
+# Every route whose store outage is answered 503: the reads, which leave nothing behind,
+# and the writes, whose repeat finishes the change or answers a 404 or a 409 showing
+# what stands. Each entry is the ``_app`` keyword naming the use case, then the request
+# that reaches it.
 _OUTAGE_503_ROUTES: dict[str, tuple[str, _Request]] = {
     "list": ("list_", ("GET", "", {"params": {"path": ".", "list": "true"}})),
     "read": ("read", ("GET", "", {"params": {"path": "f"}})),
@@ -4304,9 +4336,9 @@ def test_upload_store_outage_is_503_storage_unavailable() -> None:
 
 @pytest.mark.parametrize("path", ["world", "."])
 def test_download_grant_store_outage_is_503_storage_unavailable(path: str) -> None:
-    """The mint answers what the download would. The root included: its
-    pre-flight asks the store too, so the mint does not hand out a URL whose
-    download is a 503 (issue #4882). Through the real DownloadFile."""
+    """The mint answers what the download would. The root included: its pre-flight asks
+    the store too, so the mint does not hand out a URL whose download is a 503. Through
+    the real DownloadFile."""
 
     community, server = uuid.uuid4(), uuid.uuid4()
     app, _, faults = _real_download_app(community, server, RecordingAuditRecorder())
@@ -4344,10 +4376,10 @@ def test_download_probe_store_outage_is_503_storage_unavailable(method: str) -> 
 def test_a_rename_whose_subtree_cannot_be_measured_answers_as_a_failed_move(
     tmp_path: Path,
 ) -> None:
-    """A growing rename measures the moved subtree first (issue #3973). A
-    directory below it the walk cannot open is a standing fault, so it answers
-    the 500 a standing fault answers on every route, not the outage's 503
-    (#3233). Through the real route, RenameFile and fs Storage."""
+    """A growing rename measures the moved subtree first. A directory below it the walk
+    cannot open is a standing fault, so it answers the 500 a standing fault answers on
+    every route, not the outage's 503. Through the real route, RenameFile and fs
+    Storage."""
 
     community, server = uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
@@ -4389,9 +4421,8 @@ def test_a_rename_whose_subtree_cannot_be_measured_answers_as_a_failed_move(
 def test_a_device_fault_reading_a_file_on_fs_is_503_storage_unavailable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A transient device fault on the fs backend is the store outage the object
-    backend reports, not an opaque 500 (issue #3316). Through the real route,
-    ReadFile and fs Storage."""
+    """A transient device fault on the fs backend is the store outage the object backend
+    reports, not an opaque 500. Through the real route, ReadFile and fs Storage."""
 
     community, server = uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
@@ -4423,14 +4454,11 @@ def test_a_device_fault_reading_a_file_on_fs_is_503_storage_unavailable(
     assert resp.json()["reason"] == "storage_unavailable"
 
 
-# --- download: the stream is begun before the headers (issue #3234) --------
-
-
 @pytest.mark.parametrize("is_dir", [False, True])
 def test_download_whose_target_vanished_after_the_probe_is_404(is_dir: bool) -> None:
-    """The probe saw the path; the download's own stream, opened afterwards, does
-    not find it. That used to surface on the body's first iteration — after the
-    200 and its Content-Length were sent."""
+    """The probe saw the path; the download's own stream, opened afterwards, does not
+    find it. The stream is begun before the headers, so the miss is a 404 and not a body
+    cut off after the 200 and its Content-Length."""
 
     recorder = RecordingAuditRecorder()
     app = _app(
@@ -4510,9 +4538,9 @@ def test_download_closes_its_begun_stream_when_the_audit_write_fails(
 class _AfterProbeFileStore(StorageFileStoreAdapter):
     """The real seam, with a hook between the download's probe and its open.
 
-    ``DownloadFile.is_dir`` confirms a file by opening a stream of its own and
-    closing it; the download then opens a second one. ``before_download_open``
-    runs just before that second open — the window issue #3234 is about.
+    ``DownloadFile.is_dir`` confirms a file by opening a stream of its own and closing
+    it; the download then opens a second one. ``before_download_open`` runs just before
+    that second open.
     """
 
     def __init__(self, storage: ObjectStorage) -> None:
@@ -4650,13 +4678,9 @@ async def test_download_releases_the_store_when_the_audit_write_fails() -> None:
         assert faults.open_clients == 0
 
 
-# --- an upload read from its spool (issue #3365) ----------------------------
-#
-# The upload reads the part where the request spooled it, a chunk at a time, and
-# an extract decompresses each member into one temporary file and writes it
-# from there. The route used to read the whole part into memory first, and an
-# extract each member whole. The member holds random bytes, so the upload is as
-# large as what it holds.
+# The upload reads the part where the request spooled it, a chunk at a time, and an
+# extract decompresses each member into one temporary file and writes it from there. The
+# member holds random bytes, so the upload is as large as what it holds.
 
 _STREAMED_BYTES = 48 * 1024 * 1024
 # The most the upload may hold at once: a few of its 1 MiB reads, the archive

@@ -1,4 +1,4 @@
-"""Unit tests for commit-based per-worker resource accounting (#710).
+"""Unit tests for commit-based per-worker resource accounting.
 
 The pure summing that feeds resource-aware placement: declared
 ``memory_limit_mb`` / ``cpu_millis`` totalled per assigned Worker, with unset
