@@ -931,8 +931,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "sweep loop runs it again"
             )
         # Bedrock gate-flip sweep: when the Bedrock deployment
-        # gate is on, allocate bedrock_port for every server that already has
-        # an installed, enabled Geyser but no port (installed while the gate
+        # gate is on, allocate bedrock_port for every server that already
+        # loads a Geyser but has no port (it got the Geyser while the gate
         # was off). Idempotent and runs once at startup.
         bedrock_range: PortRange | None = None
         if settings.relay.enabled and settings.relay.bedrock_enabled:

@@ -251,7 +251,7 @@ class BedrockTunnelSyncer(BedrockTunnelSync, BedrockTunnelReopener):
         plugins = await SqlAlchemyPluginRepository(session).list_for_server(server_id)
         if not has_enabled_geyser(plugins):
             _LOG.debug(
-                "bedrock tunnel sync skipped: no enabled Geyser plugin",
+                "bedrock tunnel sync skipped: the server loads no Geyser",
                 extra={"server_id": str(server_id.value)},
             )
             return

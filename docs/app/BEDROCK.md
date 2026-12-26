@@ -51,7 +51,8 @@ There is no dedicated "enable Bedrock" toggle and no auto-install. Installing
 Geyser through the regular plugin flow **is** the enablement switch: the
 dashboard detects Geyser on a server and automatically wires the network path
 (allocates a `bedrock_port`, opens the relay tunnel once the server is
-running). This also covers existing servers — install the plugin at rest and
+running). Only a copy that the server loads counts: one that is enabled and whose
+side is not `client`. This also covers existing servers — install the plugin at rest and
 the same detection applies on the next start.
 
 Both install from the plugin catalog, though from different sources because the

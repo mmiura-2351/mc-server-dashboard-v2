@@ -380,17 +380,17 @@ class OpenBedrockTunnelCommand:
     """Tell the Worker to open a Bedrock relay tunnel for one server.
 
     Dispatched fire-and-forget, like ``TunnelDialCommand``, but from a different
-    trigger: not a relay-initiated ``ResolveJoin``, but the API recording a server
-    with a Bedrock port (``server.bedrock_port``) and an enabled Geyser plugin as
-    running, or a relay ``Register`` that changed the stored registration
-    while it runs. ``token`` is the credential the Worker presents
-    on its QUIC dial-out; unlike ``TunnelDialCommand.token``
-    (single-use, 10 s TTL, matched locally by the relay because it minted the
-    waiter itself), this token is valid for the tunnel's whole lifetime -- until
-    a matching ``CloseBedrockTunnelCommand`` or this process's exit -- and the
-    relay validates it, at the dial's handshake only, against the API
-    (``RelayService.ValidateBedrockTunnel``) rather than matching it locally,
-    since the relay has no prior waiter to match an API-initiated open against.
+    trigger: not a relay-initiated ``ResolveJoin``, but the API recording a server with
+    a Bedrock port (``server.bedrock_port``) and a Geyser plugin that it loads as
+    running, while the deployment's Bedrock gate is on, or a relay ``Register`` that
+    changed the stored registration while it runs. ``token`` is the credential the
+    Worker presents on its QUIC dial-out; unlike ``TunnelDialCommand.token``
+    (single-use, 10 s TTL, matched locally by the relay because it minted the waiter
+    itself), this token is valid for the tunnel's whole lifetime -- until a matching
+    ``CloseBedrockTunnelCommand`` or this process's exit -- and the relay validates it,
+    at the dial's handshake only, against the API
+    (``RelayService.ValidateBedrockTunnel``) rather than matching it locally, since the
+    relay has no prior waiter to match an API-initiated open against.
     """
 
     relay_endpoint: str
@@ -403,10 +403,11 @@ class OpenBedrockTunnelCommand:
 class CloseBedrockTunnelCommand:
     """Tell the Worker to close a server's Bedrock relay tunnel.
 
-    Dispatched fire-and-forget, for a server with a Bedrock port and an enabled Geyser
-    plugin, when a Worker's report of any state but running is applied, whatever the
-    server's state was before, or when a stop converges -- the mirror image of
-    :class:`OpenBedrockTunnelCommand`. A Worker disconnect sends none.
+    Dispatched fire-and-forget, for a server with a Bedrock port and a Geyser plugin
+    that it loads, when a Worker's report of any state but running is applied, whatever
+    the server's state was before, or when a stop converges -- the mirror image of
+    :class:`OpenBedrockTunnelCommand`. With the Bedrock gate off it takes that command's
+    place for a running server too. A Worker disconnect sends none.
     """
 
 

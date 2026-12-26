@@ -1973,7 +1973,7 @@ def get_bedrock_joinability(request: Request) -> BedrockJoinability:
 
     Used by the servers response builders to decide whether
     ``bedrock_address``/``bedrock_port`` should be surfaced: only when the server
-    also carries an enabled Geyser copy, not merely an allocated port.
+    also loads a Geyser copy, not merely an allocated port.
     """
 
     session_factory = create_session_factory(get_engine(request))
