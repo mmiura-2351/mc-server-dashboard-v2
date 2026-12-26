@@ -485,10 +485,14 @@ class RefreshTokenRepositoryContract:
             await transaction.commit()
 
         async with harness.open() as transaction:
-            await transaction.repository.revoke_chain(
+            ended = await transaction.repository.revoke_chain(
+                chain, revoked_at=_NOW, reason=REVOKED_LOGOUT
+            )
+            again = await transaction.repository.revoke_chain(
                 chain, revoked_at=_NOW, reason=REVOKED_LOGOUT
             )
             await transaction.commit()
+        assert (ended, again) == (True, False)
 
         async with harness.open() as transaction:
             states = {

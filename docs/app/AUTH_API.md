@@ -84,8 +84,8 @@ Notable contract points, each verifiable in the router:
   of another user, who has signed in in another tab since. Each presented token
   is then judged by itself: a session of another user than the named one is left
   alone. The `204` clears a cookie that the request carried unless its session was
-  left alone, whatever became of the body token's. A logout is recorded unless
-  every presented token's session was left alone. The value is taken as given: it
+  left alone, whatever became of the body token's. A logout is audited only when
+  it ends a session (Section 6). The value is taken as given: it
   can only narrow what the presented tokens end. It does tell a caller who holds a
   token whether that is another user's. A malformed body (e.g. a
   present-but-empty `refresh_token`, which violates `min_length=1`) does fail
@@ -705,13 +705,15 @@ status code returned to the client:
 | refresh success | `auth:refresh` | `SUCCESS` | — |
 | reuse of a rotated token past the grace window (family revoked, Section 4) | `auth:refresh_reuse` | `DENIED` | the affected user (target: user) |
 | session restore success | `auth:session_restore` | `SUCCESS` | the session's user (target: user) |
-| logout (token presented, and not every one left alone as another user's, Section 1) | `auth:logout` | `SUCCESS` | — |
+| logout that ends a session | `auth:logout` | `SUCCESS` | — |
 | revoke one session (hit) | `auth:session_revoke` | `SUCCESS` | the caller (target: user) |
 | revoke all other sessions | `auth:session_revoke` | `SUCCESS` | the caller (target: user) |
 
 A login that a lockout or the per-IP throttle refuses records **no** row: its
 password was not judged, and a client could add rows as fast as it asks
 ([`SECURITY.md`](SECURITY.md) Sections 2 and 3). Its `login_attempt` row says why.
+A logout that ends no session, because its token is unknown, expired, already
+logged out or another user's (Section 1), records none for the same reason.
 
 A login answered `503 password_verification_unavailable` (Section 2) records
 **no** row, and leaves no `login_attempt` row either: the password was never judged, so

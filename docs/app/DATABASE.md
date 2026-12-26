@@ -1462,7 +1462,8 @@ change's row is appended only after the business transaction commits, and a
 failed audit write never rolls back or raises into the operation. Append-only,
 and nothing prunes it, so a request that a client can repeat at will without a
 credential must not add a row: a login does only when its password was judged,
-not when a lockout or the per-IP throttle refused it
+not when a lockout or the per-IP throttle refused it, and a logout only when it
+ended a session
 ([`SECURITY.md`](SECURITY.md) Section 3).
 
 | Column | Type | Notes |

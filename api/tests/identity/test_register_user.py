@@ -142,7 +142,7 @@ class _FakeRefreshTokenRepository(RefreshTokenRepository):
 
     async def revoke_chain(
         self, chain_id: RotationChainId, *, revoked_at: dt.datetime, reason: str
-    ) -> None:
+    ) -> bool:
         raise NotImplementedError
 
     async def revoke_all_for_user(
