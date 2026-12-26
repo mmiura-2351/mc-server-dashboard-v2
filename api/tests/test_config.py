@@ -5,6 +5,9 @@ masked in any config dump; a missing required key fails fast at load.
 """
 
 import json
+import os
+import subprocess
+import sys
 from operator import attrgetter
 from pathlib import Path
 from typing import cast
@@ -912,6 +915,39 @@ def test_database_password_reaches_the_url_as_typed(
 
     assert connects_to.password == connects_with
     assert (connects_to.host, connects_to.port) == ("db", 5432)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        [sys.executable, "-m", "mc_server_dashboard_api.serve"],
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+    ],
+    ids=["serve", "alembic"],
+)
+def test_a_database_url_that_cannot_be_read_is_refused_without_quoting_it(
+    command: list[str],
+) -> None:
+    # The password is ``own@S3ntinel:tail``, so what follows its ``@`` reads as a host
+    # and a port that is not a number.
+    url = "postgresql+asyncpg://mcsd:own@S3ntinel:tail@127.0.0.1:1/mcsd"
+
+    result = subprocess.run(
+        command,
+        cwd=Path(__file__).parents[1],
+        env={**os.environ, "MCD_API_DATABASE__URL": url},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        timeout=60,
+    )
+
+    assert result.returncode == 1
+    assert result.stdout == (
+        "invalid configuration: database.url: Value error, must be a valid database "
+        "URL: percent-encode the special characters in its password, or leave the "
+        "password out and set database.password (1 error)\n"
+    )
 
 
 @pytest.mark.parametrize(

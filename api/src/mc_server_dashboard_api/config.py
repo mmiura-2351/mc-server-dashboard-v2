@@ -418,16 +418,20 @@ class DatabaseSettings(_Section):
     @field_validator("url")
     @classmethod
     def _add_password(cls, value: str, info: ValidationInfo) -> str:
+        try:
+            url = make_url(value)
+        except (ArgumentError, ValueError):
+            # Not chained: its message can quote the URL, the password included. A
+            # port that is not a number is a plain ``ValueError``.
+            raise ValueError(
+                "must be a valid database URL: percent-encode the special characters "
+                "in its password, or leave the password out and set database.password"
+            ) from None
         # compose cannot percent-encode the password it is given, so it passes it
         # apart from the URL. A password in the URL itself wins.
         password = info.data.get("password")
         if password is None:
             return value
-        try:
-            url = make_url(value)
-        except ArgumentError:
-            # Not chained: its message can hold the URL.
-            raise ValueError("must be a database URL") from None
         if url.password is None:
             url = url.set(password=password)
         return url.render_as_string(hide_password=False)
