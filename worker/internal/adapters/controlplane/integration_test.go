@@ -494,8 +494,7 @@ func TestRegisterAdvertisesResources(t *testing.T) {
 }
 
 // TestRegisterAndHeartbeatCarryCorrelationId proves the adapter stamps a fresh
-// UUID correlation_id on Register and Heartbeat messages (NFR-OBS-1)
-// so an operator can trace each event end to end.
+// UUID correlation_id on Register and Heartbeat messages.
 func TestRegisterAndHeartbeatCarryCorrelationId(t *testing.T) {
 	srv := &fakeServer{
 		wantCredential: "the-secret",

@@ -1104,6 +1104,7 @@ class FileStore(abc.ABC):
         data: bytes | BinaryIO,
         *,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         """Edit one file in ``current/``, retaining the prior version first.
 
@@ -1111,6 +1112,9 @@ class FileStore(abc.ABC):
         overwriting, then writes atomically (Section 4.4) so a concurrent read never
         sees a torn file, nor a listing the write's bytes under any name but the
         target's. A captured version records ``origin`` when one is given.
+
+        With ``keep_version=False`` nothing is captured: a managed plugin jar is
+        large, and no rollback can restore one (Section 5).
 
         ``data`` is the file's bytes, or a binary file read once, from where it
         stands to its end, a chunk at a time: an upload hands over
@@ -1128,13 +1132,15 @@ class FileStore(abc.ABC):
         rel_path: RelPath,
         *,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         """Delete one file from ``current/``, retaining the prior content first.
 
         Captures the current content into ``versions/`` (Section 5) *before*
         removing the file, so a delete is reversible the same way an edit is
         (rollback restores the captured version). The version records ``origin``
-        when one is given. Raises
+        when one is given. ``keep_version=False`` captures nothing, as on
+        :meth:`write_file`. Raises
         :class:`~.errors.NotFoundError` for a missing path so a no-op delete is
         not silently reported as a success.
 

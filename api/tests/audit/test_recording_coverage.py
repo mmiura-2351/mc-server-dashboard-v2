@@ -165,6 +165,21 @@ def test_login_failure_records_denied_without_actor() -> None:
     assert recorder.events[0].actor_id is None
 
 
+def test_login_refused_before_its_password_is_judged_records_nothing() -> None:
+    # A lockout or the IP throttle: a client could add rows at its request rate.
+    recorder = RecordingAuditRecorder()
+    app, _ = _base_app(recorder)
+    app.dependency_overrides[get_login] = lambda: _FakeUseCase(
+        error=InvalidCredentialsError(retry_after=300)
+    )
+    client = _client(app)
+
+    resp = client.post("/api/auth/login", json={"username": "alice", "password": "x"})
+
+    assert resp.status_code == 401
+    assert recorder.events == []
+
+
 def test_login_hasher_failure_records_nothing() -> None:
     # The password was never judged, so a 503 login is neither a success
     # nor a failure and writes no audit row (AUTH_API.md Section 6).
