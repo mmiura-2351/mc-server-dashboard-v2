@@ -209,12 +209,15 @@ jobs:
       # WEED_FILER_OPTIONS_MAX_FILE_NAME_LENGTH, and the `weed` command line of
       # compose.yaml's seaweedfs service, where the reason for each flag and
       # for the variable is written. That command line differs from
-      # compose.yaml's in two ways only:
+      # compose.yaml's in two ways only, and the environment in one:
       # - No -volume.minFreeSpace=5, on purpose. It makes every volume
       #   read-only while less than 5% of /data's filesystem is free, so with
       #   it this required check would depend on the runner's free disk.
       # - No `chown -R seaweed:seaweed /data` and no `su-exec seaweed`: weed
       #   runs as root, the user the image starts as.
+      # - WEED_FILER_OPTIONS_S3_EMPTY_FOLDER_CLEANUP_DELAY, 2 minutes by
+      #   default, is short here so that the test of a file at a removed
+      #   folder's path sees the store's cleanup within about a minute.
       # The `mcsd` bucket is auto-created on first PUT.
       - name: Start SeaweedFS (S3 gateway)
         run: |
@@ -236,6 +239,7 @@ jobs:
           docker run -d --name seaweedfs -p 127.0.0.1:8333:8333 \
             -v "$RUNNER_TEMP/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro" \
             -e WEED_FILER_OPTIONS_MAX_FILE_NAME_LENGTH=1024 \
+            -e WEED_FILER_OPTIONS_S3_EMPTY_FOLDER_CLEANUP_DELAY=5s \
             --entrypoint weed \
             chrislusf/seaweedfs@sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f \
             -logtostderr=true server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json \

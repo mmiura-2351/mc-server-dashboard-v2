@@ -1741,6 +1741,42 @@ async def test_an_export_at_its_limits_imports_and_one_past_either_is_refused(
         await export(community_id=community, server_id=server_id)
 
 
+async def test_an_export_holds_a_folder_whose_first_key_a_cut_off_write_left() -> None:
+    # The object store leaves an empty folder at a new file's path when it stops between
+    # two of the write's requests.
+    backing = FakeS3Store()
+    store = StorageFileStoreAdapter(storage=ObjectStorage(fake_s3_factory(backing)))
+    community, server_id = CommunityId(uuid.uuid4()), ServerId(uuid.uuid4())
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_server(community_id=community.value, server_id=server_id.value))
+    for path in ("server.properties", "mods/b.jar"):
+        await store.write_file(
+            community_id=community, server_id=server_id, rel_path=path, content=b"x"
+        )
+    (jar,) = [key for key in backing.objects if key.endswith("/mods/b.jar")]
+    backing.objects[jar.removesuffix("b.jar") + "a.jar/"] = b""
+
+    root = await store.list_dir(
+        community_id=community, server_id=server_id, rel_path="."
+    )
+    assert "mods" in [entry.name for entry in root]
+    export = ExportServer(uow=uow, clock=FakeClock(_NOW), file_store=store)
+    started = await export(community_id=community, server_id=server_id)
+    with zipfile.ZipFile(io.BytesIO(await _drain(started.stream))) as zf:
+        names = zf.namelist()
+    assert sorted(names) == sorted(
+        [EXPORT_METADATA_FILENAME, "mods/b.jar", "server.properties"]
+    )
+    # The check before the download counts the same members.
+    with pytest.raises(ExportTooManyFilesError):
+        await ResolveServerExport(
+            uow=uow,
+            clock=FakeClock(_NOW),
+            file_store=store,
+            max_entries=len(names) - 1,
+        )(community_id=community, server_id=server_id)
+
+
 async def test_import_refuses_a_zip_directory_larger_than_its_members_take() -> None:
     # Opening a zip reads its directory whole and builds an entry for each of its
     # records. A directory past 2 KiB for each member the cap admits is refused before

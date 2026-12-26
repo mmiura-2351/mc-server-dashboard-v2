@@ -32,10 +32,12 @@ contract tests".
 
 from __future__ import annotations
 
+import asyncio
+import json
 import os
 import tempfile
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 
 import aioboto3
 import pytest
@@ -47,6 +49,7 @@ from mc_server_dashboard_api.storage.adapters.object_client import (
 )
 from mc_server_dashboard_api.storage.adapters.object_store import (
     ObjectStorage,
+    S3Client,
     S3ClientFactory,
 )
 from mc_server_dashboard_api.storage.adapters.ownership import (
@@ -508,6 +511,83 @@ async def test_a_backup_member_at_the_path_cap_restores() -> None:
     assert hydrated == members
 
     await storage.prune_to_final_snapshot(community, server)
+
+
+async def _within(seconds: int, holds: Callable[[], Awaitable[bool]]) -> bool:
+    for _ in range(seconds):
+        if await holds():
+            return True
+        await asyncio.sleep(1)
+    return False
+
+
+@pytest.mark.timeout(240)
+async def test_a_file_at_a_removed_folders_path_is_kept() -> None:
+    # SeaweedFS removes an emptied folder in the background, and can take a file stored
+    # at its path since for that folder (``_forget_removed_folder``). It looks every
+    # 30 s, at folders emptied longer ago than the store's cleanup delay, which this
+    # test needs set to seconds (DEPLOYMENT.md, "Running the live SeaweedFS contract
+    # tests").
+    storage = ObjectStorage(_factory())
+    community, server = _scope()
+
+    async def write(path: str) -> None:
+        await storage.write_file(community, server, RelPath(path), b"new")
+
+    async def read(path: str) -> bytes:
+        return await storage.read_file(community, server, RelPath(path))
+
+    await write("source")
+    await write("moved/x")
+    for path in ("early/a", "late/sub/a", "renamed/sub/a", "to/x/sub/a", "raw/sub/a"):
+        await write(path)
+    for folder in ("early", "late", "renamed", "to", "raw"):
+        await storage.delete_dir(community, server, RelPath(folder))
+    # While the store still holds the emptied folder.
+    await write("early")
+
+    async with _factory()() as client:
+        root = await _live_root(storage, client, community, server)
+
+        async def the_folders_are_gone() -> bool:
+            page = await client._client.list_objects_v2(  # type: ignore[attr-defined]
+                Bucket=_BUCKET, Prefix=root, Delimiter="/"
+            )
+            listed = {p["Prefix"] for p in page.get("CommonPrefixes", [])}
+            return not listed & {root + name + "/" for name in ("late", "to", "raw")}
+
+        assert await _within(90, the_folders_are_gone), (
+            "the store kept the emptied folders: is its cleanup delay set?"
+        )
+        # Between the store's two looks at each folder.
+        await write("late")
+        await storage.rename_file(
+            community, server, RelPath("source"), RelPath("renamed")
+        )
+        await storage.rename_dir(community, server, RelPath("moved"), RelPath("to"))
+        await client.put_object(root + "raw", b"new")
+
+        async def the_unprotected_file_is_gone() -> bool:
+            return await client.head_object(root + "raw") is None
+
+        assert await _within(90, the_unprotected_file_is_gone), (
+            "the store kept a file stored without the workaround: if this SeaweedFS "
+            "no longer removes one, the workaround can go"
+        )
+
+    for path in ("early", "late", "renamed", "to/x"):
+        assert await read(path) == b"new", path
+
+    await storage.prune_to_final_snapshot(community, server)
+
+
+async def _live_root(
+    storage: ObjectStorage, client: S3Client, community: CommunityId, server: ServerId
+) -> str:
+    """The key prefix the server's files are stored under."""
+
+    pointer = await _read(client, storage._pointer_key(community, server))
+    return str(json.loads(pointer)["snapshot"])
 
 
 def _name_bytes(files: dict[str, bytes]) -> dict[bytes, bytes]:

@@ -26,6 +26,13 @@ from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
 Fault = Callable[[str, str], bool]
 
 
+def deletes_a_file(op: str, key: str) -> bool:
+    """The delete of a stored object, and not of the empty folder the adapter puts at a
+    new file's path and removes again before it stores the file."""
+
+    return op == "delete_object" and not key.endswith("/")
+
+
 class Faults:
     """The outage switch: a predicate over each S3 call the adapter makes."""
 
