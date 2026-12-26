@@ -241,6 +241,12 @@ func TestLoadRejectsInvalidValue(t *testing.T) {
 		// The error names "container" so the operator knows what to advertise.
 		{name: "omitted drivers", env: map[string]string{"MCD_WORKER_WORKER_DRIVERS": ""}, wantKeys: []string{"worker.drivers", "container"}},
 		{name: "container without images", env: map[string]string{"MCD_WORKER_DRIVER_CONTAINER_IMAGES": ""}, wantKeys: []string{"driver.container.images"}},
+		{name: "endpoint with a scheme", env: map[string]string{"MCD_WORKER_API_GRPC_ENDPOINT": "https://api.example.com:50051"}, wantKeys: []string{"api.grpc_endpoint"}},
+		{name: "endpoint without a port", env: map[string]string{"MCD_WORKER_API_GRPC_ENDPOINT": "10.0.0.5"}, wantKeys: []string{"api.grpc_endpoint"}},
+		{name: "endpoint without a host", env: map[string]string{"MCD_WORKER_API_GRPC_ENDPOINT": ":50051"}, wantKeys: []string{"api.grpc_endpoint"}},
+		{name: "endpoint port out of range", env: map[string]string{"MCD_WORKER_API_GRPC_ENDPOINT": "api:99999"}, wantKeys: []string{"api.grpc_endpoint"}},
+		{name: "endpoint that is no host", env: map[string]string{"MCD_WORKER_API_GRPC_ENDPOINT": "not a host !!:50051"}, wantKeys: []string{"api.grpc_endpoint"}},
+		{name: "non-ASCII credential", env: map[string]string{"MCD_WORKER_API_CREDENTIAL": "合言葉"}, wantKeys: []string{"api.credential"}},
 		{name: "malformed max_servers", env: map[string]string{"MCD_WORKER_WORKER_MAX_SERVERS": "not-a-number"}, wantKeys: []string{"WORKER_MAX_SERVERS"}},
 		{name: "malformed metrics_interval_seconds", env: map[string]string{"MCD_WORKER_WORKER_METRICS_INTERVAL_SECONDS": "not-a-number"}, wantKeys: []string{"WORKER_METRICS_INTERVAL_SECONDS"}},
 		{name: "malformed game_bind_ip", env: map[string]string{"MCD_WORKER_DRIVER_CONTAINER_GAME_BIND_IP": "not-an-ip"}, wantKeys: []string{"driver.container.game_bind_ip"}},

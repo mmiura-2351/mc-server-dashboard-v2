@@ -13,6 +13,7 @@ import type { components } from "../api/schema.ts";
 import { ActionButton } from "../components/ActionControl.tsx";
 import { FieldError, fieldErrorProps } from "../components/FieldError.tsx";
 import { FilePicker } from "../components/FilePicker.tsx";
+import { QueryStatus } from "../components/QueryStatus.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { UploadProgressList } from "../components/UploadProgress.tsx";
 import { startUpload } from "../components/useUploadProgress.ts";
@@ -373,6 +374,7 @@ function ModpackSearch({
     },
   });
   const searchState = classifyQueryResult(searchQuery);
+  const hits = searchState.kind === "data" ? searchState.data.hits : undefined;
 
   return (
     <div className="field">
@@ -385,15 +387,22 @@ function ModpackSearch({
         value={input}
         onChange={(e) => onChange(e.target.value)}
       />
-      {searchState.kind === "pending" ? (
-        <p className="sub">{t("serverCreate.modpack.searchLoading")}</p>
-      ) : searchState.kind === "error" ? (
-        <p className="field-error">{t("serverCreate.modpack.searchError")}</p>
-      ) : searchState.data.hits.length === 0 ? (
-        <p className="sub">{t("plugins.search.empty")}</p>
+      {searchState.kind === "error" ? (
+        <p className="field-error" role="alert">
+          {t("serverCreate.modpack.searchError")}
+        </p>
       ) : (
+        <QueryStatus of={query} hidden={hits !== undefined && hits.length > 0}>
+          {hits === undefined
+            ? t("serverCreate.modpack.searchLoading")
+            : hits.length === 0
+              ? t("plugins.search.empty")
+              : t("plugins.search.count", { count: hits.length })}
+        </QueryStatus>
+      )}
+      {hits !== undefined && hits.length > 0 && (
         <div className="plugins-search-results">
-          {searchState.data.hits.map((hit: CatalogSearchResultResponse) => (
+          {hits.map((hit: CatalogSearchResultResponse) => (
             <button
               key={hit.project_id}
               type="button"
@@ -463,11 +472,20 @@ function ModpackVersions({
           {t("plugins.search.back")}
         </button>
       </div>
-      {detailState.kind === "pending" ? (
-        <p className="sub">{t("serverCreate.modpack.versionsLoading")}</p>
-      ) : detailState.kind === "error" ? (
-        <p className="field-error">{t("serverCreate.modpack.versionsError")}</p>
+      {detailState.kind === "error" ? (
+        <p className="field-error" role="alert">
+          {t("serverCreate.modpack.versionsError")}
+        </p>
       ) : (
+        <QueryStatus hidden={detailState.kind === "data"}>
+          {detailState.kind === "pending"
+            ? t("serverCreate.modpack.versionsLoading")
+            : t("plugins.search.versionCount", {
+                count: detailState.data.versions.length,
+              })}
+        </QueryStatus>
+      )}
+      {detailState.kind === "data" && (
         <div role="radiogroup" aria-labelledby="modpack-versions">
           <span className="group-label" id="modpack-versions">
             <bdi>{detailState.data.project.title}</bdi> ·{" "}
