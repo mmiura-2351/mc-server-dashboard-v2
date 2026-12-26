@@ -368,6 +368,7 @@ class FakeFileStore(FileStore):
         rel_path: str,
         content: bytes | BinaryIO,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         if self.bad_path:
             raise InvalidFilePathError(rel_path)
@@ -448,6 +449,7 @@ class FakeFileStore(FileStore):
         server_id: ServerId,
         rel_path: str,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         if self.bad_path:
             raise InvalidFilePathError(rel_path)

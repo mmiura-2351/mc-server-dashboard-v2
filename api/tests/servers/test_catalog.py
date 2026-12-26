@@ -1837,6 +1837,7 @@ async def test_update_plugin_same_filename() -> None:
     server = _server()
     uow.servers.seed(server)
     fs = FakeFileStore()
+    fs.files["mods/fabric-api-0.92.0.jar"] = b"old"
 
     plugin = _plugin(server_id=server.id, source_version_id="ver-1")
     uow.plugins.seed(plugin)
@@ -1869,7 +1870,8 @@ async def test_update_plugin_same_filename() -> None:
     assert result.source_version_id == "ver-2"
     assert result.version_number == "0.93.0"
     assert result.checksum_sha512 == hashlib.sha512(new_content).hexdigest()
-    assert "mods/fabric-api-0.92.0.jar" in fs.files
+    assert fs.files["mods/fabric-api-0.92.0.jar"] == new_content
+    assert fs.kept_versions == []
     assert uow.commits == 2
 
 
@@ -2048,6 +2050,7 @@ async def test_update_plugin_different_filename() -> None:
     assert result.filename == "fabric-api-0.93.0.jar"
     assert "mods/fabric-api-0.93.0.jar" in fs.files
     assert "mods/fabric-api-0.92.0.jar" not in fs.files
+    assert fs.kept_versions == []
 
 
 def _update_to(

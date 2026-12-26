@@ -369,6 +369,7 @@ class _LandThenFailFileStore(FakeFileStore):
         rel_path: str,
         content: bytes | BinaryIO,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         await super().write_file(
             community_id=community_id,
@@ -376,6 +377,7 @@ class _LandThenFailFileStore(FakeFileStore):
             rel_path=rel_path,
             content=content,
             origin=origin,
+            keep_version=keep_version,
         )
         if self.outage:
             raise ServerFileStorageUnavailableError(str(server_id.value))
