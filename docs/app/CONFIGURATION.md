@@ -162,10 +162,12 @@ services:
 
 A startup configuration error (a required key missing, an unknown adapter name,
 a malformed value) is **fatal**: the service fails fast at boot rather than
-starting in a half-configured state. The API also rejects an unknown key in the
-config file, with one deliberate asymmetry: an unrecognised `MCD_API_*`
-environment variable is silently ignored, because the environment is shared and
-may legitimately carry unrelated prefixed names.
+starting in a half-configured state. The API also rejects an unknown key, in the
+config file and in an environment variable that names a section of the tables
+below: `MCD_API_SERVER__TYPO` stops it with `server.typo: Extra inputs are not
+permitted`. Any other `MCD_API_*` variable, such as `MCD_API_TYPO` or
+`MCD_API_NOSUCH__KEY`, is ignored, because the environment is shared and may
+legitimately carry unrelated prefixed names.
 
 The API's outbound catalog fetches — the Minecraft version manifests and server
 JARs (Mojang, PaperMC, Fabric, Forge) and the plugin catalogs (Modrinth,
@@ -219,7 +221,7 @@ The secret-bearing settings are:
   `database.password`,
   `storage.object.access_key`, `storage.object.secret_key`,
   `auth.token.signing_key`, and `relay.credential`.
-- **Worker:** `api.credential` and the reserved `api.tls.client_key_file`.
+- **Worker:** `api.credential` and `api.tls.client_key_file`.
 - **Relay:** `api.credential` and `tunnel.tls.key_file` (see
   [`RELAY.md`](RELAY.md) Section 13).
 
@@ -1228,8 +1230,8 @@ can run**, and **where its scratch space is**.
 | `api.credential` | *required* | secret | The Worker's credential for authenticating to the API (REQUIREMENTS.md NFR-SEC-1, FR-WRK-1). Printable ASCII characters only, like `control.worker_credential` (Section 5.1). |
 | `api.tls.ca_file` | *required¹* | | Path to the CA bundle used to verify the API's control-channel TLS (REQUIREMENTS.md NFR-SEC-1). |
 | `api.tls.insecure` | `false` | | When `true`, dial the control channel in plaintext (no TLS); the Worker logs a `WARN` at startup. Use it for local development, or on a private network whose only members are first-party services. The latter is the shipped compose stack's posture, where the Worker dials `api:50051` on `mcsd`. Never for a Worker on another host (CONTROL_PLANE.md Section 2, DEPLOYMENT.md Section 8, SECURITY.md Section 6). Required to opt out of TLS when `api.tls.ca_file` is unset. |
-| `api.tls.client_cert_file` | — | | **Reserved; not implemented.** Path to the Worker's client certificate for an mTLS control channel. The API does not verify client certificates (server-side TLS only; `api.credential` authenticates the Worker), so this key is reserved, unused; it is documented so the config shape admits mTLS without renaming. Must be set together with `api.tls.client_key_file` (or neither); a half-configured pair fails config validation, naming the missing half. |
-| `api.tls.client_key_file` | — | secret | **Reserved; not implemented.** Path to the Worker's client private key (mTLS). Reserved, unused (see `api.tls.client_cert_file`). |
+| `api.tls.client_cert_file` | — | | Path to the client certificate the Worker offers when it dials the API over TLS, on the control channel and for data-plane transfers. The API does not verify client certificates (server-side TLS only; `api.credential` authenticates the Worker), so the pair matters only to a TLS-terminating proxy in front of it that asks for one. Read at startup when `api.tls.ca_file` is set: the Worker refuses to start on a pair it cannot read. Must be set together with `api.tls.client_key_file` (or neither); a half-configured pair fails config validation, naming the missing half. |
+| `api.tls.client_key_file` | — | secret | Path to the private key of that certificate (see `api.tls.client_cert_file`). |
 | `worker.id` | *(auto)* | | Stable identifier the Worker registers under. **Must be a UUID**: the API persists a server's assigned worker as a UUID column, so registration rejects a non-UUID id with `INVALID_ARGUMENT` (and the Worker fails config load if an explicit `worker.id` is not a UUID). The API accepts any spelling Python's `uuid.UUID` parses (uppercase, no hyphens, braces, a `urn:uuid:` prefix) and canonicalises it to the lowercase-hyphenated form at registration, so the Worker still matches its stored assignments and drain (issue #3542); the shipped Worker itself accepts an explicit `worker.id` only in the 36-character hyphenated form (either case). When unset, the Worker generates a UUIDv4 on first boot, persists it at `<worker.scratch_dir>/worker-id` (mode `0600`), and reuses it on later restarts so identity stays stable. A Worker that loses its persisted id (a wiped scratch dir) registers as a brand-new Worker. Rows still assigned to the old id stay assigned to a Worker that never reconnects: the disconnect marks them `unknown` (a crashed one stays `crashed`), and nothing re-places them. Move each with a stop and then a start (Section 5.6, "A Worker that never reconnects"); the start places it on another Worker, except a server pinned to the old id, whose start is refused until a platform admin changes its pin. |
 
 ¹ `api.tls.ca_file` is required **unless** `api.tls.insecure=true`; a blank value
