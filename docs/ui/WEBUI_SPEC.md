@@ -2029,7 +2029,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   `server_count` is above zero; a 409 `community_has_servers` from a stale count
   still says the same. A row with servers offers **View servers** (#3275): a
   dialog listing them from `GET /admin/communities/{cid}/servers` (name, state
-  pill) with Stop and Delete per server, offered where the member controls offer
+  pill), in name order, so that a stop moves no row (#5872), with Stop and
+  Delete per server, offered where the member controls offer
   them: Stop as on a dashboard row (`actionApplies`), Delete held with the
   reason until the server is at rest with no Worker assigned, as in the
   server's danger zone (6.9), and a typed confirm on the server name. A stop reads `stopping` until it answers. A refused stop shows

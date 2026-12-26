@@ -966,9 +966,14 @@ class FakeServerRepository(ServerRepository):
         return None
 
     async def list_for_community(self, community_id: CommunityId) -> list[Server]:
-        return [
-            self._copy(s) for s in self.by_id.values() if s.community_id == community_id
-        ]
+        return sorted(
+            (
+                self._copy(s)
+                for s in self.by_id.values()
+                if s.community_id == community_id
+            ),
+            key=lambda s: s.name.value,
+        )
 
     async def list_game_ports(self) -> set[int]:
         return {s.game_port for s in self.by_id.values() if s.game_port is not None}
