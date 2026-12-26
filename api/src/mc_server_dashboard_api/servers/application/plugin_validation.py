@@ -57,11 +57,16 @@ Pure: no I/O. The use case calls it and attaches the result.
 
 from __future__ import annotations
 
+import asyncio
+import functools
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from typing import TypeVar
 
 from mc_server_dashboard_api.servers.application.catalog_deps import (
     ProvidedSet,
+    bounded_ranges,
     catalog_dep_slugs,
     incompatible_catalog_deps,
     loaded_together,
@@ -185,11 +190,36 @@ class PluginValidation:
     mc_mismatch: list[McMismatch] = field(default_factory=list)
 
 
+# The checks of a crafted plugin set can take many seconds each. On asyncio's shared
+# default executor, a few of them would take every worker from the storage calls and all
+# else that runs there. One thread: the checks are pure Python, so a second one would
+# finish no more of them, and would slow the event loop.
+_PLUGIN_CHECK_EXECUTOR = ThreadPoolExecutor(
+    max_workers=1, thread_name_prefix="plugin-check"
+)
+
+_T = TypeVar("_T")
+
+
+async def run_plugin_check(
+    func: Callable[..., _T], /, *args: object, **kwargs: object
+) -> _T:
+    """Run a check of a plugin set, or a step of Resolve, on a pool of its own.
+
+    A cancelled call stops waiting at once. One already running runs on to its end.
+    """
+
+    return await asyncio.get_running_loop().run_in_executor(
+        _PLUGIN_CHECK_EXECUTOR, functools.partial(func, *args, **kwargs)
+    )
+
+
 def validate_plugin_set(
     *, server_type: str, mc_version: str, plugins: list[ServerPlugin]
 ) -> PluginValidation:
     """The checklist for a server's installed plugin set."""
 
+    plugins = bounded_ranges(plugins)
     loader = _loader_dialect(server_type)
     on_server = provided_set(server_side(plugins))
     on_player = provided_set(player_side(plugins))
@@ -385,12 +415,15 @@ def _names_that_load(
     on one name loads the others: those that each copy it accepts has.
     """
 
+    providers: dict[str, list[ServerPlugin]] = {}
+    for plugin in loaded:
+        for mod_id in ranges.keys() & {plugin.mod_identifier, *plugin.provides}:
+            providers.setdefault(mod_id, []).append(plugin)
     found: set[str] = set()
-    for required, texts in ranges.items():
+    for required, plugins in providers.items():
+        texts = ranges[required]
         copies: list[set[str]] = []
-        for plugin in loaded:
-            if required not in (plugin.mod_identifier, *plugin.provides):
-                continue
+        for plugin in plugins:
             aliases = plugin.aliases or {}
             known = plugin.provided_versions
             mods = {
@@ -443,6 +476,8 @@ def met_breaks(
                 raw_range = dep.get("version_range")
                 break_range = raw_range if isinstance(raw_range, str) else ""
                 break_ranges.setdefault(broken, {})[break_range] = None
+    if not break_ranges:
+        return set()
     must_load = {plugin.mod_identifier for plugin in loaded}.union(
         ranges,
         _names_that_load(loaded, ranges, loader),
