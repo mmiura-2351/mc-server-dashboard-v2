@@ -337,6 +337,13 @@ func TestValidateRejectsInvalidValue(t *testing.T) {
 		value   string
 		wantKey string
 	}{
+		{"endpoint with a scheme", "MCD_RELAY_API_GRPC_ENDPOINT", "https://api.example.com:50051", "api.grpc_endpoint"},
+		{"non-ASCII credential", "MCD_RELAY_API_CREDENTIAL", "pässwörd", "api.credential"},
+		{"public endpoint without a port", "MCD_RELAY_TUNNEL_PUBLIC_ENDPOINT", "relay.example.com", "tunnel.public_endpoint"},
+		{"public endpoint with a scheme", "MCD_RELAY_TUNNEL_PUBLIC_ENDPOINT", "https://relay.example.com:25665", "tunnel.public_endpoint"},
+		{"public endpoint without a host", "MCD_RELAY_TUNNEL_PUBLIC_ENDPOINT", ":25665", "tunnel.public_endpoint"},
+		{"public endpoint port out of range", "MCD_RELAY_TUNNEL_PUBLIC_ENDPOINT", "relay:99999", "tunnel.public_endpoint"},
+		{"public endpoint port zero", "MCD_RELAY_TUNNEL_PUBLIC_ENDPOINT", "relay:0", "tunnel.public_endpoint"},
 		{"zero status_cache_max_entries", "MCD_RELAY_GAME_STATUS_CACHE_MAX_ENTRIES", "0", "status_cache_max_entries"},
 		{"unknown log level", "MCD_RELAY_LOG_LEVEL", "trace", "log.level"},
 		{"log level typo", "MCD_RELAY_LOG_LEVEL", "debgu", "log.level"},

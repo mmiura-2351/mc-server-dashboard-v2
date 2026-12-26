@@ -621,8 +621,12 @@ describe("ServerPluginsTab side + client modpack (issue #1308)", () => {
     renderTab();
     const side = await screen.findByLabelText(t("plugins.side.label"));
 
-    act(() => side.focus());
     fireEvent.change(side, { target: { value: "server" } });
+    const apply = screen.getByRole("button", { name: t("plugins.side.apply") });
+    act(() => apply.focus());
+    fireEvent.click(apply);
+    // Apply goes once the side is saved, so the select takes the focus from it.
+    expect(side).toHaveFocus();
     await waitFor(() => expect(side).toHaveAttribute("aria-disabled", "true"));
     // The browser takes the focus off a natively disabled control.
     expect(side).toBeEnabled();
@@ -632,19 +636,71 @@ describe("ServerPluginsTab side + client modpack (issue #1308)", () => {
     expect(fireEvent.keyDown(side, { key: "Tab" })).toBe(true);
   });
 
-  it("posts the side override on change", async () => {
-    mockApi.post.mockResolvedValue({});
-    mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
+  it("posts the chosen side once, on Apply", async () => {
+    mockGets({
+      plugins: [plugin({ side: "both" })],
+      validation: EMPTY_VALIDATION,
+    });
+    mockApi.post.mockImplementation(() => {
+      mockGets({
+        plugins: [plugin({ side: "client" })],
+        validation: EMPTY_VALIDATION,
+      });
+      return Promise.resolve(plugin({ side: "client" }));
+    });
     renderTab();
     const select = await screen.findByLabelText<HTMLSelectElement>("Runs on");
-    const { fireEvent } = await import("@testing-library/react");
+    const name = t("plugins.side.apply");
+    expect(screen.queryByRole("button", { name })).toBeNull();
+
+    // An arrow key on the closed select fires a change, so two of them pass
+    // through Server on the way from Both to Client.
+    fireEvent.change(select, { target: { value: "server" } });
     fireEvent.change(select, { target: { value: "client" } });
-    await waitFor(() => {
-      expect(mockApi.post).toHaveBeenCalledWith(
-        expect.stringContaining("/plugins/p1/side"),
-        { body: JSON.stringify({ side: "client" }) },
-      );
+    // A write on change would have reached the API by now.
+    await act(async () => {});
+    expect(mockApi.post).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name }));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name })).toBeNull(),
+    );
+    expect(select).toHaveValue("client");
+    expect(mockApi.post).toHaveBeenCalledTimes(1);
+    expect(mockApi.post).toHaveBeenCalledWith(
+      expect.stringContaining("/plugins/p1/side"),
+      { body: JSON.stringify({ side: "client" }) },
+    );
+  });
+
+  it("sends one write for a second click on Apply before the list is read again", async () => {
+    mockGets({
+      plugins: [plugin({ side: "both" })],
+      validation: EMPTY_VALIDATION,
     });
+    mockApi.post.mockImplementation(() => {
+      mockApi.get.mockImplementation(() => new Promise(() => {}));
+      return Promise.resolve(plugin({ side: "client" }));
+    });
+    renderTab();
+    const select = await screen.findByLabelText<HTMLSelectElement>("Runs on");
+    fireEvent.change(select, { target: { value: "client" } });
+    const apply = screen.getByRole("button", { name: t("plugins.side.apply") });
+
+    fireEvent.click(apply);
+    await screen.findByText(
+      t("plugins.sideUpdated").replaceAll("{Noun}", "Mod"),
+    );
+    await waitFor(() =>
+      expect(select).not.toHaveAttribute("aria-disabled", "true"),
+    );
+    fireEvent.click(apply);
+    // A second write would have reached the API by now.
+    await act(async () => {});
+
+    expect(mockApi.post).toHaveBeenCalledTimes(1);
+    expect(apply).not.toBeInTheDocument();
+    expect(select).toHaveValue("client");
   });
 
   it("shows the download button when client mods exist and downloads", async () => {
@@ -1847,6 +1903,9 @@ describe("ServerPluginsTab missing jar over a committed change (#3437)", () => {
     renderTab();
     const select = await screen.findByLabelText<HTMLSelectElement>("Runs on");
     fireEvent.change(select, { target: { value: "server" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("plugins.side.apply") }),
+    );
 
     expect(
       await screen.findByText(

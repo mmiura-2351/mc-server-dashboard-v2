@@ -2197,7 +2197,10 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   version, source badge (`modrinth` / `local`), status pill
   (enabled / disabled), size, and — for mod loaders only — a **Side** column
   (`both` / `server` / `client`), editable with `plugin:manage`
-  (`POST …/plugins/{id}/side`). An empty list shows a "none installed" row.
+  (`POST …/plugins/{id}/side`). A side picked there is sent by an **Apply**
+  button, which the row shows while the pick differs from the saved side: an
+  arrow key on the closed select changes the pick at every press (#5888). The
+  focus then goes back to the select. An empty list shows a "none installed" row.
 - Per-row actions (`plugin:manage`): enable / disable
   (`POST …/plugins/{id}/enable` · `/disable`), update to the offered catalog
   version (`POST …/plugins/{id}/update`), remove (`DELETE …/plugins/{id}`, plain
