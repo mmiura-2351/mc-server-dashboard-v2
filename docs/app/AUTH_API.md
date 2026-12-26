@@ -701,13 +701,17 @@ status code returned to the client:
 | Endpoint / path | Operation | Outcome | Actor |
 |---|---|---|---|
 | login success | `auth:login` | `SUCCESS` | the authenticated user |
-| login failure | `auth:login` | `DENIED` | none (enumeration defence; the username / IP record lives in the `login_attempt` table) |
+| login failure, its password judged | `auth:login` | `DENIED` | none (enumeration defence; the username / IP record lives in the `login_attempt` table) |
 | refresh success | `auth:refresh` | `SUCCESS` | — |
 | reuse of a rotated token past the grace window (family revoked, Section 4) | `auth:refresh_reuse` | `DENIED` | the affected user (target: user) |
 | session restore success | `auth:session_restore` | `SUCCESS` | the session's user (target: user) |
 | logout (token presented, and not every one left alone as another user's, Section 1) | `auth:logout` | `SUCCESS` | — |
 | revoke one session (hit) | `auth:session_revoke` | `SUCCESS` | the caller (target: user) |
 | revoke all other sessions | `auth:session_revoke` | `SUCCESS` | the caller (target: user) |
+
+A login that a lockout or the per-IP throttle refuses records **no** row: its
+password was not judged, and a client could add rows as fast as it asks
+([`SECURITY.md`](SECURITY.md) Sections 2 and 3). Its `login_attempt` row says why.
 
 A login answered `503 password_verification_unavailable` (Section 2) records
 **no** row, and leaves no `login_attempt` row either: the password was never judged, so
