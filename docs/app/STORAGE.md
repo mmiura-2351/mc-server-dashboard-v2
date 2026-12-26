@@ -1979,8 +1979,21 @@ WARN  displaced recovery tree for unknown/unassigned server found at boot; manua
    declines", below), the slot holds the set that hydrate displaced, not an older tree.
 3. **Recover the world.** Two options:
 
-   - **Repack as a new backup (recommended).** Tar the displaced tree, upload it
-     as a backup to a server (the upload-backup flow, `POST
+   - **Repack as a new backup (recommended).** Archive the displaced tree:
+
+     ```sh
+     tar czf world.tar.gz -C <scratch>/.displaced-<id> \
+       --exclude='./.mcsd_generation*' .
+     ```
+
+     A restore puts the archive's root at the server's root, so the archive holds
+     the tree's contents, not its directory: with the directory in it, the world ends
+     up one level too deep, and the next start generates a new one. The `--exclude`
+     leaves out the Worker's marker, whose name is reserved at the root (Section
+     3.4): with it, the upload is refused with `422 reserved_name`. For a working
+     set copied elsewhere, give its directory to `-C`.
+
+     Then upload `world.tar.gz` as a backup to a server (the upload-backup flow, `POST
      /api/communities/{community_id}/servers/{server_id}/backups/upload`), and restore it
      (`restore_backup`). This brings the world back into the authoritative store
      and into a new or existing server — no manual SSH to the Worker host needed
@@ -2253,7 +2266,8 @@ later refusal logs `start refused: the working set carries a torn verdict` or
 3. **Recover the world,** in one of three ways:
    - repair the archived world offline, then upload it as a backup and restore it
      (`POST /api/communities/{community_id}/servers/{server_id}/backups/upload`, then
-     `restore_backup`);
+     `restore_backup`). Pack it for the upload with the `tar` command in Section 4.6,
+     which leaves out the marker and the verdict: with either, the upload is refused;
    - restore a backup you have verified;
    - accept the store's copy as it stands, and lose what the game wrote since it was
      written. Only a sound copy recovers the server: a damaged world put in the store
