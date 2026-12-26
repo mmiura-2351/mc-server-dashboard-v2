@@ -917,6 +917,21 @@ def test_database_password_reaches_the_url_as_typed(
     assert (connects_to.host, connects_to.port) == ("db", 5432)
 
 
+def test_a_database_password_without_a_user_in_the_url_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MCD_API_DATABASE__URL", "postgresql+asyncpg://db/mcsd")
+    monkeypatch.setenv("MCD_API_DATABASE__PASSWORD", "typed-password")
+
+    with pytest.raises(ValidationError) as caught:
+        load_settings(config_file=None)
+
+    assert describe_settings_error(caught.value) == (
+        "database.url: Value error, must name a user before the host, as in "
+        "user@host, when database.password is set (1 error)"
+    )
+
+
 @pytest.mark.parametrize(
     "command",
     [
