@@ -605,7 +605,7 @@ status:
 	@echo ""
 	@scripts/deploy_status.sh
 	@if api_url="$$(scripts/api_url.sh 2>/dev/null)" && \
-		curl -sf "$${api_url}/api/healthz" 2> /dev/null | grep -q '"ok":true'; then \
+		curl -sf "$${api_url}/api/healthz" 2> /dev/null | grep '"ok":true' > /dev/null; then \
 		echo "API healthcheck: OK"; \
 	else \
 		echo "API healthcheck: FAIL"; \

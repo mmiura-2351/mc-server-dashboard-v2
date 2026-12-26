@@ -337,7 +337,7 @@ echo "update: waiting for API healthcheck..."
 ok=0
 for i in $(seq 1 30); do
 	if api_url="$(scripts/api_url.sh 2> /dev/null)" &&
-		curl -sf "${api_url}/api/healthz" 2> /dev/null | grep -q '"ok":true'; then
+		curl -sf "${api_url}/api/healthz" 2> /dev/null | grep '"ok":true' > /dev/null; then
 		ok=1
 		break
 	fi
