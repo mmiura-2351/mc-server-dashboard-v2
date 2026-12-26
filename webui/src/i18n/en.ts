@@ -1722,8 +1722,7 @@ export const en = {
   "serverCreate.import.error.upload_busy":
     "Too many archive uploads are being checked right now. Nothing was created. Please try again shortly.",
   // 503 seed_failed: the row committed but the archive's publish or its plugin
-  // rows did not finish. The latter leaves it startable, so this claims only
-  // that it is incomplete.
+  // rows did not finish, so the server cannot start.
   "serverCreate.import.error.seed_failed":
     "The server was created, but the import did not finish, so the server is incomplete. Delete it and import it again.",
   // 503 seed_failed with no server_id: a delete removed the server before the
