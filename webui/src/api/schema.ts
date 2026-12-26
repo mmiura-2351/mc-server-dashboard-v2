@@ -1913,7 +1913,9 @@ export interface paths {
          *     with the offending key in the ``key`` member. The comparison is against the file's
          *     current bytes, so leaving those keys untouched — the ordinary case for editing
          *     ``motd`` or ``max-players`` — passes; removing one, or appending a second line for
-         *     one, counts as changing it.
+         *     one, counts as changing it. A resource-pack key that is absent on one side and the
+         *     server's default on the other does not: the server reads both the same, and writes
+         *     those lines itself at its first start.
          *
          *     **Size.** For a server with a port, a write of the root ``server.properties`` that
          *     the server's next start would take past 4 MiB, the most the Worker reads, writing
