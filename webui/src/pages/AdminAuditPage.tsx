@@ -12,6 +12,7 @@ import {
   applyAuditParams,
   isUuid,
   PAGE_SIZE,
+  type RowFilter,
 } from "./auditShared.tsx";
 import { useFilterParams, useOffsetParam } from "./urlState.ts";
 
@@ -118,6 +119,14 @@ export function AdminAuditPage() {
     applyFilters(draft);
   };
 
+  // From the applied filters, not the draft: what is typed and not applied goes.
+  const filterBy = (filter: RowFilter, value: string) => {
+    const next = { ...filters, [filter]: value };
+    setActorError(false);
+    setDraft(next);
+    applyFilters(next);
+  };
+
   const records = query.data?.records ?? [];
   // limit/offset paging gives no total: a full page implies there may be more.
   const hasNext = records.length === PAGE_SIZE;
@@ -182,7 +191,7 @@ export function AdminAuditPage() {
       ) : records.length === 0 ? (
         <p className="sub">{t("communitySettings.audit.empty")}</p>
       ) : (
-        <AuditTable records={records} showCommunity />
+        <AuditTable records={records} onFilter={filterBy} showCommunity />
       )}
 
       <AuditPaging

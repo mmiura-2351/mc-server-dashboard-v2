@@ -7,7 +7,7 @@
  * Community column on top.
  */
 
-import { useId } from "react";
+import { useId, useState } from "react";
 import type { components } from "../api/schema";
 import { ActionButton } from "../components/ActionControl.tsx";
 import { FieldError, fieldErrorProps } from "../components/FieldError.tsx";
@@ -204,6 +204,14 @@ export function applyAuditParams(
   }
 }
 
+// The filters a table row fills with its own value, and the ids of their inputs,
+// where focus goes then: the row can be gone from the filtered list.
+export type RowFilter = "operation" | "actor";
+const ROW_FILTER_INPUT_ID: Record<RowFilter, string> = {
+  operation: "audit-filter-operation",
+  actor: "audit-filter-actor",
+};
+
 // The operation/actor/since/until inputs shared by both views. The community
 // filter (global view only) is rendered by the caller before these. Strings come
 // from the communitySettings.audit.* dictionary, reused across both views.
@@ -222,6 +230,7 @@ export function AuditFilterFields({
       <label className="field">
         {t("communitySettings.audit.filterOperation")}
         <input
+          id={ROW_FILTER_INPUT_ID.operation}
           type="text"
           value={draft.operation}
           placeholder={t("communitySettings.audit.filterOperationPlaceholder")}
@@ -231,6 +240,7 @@ export function AuditFilterFields({
       <label className="field">
         {t("communitySettings.audit.filterActor")}
         <input
+          id={ROW_FILTER_INPUT_ID.actor}
           type="text"
           aria-label={t("communitySettings.audit.filterActor")}
           {...fieldErrorProps(actorError && actorErrorId)}
@@ -266,12 +276,14 @@ export function AuditFilterFields({
 
 // The audit-record table. The global view passes `showCommunity` to add a
 // Community column (the community-scoped view omits it: every row is the same
-// community).
+// community). `onFilter` applies a row's own value as a filter.
 export function AuditTable({
   records,
+  onFilter,
   showCommunity = false,
 }: {
   records: AuditRecordResponse[];
+  onFilter: (filter: RowFilter, value: string) => void;
   showCommunity?: boolean;
 }) {
   // Keyed per view: the global view's extra Community column shifts column
@@ -296,6 +308,7 @@ export function AuditTable({
           <AuditRow
             key={entry.id}
             entry={entry}
+            onFilter={onFilter}
             showCommunity={showCommunity}
           />
         ))}
@@ -306,11 +319,19 @@ export function AuditTable({
 
 function AuditRow({
   entry,
+  onFilter,
   showCommunity,
 }: {
   entry: AuditRecordResponse;
+  onFilter: (filter: RowFilter, value: string) => void;
   showCommunity: boolean;
 }) {
+  const [open, setOpen] = useState(false);
+  const detailsId = useId();
+  const filterBy = (filter: RowFilter, value: string) => {
+    onFilter(filter, value);
+    document.getElementById(ROW_FILTER_INPUT_ID[filter])?.focus();
+  };
   // Raw "type:id" target (type/id alone shown bare), kept verbatim for the
   // hover title; the displayed type prefix is humanized and the id is shown as
   // a resolved name when the backend supplies one, falling back to the raw id
@@ -336,20 +357,63 @@ function AuditRow({
   // The community's resolved name if available, else the raw id.
   const community = entry.community_name ?? entry.community_id;
   const targetText = rawTarget === "" ? "—" : displayTarget;
-  // `title` reveals the raw code/id on hover, so the underlying value stays
-  // discoverable after the humanization and id→name resolution. Hover-only (no
-  // keyboard affordance).
+  const time = new Date(entry.created_at).toLocaleString();
+  // `title` reveals the raw code/id on hover, which no key does. The two that
+  // the filters take are text in the details row, which the time opens.
   return (
-    <tr>
-      <td>{new Date(entry.created_at).toLocaleString()}</td>
-      {showCommunity ? (
-        <td title={entry.community_id ?? undefined}>{community ?? "—"}</td>
-      ) : null}
-      <td title={actorTitle}>{actor}</td>
-      <td title={entry.operation}>{operationLabel(entry.operation)}</td>
-      <td>{entry.outcome}</td>
-      <td title={rawTarget === "" ? undefined : rawTarget}>{targetText}</td>
-    </tr>
+    <>
+      <tr>
+        <td>
+          <button
+            type="button"
+            className="audit-details-toggle"
+            aria-expanded={open}
+            aria-controls={open ? detailsId : undefined}
+            aria-label={t("communitySettings.audit.details", { time })}
+            onClick={() => setOpen((prev) => !prev)}
+          >
+            <span aria-hidden="true">{open ? "▾" : "▸"}</span> {time}
+          </button>
+        </td>
+        {showCommunity ? (
+          <td title={entry.community_id ?? undefined}>{community ?? "—"}</td>
+        ) : null}
+        <td title={actorTitle}>{actor}</td>
+        <td title={entry.operation}>{operationLabel(entry.operation)}</td>
+        <td>{entry.outcome}</td>
+        <td title={rawTarget === "" ? undefined : rawTarget}>{targetText}</td>
+      </tr>
+      {open && (
+        <tr id={detailsId} className="audit-details">
+          <td colSpan={showCommunity ? 6 : 5}>
+            {entry.actor_id !== null && (
+              <div>
+                {t("communitySettings.audit.filterActor")}{" "}
+                <code>{entry.actor_id}</code>
+                <button
+                  type="button"
+                  className="btn sm ghost"
+                  onClick={() => filterBy("actor", entry.actor_id ?? "")}
+                >
+                  {t("communitySettings.audit.filterByActor")}
+                </button>
+              </div>
+            )}
+            <div>
+              {t("communitySettings.audit.operationCode")}{" "}
+              <code>{entry.operation}</code>
+              <button
+                type="button"
+                className="btn sm ghost"
+                onClick={() => filterBy("operation", entry.operation)}
+              >
+                {t("communitySettings.audit.filterByOperation")}
+              </button>
+            </div>
+          </td>
+        </tr>
+      )}
+    </>
   );
 }
 

@@ -241,6 +241,40 @@ describe("CommunityAuditTab", () => {
     });
   });
 
+  it("filters by an entry's actor from its row, with the keyboard", async () => {
+    const actor = "44444444-4444-4444-4444-444444444444";
+    const entry = record({ actor_id: actor, actor_username: "alice" });
+    routeGet({ records: [entry] });
+    renderPage();
+    await openAuditTab();
+
+    // Enter on a focused button is a click.
+    const press = (name: string) => {
+      const button = screen.getByRole("button", { name });
+      button.focus();
+      expect(button).toHaveFocus();
+      fireEvent.click(button);
+    };
+    await screen.findByText("alice");
+    press(
+      t("communitySettings.audit.details", {
+        time: new Date(entry.created_at).toLocaleString(),
+      }),
+    );
+    expect(screen.getByText(actor)).toBeInTheDocument();
+    press(t("communitySettings.audit.filterByActor"));
+
+    await waitFor(() =>
+      expect(auditCalls().at(-1)).toContain(`actor=${actor}`),
+    );
+    // The row can be gone from the filtered list, so focus goes to the filter.
+    const input = screen.getByLabelText(
+      t("communitySettings.audit.filterActor"),
+    );
+    expect(input).toHaveValue(actor);
+    expect(input).toHaveFocus();
+  });
+
   it("restores filters from the URL query string on load (deep link / reload)", async () => {
     routeGet({ records: [record()] });
     const ACTOR = "11111111-1111-1111-1111-111111111111";

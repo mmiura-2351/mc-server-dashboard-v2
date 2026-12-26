@@ -1469,7 +1469,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   until its answer, the input keeps the focus and takes the next line, and
   Enter and Send do nothing (#5654). A command past 1,446 UTF-8
   bytes disables Send and shows the limit beside the input (Section 2.3,
-  "Console lines").
+  "Console lines"). A command that fails has its reason in the stream view under
+  the echoed command, and in an error toast, which a screen reader announces
+  (#5890).
 - Disabled with hint when server not running.
 
 ### 6.6 Server detail — Files
@@ -1975,7 +1977,12 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   The API answers the same 404 to a caller who is out of the community, so the
   page reads `GET /communities` before it says so. When the community is no
   longer in that list, the page says "not found" instead (#5703).
-- **Audit**: filterable table (operation, actor, since/until, paging).
+- **Audit**: filterable table (operation, actor, since/until, paging). The
+  table names the actor and the operation, while their filters take the user id
+  and the operation code. A row's time is a button that opens the row's details:
+  both values as text, each with a button that applies it as the filter, beside
+  the other filters applied. Focus then goes to that filter's input. An entry of
+  the system has no actor to filter by (#5889).
 - **General**: rename (a name over 100 characters shows an inline error and
   holds Save, #4521); delete (typed confirm; admin/owner only). A delete
   refused with 409 `community_has_servers` shows "delete this community's
@@ -2066,7 +2073,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   store_not_owned` says nothing was deleted and gives the steps of
   [`STORAGE.md`](../app/STORAGE.md) Section 4.3 under their preconditions, with
   the API's `detail` under it (#3887).
-- **Audit**: global log with community filter added.
+- **Audit**: global log with community filter added. The rows open and filter
+  as on the community's Audit tab (6.10).
 
 ### 6.13 Server detail — Schedules
 

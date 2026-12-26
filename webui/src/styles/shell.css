@@ -2455,6 +2455,23 @@ button.file-empty-menu:focus-visible {
   padding: 6px 8px;
   border-bottom: 1px solid var(--border-subtle);
 }
+.audit-details-toggle {
+  padding: 0;
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.audit-details code {
+  font-family: var(--font-mono);
+  margin: 0 8px;
+  overflow-wrap: anywhere;
+}
+.audit-details div + div {
+  margin-top: 6px;
+}
 .audit .audit-paging {
   display: flex;
   gap: 8px;
