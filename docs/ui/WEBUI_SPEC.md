@@ -2211,8 +2211,10 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   Section 6.4). Its toast says the server no longer exists or the user no
   longer has access to it, rather than that a mod was not found (#5102).
   The toast of a `409 plugin_jar_missing` names every mod in its `plugins`, and
-  each one's row is marked **File missing** until the next download, or until
-  the mod is updated or removed (#5836).
+  each one's row is marked **File missing** (#5836). The marks show what the
+  last download found, not a check of the jars: they go at the next download
+  and when the user leaves the tab, and a mod's own goes when it is updated or
+  removed. A side change keeps the mark, even one that stores the jar.
 - Bedrock hint: on a Paper server, when the deployment's Bedrock gate is on
   (`/meta`'s `bedrock_enabled`, Section 2.4) and a Geyser plugin is installed, an
   inline note links to Floodgate setup.
