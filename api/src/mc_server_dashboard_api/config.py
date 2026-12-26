@@ -19,6 +19,7 @@ from pydantic import (
     ConfigDict,
     Field,
     ValidationError,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -27,6 +28,8 @@ from pydantic_settings import (
     PydanticBaseSettingsSource,
     SettingsConfigDict,
 )
+from sqlalchemy import make_url
+from sqlalchemy.exc import ArgumentError
 
 from mc_server_dashboard_api.fleet.domain.control_plane import EXPIRY_MARGIN_SECONDS
 from mc_server_dashboard_api.identity.domain.password_policy import PRESETS
@@ -306,8 +309,14 @@ class DocsSettings(_Section):
 
 
 class DatabaseSettings(_Section):
-    """Persistence (CONFIGURATION.md Section 5.2). ``url`` is a secret."""
+    """Persistence (CONFIGURATION.md Section 5.2).
 
+    ``url`` and ``password`` are secrets. Loading puts ``password`` in ``url``, which
+    is all that a connection needs.
+    """
+
+    # Declared before ``url``, whose validator reads it.
+    password: str | None = None
     url: str
     # Connection-pool sizing. The defaults are SQLAlchemy's own.
     pool_size: int = Field(default=5, gt=0)
@@ -330,6 +339,24 @@ class DatabaseSettings(_Section):
     # ``${MCD_API_DATABASE__URL}`` interpolation) passes the presence check but
     # boots an engine that cannot connect. Reject it at load.
     _nonblank_url = field_validator("url")(_require_nonblank)
+    _blank_password = field_validator("password")(_blank_to_none)
+
+    @field_validator("url")
+    @classmethod
+    def _add_password(cls, value: str, info: ValidationInfo) -> str:
+        # compose cannot percent-encode the password it is given, so it passes it
+        # apart from the URL. A password in the URL itself wins.
+        password = info.data.get("password")
+        if password is None:
+            return value
+        try:
+            url = make_url(value)
+        except ArgumentError:
+            # Not chained: its message can hold the URL.
+            raise ValueError("must be a database URL") from None
+        if url.password is None:
+            url = url.set(password=password)
+        return url.render_as_string(hide_password=False)
 
     @model_validator(mode="after")
     def _enforce_lifecycle_lock_headroom(self) -> DatabaseSettings:
@@ -1064,8 +1091,10 @@ class Settings(BaseSettings):
             relay["credential"] = _MASK
         database = self.database.model_dump()
         # The database URL carries the DB password (CONFIGURATION.md Section
-        # 5.2); mask it but keep the non-secret pool-sizing fields.
+        # 5.2); mask both but keep the non-secret pool-sizing fields.
         database["url"] = _MASK
+        if database["password"] is not None:
+            database["password"] = _MASK
         return {
             "server": self.server.model_dump(),
             "control": control,

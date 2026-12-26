@@ -11,6 +11,7 @@ from typing import cast
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import make_url
 
 from mc_server_dashboard_api.config import (
     Settings,
@@ -889,6 +890,31 @@ def test_blank_database_url_fails_fast(
 
 
 @pytest.mark.parametrize(
+    ("url", "password", "connects_with"),
+    [
+        ("postgresql+asyncpg://mcsd@db:5432/mcsd", "P@ss%41w0rd", "P@ss%41w0rd"),
+        ("postgresql+asyncpg://mcsd@db:5432/mcsd", "Ab+cd/ef==", "Ab+cd/ef=="),
+        ("postgresql+asyncpg://mcsd:own@db:5432/mcsd", "P@ss%41w0rd", "own"),
+        ("postgresql+asyncpg://mcsd@db:5432/mcsd", "", None),
+    ],
+    ids=["reserved_characters", "base64", "url_has_its_own", "blank"],
+)
+def test_database_password_reaches_the_url_as_typed(
+    monkeypatch: pytest.MonkeyPatch,
+    url: str,
+    password: str,
+    connects_with: str | None,
+) -> None:
+    monkeypatch.setenv("MCD_API_DATABASE__URL", url)
+    monkeypatch.setenv("MCD_API_DATABASE__PASSWORD", password)
+
+    connects_to = make_url(load_settings(config_file=None).database.url)
+
+    assert connects_to.password == connects_with
+    assert (connects_to.host, connects_to.port) == ("db", 5432)
+
+
+@pytest.mark.parametrize(
     ("section", "field"),
     [
         pytest.param("auth.token", "signing_key", id="token-signing-key"),
@@ -941,6 +967,7 @@ def test_relay_values_load_from_environment(monkeypatch: pytest.MonkeyPatch) -> 
 
 _SECRET_PATHS = {
     ("database", "url"),
+    ("database", "password"),
     ("control", "worker_credential"),
     ("control", "tls", "key_file"),
     ("storage", "object", "access_key"),
@@ -981,6 +1008,7 @@ def test_masked_dump_recursively_matches_settings(
     sentinels = ["hunter2pw"]
     if with_secrets:
         secrets = {
+            "MCD_API_DATABASE__PASSWORD": "database-password-sentinel",
             "MCD_API_CONTROL__WORKER_CREDENTIAL": "worker-secret-sentinel",
             "MCD_API_CONTROL__TLS__KEY_FILE": "/private/key-sentinel",
             "MCD_API_STORAGE__OBJECT__ACCESS_KEY": "access-key-sentinel",
