@@ -289,7 +289,7 @@ class ModrinthCatalog(CatalogProvider):
             if exc.response.status_code == 404:
                 raise CatalogProjectNotFoundError(url) from exc
             raise CatalogUpstreamFailedError(str(exc)) from exc
-        except httpx2.TransportError as exc:
+        except httpx2.HTTPError as exc:
             raise CatalogUpstreamFailedError(str(exc)) from exc
 
     async def _resolve_author(self, team_id: str | None) -> str | None:
@@ -370,7 +370,7 @@ class ModrinthCatalog(CatalogProvider):
             raise
         except httpx2.HTTPStatusError as exc:
             raise CatalogUpstreamFailedError(str(exc)) from exc
-        except (httpx2.TransportError, ValueError) as exc:
+        except (httpx2.HTTPError, ValueError) as exc:
             raise CatalogUpstreamFailedError(str(exc)) from exc
 
     @staticmethod
