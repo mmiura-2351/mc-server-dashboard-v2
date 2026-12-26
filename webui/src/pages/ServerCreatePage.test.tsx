@@ -1618,6 +1618,23 @@ describe("modpack tab (#4987)", () => {
     });
   });
 
+  it("moves the focus from a picked pack to its versions (#5909)", async () => {
+    renderPage(`/communities/${CID}/servers/new#modpack`);
+    fireEvent.change(
+      await screen.findByLabelText(t("serverCreate.modpack.searchLabel")),
+      { target: { value: "cobble" } },
+    );
+    const hit = await screen.findByRole("button", { name: /Cobble Pack/ });
+    act(() => hit.focus());
+    fireEvent.click(hit);
+
+    const versions = await screen.findByRole("radiogroup", {
+      name: /Cobble Pack/,
+    });
+    expect(document.body).not.toHaveFocus();
+    expect(document.activeElement).toContainElement(versions);
+  });
+
   it("announces what a search and a pack's versions came to (#5891)", async () => {
     mockApi.get.mockImplementation((path: string) =>
       path.includes("q=down")

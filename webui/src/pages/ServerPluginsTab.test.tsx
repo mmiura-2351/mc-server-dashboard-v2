@@ -930,6 +930,25 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
     expect(status).toBeInTheDocument();
   });
 
+  it("moves the focus from Retry to the plan it asked for (#5909)", async () => {
+    mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
+    mockApi.post.mockRejectedValueOnce(new ApiError(502, { reason: "x" }));
+    mockApi.post.mockResolvedValue(RESOLVE_PLAN);
+    renderTab();
+    fireEvent.click(await screen.findByText(t("plugins.resolve.action")));
+    const retry = await screen.findByRole("button", {
+      name: t("plugins.resolve.retry"),
+    });
+    act(() => retry.focus());
+    fireEvent.click(retry);
+
+    const heading = await screen.findByRole("heading", {
+      name: t("plugins.resolve.importsHeading"),
+    });
+    expect(document.body).not.toHaveFocus();
+    expect(document.activeElement).toContainElement(heading);
+  });
+
   it("refetches the list after an apply a storage outage stopped (#3317)", async () => {
     // The apply installed the dep, then met the outage: the list the API
     // serves afterwards holds the dep it installed.

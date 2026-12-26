@@ -88,6 +88,14 @@ export function ModpackForm({ communityId }: { communityId: string }) {
   const [nameError, setNameError] = useState<string | undefined>();
   const nameOk = nameFits(name);
 
+  // A search result goes as soon as it is picked. What shows the pack's
+  // versions in its place takes the focus from it, and stays.
+  const packRef = useRef<HTMLDivElement>(null);
+  const pickProject = (picked: string) => {
+    packRef.current?.focus();
+    setProjectId(picked);
+  };
+
   const pick: Pick | null =
     source === "search"
       ? projectId !== null && versionId !== null
@@ -226,25 +234,27 @@ export function ModpackForm({ communityId }: { communityId: string }) {
       </div>
 
       {source === "search" ? (
-        projectId === null ? (
-          <ModpackSearch
-            communityId={communityId}
-            input={searchInput}
-            setInput={setSearchInput}
-            onSelect={setProjectId}
-          />
-        ) : (
-          <ModpackVersions
-            communityId={communityId}
-            projectId={projectId}
-            versionId={versionId}
-            onPick={setVersionId}
-            onBack={() => {
-              setProjectId(null);
-              setVersionId(null);
-            }}
-          />
-        )
+        <div ref={packRef} tabIndex={-1}>
+          {projectId === null ? (
+            <ModpackSearch
+              communityId={communityId}
+              input={searchInput}
+              setInput={setSearchInput}
+              onSelect={pickProject}
+            />
+          ) : (
+            <ModpackVersions
+              communityId={communityId}
+              projectId={projectId}
+              versionId={versionId}
+              onPick={setVersionId}
+              onBack={() => {
+                setProjectId(null);
+                setVersionId(null);
+              }}
+            />
+          )}
+        </div>
       ) : (
         <div className="field">
           <label htmlFor="modpack-file">
