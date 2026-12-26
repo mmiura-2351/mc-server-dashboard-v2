@@ -765,6 +765,48 @@ describe("ServerPluginsTab .mrpack download (#4990)", () => {
   });
 });
 
+describe("ServerPluginsTab client-modpack download with jars missing (#5836)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it.each(["Download client modpack", "Download .mrpack"])(
+    "%s names every mod whose jar is missing, and marks its row",
+    async (label) => {
+      mockDownload.downloadFile.mockRejectedValue(
+        new ApiError(409, {
+          reason: "plugin_jar_missing",
+          plugins: [
+            { id: "p1", display_name: "Sodium" },
+            { id: "p3", display_name: "{noun} $& Menu" },
+          ],
+        }),
+      );
+      mockGets({
+        plugins: [
+          plugin({ side: "client" }),
+          plugin({ id: "p2", display_name: "Lithium", side: "client" }),
+          plugin({ id: "p3", display_name: "{noun} $& Menu", side: "client" }),
+        ],
+        validation: EMPTY_VALIDATION,
+      });
+      renderTab();
+      fireEvent.click(await screen.findByText(label));
+
+      expect(
+        await screen.findByText(/Sodium, \{noun\} \$& Menu/),
+      ).toHaveTextContent(/stored file is missing.*Remove each/);
+      const marked = screen.getAllByText(t("plugins.jarMissing"));
+      expect(
+        marked.map((mark) => mark.closest("td")?.querySelector("strong")),
+      ).toEqual([
+        screen.getByText("Sodium"),
+        screen.getByText("{noun} $& Menu", { selector: "strong" }),
+      ]);
+    },
+  );
+});
+
 describe("ServerPluginsTab client-modpack download that answers 404 (#5102)", () => {
   beforeEach(() => {
     vi.clearAllMocks();

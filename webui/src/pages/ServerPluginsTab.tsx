@@ -158,6 +158,11 @@ export function ServerPluginsTab({
   const [removeTarget, setRemoveTarget] = useState<PluginResponse | null>(null);
   const [browseOpen, setBrowseOpen] = useState(false);
   const [resolveOpen, setResolveOpen] = useState(false);
+  // The rows whose jars the last client-mods download found missing. A row
+  // installed again has a new id, so only an update takes one out.
+  const [missingJars, setMissingJars] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
 
   const canRead = can("plugin:read", { serverId });
   const canManage = can("plugin:manage", { serverId });
@@ -347,7 +352,10 @@ export function ServerPluginsTab({
         ),
         { body: JSON.stringify({ version_id: versionId }) },
       ),
-    onSuccess: () => {
+    onSuccess: (_data, { plugin }) => {
+      setMissingJars(
+        (ids) => new Set([...ids].filter((id) => id !== plugin.id)),
+      );
       showToast(tn("plugins.updated"), "success");
       refresh();
     },
@@ -387,8 +395,22 @@ export function ServerPluginsTab({
       );
       return;
     }
+    if (error instanceof ApiError && error.plugins !== undefined) {
+      const { plugins } = error;
+      setMissingJars(new Set(plugins.map((plugin) => plugin.id)));
+      showToast(
+        // The nouns first, and the names through a function: a name may hold a
+        // placeholder or a `$` pattern.
+        tn("plugins.error.jarsMissing").replace("{names}", () =>
+          plugins.map((plugin) => plugin.display_name).join(", "),
+        ),
+        "error",
+      );
+      return;
+    }
     showError(error, "download");
   };
+  const onModpackMutate = () => setMissingJars(new Set());
 
   const downloadModpackMutation = useMutation({
     mutationFn: () =>
@@ -399,6 +421,7 @@ export function ServerPluginsTab({
         ),
         "mods.zip",
       ),
+    onMutate: onModpackMutate,
     onError: onModpackError,
   });
 
@@ -412,6 +435,7 @@ export function ServerPluginsTab({
         ),
         `${server.name}.mrpack`,
       ),
+    onMutate: onModpackMutate,
     onError: onModpackError,
   });
 
@@ -613,6 +637,7 @@ export function ServerPluginsTab({
                   <PluginRow
                     key={plugin.id}
                     plugin={plugin}
+                    jarMissing={missingJars.has(plugin.id)}
                     hasUpdate={hasUpdate}
                     updateVersion={update?.latest_version ?? null}
                     canManage={canManage}
@@ -710,6 +735,7 @@ export function ServerPluginsTab({
 
 function PluginRow({
   plugin,
+  jarMissing,
   hasUpdate,
   updateVersion,
   canManage,
@@ -726,6 +752,7 @@ function PluginRow({
   onSetSide,
 }: {
   plugin: PluginResponse;
+  jarMissing: boolean;
   hasUpdate: boolean;
   updateVersion: components["schemas"]["CatalogVersionItem"] | null;
   canManage: boolean;
@@ -748,6 +775,11 @@ function PluginRow({
       <tr>
         <td>
           <strong>{plugin.display_name}</strong>
+          {jarMissing && (
+            <span className="pill crashed plugins-update-badge">
+              {t("plugins.jarMissing")}
+            </span>
+          )}
           {hasUpdate && updateVersion !== null && (
             <span className="pill plugins-update-badge">
               {t("plugins.updateAvailable")}

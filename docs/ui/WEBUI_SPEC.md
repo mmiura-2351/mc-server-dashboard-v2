@@ -875,7 +875,8 @@ refuses is the same `422` with the rule's reason (`path_too_deep`,
 cache (a garbage-collection race or an external deletion). Wherever a route
 needs that jar it answers **409 `plugin_jar_missing`**: the client-mods
 downloads, `mods.zip` and the `.mrpack` (for any jar each reads from the
-cache, before the headers — nothing changes), and enable /
+cache, before the headers — nothing changes; a `plugins` member lists every
+plugin whose jar is missing, as `{id, display_name}`, #5836), and enable /
 disable / side when the working set has no file for the plugin and has to be
 rebuilt from the cache. A side change to `client` never makes a jar go missing: a jar the cache does
 not hold is stored there before its file is removed, and a store that cannot
@@ -2209,6 +2210,11 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   a member of its community, without telling them apart (REQUIREMENTS.md
   Section 6.4). Its toast says the server no longer exists or the user no
   longer has access to it, rather than that a mod was not found (#5102).
+  The toast of a `409 plugin_jar_missing` names every mod in its `plugins`, and
+  each one's row is marked **File missing** (#5836). The marks show what the
+  last download found, not a check of the jars: they go at the next download
+  and when the user leaves the tab, and a mod's own goes when it is updated or
+  removed. A side change keeps the mark, even one that stores the jar.
 - Bedrock hint: on a Paper server, when the deployment's Bedrock gate is on
   (`/meta`'s `bedrock_enabled`, Section 2.4) and a Geyser plugin is installed, an
   inline note links to Floodgate setup.

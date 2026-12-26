@@ -19,7 +19,7 @@ from mc_server_dashboard_api.servers.application.client_modpack_zip import (
     _unique_name,
     stream_client_modpack,
 )
-from mc_server_dashboard_api.servers.domain.errors import PluginCacheBlobNotFoundError
+from mc_server_dashboard_api.servers.domain.errors import PluginJarsMissingError
 from mc_server_dashboard_api.servers.domain.plugin import (
     LoaderType,
     PluginId,
@@ -100,7 +100,7 @@ async def test_a_jar_the_cache_lacks_fails_the_zip_before_its_first_byte(
         _plugin(filename="missing.jar", sha256=missing),
     ]
 
-    with pytest.raises(PluginCacheBlobNotFoundError):
+    with pytest.raises(PluginJarsMissingError):
         await anext(stream_client_modpack(cache, plugins))
 
 
