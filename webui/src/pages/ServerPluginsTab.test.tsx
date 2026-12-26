@@ -615,6 +615,23 @@ describe("ServerPluginsTab side + client modpack (issue #1308)", () => {
     expect(select.value).toBe("client");
   });
 
+  it("keeps the focus on the side control, held while it is sent (#5874)", async () => {
+    mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
+    mockApi.post.mockReturnValue(new Promise(() => {}));
+    renderTab();
+    const side = await screen.findByLabelText(t("plugins.side.label"));
+
+    act(() => side.focus());
+    fireEvent.change(side, { target: { value: "server" } });
+    await waitFor(() => expect(side).toHaveAttribute("aria-disabled", "true"));
+    // The browser takes the focus off a natively disabled control.
+    expect(side).toBeEnabled();
+    // Each opens the list or changes the value, unless it is prevented.
+    expect(fireEvent.mouseDown(side)).toBe(false);
+    expect(fireEvent.keyDown(side, { key: "ArrowDown" })).toBe(false);
+    expect(fireEvent.keyDown(side, { key: "Tab" })).toBe(true);
+  });
+
   it("posts the side override on change", async () => {
     mockApi.post.mockResolvedValue({});
     mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });

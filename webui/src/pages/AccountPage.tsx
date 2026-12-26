@@ -5,6 +5,7 @@ import { trimAsApi } from "../api/limits.ts";
 import type { components } from "../api/schema";
 import { useSession } from "../auth/SessionProvider.tsx";
 import { useCurrentUser } from "../auth/useCurrentUser.ts";
+import { ActionButton } from "../components/ActionControl.tsx";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
 import { PasswordInput } from "../components/PasswordInput.tsx";
 import { useToast } from "../components/Toast.tsx";
@@ -113,7 +114,7 @@ function Loaded({
           <div className="sub">{t("account.subtitle")}</div>
         </div>
         <div className="actions">
-          <button
+          <ActionButton
             type="button"
             className="btn"
             disabled={signingOut}
@@ -123,7 +124,7 @@ function Loaded({
             }}
           >
             {t("account.signOut")}
-          </button>
+          </ActionButton>
         </div>
       </div>
 
@@ -218,13 +219,13 @@ function ProfileSection({ user, showToast, onSaved }: ProfileSectionProps) {
         </label>
       </div>
       {fieldError !== null && <p className="field-error">{fieldError}</p>}
-      <button
+      <ActionButton
         type="submit"
         className="btn primary"
         disabled={mutation.isPending}
       >
         {t("account.profile.save")}
-      </button>
+      </ActionButton>
     </form>
   );
 }
@@ -346,13 +347,13 @@ function PasswordSection({
       </div>
       <p className="field-hint">{t("account.password.hint")}</p>
       {error !== null && <p className="field-error">{error}</p>}
-      <button
+      <ActionButton
         type="submit"
         className="btn primary"
         disabled={mutation.isPending}
       >
         {t("account.password.change")}
-      </button>
+      </ActionButton>
     </form>
   );
 }

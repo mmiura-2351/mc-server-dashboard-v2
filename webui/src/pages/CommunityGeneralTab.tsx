@@ -5,6 +5,7 @@ import { ApiError, api } from "../api/client.ts";
 import { MAX_NAME_LENGTH, nameFits } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
+import { ActionButton } from "../components/ActionControl.tsx";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { type TranslationKey, t } from "../i18n/index.ts";
@@ -131,7 +132,7 @@ export function CommunityGeneralTab({
             </span>
           )}
         </label>
-        <button
+        <ActionButton
           type="button"
           className="btn primary"
           disabled={
@@ -143,7 +144,7 @@ export function CommunityGeneralTab({
           onClick={() => rename.mutate()}
         >
           {t("communitySettings.general.save")}
-        </button>
+        </ActionButton>
       </div>
 
       {canDelete && (

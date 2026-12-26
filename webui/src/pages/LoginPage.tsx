@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { ApiError, api } from "../api/client.ts";
 import { useSession } from "../auth/SessionProvider.tsx";
 import { accessTokenFromBody } from "../auth/session.ts";
+import { ActionButton } from "../components/ActionControl.tsx";
 import { PasswordInput } from "../components/PasswordInput.tsx";
 import { t } from "../i18n/index.ts";
 import { postLoginPath, safeNextPath } from "../routes.ts";
@@ -99,13 +100,13 @@ export function LoginPage() {
             </div>
           ) : null}
         </div>
-        <button
+        <ActionButton
           type="submit"
           className="btn primary auth-submit"
           disabled={submitting}
         >
           {submitting ? t("login.submitting") : t("login.submit")}
-        </button>
+        </ActionButton>
         <div className="alt">
           <Link to="/register">{t("auth.toRegister")}</Link>
         </div>

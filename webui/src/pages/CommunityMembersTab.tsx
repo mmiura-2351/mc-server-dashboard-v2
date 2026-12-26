@@ -5,6 +5,7 @@ import { membersKeys, rolesKeys } from "../api/communityQueryKeys.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
 import { useCurrentUser } from "../auth/useCurrentUser.ts";
+import { ActionButton } from "../components/ActionControl.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { SimpleConfirmDialog } from "../components/SimpleConfirmDialog.tsx";
 import { useToast } from "../components/Toast.tsx";
@@ -323,7 +324,7 @@ function MemberRow({
             <span className="chip" key={role.id}>
               {role.name}
               {canManageRoles && (
-                <button
+                <ActionButton
                   type="button"
                   className="chip-x"
                   aria-label={`${t("communitySettings.members.unassignRole")}: ${role.name}`}
@@ -336,13 +337,13 @@ function MemberRow({
                   }
                 >
                   ×
-                </button>
+                </ActionButton>
               )}
             </span>
           ))}
           {canManageRoles && (
             <span className="chip-assign">
-              <button
+              <ActionButton
                 type="button"
                 className="btn sm ghost"
                 aria-label={t("communitySettings.members.assignRole")}
@@ -350,11 +351,11 @@ function MemberRow({
                 onClick={() => setPicks((p) => (p === null ? new Map() : null))}
               >
                 +
-              </button>
+              </ActionButton>
               {picks !== null && (
                 <span className="chip-menu" role="menu">
                   {roles.map((role) => (
-                    <button
+                    <ActionButton
                       key={role.id}
                       type="button"
                       role="menuitemcheckbox"
@@ -367,9 +368,9 @@ function MemberRow({
                     >
                       {picked(role.id) && <span aria-hidden="true">✓ </span>}
                       {role.name}
-                    </button>
+                    </ActionButton>
                   ))}
-                  <button
+                  <ActionButton
                     type="button"
                     role="menuitem"
                     className="btn sm primary"
@@ -377,7 +378,7 @@ function MemberRow({
                     onClick={apply}
                   >
                     {t("communitySettings.members.applyRoles")}
-                  </button>
+                  </ActionButton>
                 </span>
               )}
             </span>

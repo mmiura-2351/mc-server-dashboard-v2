@@ -235,6 +235,36 @@ describe("ServerSchedulesTab table", () => {
   });
 });
 
+describe("ServerSchedulesTab enabled toggle", () => {
+  it("keeps the focus and ignores a second press while it is sent (#5874)", async () => {
+    routeGet();
+    let answer!: (value: unknown) => void;
+    mockApi.patch.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    renderTab(canFor(ALL_CODES));
+    const toggle = await screen.findByLabelText(
+      t("schedules.enabledLabel", { name: "nightly backup" }),
+    );
+
+    act(() => toggle.focus());
+    fireEvent.click(toggle);
+    await waitFor(() =>
+      expect(toggle).toHaveAttribute("aria-disabled", "true"),
+    );
+    // The browser takes the focus off a natively disabled control.
+    expect(toggle).toBeEnabled();
+    fireEvent.click(toggle);
+    expect(mockApi.patch).toHaveBeenCalledTimes(1);
+
+    await act(async () => answer(schedule({ enabled: false })));
+    await waitFor(() => expect(toggle).not.toHaveAttribute("aria-disabled"));
+    expect(toggle).toHaveFocus();
+  });
+});
+
 describe("ServerSchedulesTab permissions", () => {
   it("denies the read-only message without schedule:read", () => {
     renderTab(canFor([]));

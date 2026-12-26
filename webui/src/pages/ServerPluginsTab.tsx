@@ -25,6 +25,7 @@ import {
   pluginValidationKey,
 } from "../api/pluginQueryKeys.ts";
 import type { components } from "../api/schema";
+import { ActionButton, ActionSelect } from "../components/ActionControl.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { SimpleConfirmDialog } from "../components/SimpleConfirmDialog.tsx";
 import { useToast } from "../components/Toast.tsx";
@@ -540,14 +541,14 @@ export function ServerPluginsTab({
         <div className="plugins-toolbar">
           {canManage && (
             <>
-              <button
+              <ActionButton
                 type="button"
                 className="btn primary"
                 disabled={busy || !serverAtRest}
                 onClick={() => fileInput.current?.click()}
               >
                 {t("plugins.install")}
-              </button>
+              </ActionButton>
               <input
                 ref={fileInput}
                 type="file"
@@ -560,26 +561,26 @@ export function ServerPluginsTab({
                   e.target.value = "";
                 }}
               />
-              <button
+              <ActionButton
                 type="button"
                 className="btn"
                 disabled={busy || !serverAtRest}
                 onClick={() => setBrowseOpen(true)}
               >
                 {t("plugins.browse")}
-              </button>
-              <button
+              </ActionButton>
+              <ActionButton
                 type="button"
                 className="btn"
                 disabled={busy || !serverAtRest}
                 onClick={() => setResolveOpen(true)}
               >
                 {t("plugins.resolve.action")}
-              </button>
+              </ActionButton>
             </>
           )}
           {hasClientMods && showSide && (
-            <button
+            <ActionButton
               type="button"
               className="btn"
               style={{ marginLeft: "auto" }}
@@ -587,17 +588,17 @@ export function ServerPluginsTab({
               onClick={() => downloadModpackMutation.mutate()}
             >
               {t("plugins.downloadClientModpack")}
-            </button>
+            </ActionButton>
           )}
           {showMrpack && (
-            <button
+            <ActionButton
               type="button"
               className="btn"
               disabled={downloadMrpackMutation.isPending}
               onClick={() => downloadMrpackMutation.mutate()}
             >
               {t("plugins.downloadMrpack")}
-            </button>
+            </ActionButton>
           )}
         </div>
       )}
@@ -794,7 +795,7 @@ function PluginRow({
         {showSide && (
           <td>
             {canManage ? (
-              <select
+              <ActionSelect
                 className="plugins-side-select"
                 aria-label={t("plugins.side.label")}
                 value={plugin.side}
@@ -804,7 +805,7 @@ function PluginRow({
                 <option value="both">{t("plugins.side.both")}</option>
                 <option value="server">{t("plugins.side.server")}</option>
                 <option value="client">{t("plugins.side.client")}</option>
-              </select>
+              </ActionSelect>
             ) : (
               <span className="badge">{sideLabel(plugin.side)}</span>
             )}
@@ -822,39 +823,39 @@ function PluginRow({
         </td>
         {canManage && (
           <td className="row-actions">
-            <button
+            <ActionButton
               type="button"
               className="btn sm"
               disabled={busy || !serverAtRest}
               onClick={plugin.enabled ? onDisable : onEnable}
             >
               {plugin.enabled ? t("plugins.disable") : t("plugins.enable")}
-            </button>
+            </ActionButton>
             {/* The Update button only renders when an update is available. Render
                 an inert, hidden placeholder of the same width otherwise so the
                 following actions stay column-aligned across rows. */}
             {hasUpdate && updateVersion !== null ? (
-              <button
+              <ActionButton
                 type="button"
                 className="btn sm"
                 disabled={busy || !serverAtRest}
                 onClick={() => onUpdate(updateVersion.version_id)}
               >
                 {t("plugins.update")}
-              </button>
+              </ActionButton>
             ) : (
               <span className="btn sm row-actions-spacer" aria-hidden>
                 {t("plugins.update")}
               </span>
             )}
-            <button
+            <ActionButton
               type="button"
               className="btn sm danger"
               disabled={busy || !serverAtRest}
               onClick={onRemove}
             >
               {t("plugins.remove")}
-            </button>
+            </ActionButton>
             {/* The Dependencies button only applies to Modrinth plugins. Render
                 an inert, hidden placeholder of the same width otherwise so the
                 Disable/Remove buttons stay column-aligned across rows. */}

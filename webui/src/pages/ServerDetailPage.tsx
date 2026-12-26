@@ -26,6 +26,7 @@ import {
 } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
+import { ActionButton } from "../components/ActionControl.tsx";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
 import { isComposing } from "../components/isComposing.ts";
 import { Modal, topmostDialog } from "../components/Modal.tsx";
@@ -834,7 +835,7 @@ function Controls({
           )}
         {can("server:start", { serverId: server.id }) &&
           startRefused !== "invalid_transition" && (
-            <button
+            <ActionButton
               type="button"
               className="btn success"
               disabled={pending || startRefused !== null}
@@ -846,7 +847,7 @@ function Controls({
                   ? "serverDetail.startCrashed"
                   : "serverDetail.start",
               )}
-            </button>
+            </ActionButton>
           )}
         {can("server:stop", { serverId: server.id }) &&
           actionApplies("stop", state, desired, assigned) && (
@@ -875,17 +876,17 @@ function Controls({
           )}
         {can("server:restart", { serverId: server.id }) &&
           actionApplies("restart", state, desired, assigned) && (
-            <button
+            <ActionButton
               type="button"
               className="btn"
               disabled={pending}
               onClick={() => lifecycle.mutate({ action: "restart" })}
             >
               {t("serverDetail.restart")}
-            </button>
+            </ActionButton>
           )}
         {can("file:read", { serverId: server.id }) && (
-          <button
+          <ActionButton
             type="button"
             className="btn"
             disabled={
@@ -902,7 +903,7 @@ function Controls({
             onClick={() => exportMutation.mutate()}
           >
             {t("serverDetail.export")}
-          </button>
+          </ActionButton>
         )}
       </div>
       <Modal
@@ -974,14 +975,14 @@ function ReleaseControl({
 
   return (
     <>
-      <button
+      <ActionButton
         type="button"
         className="btn danger"
         disabled={disabled}
         onClick={() => setOpen(true)}
       >
         {t("serverDetail.release.button")}
-      </button>
+      </ActionButton>
       <Modal
         open={open}
         title={t("serverDetail.release.dialogTitle")}
@@ -1179,7 +1180,7 @@ function StopControl({
 
   return (
     <span className="stop-control" ref={ref}>
-      <button
+      <ActionButton
         ref={triggerRef}
         type="button"
         className="btn"
@@ -1193,7 +1194,7 @@ function StopControl({
         aria-expanded={open}
       >
         {t("serverDetail.stop")} ▾
-      </button>
+      </ActionButton>
       {open && (
         <span className="stop-menu" role="menu">
           {menu.map((item, i) => (
@@ -1679,7 +1680,7 @@ function Console({
             onChange={(e) => setCommand(e.target.value)}
             onKeyDown={onKeyDown}
           />
-          <button
+          <ActionButton
             type="button"
             className="btn primary"
             disabled={
@@ -1691,7 +1692,7 @@ function Console({
             onClick={submit}
           >
             {t("serverDetail.console.send")}
-          </button>
+          </ActionButton>
         </div>
       )}
       {canCommand && commandTooLong && (
@@ -2378,7 +2379,7 @@ function Settings({
             {t(serverAssignedKey(refusal))}
           </p>
         )}
-        <button
+        <ActionButton
           type="button"
           className="btn primary"
           disabled={
@@ -2394,7 +2395,7 @@ function Settings({
           onClick={() => save.mutate()}
         >
           {t("serverDetail.settings.save")}
-        </button>
+        </ActionButton>
       </div>
 
       <ServerResourcePackSection
@@ -2422,7 +2423,7 @@ function Settings({
                 </div>
               )}
             </div>
-            <button
+            <ActionButton
               type="button"
               className="btn"
               disabled={
@@ -2440,7 +2441,7 @@ function Settings({
               onClick={() => exportMutation.mutate()}
             >
               {t("serverDetail.danger.exportButton")}
-            </button>
+            </ActionButton>
           </div>
         )}
         {canDelete && (

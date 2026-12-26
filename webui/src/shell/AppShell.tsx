@@ -4,6 +4,7 @@ import { Link, NavLink, Outlet, useNavigate } from "react-router";
 import { api } from "../api/client.ts";
 import type { components } from "../api/schema";
 import { useCurrentUser } from "../auth/useCurrentUser.ts";
+import { ActionButton } from "../components/ActionControl.tsx";
 import {
   getLanguage,
   type Language,
@@ -82,13 +83,13 @@ function CommunitySwitcher() {
     return (
       <div className="community-switcher" role="alert">
         {t("shell.communitiesError")}{" "}
-        <button
+        <ActionButton
           type="button"
           onClick={refetchCommunities}
           disabled={communitiesFetching}
         >
           {t("shell.communitiesRetry")}
-        </button>
+        </ActionButton>
       </div>
     );
   }

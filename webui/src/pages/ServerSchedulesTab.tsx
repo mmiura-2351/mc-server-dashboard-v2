@@ -35,6 +35,7 @@ import { apiPath } from "../api/path.ts";
 import { schedulesKey } from "../api/scheduleQueryKeys.ts";
 import type { components } from "../api/schema";
 import { fieldErrorsFromValidation } from "../api/validationErrors.ts";
+import { ActionCheckbox } from "../components/ActionControl.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { ResizableTable } from "../components/ResizableColumns.tsx";
 import { useToast } from "../components/Toast.tsx";
@@ -457,8 +458,7 @@ export function ServerSchedulesTab({
                     <td>{humanizeCadence(schedule)}</td>
                     <td>{schedule.timezone}</td>
                     <td>
-                      <input
-                        type="checkbox"
+                      <ActionCheckbox
                         checked={schedule.enabled}
                         disabled={!canWrite || toggle.isPending}
                         aria-label={t("schedules.enabledLabel", {

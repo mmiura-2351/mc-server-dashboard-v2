@@ -5,6 +5,7 @@ import { trimAsApi } from "../api/limits.ts";
 import { fieldErrorsFromValidation } from "../api/validationErrors.ts";
 import { useSession } from "../auth/SessionProvider.tsx";
 import { accessTokenFromBody } from "../auth/session.ts";
+import { ActionButton } from "../components/ActionControl.tsx";
 import { PasswordInput } from "../components/PasswordInput.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { type TranslationKey, t } from "../i18n/index.ts";
@@ -245,13 +246,13 @@ export function RegisterPage() {
             required
           />
         </div>
-        <button
+        <ActionButton
           type="submit"
           className="btn primary auth-submit"
           disabled={submitting}
         >
           {submitting ? t("register.submitting") : t("register.submit")}
-        </button>
+        </ActionButton>
         <div className="alt">
           <Link to="/login">{t("auth.toLogin")}</Link>
         </div>

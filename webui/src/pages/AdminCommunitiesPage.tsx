@@ -14,6 +14,7 @@ import { ApiError, api } from "../api/client.ts";
 import { MAX_NAME_LENGTH, nameFits } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
+import { ActionButton } from "../components/ActionControl.tsx";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { ResizableTable } from "../components/ResizableColumns.tsx";
@@ -166,14 +167,14 @@ export function AdminCommunitiesPage() {
       )}
 
       <div className="users-paging">
-        <button
+        <ActionButton
           type="button"
           className="btn sm ghost"
           disabled={offset === 0 || communities.isFetching}
           onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
         >
           {t("admin.communities.prev")}
-        </button>
+        </ActionButton>
         <span className="sub">
           {t("admin.communities.range", {
             from: rangeFrom,
@@ -181,14 +182,14 @@ export function AdminCommunitiesPage() {
             total,
           })}
         </span>
-        <button
+        <ActionButton
           type="button"
           className="btn sm ghost"
           disabled={!hasNext || communities.isFetching}
           onClick={() => setOffset(offset + PAGE_SIZE)}
         >
           {t("admin.communities.next")}
-        </button>
+        </ActionButton>
       </div>
 
       {provisionOpen && (
@@ -267,7 +268,7 @@ function CommunityTable({
                     {t("admin.communities.servers")}
                   </button>
                 )}
-                <button
+                <ActionButton
                   type="button"
                   className="btn sm danger"
                   disabled={pending || c.server_count > 0}
@@ -277,7 +278,7 @@ function CommunityTable({
                   onClick={() => onDelete(c)}
                 >
                   {t("admin.communities.delete")}
-                </button>
+                </ActionButton>
                 {c.server_count > 0 && (
                   <div className="field-hint" id={deleteHeldId(c.id)}>
                     {t("admin.communities.deleteNeedsEmpty")}
@@ -530,15 +531,15 @@ function AdminServerRow({
         )}
       </td>
       <td className="row-actions">
-        <button
+        <ActionButton
           type="button"
           className="btn sm"
           disabled={stop.isPending || !stopApplies}
           onClick={() => stop.mutate()}
         >
           {t("dashboard.stop")}
-        </button>
-        <button
+        </ActionButton>
+        <ActionButton
           type="button"
           className="btn sm danger"
           disabled={deletePending || stop.isPending || deleteHeld}
@@ -546,16 +547,16 @@ function AdminServerRow({
           onClick={() => onDelete(server)}
         >
           {t("serverDetail.delete")}
-        </button>
+        </ActionButton>
         {tornWorker !== null && (
-          <button
+          <ActionButton
             type="button"
             className="btn sm"
             disabled={clearTorn.isPending}
             onClick={() => clearTorn.mutate()}
           >
             {t("admin.communities.tornClear")}
-          </button>
+          </ActionButton>
         )}
         {deleteHeld && (
           <div className="field-hint" id={deleteHeldReasonId}>

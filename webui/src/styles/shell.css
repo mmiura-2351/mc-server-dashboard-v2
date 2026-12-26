@@ -293,7 +293,8 @@ select.community-switcher {
 .btn.ghost {
   background: transparent;
 }
-.btn:disabled {
+.btn:disabled,
+.btn[aria-disabled="true"] {
   opacity: 0.45;
   cursor: not-allowed;
 }
@@ -623,7 +624,7 @@ body.col-resizing {
   border-color: rgba(63, 207, 110, 0.4);
   color: var(--green);
 }
-.btn.success:hover:not(:disabled) {
+.btn.success:hover:not(:disabled):not([aria-disabled="true"]) {
   border-color: var(--green);
 }
 
@@ -1810,7 +1811,8 @@ table.data.schedules-runs td {
   outline: none;
   border-color: var(--accent);
 }
-.plugins-side-select:disabled {
+.plugins-side-select:disabled,
+.plugins-side-select[aria-disabled="true"] {
   opacity: 0.6;
 }
 .plugins-table .btn.ghost.active {
@@ -2788,10 +2790,11 @@ button.file-empty-menu:focus-visible {
   font-weight: 700;
   line-height: 1;
 }
-.chip-x:hover:not(:disabled) {
+.chip-x:hover:not(:disabled):not([aria-disabled="true"]) {
   color: var(--red);
 }
-.chip-x:disabled {
+.chip-x:disabled,
+.chip-x[aria-disabled="true"] {
   cursor: default;
   opacity: 0.5;
 }

@@ -11,6 +11,7 @@ import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
 import { fieldErrorsFromValidation } from "../api/validationErrors.ts";
 import { useCurrentUser } from "../auth/useCurrentUser.ts";
+import { ActionButton } from "../components/ActionControl.tsx";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { PasswordInput } from "../components/PasswordInput.tsx";
@@ -271,14 +272,14 @@ export function AdminUsersPage() {
       )}
 
       <div className="users-paging">
-        <button
+        <ActionButton
           type="button"
           className="btn sm ghost"
           disabled={offset === 0 || usersQuery.isFetching}
           onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
         >
           {t("admin.users.prev")}
-        </button>
+        </ActionButton>
         <span className="sub">
           {t("admin.users.range", {
             from: rangeFrom,
@@ -286,14 +287,14 @@ export function AdminUsersPage() {
             total,
           })}
         </span>
-        <button
+        <ActionButton
           type="button"
           className="btn sm ghost"
           disabled={!hasNext || usersQuery.isFetching}
           onClick={() => setOffset(offset + PAGE_SIZE)}
         >
           {t("admin.users.next")}
-        </button>
+        </ActionButton>
       </div>
 
       {createOpen && (
@@ -393,7 +394,7 @@ function UserRow({
       </td>
       <td className="num">{new Date(user.created_at).toLocaleDateString()}</td>
       <td className="row-actions">
-        <button
+        <ActionButton
           type="button"
           className="btn sm"
           disabled={pending}
@@ -402,12 +403,12 @@ function UserRow({
           {user.is_platform_admin
             ? t("admin.users.revokeAdmin")
             : t("admin.users.makeAdmin")}
-        </button>
+        </ActionButton>
         {/* The API refuses these for your own account (409 self_target); a
             signed-in account is active, so it has no reactivate either. */}
         {isSelf ? null : (
           <>
-            <button
+            <ActionButton
               type="button"
               className="btn sm"
               disabled={pending}
@@ -416,15 +417,15 @@ function UserRow({
               {user.active
                 ? t("admin.users.deactivate")
                 : t("admin.users.reactivate")}
-            </button>
-            <button
+            </ActionButton>
+            <ActionButton
               type="button"
               className="btn sm danger"
               disabled={pending}
               onClick={onDelete}
             >
               {t("admin.users.delete")}
-            </button>
+            </ActionButton>
           </>
         )}
       </td>

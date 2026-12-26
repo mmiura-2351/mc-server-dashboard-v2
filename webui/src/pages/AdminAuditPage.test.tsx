@@ -1,4 +1,10 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearAccessToken } from "../auth/tokenStore.ts";
 import { t } from "../i18n/index.ts";
@@ -402,6 +408,35 @@ describe("AdminAuditPage", () => {
     await waitFor(() =>
       expect(auditCalls().at(-1)).not.toContain("community="),
     );
+  });
+
+  it("keeps the focus on Next, ignoring it while a page loads (#5874)", async () => {
+    signedInAs(
+      ADMIN,
+      Array.from({ length: 50 }, (_, i) => record({ id: `a${i}` })),
+    );
+    renderApp({ path: "/admin/audit" });
+    const next = await screen.findByRole("button", {
+      name: t("communitySettings.audit.next"),
+    });
+    await waitFor(() => expect(next).toBeEnabled());
+
+    act(() => next.focus());
+    for (const offset of ["50", "100", "150"]) {
+      fireEvent.click(next);
+      // The browser takes the focus off a natively disabled control.
+      expect(next).toHaveAttribute("aria-disabled", "true");
+      expect(next).toBeEnabled();
+      fireEvent.click(next);
+      await waitFor(() => expect(next).not.toHaveAttribute("aria-disabled"));
+      const url = new URL(auditCalls().at(-1) as string, "http://x");
+      expect(url.searchParams.get("offset")).toBe(offset);
+    }
+    expect(next).toHaveFocus();
+    // Once the focus leaves it, it is natively disabled like any other.
+    fireEvent.click(next);
+    act(() => next.blur());
+    expect(next).toBeDisabled();
   });
 
   it("pages forward with an increased offset", async () => {

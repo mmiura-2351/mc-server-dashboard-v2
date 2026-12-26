@@ -311,6 +311,23 @@ function relatedIsOutside(
   );
 }
 
+// Scrolls the stack alone, and only as far as it takes to show `node`. Chromium
+// makes the target of `scrollIntoView` the place the next Tab goes on from, so
+// that would move the user from where they were to the toast.
+function scrollStackTo(node: HTMLElement) {
+  const stack = node.parentElement;
+  if (stack === null) {
+    return;
+  }
+  const toast = node.getBoundingClientRect();
+  const view = stack.getBoundingClientRect();
+  if (toast.top < view.top) {
+    stack.scrollTop += toast.top - view.top;
+  } else if (toast.bottom > view.bottom) {
+    stack.scrollTop += toast.bottom - view.bottom;
+  }
+}
+
 // One toast. A timed toast counts down only while not `paused`, and resumes
 // with the time left. The role alone makes it a live region: an explicit
 // aria-live on top double-announces in VoiceOver.
@@ -353,7 +370,7 @@ function ToastItem({
   useEffect(() => {
     const node = ref.current;
     if (node !== null && !keyboardFocusIn(node.parentElement)) {
-      node.scrollIntoView({ block: "nearest" });
+      scrollStackTo(node);
     }
   }, [toast.raisedAt]);
 

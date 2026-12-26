@@ -9,6 +9,7 @@ import {
 } from "../api/client.ts";
 import { MAX_NAME_LENGTH, nameFits, serverNameBlank } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
+import { ActionButton } from "../components/ActionControl.tsx";
 import { FilePicker } from "../components/FilePicker.tsx";
 import { MotdEditor } from "../components/MotdEditor.tsx";
 import { useToast } from "../components/Toast.tsx";
@@ -670,7 +671,7 @@ function NewServerWizard({ communityId }: { communityId: string }) {
             >
               {t("serverCreate.back")}
             </button>
-            <button
+            <ActionButton
               type="button"
               className="btn primary"
               disabled={
@@ -686,7 +687,7 @@ function NewServerWizard({ communityId }: { communityId: string }) {
               {submitting
                 ? t("serverCreate.creating")
                 : t("serverCreate.create")}
-            </button>
+            </ActionButton>
           </div>
         </div>
       )}
@@ -1013,7 +1014,7 @@ function ImportForm({ communityId }: { communityId: string }) {
       </div>
       <UploadProgressList />
       <div className="wizard-foot">
-        <button
+        <ActionButton
           type="submit"
           className="btn primary"
           disabled={submitting || serverNameBlank(name) || !nameOk}
@@ -1021,7 +1022,7 @@ function ImportForm({ communityId }: { communityId: string }) {
           {submitting
             ? t("serverCreate.import.importing")
             : t("serverCreate.import.submit")}
-        </button>
+        </ActionButton>
       </div>
     </form>
   );
