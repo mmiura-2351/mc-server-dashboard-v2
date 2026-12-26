@@ -339,9 +339,9 @@ export function serverModpackErrorPresentation(
 
 /**
  * The server a create, import or modpack creation made but did not finish, which
- * its 503 (`seed_failed` or `bedrock_port_range_exhausted`) names. The wizard opens it after the toast: its page says what is
- * left, and Settings offers Delete. A server deleted meanwhile is not named, so
- * the wizard stays.
+ * its 503 (`seed_failed` or `bedrock_port_range_exhausted`) names. The wizard
+ * opens it after the toast: its page says what is left, and Settings offers
+ * Delete. A server deleted meanwhile is not named, so the wizard stays.
  */
 export function incompleteServerId(err: unknown): string | undefined {
   return err instanceof ApiError ? err.serverId : undefined;

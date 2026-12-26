@@ -37,7 +37,8 @@ while re-creating the plugin set, a reconcile that cannot finish, or a lost life
 lock. Each is :class:`WorkingSetSeedFailedError` (503 ``seed_failed``) rather than an
 unmapped 500, and leaves a row that cannot start or be exported, as its working set is
 only what was written, or its jars have no plugin rows: delete it and create or import
-it again.
+it again. Window exhaustion is its subclass :class:`CreationWithoutBedrockPortError`
+(503 ``bedrock_port_range_exhausted``), since a port must be freed first.
 
 Exports in the legacy metadata shape are not read. The current format is documented
 in DEPLOYMENT.md Section 11.

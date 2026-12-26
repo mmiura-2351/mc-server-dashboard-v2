@@ -736,7 +736,7 @@ removal, so the slow copy or pack before them is covered too. A restore that
 loses the lock after its flip answers `503 restore_incomplete` instead, as the
 restored files are live and only the steps after the flip were skipped. A
 create or an import whose server row is committed, and an update whose row
-change is, answer `503 seed_failed` instead, as for their other failures after
+change is, answer `503 seed_failed` instead, as for a write that fails after
 that commit (Section 9). A route that audits a busy lock records a lost one as
 an `error` event. A loss that only the release finds is logged, not raised: every write the
 operation made followed a check that passed, so it answers as it finished, with
