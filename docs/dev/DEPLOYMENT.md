@@ -3900,7 +3900,9 @@ and nothing else. It gets no schedules and no backup retention policy.
 directory (`mods/` or `plugins/`) gets a row, as a backup restore gives a jar
 with none (issue #1336): its manifest parsed, its enabled state from its name,
 and its catalog origin found by its SHA-512 among the rows of this deployment,
-or `unknown` when none matches. A Geyser among them gets a Bedrock port. A
+or `unknown` when none matches. A Geyser among them gets a Bedrock port; with
+none free the import is `503 bedrock_port_range_exhausted`, and the server stays
+`creation_incomplete`. A
 client-only mod's jar is removed from the working set when the plugin cache
 holds a copy, as a side change to client removes it. Each jar is read whole,
 so one over 512 MiB, the plugin upload's cap, is refused

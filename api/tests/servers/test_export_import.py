@@ -61,6 +61,7 @@ from mc_server_dashboard_api.servers.domain.config_bounds import (
 from mc_server_dashboard_api.servers.domain.display_name import checked_display_name
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
+    CreationWithoutBedrockPortError,
     ExportTooLargeError,
     ExportTooManyFilesError,
     FileTooLargeError,
@@ -3315,11 +3316,11 @@ async def test_import_geyser_without_gate_leaves_port_unset() -> None:
     assert len(imported_plugins) == 1
 
 
-async def test_import_geyser_exhausted_bedrock_window_is_seed_failed() -> None:
+async def test_import_geyser_exhausted_bedrock_window_is_its_own_seed_failure() -> None:
     # Window exhaustion during the plugin-metadata import is a post-commit failure (the
-    # server row and its working set already committed): it is the seed failure rather
-    # than the install paths' distinct ``bedrock_port_range_exhausted``, since -- unlike
-    # an install-time abort -- a row already exists here.
+    # server row and its working set already committed): it is a seed failure, which
+    # names the server, since -- unlike an install-time abort -- a row already exists
+    # here.
     community = uuid.uuid4()
     archive = await _export_archive(community=community, mod_identifier="Geyser-Spigot")
 
@@ -3333,7 +3334,7 @@ async def test_import_geyser_exhausted_bedrock_window_is_seed_failed() -> None:
         bedrock_port_range=PortRange(start=19132, end=19132),
         calculator=CronsimNextRunCalculator(),
     )
-    with pytest.raises(WorkingSetSeedFailedError):
+    with pytest.raises(CreationWithoutBedrockPortError):
         await imp(
             community_id=CommunityId(community),
             name="imported",

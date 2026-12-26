@@ -189,6 +189,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     BackupStorageUnavailableError,
     CommandDispatchError,
     CommunityNotFoundError,
+    CreationWithoutBedrockPortError,
     ExportMetadataTooLargeError,
     ExportTooLargeError,
     ExportTooManyFilesError,
@@ -790,7 +791,9 @@ async def import_server(
     never implied. The archive contents then publish as the initial working set through
     the hardened extraction (zip-slip / size / entry caps -> 413 / 422). A publish
     failure after the row commits is 503 ``seed_failed``: the row cannot start, as its
-    working set is only what was written; delete it and import again. The 503 carries a
+    working set is only what was written; delete it and import again. One whose Geyser
+    finds no free Bedrock port is 503 ``bedrock_port_range_exhausted``, with the row
+    left the same way: free a port before importing again. The 503 carries a
     ``server_id`` only while the row still exists: once the import's lifecycle lock is
     lost, a delete can remove the server, which leaves nothing to delete.
 
@@ -2699,12 +2702,15 @@ def _seed_failed_with_server(exc: WorkingSetSeedFailedError) -> ProblemException
     # A create or import whose row committed: the 503 names the
     # server it created, which the caller can open and delete, as its 201 would
     # have returned it. A server a delete removed before the creation ended is
-    # not named: there is nothing left to open.
+    # not named: there is nothing left to open. A creation that found no free
+    # Bedrock port says so, since creating it again fails until one is free.
     if exc.server_deleted:
         return _service_unavailable("seed_failed")
     return problem(
         status.HTTP_503_SERVICE_UNAVAILABLE,
-        "seed_failed",
+        "bedrock_port_range_exhausted"
+        if isinstance(exc, CreationWithoutBedrockPortError)
+        else "seed_failed",
         extensions={"server_id": exc.server_id},
     )
 

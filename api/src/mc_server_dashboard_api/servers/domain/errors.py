@@ -129,6 +129,15 @@ class WorkingSetSeedFailedError(ServerError):
         self.server_deleted = server_deleted
 
 
+class CreationWithoutBedrockPortError(WorkingSetSeedFailedError):
+    """An import or a modpack creation that brings Geyser found no free Bedrock port.
+
+    The row has committed and its creation did not finish, as for the other failures,
+    but creating the server again fails the same way until a port is free. So the edge
+    maps this to 503 ``bedrock_port_range_exhausted``, which says what to do first.
+    """
+
+
 class LaunchFileIsADirectoryError(ServerError):
     """A start could not regenerate a player-group file: a directory is at its name.
 

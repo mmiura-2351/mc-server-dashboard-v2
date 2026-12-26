@@ -757,7 +757,9 @@ export interface paths {
          *     never implied. The archive contents then publish as the initial working set through
          *     the hardened extraction (zip-slip / size / entry caps -> 413 / 422). A publish
          *     failure after the row commits is 503 ``seed_failed``: the row cannot start, as its
-         *     working set is only what was written; delete it and import again. The 503 carries a
+         *     working set is only what was written; delete it and import again. One whose Geyser
+         *     finds no free Bedrock port is 503 ``bedrock_port_range_exhausted``, with the row
+         *     left the same way: free a port before importing again. The 503 carries a
          *     ``server_id`` only while the row still exists: once the import's lifecycle lock is
          *     lost, a delete can remove the server, which leaves nothing to delete.
          *
@@ -966,7 +968,9 @@ export interface paths {
          *     when the plugin cache fails; 507 ``insufficient_storage`` when the API's
          *     temporary directory fills; and the import's 409 ``port_taken`` /
          *     ``slug_taken`` and 503 ``port_range_exhausted`` / ``slug_exhausted``. A
-         *     failure after the row is created is 503 ``seed_failed``, as for an import.
+         *     failure after the row is created is 503 ``seed_failed``, or
+         *     ``bedrock_port_range_exhausted`` when its Geyser finds no free Bedrock port, as
+         *     for an import.
          */
         post: operations["create_server_from_modpack_api_communities__community_id__servers_modpack_post"];
         delete?: never;
