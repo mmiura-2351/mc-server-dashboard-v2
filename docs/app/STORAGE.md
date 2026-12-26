@@ -2787,6 +2787,24 @@ operating cost/latency scale with **operation count** (files × snapshot
 frequency), not stored size or egress; keep the snapshot interval coarse enough
 that a publish completes well within it.
 
+**A file at a removed folder's path (issue #5822).** SeaweedFS removes an
+emptied folder in the background, a few minutes after its last key is deleted
+(its `EmptyFolderCleaner`). Removing a folder queues the folder above it a
+second time, so a file stored at that folder's path between the two passes was
+deleted as if it were the empty folder. The API had answered success, and
+nothing was logged there. Only the creation of a folder takes a path out of the
+queue. So before `write_file`, `rename_file` or `rename_dir` stores a file at a
+path that holds none, the adapter deletes, puts and deletes an empty `<key>/`.
+The first delete matters: while the emptied folder still stands, the put does
+not count as a creation. That is three small requests for each new file, an
+extract's members included; overwriting a file costs none. An outage or a kill
+between the put and the last delete leaves the empty `<key>/`: listings,
+hydrates and archives pass over it and still show everything else in its parent
+folder, and the next write of the file removes it. Snapshots and restores write
+under a fresh prefix and need none. SeaweedFS does not document this behaviour.
+It was read in the 4.57 source and measured on 4.57, and a `live-s3` test fails
+when the workaround stops working, or when SeaweedFS no longer needs it.
+
 **Supported SeaweedFS version.** The one `compose.yaml` pins for the
 `seaweedfs` service. The `live-s3` job runs the same image, so it is the only
 version the object store is tested on. Older versions are not supported.

@@ -200,6 +200,8 @@ class FakeS3Client:
     async def list_level(self, prefix: str) -> list[S3Object]:
         level: dict[str, S3Object] = {}
         for obj in await FakeS3Client.list_objects(self, prefix):
+            if obj.key.endswith("/"):
+                continue
             level.setdefault(obj.key[len(prefix) :].partition("/")[0], obj)
         return list(level.values())
 

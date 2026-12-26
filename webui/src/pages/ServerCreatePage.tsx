@@ -316,6 +316,7 @@ function TypeVersionPicker({
           <button
             type="button"
             className={`type-card${type === null ? " selected" : ""}`}
+            aria-pressed={type === null}
             onClick={() => chooseType(null)}
           >
             <div className="t-name">{t("serverCreate.import.detect")}</div>
@@ -327,6 +328,7 @@ function TypeVersionPicker({
             key={typeOption}
             type="button"
             className={`type-card${type === typeOption ? " selected" : ""}`}
+            aria-pressed={type === typeOption}
             onClick={() => chooseType(typeOption as CatalogType)}
           >
             <div className="t-name">

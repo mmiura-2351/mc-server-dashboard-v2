@@ -57,7 +57,11 @@ from mc_server_dashboard_api.storage.domain.errors import (
     RestorePublicationUnknownError,
     StaleGenerationError,
 )
-from mc_server_dashboard_api.storage.domain.port import RESTORE_PUBLISHER, StoredServer
+from mc_server_dashboard_api.storage.domain.port import (
+    RESTORE_PUBLISHER,
+    DirEntry,
+    StoredServer,
+)
 from mc_server_dashboard_api.storage.domain.value_objects import (
     BackupKey,
     CommunityId,
@@ -2098,3 +2102,43 @@ async def test_the_backup_writer_holds_a_chunk_of_a_member_not_the_member(
         while part := data.read(mib):
             written.update(part)
     assert written.hexdigest() == expected.hexdigest()
+
+
+async def test_a_new_file_cut_off_before_its_put_leaves_no_folder() -> None:
+    # The store stops answering once the empty folder is put at the new file's path,
+    # so the folder stays (``_forget_removed_folder``).
+    backing, faults = FakeS3Store(), Faults()
+    storage = ObjectStorage(faulty_s3_factory(backing, faults))
+    community, server = new_scope()
+    await storage.write_file(community, server, RelPath("dir/keep"), b"k")
+
+    async def cut_off_write() -> None:
+        put = False
+
+        def after_the_folder(op: str, key: str) -> bool:
+            nonlocal put
+            cut_off = put
+            put = put or (op == "put_object" and key.endswith("/"))
+            return cut_off
+
+        faults.when = after_the_folder
+        with pytest.raises(ObjectStoreUnavailableError):
+            await storage.write_file(community, server, RelPath("dir/new"), b"n")
+        faults.clear()
+        assert [key for key in backing.objects if key.endswith("/dir/new/")]
+
+    await cut_off_write()
+
+    keep = DirEntry(name="keep", is_dir=False, size=1)
+    assert await storage.list_dir(community, server, RelPath("dir")) == [keep]
+    assert not await storage.path_exists(community, server, RelPath("dir/new"))
+    source = storage.open_hydrate_source(community, server)
+    assert read_tar(await drain(source)) == {"dir/keep": b"k"}
+
+    await storage.rename_dir(community, server, RelPath("dir"), RelPath("moved"))
+    await cut_off_write()
+    await storage.write_file(community, server, RelPath("dir/new"), b"n")
+
+    assert not [key for key in backing.objects if key.endswith("/")]
+    source = storage.open_hydrate_source(community, server)
+    assert read_tar(await drain(source)) == {"moved/keep": b"k", "dir/new": b"n"}
