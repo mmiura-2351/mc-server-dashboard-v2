@@ -925,12 +925,17 @@ def test_database_password_reaches_the_url_as_typed(
     ],
     ids=["serve", "alembic"],
 )
+@pytest.mark.parametrize(
+    "password",
+    # What follows the ``@`` reads as a host and a port that is not a number, or as a
+    # host and a connect option.
+    ["own@S3ntinel:tail", "own@S3ntinel?tail=x"],
+    ids=["port", "option"],
+)
 def test_a_database_url_that_cannot_be_read_is_refused_without_quoting_it(
-    command: list[str],
+    command: list[str], password: str
 ) -> None:
-    # The password is ``own@S3ntinel:tail``, so what follows its ``@`` reads as a host
-    # and a port that is not a number.
-    url = "postgresql+asyncpg://mcsd:own@S3ntinel:tail@127.0.0.1:1/mcsd"
+    url = f"postgresql+asyncpg://mcsd:{password}@127.0.0.1:1/mcsd"
 
     result = subprocess.run(
         command,
@@ -945,8 +950,8 @@ def test_a_database_url_that_cannot_be_read_is_refused_without_quoting_it(
     assert result.returncode == 1
     assert result.stdout == (
         "invalid configuration: database.url: Value error, must be a valid database "
-        "URL: percent-encode the special characters in its password, or leave the "
-        "password out and set database.password (1 error)\n"
+        "URL: percent-encode the special characters in it, such as an @ in the "
+        "password, or leave the password out and set database.password (1 error)\n"
     )
 
 
