@@ -32,6 +32,16 @@ from mc_server_dashboard_api.identity.domain.value_objects import UserId
 
 
 @dataclass(frozen=True)
+class LogoutResult:
+    """What a logout did with the presented tokens."""
+
+    # Whether it ended a session.
+    ended: bool
+    # The presented tokens left alone as another user's.
+    left_alone: frozenset[str]
+
+
+@dataclass(frozen=True)
 class Logout:
     """Revoke a refresh token, ending its session."""
 
@@ -45,11 +55,8 @@ class Logout:
         refresh_token: str,
         superseded_token: str | None = None,
         user_id: UserId | None = None,
-    ) -> frozenset[str]:
-        """End the sessions of the presented tokens, ``user_id``'s alone if given.
-
-        Returns the presented tokens left alone as another user's.
-        """
+    ) -> LogoutResult:
+        """End the sessions of the presented tokens, ``user_id``'s alone if given."""
 
         now = self.clock.now()
         token_hash = self.tokens.hash_refresh_token(refresh_token)
@@ -61,6 +68,7 @@ class Logout:
         locked_hashes = [token_hash]
         if superseded_hash is not None:
             locked_hashes.append(superseded_hash)
+        ended = False
         async with self.uow:
             locked = await self.uow.refresh_tokens.lock_sessions_by_token_hashes(
                 locked_hashes
@@ -72,7 +80,7 @@ class Logout:
             }
             stored = locked.get(token_hash) if token_hash not in others else None
             if stored is not None and stored.expires_at > now:
-                await self.uow.refresh_tokens.revoke_chain(
+                ended = await self.uow.refresh_tokens.revoke_chain(
                     stored.chain_id, revoked_at=now, reason=REVOKED_LOGOUT
                 )
             # Both-transports logout: the body token wins, but the cookie-carried
@@ -87,11 +95,11 @@ class Logout:
                 else None
             )
             if superseded is not None and superseded.expires_at > now:
-                await self.uow.refresh_tokens.revoke_chain(
+                ended |= await self.uow.refresh_tokens.revoke_chain(
                     superseded.chain_id, revoked_at=now, reason=REVOKED_SUPERSEDED
                 )
             await self.uow.commit()
-        return frozenset(
+        left_alone = frozenset(
             token
             for token, hashed in (
                 (refresh_token, token_hash),
@@ -99,3 +107,4 @@ class Logout:
             )
             if token is not None and hashed in others
         )
+        return LogoutResult(ended=ended, left_alone=left_alone)

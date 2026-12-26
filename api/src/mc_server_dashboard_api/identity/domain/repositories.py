@@ -260,7 +260,7 @@ class RefreshTokenRepository(abc.ABC):
     @abc.abstractmethod
     async def revoke_chain(
         self, chain_id: RotationChainId, *, revoked_at: dt.datetime, reason: str
-    ) -> None:
+    ) -> bool:
         """Revoke every still-active token of the rotation chain ``chain_id``.
 
         Ends one sign-in session as a whole, including a successor minted by a
@@ -271,6 +271,8 @@ class RefreshTokenRepository(abc.ABC):
         it also re-stamps the chain's ``'rotated'`` predecessors to ``reason``,
         preserving their ``revoked_at``, so none stays graceable in the reuse
         window. Tokens revoked for another cause keep it.
+
+        Returns whether it changed a token: ``False`` for a chain that had ended.
         """
 
     @abc.abstractmethod

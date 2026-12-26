@@ -14,6 +14,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from mc_server_dashboard_api.audit.domain.events import Outcome
 from mc_server_dashboard_api.dependencies import (
     get_audit_recorder,
     get_authenticate_request,
@@ -32,9 +33,14 @@ from mc_server_dashboard_api.identity.application.login import (
     Login,
     LoginResult,
 )
+from mc_server_dashboard_api.identity.application.logout import Logout, LogoutResult
 from mc_server_dashboard_api.identity.application.restore_session import RestoreResult
 from mc_server_dashboard_api.identity.application.token_pair import TokenPair
-from mc_server_dashboard_api.identity.domain.entities import User
+from mc_server_dashboard_api.identity.domain.entities import (
+    REVOKED_LOGOUT,
+    RefreshToken,
+    User,
+)
 from mc_server_dashboard_api.identity.domain.errors import (
     InvalidAccessTokenError,
     InvalidCredentialsError,
@@ -42,6 +48,8 @@ from mc_server_dashboard_api.identity.domain.errors import (
 )
 from mc_server_dashboard_api.identity.domain.value_objects import (
     EmailAddress,
+    RefreshTokenId,
+    RotationChainId,
     UserId,
     Username,
 )
@@ -57,6 +65,9 @@ from tests.identity.fakes import (
     make_brute_force_config,
     make_user,
 )
+
+# What a logout that ended a session returns.
+_LOGGED_OUT = LogoutResult(ended=True, left_alone=frozenset())
 
 
 class _Fake:
@@ -507,7 +518,7 @@ def test_session_invalid_token_returns_uniform_401() -> None:
 
 
 def test_logout_returns_204() -> None:
-    fake = _Fake(result=frozenset())
+    fake = _Fake(result=_LOGGED_OUT)
     client = _client(logout=fake)
     resp = client.post("/api/auth/logout", json={"refresh_token": "ref"})
     assert resp.status_code == 204
@@ -520,7 +531,7 @@ def test_logout_returns_204() -> None:
 def test_logout_reads_token_from_cookie_and_clears_it(
     body: dict[str, str] | None,
 ) -> None:
-    fake = _Fake(result=frozenset())
+    fake = _Fake(result=_LOGGED_OUT)
     client = _client(logout=fake)
     client.cookies.set("mcd_refresh", "ref")
     resp = client.post("/api/auth/logout", json=body)
@@ -537,7 +548,7 @@ def test_logout_reads_token_from_cookie_and_clears_it(
 def test_logout_both_transports_forwards_superseded_cookie_token() -> None:
     # Both transports present: the body token is revoked and the superseded cookie
     # token is forwarded for revocation too.
-    fake = _Fake(result=frozenset())
+    fake = _Fake(result=_LOGGED_OUT)
     client = _client(logout=fake)
     client.cookies.set("mcd_refresh", "cookie-token")
     resp = client.post("/api/auth/logout", json={"refresh_token": "body-token"})
@@ -554,7 +565,7 @@ def test_logout_both_transports_forwards_superseded_cookie_token() -> None:
 def test_logout_body_only_emits_no_clearing_set_cookie() -> None:
     # Body-only clients carried no cookie, so logout must not emit a
     # clearing Set-Cookie they never asked for.
-    fake = _Fake(result=frozenset())
+    fake = _Fake(result=_LOGGED_OUT)
     client = _client(logout=fake)
     resp = client.post("/api/auth/logout", json={"refresh_token": "ref"})
     assert resp.status_code == 204
@@ -577,7 +588,7 @@ def test_logout_body_only_emits_no_clearing_set_cookie() -> None:
 def test_logout_leaves_another_users_cookie_and_records_what_it_ended(
     body_token: str | None, left_alone: set[str], cleared: bool, recorded: bool
 ) -> None:
-    fake = _Fake(result=frozenset(left_alone))
+    fake = _Fake(result=LogoutResult(ended=recorded, left_alone=frozenset(left_alone)))
     recorder = RecordingAuditRecorder()
     client = _client(logout=fake, recorder=recorder)
     client.cookies.set("mcd_refresh", "cookie")
@@ -600,13 +611,59 @@ def test_logout_leaves_another_users_cookie_and_records_what_it_ended(
 
 def test_logout_without_body_or_cookie_returns_204() -> None:
     # Idempotent: nothing to revoke, still a clean 204, use case not invoked.
-    fake = _Fake(result=frozenset())
+    fake = _Fake(result=_LOGGED_OUT)
     client = _client(logout=fake)
     resp = client.post("/api/auth/logout", json={})
     assert resp.status_code == 204
     assert fake.calls == []
     # No cookie was carried, so none is cleared.
     _assert_no_set_cookie(resp, "mcd_refresh")
+
+
+@pytest.mark.parametrize("transport", ["body", "cookie"])
+@pytest.mark.parametrize(
+    ("token", "recorded"),
+    [("live", True), ("unknown", False), ("expired", False), ("logged-out", False)],
+)
+def test_logout_is_audited_only_when_it_ends_a_session(
+    token: str, recorded: bool, transport: str
+) -> None:
+    now = dt.datetime(2026, 6, 4, tzinfo=dt.timezone.utc)
+    uow = FakeUnitOfWork()
+    for secret, issued_at, revoked_at in (
+        ("live", now, None),
+        ("expired", now - dt.timedelta(days=15), None),
+        ("logged-out", now, now),
+    ):
+        uow.refresh_tokens.seed(
+            RefreshToken(
+                id=RefreshTokenId.new(),
+                user_id=UserId.new(),
+                chain_id=RotationChainId.new(),
+                token_hash=f"hash::{secret}",
+                issued_at=issued_at,
+                expires_at=issued_at + dt.timedelta(days=14),
+                revoked_at=revoked_at,
+                revoked_reason=REVOKED_LOGOUT if revoked_at is not None else None,
+            )
+        )
+    recorder = RecordingAuditRecorder()
+    logout = Logout(uow=uow, tokens=FakeTokenService(), clock=FakeClock(now))
+    client = _client(logout=logout, recorder=recorder)
+    if transport == "cookie":
+        client.cookies.set("mcd_refresh", token)
+
+    resp = client.post(
+        "/api/auth/logout",
+        json={"refresh_token": token} if transport == "body" else {},
+    )
+
+    # The same answer for every token.
+    assert (resp.status_code, resp.content) == (204, b"")
+    assert ("set-cookie" in resp.headers) is (transport == "cookie")
+    assert [(e.operation, e.outcome) for e in recorder.events] == [
+        ("auth:logout", Outcome.SUCCESS)
+    ] * recorded
 
 
 def test_me_returns_user_with_valid_bearer() -> None:
@@ -713,7 +770,7 @@ def test_refresh_and_logout_accept_a_token_within_the_cap(
     route: str, token: str
 ) -> None:
     pair = TokenPair(access_token="acc2", refresh_token="ref2")
-    fake = _Fake(result=pair if route == "refresh" else frozenset())
+    fake = _Fake(result=pair if route == "refresh" else _LOGGED_OUT)
     client = _client(**{route: fake})
     resp = client.post(f"/api/auth/{route}", json={"refresh_token": token})
     assert resp.status_code in (200, 204)

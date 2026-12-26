@@ -393,10 +393,14 @@ class SqlAlchemyRefreshTokenRepository(RefreshTokenRepository):
 
     async def revoke_chain(
         self, chain_id: RotationChainId, *, revoked_at: dt.datetime, reason: str
-    ) -> None:
-        await self._session.execute(
-            _chain_revocation(chain_id, revoked_at=revoked_at, reason=reason)
+    ) -> bool:
+        result = cast(
+            "CursorResult[Any]",
+            await self._session.execute(
+                _chain_revocation(chain_id, revoked_at=revoked_at, reason=reason)
+            ),
         )
+        return result.rowcount > 0
 
     async def revoke_all_for_user(
         self, user_id: UserId, *, revoked_at: dt.datetime, reason: str
