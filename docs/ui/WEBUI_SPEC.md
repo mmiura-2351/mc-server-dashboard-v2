@@ -1842,6 +1842,11 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   `white-list`) is reverted, as the overrides hint says. A save that does not
   change them leaves the file's values alone, unless the `config` it sends
   equals the stored one, as that of a failed save sent again can.
+  A backup restore makes the stored overrides follow the restored
+  `server.properties` (#5855): each takes the file's value, and one the file
+  does not set is dropped. The restore dialog says so, and the page reads the
+  server again after a restore. A key that only the backup had stays in the
+  file and is not listed.
   A save, or a resource pack's Assign / Change / Remove, answered
   `413 file_too_large` changed nothing: `server.properties` would pass
   4 MiB, as written or once the next start writes its port and RCON

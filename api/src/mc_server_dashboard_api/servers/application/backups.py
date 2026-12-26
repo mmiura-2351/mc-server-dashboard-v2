@@ -104,6 +104,9 @@ from mc_server_dashboard_api.servers.application.files import (
     _refuse_dir_at_root_properties,
     _refuse_reserved_root_name,
 )
+from mc_server_dashboard_api.servers.application.manage_server import (
+    config_after_restore,
+)
 from mc_server_dashboard_api.servers.application.platform_properties import (
     assigned_resource_pack,
     read_properties,
@@ -634,7 +637,8 @@ class RestoreBackup:
     pack it no longer has assigned. The restore therefore re-applies the DB's values
     itself (:func:`apply_platform_properties`) before anything hydrates the restored
     copy; a backup that carries no ``server.properties`` at all gets one holding just
-    those keys, rather than leaving the worker to fall back to 25565.
+    those keys, rather than leaving the worker to fall back to 25565. The overrides the
+    row stores follow the restored file (:meth:`_follow_properties`).
 
     The republished ``ops.json`` / ``whitelist.json`` are the backup's too, and a launch
     since the last group change may have cleared the mark that change left. The restore
@@ -953,9 +957,12 @@ class RestoreBackup:
         # lock. The plugin reconcile, which rewrites rows from that working set, checks
         # again before its commit.
         await lock.ensure_held()
-        await self._reapply_platform_properties(
+        properties = await self._reapply_platform_properties(
             community_id=community_id, server_id=server_id, server=server, keys=keys
         )
+        if properties is not None:
+            # The plugin reconcile below can write the whole row back.
+            server = await self._follow_properties(lock, server, properties)
         # Reconcile plugin rows against the restored filesystem. A plugin change that a
         # killed process left is ended first, by what the restored files hold.
         if self.file_store is not None:
@@ -1012,8 +1019,9 @@ class RestoreBackup:
         server_id: ServerId,
         server: Server,
         keys: _PlatformKeys | None,
-    ) -> None:
-        """Rewrite the restored ``server.properties`` platform keys.
+    ) -> bytes | None:
+        """Rewrite the restored ``server.properties`` platform keys, and return the
+        file as written, ``None`` with no ``file_store``.
 
         The restore republished the backup's copy of the file verbatim, so every
         platform-managed key currently holds the value it had when the backup was taken.
@@ -1032,7 +1040,7 @@ class RestoreBackup:
         """
 
         if self.file_store is None or keys is None:
-            return
+            return None
         try:
             current = await read_properties(
                 self.file_store, community_id=community_id, server_id=server_id
@@ -1040,18 +1048,19 @@ class RestoreBackup:
         except Exception as exc:
             raise WorkingSetSeedFailedError(str(server_id.value)) from exc
         try:
+            content = apply_platform_properties(
+                current if current is not None else b"",
+                game_port=server.game_port,
+                rcon_password=keys.rcon_password,
+                resource_pack=keys.resource_pack,
+            )
             # server.properties: a fixed root name the member-name rule admits, so this
             # write does not ask it.
             await self.file_store.write_file(
                 community_id=community_id,
                 server_id=server_id,
                 rel_path=_PROPERTIES_REL_PATH,
-                content=apply_platform_properties(
-                    current if current is not None else b"",
-                    game_port=server.game_port,
-                    rcon_password=keys.rcon_password,
-                    resource_pack=keys.resource_pack,
-                ),
+                content=content,
             )
         except Exception as exc:
             _LOG.warning(
@@ -1060,6 +1069,36 @@ class RestoreBackup:
                 extra={"server_id": str(server_id.value)},
             )
             raise WorkingSetSeedFailedError(str(server_id.value)) from exc
+        return content
+
+    async def _follow_properties(
+        self, lock: HeldLifecycleLock, server: Server, properties: bytes
+    ) -> Server:
+        """Make the stored overrides say what the restored file says
+        (:func:`~.manage_server.config_after_restore`), and return the row as it is
+        then.
+
+        Else Settings would show the overrides from before the restore, and the next
+        save of one would write them all over the restored file.
+        """
+
+        async with self.uow:
+            server = await _load(self.uow, server.community_id, server.id)
+            # The file can be 4 MiB, so it is parsed on a thread.
+            config = await asyncio.to_thread(
+                config_after_restore,
+                server.config,
+                properties,
+                mc_version=server.mc_version,
+            )
+            if config != server.config:
+                server.config = config
+                if self.clock is not None:
+                    server.updated_at = self.clock.now()
+                await lock.ensure_held()
+                await self.uow.servers.update(server)
+                await self.uow.commit()
+        return server
 
 
 @dataclass(frozen=True)

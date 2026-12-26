@@ -241,12 +241,15 @@ async def test_a_server_started_before_the_api_finished_its_restore_finishes_it(
 ):
     world = _World()
     await world.restore_and_kill()
+    world.uow.servers.by_id[world.server_id].config = {"motd": "new"}
+    world.files.files["server.properties"] = b"motd=old\n"
 
     await world.start_server()
 
     assert await world.plugin_paths() == ["mods/oldmod.jar"]
     assert world.operators() == [str(_ALICE.uuid)]
     server = world.uow.servers.by_id[world.server_id]
+    assert server.config["motd"] == "old"
     assert server.restore_incomplete is False
     assert server.desired_state is DesiredState.RUNNING
 

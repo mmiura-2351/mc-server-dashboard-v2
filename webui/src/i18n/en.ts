@@ -951,7 +951,7 @@ export const en = {
   "backups.restoreDialog.stop": "Stop server",
   "backups.restoreDialog.stopping": "Stopping the server…",
   "backups.restoreDialog.body":
-    "This overwrites the server's current data with this backup. This cannot be undone.",
+    "This overwrites the server's current data with this backup. The config overrides in Settings follow the backup's server.properties. This cannot be undone.",
   // Hover title on the disabled restore action of an unreadable backup.
   "backups.restoreUnavailableUnreadable":
     "This backup cannot be restored: its file could not be read back from storage, or it holds a file a server cannot start with.",

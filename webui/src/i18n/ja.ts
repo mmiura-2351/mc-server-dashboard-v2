@@ -679,7 +679,7 @@ export const ja: Record<TranslationKey, string> = {
   "backups.restoreDialog.stop": "サーバーを停止",
   "backups.restoreDialog.stopping": "サーバーを停止しています…",
   "backups.restoreDialog.body":
-    "サーバーの現在のデータをこのバックアップで上書きします。この操作は元に戻せません。",
+    "サーバーの現在のデータをこのバックアップで上書きします。設定タブの「設定の上書き」も、バックアップの server.properties の値に合わせて変わります。この操作は元に戻せません。",
   "backups.restoreUnavailableUnreadable":
     "このバックアップは復元できません。バックアップファイルをストレージから読み出せなかったか、その中にサーバーが起動に使えないファイルが含まれています。",
   "backups.restoreDialog.prompt": "確認のため RESTORE と入力",
