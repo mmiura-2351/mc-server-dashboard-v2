@@ -67,7 +67,7 @@ dependencies = [
     # directly rather than through ``fastapi[opentelemetry]``, which would also
     # pull in the OTLP exporter this deployment never uses. The exporter requires
     # the matching SDK minor, so the two move together.
-    "opentelemetry-sdk>=1.45.2,<2",
+    "opentelemetry-sdk>=1.46.1,<2",
     "opentelemetry-exporter-prometheus>=0.66b2,<0.67",
     # Cron-expression engine behind the scheduler's NextRunCalculator Port:
     # validates 5-field expressions and computes the next occurrence with
