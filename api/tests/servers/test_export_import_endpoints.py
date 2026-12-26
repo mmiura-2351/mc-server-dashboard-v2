@@ -137,7 +137,7 @@ from tests.servers.fakes import FakeClock as ServersFakeClock
 from tests.servers.fakes import FakeUnitOfWork as ServersFakeUnitOfWork
 from tests.servers.streamed_upload import multipart_from, traced_peak
 from tests.servers.test_backup_plugin_reconcile import _fabric_jar
-from tests.servers.test_export_import import _UNREADABLE_IMPORTS
+from tests.servers.test_export_import import _UNREADABLE_IMPORTS, _server
 from tests.servers.upload_filenames import post_raw_upload
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
 from tests.test_http_body_limit import _request
@@ -2044,6 +2044,47 @@ def test_import_whose_client_only_jar_removal_fails_is_503_and_audited() -> None
     assert [(e.operation, e.target_id) for e in recorder.events] == [
         (ops.SERVER_IMPORT, server_id.value)
     ]
+
+
+@pytest.mark.parametrize("exported", [True, False], ids=["export", "elsewhere"])
+def test_import_of_geyser_with_no_free_bedrock_port_says_so(exported: bool) -> None:
+    # Both ways to the plugin rows: an export's descriptor lists them, and an archive
+    # from elsewhere has only its jars.
+    uow, file_store = ServersFakeUnitOfWork(), FakeFileStore()
+    holder = _server(community_id=uuid.uuid4(), server_id=uuid.uuid4())
+    holder.bedrock_port = 19132
+    uow.servers.seed(holder)
+    import_ = replace(
+        _real_import(uow, file_store),
+        bedrock_port_range=PortRange(start=19132, end=19132),
+    )
+    app = _app(member=True, allow=True, import_=import_)
+    if exported:
+        plugin = {
+            "rel_path": "mods/geyser.jar",
+            "filename": "geyser.jar",
+            "display_name": "Geyser",
+            "mod_identifier": "geyser-fabric",
+        }
+        resp = _post_archive(app, _export_zip(server_type="fabric", plugins=[plugin]))
+    else:
+        resp = _post_archive(
+            app,
+            _plain_zip(
+                {
+                    "server.properties": b"motd=hi\n",
+                    "mods/geyser.jar": _fabric_jar("geyser-fabric"),
+                }
+            ),
+            server_type="fabric",
+            mc_version="1.21.1",
+        )
+
+    assert resp.status_code == 503, resp.text
+    assert resp.json()["reason"] == "bedrock_port_range_exhausted"
+    [server] = [s for s in uow.servers.by_id.values() if s.id != holder.id]
+    assert resp.json()["server_id"] == str(server.id.value)
+    assert server.creation_incomplete is True
 
 
 def test_import_whose_server_is_deleted_before_its_plugin_rows_is_503() -> None:

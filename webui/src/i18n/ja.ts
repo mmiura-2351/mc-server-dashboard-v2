@@ -1330,6 +1330,8 @@ export const ja: Record<TranslationKey, string> = {
     "現在、確認中のアーカイブのアップロードが多すぎます。サーバーは作成されていません。しばらくしてから再度お試しください。",
   "serverCreate.import.error.seed_failed":
     "サーバーは作成されましたが、インポートが完了しなかったため、サーバーは不完全です。サーバーを削除してから、もう一度インポートしてください。",
+  "serverCreate.import.error.bedrock_port_range_exhausted":
+    "サーバーは作成されましたが、不完全です。Geyser が入っていますが、空いている Bedrock ポートがありません。まず、不要なサーバーから Geyser を削除するか、プラットフォーム管理者に Bedrock ポート範囲の拡大を依頼してください。その後、このサーバーを削除してから、もう一度インポートしてください。",
   "serverCreate.import.error.seed_failed_deleted":
     "サーバーは作成されましたが、インポートが完了する前に削除されたため、何も残っていません。もう一度インポートしてください。",
   "serverCreate.import.error.noAnswer":
@@ -1413,6 +1415,8 @@ export const ja: Record<TranslationKey, string> = {
     "このサーバーに割り当てられる空きの参加アドレス名が見つかりませんでした。サーバーは作成されていません。もう一度お試しください。",
   "serverCreate.modpack.error.seed_failed":
     "サーバーは作成されましたが、モッドパックからの作成が完了しなかったため、サーバーは不完全です。サーバーを削除してから、もう一度作成してください。",
+  "serverCreate.modpack.error.bedrock_port_range_exhausted":
+    "サーバーは作成されましたが、不完全です。モッドパックに Geyser が入っていますが、空いている Bedrock ポートがありません。まず、不要なサーバーから Geyser を削除するか、プラットフォーム管理者に Bedrock ポート範囲の拡大を依頼してください。その後、このサーバーを削除してから、もう一度作成してください。",
 
   "communitySettings.loading": "読み込み中…",
   "communitySettings.loadError":

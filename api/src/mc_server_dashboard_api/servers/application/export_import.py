@@ -123,6 +123,7 @@ from mc_server_dashboard_api.servers.domain.config_bounds import (
 from mc_server_dashboard_api.servers.domain.display_name import fitted_display_name
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
+    CreationWithoutBedrockPortError,
     ExportMetadataTooLargeError,
     ExportTooLargeError,
     ExportTooManyFilesError,
@@ -1520,7 +1521,8 @@ class ImportServer:
         A jar that cannot be read, a Bedrock port that cannot be allocated, a lost lock,
         a row a delete removed, and a store outage while a client-only jar is removed
         are each :class:`WorkingSetSeedFailedError`, as for an export's plugin rows
-        (:func:`add_plugin_rows`), and the server's creation stays unfinished.
+        (:func:`add_plugin_rows`), and the server's creation stays unfinished. With no
+        Bedrock port free, it is :class:`CreationWithoutBedrockPortError`.
         """
 
         uow = self.create_server.uow
@@ -1554,7 +1556,7 @@ class ImportServer:
                 type(exc).__name__,
                 extra={"server_id": str(server.id.value)},
             )
-            raise WorkingSetSeedFailedError(str(server.id.value)) from exc
+            raise _plugin_rows_failed(server.id, exc) from exc
         return fresh
 
     async def _import_plugins(
@@ -1579,14 +1581,15 @@ class ImportServer:
         already committed, so a Bedrock window exhaustion -- or the
         ``UNIQUE(bedrock_port)`` backstop firing on a concurrent allocation racer
         (:class:`PortAlreadyTakenError`) -- is a post-commit failure here, not a clean
-        abort with no row created; both are :class:`WorkingSetSeedFailedError` (503
-        ``seed_failed``) rather than the install paths' distinct
-        ``bedrock_port_range_exhausted`` / 409 ``bedrock_port_taken`` (which imply
-        nothing was created yet). A lifecycle lock lost before the plugin commit is the
-        same post-commit failure, rather than ``lifecycle_lock_lost``, whose retry would
-        only meet the name this import already took. So is a row the re-fetch no longer
-        finds: only a delete that took a lost lock removes it, and the import's server
-        is then gone.
+        abort with no row created. The first is
+        :class:`CreationWithoutBedrockPortError` (503 ``bedrock_port_range_exhausted``,
+        naming the server), and the second :class:`WorkingSetSeedFailedError` (503
+        ``seed_failed``) rather than the install paths' 409 ``bedrock_port_taken``
+        (which implies nothing was created yet). A lifecycle lock lost before the plugin
+        commit is the same post-commit failure, rather than ``lifecycle_lock_lost``,
+        whose retry would only meet the name this import already took. So is a row the
+        re-fetch no longer finds: only a delete that took a lost lock removes it, and
+        the import's server is then gone.
 
         Each jar the archive holds for a row, by its path in ``jars``, is hashed and
         stored in the plugin cache first, a client-only mod's from
@@ -1874,7 +1877,17 @@ async def add_plugin_rows(
             type(exc).__name__,
             extra={"server_id": str(server.id.value)},
         )
-        raise WorkingSetSeedFailedError(str(server.id.value)) from exc
+        raise _plugin_rows_failed(server.id, exc) from exc
+
+
+def _plugin_rows_failed(
+    server_id: ServerId, exc: Exception
+) -> WorkingSetSeedFailedError:
+    """The failure of a new server's plugin rows that ``exc`` caused."""
+
+    if isinstance(exc, PortRangeExhaustedError):
+        return CreationWithoutBedrockPortError(str(server_id.value))
+    return WorkingSetSeedFailedError(str(server_id.value))
 
 
 def _with_platform_properties(

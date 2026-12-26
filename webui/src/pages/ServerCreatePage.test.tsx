@@ -1358,6 +1358,25 @@ describe("import tab", () => {
     });
   });
 
+  // Importing again fails the same way until a Bedrock port is free.
+  it("names the Bedrock ports and opens the incomplete server (503 bedrock_port_range_exhausted, #5843)", async () => {
+    mockPostFormWithProgress.mockRejectedValue(
+      new ApiError(503, {
+        reason: "bedrock_port_range_exhausted",
+        server_id: "s-partial",
+      }),
+    );
+    await submitImport();
+
+    const message = t("serverCreate.import.error.bedrock_port_range_exhausted");
+    expect((await screen.findByText(message)).closest(".toast")).not.toBeNull();
+    expect(message).toMatch(/no Bedrock port is free/);
+    expect(message).toMatch(/delete this server and import it again\.$/);
+    await waitFor(() => {
+      expect(lastPath).toBe(`/communities/${CID}/servers/s-partial`);
+    });
+  });
+
   // A delete removed the server before the import finished: the 503 names no
   // server, so the wizard stays and says to import again.
   it("stays on the form and says to import again when the 503 seed_failed names no server", async () => {

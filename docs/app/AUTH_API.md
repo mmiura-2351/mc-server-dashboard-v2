@@ -230,6 +230,9 @@ branches on exactly one contract:
   would have, so the Web UI can open it (issue #4068). It is absent when a
   delete removed that server before the request ended, which leaves nothing
   to open (issue #4416). The same reason on other routes does not carry it.
+  A `503` with `reason: "bedrock_port_range_exhausted"` from an import or a
+  modpack creation adds it too (issue #5843): the server's Geyser found no free
+  Bedrock port, so its plugin rows did not finish.
 - A `409` with `reason: "plugin_jar_missing"` from a client-modpack download
   (`GET …/client-mods/download` and `…/client-mods/mrpack`) adds a `plugins`
   extension member: `{id, display_name}` of every plugin whose jar is missing

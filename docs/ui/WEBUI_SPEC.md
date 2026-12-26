@@ -1105,7 +1105,13 @@ bar, like an org switcher). Admin pages appear only for platform admins.
    a delete removed the server before its creation finished, so nothing is
    left (#4416). The wizard stays on its form, and the message says the
    server was deleted before its creation, or the import, finished, and to
-   create it, or import it, again.
+   create it, or import it, again. An import or a modpack creation that brings
+   Geyser and finds no free Bedrock port answers
+   503 `bedrock_port_range_exhausted` instead (#5843). It leaves the server the
+   same way and names it, and the wizard opens it too. The message says to free
+   a port first, by removing Geyser from another server or having a platform
+   administrator widen the range, and then to delete the server and import or
+   create it again.
 4. The "Modpack" tab (`#modpack`, #4987) creates a server from a Modrinth
    modpack, picked from a search of Modrinth or uploaded as a `.mrpack`
    (Section 2.3). Search: a query box of at most 256 characters, the route's

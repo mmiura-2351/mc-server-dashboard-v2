@@ -127,10 +127,14 @@ const IMPORT_ERROR_KEY: Record<string, TranslationKey> = {
   // its plugin rows failed, leaving it unable to start. Its own string, since
   // the remedy is to import again.
   seed_failed: "serverCreate.import.error.seed_failed",
+  // Left the same way, but importing again fails until a Bedrock port is free.
+  bedrock_port_range_exhausted:
+    "serverCreate.import.error.bedrock_port_range_exhausted",
 };
 
 // Modpack-only reasons, consulted before the shared create reasons. Every one
-// but `seed_failed` comes before the server row, so it created nothing. The
+// but `seed_failed` and `bedrock_port_range_exhausted` comes before the server
+// row, so it created nothing. The
 // pack's paths come from its index as well as from its archive members, so the
 // path reasons get the pack's own wording.
 const MODPACK_ERROR_KEY: Record<string, TranslationKey> = {
@@ -162,6 +166,8 @@ const MODPACK_ERROR_KEY: Record<string, TranslationKey> = {
   slug_taken: "serverCreate.modpack.error.address_taken",
   slug_exhausted: "serverCreate.modpack.error.slug_exhausted",
   seed_failed: "serverCreate.modpack.error.seed_failed",
+  bedrock_port_range_exhausted:
+    "serverCreate.modpack.error.bedrock_port_range_exhausted",
 };
 
 // A create or import 503 `seed_failed` names the server it created, unless a
@@ -332,15 +338,13 @@ export function serverModpackErrorPresentation(
 }
 
 /**
- * The server a create, import or modpack creation made but did not finish (503
- * `seed_failed`). The wizard opens it after the toast: its page says what is
+ * The server a create, import or modpack creation made but did not finish, which
+ * its 503 (`seed_failed` or `bedrock_port_range_exhausted`) names. The wizard opens it after the toast: its page says what is
  * left, and Settings offers Delete. A server deleted meanwhile is not named, so
  * the wizard stays.
  */
 export function incompleteServerId(err: unknown): string | undefined {
-  return err instanceof ApiError && err.reason === "seed_failed"
-    ? err.serverId
-    : undefined;
+  return err instanceof ApiError ? err.serverId : undefined;
 }
 
 /**

@@ -713,7 +713,9 @@ those writes publishes on its own, so a start admitted in between would hydrate
 the working set half-written. The id is new, so nothing else holds its lock; a
 start racing the creation waits for it, and one still waiting when the acquire
 budget runs out, as behind a large import, is the `409 server_busy`. A creation
-that fails after its row commits (`503 seed_failed`) leaves the row and what was
+that fails after its row commits (`503 seed_failed`, or `503
+bedrock_port_range_exhausted` when its Geyser finds no free Bedrock port, #5843)
+leaves the row and what was
 written, and the row's `creation_incomplete` set (issue #4065), so a start after
 it is refused `409 creation_incomplete` rather than hydrating that. A delete that
 takes the creation's lock once it is lost (below) can remove the row first; the
@@ -1458,7 +1460,9 @@ caller. Routes that follow this rule:
   (#3437);
 - a port change answering 409 `server_properties_missing` because the file
   vanished after the pre-commit check (#3448);
-- server create, import, and update answering 503 `seed_failed` (#3483);
+- server create, import, and update answering 503 `seed_failed` (#3483), and an
+  import or a modpack creation answering 503 `bedrock_port_range_exhausted`
+  (#5843);
 - a resource-pack assign answering 503 `seed_failed` (#4496);
 - a dependency resolution's apply that installed a dependency before it
   stopped, whatever error it answers (#5776); one that installed nothing

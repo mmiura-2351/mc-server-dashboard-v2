@@ -1725,6 +1725,10 @@ export const en = {
   // rows did not finish, so the server cannot start.
   "serverCreate.import.error.seed_failed":
     "The server was created, but the import did not finish, so the server is incomplete. Delete it and import it again.",
+  // 503 bedrock_port_range_exhausted: left as by seed_failed, by a Geyser that
+  // found every Bedrock port in use.
+  "serverCreate.import.error.bedrock_port_range_exhausted":
+    "The server was created, but it is incomplete: it has Geyser, and no Bedrock port is free for it. First remove Geyser from a server that does not need it, or ask a platform administrator to widen the Bedrock port range. Then delete this server and import it again.",
   // 503 seed_failed with no server_id: a delete removed the server before the
   // import finished, so there is nothing to open or delete.
   "serverCreate.import.error.seed_failed_deleted":
@@ -1821,6 +1825,8 @@ export const en = {
   // 503 seed_failed: the row committed but the creation did not finish.
   "serverCreate.modpack.error.seed_failed":
     "The server was created, but its creation from the modpack did not finish, so the server is incomplete. Delete it and create it again.",
+  "serverCreate.modpack.error.bedrock_port_range_exhausted":
+    "The server was created, but it is incomplete: the modpack has Geyser, and no Bedrock port is free for it. First remove Geyser from a server that does not need it, or ask a platform administrator to widen the Bedrock port range. Then delete this server and create it again.",
 
   // Community settings (WEBUI_SPEC.md 6.10).
   "communitySettings.loading": "Loading…",
