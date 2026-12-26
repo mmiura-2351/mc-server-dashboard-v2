@@ -668,6 +668,7 @@ SWFS_IMAGE=$(sed -n 's/^ *image: \(chrislusf\/seaweedfs:.*\)$/\1/p' compose.yaml
 
 docker run -d --name swfs-test -p 8333:8333 \
   -e AK=testak -e SK=testsk -e WEED_FILER_OPTIONS_MAX_FILE_NAME_LENGTH=1024 \
+  -e WEED_FILER_OPTIONS_S3_EMPTY_FOLDER_CLEANUP_DELAY=5s \
   --entrypoint sh "$SWFS_IMAGE" -c \
   'mkdir -p /etc/seaweedfs && printf "{\"identities\":[{\"name\":\"t\",\"credentials\":[{\"accessKey\":\"%s\",\"secretKey\":\"%s\"}],\"actions\":[\"Admin\",\"Read\",\"Write\",\"List\",\"Tagging\"]}]}" "$AK" "$SK" > /etc/seaweedfs/s3.json && exec weed server -dir=/data -s3 -s3.config=/etc/seaweedfs/s3.json -s3.allowBackslashInKey -volume.max=24'
 
@@ -695,6 +696,10 @@ backslash cases fail. `WEED_FILER_OPTIONS_MAX_FILE_NAME_LENGTH=1024` is the
 deployment's own setting too
 ([A long name in an object key](#a-long-name-in-an-object-key)); without it
 the case with a 765-byte name fails.
+`WEED_FILER_OPTIONS_S3_EMPTY_FOLDER_CLEANUP_DELAY=5s` is for the tests alone:
+the deployment keeps the default of 2 minutes. The case of a file at a removed
+folder's path ([STORAGE.md Section 7.3](../app/STORAGE.md#73-object-object-storage))
+waits for the store's cleanup, about a minute with it, and fails without it.
 
 One `swfs-test` serves as many pytest runs as you like — the suite drops the
 bucket it creates, and `-volume.max=24` gives the store room for the buckets it
