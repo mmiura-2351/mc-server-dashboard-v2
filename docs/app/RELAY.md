@@ -620,7 +620,7 @@ config, wiring at the edge.
 | `relay.base_domain` | — (required when enabled) | e.g. `mc.example.com`; builds `join_hostname` and validates registration. |
 | `relay.game_port` | `25565` | Relay container's published game-listener host port. The allocator excludes it from the assignable game-port range when the relay is enabled. |
 | `relay.tunnel_port` | `25665` | Relay container's published tunnel-listener host port. Excluded from the assignable range like `game_port`. |
-| `relay.bedrock_enabled` | `false` | Bedrock ingress gate. When on (with `relay.enabled`), Geyser detection allocates a Bedrock port and server responses surface `bedrock_address`/`bedrock_port`. |
+| `relay.bedrock_enabled` | `false` | Bedrock ingress gate. When on (with `relay.enabled`), a server that loads a Geyser gets a Bedrock port, its responses surface `bedrock_address`/`bedrock_port`, and a start opens its tunnel (CONFIGURATION.md Section 5.13). |
 | `relay.bedrock_tunnel_port` | `25675` | Relay container's published Bedrock tunnel (QUIC) UDP listener host port. Excluded from the assignable Bedrock window when the Bedrock gate is on. |
 | `relay.session_retention_days` | `90` | `game_session` prune window. |
 

@@ -314,7 +314,7 @@ in its body gets the full access + refresh pair in the body, and one that sent
 only the cookie gets the access token alone, with the rotated refresh token in
 the cookie. So the Web UI's page script never reads a refresh token.
 
-**Cookie attributes** (set on login):
+**Cookie attributes** (set on login and on a password change):
 
 ```
 Set-Cookie: <name>=<token>; HttpOnly; Secure; SameSite=Strict; Path=/api/auth; Max-Age=<refresh TTL>
@@ -351,8 +351,8 @@ router — the security posture, not knobs.
   clearing `Set-Cookie` that a non-browser client never asked for. A request that
   carries *both* a body token and the cookie uses the body token **and** still
   rotates the cookie the browser sent (otherwise that browser would be left with
-  a stale cookie). Login is the exception: it always sets the cookie, because it
-  is the entry point that grants it.
+  a stale cookie). Login and a password change are the exceptions: they always set
+  the cookie, because they start the session it belongs to.
 
 ### Caching: what may store these responses
 
@@ -366,6 +366,7 @@ client may rely on, not an implementation detail:
 | `POST /auth/session` `200` | `no-store` |
 | `POST /auth/refresh` `200` | `no-store` |
 | `POST /auth/logout` `204` | *(none)* |
+| `PUT /users/me/password` `204` | `no-store` |
 | `GET /users/me/sessions` `200` | `no-store` |
 | `DELETE /users/me/sessions` `204` | `no-store` |
 | `DELETE /users/me/sessions/{id}` `204` | *(none)* |
@@ -403,7 +404,8 @@ to the target URI. Logout sends neither, so that covers the response carrying th
 *clearing* `Set-Cookie` too — which in any case removes a credential rather than
 granting one. `DELETE /users/me/sessions` declares `no-store` on its `204`
 regardless, so both methods on that exact path state one policy; its per-id
-sibling does not, and nothing turns on the difference.
+sibling does not, and nothing turns on the difference. `PUT /users/me/password`
+declares it for the refresh cookie its `204` sets.
 
 ### Download grants — the third credential kind
 
@@ -567,16 +569,25 @@ window** disambiguates (`auth.token.refresh_reuse_grace_seconds`, default
 | Presented token | Within grace window | Outside window / any time |
 |---|---|---|
 | rotated predecessor (revoked by rotation) | `200` + fresh pair, **family intact** | `401`, **whole family revoked** + `auth:refresh_reuse` DENIED audit event |
-| family- / logout- / `user_revoked`-revoked token | `401`, whole family revoked + DENIED audit event | same |
-| superseded-revoked token | `401` (no family action, not audited) | same |
+| rotated token of a session kept by "revoke all others" (`rotated_ungraced`, Section 7) | `401`, **whole family revoked** + `auth:refresh_reuse` DENIED audit event | same |
+| token revoked for any other cause | `401` (no family action, not audited) | same |
 | unknown / expired token | `401` (no family action, not audited) | same |
 
-Only a *rotation*-revoked predecessor is ever graced. A token revoked by a family
-revoke (the theft response, or password change / deactivate / delete), by logout
-or by a session revoke (`user_revoked`, Section 7) is never graced —
-re-presenting it stays on the theft path regardless of how recent the revocation
-is. The grace-window predecessor is **not** re-revoked,
-so repeated reuse cannot roll the window forward and keep a leaked token alive.
+Only a rotated predecessor is ever graced or taken for theft. A token revoked for any other cause — a password change
+(`password_change`), a deactivation (`deactivated`), a logout (`logout`), a
+session revoke (`user_revoked`, Section 7), the theft response (`family`) or a
+cookie that lost to a body token (`superseded`, Section 3) — is a plain `401`
+(`InvalidRefreshTokenError`), however recent the revocation. Its session was ended
+on purpose, and a second device left open goes on presenting it, so taking that
+for theft would end the sessions begun since (issue #5705). It is not graced
+either, so an attacker cannot escape a revocation by re-presenting a just-revoked
+successor. Each such revocation re-stamps the rotated predecessors of the
+sessions it ends to its own cause, so none of those is graced or taken for theft
+afterwards. The session that "revoke all others" keeps is still alive, so its
+rotated predecessors only lose the grace (`rotated_ungraced`): a reuse of one is
+theft at any time. Otherwise a thief who refreshed first could keep that session
+and have the victim's next refresh answered as an ordinary sign-out. The
+grace-window predecessor is **not** re-revoked, so repeated reuse cannot roll the window forward and keep a leaked token alive.
 
 **Logout revokes the rotation chain.** Every refresh token belongs to the
 *rotation chain* its login started; a rotation's successor joins the presented
@@ -589,9 +600,8 @@ late response's `Set-Cookie` then installs the successor — over the cookie of
 whoever signs in next in that browser. The successor is already revoked, so the
 worst case is that the next user is signed out, never that they act as the
 logged-out user. Logout itself touches no other chain, so the user's other
-sessions stay signed in; re-presenting a token of the logged-out chain to
-`/auth/refresh` is a `logout`-revoked token in the table above, and that theft
-response does revoke them, while `/auth/session` answers it with a plain `401`.
+sessions stay signed in, and re-presenting a token of the logged-out chain, to
+`/auth/refresh` or `/auth/session`, is a plain `401` that revokes nothing.
 A token past its `expires_at` names no session on any endpoint: as the table's
 last row treats it on refresh, logout treats it as unknown and revokes nothing,
 and so does a both-transports request whose superseded cookie has expired
@@ -610,11 +620,13 @@ active. A login racing a password change, deactivation or deletion is therefore
 either refused with the uniform `401`, or its new session is revoked along with
 the others; it never leaves a session behind that the revocation did not see.
 
-A *superseded* both-transports cookie token (Section 3) is treated differently:
-it was revoked because the body token won precedence, so no client holds it and it
-is **not** evidence of theft. Re-presenting it is therefore a plain `401`
-(`InvalidRefreshTokenError`) — it does **not** trip reuse detection or revoke the
-family, which would otherwise log out the benign device that owned the cookie.
+**A password change keeps the client that made it signed in** (issue #5705).
+`PUT /users/me/password` revokes every session of the user, then starts a new one
+and answers `204` with its refresh cookie, set as login sets it (Section 3). The
+other devices are signed out: each one's next refresh is a plain `401`, which does
+not end the new session. The new session has an `id` of its own (Section 7),
+because the access token does not say which old session made the change, and the
+refresh cookie, confined to `/api/auth`, is not sent.
 
 **`/auth/session` does not rotate; the rotation/reuse-detection mechanism lives
 entirely on `/auth/refresh`, and restore therefore lacks one *incidental* theft
@@ -691,7 +703,7 @@ status code returned to the client:
 | login success | `auth:login` | `SUCCESS` | the authenticated user |
 | login failure | `auth:login` | `DENIED` | none (enumeration defence; the username / IP record lives in the `login_attempt` table) |
 | refresh success | `auth:refresh` | `SUCCESS` | — |
-| refresh reuse (family revoked) | `auth:refresh_reuse` | `DENIED` | the affected user (target: user) |
+| reuse of a rotated token past the grace window (family revoked, Section 4) | `auth:refresh_reuse` | `DENIED` | the affected user (target: user) |
 | session restore success | `auth:session_restore` | `SUCCESS` | the session's user (target: user) |
 | logout (token presented, and not every one left alone as another user's, Section 1) | `auth:logout` | `SUCCESS` | — |
 | revoke one session (hit) | `auth:session_revoke` | `SUCCESS` | the caller (target: user) |
@@ -707,8 +719,9 @@ owned by another user — all `404`) records **no** row: it changed nothing and 
 not a security signal. Listing (`GET /users/me/sessions`) is a read and is not
 audited.
 
-A plain unknown / expired refresh token is **not** audited — it is not a
-token-theft signal, so auditing it would be noise. `/auth/session` follows the
+A refresh token that is unknown, expired, or revoked for any cause but rotation is
+**not** audited — it is not a token-theft signal, so auditing it would be noise:
+a device left open after a password change or a session revoke presents one. `/auth/session` follows the
 same rule on failure: a missing, unknown, or revoked cookie stays a silent `401`
 with no row (no enumeration signal). A *successful* restore, however, **is**
 audited (`auth:session_restore`): restore never rotates, so it lacks the
@@ -766,12 +779,17 @@ operation is scoped to the caller's user id, so an id that is unknown,
 malformed, **or** owned by another user all return the same
 `404 session_not_found` — never `403` — so the endpoint leaks neither the
 session's existence nor its owner; a session that has already ended, or whose
-tokens have all expired, is a `404` too. A revoked session cannot refresh (a
-`user_revoked` token is never graced in the reuse window; Section 4).
+tokens have all expired, is a `404` too. A revoked session cannot refresh: its
+next refresh is a plain `401`, which ends no other session (Section 4).
 
 **Revoke all others** (`DELETE /users/me/sessions`) is everywhere-else logout. It
 keeps the caller's **current** session alive and revokes the rest, also stamping
-`revoked_reason = 'user_revoked'`. The caller names the session to keep in an
+`revoked_reason = 'user_revoked'`. The kept session outlives the other devices'
+next refreshes, which are plain `401`s (Section 4); it keeps its refresh token, so
+the response sets no cookie. The kept session's own rotated tokens become
+`rotated_ungraced` in both ways below: one that is presented again, even within
+the grace window, is taken for theft and ends every session (Section 4). The
+caller names the session to keep in an
 optional JSON body, in one of two ways:
 
 - `{ "refresh_token": "<secret>" }` — the session's refresh token. Only the row
@@ -781,7 +799,7 @@ optional JSON body, in one of two ways:
   the spared token is still active, so the refresh that waited rotates it and its
   new token stays valid.
 - `{ "keep_session_id": "<id>" }` — a session `id` from **List**. The whole
-  session is kept, tokens a refresh minted after the listing included. An `id`
+  session is kept, a token a refresh minted after the listing included. An `id`
   that is unknown, malformed, or owned by another user keeps nothing.
 
 With neither, the current session cannot be identified, so **all** the caller's

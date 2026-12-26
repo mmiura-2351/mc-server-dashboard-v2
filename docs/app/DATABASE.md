@@ -254,7 +254,7 @@ revocation/expiry record.
 | `issued_at` | timestamptz | |
 | `expires_at` | timestamptz | |
 | `revoked_at` | timestamptz nullable | set on logout; non-null ⇒ invalid |
-| `revoked_reason` | text nullable | why revoked (`rotated` / `family` / `logout` / `user_revoked` / `superseded`); null exactly when `revoked_at` is null. **No CHECK constraint** — unlike other enum-like columns (Section 2), this column is a plain `text` validated in application code, a bare `String` column. The null-exactly-when pairing is an application invariant, not a DB constraint |
+| `revoked_reason` | text nullable | why revoked (`rotated` / `rotated_ungraced` (a rotated token of the session that "revoke all other sessions" kept) / `family` (the theft response) / `password_change` / `deactivated` / `logout` / `user_revoked` / `superseded`; a password change or a deactivation before issue #5705 is `family` too); null exactly when `revoked_at` is null. **No CHECK constraint** — unlike other enum-like columns (Section 2), this column is a plain `text` validated in application code, a bare `String` column. The null-exactly-when pairing is an application invariant, not a DB constraint |
 
 Constraints: `UNIQUE(token_hash)`. Index on `(user_id)` for "revoke all sessions",
 and an index on `(chain_id)` for logout and the session endpoints. A token is
@@ -307,11 +307,11 @@ Rotations inherit the legacy chain, so the coupling lasts until the user's legac
 sessions end and they sign in afresh; sessions started after the upgrade have
 chains of their own.
 
-`revoked_reason` records the *cause* so the refresh-token reuse grace window
-(AUTH_API.md Section 4) can grace only a `rotated` predecessor (a legitimate
-concurrent refresh / lost-response retry): a `family`- or `logout`-revoked token
-is never re-issued, so an attacker cannot escape a family revoke by re-presenting
-a just-revoked successor inside the window.
+`revoked_reason` records the *cause* so that a refresh (AUTH_API.md Section 4) can
+grace, or past the grace window take for theft, only a `rotated` predecessor; a
+`rotated_ungraced` one is theft at any time. A token revoked for any other cause
+is refused and revokes nothing. It is never re-issued, so an attacker cannot
+escape a revocation by re-presenting a just-revoked successor inside the window.
 
 ---
 
@@ -510,7 +510,7 @@ config, **desired** state, last-known **observed** state, and assigned Worker.
 | `server_type` | text | `vanilla` / `paper` / `fabric` / `forge` (CHECK enum). All are resolvable by the version catalog (forge resolves to the installer JAR — the worker runs `--installServer` on first start) |
 | `config` | jsonb | server configuration blob (properties, JVM args, plus the reserved keys catalogued below) |
 | `game_port` | integer nullable | the Minecraft game port, assigned at create from the configured range (CONFIGURATION.md Section 5.8) and **unique deployment-wide**. Nullable at the schema level only: every API path (create, import) assigns a port, so a row without a tracked port can arise only outside the API (direct SQL); such a row is excluded from the taken-port set, and Postgres treats `NULL`s as distinct so they never collide |
-| `bedrock_port` | integer nullable | the server's public Bedrock **UDP** port, allocated from the dedicated UDP window (CONFIGURATION.md Section 5.8) when Geyser is detected among the server's plugins and released (`NULL`) on Geyser uninstall or on a backup restore that leaves no Geyser; a server delete drops the row and with it the port. **Unique deployment-wide.** Non-`NULL` *is* the Bedrock-enabled state — there is no separate boolean |
+| `bedrock_port` | integer nullable | the server's public Bedrock **UDP** port, allocated from the dedicated UDP window (CONFIGURATION.md Section 5.8) when the server gets a Geyser plugin that it loads (enabled, with a side other than `client`) and released (`NULL`) on Geyser uninstall or on a backup restore that leaves no Geyser; a server delete drops the row and with it the port. **Unique deployment-wide.** A Geyser that is disabled or made client-only later, and the Bedrock gate turned off, keep the port, so non-`NULL` alone does not make the server Bedrock-joinable (CONFIGURATION.md Section 5.13) |
 | `slug` | text | the relay hostname prefix (RELAY.md Section 3), e.g. `k7m2p9`. Auto-generated at create as a 6-character random lowercase-alphanumeric string (`[a-z0-9]{6}`) unless supplied, and **unique deployment-wide** (the hostname namespace is global). Renameable via the server update PATCH; released slugs are immediately reusable (RELAY.md Section 16). Validated as a lowercase DNS label (`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`) with a reserved-word list (`www`, `api`, `relay`, …). NOT NULL: every row carries one |
 | `backup_retention` | jsonb nullable | the scheduled-backup retention policy: `{"keep_last": N}` (keep the newest N, N ≥ 1) **or** `{"daily": D, "weekly": W, "monthly": M}` (keep the newest scheduled backup of each of the most recent D UTC calendar days, W ISO weeks and M calendar months that hold one; each ≥ 0, at least one > 0). Rows are chosen as keepers in three ranks: first those whose `size_bytes` is recorded and whose `health` is `healthy`, `unknown` or `unreadable`, then a `quarantined` row whose `size_bytes` is recorded, then a row whose `size_bytes` is NULL, whatever its `health`; a row keeps only a slot or period no row of a rank above it is left to fill (Section 8). A SQL `NULL` or a JSON `null` means no retention (the API writes the latter: the column binds `None` as JSON `null`) — scheduled backups accumulate unbounded. Applies **only** to `source = scheduled` backup rows (Section 8); manual / uploaded / event rows are never auto-pruned. Validated in the domain (`RetentionPolicy`), not by a CHECK — the free-form `config` posture |
 | `desired_state` | text | what the operator wants: `running` / `stopped` (CHECK enum) |
@@ -1164,9 +1164,9 @@ then finds the jar gone and deletes the row. A failed commit after
 the delete leaves the row without its jar until a repeat, which finds the jar
 gone and deletes the row.
 
-A server whose plugin set carries Geyser is what drives `server.bedrock_port`
-allocation (Section 7): the port is allocated on detection, a backup restore's
-included, and released on uninstall or on a backup restore that leaves no
+A Geyser that the server loads is what drives `server.bedrock_port` allocation
+(Section 7): the port is allocated when the server gets one, by an install, an
+enable, a side change or a backup restore, and released on uninstall or on a backup restore that leaves no
 Geyser ([`BEDROCK.md`](BEDROCK.md), [`CONFIGURATION.md`](CONFIGURATION.md)
 Section 5.13).
 

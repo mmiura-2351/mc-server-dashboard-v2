@@ -51,7 +51,8 @@ There is no dedicated "enable Bedrock" toggle and no auto-install. Installing
 Geyser through the regular plugin flow **is** the enablement switch: the
 dashboard detects Geyser on a server and automatically wires the network path
 (allocates a `bedrock_port`, opens the relay tunnel once the server is
-running). This also covers existing servers — install the plugin at rest and
+running). Only a copy that the server loads counts: one that is enabled and whose
+side is not `client`. This also covers existing servers — install the plugin at rest and
 the same detection applies on the next start.
 
 Both install from the plugin catalog, though from different sources because the
@@ -86,8 +87,9 @@ relay's `*.<base_domain>` wildcard does not cover — see
 `A`/`AAAA` record) with a per-server **port** instead of a per-server
 **subdomain**, and the player must type that port (a Bedrock client's "Add
 Server" screen has separate host and port fields). Server responses carry
-`bedrock_address` / `bedrock_port` (null when Geyser is not installed/enabled
-or the deployment gate is off); the Web UI surfaces them as a copyable badge
+`bedrock_address` / `bedrock_port` (null when the server loads no Geyser, as
+when it is disabled or its side is `client`, or the deployment gate is off); the
+Web UI surfaces them as a copyable badge
 next to the Java `join_hostname` badge (see `../ui/WEBUI_SPEC.md`).
 
 ## 4. Known limitations
@@ -115,7 +117,7 @@ next to the Java `join_hostname` badge (see `../ui/WEBUI_SPEC.md`).
   (NeoForge `neoforge.mods.toml` `modId`, a descriptor the `forge` type's
   manifest parser reads) — or the Modrinth project id
   (`is_geyser_plugin`), so a hostile locally-uploaded jar that merely declares
-  one of those identities self-allocates a Bedrock UDP port on install and,
+  one of those identities self-allocates a Bedrock UDP port once loaded and,
   once the server is running, opens a relay tunnel to its container port — both
   only while the deployment gate (`relay.enabled` AND `relay.bedrock_enabled`,
   Section 2) is on. Accepted without a code guard: uploading any plugin already

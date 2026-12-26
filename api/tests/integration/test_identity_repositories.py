@@ -288,7 +288,9 @@ async def test_revoke_all_for_user_revokes_only_active_tokens(
 
     sweep_at = _NOW + dt.timedelta(hours=2)
     async with SqlAlchemyUnitOfWork(factory) as uow:
-        await uow.refresh_tokens.revoke_all_for_user(user.id, revoked_at=sweep_at)
+        await uow.refresh_tokens.revoke_all_for_user(
+            user.id, revoked_at=sweep_at, reason=REVOKED_FAMILY
+        )
         await uow.commit()
 
     async with SqlAlchemyUnitOfWork(factory) as uow:
@@ -354,7 +356,9 @@ async def test_revoke_all_for_user_restamps_rotated_preserving_revoked_at(
 
     sweep_at = _NOW + dt.timedelta(hours=1)
     async with SqlAlchemyUnitOfWork(factory) as uow:
-        await uow.refresh_tokens.revoke_all_for_user(user.id, revoked_at=sweep_at)
+        await uow.refresh_tokens.revoke_all_for_user(
+            user.id, revoked_at=sweep_at, reason=REVOKED_FAMILY
+        )
         await uow.commit()
 
     async with SqlAlchemyUnitOfWork(factory) as uow:
