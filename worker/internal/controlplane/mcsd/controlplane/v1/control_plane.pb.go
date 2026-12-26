@@ -2671,13 +2671,13 @@ func (*CommandResult_FileContent) isCommandResult_Result() {}
 func (*CommandResult_FileListing) isCommandResult_Result() {}
 
 // FileListing is the directory listing returned for a ListFiles command.
-// Entries are unordered, as the directory read returned them.
+// Entries are sorted by name, in the byte order of the name on the Worker's disk.
 type FileListing struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// entries are the directory's immediate children (not recursive).
 	Entries []*FileEntry `protobuf:"bytes,1,rep,name=entries,proto3" json:"entries,omitempty"`
 	// truncated is true when the directory held more than the Worker's per-listing
-	// cap and entries was clipped to that cap. The browse view shows a partial
+	// cap and entries was clipped to the first of them by name. The browse view shows a partial
 	// listing rather than refusing an enormous directory.
 	Truncated     bool `protobuf:"varint,2,opt,name=truncated,proto3" json:"truncated,omitempty"`
 	unknownFields protoimpl.UnknownFields
