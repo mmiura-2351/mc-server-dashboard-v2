@@ -25,6 +25,8 @@ import { gotNoAnswer, refusedByProxy } from "./unanswered.ts";
 export interface CreateErrorPresentation {
   target: "name" | "slug" | "toast";
   key: TranslationKey;
+  /** The values the message names, such as the refused override's key. */
+  params?: Record<string, string>;
 }
 
 export interface ImportErrorPresentation {
@@ -195,6 +197,15 @@ export function serverCreateErrorPresentation(
   // A lone surrogate in an override.
   if (reason === "validation_error" && refusesConfigLoneSurrogate(body)) {
     return { target: "toast", key: "serverCreate.error.config_lone_surrogate" };
+  }
+  // An override the platform manages.
+  const managed = (body as { key?: unknown } | null | undefined)?.key;
+  if (reason === "platform_managed_key" && typeof managed === "string") {
+    return {
+      target: "toast",
+      key: "common.managedOverride",
+      params: { key: managed },
+    };
   }
   if (seedFailedOnDeletedServer(reason, body)) {
     return { target: "toast", key: "serverCreate.error.seed_failed_deleted" };

@@ -40,7 +40,7 @@ from mc_server_dashboard_api.servers.adapters.integrity import (
     translate_integrity_error,
 )
 from mc_server_dashboard_api.servers.adapters.models import ServerModel
-from mc_server_dashboard_api.servers.domain.config_bounds import overrides_as_text
+from mc_server_dashboard_api.servers.domain.config_bounds import config_as_read
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.memory_limit import (
     effective_memory_limit_mb,
@@ -74,8 +74,7 @@ def _to_server(row: ServerModel) -> Server:
         mc_edition=row.mc_edition,
         mc_version=row.mc_version,
         server_type=ServerType(row.server_type),
-        # A row can hold a seed stored as a number; no client is handed one.
-        config=overrides_as_text(dict(row.config)),
+        config=config_as_read(row.config),
         game_port=row.game_port,
         bedrock_port=row.bedrock_port,
         slug=row.slug,

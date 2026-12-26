@@ -50,6 +50,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidSnapshotIntervalError,
     LifecycleLockLostError,
     PermissionDeniedError,
+    PlatformManagedKeyError,
     PortAlreadyTakenError,
     PortOutOfRangeError,
     RetiredConfigKeyError,
@@ -149,6 +150,7 @@ _RETIRED_CONFIG_KEYS = frozenset({"backup_interval_hours"})
 # The errors :meth:`CreateServer._check_config` refuses a config value with.
 _CONFIG_REFUSALS = (
     RetiredConfigKeyError,
+    PlatformManagedKeyError,
     InvalidSnapshotIntervalError,
     InvalidMemoryLimitError,
     InvalidCpuAllocationError,
@@ -192,15 +194,20 @@ def _strip_system_jar_keys(config: dict[str, Any]) -> None:
         config.pop(key, None)
 
 
-def _reject_retired_config_keys(config: dict[str, Any]) -> None:
-    """Refuse a config that carries a retired platform key.
+def _reject_unsettable_config_keys(config: dict[str, Any]) -> None:
+    """Refuse a config that carries a retired platform key, or a ``server.properties``
+    key the platform manages.
 
-    Raises :class:`RetiredConfigKeyError` naming the first offending key.
+    Raises :class:`RetiredConfigKeyError` or :class:`PlatformManagedKeyError`, naming
+    the first offending key.
     """
 
     retired = sorted(_RETIRED_CONFIG_KEYS & config.keys())
     if retired:
         raise RetiredConfigKeyError(retired[0])
+    managed = sorted(PLATFORM_MANAGED_KEYS & config.keys())
+    if managed:
+        raise PlatformManagedKeyError(managed[0])
 
 
 def _changed_config_keys(current: dict[str, Any], incoming: dict[str, Any]) -> set[str]:
@@ -489,13 +496,14 @@ class CreateServer:
         """Refuse a ``config`` value this deployment does not take, before the row.
 
         Each check raises one of :data:`_CONFIG_REFUSALS`, which create answers with
-        422, and reads one key alone: a retired platform key; a snapshot-interval
-        override of a bad shape, or under the floor or over the maximum; a memory limit
-        and a CPU allocation of a bad shape or out of range, the memory ceiling the
-        operator-configurable max. Host capacity is not checked here.
+        422, and reads one key alone: a retired platform key; a key the platform
+        manages; a snapshot-interval override of a bad shape, or under the floor or over
+        the maximum; a memory limit and a CPU allocation of a bad shape or out of range,
+        the memory ceiling the operator-configurable max. Host capacity is not checked
+        here.
         """
 
-        _reject_retired_config_keys(config)
+        _reject_unsettable_config_keys(config)
         override_from_config(config, floor=self.min_interval_seconds)
         memory_limit_from_config(config, ceiling_mb=self.max_memory_limit_mb)
         cpu_allocation_from_config(config)
@@ -900,7 +908,7 @@ class UpdateServer:
             # the JAR keys, which only a start writes and an export leaves out, so a
             # config create takes is one this takes too. It comes first, as on create.
             check_config_size(config)
-            _reject_retired_config_keys(config)
+            _reject_unsettable_config_keys(config)
             # Each raises on a bad value, before any write. Range only: host capacity is
             # not checked here.
             override_from_config(config, floor=self.min_interval_seconds)

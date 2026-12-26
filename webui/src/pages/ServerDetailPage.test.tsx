@@ -2961,6 +2961,34 @@ describe("ServerDetailPage settings", () => {
     },
   );
 
+  // The same reason refuses an override the platform manages and a file some
+  // Java would misread, and each has its own remedy.
+  it.each([
+    ["server-port", t("common.managedOverride", { key: "server-port" })],
+    ["resource-pack", t("serverDetail.error.platformManagedKey")],
+  ])(
+    "says what to fix when a save is refused for %s (#5856)",
+    async (key, message) => {
+      routeGet({
+        srv: { observed_state: "stopped", config: { "server-port": "1" } },
+      });
+      mockApi.patch.mockRejectedValue(
+        new ApiError(422, { reason: "platform_managed_key", key }),
+      );
+      renderPage();
+
+      await screen.findByText("survival");
+      openSettings();
+      fireEvent.change(screen.getByDisplayValue("1"), {
+        target: { value: "26000" },
+      });
+      fireEvent.click(
+        screen.getByRole("button", { name: t("serverDetail.settings.save") }),
+      );
+      expect(await screen.findByText(message)).toBeInTheDocument();
+    },
+  );
+
   it("saves an edited override as the exact text typed (#5845)", async () => {
     routeGet({
       srv: { observed_state: "stopped", config: { "level-name": "1.20" } },

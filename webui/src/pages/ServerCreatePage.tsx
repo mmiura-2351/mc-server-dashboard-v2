@@ -1041,7 +1041,7 @@ function handleCreateError(
   if (surfaceFieldValidationError(err, setNameError, setPortError)) {
     return;
   }
-  const { target, key } = serverCreateErrorPresentation(
+  const { target, key, params } = serverCreateErrorPresentation(
     err instanceof ApiError ? err.reason : undefined,
     err instanceof ApiError ? err.body : undefined,
   );
@@ -1050,7 +1050,7 @@ function handleCreateError(
   } else if (target === "slug") {
     setSlugError(t(key));
   } else {
-    showToast(t(key), "error");
+    showToast(t(key, params), "error");
   }
 }
 

@@ -1304,6 +1304,49 @@ def test_update_whose_properties_rewrite_would_pass_4_mib_is_413() -> None:
     assert recorder.events == []
 
 
+def test_create_with_a_platform_managed_override_is_422_naming_the_key() -> None:
+    uow = FakeUnitOfWork()
+    app = _app(
+        member=True,
+        allow=True,
+        create=CreateServer(
+            uow=uow,
+            clock=FakeClock(_NOW),
+            version_validator=FakeVersionValidator(),
+            file_store=FakeFileStore(),
+            port_range=PortRange(start=25565, end=25664),
+        ),
+    )
+    body = _create_body()
+    body["config"] = {
+        "server-port": "25999",
+        "enable-rcon": "false",
+        "resource-pack": "https://example.invalid/pack.zip",
+        "require-resource-pack": "true",
+    }
+    resp = _client(app).post(f"/api/communities/{uuid.uuid4()}/servers", json=body)
+    assert resp.status_code == 422
+    assert resp.json()["reason"] == "platform_managed_key"
+    assert resp.json()["key"] == "enable-rcon"
+    assert uow.servers.by_id == {}
+
+
+def test_update_with_a_platform_managed_override_is_422_naming_the_key() -> None:
+    community = uuid.uuid4()
+    server = _server_entity(community_id=community)
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    app = _app(member=True, allow=True, update=_real_update(uow))
+    resp = _client(app).patch(
+        f"/api/communities/{community}/servers/{server.id.value}",
+        json={"config": {"motd": "hi", "server-port": "26000"}},
+    )
+    assert resp.status_code == 422
+    assert resp.json()["reason"] == "platform_managed_key"
+    assert resp.json()["key"] == "server-port"
+    assert uow.commits == 0
+
+
 def test_update_whose_rewrite_an_older_java_misreads_is_422() -> None:
     # A Java the server may run on would read a platform-managed key otherwise
     # once the rewrite lands: refused before the commit with the

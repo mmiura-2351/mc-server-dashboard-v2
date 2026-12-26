@@ -58,6 +58,17 @@ describe("serverCreateErrorPresentation", () => {
     });
   });
 
+  it("names the key of an override the platform manages", () => {
+    const body = { reason: "platform_managed_key", key: "server-port" };
+    expect(serverCreateErrorPresentation("platform_managed_key", body)).toEqual(
+      {
+        target: "toast",
+        key: "common.managedOverride",
+        params: { key: "server-port" },
+      },
+    );
+  });
+
   // A structural validation_error the name field could not claim, or a failure
   // with no reason at all, still shows a message rather than nothing.
   it.each([
