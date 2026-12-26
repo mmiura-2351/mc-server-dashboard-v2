@@ -50,7 +50,6 @@ import asyncio
 import datetime as dt
 import json
 import logging
-import math
 import uuid
 import zipfile
 from collections.abc import AsyncIterator, Callable, Iterable, Sequence
@@ -102,6 +101,7 @@ from mc_server_dashboard_api.servers.application.spooled_upload import (
     hexdigest_off_loop,
     size_of,
 )
+from mc_server_dashboard_api.servers.application.storable import storable
 from mc_server_dashboard_api.servers.application.unfinished import (
     FinishOwedSteps,
     Unfinished,
@@ -1361,7 +1361,7 @@ class ImportServer:
             else [(step["offset_minutes"], step["message"]) for step in steps]
         )
         messages = [message for _, message in warning_steps or ()]
-        if not _storable([name, timezone, cron, command, *messages]):
+        if not storable([name, timezone, cron, command, *messages]):
             raise InvalidExportMetadataError(
                 "schedule entry carries a NUL or a lone surrogate"
             )
@@ -1427,7 +1427,7 @@ class ImportServer:
         rel_path = raw.get("rel_path")
         if not isinstance(filename, str) or not isinstance(rel_path, str):
             raise InvalidExportMetadataError("plugin filename or rel_path is missing")
-        if not _storable([rel_path, *(raw.get(key) for key in _PLUGIN_STORED_FIELDS)]):
+        if not storable([rel_path, *(raw.get(key) for key in _PLUGIN_STORED_FIELDS)]):
             raise InvalidExportMetadataError(
                 "plugin entry carries a NUL, a lone surrogate, a NaN or an infinity"
             )
@@ -2131,7 +2131,7 @@ def _checked_config(config: object) -> dict[str, Any]:
     (``CreateServer._drop_refused_config``).
     """
 
-    if not _storable(config) or not _nests_within(config, MAX_CONFIG_DEPTH):
+    if not storable(config) or not _nests_within(config, MAX_CONFIG_DEPTH):
         raise InvalidExportMetadataError("config holds what no row can hold")
     try:
         return validate_config(config)
@@ -2167,38 +2167,10 @@ def _checked_retention(retention: object) -> dict[str, int] | None:
     return policy.to_json()
 
 
-def _storable(value: object) -> bool:
-    """Whether no string in ``value``, at any depth and keys included, carries a NUL or
-    a lone surrogate, and no number in it is a NaN or an infinity.
-
-    PostgreSQL text holds no NUL and UTF-8 encodes no lone surrogate, so a row or
-    a JSON column carrying either is refused at the insert. So is a JSON column
-    carrying a NaN or an infinity, which JSON does not have but Python's parser
-    reads: ``NaN``, ``Infinity``, and a number past the float range (``1e400``).
-    The walk keeps its own stack, so a deeply nested entry costs no recursion.
-    """
-
-    stack = [value]
-    while stack:
-        item = stack.pop()
-        if isinstance(item, str):
-            if "\x00" in item or _has_lone_surrogate(item):
-                return False
-        elif isinstance(item, float):
-            if not math.isfinite(item):
-                return False
-        elif isinstance(item, dict):
-            stack.extend(item.keys())
-            stack.extend(item.values())
-        elif isinstance(item, list):
-            stack.extend(item)
-    return True
-
-
 def _nests_within(value: object, levels: int = _MAX_PLUGIN_FIELD_DEPTH) -> bool:
     """Whether ``value`` nests at most ``levels`` levels, a scalar counted as one.
 
-    The walk keeps its own stack, as :func:`_storable`'s does.
+    The walk keeps its own stack, as :func:`~.storable.storable`'s does.
     """
 
     stack = [(value, 1)]
@@ -2211,14 +2183,6 @@ def _nests_within(value: object, levels: int = _MAX_PLUGIN_FIELD_DEPTH) -> bool:
         elif isinstance(item, list):
             stack.extend((child, depth + 1) for child in item)
     return True
-
-
-def _has_lone_surrogate(text: str) -> bool:
-    try:
-        text.encode("utf-8")
-    except UnicodeEncodeError:
-        return True
-    return False
 
 
 def _serialize_plugin(plugin: ServerPlugin) -> dict[str, object]:
