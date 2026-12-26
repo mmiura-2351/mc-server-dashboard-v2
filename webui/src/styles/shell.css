@@ -16,6 +16,9 @@
   position: sticky;
   top: 0;
   height: 100vh;
+  /* Its own scroll, for a window shorter than its links: being sticky, it does
+   * not move with the page. */
+  overflow-y: auto;
 }
 
 .sidebar .brand {
