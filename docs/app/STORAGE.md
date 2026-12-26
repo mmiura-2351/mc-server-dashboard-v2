@@ -1582,8 +1582,8 @@ process that dies between the file's creation and the rename leaves it in
 4.3): at the next startup before the API serves, and on each periodic pass.
 The parent directories that a failed or killed write created stay in
 `current/`, empty. The Files API deletes each of them except the server
-type's content directory itself (`plugins/` on Paper, `mods/` on Fabric and
-Forge; vanilla has none): it refuses to delete or rename that directory
+type's content directory itself (`plugins/` on Paper, `mods/` on Fabric,
+Forge and NeoForge; vanilla has none): it refuses to delete or rename that directory
 (`409 content_dir_protected`). Nothing needs to remove it: the server's
 plugins or mods go there. A live write's staged file is pinned by the same
 in-process lease as a transfer's staging directory, so a pass that overlaps
@@ -3404,14 +3404,16 @@ this: the server's own code can already rewrite the `server.jar` in its
 bind-mounted working set ([`SECURITY.md`](SECURITY.md) Section 6).
 
 The version catalog lists/resolves vanilla (Mojang
-manifest), Paper (PaperMC API), fabric (meta.fabricmc.net), and forge (the Forge
-Maven + promotions feed). Forge resolves to
+manifest), Paper (PaperMC API), fabric (meta.fabricmc.net), forge (the Forge
+Maven + promotions feed), and neoforge (the NeoForge Maven). Forge and NeoForge
+resolve to
 the *installer* JAR, injected into the working set at `server.jar` like the other
 types; the worker runs `--installServer` on first start, so the same hydrate
 mechanism serves it. The fabric server launcher JAR has no upstream checksum, so
 it is pooled content-addressed by its own SHA-256 without source-digest
-verification; vanilla (SHA-1), Paper (SHA-256), and forge (SHA-1, the installer's
-sibling `.sha1`) are verified against their published digest before pooling.
+verification; vanilla (SHA-1), Paper (SHA-256), forge (SHA-1, the installer's
+sibling `.sha1`), and neoforge (SHA-256, the installer's sibling `.sha256`) are
+verified against their published digest before pooling.
 
 **Proven-complete gate (FR-DATA-6).** `commit_snapshot` only publishes a staged
 transfer the data plane signalled complete (Section 4.1). The signal is the HTTP

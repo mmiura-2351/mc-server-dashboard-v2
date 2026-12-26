@@ -18,6 +18,7 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     has_enabled_geyser,
     is_geyser_plugin,
     loader_type_for_server_type,
+    modrinth_loader_for_server_type,
     sanitize_plugin_filename,
     working_set_present,
 )
@@ -52,6 +53,12 @@ class TestLoaderTypeForServerType:
     def test_vanilla_raises(self) -> None:
         with pytest.raises(UnsupportedPluginServerTypeError):
             loader_type_for_server_type(ServerType.VANILLA)
+
+
+def test_neoforge_keeps_mods_in_mods_and_uses_the_neoforge_loader() -> None:
+    assert content_dir_for_server_type(ServerType.NEOFORGE) == "mods"
+    assert loader_type_for_server_type(ServerType.NEOFORGE) is LoaderType.MOD
+    assert modrinth_loader_for_server_type(ServerType.NEOFORGE) == "neoforge"
 
 
 class TestWorkingSetPresent:

@@ -2,7 +2,7 @@
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
 skipped otherwise (TESTING.md Section 5). Proves the migrated server-type CHECK
-admits ``fabric`` (DATABASE.md Section 7).
+admits ``fabric`` and ``neoforge`` (DATABASE.md Section 7).
 """
 
 from __future__ import annotations
@@ -23,9 +23,10 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-async def test_check_admits_fabric_server_type() -> None:
-    # The ORM/enum accept ``fabric``, so the live ``ck_server_type`` CHECK must too, or
-    # a fabric INSERT 500s on a migrated DB.
+@pytest.mark.parametrize("server_type", ["fabric", "neoforge"])
+async def test_check_admits_server_type(server_type: str) -> None:
+    # The ORM and the enum accept the type, so the live ``ck_server_type`` CHECK
+    # must too, or its INSERT fails with a 500 on a migrated database.
     assert _DB_URL is not None
     await downgrade_base(_DB_URL)
     await upgrade_head(_DB_URL)
@@ -47,10 +48,11 @@ async def test_check_admits_fabric_server_type() -> None:
                     "INSERT INTO server (id, community_id, name, mc_edition, "
                     "mc_version, server_type, config, slug, "
                     "desired_state, observed_state, created_at, updated_at) VALUES "
-                    "(:id, :community_id, :name, 'java', '1.21.1', 'fabric', "
+                    "(:id, :community_id, :name, 'java', '1.21.1', :server_type, "
                     "'{}', :slug, 'stopped', 'unknown', now(), now())"
                 ),
                 {
+                    "server_type": server_type,
                     "id": server_id,
                     "community_id": community_id,
                     "name": "survival",
@@ -61,10 +63,10 @@ async def test_check_admits_fabric_server_type() -> None:
                 text("SELECT server_type FROM server WHERE id = :id"),
                 {"id": server_id},
             )
-            assert stored == "fabric"
-            # Remove the fabric row before teardown: ``downgrade_base`` walks the
-            # 0010 downgrade (which restores the 3-value CHECK) before 0005 drops
-            # the table, and that re-add would reject a lingering fabric row.
+            assert stored == server_type
+            # Remove the row before teardown: ``downgrade_base`` walks the
+            # downgrades that narrow the CHECK before 0005 drops the table, and
+            # those refuse a lingering row of a type they remove.
             await conn.execute(text("DELETE FROM server"))
     finally:
         await engine.dispose()

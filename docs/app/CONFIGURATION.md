@@ -171,7 +171,7 @@ permitted`. Any other `MCD_API_*` variable, such as `MCD_API_TYPO` or
 legitimately carry unrelated prefixed names.
 
 The API's outbound catalog fetches — the Minecraft version manifests and server
-JARs (Mojang, PaperMC, Fabric, Forge) and the plugin catalogs (Modrinth,
+JARs (Mojang, PaperMC, Fabric, Forge, NeoForge) and the plugin catalogs (Modrinth,
 GeyserMC) — and its player lookup (Mojang's profile lookup, which the player
 groups' add-player form calls, issue #4984) **ignore the standard HTTP client
 environment variables**:
@@ -523,7 +523,8 @@ operator has recovered the world ([`STORAGE.md`](STORAGE.md) Section 4.7, issue
 Until the restart, a `start` answers `409 invalid_transition`, because the intent
 already is running. To bring the server back sooner, stop it and start it again.
 
-One crash is not restarted: a Forge install that ran out of memory or cannot run
+One crash is not restarted: a Forge or NeoForge install that ran out of memory
+or cannot run
 on the Java the Minecraft version selects (crash reasons
 `forge_install_out_of_memory` and `forge_install_java_incompatible`,
 [`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 6). The Worker reports these
@@ -1460,8 +1461,8 @@ modpack's own `server.properties` gets it too, unless the pack sets the key
 (issue #5857). The key is not platform-managed: a user can set it back to `true`, and no platform
 write changes it after that. Removing a `sync-chunk-writes` override from the
 server's config deletes the line, so the server falls back to vanilla's `true`,
-not the seeded `false`. Existing and imported vanilla, Fabric and Forge
-servers keep the value their file has, so on a slow-sync host they stay slow to
+not the seeded `false`. Existing and imported vanilla, Fabric, Forge and
+NeoForge servers keep the value their file has, so on a slow-sync host they stay slow to
 stop until someone edits the key. Paper ignores the key unless the JVM is
 started with `-DPaper.enable-sync-chunk-writes=true`, which the Worker does not
 pass.

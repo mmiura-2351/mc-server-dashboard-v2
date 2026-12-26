@@ -1836,7 +1836,7 @@ async def download_client_mrpack(
     The mods of ``mods.zip``, as ``<server name>.mrpack``: an index naming the
     Minecraft version and the loader build a start resolves, which lists each
     jar Modrinth hosts for the launcher to download, and embeds the others. A
-    Paper or vanilla server is ``422`` ``unsupported_server_type``.
+    Paper, NeoForge or vanilla server is ``422`` ``unsupported_server_type``.
 
     The ``GET`` begins the pack before the headers, as the ``mods.zip`` download
     does, so these answer a status and no pack: ``502``

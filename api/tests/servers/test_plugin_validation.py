@@ -1517,12 +1517,15 @@ class TestMcMismatch:
 
         assert result.mc_mismatch == []
 
-    def test_forge_interval_covering_server_version_is_ok(self) -> None:
-        # A Forge mod declares its MC compat as a Maven interval; the server
-        # version inside it must not be flagged (no false positive).
+    @pytest.mark.parametrize("server_type", ["forge", "neoforge"])
+    def test_forge_interval_covering_server_version_is_ok(
+        self, server_type: str
+    ) -> None:
+        # A Forge or NeoForge mod declares its MC compat as a Maven interval;
+        # the server version inside it must not be flagged (no false positive).
         mod = _plugin(mod_identifier="jei", mc_versions=["[1.20.4,1.21)"])
         result = validate_plugin_set(
-            server_type="forge", mc_version="1.20.4", plugins=[mod]
+            server_type=server_type, mc_version="1.20.4", plugins=[mod]
         )
 
         assert result.mc_mismatch == []

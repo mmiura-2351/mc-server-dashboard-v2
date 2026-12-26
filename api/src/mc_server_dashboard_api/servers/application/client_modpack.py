@@ -101,8 +101,8 @@ class DownloadClientMrpack:
     """Stream a server's client mods as a Modrinth modpack (``plugin:read``).
 
     The pack holds the client mods ``mods.zip`` holds, under the same names. A
-    server whose type the format names no loader for, Paper, is
-    :class:`UnsupportedPluginServerTypeError`, as vanilla is.
+    server whose type has no loader in :data:`.mrpack.LOADER_IDS`, Paper or
+    NeoForge, is :class:`UnsupportedPluginServerTypeError`, as vanilla is.
 
     The stream is not begun here. Its first step resolves the loader version
     and looks each client jar's SHA-512 up on the catalog, in bulk; neither is
