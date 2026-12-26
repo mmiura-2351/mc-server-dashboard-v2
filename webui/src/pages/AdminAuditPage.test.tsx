@@ -351,6 +351,40 @@ describe("AdminAuditPage", () => {
     expect(auditCalls().length).toBe(before);
   });
 
+  it("filters by an entry's operation from its row, with the keyboard", async () => {
+    const entry = record({ operation: "member:add" });
+    signedInAs(ADMIN, [entry]);
+    renderApp({ path: `/admin/audit?community=${COMMUNITY.id}` });
+
+    // Enter on a focused button is a click.
+    const press = (name: string) => {
+      const button = screen.getByRole("button", { name });
+      button.focus();
+      expect(button).toHaveFocus();
+      fireEvent.click(button);
+    };
+    await screen.findByText(t("communitySettings.audit.op.member:add"));
+    press(
+      t("communitySettings.audit.details", {
+        time: new Date(entry.created_at).toLocaleString(),
+      }),
+    );
+    expect(screen.getByText("member:add")).toBeInTheDocument();
+    press(t("communitySettings.audit.filterByOperation"));
+
+    await waitFor(() => {
+      const url = new URL(auditCalls().at(-1) as string, "http://x");
+      expect(url.searchParams.get("operation")).toBe("member:add");
+      expect(url.searchParams.get("community")).toBe(COMMUNITY.id);
+    });
+    // The row can be gone from the filtered list, so focus goes to the filter.
+    const input = screen.getByLabelText(
+      t("communitySettings.audit.filterOperation"),
+    );
+    expect(input).toHaveValue("member:add");
+    expect(input).toHaveFocus();
+  });
+
   it("restores filters from the URL query string on load (deep link / reload)", async () => {
     signedInAs(ADMIN, [record()]);
     const ACTOR = "22222222-2222-2222-2222-222222222222";
