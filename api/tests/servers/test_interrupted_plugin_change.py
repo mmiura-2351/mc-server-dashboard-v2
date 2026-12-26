@@ -36,8 +36,11 @@ from mc_server_dashboard_api.servers.domain.backup import (
     BackupId,
     BackupSource,
 )
-from mc_server_dashboard_api.servers.domain.errors import PluginAlreadyExistsError
-from mc_server_dashboard_api.servers.domain.value_objects import WorkerId
+from mc_server_dashboard_api.servers.domain.errors import (
+    PluginAlreadyExistsError,
+    PluginNotFoundError,
+)
+from mc_server_dashboard_api.servers.domain.value_objects import ServerId, WorkerId
 from tests.servers.fakes import (
     FakeBackupArchiveStore,
     FakeCatalogProvider,
@@ -122,6 +125,10 @@ class _World:
             "file_store": self.files,
             "clock": FakeClock(_NOW),
         }
+        archive = FakeBackupArchiveStore()
+        archive.archives.add("ref")
+        self.restore = RestoreBackup(backup_store=archive, cache=cache, **parts)
+        parts["finish"] = self.restore.finish
         ids: dict[str, Any] = {
             "community_id": _COMMUNITY,
             "server_id": self.server.id,
@@ -132,7 +139,6 @@ class _World:
         if change not in ("install", "upload"):
             self.uow.plugins.seed(self.plugin)
             self.files.files[_OLD_PATH] = _OLD
-        one = {**ids, "plugin_id": self.plugin.id}
         self.request: Callable[[], Awaitable[Any]] = {
             "install": lambda: InstallFromCatalog(
                 catalog=catalog, cache=cache, **parts
@@ -144,15 +150,16 @@ class _World:
                 content=io.BytesIO(_OLD),
             ),
             "update": lambda: UpdatePlugin(catalog=catalog, cache=cache, **parts)(
-                **one, version_id="ver-2"
+                **ids, plugin_id=self.plugin.id, version_id="ver-2"
             ),
-            "disable": lambda: TogglePlugin(cache=cache, **parts)(**one, enable=False),
-            "client": lambda: SetPluginSide(cache=cache, **parts)(**one, side="client"),
+            "disable": lambda: TogglePlugin(cache=cache, **parts)(
+                **ids, plugin_id=self.plugin.id, enable=False
+            ),
+            "client": lambda: SetPluginSide(cache=cache, **parts)(
+                **ids, plugin_id=self.plugin.id, side="client"
+            ),
         }[change]
         self._remove = RemovePlugin(**parts)
-        archive = FakeBackupArchiveStore()
-        archive.archives.add("ref")
-        self.restore = RestoreBackup(backup_store=archive, cache=cache, **parts)
 
     async def request_and_kill(self, when: str, step: str) -> None:
         self.files.kill = (when, step)
@@ -231,7 +238,12 @@ async def test_an_uninstall_after_a_killed_change_leaves_no_jar(
     world = _World(change)
     await world.request_and_kill(when, step)
 
-    await world.uninstall()
+    if settled:
+        await world.uninstall()
+    else:
+        # The install is taken back first, so the plugin is gone.
+        with pytest.raises(PluginNotFoundError):
+            await world.uninstall()
 
     assert (await world.rows(), world.jars()) == ([], [])
 
@@ -288,3 +300,77 @@ async def test_a_restore_ends_a_killed_change_by_the_files_it_restored() -> None
 
     assert await world.rows() == [(_OLD_PATH, "proj-1", "ver-1")]
     assert world.jars() == [_OLD_PATH]
+
+
+class _Restored(_World):
+    """The plugin is installed, and a restore whose plugin step failed has put the
+    backup's ``jar`` in its place."""
+
+    def __init__(self, change: str, *, path: str, jar: bytes) -> None:
+        super().__init__(change)
+        self.uow.servers.by_id[self.server.id].restore_incomplete = True
+        self.files.files = {
+            name: content
+            for name, content in self.files.files.items()
+            if not name.startswith("mods/")
+        }
+        self.files.files[path] = jar
+
+
+_BACKUP, _BACKUP_PATH = b"backup-jar", "mods/fabric-api-0.91.0.jar"
+
+
+async def test_an_update_on_an_unfinished_restore_finds_the_restored_plugins() -> None:
+    world = _Restored("update", path=_BACKUP_PATH, jar=_BACKUP)
+    # Another server's row still knows the backup's jar as the project's.
+    world.uow.plugins.seed(
+        _plugin(
+            server_id=ServerId.new(),
+            source_version_id="ver-0",
+            checksum_sha512=hashlib.sha512(_BACKUP).hexdigest(),
+        )
+    )
+
+    with pytest.raises(PluginNotFoundError):
+        await world.request()
+
+    assert await world.rows() == [(_BACKUP_PATH, "proj-1", "ver-0")]
+    assert world.jars() == [_BACKUP_PATH]
+    [world.plugin] = await world.uow.plugins.list_for_server(world.server.id)
+    await world.request()
+    assert await world.rows() == [(_NEW_PATH, "proj-1", "ver-2")]
+    assert world.jars() == [_NEW_PATH]
+
+
+async def test_an_uninstall_on_an_unfinished_restore_keeps_the_restored_plugin() -> (
+    None
+):
+    world = _Restored("update", path="mods/oldmod.jar", jar=_BACKUP)
+
+    with pytest.raises(PluginNotFoundError):
+        await world.uninstall()
+
+    assert [path for path, _, _ in await world.rows()] == ["mods/oldmod.jar"]
+    assert world.jars() == ["mods/oldmod.jar"]
+    await world.uninstall()
+    assert (await world.rows(), world.jars()) == ([], [])
+
+
+async def test_a_disable_on_an_unfinished_restore_brings_no_older_jar_back() -> None:
+    world = _Restored("disable", path="mods/oldmod.jar", jar=_BACKUP)
+
+    with pytest.raises(PluginNotFoundError):
+        await world.request()
+
+    assert [path for path, _, _ in await world.rows()] == ["mods/oldmod.jar"]
+    assert world.jars() == ["mods/oldmod.jar"]
+
+
+async def test_a_change_goes_on_when_the_restored_jar_has_the_plugins_name() -> None:
+    world = _Restored("update", path=_OLD_PATH, jar=_BACKUP)
+
+    await world.request()
+
+    assert world.uow.servers.by_id[world.server.id].restore_incomplete is False
+    assert await world.rows() == [(_NEW_PATH, "proj-1", "ver-2")]
+    assert world.jars() == [_NEW_PATH]

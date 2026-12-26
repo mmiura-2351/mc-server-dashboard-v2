@@ -42,6 +42,9 @@ const PLUGIN_REASON_PRESENTATION: Record<string, TranslationKey> = {
   invalid_display_name: "plugins.error.invalidDisplayName",
   bedrock_port_range_exhausted: "plugins.error.bedrockPortRangeExhausted",
   bedrock_port_taken: "plugins.error.bedrockPortTaken",
+  // Every change first finishes what an interrupted backup restore or plugin
+  // change left, as a start does, and could not.
+  seed_failed: "plugins.error.seedFailed",
   // Also a 503, but the jar store rather than the server's Worker.
   storage_unavailable: "plugins.error.storageUnavailable",
   // The storage backend has no jar cache at all: no retry can help.

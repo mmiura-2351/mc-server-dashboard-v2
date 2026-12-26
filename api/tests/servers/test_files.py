@@ -6403,6 +6403,48 @@ async def test_rollback_root_properties_changing_a_platform_key_is_refused() -> 
     assert store.rollbacks == []
 
 
+# What vanilla leaves of _CURRENT_PROPS at its first start, without most of the user's
+# keys: every key it knows, with its default where the file had none.
+_VANILLA_PROPS = (
+    b"#Minecraft server properties\n#Sat Dec 26 03:37:04 UTC 2026\n"
+    b"enable-rcon=true\nlevel-type=minecraft\\:normal\nmotd=hi\n"
+    b"rcon.password=tok\nrcon.port=25575\nrequire-resource-pack=false\n"
+    b"resource-pack=\nresource-pack-id=\nresource-pack-prompt=\n"
+    b"resource-pack-sha1=\nserver-port=25565\n"
+)
+
+
+async def test_rollback_past_the_first_start_is_allowed() -> None:
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    store = FakeFileStore()
+    store.files["server.properties"] = _VANILLA_PROPS
+    store.versions["server.properties"] = ["v1"]
+    store.version_bytes[("server.properties", "v1")] = _CURRENT_PROPS
+    use_case = RollbackFile(uow=_stopped_uow(community, server_id), file_store=store)
+
+    await use_case(
+        community_id=CommunityId(community),
+        server_id=ServerId(server_id),
+        rel_path="server.properties",
+        version_id="v1",
+    )
+    assert store.rollbacks == [("server.properties", "v1")]
+
+
+async def test_write_of_vanillas_own_properties_is_allowed() -> None:
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    use_case, store, _ = _props_writer(
+        community=community, server_id=server_id, current=_CURRENT_PROPS
+    )
+    await use_case(
+        community_id=CommunityId(community),
+        server_id=ServerId(server_id),
+        rel_path="server.properties",
+        content=_VANILLA_PROPS,
+    )
+    assert store.writes == [("server.properties", _VANILLA_PROPS)]
+
+
 async def test_rollback_root_properties_with_another_rcon_password_is_allowed() -> None:
     # Each start of a server with a port writes a fresh password, so a version retained
     # before the last start holds an older one. The comparison leaves the password out

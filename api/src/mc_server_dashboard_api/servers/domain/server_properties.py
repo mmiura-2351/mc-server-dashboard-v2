@@ -140,6 +140,17 @@ RESOURCE_PACK_KEYS: frozenset[str] = frozenset(
 )
 
 
+# What the server reads of a resource-pack key the file does not hold. It writes these
+# lines itself at its first start. The other managed keys have no entry: a start's seed
+# always writes them, so a file without one is a file that lost it.
+_READ_WHEN_ABSENT: dict[str, list[str]] = {
+    _RESOURCE_PACK_KEY: [""],
+    _RESOURCE_PACK_SHA1_KEY: [""],
+    _REQUIRE_RESOURCE_PACK_KEY: ["false"],
+    _RESOURCE_PACK_PROMPT_KEY: [""],
+}
+
+
 class _Property(NamedTuple):
     """One logical property line, as ``java.util.Properties.load`` sees it.
 
@@ -753,6 +764,15 @@ def new_server_properties(*, game_port: int, rcon_password: str) -> bytes:
     content = set_rcon_properties(
         set_server_port(b"", game_port), password=rcon_password
     )
+    return with_new_server_defaults(content)
+
+
+def with_new_server_defaults(content: bytes) -> bytes:
+    """Return ``content``, a new server's own file, with ``sync-chunk-writes=false``
+    (:func:`new_server_properties`) unless it sets the key."""
+
+    if _get_property(content, _SYNC_CHUNK_WRITES_KEY) is not None:
+        return content
     return _set_property(content, _SYNC_CHUNK_WRITES_KEY, "false")
 
 
@@ -1217,7 +1237,9 @@ def changed_platform_managed_keys(
 
     A key counts as changed when its live values differ in any way: an edited
     value, a removed or commented-out line, a line added where the file had none,
-    or a second occurrence appended after an untouched first one. Returns the
+    or a second occurrence appended after an untouched first one. A resource-pack key
+    the file does not hold is compared as the default the server reads for it, which
+    the server writes at its first start (:data:`_READ_WHEN_ABSENT`). Returns the
     offending keys sorted, or an empty list when the write leaves them all alone.
 
     "Live" is decided by :func:`_parse`, i.e. exactly as ``Properties.load`` would:
@@ -1291,7 +1313,8 @@ def changed_platform_managed_keys(
     changed = {
         key
         for key in PLATFORM_MANAGED_KEYS - written
-        if current_values.get(key, []) != incoming_values.get(key, [])
+        if current_values.get(key, _READ_WHEN_ABSENT.get(key, []))
+        != incoming_values.get(key, _READ_WHEN_ABSENT.get(key, []))
     }
     started: set[str] = set()
     if seed is not None:

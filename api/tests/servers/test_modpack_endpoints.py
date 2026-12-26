@@ -409,6 +409,27 @@ def test_the_packs_properties_get_the_servers_keys_and_its_eula_is_left_out(
         assert "eula.txt" not in env.file_store.files
 
 
+@pytest.mark.parametrize(
+    ("properties", "value"),
+    [(b"motd=Pack\n", "false"), (b"motd=Pack\nsync-chunk-writes=true\n", "true")],
+    ids=["pack_leaves_it_out", "pack_sets_it"],
+)
+def test_the_packs_properties_get_the_sync_chunk_writes_default(
+    properties: bytes, value: str
+) -> None:
+    env = _env()
+    pack = _mrpack(_index(), {"overrides/server.properties": properties})
+
+    resp = _post(_client(env), pack)
+
+    assert resp.status_code == 201, resp.text
+    lines = env.file_store.files["server.properties"].decode().splitlines()
+    assert "motd=Pack" in lines
+    assert [line for line in lines if line.startswith("sync-chunk-writes")] == [
+        f"sync-chunk-writes={value}"
+    ]
+
+
 def test_a_known_jar_is_a_modrinth_row_with_its_bytes_at_its_path() -> None:
     env = _env()
     jar = b"sodium jar"
@@ -993,12 +1014,13 @@ def test_a_taken_name_is_409_before_any_download() -> None:
 def _properties_with_keys(size: int) -> bytes:
     """A ``server.properties`` of ``size`` bytes holding the port and RCON
     lines the creation gives the first server of ``_env``'s range, 109 bytes,
-    with a 43-character password of its own, which it keeps."""
+    with a 43-character password of its own, which it keeps, as it does the
+    ``sync-chunk-writes``."""
 
     keys = (
         b"server-port=25565\nenable-rcon=true\nrcon.port=25575\nrcon.password="
         + b"p" * 43
-        + b"\n"
+        + b"\nsync-chunk-writes=true\n"
     )
     return keys + b"#" * (size - len(keys) - 1) + b"\n"
 
