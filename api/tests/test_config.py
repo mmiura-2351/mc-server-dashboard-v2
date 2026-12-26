@@ -928,8 +928,20 @@ def test_a_database_password_without_a_user_in_the_url_is_refused(
 
     assert describe_settings_error(caught.value) == (
         "database.url: Value error, must name a user before the host, as in "
-        "user@host, when database.password is set (1 error)"
+        "user@host, or database.user must be set, when database.password is set "
+        "(1 error)"
     )
+
+
+def test_a_database_password_with_an_empty_user_in_the_url_is_kept(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MCD_API_DATABASE__URL", "postgresql+asyncpg://@db/mcsd?user=me")
+    monkeypatch.setenv("MCD_API_DATABASE__PASSWORD", "typed-password")
+
+    url = make_url(load_settings(config_file=None).database.url)
+
+    assert (url.password, url.query["user"]) == ("typed-password", "me")
 
 
 @pytest.mark.parametrize(

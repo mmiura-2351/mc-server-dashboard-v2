@@ -985,7 +985,7 @@ Then do one of the following:
 
 #### Steady-state prevention
 
-Three steady-state mechanisms keep the store from filling in normal operation; this
+Four steady-state mechanisms keep the store from filling in normal operation; this
 runbook is the fallback for when they have already fallen behind. Do not re-tune
 them here — each has its own subsection:
 
@@ -999,6 +999,19 @@ them here — each has its own subsection:
   ratio crosses 10% — early enough that the headroom to compact is still
   available. See [Vacuum tuning and manual recovery](#vacuum-tuning-and-manual-recovery)
   above.
+- **Metadata-log purge.** The filer logs every metadata change under
+  `/topics/.system/log`, in the collection `_meta`, and deletes none of it by
+  itself. A publish adds about 1.1 KB for each file of the working set, whatever
+  the file's size (measured on 4.57). So `compose.yaml` has SeaweedFS's master run
+  `fs.log.purge -daysAgo 7` an hour after the store starts and every hour after
+  that. It deletes the log's days that began more than 7 days ago, so 6 to 7 days
+  of log are kept, and the automatic vacuum gives the space back. Without `-force`,
+  it also keeps what the bucket's lifecycle rules need, the longest rule's days and
+  one more. If you set `DAYS_AFTER_INITIATION` in
+  `scripts/provision_object_lifecycle.py` to 6 or more, raise `-daysAgo` to at
+  least 2 more than it: `api/tests/test_compose_seaweedfs_flags.py` checks that
+  margin. The run takes the lock of `weed shell`, which
+  only shell commands use: it waits while you hold it, and does not hold up the API.
 - **App-side periodic sweep.** The API reclaims orphan staging/snapshot prefixes,
   aborts orphan in-progress multipart uploads and reclaims backup archives no
   row names, once past their grace, on a loop (daily by default,
@@ -1085,7 +1098,9 @@ collections take part:
 - **The bucket, `mcsd`,** gets 7 volumes at its first write.
 - **The filer's metadata log, `_meta`,** gets 2. The filer first writes the
   log a minute after it starts. SeaweedFS 4.56 keeps the log in this
-  collection.
+  collection. It holds about a week of log ([Steady-state
+  prevention](#steady-state-prevention) above): 5.5 GB for 30 servers of 1,000
+  files each that publish every hour, so it stays within its 2 volumes.
 - **The empty collection, `""`,** is where 4.55 kept the metadata log, in a
   batch of 7. 4.56 still asks for it when its `_meta` request fails, or is
   slow to answer, and `""` then takes its 7. A store where 4.55 left 7 volumes
@@ -2431,6 +2446,23 @@ for any new code is in place before the worker starts emitting it.
 > `MCD_API_SERVER__PUBLIC_BASE_URL` in `.env`. Correct it there, and run the same
 > `make update` again.
 
+> **Upgrading past issue #5927 with the object backend: the store deletes its old
+> metadata log.** An hour after the update restarts the store, it deletes every day
+> of the log that began more than 7 days ago, for an old store months of it at
+> once, and then does so every hour (Section 5, "Steady-state prevention"). The
+> stack does not read those days. If a job of your own does, such as a `weed
+> filer.sync` or `weed filer.backup` from this store that is more than 6 days
+> behind, let it catch up before the update. To see how much log there is, before
+> and after:
+>
+> ```sh
+> echo 'fs.du /topics/.system/log' |
+>   docker compose exec -T seaweedfs weed shell
+> ```
+>
+> The disk space comes back when the automatic vacuum next runs, not at the
+> deletion.
+
 **Automated path:** `make update` (`scripts/update.sh`) resolves the ref to
 deploy, refuses it when it would roll the stack back ("Rolling back a release"
 below), runs the preflight against it, moves the checkout there, detects which
@@ -2607,7 +2639,7 @@ diff from a revision that has stopped running:
 | File | Means | Written |
 |---|---|---|
 | `.last-deploy-sha` | the revision the running stack was **built and started from** | as soon as `docker compose up -d` succeeds — *before* the healthcheck |
-| `.last-deploy-health` | whether that revision then passed `/api/healthz` — `ok` or `failed` | after the healthcheck resolves |
+| `.last-deploy-health` | whether that revision then answered `/api/healthz` with `ok: true` (its database reachable too) — `ok` or `failed` | after the healthcheck resolves |
 | `.last-deploy-version` | the release tag every image of that stack was built from, each with `VERSION=<tag>` | with the stamp, by a deploy with `REF=<tag>`; a deploy of `main` removes it |
 
 The version record names a release only. A deploy of `main` removes it rather
