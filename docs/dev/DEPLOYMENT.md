@@ -2323,6 +2323,38 @@ for any new code is in place before the worker starts emitting it.
 > now shows the value as valid JSON. To fix it, stop the server, then change any
 > override in its Settings tab and save, which writes them all, or correct the
 > line in the Files tab.
+>
+> A backup taken before the line was fixed, and an export made before then,
+> still hold the old line:
+>
+> - **After restoring such a backup,** the old form is in the file and in
+>   Settings, since the overrides follow the restored file. Changing another
+>   override does not fix it. Stop the server, type the value as JSON in
+>   Settings, and save; if Settings does not list the override, add it. Copy the
+>   JSON from Settings before the restore, or make it from the old form: double
+>   quotes for the single ones, `true` and `false` for `True` and `False`. A
+>   correction in the Files tab alone lasts only until the next change to an
+>   override.
+> - **After importing such an export,** Settings shows valid JSON and only the
+>   file holds the old line. Fix it as above, by changing any override and
+>   saving or in the Files tab.
+
+> **Upgrading past issues #5811, #5812 and #5834: a restore, import or plugin
+> change that was cut off.** An API stopped in the middle of one, by the
+> update's own restart too, can leave a server whose Plugins (Mods) tab and
+> whose `mods/` (`plugins/` on Paper) folder disagree. This version
+> finishes a restore or a plugin change, and marks an import as incomplete, only
+> when it began the work itself. Nothing marks a server that an earlier version
+> left so.
+>
+> - **Before the update, let any running restore, import or plugin change end.**
+> - **After it, compare the two on a server that you suspect.** A client-only
+>   mod is listed and has no file there, which is as it should be. If they
+>   disagree otherwise, stop the server, take a backup, and restore that backup:
+>   the list then matches the files. A plugin update that was cut off can leave
+>   the old version beside the new one; uninstall it from the tab then. Fix a
+>   JSON override first, as the note above says, or the restore copies its old
+>   form into Settings.
 
 **Automated path:** `make update` (`scripts/update.sh`) resolves the ref to
 deploy, refuses it when it would roll the stack back ("Rolling back a release"
@@ -3640,11 +3672,13 @@ A whole server moves in and out as a single ZIP archive:
   written, and the archive would import as a whole server that can start. Such
   a server can only be deleted and created or imported again. Its files stay
   readable, so download them through the files API or back them up first.
-  The steps an interrupted backup restore or plugin change left are finished
-  first (`restore_incomplete` and `previous`, DATABASE.md Section 7), so the
-  plugin rows match the files. When they cannot be, the export and its download
-  grant answer 503 `seed_failed`, or 503 `bedrock_port_range_exhausted` when a
-  restored Geyser finds no free Bedrock port (issue #5846).
+  The steps a backup restore or plugin change interrupted on this version left
+  are finished first (`restore_incomplete` and `previous`, DATABASE.md Section
+  7), so the plugin rows match the files. A server that an earlier version left
+  cut off is exported as it is (Section 9). When the steps cannot be finished,
+  the export and its download grant answer 503 `seed_failed`, or 503
+  `bedrock_port_range_exhausted` when a restored Geyser finds no free Bedrock
+  port (issue #5846).
   A server whose `export_metadata.json` would still pass the 2 MiB the import
   reads once its plugin rows have given up what they may give up (both below)
   is refused as well (409 `export_metadata_too_large`, issue #5025), before
