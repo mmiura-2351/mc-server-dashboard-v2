@@ -21,6 +21,7 @@ import logging
 import pathlib
 import uuid
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 import sqlalchemy.exc
@@ -119,6 +120,7 @@ from mc_server_dashboard_api.servers.domain.memory_limit import (
 from mc_server_dashboard_api.servers.domain.plugin import (
     LoaderType,
     PluginId,
+    PluginSide,
     PluginSource,
     ServerPlugin,
 )
@@ -240,7 +242,11 @@ def _server_entity(
 
 
 def _geyser_plugin(
-    server_id: ServerId, *, enabled: bool = True, rel_path: str = "plugins/Geyser.jar"
+    server_id: ServerId,
+    *,
+    enabled: bool = True,
+    side: PluginSide = "both",
+    rel_path: str = "plugins/Geyser.jar",
 ) -> ServerPlugin:
     # Detected as Geyser by is_geyser_plugin() through its mod_identifier, so the
     # response gate runs the actual has_enabled_geyser() predicate.
@@ -260,6 +266,7 @@ def _geyser_plugin(
         sha256=None,
         size_bytes=100,
         enabled=enabled,
+        side=side,
         installed_by=None,
         created_at=_NOW,
         updated_at=_NOW,
@@ -2610,8 +2617,13 @@ def _bedrock_join_config() -> JoinHostnameConfig:
     )
 
 
-def test_read_server_bedrock_fields_null_when_sole_geyser_disabled() -> None:
-    # The port stays allocated while a Geyser is installed, enabled or not, but the
+@pytest.mark.parametrize(
+    "geyser", [{"enabled": False}, {"side": "client"}], ids=["disabled", "client_side"]
+)
+def test_read_server_bedrock_fields_null_when_the_server_loads_no_geyser(
+    geyser: dict[str, Any],
+) -> None:
+    # The port stays allocated while a Geyser is installed, loaded or not, but the
     # response must not advertise an address nothing is listening on.
     community = uuid.uuid4()
     server = _bedrock_server(community, bedrock_port=19132)
@@ -2620,7 +2632,7 @@ def test_read_server_bedrock_fields_null_when_sole_geyser_disabled() -> None:
         allow=True,
         read=_FakeUseCase(result=server),
         join_config=_bedrock_join_config(),
-        bedrock=_bedrock_joinability(_geyser_plugin(server.id, enabled=False)),
+        bedrock=_bedrock_joinability(_geyser_plugin(server.id, **geyser)),
     )
     client = _client(app)
     resp = client.get(f"/api/communities/{community}/servers/{uuid.uuid4()}")

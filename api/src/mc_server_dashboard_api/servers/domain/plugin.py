@@ -276,8 +276,9 @@ _GEYSER_MODRINTH_PROJECT_IDS = frozenset({"wKkoqHrH", "geyser"})
 def is_geyser_plugin(plugin: ServerPlugin) -> bool:
     """Whether ``plugin`` is the Geyser Bedrock translator.
 
-    Geyser presence drives the server's ``bedrock_port`` lifecycle: detected on
-    install (allocate), on uninstall (release) and on a backup restore (either).
+    Geyser presence drives the server's ``bedrock_port`` lifecycle: a copy the server
+    loads (:func:`has_enabled_geyser`) allocates it, and it is released once no copy
+    is left, on an uninstall or a backup restore.
     Floodgate is the expected companion but is NOT the detection key: Geyser owns the
     UDP listener.
 
@@ -294,17 +295,20 @@ def is_geyser_plugin(plugin: ServerPlugin) -> bool:
 
 
 def has_enabled_geyser(plugins: Iterable[ServerPlugin]) -> bool:
-    """Whether ``plugins`` contains at least one *enabled* Geyser copy.
+    """Whether ``plugins`` contains at least one Geyser copy the server loads: an
+    enabled one whose side is not ``client`` (:func:`working_set_present`).
 
-    The single predicate behind two independent "is this server actually
-    Bedrock-reachable" checks that must not drift apart: the Bedrock tunnel open
-    (``BedrockTunnelSyncer``) and the ``ServerResponse``
-    ``bedrock_address``/``bedrock_port`` surfacing gate. A disabled Geyser is not
-    listening on its RakNet port, so neither the tunnel nor the response should treat
-    the server as joinable.
+    With the deployment's Bedrock gate on, this decides whether a server is
+    Bedrock-joinable, for the port allocation, the ``ServerResponse``
+    ``bedrock_address``/``bedrock_port`` and the tunnel open
+    (``BedrockTunnelSyncer``) alike. Any other copy does not listen on its RakNet
+    port.
     """
 
-    return any(p.enabled and is_geyser_plugin(p) for p in plugins)
+    return any(
+        is_geyser_plugin(p) and working_set_present(enabled=p.enabled, side=p.side)
+        for p in plugins
+    )
 
 
 def working_set_present(*, enabled: bool, side: PluginSide) -> bool:

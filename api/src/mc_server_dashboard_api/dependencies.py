@@ -3090,6 +3090,7 @@ def get_toggle_plugin(
         clock=ServersSystemClock(),
         lifecycle_lock=get_lifecycle_lock(request),
         finish=restore_backup.finish,
+        bedrock_port_range=_bedrock_port_range(request),
     )
 
 
@@ -3109,6 +3110,7 @@ def get_set_plugin_side(
         clock=ServersSystemClock(),
         lifecycle_lock=get_lifecycle_lock(request),
         finish=restore_backup.finish,
+        bedrock_port_range=_bedrock_port_range(request),
     )
 
 

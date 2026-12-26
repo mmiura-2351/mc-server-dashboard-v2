@@ -1060,8 +1060,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # registration and its own tunnel-token table with the RelayService
         # servicer registered below (only when relay.enabled). Constructed
         # unconditionally here -- cheap, in-memory, and harmless when the relay
-        # is off, since a server never carries a bedrock_port unless the relay
-        # Bedrock gate was on at allocation time -- so the sink
+        # is off, since the syncer opens no tunnel then -- so the sink
         # can dispatch OpenBedrockTunnel/CloseBedrockTunnel regardless of
         # construction order relative to the relay.enabled block.
         relay_registration = RelayRegistration()
@@ -1081,6 +1080,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             relay_registration=relay_registration,
             bedrock_tunnel_table=bedrock_tunnel_table,
             bedrock_tunnel_port=settings.relay.bedrock_tunnel_port,
+            bedrock_enabled=settings.relay.enabled and settings.relay.bedrock_enabled,
         )
         app.state.bedrock_tunnel_sync = bedrock_tunnel_syncer
         # Process-wide in-process real-time event bus (FR-MON-1..4): the gRPC

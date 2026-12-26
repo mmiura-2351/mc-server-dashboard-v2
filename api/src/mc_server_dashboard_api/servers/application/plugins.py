@@ -80,6 +80,7 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     before_change,
     content_dir_for_server_type,
     current_working_set_path,
+    has_enabled_geyser,
     is_geyser_plugin,
     loader_type_for_server_type,
     modrinth_loader_for_server_type,
@@ -279,21 +280,22 @@ async def allocate_bedrock_port_if_geyser(
     port_range: PortRange | None,
     now: dt.datetime,
 ) -> None:
-    """Allocate the server's public Bedrock UDP port when Geyser arrives.
+    """Allocate the server's public Bedrock UDP port when it gets a Geyser it loads.
 
-    Installing Geyser as a normal plugin is the Bedrock enablement switch: when
-    the freshly ingested ``plugin`` is Geyser, the deployment gate is on
-    (``port_range`` is non-None -- relay enabled + Bedrock capability), and the
-    server holds no port yet, the lowest free port in the dedicated UDP window is
-    staged onto the server row. Runs inside the install transaction so the plugin
-    row and the port commit atomically; ``UNIQUE(bedrock_port)`` backstops a
-    concurrent racer. Raises :class:`PortRangeExhaustedError` (aborting the
-    install) when the window has no free port.
+    A Geyser the server loads is the Bedrock enablement switch: when ``plugin``, as
+    just installed, enabled or given another side, is one (:func:`has_enabled_geyser`),
+    the deployment gate is on (``port_range`` is non-None -- relay enabled + Bedrock
+    capability), and the server holds no port yet, the lowest free port in the
+    dedicated UDP window is staged onto the server row. Runs inside the change's
+    transaction so the plugin row and the port commit atomically;
+    ``UNIQUE(bedrock_port)`` backstops a concurrent racer. Raises
+    :class:`PortRangeExhaustedError` (aborting the change) when the window has no free
+    port.
     """
 
     if port_range is None or server.bedrock_port is not None:
         return
-    if not is_geyser_plugin(plugin):
+    if not has_enabled_geyser([plugin]):
         return
     taken = await uow.servers.list_bedrock_ports()
     server.bedrock_port = pick_lowest_free_port(port_range, taken=taken)
@@ -1115,6 +1117,9 @@ class TogglePlugin:
 
     A server/both jar lives at the clean path when enabled and the ``.disabled``
     path when disabled; a client-only jar has no working-set file at all.
+
+    Enabling a Geyser allocates the server's Bedrock port, as an install does; disabling
+    it keeps the port.
     """
 
     uow: UnitOfWork
@@ -1123,6 +1128,7 @@ class TogglePlugin:
     clock: Clock
     lifecycle_lock: LifecycleLock = NullLifecycleLock()
     finish: FinishOwedSteps | None = None
+    bedrock_port_range: PortRange | None = None
 
     async def __call__(
         self,
@@ -1175,6 +1181,13 @@ class TogglePlugin:
                 if new_path != current_path:
                     plugin.previous = before_change(plugin, previous)
                 await self.uow.plugins.update(plugin)
+                await allocate_bedrock_port_if_geyser(
+                    self.uow,
+                    server=server,
+                    plugin=plugin,
+                    port_range=self.bedrock_port_range,
+                    now=plugin.updated_at,
+                )
                 # The commit and the reconcile behind it rely on the lifecycle lock.
                 await lock.ensure_held()
                 await self.uow.commit()
@@ -1206,6 +1219,9 @@ class SetPluginSide:
     changing the side may materialize the jar from the content-addressed cache or
     remove its file. A jar to be removed that the cache does not hold is stored there
     first, before the row changes, so the change never deletes its only copy.
+
+    A side that makes the server load a Geyser allocates its Bedrock port, as an install
+    does; the ``client`` side keeps the port.
     """
 
     uow: UnitOfWork
@@ -1214,6 +1230,7 @@ class SetPluginSide:
     clock: Clock
     lifecycle_lock: LifecycleLock = NullLifecycleLock()
     finish: FinishOwedSteps | None = None
+    bedrock_port_range: PortRange | None = None
 
     async def __call__(
         self,
@@ -1279,6 +1296,13 @@ class SetPluginSide:
                 if desired_path != current_path:
                     plugin.previous = before_change(plugin, previous)
                 await self.uow.plugins.update(plugin)
+                await allocate_bedrock_port_if_geyser(
+                    self.uow,
+                    server=server,
+                    plugin=plugin,
+                    port_range=self.bedrock_port_range,
+                    now=plugin.updated_at,
+                )
                 # The commit and the reconcile behind it rely on the lifecycle lock.
                 await lock.ensure_held()
                 await self.uow.commit()
