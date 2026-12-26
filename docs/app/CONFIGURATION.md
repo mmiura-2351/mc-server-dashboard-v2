@@ -117,6 +117,7 @@ community picks. It forwards none of these:
 The forwarded keys are `server.host`, `server.http_port`,
 `server.public_base_url`, `server.data_plane_base_url`,
 `control.worker_credential`, `control.tls.insecure`, `database.url`,
+`database.password`,
 `storage.backend`, `storage.version_retention`, `storage.fs.root`,
 `storage.object.endpoint`, `storage.object.bucket`,
 `storage.object.access_key`, `storage.object.secret_key`,
@@ -128,8 +129,8 @@ The forwarded keys are `server.host`, `server.http_port`,
 `relay.base_domain`, `relay.bedrock_enabled`, `relay.session_retention_days`,
 `ports.range_start`, `ports.range_end`, `webui.dist_dir`, and every key of
 `snapshot.*`, `reconciler.*`, `memory_limit.*`, `log.*`, `metrics.*` and
-`docs.*`. Six of them are pinned to a literal value, so their `MCD_API_*` name
-in `.env` changes nothing: `database.url` (built from the `POSTGRES_*` values),
+`docs.*`. Seven of them are pinned, so their `MCD_API_*` name in `.env` changes
+nothing: `database.url` and `database.password` (from the `POSTGRES_*` values),
 `webui.dist_dir`, `storage.fs.root`, `storage.object.endpoint`,
 `storage.object.seaweedfs_volume_url` and `control.tls.insecure`.
 `api/tests/test_compose_api_env_allow_list.py` holds both lists and fails when
@@ -215,6 +216,7 @@ or token is marked **secret** in the tables below.
 The secret-bearing settings are:
 
 - **API:** `control.worker_credential`, `control.tls.key_file`, `database.url`,
+  `database.password`,
   `storage.object.access_key`, `storage.object.secret_key`,
   `auth.token.signing_key`, and `relay.credential`.
 - **Worker:** `api.credential` and the reserved `api.tls.client_key_file`.
@@ -370,6 +372,7 @@ it.
 | Key | Default | Secret | Meaning |
 |---|---|---|---|
 | `database.url` | *required* | secret | Connection string for the persistence adapter (may embed credentials). Model owned by DATABASE.md. |
+| `database.password` | — | secret | Password of the `database.url` user, as typed: the API percent-encodes it into the URL. Used only when the URL has no password of its own; one written in the URL must be percent-encoded. Compose passes `POSTGRES_PASSWORD` here. |
 | `database.pool_size` | `5` | | Number of permanent connections SQLAlchemy keeps open. Must be positive. Mirrors SQLAlchemy's own default, so an untuned deployment behaves as SQLAlchemy does out of the box. |
 | `database.max_overflow` | `10` | | Maximum extra connections SQLAlchemy opens above `pool_size` under burst load, returned to the pool when idle. Must be non-negative; `0` disables overflow. Mirrors SQLAlchemy's own default. |
 | `database.pool_timeout_seconds` | `10` | | Seconds a request may wait for a pool connection while all `pool_size + max_overflow` of them are in use, before it fails. Protects against an exhausted pool, its connections hung on a stalled database or busy with other work: the wait fails as an outage, which answers `503 database_unavailable` and holds a Worker's report (CONTROL_PLANE.md Section 4.2), instead of waiting out SQLAlchemy's hidden 30 s default. The wait adds to the two bounds below. Worst case, a checkout waits this long for a connection, then up to `connect_timeout_seconds` to open a new one, or up to `statement_timeout_seconds` for the ping that checks a pooled one, twice that on a connection gone silent. A lifecycle-gated operation checks out one connection for its lock and one for each transaction of its unit of work (below), so it can wait more than twice. With the defaults, a request on a pool that stays exhausted answers `503` after 10 s. A server create or import that meets an exhausted pool at the write that ends the creation waits about four times that, about 40 s, while it holds the new server's lifecycle lock: that write is tried up to three times in all after a transient failure such as this wait running out (DATABASE.md Section 7), and the row is then read once more to see whether the server still exists (issue #4416). The request then answers `503 seed_failed`, the server left unable to start. A start of that server is refused meanwhile. The short default has a cost: a burst that keeps every connection busy for longer than this is refused `503` rather than waited out. If requests answer `503` under load, raise the pool (`pool_size` / `max_overflow`, sized as below) first and this timeout second. Must be positive. Applies to the API's engines and to the operator commands. Migrations open a single connection, so they never wait. |
