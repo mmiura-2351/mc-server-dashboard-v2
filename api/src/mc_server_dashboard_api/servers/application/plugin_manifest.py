@@ -62,7 +62,7 @@ import logging
 import tomllib
 import zipfile
 import zlib
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from typing import BinaryIO
 
 from mc_server_dashboard_api.servers.application.catalog_deps import (
@@ -72,6 +72,7 @@ from mc_server_dashboard_api.servers.application.catalog_deps import (
 from mc_server_dashboard_api.servers.application.manifest_parser_digest import (
     MANIFEST_PARSER,
 )
+from mc_server_dashboard_api.servers.application.storable import storable
 from mc_server_dashboard_api.servers.application.version_range import MAX_RANGE_CHARS
 from mc_server_dashboard_api.servers.application.zip_entries import (
     file_faults_kept_apart,
@@ -326,6 +327,10 @@ def parse_manifest(jar: bytes | BinaryIO, *, server_type: str) -> ParsedManifest
 def parse_manifest_at_ingest(jar: bytes | BinaryIO, *, loader: str) -> ParsedManifest:
     """Parse a jar at install time; an unreadable jar gives the empty result.
 
+    So does one whose manifest holds a value that PostgreSQL cannot store
+    (:func:`~.storable.storable`): writing it would fail the install, the restore or
+    the pass that reads the jar.
+
     ``loader`` is the Modrinth family string for the server's type
     (``fabric``/``forge``/``paper``). The loader is known from the server type
     regardless of the manifest, so a jar that is not a readable zip (an
@@ -337,6 +342,12 @@ def parse_manifest_at_ingest(jar: bytes | BinaryIO, *, loader: str) -> ParsedMan
     try:
         manifest = parse_manifest(jar, server_type=loader)
     except InvalidModJarError:
+        manifest = ParsedManifest.empty()
+    if not storable(asdict(manifest)):
+        _LOG.warning(
+            "a jar's manifest holds a NUL or a lone surrogate, which cannot be stored; "
+            "it is taken for a jar without a manifest"
+        )
         manifest = ParsedManifest.empty()
     return replace(manifest, parser=MANIFEST_PARSER)
 
