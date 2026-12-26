@@ -2170,6 +2170,8 @@ export const ja: Record<TranslationKey, string> = {
     "このファイル名は{noun}の表示名に使用できません。.jar を除いた部分が1〜200文字になるようにファイル名を変更して、再度アップロードしてください。",
   "plugins.error.bedrockPortRangeExhausted":
     "Bedrock のポート範囲に空きポートがありません。しばらくしてからもう一度お試しください。",
+  "plugins.error.seedFailed":
+    "変更できませんでした: 以前のバックアップの復元、またはプラグインやModの変更が途中で中断しており、その続きを完了できませんでした。しばらくしてから再試行してください。解決しない場合は、プラットフォーム管理者にストレージの確認を依頼してください。",
   "plugins.error.bedrockPortTaken":
     "Bedrock ポートはすでに使用されています。もう一度お試しください。",
   "plugins.error.notFound":

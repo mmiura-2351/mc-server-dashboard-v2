@@ -764,6 +764,15 @@ def new_server_properties(*, game_port: int, rcon_password: str) -> bytes:
     content = set_rcon_properties(
         set_server_port(b"", game_port), password=rcon_password
     )
+    return with_new_server_defaults(content)
+
+
+def with_new_server_defaults(content: bytes) -> bytes:
+    """Return ``content``, a new server's own file, with ``sync-chunk-writes=false``
+    (:func:`new_server_properties`) unless it sets the key."""
+
+    if _get_property(content, _SYNC_CHUNK_WRITES_KEY) is not None:
+        return content
     return _set_property(content, _SYNC_CHUNK_WRITES_KEY, "false")
 
 

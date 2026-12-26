@@ -1492,6 +1492,10 @@ export interface paths {
          * @description Install a plugin/mod from the Modrinth catalog (plugin:manage).
          *
          *     A ``project_id`` over 64 characters is a 422 before Modrinth is asked.
+         *
+         *     The steps an interrupted backup restore or plugin change left are finished first.
+         *     When they cannot be, the answer is 503 ``seed_failed``, or 503
+         *     ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
          */
         post: operations["install_from_catalog_api_communities__community_id__servers__server_id__catalog_install_post"];
         delete?: never;
@@ -2509,6 +2513,10 @@ export interface paths {
          *     uploads at a time between them, apart from the archive uploads' four. One past that
          *     is 503 ``upload_busy``, refused after the two names are checked and before the
          *     upload is read, with nothing installed; sending it again shortly is the remedy.
+         *
+         *     The steps an interrupted backup restore or plugin change left are finished first.
+         *     When they cannot be, the answer is 503 ``seed_failed``, or 503
+         *     ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
          */
         post: operations["install_plugin_api_communities__community_id__servers__server_id__plugins_post"];
         delete?: never;
@@ -2584,6 +2592,10 @@ export interface paths {
          *     never installed. A store outage stops the apply with ``503``
          *     ``storage_unavailable``: each dep it reached is installed whole or taken back, so a
          *     repeat plans again from what stands and installs the rest.
+         *
+         *     The steps an interrupted backup restore or plugin change left are finished first.
+         *     When they cannot be, the answer is 503 ``seed_failed``, or 503
+         *     ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
          */
         post: operations["apply_plugin_resolution_api_communities__community_id__servers__server_id__plugins_resolve_apply_post"];
         delete?: never;
@@ -2659,6 +2671,11 @@ export interface paths {
          *     answers ``204``; otherwise it answers ``503`` ``storage_unavailable`` with the
          *     plugin still listed and its jar in place, or already gone when the delete landed and
          *     the read-back failed too, so the request is safe to send again.
+         *
+         *     The steps an interrupted backup restore or plugin change left are finished first.
+         *     When they cannot be, the answer is 503 ``seed_failed``, or 503
+         *     ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
+         *     A plugin that the finished restore does not hold is 404 ``not_found``.
          */
         delete: operations["remove_plugin_api_communities__community_id__servers__server_id__plugins__plugin_id__delete"];
         options?: never;
@@ -2712,6 +2729,11 @@ export interface paths {
          *     state: the plugin list shows it, the working set holds no file for the plugin, and
          *     repeating the request is a no-op. Removing the plugin and installing it again
          *     restores its jar.
+         *
+         *     The steps an interrupted backup restore or plugin change left are finished first.
+         *     When they cannot be, the answer is 503 ``seed_failed``, or 503
+         *     ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
+         *     A plugin that the finished restore does not hold is 404 ``not_found``.
          */
         post: operations["disable_plugin_api_communities__community_id__servers__server_id__plugins__plugin_id__disable_post"];
         delete?: never;
@@ -2746,6 +2768,11 @@ export interface paths {
          *     state: the plugin list shows it, the working set holds no file for the plugin, and
          *     repeating the request is a no-op. Removing the plugin and installing it again
          *     restores its jar.
+         *
+         *     The steps an interrupted backup restore or plugin change left are finished first.
+         *     When they cannot be, the answer is 503 ``seed_failed``, or 503
+         *     ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
+         *     A plugin that the finished restore does not hold is 404 ``not_found``.
          */
         post: operations["enable_plugin_api_communities__community_id__servers__server_id__plugins__plugin_id__enable_post"];
         delete?: never;
@@ -2783,6 +2810,11 @@ export interface paths {
          *     side: the plugin list shows it, the working set holds no file for the plugin, and
          *     repeating the request is a no-op. Removing the plugin and installing it again
          *     restores its jar.
+         *
+         *     The steps an interrupted backup restore or plugin change left are finished first.
+         *     When they cannot be, the answer is 503 ``seed_failed``, or 503
+         *     ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
+         *     A plugin that the finished restore does not hold is 404 ``not_found``.
          */
         post: operations["set_plugin_side_api_communities__community_id__servers__server_id__plugins__plugin_id__side_post"];
         delete?: never;
@@ -2803,6 +2835,11 @@ export interface paths {
         /**
          * Update Plugin
          * @description Execute a plugin update to a specific version (plugin:manage).
+         *
+         *     The steps an interrupted backup restore or plugin change left are finished first.
+         *     When they cannot be, the answer is 503 ``seed_failed``, or 503
+         *     ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
+         *     A plugin that the finished restore does not hold is 404 ``not_found``.
          */
         post: operations["update_plugin_api_communities__community_id__servers__server_id__plugins__plugin_id__update_post"];
         delete?: never;
