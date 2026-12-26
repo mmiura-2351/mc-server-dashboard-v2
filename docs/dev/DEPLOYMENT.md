@@ -2314,6 +2314,16 @@ for any new code is in place before the worker starts emitting it.
 > then **Assign**: the dialog opens with the current pack and prompt. A backup
 > restore on the new version fixes the line too.
 
+> **Upgrading past issue #5845: write a JSON override again.** Before that
+> version a JSON object typed as an override in the Settings tab, such as
+> `generator-settings`, was written to `server.properties` in a form that is not
+> JSON: `{'features': True}` for `{"features": true}`. Vanilla does not start
+> with such a `generator-settings` line. The upgrade does not rewrite the line,
+> and neither does a start or a save that changes no override, although Settings
+> now shows the value as valid JSON. To fix it, stop the server, then change any
+> override in its Settings tab and save, which writes them all, or correct the
+> line in the Files tab.
+
 **Automated path:** `make update` (`scripts/update.sh`) resolves the ref to
 deploy, refuses it when it would roll the stack back ("Rolling back a release"
 below), runs the preflight against it, moves the checkout there, detects which

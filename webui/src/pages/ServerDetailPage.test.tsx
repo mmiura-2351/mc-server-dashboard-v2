@@ -2837,7 +2837,7 @@ describe("ServerDetailPage settings", () => {
     routeGet({
       srv: {
         observed_state: "stopped",
-        config: { motd: "§aSakura SMP\n§7open daily", "white-list": true },
+        config: { motd: "§aSakura SMP\n§7open daily", "white-list": "true" },
       },
     });
     mockApi.patch.mockResolvedValue(server());
@@ -2860,7 +2860,7 @@ describe("ServerDetailPage settings", () => {
     await waitFor(() => expect(mockApi.patch).toHaveBeenCalled());
     expect(JSON.parse(mockApi.patch.mock.calls[0][1].body).config).toEqual({
       motd: "§aSakura §6SMP§r\n§7open daily",
-      "white-list": true,
+      "white-list": "true",
     });
   });
 
@@ -2893,7 +2893,7 @@ describe("ServerDetailPage settings", () => {
   });
 
   // A MOTD that is wholly a JSON literal is still text: it is stored as
-  // written, not parsed as the generic override row's value is.
+  // written.
   it.each(['"Welcome to Sakura"', "1.50", "null"])(
     "saves the MOTD %s as the exact string typed (#4782)",
     async (motd) => {
@@ -2918,11 +2918,19 @@ describe("ServerDetailPage settings", () => {
     },
   );
 
-  // A seed is a 64-bit integer: parsed as a JavaScript number, one beyond 2^53
-  // would be rounded to another seed, so it is stored as written.
-  it.each(["1234567890123456789", "-4172144997902289642"])(
-    "saves the level-seed %s as the exact digits typed (#4918)",
-    async (seed) => {
+  // server.properties holds text, so a value that reads as JSON is stored as
+  // typed too: parsed, a seed beyond 2^53 would be rounded to another one.
+  it.each([
+    ["level-seed", "1234567890123456789"],
+    ["level-seed", "-4172144997902289642"],
+    ["level-name", "1.20"],
+    [
+      "generator-settings",
+      '{"layers": [{"block": "minecraft:bedrock", "height": 1}], "features": true}',
+    ],
+  ])(
+    "saves the %s override %s as the exact text typed (#4918, #5845)",
+    async (key, value) => {
       routeGet({ srv: { observed_state: "stopped", config: {} } });
       mockApi.patch.mockResolvedValue(server());
       renderPage();
@@ -2936,11 +2944,11 @@ describe("ServerDetailPage settings", () => {
       );
       fireEvent.change(
         screen.getByLabelText(t("serverDetail.settings.configKey")),
-        { target: { value: "level-seed" } },
+        { target: { value: key } },
       );
       fireEvent.change(
         screen.getByLabelText(t("serverDetail.settings.configValue")),
-        { target: { value: seed } },
+        { target: { value } },
       );
       fireEvent.click(
         screen.getByRole("button", { name: t("serverDetail.settings.save") }),
@@ -2948,10 +2956,32 @@ describe("ServerDetailPage settings", () => {
 
       await waitFor(() => expect(mockApi.patch).toHaveBeenCalled());
       expect(JSON.parse(mockApi.patch.mock.calls[0][1].body).config).toEqual({
-        "level-seed": seed,
+        [key]: value,
       });
     },
   );
+
+  it("saves an edited override as the exact text typed (#5845)", async () => {
+    routeGet({
+      srv: { observed_state: "stopped", config: { "level-name": "1.20" } },
+    });
+    mockApi.patch.mockResolvedValue(server());
+    renderPage();
+
+    await screen.findByText("survival");
+    openSettings();
+    fireEvent.change(screen.getByDisplayValue("1.20"), {
+      target: { value: "1.30" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("serverDetail.settings.save") }),
+    );
+
+    await waitFor(() => expect(mockApi.patch).toHaveBeenCalled());
+    expect(JSON.parse(mockApi.patch.mock.calls[0][1].body).config).toEqual({
+      "level-name": "1.30",
+    });
+  });
 
   it("omits an unchanged game_port from the PATCH body (#4002)", async () => {
     // A port in the body makes the edit one that needs the server at rest, so
@@ -2990,7 +3020,7 @@ describe("ServerDetailPage settings", () => {
     routeGet({
       srv: {
         observed_state: "stopped",
-        config: { "white-list": true, memory_limit_mb: 2048 },
+        config: { "white-list": "true", memory_limit_mb: 2048 },
         memory_limit_mb: 2048,
       },
     });
@@ -3238,10 +3268,8 @@ describe("ServerDetailPage settings", () => {
     );
 
     await waitFor(() => expect(mockApi.patch).toHaveBeenCalled());
-    // A freshly typed `10` is parsed with JSON-value semantics → a number.
     const config = JSON.parse(mockApi.patch.mock.calls[0][1].body).config;
-    expect(config).toEqual({ "view-distance": 10 });
-    expect(typeof config["view-distance"]).toBe("number");
+    expect(config).toEqual({ "view-distance": "10" });
   });
 
   it("preserves an untouched non-string config value when another key is renamed", async () => {

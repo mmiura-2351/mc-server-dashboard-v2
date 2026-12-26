@@ -47,10 +47,10 @@ const SETTINGS_ERROR_KEY: Record<string, TranslationKey> = {
   retired_config_key: "serverDetail.error.retiredConfigKey",
   invalid_memory_limit: "serverDetail.error.invalidMemoryLimit",
   invalid_cpu_allocation: "serverDetail.error.invalidCpuAllocation",
-  // The config-blob guard. This editor reads every value as JSON, so all three
-  // of its rules describe something a row can carry: a typed `null`, a literal
-  // nested past the depth cap, and an oversized paste. An unpaired surrogate
-  // escape is refused as a `validation_error` (below).
+  // The config-blob guard. A row whose key the API takes as a number, such as
+  // `snapshot_interval_seconds`, is read as JSON, so it can carry a `null` or a
+  // literal nested past the depth cap; any row can be an oversized paste. A
+  // lone surrogate is refused as a `validation_error` (below).
   config_too_large: "serverDetail.error.configTooLarge",
   config_null_value: "serverDetail.error.configNullValue",
   config_invalid_shape: "serverDetail.error.configInvalidShape",
