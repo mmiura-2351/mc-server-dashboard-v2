@@ -1434,7 +1434,11 @@ async def test_update_edits_name_and_config_while_at_rest() -> None:
     assert uow.commits == 1
 
 
-_SEED = 1234567890123456789
+_NUMBERS = {
+    "snapshot_interval_seconds": 600,
+    "memory_limit_mb": 2048,
+    "cpu_millis": 1000,
+}
 
 
 @pytest.mark.parametrize(
@@ -1442,15 +1446,17 @@ _SEED = 1234567890123456789
     [
         # Another edit came between the caller's read and its save.
         ({"difficulty": "hard", "a": 1}, {"difficulty": "easy", "a": 1}, True),
-        ({"difficulty": "easy", "white-list": True}, {"difficulty": "easy"}, True),
-        ({"white-list": True}, {"white-list": 1}, True),
+        ({"difficulty": "easy", "white-list": "true"}, {"difficulty": "easy"}, True),
         ({"difficulty": "easy"}, {"difficulty": "easy"}, False),
         # A start wrote its JAR keys in between.
         ({"a": 1, "resolved_jar_sha256": "bb"}, {"a": 1}, False),
         # The retry of an edit that committed.
         ({"cpu_millis": 1500}, {"difficulty": "easy"}, False),
-        # A browser reads the number as a double.
-        ({"level-seed": _SEED}, {"level-seed": 1234567890123456800}, False),
+        # The settings that are numbers.
+        (_NUMBERS, _NUMBERS, False),
+        (_NUMBERS, {**_NUMBERS, "snapshot_interval_seconds": 900}, True),
+        (_NUMBERS, {**_NUMBERS, "memory_limit_mb": 4096}, True),
+        (_NUMBERS, {**_NUMBERS, "cpu_millis": 2000}, True),
     ],
 )
 async def test_a_config_edit_that_started_from_another_config_is_refused(
@@ -2339,7 +2345,7 @@ async def test_update_writes_the_escape_over_raw_utf8_for_a_server_before_1_20()
     [
         ({"game_port": 25570}, b"server-port=25570\n"),
         (
-            {"config": {"white-list": True, MEMORY_LIMIT_CONFIG_KEY: 2048}},
+            {"config": {"white-list": "true", MEMORY_LIMIT_CONFIG_KEY: 2048}},
             b"server-port=25565\n",
         ),
     ],
@@ -2354,7 +2360,7 @@ async def test_update_that_leaves_the_overrides_alone_keeps_the_files_values(
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community, game_port=25565)
-    server.config = {"white-list": True}
+    server.config = {"white-list": "true"}
     uow.servers.seed(server)
     file_store = FakeFileStore()
     file_store.files["server.properties"] = b"white-list=false\nserver-port=25565\n"
@@ -2362,22 +2368,6 @@ async def test_update_that_leaves_the_overrides_alone_keeps_the_files_values(
         community_id=community, server_id=server.id, **edit
     )
     assert file_store.files["server.properties"] == b"white-list=false\n" + port_line
-
-
-async def test_update_writes_a_bool_override_as_the_server_writes_it() -> None:
-    # Settings sends a JSON boolean, and every server writes it back lowercase at its
-    # next start, so True/False would be rewritten for nothing on the next save.
-    uow = FakeUnitOfWork()
-    community = CommunityId(uuid.uuid4())
-    server = _server(community_id=community)
-    server.config = {"pvp": True}
-    uow.servers.seed(server)
-    file_store = FakeFileStore()
-    file_store.files["server.properties"] = b"pvp=true\n"
-    await _updater(uow, file_store=file_store)(
-        community_id=community, server_id=server.id, config={"pvp": False}
-    )
-    assert file_store.files["server.properties"] == b"pvp=false\n"
 
 
 async def test_update_config_overrides_creates_properties_when_absent() -> None:
