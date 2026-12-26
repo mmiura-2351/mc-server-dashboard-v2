@@ -45,10 +45,12 @@ def test_an_override_that_is_not_text_is_kept_as_its_json_text(
     }
 
 
-def test_an_override_but_the_motd_is_trimmed() -> None:
-    assert validate_config({"white-list": "true ", "motd": " hi "}) == {
+def test_an_override_but_the_motd_and_the_level_name_is_trimmed() -> None:
+    config = {"white-list": "true ", "motd": " hi ", "level-name": "myworld "}
+    assert validate_config(config) == {
         "white-list": "true",
         "motd": " hi ",
+        "level-name": "myworld ",
     }
 
 

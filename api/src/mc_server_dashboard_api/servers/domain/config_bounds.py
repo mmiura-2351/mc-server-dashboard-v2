@@ -59,8 +59,9 @@ MAX_CONFIG_DEPTH = 8
 # ceiling's 7, which hold every default under 10,000,000 MiB.
 _WIDEST_MEMORY_LIMIT_DIGITS = len(str(MEMORY_LIMIT_CEILING_MB))
 
-# The server.properties key of the MOTD, whose spaces show in the server list.
-_MOTD_KEY = "motd"
+# The server.properties keys whose surrounding spaces count: the MOTD's show in the
+# server list, and the level name's are part of the world folder's name.
+_UNTRIMMED_KEYS = frozenset({"motd", "level-name"})
 
 # The platform's own settings that are numbers. Every other key's value is text.
 _NUMBER_KEYS = frozenset(
@@ -83,7 +84,7 @@ class ConfigNullValueError(ServerError):
 
 def overrides_as_text(config: dict[str, Any]) -> dict[str, Any]:
     """``config``, with each override that is not text made its JSON text, and each but
-    the MOTD without surrounding whitespace, in place.
+    the MOTD and the level name without surrounding whitespace, in place.
 
     ``server.properties`` holds text: a boolean is ``true`` / ``false`` there, and
     ``generator-settings`` a JSON object. A browser also reads a JSON number as a
@@ -99,7 +100,7 @@ def overrides_as_text(config: dict[str, Any]) -> dict[str, Any]:
             continue
         if not isinstance(value, str):
             value = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
-        config[key] = value if key == _MOTD_KEY else value.strip()
+        config[key] = value if key in _UNTRIMMED_KEYS else value.strip()
     return config
 
 

@@ -1790,8 +1790,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 ### 6.9 Server detail — Settings
 - Rename, game-port edit (with availability check), `config` key/value
   editor. An override is sent as the text typed, as in the create wizard
-  (6.3), and the API trims every one but the `motd`. The dashboard's own
-  settings, such as `snapshot_interval_seconds`, are sent as numbers (#5845).
+  (6.3), and the API trims every one but `motd` and `level-name`. The
+  dashboard's own settings, such as `snapshot_interval_seconds`, are sent as
+  numbers (#5845).
   A changed name over 100 characters shows an inline error and holds Save,
   counted as the create wizard counts it (6.3). An unchanged name is not
   sent, so a server stored with a longer name still saves (#3915).
