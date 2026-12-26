@@ -2069,6 +2069,40 @@ class PluginRepositoryContract:
             owing = await tx.repository.servers_with_owed_changes()
             assert item.server_id not in owing
 
+    async def test_facts_are_written_only_to_the_row_they_were_read_for(
+        self,
+        plugin_repository_harness: RepositoryHarness[PluginRepository],
+        contract_server_id: ServerId,
+    ) -> None:
+        item = plugin(contract_server_id)
+        async with plugin_repository_harness.open() as tx:
+            await tx.repository.add(item)
+            await tx.commit()
+            stale = await tx.repository.servers_with_facts_not_by("new")
+            assert contract_server_id in stale
+        read = replace(item, mod_identifier="m", manifest_parser="new", side="client")
+        owing = replace(item, previous=before_change(item, None))
+
+        for row, written in [
+            (replace(item, sha256="c" * 64), False),
+            (replace(item, checksum_sha512="c" * 128), False),
+            (owing, False),
+            (item, True),
+        ]:
+            async with plugin_repository_harness.open() as tx:
+                await tx.repository.update(row)
+                await tx.repository.update_manifest_facts(read)
+                await tx.commit()
+            async with plugin_repository_harness.open() as tx:
+                stored = await tx.repository.get_by_id(item.server_id, item.id)
+                stale = await tx.repository.servers_with_facts_not_by("new")
+            assert stored == (
+                replace(row, mod_identifier="m", manifest_parser="new")
+                if written
+                else row
+            )
+            assert (contract_server_id in stale) is not written
+
     async def test_update_detaches_nested_metadata_and_missing_update_is_noop(
         self,
         plugin_repository_harness: RepositoryHarness[PluginRepository],

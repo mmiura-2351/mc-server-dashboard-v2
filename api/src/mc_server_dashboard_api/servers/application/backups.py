@@ -112,6 +112,9 @@ from mc_server_dashboard_api.servers.application.plugin_cache import (
     holds_blob,
     ingest_into_cache,
 )
+from mc_server_dashboard_api.servers.application.plugin_facts import (
+    PluginFactsRefresh,
+)
 from mc_server_dashboard_api.servers.application.plugin_manifest import (
     parse_manifest_at_ingest,
 )
@@ -684,6 +687,9 @@ class RestoreBackup:
     # Fills in ``rcon.password`` when the restored file has none; a non-empty one in the
     # backup is preserved. Injected so tests are deterministic.
     token_generator: Callable[[], str] = field(default=new_rcon_password)
+    # Reads the rows whose manifest facts an older parser wrote again: the restored
+    # files can hold a jar the last pass did not find.
+    facts: PluginFactsRefresh | None = None
 
     async def __call__(
         self,
@@ -969,6 +975,8 @@ class RestoreBackup:
         async with self.uow:
             await self.uow.servers.set_restore_incomplete(server_id, False)
             await self.uow.commit()
+        if self.facts is not None:
+            self.facts.start(server_id)
 
     async def _mark_health(
         self, lock: HeldLifecycleLock, backup_id: BackupId, health: BackupHealth
@@ -1357,8 +1365,9 @@ async def _reconcile_plugins(
                 plugin.mc_versions = manifest.mc_versions
                 plugin.side = manifest.side
                 plugin.mod_sides = manifest.mod_sides
+                plugin.manifest_parser = manifest.parser
             except Exception:  # noqa: BLE001
-                pass
+                plugin.manifest_parser = None  # the fields are the old jar's
             if was_client and plugin.side != "client":
                 # No longer client-only, the row now holds a working-set file. It names
                 # the jar as restored, and is enabled as that name says, whichever name
@@ -1547,6 +1556,7 @@ async def _ingest_ghost(
         mc_versions=manifest.mc_versions,
         side=manifest.side,
         mod_sides=manifest.mod_sides,
+        manifest_parser=manifest.parser,
     )
     await uow.plugins.add(plugin)
     return plugin

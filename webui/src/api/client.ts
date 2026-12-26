@@ -73,8 +73,8 @@ export interface NamedPlugin {
  * denial, `key` on a 422 `platform_managed_key` refusal, `worker_state` on a
  * lifecycle 503 `worker_unavailable`, a start's 503 `no_eligible_worker` and
  * its 409 `pinned_worker_unavailable` (AUTH_API.md 2) — branches on whether
- * a held stop's 503 carries a `detail`, and opens the server a create's or an
- * import's 503 `seed_failed` names in `server_id`; anything that is not a
+ * a held stop's 503 carries a `detail`, and opens the server that the 503 of an
+ * unfinished create or import names in `server_id`; anything that is not a
  * problem+json object yields `undefined`.
  */
 function readProblemString(
@@ -148,8 +148,8 @@ export class ApiError extends Error {
   readonly detail: string | undefined;
   /**
    * The `server_id` extension member a create or import adds to a 503
-   * `seed_failed`: the server it created, whose creation did not finish.
-   * Undefined when the body carries none.
+   * `seed_failed` or `bedrock_port_range_exhausted`: the server it created,
+   * whose creation did not finish. Undefined when the body carries none.
    */
   readonly serverId: string | undefined;
   /**

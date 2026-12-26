@@ -69,6 +69,9 @@ from mc_server_dashboard_api.servers.application.catalog_deps import (
     MAX_VERSION_CHARS,
     add_copy,
 )
+from mc_server_dashboard_api.servers.application.manifest_parser_digest import (
+    MANIFEST_PARSER,
+)
 from mc_server_dashboard_api.servers.application.version_range import MAX_RANGE_CHARS
 from mc_server_dashboard_api.servers.application.zip_entries import (
     file_faults_kept_apart,
@@ -235,6 +238,9 @@ class ParsedManifest:
     manifest attribute the jar does not carry, or declared one past the bounds
     :func:`add_copy` keeps. A Paper plugin's dependencies carry no range, so its
     version is not read.
+
+    ``parser`` is the ``MANIFEST_PARSER`` that read a jar at ingest, and ``None`` for
+    any other, such as an export's.
     """
 
     mod_identifier: str
@@ -245,6 +251,7 @@ class ParsedManifest:
     mc_versions: list[str] = field(default_factory=list)
     dependencies: list[dict[str, object]] = field(default_factory=list)
     side: PluginSide = "both"
+    parser: str | None = None
 
     @classmethod
     def empty(cls) -> ParsedManifest:
@@ -328,9 +335,10 @@ def parse_manifest_at_ingest(jar: bytes | BinaryIO, *, loader: str) -> ParsedMan
     """
 
     try:
-        return parse_manifest(jar, server_type=loader)
+        manifest = parse_manifest(jar, server_type=loader)
     except InvalidModJarError:
-        return ParsedManifest.empty()
+        manifest = ParsedManifest.empty()
+    return replace(manifest, parser=MANIFEST_PARSER)
 
 
 def _read_entry_chunked(zf: zipfile.ZipFile, name: str) -> str:

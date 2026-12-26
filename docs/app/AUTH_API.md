@@ -230,6 +230,9 @@ branches on exactly one contract:
   would have, so the Web UI can open it (issue #4068). It is absent when a
   delete removed that server before the request ended, which leaves nothing
   to open (issue #4416). The same reason on other routes does not carry it.
+  A `503` with `reason: "bedrock_port_range_exhausted"` from an import or a
+  modpack creation adds it too (issue #5843): the server's Geyser found no free
+  Bedrock port, so its plugin rows did not finish.
 - A `409` with `reason: "plugin_jar_missing"` from a client-modpack download
   (`GET …/client-mods/download` and `…/client-mods/mrpack`) adds a `plugins`
   extension member: `{id, display_name}` of every plugin whose jar is missing
@@ -537,7 +540,11 @@ builds the export's `export_metadata.json`, so one the import would refuse is
 than the import re-creates is 409 `export_too_many_schedules` (issue #4988),
 and its listing counts the
 files the export would write, so an archive past the import's caps is 409
-`export_too_many_files` or `export_too_large` (issue #4988). Issuance is
+`export_too_many_files` or `export_too_large` (issue #4988). Before that, the
+export mint finishes the steps an interrupted backup restore or plugin change
+left, as a server start does, and answers its 503 `seed_failed` or
+`bedrock_port_range_exhausted` when it cannot, or 409 `server_busy` while
+another operation holds the server (issue #5846). Issuance is
 not audited on success: bytes leave the system at redemption, which records the
 download's own operation with the grant's subject as actor. A mint that *fails*
 its pre-flight does record the DENIED row the download would have recorded —

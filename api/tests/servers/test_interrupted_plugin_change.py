@@ -57,6 +57,7 @@ from tests.servers.test_catalog import (
     _server,
     _version,
 )
+from tests.servers.test_interrupted_restore import exported_plugins
 
 _OLD, _NEW = b"old-jar", b"new-jar"
 _OLD_PATH, _NEW_PATH = "mods/fabric-api-0.92.0.jar", "mods/fabric-api-0.93.0.jar"
@@ -251,6 +252,17 @@ async def test_a_server_start_ends_a_killed_change_first() -> None:
 
     assert await world.rows() == [(_NEW_PATH, "proj-1", "ver-2")]
     assert world.jars() == [_NEW_PATH]
+
+
+async def test_an_export_ends_a_killed_change_first() -> None:
+    world = _World("update")
+    await world.request_and_kill("before", "write_file")
+
+    rows, jars = await exported_plugins(
+        world.uow, world.files, world.server.id, world.restore.finish, _COMMUNITY
+    )
+
+    assert rows == jars == [_OLD_PATH]
 
 
 async def test_a_restore_ends_a_killed_change_by_the_files_it_restored() -> None:

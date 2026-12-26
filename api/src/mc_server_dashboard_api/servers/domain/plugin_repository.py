@@ -124,6 +124,23 @@ class PluginRepository(abc.ABC):
         """
 
     @abc.abstractmethod
+    async def servers_with_facts_not_by(self, parser: str) -> set[ServerId]:
+        """Return the servers with a plugin whose ``manifest_parser`` is not ``parser``.
+
+        A ``None`` one is not.
+        """
+
+    @abc.abstractmethod
+    async def update_manifest_facts(self, plugin: ServerPlugin) -> None:
+        """Write the fields a parse of the jar gives, ``side`` left out.
+
+        Those are ``mod_identifier``, ``provides``, ``aliases``, ``provided_versions``,
+        ``dependencies``, ``mc_versions``, ``mod_sides`` and ``manifest_parser``.
+        Nothing is written to a row that by now has another jar, or owes a change
+        (``previous``), or is gone: the caller holds no lock.
+        """
+
+    @abc.abstractmethod
     async def find_catalog_provenance_by_sha512(
         self, checksum_sha512: str
     ) -> CatalogProvenance | None:

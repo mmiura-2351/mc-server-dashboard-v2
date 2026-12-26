@@ -127,6 +127,9 @@ class ServerPluginModel(Base):
     catalog_dependencies: Mapped[list[dict[str, object]] | None] = mapped_column(
         JSONB, nullable=True
     )
+    # The digest of the parser that read the manifest columns from the jar. NULL is not
+    # known: a row written before it, or imported ones.
+    manifest_parser: Mapped[str | None] = mapped_column(String, nullable=True)
     # {"row": {field: value} | null}: the row before a change whose file step is not
     # done yet, the fields that differ; null for an install. NULL when none is owed.
     previous: Mapped[dict[str, object] | None] = mapped_column(

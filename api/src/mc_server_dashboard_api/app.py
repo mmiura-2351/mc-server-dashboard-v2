@@ -248,6 +248,9 @@ from mc_server_dashboard_api.servers.application.nothing_held import NothingHeld
 from mc_server_dashboard_api.servers.application.plugin_cache_gc import (
     RunPluginCacheGc,
 )
+from mc_server_dashboard_api.servers.application.plugin_facts import (
+    PluginFactsRefresh,
+)
 from mc_server_dashboard_api.servers.application.reconciler import RunReconcilerTick
 from mc_server_dashboard_api.servers.application.resource_pack_gc import (
     RunResourcePackGc,
@@ -847,6 +850,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # shutdown below.
         retention_prunes = RetentionPrunes()
         app.state.retention_prunes = retention_prunes
+        # The pass that reads plugin manifests again, cancelled at shutdown below.
+        plugin_facts = PluginFactsRefresh(
+            uow=ServersUnitOfWork(create_session_factory(engine)),
+            file_store=StorageFileStoreAdapter(storage=storage),
+            cache=plugin_cache_store,
+        )
+        app.state.plugin_facts = plugin_facts
         app.state.resource_pack_store = resource_pack_store
         app.state.plugin_cache_store = plugin_cache_store
         app.state.version_catalog = version_catalog
@@ -952,16 +962,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 clock=ServersSystemClock(),
                 bedrock_port_range=bedrock_range,
                 public_base_url=settings.server.public_base_url or "",
+                facts=plugin_facts,
             ).finish(community_id, server_id)
 
         # Beside the API's work, not before it: a large plugin set takes a while to
         # read, and a start of a server whose steps are still owed runs them itself.
-        finish_restores_task = asyncio.create_task(
-            FinishInterruptedRestores(
+        # The plugin rows whose manifest facts an older parser read come after them.
+        async def finish_restores() -> None:
+            await FinishInterruptedRestores(
                 uow=ServersUnitOfWork(create_session_factory(engine)),
                 finish=finish_restore,
             )()
-        )
+            plugin_facts.start()
+
+        finish_restores_task = asyncio.create_task(finish_restores())
         # Drain intent outlives an API restart: seed the registry
         # with the persisted drained set before the gRPC server below can accept
         # a registration, so a drained Worker re-registers DRAINING. Workers
@@ -1766,6 +1780,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # A policy write's prune still running is cancelled, not drained:
             # the next run deletes what it left.
             await retention_prunes.aclose()
+            await plugin_facts.aclose()
             if grpc_server is not None:
                 await grpc_server.stop(grace=None)
                 # Drop the stopped server: grpc.aio keeps its
