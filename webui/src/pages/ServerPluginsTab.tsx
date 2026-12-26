@@ -225,20 +225,27 @@ export function ServerPluginsTab({
     });
     refreshServer();
   };
-  // An enable or disable answers with the plugin as the list holds it. The
-  // updates and the dependencies are the same for an enabled and a disabled
-  // plugin, and reading them asks the catalog, so they are not read again.
-  const showToggled = (toggled: PluginResponse) => {
-    const listKey = pluginsKey(communityId, serverId);
+  // An enable, a disable and a side change answer with the plugin as the list
+  // holds it, so the row shows the change before the list is read again.
+  const storeInList = (answered: PluginResponse) =>
     queryClient.setQueryData<PluginListResponse>(
-      listKey,
+      pluginsKey(communityId, serverId),
       (list) =>
         list && {
           ...list,
-          plugins: list.plugins.map((p) => (p.id === toggled.id ? toggled : p)),
+          plugins: list.plugins.map((p) =>
+            p.id === answered.id ? answered : p,
+          ),
         },
     );
-    queryClient.invalidateQueries({ queryKey: listKey, exact: true });
+  // The updates and the dependencies are the same for an enabled and a disabled
+  // plugin, and reading them asks the catalog, so they are not read again.
+  const showToggled = (toggled: PluginResponse) => {
+    storeInList(toggled);
+    queryClient.invalidateQueries({
+      queryKey: pluginsKey(communityId, serverId),
+      exact: true,
+    });
     queryClient.invalidateQueries({
       queryKey: pluginValidationKey(communityId, serverId),
     });
@@ -390,8 +397,11 @@ export function ServerPluginsTab({
         ),
         { body: JSON.stringify({ side }) },
       ),
-    onSuccess: () => {
+    onSuccess: (updated) => {
       showToast(tn("plugins.sideUpdated"), "success");
+      // The pick equals the saved side from here on, so Apply goes at once and
+      // a second click on it sends nothing.
+      storeInList(updated);
       refresh();
     },
     onError,
@@ -791,6 +801,15 @@ function PluginRow({
   onSetSide: (side: string) => void;
 }) {
   const [depsOpen, setDepsOpen] = useState(false);
+  // The side picked and not applied yet. An arrow key on the closed select
+  // changes its value at every press, so a change alone sends nothing.
+  const [sideChoice, setSideChoice] = useState<string | null>(null);
+  const side = sideChoice ?? plugin.side;
+  const sideRef = useRef<HTMLSelectElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new saved side, applied here or elsewhere, ends the choice.
+  useEffect(() => {
+    setSideChoice(null);
+  }, [plugin.side]);
   const rowRef = useRef<HTMLTableRowElement>(null);
 
   // A removed row that holds the focus, as after its own Remove, names where it
@@ -844,17 +863,34 @@ function PluginRow({
         {showSide && (
           <td>
             {canManage ? (
-              <ActionSelect
-                className="plugins-side-select"
-                aria-label={t("plugins.side.label")}
-                value={plugin.side}
-                disabled={busy || !serverAtRest}
-                onChange={(e) => onSetSide(e.target.value)}
-              >
-                <option value="both">{t("plugins.side.both")}</option>
-                <option value="server">{t("plugins.side.server")}</option>
-                <option value="client">{t("plugins.side.client")}</option>
-              </ActionSelect>
+              <div className="plugins-side">
+                <ActionSelect
+                  ref={sideRef}
+                  className="plugins-side-select"
+                  aria-label={t("plugins.side.label")}
+                  value={side}
+                  disabled={busy || !serverAtRest}
+                  onChange={(e) => setSideChoice(e.target.value)}
+                >
+                  <option value="both">{t("plugins.side.both")}</option>
+                  <option value="server">{t("plugins.side.server")}</option>
+                  <option value="client">{t("plugins.side.client")}</option>
+                </ActionSelect>
+                {side !== plugin.side && (
+                  <ActionButton
+                    type="button"
+                    className="btn sm primary"
+                    disabled={busy || !serverAtRest}
+                    onClick={() => {
+                      // This button goes once the side is saved.
+                      sideRef.current?.focus();
+                      onSetSide(side);
+                    }}
+                  >
+                    {t("plugins.side.apply")}
+                  </ActionButton>
+                )}
+              </div>
             ) : (
               <span className="badge">{sideLabel(plugin.side)}</span>
             )}

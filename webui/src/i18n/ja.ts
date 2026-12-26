@@ -2109,6 +2109,7 @@ export const ja: Record<TranslationKey, string> = {
   "plugins.source.geyser": "GeyserMC",
   "plugins.source.unknown": "不明",
   "plugins.side.label": "動作環境",
+  "plugins.side.apply": "適用",
   "plugins.side.server": "サーバー",
   "plugins.side.client": "クライアント",
   "plugins.side.both": "両方",

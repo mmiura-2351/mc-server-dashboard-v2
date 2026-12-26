@@ -2576,6 +2576,7 @@ export const en = {
   "plugins.source.unknown": "Unknown",
   // Side (server / client / both).
   "plugins.side.label": "Runs on",
+  "plugins.side.apply": "Apply",
   "plugins.side.server": "Server",
   "plugins.side.client": "Client",
   "plugins.side.both": "Both",

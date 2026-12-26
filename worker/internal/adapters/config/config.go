@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"net/netip"
 	"os"
 	"regexp"
 	"strconv"
@@ -507,6 +508,13 @@ func (c Config) validate() error {
 		return fmt.Errorf("config: missing required key(s): %s", strings.Join(missing, ", "))
 	}
 
+	if err := checkHostPort("api.grpc_endpoint", c.API.GRPCEndpoint); err != nil {
+		return err
+	}
+	if err := checkCredential("api.credential", c.API.Credential); err != nil {
+		return err
+	}
+
 	if c.API.TLS.CAFile == "" && !c.API.TLS.Insecure {
 		return fmt.Errorf("config: api.tls.ca_file is required (or set api.tls.insecure=true for a plaintext dev dial)")
 	}
@@ -598,6 +606,36 @@ func logSizeBytes(s string) float64 {
 		n *= 1e9
 	}
 	return n
+}
+
+// hostname matches a DNS name a client can look up, an underscore allowed as in
+// a compose service name.
+var hostname = regexp.MustCompile(`^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*\.?$`)
+
+// checkHostPort refuses an address that is not host:port with a dialable port.
+// A dial would report it too, but only at each attempt, without naming the key.
+func checkHostPort(key, v string) error {
+	host, port, err := net.SplitHostPort(v)
+	if err == nil {
+		n, portErr := strconv.ParseUint(port, 10, 16)
+		_, ipErr := netip.ParseAddr(host)
+		if portErr == nil && n > 0 && (ipErr == nil || hostname.MatchString(host)) {
+			return nil
+		}
+	}
+	return fmt.Errorf("config: %s: %q is not host:port, with no scheme and a port from 1 to 65535", key, v)
+}
+
+// checkCredential refuses a credential that gRPC metadata cannot carry: every
+// call would fail in the client before anything is sent. The value is a secret,
+// so the error does not quote it.
+func checkCredential(key, v string) error {
+	for _, r := range v {
+		if r < ' ' || r > '~' {
+			return fmt.Errorf("config: %s must hold printable ASCII characters only: gRPC metadata carries no other", key)
+		}
+	}
+	return nil
 }
 
 func setString(dst *string, src *string) {
