@@ -3630,6 +3630,11 @@ A whole server moves in and out as a single ZIP archive:
   written, and the archive would import as a whole server that can start. Such
   a server can only be deleted and created or imported again. Its files stay
   readable, so download them through the files API or back them up first.
+  The steps an interrupted backup restore or plugin change left are finished
+  first (`restore_incomplete` and `previous`, DATABASE.md Section 7), so the
+  plugin rows match the files. When they cannot be, the export and its download
+  grant answer 503 `seed_failed`, or 503 `bedrock_port_range_exhausted` when a
+  restored Geyser finds no free Bedrock port (issue #5846).
   A server whose `export_metadata.json` would still pass the 2 MiB the import
   reads once its plugin rows have given up what they may give up (both below)
   is refused as well (409 `export_metadata_too_large`, issue #5025), before

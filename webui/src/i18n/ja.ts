@@ -554,6 +554,10 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.exportStarted": "エクスポートのダウンロードを開始しました。",
   "serverDetail.exportStorageUnavailable":
     "エクスポートを準備できませんでした: サーバーのファイルを保管しているストレージを現在利用できません。しばらくしてから再試行してください。解決しない場合は、プラットフォーム管理者にストレージの確認を依頼してください。",
+  "serverDetail.exportSeedFailed":
+    "サーバーをエクスポートできませんでした: 以前のバックアップの復元、またはプラグインやModの変更が途中で中断しており、その続きを完了できなかったため、何もエクスポートしていません。しばらくしてから再試行してください。解決しない場合は、プラットフォーム管理者にストレージの確認を依頼してください。",
+  "serverDetail.exportNoBedrockPort":
+    "サーバーをエクスポートできませんでした: 中断したバックアップの復元で Geyser が戻りましたが、空いている Bedrock ポートがないため、何もエクスポートしていません。不要なサーバーから Geyser を削除するか、プラットフォーム管理者に Bedrock ポートの追加を依頼してください。",
   "serverDetail.exportMetadataTooLarge":
     "サーバーをエクスポートできませんでした: プラグインやMod、またはスケジュールの情報が大きすぎてインポートで読み込めないため、何もエクスポートしていません。プラグイン、Mod、スケジュールのいずれかをいくつか削除してから、もう一度エクスポートしてください。",
   "serverDetail.exportTooManySchedules":

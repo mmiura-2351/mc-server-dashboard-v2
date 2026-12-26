@@ -782,6 +782,13 @@ export const en = {
   // download starts. Not the start's wording.
   "serverDetail.exportStorageUnavailable":
     "Could not prepare the export: the storage that holds the server's files is unavailable right now. Try again shortly. If it keeps failing, ask a platform administrator to check the storage.",
+  // 503 seed_failed / bedrock_port_range_exhausted from either Export's grant
+  // mint: it first finishes what an interrupted backup restore or plugin change
+  // left, as a start does, and could not.
+  "serverDetail.exportSeedFailed":
+    "Could not export the server: an earlier backup restore or plugin change was interrupted, and finishing it failed, so nothing was exported. Try again shortly. If it keeps failing, ask a platform administrator to check the storage.",
+  "serverDetail.exportNoBedrockPort":
+    "Could not export the server: an interrupted backup restore brought Geyser back, and no Bedrock port is free for it, so nothing was exported. Remove Geyser from a server that does not need it, or ask a platform administrator to add Bedrock ports.",
   // 409 export_metadata_too_large from either Export's grant mint: the
   // archive's descriptor would pass the 2 MiB an import reads, so the export is
   // refused rather than written for its own import to refuse. No retry clears
