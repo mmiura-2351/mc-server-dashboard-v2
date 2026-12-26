@@ -707,7 +707,7 @@ export const en = {
   "serverDetail.settings.configAdd": "Add override",
   "serverDetail.settings.configRemove": "Remove",
   "serverDetail.settings.configHint":
-    "Values are read as JSON: 12 is a number, true a boolean, anything else text. Saving a change to them while the server is stopped writes all of them into server.properties, over a different value the file holds for the same key, such as one the console's /whitelist wrote.",
+    "Values are saved as the text you type, without spaces before or after it, except in motd and level-name. Saving a change to them while the server is stopped writes all of them into server.properties, over a different value the file holds for the same key, such as one the console's /whitelist wrote.",
   // Per-server memory limit. A blank field saves no limit of its own: it runs
   // under the operator's max when one is set, and with no limit otherwise,
   // whatever the operator default (that applies only at create). The
@@ -836,13 +836,11 @@ export const en = {
     "The memory limit must be a whole number of at least 512 MiB, and no more than the maximum that this deployment allows.",
   "serverDetail.error.invalidCpuAllocation":
     "The CPU allocation must be a whole number between 100 and 128000 millicores.",
-  // The API's config-blob guard, and its refusal of an unpaired surrogate
-  // escape as a `validation_error`. All four are reachable from this editor
-  // because it reads every value as JSON (`settings.configHint`): a typed
-  // `null`, a deeply nested literal, an oversized paste and an unpaired
-  // surrogate escape each survive the round trip to the API. Each string names
-  // the rule and its limit rather than the reason code, which is what the user
-  // needs in order to fix the row.
+  // The API's config-blob guard, and its refusal of a lone surrogate as a
+  // `validation_error`. Only a row the editor reads as a number, such as
+  // `snapshot_interval_seconds`, can hold a `null` or a deeply nested literal.
+  // Each string names the rule and its limit rather than the reason code, which
+  // is what the user needs in order to fix the row.
   "serverDetail.error.configTooLarge":
     "The config overrides are too large. Keep them under 64 KiB in total — shorten or remove some values.",
   "serverDetail.error.configNullValue":
@@ -1625,7 +1623,7 @@ export const en = {
   // this wizard: it posts a flat object whose values are the raw override
   // strings plus the two range-checked numbers, so no value can be `null` and
   // nothing nests — `config_null_value` and `config_invalid_shape` need a
-  // JSON-typed value, which only the Settings tab's editor parses. Size and
+  // JSON-typed value, which only a number's row in Settings parses. Size and
   // lone surrogates ride through verbatim from what was typed or pasted.
   "serverCreate.error.config_too_large":
     "The server.properties overrides are too large. Keep them under 64 KiB in total — shorten or remove some values.",

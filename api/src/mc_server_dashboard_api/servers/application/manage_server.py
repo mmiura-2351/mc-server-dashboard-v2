@@ -208,42 +208,14 @@ def _changed_config_keys(current: dict[str, Any], incoming: dict[str, Any]) -> s
     }
 
 
-def _same_as_read(stored: Any, read: Any) -> bool:
-    """Whether ``read`` is the JSON value ``stored`` as a client read it.
-
-    Numbers are compared as doubles, which is how a browser reads them: it sends back
-    any key's integer above 2^53 rounded.
-    """
-
-    if isinstance(stored, dict) and isinstance(read, dict):
-        return stored.keys() == read.keys() and all(
-            _same_as_read(value, read[key]) for key, value in stored.items()
-        )
-    if isinstance(stored, list) and isinstance(read, list):
-        return len(stored) == len(read) and all(map(_same_as_read, stored, read))
-    if isinstance(stored, bool) or isinstance(read, bool):
-        return stored is read
-    if isinstance(stored, int | float) and isinstance(read, int | float):
-        try:
-            return float(stored) == float(read)
-        except OverflowError:
-            return stored == read
-    return bool(stored == read)
-
-
 def properties_overrides(config: dict[str, Any]) -> dict[str, str]:
     """Extract the server.properties key-value pairs from a config dict.
 
-    Every key that is not reserved. Values are stringified because ``server.properties``
-    is a plain-text key=value file. A boolean is written ``true`` / ``false``, as every
-    server writes it back at its next start; ``str`` would write ``True``, which the
-    next rewrite would then see as changed for nothing.
+    Every key that is not reserved. Each value is text (``overrides_as_text``).
     """
 
     return {
-        key: ("true" if value else "false") if isinstance(value, bool) else str(value)
-        for key, value in config.items()
-        if key not in _RESERVED_CONFIG_KEYS
+        key: value for key, value in config.items() if key not in _RESERVED_CONFIG_KEYS
     }
 
 
@@ -930,7 +902,7 @@ class UpdateServer:
                     held, read = dict(server.config), dict(expected_config)
                     _strip_system_jar_keys(held)
                     _strip_system_jar_keys(read)
-                    if not _same_as_read(held, read):
+                    if held != read:
                         raise ServerConfigChangedError(str(server_id.value))
                 # A slug rename is safe while running: routing is consulted only at join
                 # time (RELAY.md Section 4).

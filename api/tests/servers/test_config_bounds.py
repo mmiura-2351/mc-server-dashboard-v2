@@ -17,27 +17,40 @@ from mc_server_dashboard_api.servers.domain.memory_limit import (
     MEMORY_LIMIT_CONFIG_KEY,
 )
 
+_GENERATOR = '{"layers":[{"block":"石"}],"features":false}'
+
 
 def test_flat_config_passes_unchanged() -> None:
-    config = {"motd": "hi", "max-players": 20}
-    assert validate_config(config) is config
+    config = {"motd": "hi", "snapshot_interval_seconds": 600}
+    assert validate_config(dict(config)) == config
 
 
 @pytest.mark.parametrize(
     ("sent", "stored"),
     [
         (1234567890123456789, "1234567890123456789"),
-        (-4172144997902289642, "-4172144997902289642"),
+        (0.5, "0.5"),
         ("1.0", "1.0"),
-        (True, True),
+        ('{"a": 1}', '{"a": 1}'),
+        (True, "true"),
+        ({"layers": [{"block": "石"}], "features": False}, _GENERATOR),
     ],
 )
-def test_a_level_seed_sent_as_a_number_is_kept_as_its_digits(
-    sent: object, stored: object
+def test_an_override_that_is_not_text_is_kept_as_its_json_text(
+    sent: object, stored: str
 ) -> None:
-    assert validate_config({"level-seed": sent, "max-players": 20}) == {
-        "level-seed": stored,
-        "max-players": 20,
+    assert validate_config({"override": sent, "cpu_millis": 1500}) == {
+        "override": stored,
+        "cpu_millis": 1500,
+    }
+
+
+def test_an_override_but_the_motd_and_the_level_name_is_trimmed() -> None:
+    config = {"white-list": "true ", "motd": " hi ", "level-name": "myworld "}
+    assert validate_config(config) == {
+        "white-list": "true",
+        "motd": " hi ",
+        "level-name": "myworld ",
     }
 
 
