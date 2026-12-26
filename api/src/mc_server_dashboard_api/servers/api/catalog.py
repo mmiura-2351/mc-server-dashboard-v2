@@ -68,6 +68,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerNotFoundError,
     ServerPartlyDeletedError,
     UnsupportedPluginServerTypeError,
+    WorkingSetSeedFailedError,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, ServerId
 
@@ -332,6 +333,10 @@ async def install_from_catalog(
     """Install a plugin/mod from the Modrinth catalog (plugin:manage).
 
     A ``project_id`` over 64 characters is a 422 before Modrinth is asked.
+
+    The steps an interrupted backup restore or plugin change left are finished first.
+    When they cannot be, the answer is 503 ``seed_failed``, or 503
+    ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
     """
 
     try:
@@ -401,6 +406,9 @@ async def install_from_catalog(
             server_id,
         )
         raise _conflict("deletion_incomplete") from exc
+    except WorkingSetSeedFailedError as exc:
+        # The steps an interrupted restore or plugin change left could not be run.
+        raise _service_unavailable("seed_failed") from exc
     except ServerBusyError as exc:
         await _record_failure(
             recorder,

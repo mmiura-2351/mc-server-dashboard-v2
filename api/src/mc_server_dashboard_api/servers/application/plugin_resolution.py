@@ -102,6 +102,10 @@ from mc_server_dashboard_api.servers.application.plugin_validation import (
     run_plugin_check,
     validate_plugin_set,
 )
+from mc_server_dashboard_api.servers.application.unfinished import (
+    FinishOwedSteps,
+    finish_first,
+)
 from mc_server_dashboard_api.servers.application.version_range import (
     compare_versions,
     version_satisfies,
@@ -2133,6 +2137,7 @@ class ApplyPluginResolution:
     uow: UnitOfWork
     catalog: CatalogProvider
     install_from_catalog: InstallFromCatalog
+    finish: FinishOwedSteps | None = None
 
     async def __call__(
         self,
@@ -2142,6 +2147,13 @@ class ApplyPluginResolution:
         applied_by: uuid.UUID,
         on_installed: Callable[[ServerPlugin], None] = lambda _plugin: None,
     ) -> tuple[ResolutionPlan, list[ServerPlugin], list[str]]:
+        # Before the plan: the steps a restore left can change the rows it reads.
+        await finish_first(
+            self.uow,
+            self.finish,
+            community_id=community_id,
+            server_id=server_id,
+        )
         server_type, mc_version, plugins = await _load_resolution_inputs(
             self.uow, community_id, server_id
         )

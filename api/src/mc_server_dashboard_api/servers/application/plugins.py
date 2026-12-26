@@ -46,6 +46,11 @@ from mc_server_dashboard_api.servers.application.spooled_upload import (
 from mc_server_dashboard_api.servers.application.storage_backend_errors import (
     is_storage_backend_error,
 )
+from mc_server_dashboard_api.servers.application.unfinished import (
+    FinishOwedSteps,
+    finish_first,
+    refuse_owed_steps,
+)
 from mc_server_dashboard_api.servers.domain.clock import Clock
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
@@ -846,6 +851,7 @@ class InstallPlugin:
     clock: Clock
     lifecycle_lock: LifecycleLock = NullLifecycleLock()
     bedrock_port_range: PortRange | None = None
+    finish: FinishOwedSteps | None = None
 
     async def __call__(
         self,
@@ -864,6 +870,10 @@ class InstallPlugin:
             raise InvalidFilePathError(filename)
         filename = sanitize_plugin_filename(filename)
 
+        await finish_first(
+            self.uow, self.finish, community_id=community_id, server_id=server_id
+        )
+
         # Holds no lock and no unit of work while it parses (see the docstring).
         # Tolerant of an unreadable jar (the install still proceeds).
         async with self.uow:
@@ -877,14 +887,7 @@ class InstallPlugin:
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
                 server = await _load(self.uow, community_id, server_id)
-                await settle_owed_changes(
-                    lock,
-                    uow=self.uow,
-                    file_store=self.file_store,
-                    now=self.clock.now(),
-                    community_id=community_id,
-                    server=server,
-                )
+                await refuse_owed_steps(self.uow, server)
                 rel_path = await self._installable_path(server, filename)
                 loader_type = loader_type_for_server_type(server.server_type)
 
@@ -1012,8 +1015,7 @@ class InstallPlugin:
         rel_path = f"{content_dir}/{filename}"
         self.file_store.validate_rel_path(rel_path)
         existing = await self.uow.plugins.get_by_rel_path(server.id, rel_path)
-        # A row that owes its file is settled under the lock, before the check there.
-        if existing is not None and existing.previous is None:
+        if existing is not None:
             raise PluginAlreadyExistsError(rel_path)
         return rel_path
 
@@ -1032,15 +1034,13 @@ class RemovePlugin:
     that delete landed after all, and a repeat converges. A failed commit after the
     delete leaves the row without its jar until a repeat, which finds the jar gone
     and deletes the row.
-
-    A plugin with an owed change (:func:`settle_owed_changes`) may have the jar it had
-    before beside its own, or in place of it, so both names go.
     """
 
     uow: UnitOfWork
     file_store: FileStore
     clock: Clock
     lifecycle_lock: LifecycleLock = NullLifecycleLock()
+    finish: FinishOwedSteps | None = None
 
     async def __call__(
         self,
@@ -1052,25 +1052,25 @@ class RemovePlugin:
         # Another community's server is not found before the lock.
         async with self.uow:
             await _load(self.uow, community_id, server_id)
+        await finish_first(
+            self.uow, self.finish, community_id=community_id, server_id=server_id
+        )
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
                 server = await _load(self.uow, community_id, server_id)
                 if not server.is_quiescent():
                     raise server.not_quiescent_error(ServerFilesUnsettledError)
+                await refuse_owed_steps(self.uow, server)
 
                 plugin = await self.uow.plugins.get_by_id(server_id, plugin_id)
                 if plugin is None:
                     raise PluginNotFoundError(str(plugin_id.value))
 
-                rel_paths = [plugin.rel_path]
-                if plugin.previous is not None and (old := row_before_change(plugin)):
-                    rel_paths.append(old.rel_path)
                 # The jar delete and the commit behind it rely on the lifecycle
                 # lock.
                 await lock.ensure_held()
                 # The jar goes before the row (see the docstring).
-                for rel_path in dict.fromkeys(rel_paths):
-                    await self._delete_jar(community_id, server_id, rel_path)
+                await self._delete_jar(community_id, server_id, plugin.rel_path)
                 await self.uow.plugins.delete(plugin_id)
                 if is_geyser_plugin(plugin):
                     await release_bedrock_port_if_no_geyser(
@@ -1122,6 +1122,7 @@ class TogglePlugin:
     cache: PluginCacheStore
     clock: Clock
     lifecycle_lock: LifecycleLock = NullLifecycleLock()
+    finish: FinishOwedSteps | None = None
 
     async def __call__(
         self,
@@ -1134,19 +1135,15 @@ class TogglePlugin:
         # Another community's server is not found before the lock.
         async with self.uow:
             await _load(self.uow, community_id, server_id)
+        await finish_first(
+            self.uow, self.finish, community_id=community_id, server_id=server_id
+        )
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
                 server = await _load(self.uow, community_id, server_id)
                 if not server.is_quiescent():
                     raise server.not_quiescent_error(ServerFilesUnsettledError)
-                await settle_owed_changes(
-                    lock,
-                    uow=self.uow,
-                    file_store=self.file_store,
-                    now=self.clock.now(),
-                    community_id=community_id,
-                    server=server,
-                )
+                await refuse_owed_steps(self.uow, server)
 
                 plugin = await self.uow.plugins.get_by_id(server_id, plugin_id)
                 if plugin is None:
@@ -1216,6 +1213,7 @@ class SetPluginSide:
     cache: PluginCacheStore
     clock: Clock
     lifecycle_lock: LifecycleLock = NullLifecycleLock()
+    finish: FinishOwedSteps | None = None
 
     async def __call__(
         self,
@@ -1232,6 +1230,9 @@ class SetPluginSide:
         # Another community's server is not found before the lock.
         async with self.uow:
             await _load(self.uow, community_id, server_id)
+        await finish_first(
+            self.uow, self.finish, community_id=community_id, server_id=server_id
+        )
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
                 server = await _load(self.uow, community_id, server_id)
@@ -1242,14 +1243,7 @@ class SetPluginSide:
                     )
                 if not server.is_quiescent():
                     raise server.not_quiescent_error(ServerFilesUnsettledError)
-                await settle_owed_changes(
-                    lock,
-                    uow=self.uow,
-                    file_store=self.file_store,
-                    now=self.clock.now(),
-                    community_id=community_id,
-                    server=server,
-                )
+                await refuse_owed_steps(self.uow, server)
 
                 plugin = await self.uow.plugins.get_by_id(server_id, plugin_id)
                 if plugin is None:
