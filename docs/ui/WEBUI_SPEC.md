@@ -2519,6 +2519,18 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   order and at least 24×24 px, and Escape dismisses the toast whose button has
   focus. The button is described by its toast's message, so it reads as more
   than "Close", the name the modal's backdrop shares.
+- **Control focus.** A page control that becomes disabled while it holds the
+  focus, as while the request it sent runs, keeps the focus: it is
+  `aria-disabled` and ignores its use, and becomes natively disabled only once
+  the focus leaves it. So the next Tab goes on from it, and it can be pressed
+  again as soon as it is ready. `ActionControl.tsx` has the button, the checkbox
+  and the select that do this, in a dialog's list too, as the Stop of a server
+  in the admin Servers dialog. A dialog's own submit button is not one: it hands
+  the focus to the dialog, or closes it (Modal focus, below). A dialog that
+  closes hands the focus back to the control that opened it, also when its
+  request has just disabled that control. A plugin row that goes while it holds
+  the focus hands it to the next row's Remove, else the one before, else the
+  toolbar.
 - **Modal focus.** While a modal is open, Tab keeps focus in the topmost
   dialog and the toast stack. A Tab that lands focus anywhere else, such as
   the page behind or a dialog below, is pulled back by the topmost dialog to
@@ -2616,7 +2628,9 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   message wraps anywhere; the stack is at most the
   screen's height less 2rem and scrolls beyond that, so every toast stays
   reachable on a phone. A toast raised, or raised again, scrolls into view,
-  unless keyboard focus is in the stack.
+  unless keyboard focus is in the stack. Only the stack scrolls, by its own
+  scroll position: `scrollIntoView` would make Chromium go on from the toast at
+  the next Tab, not from where the user was.
 - **Lifecycle toasts.** A toast from a start, stop or restart names the
   server it is about, as "alpha: <message>", with the 403 denial among them:
   the dashboard rows can act on several servers at once, and the detail

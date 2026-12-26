@@ -1139,7 +1139,11 @@ describe("ServerDetailPage lifecycle controls", () => {
     );
     // Held, and shown stopping, until the stop answers.
     expect(statePill()).toBe(t("dashboard.state.stopping"));
-    expect(screen.getByRole("button", { name: /Stop/ })).toBeDisabled();
+    // The closed menu gave it the focus, which it keeps.
+    expect(screen.getByRole("button", { name: /Stop/ })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
 
     act(() => rejectPost(new ApiError(409, { reason: "worker_busy" })));
 

@@ -7,6 +7,7 @@ import {
 import { useState } from "react";
 import { ApiError, api } from "../api/client.ts";
 import { apiPath } from "../api/path.ts";
+import { ActionButton } from "../components/ActionControl.tsx";
 import { SimpleConfirmDialog } from "../components/SimpleConfirmDialog.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { humanizeBytes } from "../format.ts";
@@ -106,7 +107,7 @@ function Catalog({ types }: { types: string[] }) {
       <div className="page-head">
         <h2>{t("admin.versions.catalog")}</h2>
         <div className="actions">
-          <button
+          <ActionButton
             type="button"
             className="btn"
             disabled={refresh.isPending}
@@ -115,7 +116,7 @@ function Catalog({ types }: { types: string[] }) {
             {busyTarget === "all"
               ? t("admin.versions.refreshing")
               : t("admin.versions.refreshAll")}
-          </button>
+          </ActionButton>
         </div>
       </div>
 
@@ -152,7 +153,7 @@ function Catalog({ types }: { types: string[] }) {
                           : (versions[0] ?? "—")}
                     </td>
                     <td className="row-actions">
-                      <button
+                      <ActionButton
                         type="button"
                         className="btn sm"
                         disabled={refresh.isPending}
@@ -161,7 +162,7 @@ function Catalog({ types }: { types: string[] }) {
                         {busyTarget === type
                           ? t("admin.versions.refreshing")
                           : t("admin.versions.refresh")}
-                      </button>
+                      </ActionButton>
                     </td>
                   </tr>
                 );
@@ -245,7 +246,7 @@ function JarPool() {
         </dl>
       )}
       <div className="jar-pool-actions">
-        <button
+        <ActionButton
           type="button"
           className="btn"
           disabled={gc.isPending}
@@ -254,7 +255,7 @@ function JarPool() {
           {gc.isPending
             ? t("admin.versions.gcRunning")
             : t("admin.versions.gc")}
-        </button>
+        </ActionButton>
       </div>
       <div className="hint">{t("admin.versions.gcHint")}</div>
 

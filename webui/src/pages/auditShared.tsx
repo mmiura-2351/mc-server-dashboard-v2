@@ -9,6 +9,7 @@
 
 import { useId, useState } from "react";
 import type { components } from "../api/schema";
+import { ActionButton } from "../components/ActionControl.tsx";
 import { FieldError, fieldErrorProps } from "../components/FieldError.tsx";
 import { ResizableTable } from "../components/ResizableColumns.tsx";
 import { type TranslationKey, t } from "../i18n/index.ts";
@@ -433,22 +434,22 @@ export function AuditPaging({
 }) {
   return (
     <div className="audit-paging">
-      <button
+      <ActionButton
         type="button"
         className="btn sm ghost"
         disabled={offset === 0 || isFetching}
         onClick={onPrev}
       >
         {t("communitySettings.audit.prev")}
-      </button>
-      <button
+      </ActionButton>
+      <ActionButton
         type="button"
         className="btn sm ghost"
         disabled={!hasNext || isFetching}
         onClick={onNext}
       >
         {t("communitySettings.audit.next")}
-      </button>
+      </ActionButton>
     </div>
   );
 }

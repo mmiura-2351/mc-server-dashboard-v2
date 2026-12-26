@@ -10,6 +10,7 @@ import { Link, useParams } from "react-router";
 import { ApiError, api } from "../api/client.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
+import { ActionButton } from "../components/ActionControl.tsx";
 import { isComposing } from "../components/isComposing.ts";
 import { Modal } from "../components/Modal.tsx";
 import { MotdText } from "../components/MotdText.tsx";
@@ -1020,7 +1021,7 @@ function Action({ action, server, state, pending, can, onRun }: ActionProps) {
   const disabled = pending || !applies;
   const snapshotRefusal = finalSnapshotRefusal(server.final_snapshot_refusal);
   return (
-    <button
+    <ActionButton
       type="button"
       className={`btn sm${action === "start" ? " success" : ""}`}
       disabled={disabled}
@@ -1042,7 +1043,7 @@ function Action({ action, server, state, pending, can, onRun }: ActionProps) {
           ? "dashboard.startCrashed"
           : LABEL_KEY[action],
       )}
-    </button>
+    </ActionButton>
   );
 }
 

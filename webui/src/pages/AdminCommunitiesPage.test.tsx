@@ -1,4 +1,10 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearAccessToken } from "../auth/tokenStore.ts";
 import { t } from "../i18n/index.ts";
@@ -775,6 +781,58 @@ describe("admin communities server cleanup (#3275)", () => {
     await waitFor(() => {
       expect(adminListCalls).toBeGreaterThan(callsBefore);
     });
+  });
+
+  it("holds a server's Delete natively disabled once the focus moves on in the dialog (#5874)", async () => {
+    fetchMock.mockImplementation(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (method(input, init) === "DELETE") return new Promise(() => {});
+        if (url === "/api/admin/communities/c1/servers")
+          return Promise.resolve(jsonResponse(C1_SERVERS));
+        if (url.startsWith("/api/admin/communities"))
+          return Promise.resolve(jsonResponse(ADMIN_COMMUNITIES));
+        return Promise.resolve(baseRoute(url) ?? tokenResponse());
+      },
+    );
+    renderApp({ path: "/admin/communities" });
+    const table = await screen.findByRole("table");
+    fireEvent.click(
+      within(rowOf(table, "Sakura SMP")).getByRole("button", {
+        name: t("admin.communities.servers"),
+      }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: t("admin.communities.serversTitle", { name: "Sakura SMP" }),
+    });
+    await within(dialog).findByText("creative");
+    const remove = within(rowOf(dialog, "creative")).getByRole("button", {
+      name: t("serverDetail.delete"),
+    });
+    remove.focus();
+    fireEvent.click(remove);
+    const confirmDialog = await screen.findByRole("dialog", {
+      name: t("serverDetail.delete.dialogTitle"),
+    });
+    fireEvent.change(within(confirmDialog).getByRole("textbox"), {
+      target: { value: "creative" },
+    });
+    fireEvent.click(
+      within(confirmDialog).getByRole("button", {
+        name: t("serverDetail.delete.confirm"),
+      }),
+    );
+
+    // The confirm hands the focus back to the Delete it opened from.
+    await waitFor(() => expect(remove).toHaveAttribute("aria-disabled"));
+    expect(remove).toHaveFocus();
+
+    act(() =>
+      within(dialog)
+        .getByRole("button", { name: t("common.close") })
+        .focus(),
+    );
+    expect(remove).toBeDisabled();
   });
 });
 

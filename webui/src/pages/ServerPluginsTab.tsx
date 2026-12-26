@@ -8,7 +8,13 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import {
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   ApiError,
   api,
@@ -25,6 +31,7 @@ import {
   pluginValidationKey,
 } from "../api/pluginQueryKeys.ts";
 import type { components } from "../api/schema";
+import { ActionButton, ActionSelect } from "../components/ActionControl.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { SimpleConfirmDialog } from "../components/SimpleConfirmDialog.tsx";
 import { useToast } from "../components/Toast.tsx";
@@ -156,6 +163,13 @@ export function ServerPluginsTab({
   const queryClient = useQueryClient();
   const fileInput = useRef<HTMLInputElement>(null);
   const [removeTarget, setRemoveTarget] = useState<PluginResponse | null>(null);
+  // Where the focus goes from a removed row. Taken here, once the commit that
+  // removed the row has also enabled the control again.
+  const focusNextRef = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    focusNextRef.current?.focus();
+    focusNextRef.current = null;
+  });
   const [browseOpen, setBrowseOpen] = useState(false);
   const [resolveOpen, setResolveOpen] = useState(false);
   // The rows whose jars the last client-mods download found missing. A row
@@ -540,14 +554,14 @@ export function ServerPluginsTab({
         <div className="plugins-toolbar">
           {canManage && (
             <>
-              <button
+              <ActionButton
                 type="button"
                 className="btn primary"
                 disabled={busy || !serverAtRest}
                 onClick={() => fileInput.current?.click()}
               >
                 {t("plugins.install")}
-              </button>
+              </ActionButton>
               <input
                 ref={fileInput}
                 type="file"
@@ -560,26 +574,26 @@ export function ServerPluginsTab({
                   e.target.value = "";
                 }}
               />
-              <button
+              <ActionButton
                 type="button"
                 className="btn"
                 disabled={busy || !serverAtRest}
                 onClick={() => setBrowseOpen(true)}
               >
                 {t("plugins.browse")}
-              </button>
-              <button
+              </ActionButton>
+              <ActionButton
                 type="button"
                 className="btn"
                 disabled={busy || !serverAtRest}
                 onClick={() => setResolveOpen(true)}
               >
                 {t("plugins.resolve.action")}
-              </button>
+              </ActionButton>
             </>
           )}
           {hasClientMods && showSide && (
-            <button
+            <ActionButton
               type="button"
               className="btn"
               style={{ marginLeft: "auto" }}
@@ -587,17 +601,17 @@ export function ServerPluginsTab({
               onClick={() => downloadModpackMutation.mutate()}
             >
               {t("plugins.downloadClientModpack")}
-            </button>
+            </ActionButton>
           )}
           {showMrpack && (
-            <button
+            <ActionButton
               type="button"
               className="btn"
               disabled={downloadMrpackMutation.isPending}
               onClick={() => downloadMrpackMutation.mutate()}
             >
               {t("plugins.downloadMrpack")}
-            </button>
+            </ActionButton>
           )}
         </div>
       )}
@@ -647,6 +661,7 @@ export function ServerPluginsTab({
                     communityId={communityId}
                     serverId={serverId}
                     noun={noun}
+                    focusNextRef={focusNextRef}
                     onEnable={() => enableMutation.mutate(plugin)}
                     onDisable={() => disableMutation.mutate(plugin)}
                     onRemove={() => setRemoveTarget(plugin)}
@@ -745,6 +760,7 @@ function PluginRow({
   communityId,
   serverId,
   noun,
+  focusNextRef,
   onEnable,
   onDisable,
   onRemove,
@@ -762,6 +778,7 @@ function PluginRow({
   communityId: string;
   serverId: string;
   noun: ContentNoun;
+  focusNextRef: RefObject<HTMLElement | null>;
   onEnable: () => void;
   onDisable: () => void;
   onRemove: () => void;
@@ -769,10 +786,38 @@ function PluginRow({
   onSetSide: (side: string) => void;
 }) {
   const [depsOpen, setDepsOpen] = useState(false);
+  const rowRef = useRef<HTMLTableRowElement>(null);
+
+  // A removed row that holds the focus, as after its own Remove, names where it
+  // goes: the next row's Remove, else the one before, else the toolbar. A layout
+  // effect's cleanup runs while the row is still in the document.
+  useLayoutEffect(() => {
+    const row = rowRef.current;
+    return () => {
+      if (!row?.contains(document.activeElement)) {
+        return;
+      }
+      const rows = [...(row.parentElement?.children ?? [])];
+      const removeIn = (candidates: Element[]) =>
+        candidates
+          .map((tr) =>
+            tr.querySelector<HTMLElement>(".row-actions .btn.danger"),
+          )
+          .find((button) => button !== null);
+      const at = rows.indexOf(row);
+      focusNextRef.current =
+        removeIn(rows.slice(at + 1)) ??
+        removeIn(rows.slice(0, at).reverse()) ??
+        row
+          .closest("section")
+          ?.querySelector<HTMLElement>(".plugins-toolbar button") ??
+        null;
+    };
+  }, [focusNextRef]);
 
   return (
     <>
-      <tr>
+      <tr ref={rowRef}>
         <td>
           <strong>{plugin.display_name}</strong>
           {jarMissing && (
@@ -794,7 +839,7 @@ function PluginRow({
         {showSide && (
           <td>
             {canManage ? (
-              <select
+              <ActionSelect
                 className="plugins-side-select"
                 aria-label={t("plugins.side.label")}
                 value={plugin.side}
@@ -804,7 +849,7 @@ function PluginRow({
                 <option value="both">{t("plugins.side.both")}</option>
                 <option value="server">{t("plugins.side.server")}</option>
                 <option value="client">{t("plugins.side.client")}</option>
-              </select>
+              </ActionSelect>
             ) : (
               <span className="badge">{sideLabel(plugin.side)}</span>
             )}
@@ -822,39 +867,39 @@ function PluginRow({
         </td>
         {canManage && (
           <td className="row-actions">
-            <button
+            <ActionButton
               type="button"
               className="btn sm"
               disabled={busy || !serverAtRest}
               onClick={plugin.enabled ? onDisable : onEnable}
             >
               {plugin.enabled ? t("plugins.disable") : t("plugins.enable")}
-            </button>
+            </ActionButton>
             {/* The Update button only renders when an update is available. Render
                 an inert, hidden placeholder of the same width otherwise so the
                 following actions stay column-aligned across rows. */}
             {hasUpdate && updateVersion !== null ? (
-              <button
+              <ActionButton
                 type="button"
                 className="btn sm"
                 disabled={busy || !serverAtRest}
                 onClick={() => onUpdate(updateVersion.version_id)}
               >
                 {t("plugins.update")}
-              </button>
+              </ActionButton>
             ) : (
               <span className="btn sm row-actions-spacer" aria-hidden>
                 {t("plugins.update")}
               </span>
             )}
-            <button
+            <ActionButton
               type="button"
               className="btn sm danger"
               disabled={busy || !serverAtRest}
               onClick={onRemove}
             >
               {t("plugins.remove")}
-            </button>
+            </ActionButton>
             {/* The Dependencies button only applies to Modrinth plugins. Render
                 an inert, hidden placeholder of the same width otherwise so the
                 Disable/Remove buttons stay column-aligned across rows. */}

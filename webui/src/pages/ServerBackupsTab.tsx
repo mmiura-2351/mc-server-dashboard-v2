@@ -31,6 +31,7 @@ import { saveUrlAs } from "../api/download.ts";
 import { MAX_RETENTION_COUNT } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
+import { ActionButton } from "../components/ActionControl.tsx";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
 import {
   FieldError,
@@ -375,7 +376,7 @@ export function ServerBackupsTab({
       <div className="backups-toolbar">
         {canCreate && (
           <>
-            <button
+            <ActionButton
               type="button"
               className="btn primary"
               disabled={busy || held}
@@ -383,15 +384,15 @@ export function ServerBackupsTab({
               onClick={() => create.mutate()}
             >
               {t("backups.create")}
-            </button>
-            <button
+            </ActionButton>
+            <ActionButton
               type="button"
               className="btn"
               disabled={busy}
               onClick={() => fileInput.current?.click()}
             >
               {t("backups.upload")}
-            </button>
+            </ActionButton>
             <input
               ref={fileInput}
               type="file"
@@ -485,14 +486,14 @@ export function ServerBackupsTab({
                   <td className="row-actions">
                     {/* Disabled while any mint is in flight, so a double-click
                         cannot mint two grants and save twice. */}
-                    <button
+                    <ActionButton
                       type="button"
                       className="btn sm"
                       disabled={download.isPending}
                       onClick={() => download.mutate(backup)}
                     >
                       {t("backups.download")}
-                    </button>
+                    </ActionButton>
                     {canRestore && (
                       // An unreadable backup cannot be restored, forced or not,
                       // so the action is disabled and says why.
@@ -887,14 +888,14 @@ function RetentionEditor({
         </span>
       )}
 
-      <button
+      <ActionButton
         type="button"
         className="btn sm"
         disabled={disabled}
         onClick={submit}
       >
         {t("backups.retention.save")}
-      </button>
+      </ActionButton>
 
       <p className="sub backups-retention-hint">
         {t(
