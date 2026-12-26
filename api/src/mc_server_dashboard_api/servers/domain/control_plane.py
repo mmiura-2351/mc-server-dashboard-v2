@@ -557,9 +557,10 @@ class ControlPlane(abc.ABC):
     ) -> CommandOutcome:
         """Dispatch StartServer to ``worker_id`` and await the result (FR-SRV-2).
 
-        ``server_type`` selects the Worker launch mode: ``forge`` runs the launch its
-        installer generated, running the installer first when the working set holds no
-        completed install by it, and every other type runs the JAR.
+        ``server_type`` selects the Worker launch mode: ``forge`` and ``neoforge`` run
+        the launch their installer generated, running the installer first when the
+        working set holds no completed install by it, and every other type runs the
+        JAR.
 
         ``memory_limit_bytes`` is the per-server memory ceiling; 0 means unset, so the
         container is unconstrained and the JVM keeps its default heap.
