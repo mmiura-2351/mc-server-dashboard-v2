@@ -4566,7 +4566,9 @@ for them too (CONFIGURATION.md Section 2).
 | Fetching the pack's files, and the publish, together | 45 minutes | `502 catalog_upstream_failed` before the server is created, `503 seed_failed` after |
 
 The 45 minutes keep the creation inside the hour after which the plugin-cache
-GC reclaims a jar no row names, as the rows are added last. A creation counts
+GC reclaims a jar no row names, as the rows are added last. They are checked
+between files, and one file's download ends at 10 minutes (CONFIGURATION.md
+Section 2), so a creation can end up to that much later. A creation counts
 toward the four archive uploads the API admits at a time, for its whole run.
 
 **Storage backend.** The jars go into the plugin cache, which only the `object`

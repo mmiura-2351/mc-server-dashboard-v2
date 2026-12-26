@@ -13,6 +13,7 @@ ignored, no redirect followed, and a capped body.
 
 from __future__ import annotations
 
+import asyncio
 import re
 import uuid
 from urllib.parse import quote
@@ -35,6 +36,8 @@ _LOOKUP_URL = "https://api.minecraftservices.com/minecraft/profile/lookup/name/"
 # Mojang asks for no contact address, so the agent names the product only.
 _USER_AGENT = "mc-server-dashboard/2.0"
 _TIMEOUT = httpx2.Timeout(10.0)
+# The whole lookup: the timeouts above start again with each byte.
+_DEADLINE_SECONDS = 30.0
 _MAX_BODY_BYTES = 64 * 1024
 # Every name a Java Edition account can have. Any other name is no account, and
 # none reaches the URL.
@@ -49,11 +52,14 @@ class MojangPlayerDirectory(PlayerDirectory):
             return None
         try:
             pinned = await assert_url_allowed(_LOOKUP_URL + quote(name, safe=""))
-            async with httpx2.AsyncClient(
-                timeout=_TIMEOUT,
-                headers={"User-Agent": _USER_AGENT},
-                trust_env=False,
-            ) as client:
+            async with (
+                asyncio.timeout(_DEADLINE_SECONDS),
+                httpx2.AsyncClient(
+                    timeout=_TIMEOUT,
+                    headers={"User-Agent": _USER_AGENT},
+                    trust_env=False,
+                ) as client,
+            ):
                 async with client.stream(
                     "GET",
                     pinned.url,
@@ -70,6 +76,10 @@ class MojangPlayerDirectory(PlayerDirectory):
             raise PlayerLookupFailedError(str(exc)) from exc
         except httpx2.HTTPError as exc:
             raise PlayerLookupFailedError(str(exc)) from exc
+        except TimeoutError as exc:
+            raise PlayerLookupFailedError(
+                f"no answer within {_DEADLINE_SECONDS:g} s"
+            ) from exc
         return _parse_profile(body)
 
 

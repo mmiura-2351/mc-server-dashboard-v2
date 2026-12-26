@@ -187,9 +187,9 @@ class _RacingServerRepository(FakeServerRepository):
     The use case loads the server (seeing the stale state that passes the in-memory
     transition check), then runs its compare-and-set. This double mutates the *stored*
     row right after the use case reads it, so the CAS sees the row already moved and
-    matches no row (the lost-race signal). ``reads`` is the read it waits for: a stop or
-    a start reads the row twice, for its community check and then for the load the CAS
-    follows.
+    matches no row (the lost-race signal). ``reads`` is the read it waits for: a stop
+    reads the row twice, for its community check and then for the load the CAS follows,
+    and a start loads it once more in between, before it ensures the JAR.
     """
 
     def __init__(self, *, winner: Server, reads: int = 1) -> None:
@@ -2767,11 +2767,12 @@ async def test_start_compensation_skips_decrement_when_revert_loses_race() -> No
         async def get_by_id(self, server_id: ServerId) -> Server | None:
             loaded = await super().get_by_id(server_id)
             self._reads += 1
-            # Reads: 1 = the start's community check, 2 = its load, 3 = the re-read
-            # after the wait for the Worker's uploads, 4 = the re-read before the send.
+            # Reads: 1 = the start's community check, 2 and 3 = its loads before and
+            # after it ensures the JAR, 4 = the re-read after the wait for the Worker's
+            # uploads, 5 = the re-read before the send.
             # Right after that one, simulate the concurrent stop having reverted the
             # stored row, so the compensation's load sees it.
-            if self._reads == 4:
+            if self._reads == 5:
                 stored = self.by_id[server_id]
                 stored.desired_state = DesiredState.STOPPED
                 stored.assigned_worker_id = None
@@ -2812,7 +2813,7 @@ async def test_start_lost_race_is_conflict_without_dispatch_or_count() -> None:
         observed=ObservedState.RUNNING,
         worker_id=winner_worker,
     )
-    uow = FakeUnitOfWork(servers=_RacingServerRepository(winner=winner, reads=2))
+    uow = FakeUnitOfWork(servers=_RacingServerRepository(winner=winner, reads=3))
     uow.servers.seed(_server(community_id=community, server_id=server_id))
     cp = FakeControlPlane(place_to=WorkerId(placed_worker))
     use_case = StartServer(
