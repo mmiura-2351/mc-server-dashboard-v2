@@ -2579,6 +2579,7 @@ def get_download_file(
 def get_export_server(
     request: Request,
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
+    restore_backup: Annotated[RestoreBackup, Depends(get_restore_backup)],
 ) -> ExportServer:
     """Assemble the :class:`ExportServer` use case (file:read).
 
@@ -2597,12 +2598,14 @@ def get_export_server(
         clock=ServersSystemClock(),
         file_store=file_store,
         cache=cache,
+        finish=restore_backup.finish,
     )
 
 
 def get_resolve_server_export(
     request: Request,
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
+    restore_backup: Annotated[RestoreBackup, Depends(get_restore_backup)],
 ) -> ResolveServerExport:
     """Assemble the :class:`ResolveServerExport` use case (grant mint).
 
@@ -2618,6 +2621,7 @@ def get_resolve_server_export(
         clock=ServersSystemClock(),
         file_store=file_store,
         cache=cache,
+        finish=restore_backup.finish,
     )
 
 

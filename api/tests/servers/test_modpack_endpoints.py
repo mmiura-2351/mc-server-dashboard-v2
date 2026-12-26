@@ -99,6 +99,8 @@ from tests.servers.fakes import (
     FakeUnitOfWork,
     FakeVersionValidator,
 )
+from tests.servers.test_backup_plugin_reconcile import _fabric_jar
+from tests.servers.test_export_import import _server
 
 _NOW = dt.datetime(2026, 12, 14, 12, 0, tzinfo=dt.UTC)
 _COMMUNITY = uuid.uuid4()
@@ -506,6 +508,25 @@ async def test_a_creation_cut_off_before_its_plugin_rows_cannot_start(
         )
 
     [server] = env.uow.servers.by_id.values()
+    assert server.creation_incomplete is True
+
+
+def test_a_pack_with_geyser_and_no_free_bedrock_port_says_so() -> None:
+    env = _env()
+    env.use_case = replace(
+        env.use_case, bedrock_port_range=PortRange(start=19132, end=19132)
+    )
+    holder = _server(community_id=_COMMUNITY, server_id=uuid.uuid4())
+    holder.bedrock_port = 19132
+    env.uow.servers.seed(holder)
+    jar = _fabric_jar("geyser-fabric")
+
+    resp = _post(_client(env), _mrpack(_index([_served(env, "mods/geyser.jar", jar)])))
+
+    assert resp.status_code == 503, resp.text
+    assert resp.json()["reason"] == "bedrock_port_range_exhausted"
+    [server] = [s for s in env.uow.servers.by_id.values() if s.id != holder.id]
+    assert resp.json()["server_id"] == str(server.id.value)
     assert server.creation_incomplete is True
 
 

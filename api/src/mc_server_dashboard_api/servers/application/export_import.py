@@ -37,7 +37,8 @@ while re-creating the plugin set, a reconcile that cannot finish, or a lost life
 lock. Each is :class:`WorkingSetSeedFailedError` (503 ``seed_failed``) rather than an
 unmapped 500, and leaves a row that cannot start or be exported, as its working set is
 only what was written, or its jars have no plugin rows: delete it and create or import
-it again.
+it again. Window exhaustion is its subclass :class:`CreationWithoutBedrockPortError`
+(503 ``bedrock_port_range_exhausted``), since a port must be freed first.
 
 Exports in the legacy metadata shape are not read. The current format is documented
 in DEPLOYMENT.md Section 11.
@@ -101,6 +102,12 @@ from mc_server_dashboard_api.servers.application.spooled_upload import (
     hexdigest_off_loop,
     size_of,
 )
+from mc_server_dashboard_api.servers.application.unfinished import (
+    FinishOwedSteps,
+    Unfinished,
+    finish_owed_steps,
+    unfinished,
+)
 from mc_server_dashboard_api.servers.application.zip_entries import (
     MEMBER_ZIP_BYTES,
     directory_bytes,
@@ -126,6 +133,7 @@ from mc_server_dashboard_api.servers.domain.config_bounds import (
 from mc_server_dashboard_api.servers.domain.display_name import fitted_display_name
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
+    CreationWithoutBedrockPortError,
     ExportMetadataTooLargeError,
     ExportTooLargeError,
     ExportTooManyFilesError,
@@ -141,6 +149,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     PluginReconcileIncompleteError,
     PortAlreadyTakenError,
     PortRangeExhaustedError,
+    ServerBusyError,
     ServerCreationIncompleteError,
     ServerFileStorageUnavailableError,
     ServerFilesUnsettledError,
@@ -668,6 +677,46 @@ def export_download_grant_resource(
     return f"server-export:{community_id}:{server_id}"
 
 
+async def _read_whole(
+    uow: UnitOfWork,
+    finish: FinishOwedSteps | None,
+    *,
+    community_id: CommunityId,
+    server_id: ServerId,
+    with_schedules: bool,
+) -> tuple[Server, list[ServerPlugin], list[Schedule] | None]:
+    """The rows of an export, once they match the working set.
+
+    The steps an interrupted restore or plugin change left are run first with
+    ``finish``, under the lifecycle lock, as a start runs them, and the rows are read
+    again. If another change is under way by then it is :class:`ServerBusyError`. A
+    creation that did not end is :class:`ServerCreationIncompleteError`, and a server
+    not at rest :class:`ServerFilesUnsettledError`.
+    """
+
+    finished = False
+    while True:
+        async with uow:
+            server = await _load(uow, community_id, server_id)
+            plugins = await uow.plugins.list_for_server(server_id)
+            schedules = (
+                await uow.schedules.list_for_server(server_id)
+                if with_schedules
+                else None
+            )
+            owed = await unfinished(uow, server)
+        if owed is Unfinished.CREATION:
+            raise ServerCreationIncompleteError(str(server_id.value))
+        if not server.is_quiescent():
+            raise server.not_quiescent_error(ServerFilesUnsettledError)
+        if owed is None:
+            return server, plugins, schedules
+        if finished:
+            raise ServerBusyError(str(server_id.value))
+        await finish_owed_steps(finish, community_id=community_id, server_id=server_id)
+        finished = True
+
+
 @dataclass(frozen=True)
 class ResolveServerExport:
     """Pre-flight the export a download grant is about to be minted for.
@@ -693,6 +742,9 @@ class ResolveServerExport:
     download's :class:`ServerFileStorageUnavailableError` here too. It lists, and reads
     no file: beginning the zip reads its first member's bytes. The caps are the
     import's, fields so a test can inject small ones.
+
+    The steps an interrupted restore or plugin change left are finished first here too
+    (:func:`_read_whole`).
     """
 
     uow: UnitOfWork
@@ -701,6 +753,7 @@ class ResolveServerExport:
     cache: PluginCacheStore | None = None
     max_decompressed_bytes: int = MAX_DECOMPRESSED_BYTES
     max_entries: int = MAX_ARCHIVE_ENTRIES
+    finish: FinishOwedSteps | None = None
 
     async def __call__(
         self,
@@ -709,18 +762,13 @@ class ResolveServerExport:
         server_id: ServerId,
         with_schedules: bool = False,
     ) -> None:
-        async with self.uow:
-            server = await _load(self.uow, community_id, server_id)
-            plugins = await self.uow.plugins.list_for_server(server_id)
-            schedules = (
-                await self.uow.schedules.list_for_server(server_id)
-                if with_schedules
-                else None
-            )
-        if server.creation_incomplete:
-            raise ServerCreationIncompleteError(str(server_id.value))
-        if not server.is_quiescent():
-            raise server.not_quiescent_error(ServerFilesUnsettledError)
+        server, plugins, schedules = await _read_whole(
+            self.uow,
+            self.finish,
+            community_id=community_id,
+            server_id=server_id,
+            with_schedules=with_schedules,
+        )
         metadata_bytes, _trims = _export_descriptor(
             server, plugins, schedules, now=self.clock.now()
         )
@@ -769,7 +817,10 @@ class ExportServer:
     A server whose create seed or import did not finish is
     :class:`ServerCreationIncompleteError`: its working set is only what was written,
     and its archive would import as a whole server that can start. The flag is only ever
-    cleared, so a read without the lifecycle lock is enough.
+    cleared, so a read without the lifecycle lock is enough. The steps an interrupted
+    restore or plugin change left are finished first (:func:`_read_whole`), as the
+    archive would pair the old plugin rows with the new files, and nothing would ever
+    repair the imported copy.
 
     A descriptor past the ``_MAX_METADATA_BYTES`` the import reads gives up fields of
     its largest plugin entries, a warning for each, until it fits
@@ -794,6 +845,7 @@ class ExportServer:
     cache: PluginCacheStore | None = None
     max_decompressed_bytes: int = MAX_DECOMPRESSED_BYTES
     max_entries: int = MAX_ARCHIVE_ENTRIES
+    finish: FinishOwedSteps | None = None
 
     async def __call__(
         self,
@@ -802,18 +854,13 @@ class ExportServer:
         server_id: ServerId,
         with_schedules: bool = False,
     ) -> ServerExport:
-        async with self.uow:
-            server = await _load(self.uow, community_id, server_id)
-            plugins = await self.uow.plugins.list_for_server(server_id)
-            schedules = (
-                await self.uow.schedules.list_for_server(server_id)
-                if with_schedules
-                else None
-            )
-        if server.creation_incomplete:
-            raise ServerCreationIncompleteError(str(server_id.value))
-        if not server.is_quiescent():
-            raise server.not_quiescent_error(ServerFilesUnsettledError)
+        server, plugins, schedules = await _read_whole(
+            self.uow,
+            self.finish,
+            community_id=community_id,
+            server_id=server_id,
+            with_schedules=with_schedules,
+        )
 
         metadata_bytes, trims = _export_descriptor(
             server, plugins, schedules, now=self.clock.now()
@@ -1529,7 +1576,8 @@ class ImportServer:
         A jar that cannot be read, a Bedrock port that cannot be allocated, a lost lock,
         a row a delete removed, and a store outage while a client-only jar is removed
         are each :class:`WorkingSetSeedFailedError`, as for an export's plugin rows
-        (:func:`add_plugin_rows`), and the server's creation stays unfinished.
+        (:func:`add_plugin_rows`), and the server's creation stays unfinished. With no
+        Bedrock port free, it is :class:`CreationWithoutBedrockPortError`.
         """
 
         uow = self.create_server.uow
@@ -1563,7 +1611,7 @@ class ImportServer:
                 type(exc).__name__,
                 extra={"server_id": str(server.id.value)},
             )
-            raise WorkingSetSeedFailedError(str(server.id.value)) from exc
+            raise _plugin_rows_failed(server.id, exc) from exc
         return fresh
 
     async def _import_plugins(
@@ -1588,14 +1636,15 @@ class ImportServer:
         already committed, so a Bedrock window exhaustion -- or the
         ``UNIQUE(bedrock_port)`` backstop firing on a concurrent allocation racer
         (:class:`PortAlreadyTakenError`) -- is a post-commit failure here, not a clean
-        abort with no row created; both are :class:`WorkingSetSeedFailedError` (503
-        ``seed_failed``) rather than the install paths' distinct
-        ``bedrock_port_range_exhausted`` / 409 ``bedrock_port_taken`` (which imply
-        nothing was created yet). A lifecycle lock lost before the plugin commit is the
-        same post-commit failure, rather than ``lifecycle_lock_lost``, whose retry would
-        only meet the name this import already took. So is a row the re-fetch no longer
-        finds: only a delete that took a lost lock removes it, and the import's server
-        is then gone.
+        abort with no row created. The first is
+        :class:`CreationWithoutBedrockPortError` (503 ``bedrock_port_range_exhausted``,
+        naming the server), and the second :class:`WorkingSetSeedFailedError` (503
+        ``seed_failed``) rather than the install paths' 409 ``bedrock_port_taken``
+        (which implies nothing was created yet). A lifecycle lock lost before the plugin
+        commit is the same post-commit failure, rather than ``lifecycle_lock_lost``,
+        whose retry would only meet the name this import already took. So is a row the
+        re-fetch no longer finds: only a delete that took a lost lock removes it, and
+        the import's server is then gone.
 
         Each jar the archive holds for a row, by its path in ``jars``, is hashed and
         stored in the plugin cache first, a client-only mod's from
@@ -1883,7 +1932,17 @@ async def add_plugin_rows(
             type(exc).__name__,
             extra={"server_id": str(server.id.value)},
         )
-        raise WorkingSetSeedFailedError(str(server.id.value)) from exc
+        raise _plugin_rows_failed(server.id, exc) from exc
+
+
+def _plugin_rows_failed(
+    server_id: ServerId, exc: Exception
+) -> WorkingSetSeedFailedError:
+    """The failure of a new server's plugin rows that ``exc`` caused."""
+
+    if isinstance(exc, PortRangeExhaustedError):
+        return CreationWithoutBedrockPortError(str(server_id.value))
+    return WorkingSetSeedFailedError(str(server_id.value))
 
 
 def _with_platform_properties(

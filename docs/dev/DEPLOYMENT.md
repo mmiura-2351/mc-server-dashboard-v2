@@ -2301,6 +2301,19 @@ for any new code is in place before the worker starts emitting it.
 >   # expect: your own public address, not 10.61.47.2
 >   ```
 
+> **Upgrading past issue #5747: assign a resource pack that has a plain-text
+> prompt again.** Before that version the prompt was written to
+> `server.properties` as typed. Minecraft parses the line as JSON, so players
+> see no prompt that was typed as plain text. The upgrade does not rewrite the
+> line, and neither does a start or a settings save. It affects each server
+> whose pack was assigned with such a prompt before the upgrade. A prompt typed
+> as JSON, such as `{"text":"Hello"}`, already works and needs no action, but
+> an assign or a backup restore on the new version makes it show players the
+> JSON itself: type it as plain text then. To fix a plain-text prompt, stop the
+> server, open its Settings tab, and under **Resource pack** press **Change**,
+> then **Assign**: the dialog opens with the current pack and prompt. A backup
+> restore on the new version fixes the line too.
+
 **Automated path:** `make update` (`scripts/update.sh`) resolves the ref to
 deploy, refuses it when it would roll the stack back ("Rolling back a release"
 below), runs the preflight against it, moves the checkout there, detects which
@@ -3617,6 +3630,11 @@ A whole server moves in and out as a single ZIP archive:
   written, and the archive would import as a whole server that can start. Such
   a server can only be deleted and created or imported again. Its files stay
   readable, so download them through the files API or back them up first.
+  The steps an interrupted backup restore or plugin change left are finished
+  first (`restore_incomplete` and `previous`, DATABASE.md Section 7), so the
+  plugin rows match the files. When they cannot be, the export and its download
+  grant answer 503 `seed_failed`, or 503 `bedrock_port_range_exhausted` when a
+  restored Geyser finds no free Bedrock port (issue #5846).
   A server whose `export_metadata.json` would still pass the 2 MiB the import
   reads once its plugin rows have given up what they may give up (both below)
   is refused as well (409 `export_metadata_too_large`, issue #5025), before
@@ -3882,7 +3900,9 @@ and nothing else. It gets no schedules and no backup retention policy.
 directory (`mods/` or `plugins/`) gets a row, as a backup restore gives a jar
 with none (issue #1336): its manifest parsed, its enabled state from its name,
 and its catalog origin found by its SHA-512 among the rows of this deployment,
-or `unknown` when none matches. A Geyser among them gets a Bedrock port. A
+or `unknown` when none matches. A Geyser among them gets a Bedrock port; with
+none free the import is `503 bedrock_port_range_exhausted`, and the server stays
+`creation_incomplete`. A
 client-only mod's jar is removed from the working set when the plugin cache
 holds a copy, as a side change to client removes it. Each jar is read whole,
 so one over 512 MiB, the plugin upload's cap, is refused

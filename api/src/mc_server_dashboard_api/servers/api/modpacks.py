@@ -246,7 +246,9 @@ async def create_server_from_modpack(
     when the plugin cache fails; 507 ``insufficient_storage`` when the API's
     temporary directory fills; and the import's 409 ``port_taken`` /
     ``slug_taken`` and 503 ``port_range_exhausted`` / ``slug_exhausted``. A
-    failure after the row is created is 503 ``seed_failed``, as for an import.
+    failure after the row is created is 503 ``seed_failed``, or
+    ``bedrock_port_range_exhausted`` when its Geyser finds no free Bedrock port, as
+    for an import.
     """
 
     form = uploaded_form(request, _ModpackUploadForm)
