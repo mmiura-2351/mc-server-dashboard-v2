@@ -1349,7 +1349,7 @@ reverse lookup (`list_assignments_for_pack`).
 | `server_id` | uuid PK, FK → `server.id` | `ON DELETE CASCADE` |
 | `resource_pack_id` | uuid FK → `resource_packs.id` | |
 | `require_resource_pack` | bool | whether the client must accept the pack; default false |
-| `resource_pack_prompt` | text nullable | optional prompt message shown to the player, as typed; an assign and a backup restore write it to `server.properties` as a JSON string, the form the server parses. A line written before #5753 is plain text, which shows no prompt, and stays so until the pack is assigned again or a backup is restored ([`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 9) |
+| `resource_pack_prompt` | text nullable | optional prompt message shown to the player, as typed; an assign and a backup restore write it to `server.properties` as a JSON string, the form the server parses. A line written before the fix of issue #5747 holds the prompt as typed, which shows no prompt unless it was typed as JSON, and stays so until the pack is assigned again or a backup is restored ([`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 9) |
 | `assigned_by` | uuid | **soft reference** (no FK) |
 | `created_at` / `updated_at` | timestamptz | |
 

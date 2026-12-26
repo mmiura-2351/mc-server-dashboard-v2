@@ -2301,14 +2301,18 @@ for any new code is in place before the worker starts emitting it.
 >   # expect: your own public address, not 10.61.47.2
 >   ```
 
-> **Upgrading past issue #5753: assign a resource pack that has a prompt
-> again.** Before that version the prompt was written to `server.properties` in
-> a form Minecraft cannot parse, so players see no prompt. The upgrade does not
-> rewrite the line, and neither does a start or a settings save. It affects each
-> server whose pack was assigned with a prompt before the upgrade. To fix one,
-> stop the server, open its Settings tab, and under **Resource pack** press
-> **Change**, then **Assign**: the dialog opens with the current pack and
-> prompt. A backup restore on the new version fixes the line too.
+> **Upgrading past issue #5747: assign a resource pack that has a plain-text
+> prompt again.** Before that version the prompt was written to
+> `server.properties` as typed. Minecraft parses the line as JSON, so players
+> see no prompt that was typed as plain text. The upgrade does not rewrite the
+> line, and neither does a start or a settings save. It affects each server
+> whose pack was assigned with such a prompt before the upgrade. A prompt typed
+> as JSON, such as `{"text":"Hello"}`, already works and needs no action, but
+> an assign or a backup restore on the new version makes it show players the
+> JSON itself: type it as plain text then. To fix a plain-text prompt, stop the
+> server, open its Settings tab, and under **Resource pack** press **Change**,
+> then **Assign**: the dialog opens with the current pack and prompt. A backup
+> restore on the new version fixes the line too.
 
 **Automated path:** `make update` (`scripts/update.sh`) resolves the ref to
 deploy, refuses it when it would roll the stack back ("Rolling back a release"
