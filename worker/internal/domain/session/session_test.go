@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -302,6 +303,21 @@ func recordAttr(rec slog.Record, key string) (string, bool) {
 		return true
 	})
 	return val, found
+}
+
+// TestFailedCommandLogsErrorCodeNameInJSON renders the line as the default log
+// format does: slog's JSON handler calls no String method.
+func TestFailedCommandLogsErrorCodeNameInJSON(t *testing.T) {
+	var buf bytes.Buffer
+	handler := newFakeHandler(CommandResult{ErrorCode: CommandErrorUnavailable})
+	r := NewRunner(&fakeDialer{}, testCaps(), newFakeClock(), slog.New(slog.NewJSONHandler(&buf, nil)),
+		WithCommandHandler(handler))
+
+	r.handle(context.Background(), Command{CommandID: "cmd-9", ServerID: "srv-1", Kind: "StartServer"})
+
+	if !strings.Contains(buf.String(), `"error_code":"unavailable"`) {
+		t.Errorf("log line = %s, want error_code \"unavailable\"", buf.String())
+	}
 }
 
 func TestFailedCommandResultIsLogged(t *testing.T) {
