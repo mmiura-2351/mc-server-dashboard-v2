@@ -1242,6 +1242,8 @@ export const en = {
   "files.search.empty": "No files matched.",
   "files.search.emptyTruncated":
     "No files matched in the part that was searched. The search stopped before it covered every file.",
+  "files.search.partial":
+    "Showing what was found before the search stopped. It did not cover every file.",
   "files.search.truncated":
     "Showing the first results — narrow your search to see more.",
   "files.search.error": "Search failed. Try again.",

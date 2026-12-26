@@ -67,7 +67,7 @@ import asyncio
 import logging
 import re
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Generator, Iterable
 from dataclasses import dataclass, field, replace
 from functools import cmp_to_key
 from typing import Literal
@@ -81,6 +81,7 @@ from mc_server_dashboard_api.servers.application.catalog_deps import (
     MAX_VERSION_CHARS,
     ProvidedSet,
     add_copy,
+    bounded_ranges,
     catalog_dep_slugs,
     has_catalog_project,
     incompatible_catalog_deps,
@@ -98,6 +99,7 @@ from mc_server_dashboard_api.servers.application.plugin_validation import (
     PluginValidation,
     _loader_dialect,
     met_breaks,
+    run_plugin_check,
     validate_plugin_set,
 )
 from mc_server_dashboard_api.servers.application.version_range import (
@@ -890,7 +892,8 @@ def _not_provided(
                 dep.identifier, ranges, range_loader
             ):
                 unmet += together
-    return [need for need in needs if need in unmet]
+    not_met = set(unmet)
+    return [need for need in needs if need in not_met]
 
 
 def _ranges(needs: list[_Need]) -> list[str]:
@@ -1339,6 +1342,58 @@ async def resolve_closure(
 ) -> ResolutionPlan:
     """Resolve the full transitive closure of a server's required deps.
 
+    :func:`_walk_closure` plans it in a thread, so that a costly set does not hold the
+    event loop. The catalog lookups it asks for run here.
+    """
+
+    versions: dict[str, list[CatalogVersion]] = {}
+    walk = _walk_closure(
+        server_type=server_type,
+        mc_version=mc_version,
+        plugins=plugins,
+        versions=versions,
+    )
+    located: dict[tuple[DependencyKind, str], _Found] | None = None
+    while True:
+        step = await run_plugin_check(_next_step, walk, located)
+        if isinstance(step, ResolutionPlan):
+            return step
+        located = await _find_projects(
+            step,
+            versions,
+            catalog=catalog,
+            loader=modrinth_loader_for_server_type(ServerType(server_type)),
+            mc_version=mc_version,
+        )
+
+
+# Yields the deps to look up in the catalog, is sent what was found, returns the plan.
+_ClosureWalk = Generator[
+    list[_FrontierDep], dict[tuple[DependencyKind, str], _Found] | None, ResolutionPlan
+]
+
+
+def _next_step(
+    walk: _ClosureWalk, located: dict[tuple[DependencyKind, str], _Found] | None
+) -> list[_FrontierDep] | ResolutionPlan:
+    """The next lookups that ``walk`` asks for, or its plan."""
+
+    try:
+        return walk.send(located)
+    except StopIteration as done:
+        plan: ResolutionPlan = done.value
+        return plan
+
+
+def _walk_closure(
+    *,
+    server_type: str,
+    mc_version: str,
+    plugins: list[ServerPlugin],
+    versions: dict[str, list[CatalogVersion]],
+) -> _ClosureWalk:
+    """The steps of :func:`resolve_closure`.
+
     Walks deps-of-deps breadth-first from the installed set: at each level every
     unvisited required dep is classified, and a missing one is enriched with a
     Modrinth ``will_import``, whose own required deps are queued at the next depth.
@@ -1347,10 +1402,11 @@ async def resolve_closure(
     version is in is left out of that, and gets an ``unresolvable`` entry beside the
     dep's other one. A dep is classified at most once, and the walk stops expanding at
     :data:`MAX_RESOLUTION_DEPTH`. After the walk,
-    :func:`_block_and_prune` runs conflict detection over the closure.
+    :func:`_block_and_prune` runs conflict detection over the closure. ``versions`` has,
+    per project, the versions that the catalog listed for this plan.
     """
 
-    loader = modrinth_loader_for_server_type(ServerType(server_type))
+    plugins = bounded_ranges(plugins)
     range_loader = _loader_dialect(server_type)
 
     entries: list[ResolutionEntry] = []
@@ -1375,9 +1431,6 @@ async def resolve_closure(
     # Per project, the ranges its version must be in. Only manifest deps have one,
     # and those are all at depth 0, so a later level adds none.
     project_ranges: dict[str, set[str]] = {}
-
-    # Per project, the versions the catalog listed for this plan.
-    versions: dict[str, list[CatalogVersion]] = {}
 
     # The manifest deps whose requirers no one copy meets.
     exclusive: list[_Missing] = []
@@ -1407,17 +1460,13 @@ async def resolve_closure(
             dep_needs += [need for key, need in import_needs if key == dep.key]
             unmet = _unmet_needs(dep, dep_needs, installed, range_loader)
             new.append((dep, dep_needs, unmet))
-        located = await _find_projects(
-            [
+        located = (
+            yield [
                 dep
                 for dep, _, unmet in new
                 if unmet and dep.depth < MAX_RESOLUTION_DEPTH
-            ],
-            versions,
-            catalog=catalog,
-            loader=loader,
-            mc_version=mc_version,
-        )
+            ]
+        ) or {}
         for dep, dep_needs, unmet in new:
             if not unmet:
                 level.append(
@@ -1469,11 +1518,9 @@ async def resolve_closure(
                     to_move = _to_move(rest, plugins, plugins, range_loader)
                     break
                 left_out = sorted({*left_out, *impossible})
-                dep_needs = [
-                    need
-                    for need in dep_needs
-                    if need not in unmet or need.version_range not in impossible
-                ]
+                none_meets = set(impossible)
+                dropped = {need for need in unmet if need.version_range in none_meets}
+                dep_needs = [need for need in dep_needs if need not in dropped]
                 unmet = _unmet_needs(dep, dep_needs, installed, range_loader)
             if to_move or not unmet:
                 if to_move:
