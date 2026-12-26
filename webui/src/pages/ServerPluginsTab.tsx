@@ -786,6 +786,15 @@ function PluginRow({
   onSetSide: (side: string) => void;
 }) {
   const [depsOpen, setDepsOpen] = useState(false);
+  // The side picked and not applied yet. An arrow key on the closed select
+  // changes its value at every press, so a change alone sends nothing.
+  const [sideChoice, setSideChoice] = useState<string | null>(null);
+  const side = sideChoice ?? plugin.side;
+  const sideRef = useRef<HTMLSelectElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new saved side, applied here or elsewhere, ends the choice.
+  useEffect(() => {
+    setSideChoice(null);
+  }, [plugin.side]);
   const rowRef = useRef<HTMLTableRowElement>(null);
 
   // A removed row that holds the focus, as after its own Remove, names where it
@@ -839,17 +848,34 @@ function PluginRow({
         {showSide && (
           <td>
             {canManage ? (
-              <ActionSelect
-                className="plugins-side-select"
-                aria-label={t("plugins.side.label")}
-                value={plugin.side}
-                disabled={busy || !serverAtRest}
-                onChange={(e) => onSetSide(e.target.value)}
-              >
-                <option value="both">{t("plugins.side.both")}</option>
-                <option value="server">{t("plugins.side.server")}</option>
-                <option value="client">{t("plugins.side.client")}</option>
-              </ActionSelect>
+              <div className="plugins-side">
+                <ActionSelect
+                  ref={sideRef}
+                  className="plugins-side-select"
+                  aria-label={t("plugins.side.label")}
+                  value={side}
+                  disabled={busy || !serverAtRest}
+                  onChange={(e) => setSideChoice(e.target.value)}
+                >
+                  <option value="both">{t("plugins.side.both")}</option>
+                  <option value="server">{t("plugins.side.server")}</option>
+                  <option value="client">{t("plugins.side.client")}</option>
+                </ActionSelect>
+                {side !== plugin.side && (
+                  <ActionButton
+                    type="button"
+                    className="btn sm primary"
+                    disabled={busy || !serverAtRest}
+                    onClick={() => {
+                      // This button goes once the side is saved.
+                      sideRef.current?.focus();
+                      onSetSide(side);
+                    }}
+                  >
+                    {t("plugins.side.apply")}
+                  </ActionButton>
+                )}
+              </div>
             ) : (
               <span className="badge">{sideLabel(plugin.side)}</span>
             )}
