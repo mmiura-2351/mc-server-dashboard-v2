@@ -1531,6 +1531,7 @@ function Console({
   events: ServerEventsState;
 }) {
   const onForbidden = useOnForbidden();
+  const showServerToast = useServerToast();
   const [follow, setFollow] = useState(true);
   const [filter, setFilter] = useState("");
   // Clear hides everything up to (and including) this entry id; -1 hides none.
@@ -1566,10 +1567,13 @@ function Console({
       if (onForbidden(error)) {
         return;
       }
+      const message = t(consoleCommandErrorPresentation(error));
       events.appendLocal([
         { kind: "command", line },
-        { kind: "output", line: t(consoleCommandErrorPresentation(error)) },
+        { kind: "output", line: message },
       ]);
+      // The log is no live region, so a screen reader hears the toast.
+      showServerToast(server, message, "error");
     },
   });
 

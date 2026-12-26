@@ -1469,7 +1469,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   until its answer, the input keeps the focus and takes the next line, and
   Enter and Send do nothing (#5654). A command past 1,446 UTF-8
   bytes disables Send and shows the limit beside the input (Section 2.3,
-  "Console lines").
+  "Console lines"). A command that fails has its reason in the stream view under
+  the echoed command, and in an error toast, which a screen reader announces
+  (#5890).
 - Disabled with hint when server not running.
 
 ### 6.6 Server detail — Files
