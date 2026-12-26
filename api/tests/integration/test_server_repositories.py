@@ -172,6 +172,45 @@ async def test_create_then_read_back(engine: AsyncEngine) -> None:
     assert [s.id for s in listed] == [created.id]
 
 
+async def test_an_update_moves_no_server_in_its_communitys_list(
+    engine: AsyncEngine,
+) -> None:
+    community_id = CommunityId(await _seed_community(engine))
+    factory = create_session_factory(engine)
+    create = CreateServer(
+        uow=ServersUnitOfWork(factory, InProcessRealTimeEvents()),
+        clock=FakeClock(_NOW),
+        version_validator=FakeVersionValidator(),
+        file_store=FakeFileStore(),
+        port_range=PortRange(start=25565, end=25664),
+    )
+    for name in ("charlie", "alpha", "bravo"):
+        await create(
+            community_id=community_id,
+            name=name,
+            mc_edition="java",
+            mc_version="1.21.1",
+            server_type="vanilla",
+            config={},
+        )
+    # With statistics, PostgreSQL reads a small table in the order its rows lie in,
+    # and an update moves its row. Without them it reads this one by an index on the
+    # name.
+    async with engine.begin() as conn:
+        await conn.execute(text("ANALYZE server"))
+
+    async def listed() -> list[Server]:
+        async with ServersUnitOfWork(factory) as uow:
+            return await uow.servers.list_for_community(community_id)
+
+    for server in await listed():
+        async with ServersUnitOfWork(factory, InProcessRealTimeEvents()) as uow:
+            await uow.servers.update(server)
+            await uow.commit()
+        names = [row.name.value for row in await listed()]
+        assert names == ["alpha", "bravo", "charlie"]
+
+
 async def test_duplicate_name_in_community_conflicts(engine: AsyncEngine) -> None:
     community_id = await _seed_community(engine)
     factory = create_session_factory(engine)

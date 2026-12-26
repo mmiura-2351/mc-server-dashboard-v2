@@ -62,7 +62,10 @@ class ServerRepository(abc.ABC):
 
     @abc.abstractmethod
     async def list_for_community(self, community_id: CommunityId) -> list[Server]:
-        """Return all servers in ``community_id`` (the ``server:read`` listing)."""
+        """Return all servers in ``community_id``, by name: the ``server:read`` listing.
+
+        A write to a server moves no row of the list, unless it renames the server.
+        """
 
     @abc.abstractmethod
     async def list_game_ports(self) -> set[int]:
