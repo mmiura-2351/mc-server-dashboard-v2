@@ -2339,22 +2339,30 @@ for any new code is in place before the worker starts emitting it.
 >   file holds the old line. Fix it as above, by changing any override and
 >   saving or in the Files tab.
 
-> **Upgrading past issues #5811, #5812 and #5834: a restore, import or plugin
-> change that was cut off.** An API stopped in the middle of one, by the
-> update's own restart too, can leave a server whose Plugins (Mods) tab and
-> whose `mods/` (`plugins/` on Paper) folder disagree. This version
-> finishes a restore or a plugin change, and marks an import as incomplete, only
-> when it began the work itself. Nothing marks a server that an earlier version
-> left so.
+> **Upgrading past issues #5811, #5812 and #5834: a restore, import, modpack
+> creation or plugin change that was cut off.** An API stopped in the middle of
+> one, by the update's own restart too, can leave a server whose Plugins (Mods)
+> tab and whose `mods/` (`plugins/` on Paper) folder disagree. This version
+> finishes a restore or a plugin change, and marks an import or a modpack
+> creation as incomplete, only when it began the work itself. Nothing marks a
+> server that an earlier version left so.
 >
-> - **Before the update, let any running restore, import or plugin change end.**
+> - **Before the update, let any running restore, import, modpack creation or
+>   plugin change end.**
 > - **After it, compare the two on a server that you suspect.** A client-only
 >   mod is listed and has no file there, which is as it should be. If they
 >   disagree otherwise, stop the server, take a backup, and restore that backup:
 >   the list then matches the files. A plugin update that was cut off can leave
->   the old version beside the new one; uninstall it from the tab then. Fix a
->   JSON override first, as the note above says, or the restore copies its old
->   form into Settings.
+>   the old version beside the new one; uninstall it from the tab then.
+> - **If the server also has a broken JSON override (the note above), correct
+>   its line in the Files tab before that backup.** Do not save an override in
+>   Settings first: after a cut-off restore, Settings still holds the values
+>   from before the restore, and the save writes all of them over the restored
+>   file. An old `level-name` among them makes the server open another world.
+> - **After a cut-off import or modpack creation, start again if you still have
+>   the archive or the pack:** delete the server, and import or create it again.
+>   The backup and restore cannot bring back its client-only mods, whose jars
+>   are not in the folder.
 
 **Automated path:** `make update` (`scripts/update.sh`) resolves the ref to
 deploy, refuses it when it would roll the stack back ("Rolling back a release"
