@@ -105,6 +105,7 @@ class _VersionedFileStore(FakeFileStore, StoreGenerationReader):
         rel_path: str,
         content: bytes | BinaryIO,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         await super().write_file(
             community_id=community_id,
@@ -112,6 +113,7 @@ class _VersionedFileStore(FakeFileStore, StoreGenerationReader):
             rel_path=rel_path,
             content=content,
             origin=origin,
+            keep_version=keep_version,
         )
         self.generation += 1
 

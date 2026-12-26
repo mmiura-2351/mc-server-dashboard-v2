@@ -1459,7 +1459,11 @@ The activity trail (FR-AUD-1): actor, Community, operation, target, outcome,
 timestamp. Written **fire-after-commit, must-not-raise** (FR-AUD-2) by the
 `AuditWriter` Port ([`ARCHITECTURE.md`](ARCHITECTURE.md) Section 5.1) — a
 change's row is appended only after the business transaction commits, and a
-failed audit write never rolls back or raises into the operation. Append-only.
+failed audit write never rolls back or raises into the operation. Append-only,
+and nothing prunes it, so a request that a client can repeat at will without a
+credential must not add a row: a login does only when its password was judged,
+not when a lockout or the per-IP throttle refused it
+([`SECURITY.md`](SECURITY.md) Section 3).
 
 | Column | Type | Notes |
 |---|---|---|
@@ -1510,6 +1514,10 @@ though the store may have applied the change in part or in whole before it
 stopped answering. The repeat of a
 delete that landed answers 404 and records nothing either, so that delete
 leaves no `file:delete` row of any outcome.
+A file write to a running server that answers 503 `worker_unavailable` or 409
+`command_failed` records `error` as `file:write`, with the user who sent it
+(#5938). The Worker writes the file before it answers, so the edit may stand when
+its answer is lost. The file history names no user for such an edit.
 Backup restore is the exception: any failure after its publish records `error`.
 That covers 503 `seed_failed`, 503 `plugin_reconcile_incomplete`, 503
 `publish_incomplete` from a store that failed after its flip, 503

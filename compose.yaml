@@ -333,6 +333,15 @@ services:
       # filer's store, and the filer then does not start (docs/dev/DEPLOYMENT.md
       # Section 5, "A long name in an object key").
       WEED_FILER_OPTIONS_MAX_FILE_NAME_LENGTH: "1024"
+      # The filer logs every metadata change under /topics/.system/log and deletes
+      # none of it, about 1.1 KB per file of a publish. weed's master runs these
+      # scripts, read as master.toml's [master.maintenance], this many minutes
+      # after its start and after each run. The purge deletes the days that
+      # began more than 7 days ago. Without -force it also keeps what the
+      # bucket's lifecycle rules need, the longest rule's days and one more
+      # (docs/dev/DEPLOYMENT.md Section 5, "Steady-state prevention").
+      WEED_MASTER_MAINTENANCE_SCRIPTS: "fs.log.purge -daysAgo 7"
+      WEED_MASTER_MAINTENANCE_SLEEP_MINUTES: "60"
     volumes:
       - seaweedfs-data:/data
     healthcheck:

@@ -617,6 +617,7 @@ class InstallFromCatalog:
                             server_id=server_id,
                             rel_path=rel_path,
                             content=content,
+                            keep_version=False,
                         )
                 return plugin
 
@@ -966,6 +967,7 @@ class UpdatePlugin:
                                 server_id=server_id,
                                 rel_path=new_path,
                                 content=content,
+                                keep_version=False,
                             )
                     # A failed delete of the old file puts the row back on its old
                     # version too, in a block of its own, as it reads back its own
@@ -990,6 +992,7 @@ class UpdatePlugin:
                                     community_id=community_id,
                                     server_id=server_id,
                                     rel_path=old_path,
+                                    keep_version=False,
                                 )
                             except ServerFileNotFoundError:
                                 pass

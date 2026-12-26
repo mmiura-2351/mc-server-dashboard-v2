@@ -28,6 +28,8 @@ on:
       - "compose.yaml"
       # Run by tooling/test_argon2_canary.py.
       - "scripts/argon2_canary.py"
+      # Its rule's days, read by test_compose_seaweedfs_flags.py.
+      - "scripts/provision_object_lifecycle.py"
       # Read by the image job's docker build.
       - ".dockerignore"
   push:
@@ -58,6 +60,8 @@ on:
       - "compose.yaml"
       # Run by tooling/test_argon2_canary.py.
       - "scripts/argon2_canary.py"
+      # Its rule's days, read by test_compose_seaweedfs_flags.py.
+      - "scripts/provision_object_lifecycle.py"
       # Read by the image job's docker build.
       - ".dockerignore"
 

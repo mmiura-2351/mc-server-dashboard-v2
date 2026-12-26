@@ -238,12 +238,14 @@ class FileStore(abc.ABC):
         rel_path: str,
         content: bytes | BinaryIO,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         """Edit one file in ``current/``, retaining the prior version (FR-FILE-3).
 
         ``content`` is the file's bytes, or a binary file read once, from where it
         stands to its end, a chunk at a time. The retained version
-        records ``origin`` when one is given.
+        records ``origin`` when one is given. ``keep_version=False`` retains none,
+        for a managed plugin jar.
         """
 
     @abc.abstractmethod
@@ -295,10 +297,12 @@ class FileStore(abc.ABC):
         server_id: ServerId,
         rel_path: str,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         """Delete one file from ``current/``, retaining the prior content.
 
-        The retained version records ``origin`` when one is given. Raises
+        The retained version records ``origin`` when one is given;
+        ``keep_version=False`` retains none, for a managed plugin jar. Raises
         :class:`ServerFileNotFoundError` for a missing path and
         :class:`InvalidFilePathError` for a traversal-unsafe one.
         """
