@@ -332,8 +332,8 @@ services:
       # The filer logs every metadata change under /topics/.system/log and deletes
       # none of it, about 1.1 KB per file of a publish. weed's master runs these
       # scripts, read as master.toml's [master.maintenance], this many minutes
-      # after its start and after each run. The purge deletes the days last
-      # written more than 7 days ago. Without -force it also keeps what the
+      # after its start and after each run. The purge deletes the days that
+      # began more than 7 days ago. Without -force it also keeps what the
       # bucket's lifecycle rules need, the longest rule's days and one more
       # (docs/dev/DEPLOYMENT.md Section 5, "Steady-state prevention").
       WEED_MASTER_MAINTENANCE_SCRIPTS: "fs.log.purge -daysAgo 7"

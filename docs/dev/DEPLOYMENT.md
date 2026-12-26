@@ -1004,10 +1004,13 @@ them here — each has its own subsection:
   itself. A publish adds about 1.1 KB for each file of the working set, whatever
   the file's size (measured on 4.57). So `compose.yaml` has SeaweedFS's master run
   `fs.log.purge -daysAgo 7` an hour after the store starts and every hour after
-  that. It deletes the log's days that were last written more than 7 days ago, and
-  the automatic vacuum gives their space back. Without `-force`, it also keeps what
-  the bucket's lifecycle rules need, the longest rule's days and one more, so a
-  longer rule needs no change here. The run takes the lock of `weed shell`, which
+  that. It deletes the log's days that began more than 7 days ago, so 6 to 7 days
+  of log are kept, and the automatic vacuum gives the space back. Without `-force`,
+  it also keeps what the bucket's lifecycle rules need, the longest rule's days and
+  one more. If you set `DAYS_AFTER_INITIATION` in
+  `scripts/provision_object_lifecycle.py` to 6 or more, raise `-daysAgo` to at
+  least 2 more than it: `api/tests/test_compose_seaweedfs_flags.py` checks that
+  margin. The run takes the lock of `weed shell`, which
   only shell commands use: it waits while you hold it, and does not hold up the API.
 - **App-side periodic sweep.** The API reclaims orphan staging/snapshot prefixes,
   aborts orphan in-progress multipart uploads and reclaims backup archives no
@@ -2445,10 +2448,10 @@ for any new code is in place before the worker starts emitting it.
 
 > **Upgrading past issue #5927 with the object backend: the store deletes its old
 > metadata log.** An hour after the update restarts the store, it deletes every day
-> of the log last written more than 7 days ago, for an old store months of it at
+> of the log that began more than 7 days ago, for an old store months of it at
 > once, and then does so every hour (Section 5, "Steady-state prevention"). The
 > stack does not read those days. If a job of your own does, such as a `weed
-> filer.sync` or `weed filer.backup` from this store that is more than 7 days
+> filer.sync` or `weed filer.backup` from this store that is more than 6 days
 > behind, let it catch up before the update. To see how much log there is, before
 > and after:
 >
