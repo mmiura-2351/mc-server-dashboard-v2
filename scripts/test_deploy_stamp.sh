@@ -9,7 +9,7 @@
 # pin both, plus the partial-failure cases where no revision honestly describes
 # the stack.
 #
-# `sg`, `docker`, `curl` and `sleep` are stubbed on PATH, so nothing here
+# `sg`, `docker`, `curl`, `sleep` and `date` are stubbed on PATH, so nothing here
 # reaches a real Docker daemon, the live stack, or the repo root's real stamp:
 # every case runs against a throwaway git repo under a temp dir.
 #
@@ -44,7 +44,7 @@ fail_test() { echo "  FAIL: $1"; fail=$((fail + 1)); }
 
 # Fixture: a temp repo on 'main' with an 'origin' to fetch from, a stub
 # deploy_preflight.sh (the real one guards the live host and is tested
-# separately), and stub `sg` / `docker` / `curl` / `sleep` in a sibling bin/.
+# separately), and stub `sg` / `docker` / `curl` / `sleep` / `date` in a sibling bin/.
 #
 # The stubs are driven by MOCK_* environment variables:
 #   MOCK_BUILD_STATUS  exit status of `docker build`      (default 0)
@@ -57,6 +57,8 @@ fail_test() { echo "  FAIL: $1"; fail=$((fail + 1)); }
 #   MOCK_HEALTH_STATUS exit status of the healthcheck curl (default 0)
 #   MOCK_API_PUBLISHED what `docker compose port api 8000` prints: where the
 #                      API is published (default 127.0.0.1:8000)
+#   MOCK_HEALTH_OK     the `ok` its body reports (default true)
+#   MOCK_HEALTH_STALL  set: the API accepts the healthcheck and never answers
 #   MOCK_HEALTHZ_URL   a glob: curl answers only a URL that matches it, and
 #                      fails as on a closed port otherwise (default: any URL)
 #   MOCK_PREFLIGHT_ARGS a file the stub preflight writes its arguments to
@@ -140,20 +142,34 @@ esac
 exit 0
 DOCKEREOF
 
-	# The URL is the last argument. Exit 7 is curl's "failed to connect".
+	# The URL is the last argument. Exit 7 is curl's "failed to connect", and 28
+	# its timeout; an unbounded wait on a stalled API is counted as 1000 s.
 	cat > "$bin/curl" << 'CURLEOF'
 #!/bin/sh
-for url; do :; done
+wait=1000
+prev=""
+for url; do
+	[ "$prev" = "--max-time" ] && wait="$url"
+	prev="$url"
+done
+if [ -n "${MOCK_HEALTH_STALL:-}" ]; then
+	sleep "$wait"
+	exit 28
+fi
 case "$url" in
-	${MOCK_HEALTHZ_URL:-*}) exit "${MOCK_HEALTH_STATUS:-0}" ;;
+	${MOCK_HEALTHZ_URL:-*})
+		echo "{\"ok\":${MOCK_HEALTH_OK:-true},\"database_reachable\":${MOCK_HEALTH_OK:-true}}"
+		exit "${MOCK_HEALTH_STATUS:-0}" ;;
 esac
 exit 7
 CURLEOF
-	# The healthcheck polls 30 times with `sleep 2`; a failing case would
-	# otherwise cost a real minute per test.
-	printf '#!/bin/sh\nexit 0\n' > "$bin/sleep"
+	# The healthcheck polls for 60 s; a failing case would otherwise cost a real
+	# minute per test. So `sleep` moves a clock file that `date +%s` reads.
+	echo 0 > "$base/clock"
+	printf '#!/bin/sh\necho $(($(cat "%s") + $1)) > "%s"\n' "$base/clock" "$base/clock" > "$bin/sleep"
+	printf '#!/bin/sh\n[ "$*" = "+%%s" ] || exit 99\ncat "%s"\n' "$base/clock" > "$bin/date"
 
-	chmod +x "$bin/sg" "$bin/docker" "$bin/curl" "$bin/sleep"
+	chmod +x "$bin/sg" "$bin/docker" "$bin/curl" "$bin/sleep" "$bin/date"
 	echo "$base"
 }
 
@@ -633,6 +649,42 @@ done
 			make -f "$MAKEFILE" status 2>&1
 	)"
 	assert_output_contains "make status, API bound to 10.0.0.5: reads OK" "API healthcheck: OK"
+	rm -rf "$base"
+}
+
+# 15b. An API that answers 200 with `ok: false` has lost its database.
+for script in "$UPDATE_SCRIPT" "$DEPLOY_SCRIPT"; do
+	name="$(basename "$script")"
+	base="$(make_fixture)"
+	run_script "$base" "$script" MOCK_HEALTH_OK=false
+
+	if [ "$exit_code" -ne 0 ] && [ "$(health_of "$base")" = "failed" ] &&
+		[[ "$output" == *'failed after 60s at http://127.0.0.1:8000: {"ok":false'* ]]; then
+		ok "$name, API answers ok: false: the healthcheck fails and shows the answer"
+	else
+		fail_test "$name, API answers ok: false: expected a failure and 'failed', got $exit_code and '$(health_of "$base")' -- $output"
+	fi
+	rm -rf "$base"
+done
+
+# 15c. A stalled database holds each answer back; the wait still ends near 60 s.
+for script in "$UPDATE_SCRIPT" "$DEPLOY_SCRIPT"; do
+	name="$(basename "$script")"
+	base="$(make_fixture)"
+	run_script "$base" "$script" MOCK_HEALTH_STALL=1
+
+	if [ "$exit_code" -ne 0 ] && [ "$(cat "$base/clock")" -le 65 ] &&
+		[[ "$output" == *"failed after 60s at http://127.0.0.1:8000: no answer"* ]]; then
+		ok "$name, API never answers: the healthcheck ends within 65 s"
+	else
+		fail_test "$name, API never answers: expected a failure within 65 s, got $exit_code after $(cat "$base/clock") s -- $output"
+	fi
+	rm -rf "$base"
+done
+{
+	base="$(make_fixture)"
+	MOCK_HEALTH_OK=false run_status "$base"
+	assert_output_contains "make status, API answers ok: false: reads FAIL" "API healthcheck: FAIL"
 	rm -rf "$base"
 }
 
