@@ -2711,6 +2711,7 @@ export const en = {
   "plugins.resolve.action": "Resolve dependencies",
   "plugins.resolve.loading": "Computing resolution plan…",
   "plugins.resolve.title": "Resolve dependencies",
+  "plugins.resolve.plan": "Resolution plan",
   "plugins.resolve.nothing": "All required dependencies are already satisfied.",
   "plugins.resolve.importsHeading": "Will install from Modrinth",
   "plugins.resolve.importItem": "{dependency} → {project} {version}",
