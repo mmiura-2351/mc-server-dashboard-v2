@@ -202,6 +202,18 @@ describe("Step 1 — type & version", () => {
     );
   });
 
+  it("marks only the chosen type's card as pressed", async () => {
+    renderPage();
+    const paper = await screen.findByRole("button", {
+      name: new RegExp(t("serverCreate.type.paper")),
+    });
+    expect(screen.queryByRole("button", { pressed: true })).toBeNull();
+
+    fireEvent.click(paper);
+
+    expect(screen.getAllByRole("button", { pressed: true })).toEqual([paper]);
+  });
+
   it("changes nothing when the selected type is clicked again", async () => {
     renderPage();
     await pickTypeAndVersion();

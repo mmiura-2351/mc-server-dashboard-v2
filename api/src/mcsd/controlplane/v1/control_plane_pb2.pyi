@@ -1655,7 +1655,7 @@ Global___CommandResult: _TypeAlias = CommandResult  # noqa: Y015
 @_typing.final
 class FileListing(_message.Message):
     """FileListing is the directory listing returned for a ListFiles command.
-    Entries are unordered, as the directory read returned them.
+    Entries are sorted by name, in the byte order of the name on the Worker's disk.
     """
 
     DESCRIPTOR: _descriptor.Descriptor
@@ -1664,7 +1664,7 @@ class FileListing(_message.Message):
     TRUNCATED_FIELD_NUMBER: _builtins.int
     truncated: _builtins.bool
     """truncated is true when the directory held more than the Worker's per-listing
-    cap and entries was clipped to that cap. The browse view shows a partial
+    cap and entries was clipped to the first of them by name. The browse view shows a partial
     listing rather than refusing an enormous directory.
     """
     @_builtins.property

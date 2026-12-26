@@ -346,7 +346,12 @@ class SqlAlchemyServerRepository(ServerRepository):
         return _to_server(row) if row is not None else None
 
     async def list_for_community(self, community_id: CommunityId) -> list[Server]:
-        stmt = select(ServerModel).where(ServerModel.community_id == community_id.value)
+        # A name is unique in its community, so it orders the rows on its own.
+        stmt = (
+            select(ServerModel)
+            .where(ServerModel.community_id == community_id.value)
+            .order_by(ServerModel.name)
+        )
         rows = (await self._session.execute(stmt)).scalars().all()
         return [_to_server(row) for row in rows]
 

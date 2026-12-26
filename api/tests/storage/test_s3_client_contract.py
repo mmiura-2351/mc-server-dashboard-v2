@@ -243,9 +243,12 @@ async def test_a_backslash_is_an_ordinary_key_character(
 async def test_a_level_has_its_objects_and_the_folders_that_hold_one(
     s3: tuple[S3Client, str, StoreClock, bool], folders: int
 ) -> None:
-    # SeaweedFS goes on listing a folder whose keys were all deleted.
+    # SeaweedFS goes on listing a folder whose keys were all deleted. An empty folder's
+    # own key, which a cut-off write leaves, is no object, and hides none after it.
     client, prefix, _, _ = s3
-    kept = ["a.txt", "a/deep/er/1", "a-b/1"]
+    kept = ["a.txt", "a/deep/er/1", "a-b/1", "mods/z.jar"]
+    left = ["left/", "", *(f"mods/{i:02}.jar/" for i in range(12))]
+    await asyncio.gather(*(client.put_object(prefix + name, b"") for name in left))
     gone = [f"gone/{i}" for i in range(12)]
     many = [f"d{i:03}/f" for i in range(folders)]
     await asyncio.gather(

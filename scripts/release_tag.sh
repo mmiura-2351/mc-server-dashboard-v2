@@ -2,12 +2,12 @@
 #
 # release_tag.sh: the release tag logic (docs/dev/RELEASING.md Section 4.3).
 #
-#   release_tag.sh check <tag> [<tags-file>]
+#   release_tag.sh check <tag>
 #     Fails unless <tag> is a release tag (vX.Y.Z or vX.Y.Z-rc.N, no leading
-#     zeros) above every other release tag. The other tags are read from
-#     <tags-file>, one per line, or else from `git tag --list 'v*'`, which needs
-#     a checkout with every tag fetched. On success it prints, for
-#     $GITHUB_OUTPUT:
+#     zeros) above every other release tag, and a final tag is on the commit of
+#     its version's highest rc, when it has one. It reads the tags of the
+#     checkout, <tag> among them, so it needs every tag fetched. On success it
+#     prints, for $GITHUB_OUTPUT:
 #       prerelease=true|false
 #       notes_start=<tag>
 #     <tag> there is the tag the generated notes start from: the previous final
@@ -52,16 +52,12 @@ semver_gt() {
 }
 
 check() {
-  local tag="$1" tags previous="" previous_final="" t
+  local tag="$1" tags previous="" previous_final="" t commit rc_commit
   if [[ ! "$tag" =~ $semver_re ]]; then
     echo "::error::Tag '${tag}' is not a valid release tag. Expected vX.Y.Z or vX.Y.Z-rc.N (see docs/dev/RELEASING.md Section 2)." >&2
     exit 1
   fi
-  if (( $# > 1 )); then
-    tags="$(cat "$2")"
-  else
-    tags="$(git tag --list 'v*')"
-  fi
+  tags="$(git tag --list 'v*')"
 
   # Highest existing well-formed release tag other than this one, and the
   # highest final release among them.
@@ -82,6 +78,17 @@ check() {
     exit 1
   else
     echo "Previous release tag: ${previous} -> releasing ${tag}." >&2
+  fi
+
+  # Nothing sorts between a final tag and its highest rc, so an rc of the same
+  # version is $previous.
+  if [[ "$previous" == "${tag}-rc."* ]]; then
+    commit="$(git rev-parse --verify "${tag}^{commit}")"
+    rc_commit="$(git rev-parse --verify "${previous}^{commit}")"
+    if [[ "$commit" != "$rc_commit" ]]; then
+      echo "::error::Tag '${tag}' is on ${commit}, and its release candidate '${previous}' is on ${rc_commit}. A final tag goes on its candidate's commit (see docs/dev/RELEASING.md Sections 4.3 and 5)." >&2
+      exit 1
+    fi
   fi
 
   # The tag is above every other one, so its "highest lower tag" is $previous.
@@ -130,14 +137,14 @@ next_version() {
 }
 
 usage() {
-  echo "usage: $0 check <tag> [<tags-file>]" >&2
+  echo "usage: $0 check <tag>" >&2
   echo "       $0 next-version <previous-release> [<labels-file>]" >&2
   exit 2
 }
 
 case "${1:-}" in
   check)
-    (( $# >= 2 && $# <= 3 )) || usage
+    (( $# == 2 )) || usage
     shift
     check "$@"
     ;;

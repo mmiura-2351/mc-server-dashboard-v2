@@ -668,6 +668,7 @@ SWFS_IMAGE=$(sed -n 's/^ *image: \(chrislusf\/seaweedfs:.*\)$/\1/p' compose.yaml
 
 docker run -d --name swfs-test -p 8333:8333 \
   -e AK=testak -e SK=testsk -e WEED_FILER_OPTIONS_MAX_FILE_NAME_LENGTH=1024 \
+  -e WEED_FILER_OPTIONS_S3_EMPTY_FOLDER_CLEANUP_DELAY=5s \
   --entrypoint sh "$SWFS_IMAGE" -c \
   'mkdir -p /etc/seaweedfs && printf "{\"identities\":[{\"name\":\"t\",\"credentials\":[{\"accessKey\":\"%s\",\"secretKey\":\"%s\"}],\"actions\":[\"Admin\",\"Read\",\"Write\",\"List\",\"Tagging\"]}]}" "$AK" "$SK" > /etc/seaweedfs/s3.json && exec weed server -dir=/data -s3 -s3.config=/etc/seaweedfs/s3.json -s3.allowBackslashInKey -volume.max=24'
 
@@ -695,6 +696,10 @@ backslash cases fail. `WEED_FILER_OPTIONS_MAX_FILE_NAME_LENGTH=1024` is the
 deployment's own setting too
 ([A long name in an object key](#a-long-name-in-an-object-key)); without it
 the case with a 765-byte name fails.
+`WEED_FILER_OPTIONS_S3_EMPTY_FOLDER_CLEANUP_DELAY=5s` is for the tests alone:
+the deployment keeps the default of 2 minutes. The case of a file at a removed
+folder's path ([STORAGE.md Section 7.3](../app/STORAGE.md#73-object-object-storage))
+waits for the store's cleanup, about a minute with it, and fails without it.
 
 One `swfs-test` serves as many pytest runs as you like — the suite drops the
 bucket it creates, and `-volume.max=24` gives the store room for the buckets it
@@ -1615,7 +1620,7 @@ Every start writes the tracked port and the RCON settings again, with a fresh
 RCON password, so a password an archive or a backup carried stops working at the
 server's first start.
 
-**Residual drift modes.** Three remain, all recoverable:
+**Residual drift modes.** Four remain, all recoverable:
 
 - A `server.properties` edited outside the API — on the worker host, or inside the
   running container — is invisible to the platform until the next write path runs.
@@ -1643,9 +1648,13 @@ server's first start.
 - A row with `game_port = NULL` tracks no port, so nothing is re-applied to its
   file (a restore leaves `server-port` as it found it, and a start writes
   nothing); backfill it as described below.
+- A server restored on a version from before issue #5855 keeps the overrides it
+  had before the restore, while the file holds the backup's values. Do not send
+  the `PATCH` again for this one: it writes the old overrides over the restored
+  file. Section 9's note on issue #5855 gives the fix.
 
-A drift you find in the field is fixed by sending the `PATCH` again. To a
-server at rest that no Worker holds, a `PATCH` rewrites `server.properties` to
+Any other drift you find in the field is fixed by sending the `PATCH` again. To
+a server at rest that no Worker holds, a `PATCH` rewrites `server.properties` to
 what the row says for what it carries, wherever the file says otherwise,
 whether or not the request changes the row (issue #2825): a `game_port` or a
 `config` rewrites the tracked port, and a `config` that changes the overrides
@@ -2319,15 +2328,37 @@ for any new code is in place before the worker starts emitting it.
 > then **Assign**: the dialog opens with the current pack and prompt. A backup
 > restore on the new version fixes the line too.
 
+> **Upgrading past issue #5855: a server restored before the update.** Before
+> that version a restore brought back the backup's `server.properties` but left
+> the overrides in the Settings tab as they were before the restore. The upgrade
+> changes neither. The next save that changes an override writes all of them
+> over the restored file, and an old `level-name` among them makes the server
+> open another world. This goes for every restore on the older version, one that
+> ended normally too.
+>
+> Before you change an override of such a server, compare the overrides in
+> Settings with `server.properties` in the Files tab. If they differ, keep the
+> restored values this way:
+>
+> 1. Stop the server.
+> 2. If the file holds a broken JSON line (the next note), correct it in the
+>    Files tab.
+> 3. Take a backup, and restore that backup. Each override then takes the file's
+>    value, and one that the file does not set is dropped.
+>
+> A correction in the Files tab alone lasts only until the next change to an
+> override.
+
 > **Upgrading past issue #5845: write a JSON override again.** Before that
 > version a JSON object typed as an override in the Settings tab, such as
 > `generator-settings`, was written to `server.properties` in a form that is not
 > JSON: `{'features': True}` for `{"features": true}`. Vanilla does not start
 > with such a `generator-settings` line. The upgrade does not rewrite the line,
 > and neither does a start or a save that changes no override, although Settings
-> now shows the value as valid JSON. To fix it, stop the server, then change any
-> override in its Settings tab and save, which writes them all, or correct the
-> line in the Files tab.
+> now shows the value as valid JSON. If the server was restored before the
+> update, follow the note above first. Otherwise, stop the server, then change
+> any override in its Settings tab and save, which writes them all, or correct
+> the line in the Files tab.
 >
 > A backup taken before the line was fixed, and an export made before then,
 > still hold the old line:
@@ -2361,9 +2392,9 @@ for any new code is in place before the worker starts emitting it.
 >   the old version beside the new one; uninstall it from the tab then.
 > - **If the server also has a broken JSON override (the note above), correct
 >   its line in the Files tab before that backup.** Do not save an override in
->   Settings first: after a cut-off restore, Settings still holds the values
->   from before the restore, and the save writes all of them over the restored
->   file. An old `level-name` among them makes the server open another world.
+>   Settings first: after a restore on the older version, cut off or not, the
+>   save writes the values from before the restore over the restored file (the
+>   note on issue #5855 above).
 > - **After a cut-off import or modpack creation, start again if you still have
 >   the archive or the pack:** delete the server, and import or create it again.
 >   The backup and restore cannot bring back its client-only mods, whose jars

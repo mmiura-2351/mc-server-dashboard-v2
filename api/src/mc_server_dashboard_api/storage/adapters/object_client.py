@@ -133,6 +133,10 @@ def _unencodable(key: str) -> ObjectKeyUnencodableError:
     return ObjectKeyUnencodableError(f"object key {key!r} is not UTF-8")
 
 
+def _without_folder_keys(objs: list[S3Object]) -> list[S3Object]:
+    return [obj for obj in objs if not obj.key.endswith("/")]
+
+
 def _s3_object(entry: dict[str, Any]) -> S3Object:
     # S3 ``LastModified`` is a timezone-aware datetime (UTC); the JAR-pool GC safety
     # window reads it through S3Object.
@@ -391,7 +395,7 @@ class _Aioboto3S3Client:
         # SeaweedFS lists a folder whose keys were all deleted too (seen on 4.57), so
         # each one is asked for a key. With many of them the plain scan is cheaper.
         if len(folders) > _MAX_FOLDER_PROBES:
-            return await self.list_objects(prefix)
+            return _without_folder_keys(await self.list_objects(prefix))
         sem = asyncio.Semaphore(_FOLDER_PROBE_CONCURRENCY)
 
         async def probe(folder: str) -> S3Object | None:
@@ -406,16 +410,18 @@ class _Aioboto3S3Client:
             for task in probes:
                 task.cancel()
             await asyncio.gather(*probes, return_exceptions=True)
-        return level + [obj for obj in found if obj is not None]
+        return _without_folder_keys(level) + [obj for obj in found if obj is not None]
 
     async def _first_object(self, prefix: str) -> S3Object | None:
-        """The lowest object below ``prefix``. A small page mostly shows it, and can
-        miss one behind deleted keys (:meth:`first_key`), so an empty one is not
-        trusted."""
+        """The lowest object below ``prefix``, a folder's own key left out. A small page
+        mostly shows it, and can miss one behind deleted keys (:meth:`first_key`), so an
+        empty one is not trusted."""
 
-        entry = await self._first_entry(prefix, MaxKeys=_FOLDER_PROBE_KEYS)
+        entry = await self._first_entry(
+            prefix, folder_keys=False, MaxKeys=_FOLDER_PROBE_KEYS
+        )
         if entry is None:
-            entry = await self._first_entry(prefix)
+            entry = await self._first_entry(prefix, folder_keys=False)
         return None if entry is None else _s3_object(entry)
 
     async def first_key(
@@ -428,26 +434,30 @@ class _Aioboto3S3Client:
         # key followed. A truncated page without a key is followed too: it shows
         # nothing. A bucketless store holds nothing; an outage is
         # typed, as for ``list_objects``.
-        entry = await self._first_entry(
-            prefix, **({} if start_after is None else {"StartAfter": start_after})
+        limits: dict[str, Any] = (
+            {} if start_after is None else {"StartAfter": start_after}
         )
+        entry = await self._first_entry(prefix, **limits)
         if entry is None:
             return None
         key: str = entry["Key"]
         return key
 
-    async def _first_entry(self, prefix: str, **limits: Any) -> dict[str, Any] | None:
-        """The first ``Contents`` entry below ``prefix``, following empty pages."""
+    async def _first_entry(
+        self, prefix: str, *, folder_keys: bool = True, **limits: Any
+    ) -> dict[str, Any] | None:
+        """The first ``Contents`` entry below ``prefix``, following the pages that show
+        none. Without ``folder_keys``, a key that ends in ``/`` does not count."""
 
         request = {"Bucket": self._bucket, "Prefix": prefix, **limits}
         with _translating_backend_faults("list", prefix):
             try:
                 while True:
                     page = await self._client.list_objects_v2(**request)
-                    contents = page.get("Contents")
-                    if contents:
-                        entry: dict[str, Any] = contents[0]
-                        return entry
+                    entry: dict[str, Any]
+                    for entry in page.get("Contents", []):
+                        if folder_keys or not entry["Key"].endswith("/"):
+                            return entry
                     if not page.get("IsTruncated"):
                         return None
                     request = {

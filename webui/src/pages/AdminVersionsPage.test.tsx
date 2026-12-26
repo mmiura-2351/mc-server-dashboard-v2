@@ -1,4 +1,10 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { components } from "../api/schema";
 import { clearAccessToken } from "../auth/tokenStore.ts";
@@ -326,6 +332,41 @@ describe("admin versions JAR pool", () => {
         ).not.toBeInTheDocument();
       } finally {
         setLanguage("en");
+      }
+    },
+  );
+
+  it.each<[Language, Language]>([
+    ["en", "ja"],
+    ["ja", "en"],
+  ])(
+    "keeps the language of an error raised in %s after a switch to %s",
+    async (raisedIn, switchedTo) => {
+      signedIn({ gcStoreNotOwned: true });
+      setLanguage(raisedIn);
+      try {
+        renderApp({ path: "/admin/versions" });
+
+        fireEvent.click(
+          await screen.findByRole("button", { name: t("admin.versions.gc") }),
+        );
+        fireEvent.click(
+          screen.getByRole("button", {
+            name: t("admin.versions.gcDialog.confirm"),
+          }),
+        );
+        const message = await screen.findByText(
+          t("admin.versions.gcStoreNotOwned"),
+        );
+
+        act(() => setLanguage(switchedTo));
+
+        expect(message).toBeInTheDocument();
+        expect(document.documentElement.lang).toBe(switchedTo);
+        expect(message.closest<HTMLElement>("[lang]")?.lang).toBe(raisedIn);
+        expect(screen.getByText(STORE_NOT_OWNED_DETAIL).lang).toBe("en");
+      } finally {
+        act(() => setLanguage("en"));
       }
     },
   );
