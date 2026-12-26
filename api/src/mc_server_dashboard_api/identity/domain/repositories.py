@@ -272,7 +272,8 @@ class RefreshTokenRepository(abc.ABC):
         preserving their ``revoked_at``, so none stays graceable in the reuse
         window. Tokens revoked for another cause keep it.
 
-        Returns whether it changed a token: ``False`` for a chain that had ended.
+        Returns whether that ended a session: the chain had an active token at
+        ``revoked_at`` (unrevoked and unexpired).
         """
 
     @abc.abstractmethod

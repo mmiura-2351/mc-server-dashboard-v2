@@ -243,9 +243,12 @@ class FakeRefreshTokenRepository(RefreshTokenRepository):
     async def revoke_chain(
         self, chain_id: RotationChainId, *, revoked_at: dt.datetime, reason: str
     ) -> bool:
-        before = dict(self.by_hash)
+        active = any(
+            token.chain_id == chain_id and token.is_active(now=revoked_at)
+            for token in self.by_hash.values()
+        )
         self._revoke_chain(chain_id, revoked_at=revoked_at, reason=reason)
-        return self.by_hash != before
+        return active
 
     def _revoke_chain(
         self,

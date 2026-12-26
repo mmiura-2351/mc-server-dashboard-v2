@@ -712,8 +712,9 @@ status code returned to the client:
 A login that a lockout or the per-IP throttle refuses records **no** row: its
 password was not judged, and a client could add rows as fast as it asks
 ([`SECURITY.md`](SECURITY.md) Sections 2 and 3). Its `login_attempt` row says why.
-A logout that ends no session, because its token is unknown, expired, already
-logged out or another user's (Section 1), records none for the same reason.
+A logout that ends no session, because its token is unknown, expired, of a session
+that has already ended or another user's (Section 1), records none for the same
+reason.
 
 A login answered `503 password_verification_unavailable` (Section 2) records
 **no** row, and leaves no `login_attempt` row either: the password was never judged, so

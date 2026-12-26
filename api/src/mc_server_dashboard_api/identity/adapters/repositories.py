@@ -17,6 +17,7 @@ from typing import Any, cast
 from sqlalchemy import (
     ColumnElement,
     CursorResult,
+    Exists,
     Update,
     and_,
     case,
@@ -99,6 +100,16 @@ def _to_refresh_token(row: RefreshTokenModel) -> RefreshToken:
         expires_at=row.expires_at,
         revoked_at=row.revoked_at,
         revoked_reason=row.revoked_reason,
+    )
+
+
+def _chain_is_active(chain_id: RotationChainId, *, now: dt.datetime) -> Exists:
+    """Whether the chain holds a live token: unrevoked and unexpired at ``now``."""
+
+    return exists().where(
+        RefreshTokenModel.chain_id == chain_id.value,
+        RefreshTokenModel.revoked_at.is_(None),
+        RefreshTokenModel.expires_at > now,
     )
 
 
@@ -394,13 +405,12 @@ class SqlAlchemyRefreshTokenRepository(RefreshTokenRepository):
     async def revoke_chain(
         self, chain_id: RotationChainId, *, revoked_at: dt.datetime, reason: str
     ) -> bool:
-        result = cast(
-            "CursorResult[Any]",
-            await self._session.execute(
-                _chain_revocation(chain_id, revoked_at=revoked_at, reason=reason)
-            ),
+        stmt = select(_chain_is_active(chain_id, now=revoked_at))
+        active = (await self._session.execute(stmt)).scalar_one()
+        await self._session.execute(
+            _chain_revocation(chain_id, revoked_at=revoked_at, reason=reason)
         )
-        return result.rowcount > 0
+        return bool(active)
 
     async def revoke_all_for_user(
         self, user_id: UserId, *, revoked_at: dt.datetime, reason: str
@@ -450,11 +460,8 @@ class SqlAlchemyRefreshTokenRepository(RefreshTokenRepository):
         # active token is a miss, as it is absent from the listing.
         await self._lock_sessions([user_id.value])
         stmt = select(
-            exists().where(
-                RefreshTokenModel.chain_id == session_id.value,
-                RefreshTokenModel.user_id == user_id.value,
-                RefreshTokenModel.revoked_at.is_(None),
-                RefreshTokenModel.expires_at > revoked_at,
+            _chain_is_active(session_id, now=revoked_at).where(
+                RefreshTokenModel.user_id == user_id.value
             )
         )
         active = (await self._session.execute(stmt)).scalar_one()

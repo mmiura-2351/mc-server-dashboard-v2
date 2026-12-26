@@ -290,8 +290,8 @@ bound the rate of the denied ones; with `auth.brute_force.enabled=false` nothing
 does. A login that a lockout or the per-IP throttle refuses is recorded in
 `login_attempt` alone, which the prune ages out. A logout adds its `auth:logout`
 row only when it ends a session: it needs no credential and has no throttle, so one
-with an unknown, expired or already logged-out token adds none. It gets the same
-`204` as any other.
+with an unknown or expired token, or one of a session that has already ended, adds
+none. It gets the same `204` as any other.
 
 **Alternatives considered.**
 
