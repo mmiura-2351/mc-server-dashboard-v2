@@ -1578,11 +1578,12 @@ export interface paths {
          *     not known ahead of the stream: neither the ``GET`` nor the probe declares a
          *     ``Content-Length``, and the probe learns existence rather than size.
          *
-         *     A jar the modpack needs that is missing from the content-addressed cache answers
-         *     ``409`` ``plugin_jar_missing``, and a cache outage ``503`` ``storage_unavailable``
-         *     -- both before the headers: the ``GET`` looks for every jar first. Nothing
-         *     changes either way; removing the plugin and installing it again restores its jar.
-         *     The probe looks for no jar, so it answers neither.
+         *     Jars the modpack needs that are missing from the content-addressed cache answer
+         *     ``409`` ``plugin_jar_missing``, whose ``plugins`` member holds the ``id`` and
+         *     ``display_name`` of each plugin whose jar is missing, and a cache outage ``503``
+         *     ``storage_unavailable`` -- both before the headers: the ``GET`` looks for every
+         *     jar first. Nothing changes either way; removing the plugin and installing it again
+         *     restores its jar. The probe looks for no jar, so it answers neither.
          *
          *     A jar that goes missing or unreachable later is met with the body flowing: the
          *     connection closes before the zip's final chunk, so the client sees an
@@ -1603,11 +1604,12 @@ export interface paths {
          *     not known ahead of the stream: neither the ``GET`` nor the probe declares a
          *     ``Content-Length``, and the probe learns existence rather than size.
          *
-         *     A jar the modpack needs that is missing from the content-addressed cache answers
-         *     ``409`` ``plugin_jar_missing``, and a cache outage ``503`` ``storage_unavailable``
-         *     -- both before the headers: the ``GET`` looks for every jar first. Nothing
-         *     changes either way; removing the plugin and installing it again restores its jar.
-         *     The probe looks for no jar, so it answers neither.
+         *     Jars the modpack needs that are missing from the content-addressed cache answer
+         *     ``409`` ``plugin_jar_missing``, whose ``plugins`` member holds the ``id`` and
+         *     ``display_name`` of each plugin whose jar is missing, and a cache outage ``503``
+         *     ``storage_unavailable`` -- both before the headers: the ``GET`` looks for every
+         *     jar first. Nothing changes either way; removing the plugin and installing it again
+         *     restores its jar. The probe looks for no jar, so it answers neither.
          *
          *     A jar that goes missing or unreachable later is met with the body flowing: the
          *     connection closes before the zip's final chunk, so the client sees an
@@ -1637,7 +1639,8 @@ export interface paths {
          *     does, so these answer a status and no pack: ``502``
          *     ``catalog_upstream_failed`` when the Modrinth lookup fails, ``503``
          *     ``catalog_unavailable`` when the loader version cannot be resolved, ``409``
-         *     ``plugin_jar_missing`` when the cache lacks an embedded jar, and ``503``
+         *     ``plugin_jar_missing`` when the cache lacks an embedded jar, with the
+         *     ``plugins`` of the ``mods.zip`` download's, and ``503``
          *     ``storage_unavailable`` when it is down. An embedded jar that goes missing or
          *     unreachable later closes the connection before the pack's final chunk.
          *
@@ -1663,7 +1666,8 @@ export interface paths {
          *     does, so these answer a status and no pack: ``502``
          *     ``catalog_upstream_failed`` when the Modrinth lookup fails, ``503``
          *     ``catalog_unavailable`` when the loader version cannot be resolved, ``409``
-         *     ``plugin_jar_missing`` when the cache lacks an embedded jar, and ``503``
+         *     ``plugin_jar_missing`` when the cache lacks an embedded jar, with the
+         *     ``plugins`` of the ``mods.zip`` download's, and ``503``
          *     ``storage_unavailable`` when it is down. An embedded jar that goes missing or
          *     unreachable later closes the connection before the pack's final chunk.
          *

@@ -275,10 +275,10 @@ class CreateServer:
     again.
 
     The row is added with ``creation_incomplete`` set, and the creation ends, clearing
-    it, once the last write of the working set has returned: the seed's, or
-    ``populate``'s when one is given. A creation that fails, is cancelled or dies before
-    then leaves it set, and :class:`StartServer` refuses the row, since its working set
-    is only what was written.
+    it, once its last step has returned: the seed, or ``populate`` and
+    ``add_plugin_rows`` when they are given. A creation that fails, is cancelled or dies
+    before then leaves it set, and :class:`StartServer` refuses the row, since its
+    working set is only what was written, or holds jars that no plugin row describes.
 
     The server's **lifecycle lock** is held from before the row commits until the last
     create-time write. Each seed write publishes on its own, so a start admitted in
@@ -287,9 +287,8 @@ class CreateServer:
     hold it; a start racing the creation waits for it and then hydrates the whole seed,
     or is refused ``server_busy`` once its acquire budget runs out. ``populate`` writes
     more of the working set inside the same hold after the seed: import and modpack
-    creation publish theirs there. ``after_creation`` is create-time work that is not
-    the working set, run inside the same hold once the creation has ended: both pass the
-    creation of the plugin rows, whose failure leaves the server startable. The held
+    creation publish theirs there. ``add_plugin_rows`` then gives the jars among
+    it their rows, inside the same hold. The held
     lock is confirmed before the row's commit and before each seed write. A loss before
     the commit raises :class:`LifecycleLockLostError` with no row created; a loss before
     a seed write is the seed failure above, as the row already stands.
@@ -349,7 +348,7 @@ class CreateServer:
         drop_refused_config: bool = False,
         schedules: Sequence[Schedule] = (),
         populate: Callable[[Server, HeldLifecycleLock], Awaitable[None]] | None = None,
-        after_creation: Callable[[Server, HeldLifecycleLock], Awaitable[Server]]
+        add_plugin_rows: Callable[[Server, HeldLifecycleLock], Awaitable[Server]]
         | None = None,
     ) -> Server:
         # The name is refused before any other check, as an update refuses it first.
@@ -461,9 +460,9 @@ class CreateServer:
                 )
                 if populate is not None:
                     await populate(server, lock)
+                if add_plugin_rows is not None:
+                    server = await add_plugin_rows(server, lock)
                 await self._end_creation(server)
-                if after_creation is not None:
-                    server = await after_creation(server, lock)
             except WorkingSetSeedFailedError as exc:
                 if await self._row_gone(server.id):
                     raise WorkingSetSeedFailedError(
@@ -528,7 +527,8 @@ class CreateServer:
     async def _end_creation(self, server: Server) -> None:
         """Clear the row's ``creation_incomplete``: its working set is whole.
 
-        Runs once the last write of the working set has returned. There is no
+        Runs once the last write of the working set, and the plugin rows of an import or
+        a modpack, are done. There is no
         ``ensure_held()`` before it, or between its attempts: it writes nothing a start
         hydrates, and every write it vouches for is done. Were the lock lost by now, a
         start taking it would read the flag still set and be refused, which loses

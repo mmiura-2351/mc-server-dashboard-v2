@@ -121,6 +121,7 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     PluginId,
     ServerPlugin,
     has_enabled_geyser,
+    row_before_change,
     strip_disabled_suffix,
 )
 from mc_server_dashboard_api.servers.domain.plugin_cache_store import (
@@ -1900,6 +1901,7 @@ class FakePluginRepository(PluginRepository):
             dependencies=deepcopy(plugin.dependencies),
             mc_versions=deepcopy(plugin.mc_versions),
             catalog_dependencies=deepcopy(plugin.catalog_dependencies),
+            previous=deepcopy(plugin.previous),
         )
 
     def seed(self, plugin: ServerPlugin) -> None:
@@ -1994,7 +1996,12 @@ class FakePluginRepository(PluginRepository):
         return None
 
     async def all_sha256s(self) -> set[str]:
-        return {p.sha256 for p in self.by_id.values() if p.sha256 is not None}
+        rows = list(self.by_id.values())
+        rows += [old for p in rows if p.previous and (old := row_before_change(p))]
+        return {p.sha256 for p in rows if p.sha256 is not None}
+
+    async def servers_with_owed_changes(self) -> set[ServerId]:
+        return {p.server_id for p in self.by_id.values() if p.previous is not None}
 
     async def find_catalog_provenance_by_sha512(
         self, checksum_sha512: str

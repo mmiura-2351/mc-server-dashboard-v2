@@ -2112,6 +2112,33 @@ async def test_a_cancelled_import_cannot_start() -> None:
     assert uow.servers.by_id[server.id].creation_incomplete is True
 
 
+async def test_an_import_cut_off_before_its_plugin_rows_cannot_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    community = uuid.uuid4()
+    archive = await _export_archive(community=community, mod_identifier="sodium")
+    uow, store = FakeUnitOfWork(), FakeFileStore()
+
+    async def cut_off(_: ServerPlugin) -> None:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(uow.plugins, "add", cut_off)
+    imp = ImportServer(
+        create_server=_create_server(uow, store),
+        file_store=store,
+        calculator=CronsimNextRunCalculator(),
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await imp(
+            community_id=CommunityId(community),
+            name="fresh",
+            content=io.BytesIO(archive),
+        )
+
+    [server] = uow.servers.by_id.values()
+    assert server.creation_incomplete is True
+
+
 @pytest.mark.parametrize("plugins", [None, "Geyser-Spigot"], ids=["bare", "plugins"])
 async def test_a_finished_import_can_start(plugins: str | None) -> None:
     # The creation ends once the last member is written: the row and the
@@ -3313,18 +3340,17 @@ async def test_import_geyser_exhausted_bedrock_window_is_seed_failed() -> None:
             content=io.BytesIO(archive),
         )
     # The row and its working set are already committed by the time the plugin
-    # import runs (two commits, from create_server: the row, and the end of its
-    # creation once the working set is whole); the plugin-import transaction
-    # itself never reaches its own commit -- the abort signal is that the commit
-    # count stops at 2 (the real UoW rolls the failed transaction back; the fake's
+    # import runs (one commit, from create_server: the row); the plugin-import
+    # transaction itself never reaches its own commit, nor does the end of the
+    # creation behind it -- the abort signal is that the commit
+    # count stops at 1 (the real UoW rolls the failed transaction back; the fake's
     # staged plugin add is not transactional, mirroring the install-path
     # exhaustion test's same caveat).
     [server] = [s for s in dst_uow.servers.by_id.values() if s.name.value == "imported"]
     assert server.bedrock_port is None
-    assert dst_uow.commits == 2
-    # The working set is whole, so the server can start; only its plugin rows are
-    # missing.
-    assert server.creation_incomplete is False
+    assert dst_uow.commits == 1
+    # Its jars have no plugin rows, so it cannot start.
+    assert server.creation_incomplete is True
 
 
 async def test_import_geyser_port_racer_is_seed_failed() -> None:
@@ -3357,12 +3383,12 @@ async def test_import_geyser_port_racer_is_seed_failed() -> None:
             content=io.BytesIO(archive),
         )
     # Same abort signal as the exhaustion test: the plugin-import transaction
-    # never reaches its own commit (count stays at 2, from create_server); the
+    # never reaches its own commit (count stays at 1, from create_server); the
     # real UoW rolls back the staged plugin rows and the failed port UPDATE
     # together (the fake's staged in-memory state is not transactional).
-    assert dst_uow.commits == 2
+    assert dst_uow.commits == 1
     [server] = dst_uow.servers.by_id.values()
-    assert server.creation_incomplete is False
+    assert server.creation_incomplete is True
 
 
 async def test_import_geyser_does_not_clobber_concurrent_patch() -> None:
@@ -3485,8 +3511,8 @@ async def test_import_plugins_that_lost_the_lock_commits_no_plugin_rows() -> Non
         await _import(lost_uow, lost)
 
     assert isinstance(exc_info.value.__cause__, LifecycleLockLostError)
-    # The import's last commit, the plugin rows', is the one the loss stops.
-    assert lost_uow.commits == held_uow.commits - 1
+    # The loss stops the plugin rows' commit, and the end of the creation after it.
+    assert lost_uow.commits == held_uow.commits - 2
 
 
 async def test_import_publishes_inside_the_lock_its_create_took() -> None:

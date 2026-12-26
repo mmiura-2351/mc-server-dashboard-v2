@@ -35,9 +35,9 @@ committed row can be left behind by a storage failure during the post-commit wri
 a Bedrock port-allocation failure (window exhaustion or the concurrent-racer backstop)
 while re-creating the plugin set, a reconcile that cannot finish, or a lost lifecycle
 lock. Each is :class:`WorkingSetSeedFailedError` (503 ``seed_failed``) rather than an
-unmapped 500. A failed write pass leaves a row that cannot start or be exported, as its
-working set is only what was written: delete it and create or import it again. A failed
-plugin set leaves a startable row, as its working set is whole.
+unmapped 500, and leaves a row that cannot start or be exported, as its working set is
+only what was written, or its jars have no plugin rows: delete it and create or import
+it again.
 
 Exports in the legacy metadata shape are not read. The current format is documented
 in DEPLOYMENT.md Section 11.
@@ -966,9 +966,8 @@ class ImportServer:
     waits for the whole working set, or is refused ``server_busy``, instead of hydrating
     it half-written. The archive's entries are read before that hold, so the lock is not
     held while the read waits for the archive-validation pool. The creation ends once
-    the publish has returned, before the plugin rows: a publish that fails, or an import
-    cancelled before its last member, leaves a server that cannot start, while a failure
-    of the plugin rows leaves its whole working set startable.
+    the plugin rows are in: an import that fails, is cancelled or dies before that
+    leaves a server that cannot start.
 
     The archive may decompress to :data:`MAX_DECOMPRESSED_BYTES` (8 GiB), the size a
     backup is held to, in at most :data:`MAX_ARCHIVE_ENTRIES` (10,000) members,
@@ -1153,7 +1152,7 @@ class ImportServer:
                 lock=lock,
             )
 
-        async def after_creation(server: Server, lock: HeldLifecycleLock) -> Server:
+        async def add_rows(server: Server, lock: HeldLifecycleLock) -> Server:
             if foreign:
                 return await self._reconcile_plugin_rows(
                     community_id=community_id, server=server, lock=lock
@@ -1170,7 +1169,7 @@ class ImportServer:
         # Create the row through the shared use case: it runs the version validator
         # (unknown-version -> 422), assigns the game port, and enforces name uniqueness
         # (409). accept_eula stays false on purpose. The publish runs inside its
-        # lifecycle-lock hold, and the creation ends after it, before the plugin rows.
+        # lifecycle-lock hold, and the creation ends after the plugin rows.
         # The source's config and backup retention carry over, and a config value this
         # deployment refuses is dropped, not refused; its schedules are added with the
         # row.
@@ -1187,7 +1186,7 @@ class ImportServer:
             accept_eula=False,
             new_server_defaults=False,
             populate=populate,
-            after_creation=after_creation,
+            add_plugin_rows=add_rows,
         )
 
     def _checked_plugins(self, metadata: _Metadata) -> list[dict[str, object]]:
@@ -1521,7 +1520,7 @@ class ImportServer:
         A jar that cannot be read, a Bedrock port that cannot be allocated, a lost lock,
         a row a delete removed, and a store outage while a client-only jar is removed
         are each :class:`WorkingSetSeedFailedError`, as for an export's plugin rows
-        (:func:`add_plugin_rows`): the server's working set is whole, so it can start.
+        (:func:`add_plugin_rows`), and the server's creation stays unfinished.
         """
 
         uow = self.create_server.uow
@@ -1551,7 +1550,7 @@ class ImportServer:
         ) as exc:
             _logger.warning(
                 "reconciling the plugin rows failed (%s); server row committed but "
-                "plugin rows are incomplete (repairable via the plugins API)",
+                "plugin rows are incomplete (delete it and import it again)",
                 type(exc).__name__,
                 extra={"server_id": str(server.id.value)},
             )
@@ -1871,7 +1870,7 @@ async def add_plugin_rows(
     ) as exc:
         _logger.warning(
             "adding the plugin rows failed (%s); server row committed but "
-            "plugin rows are unpublished (repairable via the plugins API)",
+            "plugin rows are unpublished (delete it and create or import it again)",
             type(exc).__name__,
             extra={"server_id": str(server.id.value)},
         )

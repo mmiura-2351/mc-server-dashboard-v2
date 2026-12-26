@@ -112,7 +112,15 @@ class PluginRepository(abc.ABC):
 
         The plugin-cache GC's reference set: a cached blob
         whose sha256 is in this set is still referenced by at least one
-        installed plugin and must not be reclaimed.
+        installed plugin and must not be reclaimed. The jar of a row before an owed
+        change (``previous``) is referenced too, as the change can be taken back.
+        """
+
+    @abc.abstractmethod
+    async def servers_with_owed_changes(self) -> set[ServerId]:
+        """Return the servers with a plugin whose change owes its file step.
+
+        Those are the plugins whose ``previous`` is set.
         """
 
     @abc.abstractmethod

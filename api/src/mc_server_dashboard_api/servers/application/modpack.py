@@ -247,7 +247,7 @@ class CreateServerFromModpack:
 
     Then :class:`CreateServer` creates the row, with ``new_server_defaults``,
     publishes the working set in ``populate`` and adds the plugin rows in
-    ``after_creation``, as the import does. The pack's ``server.properties``
+    ``add_plugin_rows``, as the import does. The pack's ``server.properties``
     has its ``server-port``, ``enable-rcon`` and ``rcon.port`` replaced with the
     server's and its resource-pack keys cleared; an ``rcon.password`` it sets
     stays in the file until the server's first start writes a fresh one. Its
@@ -559,7 +559,7 @@ class CreateServerFromModpack:
                 lock=lock,
             )
 
-        async def after_creation(server: Server, lock: HeldLifecycleLock) -> Server:
+        async def add_rows(server: Server, lock: HeldLifecycleLock) -> Server:
             if not jars:
                 return server
             if time.monotonic() > deadline:
@@ -599,7 +599,7 @@ class CreateServerFromModpack:
             accept_eula=accept_eula,
             new_server_defaults=True,
             populate=populate,
-            after_creation=after_creation,
+            add_plugin_rows=add_rows,
         )
         return ModpackCreation(
             server=server,

@@ -9,6 +9,7 @@ their requests with a mock transport. No test reaches Modrinth or its CDN.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import errno
 import hashlib
@@ -485,6 +486,27 @@ def test_a_client_only_jar_is_a_cached_client_row_not_deployed() -> None:
         assert rows[path].side == "client"
         assert env.cache.blobs[_sha256(content)] == content
         assert path not in env.file_store.files
+
+
+async def test_a_creation_cut_off_before_its_plugin_rows_cannot_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    env = _env()
+    pack = _mrpack(_index([_served(env, "mods/a.jar", b"a")]))
+
+    async def cut_off(_: ServerPlugin) -> None:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(env.uow.plugins, "add", cut_off)
+    with pytest.raises(asyncio.CancelledError):
+        await env.use_case(
+            community_id=ServersCommunityId(_COMMUNITY),
+            name="pack-server",
+            content=io.BytesIO(pack),
+        )
+
+    [server] = env.uow.servers.by_id.values()
+    assert server.creation_incomplete is True
 
 
 def test_a_file_outside_mods_is_a_plain_file_and_a_client_only_one_is_not_fetched() -> (

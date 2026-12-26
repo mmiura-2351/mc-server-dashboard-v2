@@ -58,6 +58,13 @@ interface ProblemDetails {
   worker_state?: string;
   detail?: string;
   server_id?: string;
+  plugins?: NamedPlugin[];
+}
+
+/** A plugin row a 409 `plugin_jar_missing` names. */
+export interface NamedPlugin {
+  id: string;
+  display_name: string;
 }
 
 /**
@@ -89,6 +96,15 @@ function readPermissions(body: unknown): string[] | undefined {
     return undefined;
   }
   const value = (body as ProblemDetails).permissions;
+  return Array.isArray(value) ? value : undefined;
+}
+
+/** The `plugins` list of a client-modpack download's 409 `plugin_jar_missing`. */
+function readPlugins(body: unknown): NamedPlugin[] | undefined {
+  if (typeof body !== "object" || body === null) {
+    return undefined;
+  }
+  const value = (body as ProblemDetails).plugins;
   return Array.isArray(value) ? value : undefined;
 }
 
@@ -136,6 +152,12 @@ export class ApiError extends Error {
    * Undefined when the body carries none.
    */
   readonly serverId: string | undefined;
+  /**
+   * The `plugins` extension member a client-modpack download adds to a 409
+   * `plugin_jar_missing`: every plugin whose jar is missing. Undefined when the
+   * body carries none.
+   */
+  readonly plugins: NamedPlugin[] | undefined;
 
   constructor(
     readonly status: number,
@@ -150,6 +172,7 @@ export class ApiError extends Error {
     this.workerState = readProblemString(body, "worker_state");
     this.detail = readProblemString(body, "detail");
     this.serverId = readProblemString(body, "server_id");
+    this.plugins = readPlugins(body);
   }
 }
 

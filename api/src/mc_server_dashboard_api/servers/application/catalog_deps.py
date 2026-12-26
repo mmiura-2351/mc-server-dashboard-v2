@@ -26,6 +26,7 @@ Only a Modrinth-sourced plugin's catalog deps are evaluated.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 
@@ -39,6 +40,8 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     PluginSource,
     ServerPlugin,
 )
+
+_LOG = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -105,6 +108,67 @@ def incompatible_catalog_deps(plugin: ServerPlugin) -> list[CatalogDep]:
 # library that many mods nest.
 MAX_VERSION_CHARS = 128
 MAX_VERSIONS_PER_ID = 8
+
+
+# The dependency ranges and Minecraft versions of one server are compared up to this
+# many characters in all, each text on one id counted once. A compare takes up to a
+# microsecond a character for each of the id's versions, so comparing them all once
+# takes about half a second. The rest of a check is not bounded by this: it also grows
+# with the ids that the plugins provide. Two large real packs take about 4,000.
+MAX_SERVER_RANGE_CHARS = 64 * 1024
+
+
+def bounded_ranges(plugins: list[ServerPlugin]) -> list[ServerPlugin]:
+    """``plugins`` without the ranges past :data:`MAX_SERVER_RANGE_CHARS` in all.
+
+    A text past it is treated as an ingest treats one that is too long: a requirement
+    keeps its id with the range ``""``, which any version meets, a ``breaks`` is left
+    out, and so are the Minecraft versions of that plugin.
+    """
+
+    seen: set[tuple[object, str]] = set()
+    chars = 0
+
+    def fits(target: object, text: object) -> bool:
+        nonlocal chars
+        if not isinstance(text, str) or (target, text) in seen:
+            return True
+        if chars + len(text) > MAX_SERVER_RANGE_CHARS:
+            return False
+        seen.add((target, text))
+        chars += len(text)
+        return True
+
+    bounded: list[ServerPlugin] = []
+    changed = 0
+    for plugin in plugins:
+        dependencies: list[dict[str, object]] = []
+        cut = False
+        for dep in plugin.dependencies:
+            target = dep.get("mod_identifier")
+            if isinstance(target, str) and not fits(target, dep.get("version_range")):
+                cut = True
+                if dep.get("conflict"):
+                    continue
+                dep = {**dep, "version_range": ""}
+            dependencies.append(dep)
+        mc_versions = plugin.mc_versions
+        if not all([fits(None, entry) for entry in mc_versions]):
+            cut = True
+            mc_versions = []
+        if cut:
+            changed += 1
+            plugin = replace(plugin, dependencies=dependencies, mc_versions=mc_versions)
+        bounded.append(plugin)
+    if changed:
+        _LOG.warning(
+            "server %s: the version ranges of its plugins take more than %d "
+            "characters; those of %d plugins are not all compared",
+            plugins[0].server_id.value,
+            MAX_SERVER_RANGE_CHARS,
+            changed,
+        )
+    return bounded
 
 
 def add_copy(

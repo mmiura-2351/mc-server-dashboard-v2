@@ -43,6 +43,8 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     PluginId,
     PluginSource,
     ServerPlugin,
+    before_change,
+    row_before_change,
 )
 from mc_server_dashboard_api.servers.domain.plugin_repository import PluginRepository
 from mc_server_dashboard_api.servers.domain.repositories import ServerRepository
@@ -2041,6 +2043,31 @@ class PluginRepositoryContract:
         )
         assert stored.dependencies == [{"mod_identifier": "dep", "required": True}]
         assert stored.catalog_dependencies == [{"project_id": "cdep", "required": True}]
+
+    async def test_an_owed_change_keeps_the_row_before_it(
+        self,
+        plugin_repository_harness: RepositoryHarness[PluginRepository],
+        contract_server_id: ServerId,
+    ) -> None:
+        old = plugin(contract_server_id)
+        item = replace(old, rel_path="mods/b.jar", sha256="c" * 64, updated_at=_LATER)
+        item.previous = before_change(item, old)
+        async with plugin_repository_harness.open() as tx:
+            await tx.repository.add(item)
+            await tx.commit()
+        async with plugin_repository_harness.open() as tx:
+            stored = await tx.repository.get_by_id(item.server_id, item.id)
+            assert stored is not None
+            assert row_before_change(stored) == old
+            assert {"b" * 64, "c" * 64} <= await tx.repository.all_sha256s()
+            assert item.server_id in await tx.repository.servers_with_owed_changes()
+            stored.previous = None
+            await tx.repository.update(stored)
+            await tx.commit()
+        async with plugin_repository_harness.open() as tx:
+            assert "b" * 64 not in await tx.repository.all_sha256s()
+            owing = await tx.repository.servers_with_owed_changes()
+            assert item.server_id not in owing
 
     async def test_update_detaches_nested_metadata_and_missing_update_is_noop(
         self,

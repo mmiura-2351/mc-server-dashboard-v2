@@ -119,6 +119,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     PluginAlreadyExistsError,
     PluginCacheBlobNotFoundError,
     PluginCacheStorageUnavailableError,
+    PluginJarsMissingError,
     PluginNotFoundError,
     PortAlreadyTakenError,
     PortRangeExhaustedError,
@@ -1639,11 +1640,12 @@ async def download_client_modpack(
     not known ahead of the stream: neither the ``GET`` nor the probe declares a
     ``Content-Length``, and the probe learns existence rather than size.
 
-    A jar the modpack needs that is missing from the content-addressed cache answers
-    ``409`` ``plugin_jar_missing``, and a cache outage ``503`` ``storage_unavailable``
-    -- both before the headers: the ``GET`` looks for every jar first. Nothing
-    changes either way; removing the plugin and installing it again restores its jar.
-    The probe looks for no jar, so it answers neither.
+    Jars the modpack needs that are missing from the content-addressed cache answer
+    ``409`` ``plugin_jar_missing``, whose ``plugins`` member holds the ``id`` and
+    ``display_name`` of each plugin whose jar is missing, and a cache outage ``503``
+    ``storage_unavailable`` -- both before the headers: the ``GET`` looks for every
+    jar first. Nothing changes either way; removing the plugin and installing it again
+    restores its jar. The probe looks for no jar, so it answers neither.
 
     A jar that goes missing or unreachable later is met with the body flowing: the
     connection closes before the zip's final chunk, so the client sees an
@@ -1665,10 +1667,8 @@ async def download_client_modpack(
         # later jar aborts the download — the status is committed by then.
         try:
             stream = await started(stream)
-        except PluginCacheBlobNotFoundError as exc:
-            # A plugin row whose cached jar is gone: the same 409
-            # the enable / disable / side routes answer for it.
-            raise _jar_missing() from exc
+        except PluginJarsMissingError as exc:
+            raise _jars_missing(exc) from exc
         except PluginCacheStorageUnavailableError as exc:
             raise _service_unavailable("storage_unavailable") from exc
     if request.method == "HEAD":
@@ -1750,7 +1750,8 @@ async def download_client_mrpack(
     does, so these answer a status and no pack: ``502``
     ``catalog_upstream_failed`` when the Modrinth lookup fails, ``503``
     ``catalog_unavailable`` when the loader version cannot be resolved, ``409``
-    ``plugin_jar_missing`` when the cache lacks an embedded jar, and ``503``
+    ``plugin_jar_missing`` when the cache lacks an embedded jar, with the
+    ``plugins`` of the ``mods.zip`` download's, and ``503``
     ``storage_unavailable`` when it is down. An embedded jar that goes missing or
     unreachable later closes the connection before the pack's final chunk.
 
@@ -1782,8 +1783,8 @@ async def download_client_mrpack(
         raise _bad_gateway("catalog_upstream_failed") from exc
     except CatalogUnavailableError as exc:
         raise _service_unavailable("catalog_unavailable") from exc
-    except PluginCacheBlobNotFoundError as exc:
-        raise _jar_missing() from exc
+    except PluginJarsMissingError as exc:
+        raise _jars_missing(exc) from exc
     except PluginCacheStorageUnavailableError as exc:
         raise _service_unavailable("storage_unavailable") from exc
     return ClosingStreamingResponse(
@@ -1861,6 +1862,22 @@ def _jar_missing() -> ProblemException:
     """
 
     return _conflict("plugin_jar_missing")
+
+
+def _jars_missing(exc: PluginJarsMissingError) -> ProblemException:
+    """:func:`_jar_missing` for a client-modpack download, which names no plugin in
+    its request: ``plugins`` names each one whose jar is missing."""
+
+    return problem(
+        status.HTTP_409_CONFLICT,
+        "plugin_jar_missing",
+        extensions={
+            "plugins": [
+                {"id": str(plugin.id.value), "display_name": plugin.display_name}
+                for plugin in exc.plugins
+            ]
+        },
+    )
 
 
 def _not_found() -> ProblemException:

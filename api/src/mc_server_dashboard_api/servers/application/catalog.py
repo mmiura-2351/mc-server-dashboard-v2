@@ -27,8 +27,10 @@ from mc_server_dashboard_api.servers.application.plugin_manifest import (
 from mc_server_dashboard_api.servers.application.plugins import (
     allocate_bedrock_port_if_geyser,
     holds_jar,
+    owing_files,
     reconciled,
     refuse_what_is_in_the_way,
+    settle_owed_changes,
     undo_on_failure,
     withdraw_install,
 )
@@ -69,6 +71,7 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     PluginSide,
     PluginSource,
     ServerPlugin,
+    before_change,
     content_dir_for_server_type,
     current_working_set_path,
     is_valid_plugin_filename,
@@ -474,6 +477,14 @@ class InstallFromCatalog:
                 server = await _load(self.uow, community_id, server_id)
                 if not server.is_quiescent():
                     raise server.not_quiescent_error(ServerFilesUnsettledError)
+                await settle_owed_changes(
+                    lock,
+                    uow=self.uow,
+                    file_store=self.file_store,
+                    now=self.clock.now(),
+                    community_id=community_id,
+                    server=server,
+                )
 
                 self.file_store.validate_rel_path(rel_path)
 
@@ -550,6 +561,8 @@ class InstallFromCatalog:
                     mod_sides=manifest.mod_sides,
                     catalog_dependencies=catalog_dependencies,
                 )
+                if working_set_present(enabled=True, side=side):
+                    plugin.previous = before_change(plugin, None)
                 bedrock_port = server.bedrock_port
                 await self.uow.plugins.add(plugin)
                 # A Geyser install allocates the server's public UDP port in the
@@ -571,23 +584,26 @@ class InstallFromCatalog:
                 # working-set jar with no row, and a failed write takes the row
                 # back out unless the jar landed.
                 if working_set_present(enabled=True, side=side):
-                    async with undo_on_failure(
-                        self.uow,
-                        lambda: withdraw_install(
+                    async with (
+                        owing_files(self.uow, plugin),
+                        undo_on_failure(
                             self.uow,
-                            server=server,
-                            plugin_id=plugin.id,
-                            bedrock_port=bedrock_port,
-                            now=now,
-                        ),
-                        landed=lambda: holds_jar(
-                            self.file_store,
-                            community_id=community_id,
+                            lambda: withdraw_install(
+                                self.uow,
+                                server=server,
+                                plugin_id=plugin.id,
+                                bedrock_port=bedrock_port,
+                                now=now,
+                            ),
+                            landed=lambda: holds_jar(
+                                self.file_store,
+                                community_id=community_id,
+                                server_id=server_id,
+                                rel_path=rel_path,
+                                sha256=sha256,
+                            ),
                             server_id=server_id,
-                            rel_path=rel_path,
-                            sha256=sha256,
                         ),
-                        server_id=server_id,
                     ):
                         # ``<content dir>/<filename>``: one level deep, under a
                         # name ``_catalog_filename`` bounds to 246 bytes, so the
@@ -839,6 +855,14 @@ class UpdatePlugin:
                 server = await _load(self.uow, community_id, server_id)
                 if not server.is_quiescent():
                     raise server.not_quiescent_error(ServerFilesUnsettledError)
+                await settle_owed_changes(
+                    lock,
+                    uow=self.uow,
+                    file_store=self.file_store,
+                    now=self.clock.now(),
+                    community_id=community_id,
+                    server=server,
+                )
 
                 self.file_store.validate_rel_path(new_clean_path)
 
@@ -905,6 +929,8 @@ class UpdatePlugin:
                     mod_sides=manifest.mod_sides,
                     catalog_dependencies=catalog_dependencies,
                 )
+                if new_path is not None:
+                    updated_plugin.previous = before_change(updated_plugin, old_row)
                 await self.uow.plugins.update(updated_plugin)
                 # As in InstallFromCatalog.
                 await lock.ensure_held()
@@ -915,55 +941,56 @@ class UpdatePlugin:
                 # write fails: the old file is still in place then. A write that
                 # landed keeps the new version, and its old file goes as on
                 # success. A client-only jar has no working-set file.
-                if new_path is not None:
-                    async with undo_on_failure(
-                        self.uow,
-                        lambda: self.uow.plugins.update(old_row),
-                        landed=lambda: holds_jar(
-                            self.file_store,
-                            community_id=community_id,
-                            server_id=server_id,
-                            rel_path=new_path,
-                            sha256=sha256,
-                        ),
-                        server_id=server_id,
-                    ):
-                        # ``<content dir>/<filename>``, ``.disabled`` or not: one
-                        # level deep, under a name ``_catalog_filename`` bounds
-                        # to 246 bytes, so the member-name rule admits it, and
-                        # this write does not ask it.
-                        await self.file_store.write_file(
-                            community_id=community_id,
-                            server_id=server_id,
-                            rel_path=new_path,
-                            content=content,
-                        )
-                # A failed delete of the old file puts the row back on its old
-                # version too, in a block of its own, as it reads back its own
-                # step: the old file gone. The new file stays beside the old one,
-                # and a repeat writes it again and deletes the old one.
-                if old_path is not None and old_path != new_path:
-                    async with undo_on_failure(
-                        self.uow,
-                        lambda: self.uow.plugins.update(old_row),
-                        landed=lambda: reconciled(
-                            self.file_store,
-                            community_id=community_id,
-                            server_id=server_id,
-                            clean_path=old_clean_path,
-                            current_path=old_path,
-                            desired_path=None,
-                        ),
-                        server_id=server_id,
-                    ):
-                        try:
-                            await self.file_store.delete_file(
+                async with owing_files(self.uow, updated_plugin):
+                    if new_path is not None:
+                        async with undo_on_failure(
+                            self.uow,
+                            lambda: self.uow.plugins.update(old_row),
+                            landed=lambda: holds_jar(
+                                self.file_store,
                                 community_id=community_id,
                                 server_id=server_id,
-                                rel_path=old_path,
+                                rel_path=new_path,
+                                sha256=sha256,
+                            ),
+                            server_id=server_id,
+                        ):
+                            # ``<content dir>/<filename>``, ``.disabled`` or not: one
+                            # level deep, under a name ``_catalog_filename`` bounds
+                            # to 246 bytes, so the member-name rule admits it, and
+                            # this write does not ask it.
+                            await self.file_store.write_file(
+                                community_id=community_id,
+                                server_id=server_id,
+                                rel_path=new_path,
+                                content=content,
                             )
-                        except ServerFileNotFoundError:
-                            pass
+                    # A failed delete of the old file puts the row back on its old
+                    # version too, in a block of its own, as it reads back its own
+                    # step: the old file gone. The new file stays beside the old one,
+                    # and a repeat writes it again and deletes the old one.
+                    if old_path is not None and old_path != new_path:
+                        async with undo_on_failure(
+                            self.uow,
+                            lambda: self.uow.plugins.update(old_row),
+                            landed=lambda: reconciled(
+                                self.file_store,
+                                community_id=community_id,
+                                server_id=server_id,
+                                clean_path=old_clean_path,
+                                current_path=old_path,
+                                desired_path=None,
+                            ),
+                            server_id=server_id,
+                        ):
+                            try:
+                                await self.file_store.delete_file(
+                                    community_id=community_id,
+                                    server_id=server_id,
+                                    rel_path=old_path,
+                                )
+                            except ServerFileNotFoundError:
+                                pass
                 return updated_plugin
 
 

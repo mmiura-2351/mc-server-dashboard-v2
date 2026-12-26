@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import re
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 from typing import BinaryIO
 from urllib.parse import urlsplit
@@ -326,11 +326,11 @@ _CLIENT_SIDES: dict[str, tuple[dict[str, str], str]] = {
 
 @dataclass(frozen=True)
 class ClientPack:
-    """A client's pack: its index, and the jars it embeds, each an archive
-    member beside the content address of its bytes."""
+    """A client's pack: its index, and the jars it embeds, each at its path in the
+    archive."""
 
     index: bytes
-    embedded: list[tuple[str, str | None]]
+    embedded: list[ClientJar]
 
 
 def write_client_pack(
@@ -352,7 +352,7 @@ def write_client_pack(
     """
 
     files: list[dict[str, object]] = []
-    embedded: list[tuple[str, str | None]] = []
+    embedded: list[ClientJar] = []
     for jar in jars:
         env, folder = _CLIENT_SIDES[jar.plugin.side]
         sha512 = jar.plugin.checksum_sha512
@@ -368,7 +368,7 @@ def write_client_pack(
                 }
             )
         else:
-            embedded.append((f"{folder}/{jar.path}", jar.sha256))
+            embedded.append(replace(jar, path=f"{folder}/{jar.path}"))
     index = {
         "formatVersion": 1,
         "game": "minecraft",

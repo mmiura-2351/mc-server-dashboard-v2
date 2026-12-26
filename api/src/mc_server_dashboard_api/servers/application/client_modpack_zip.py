@@ -35,7 +35,10 @@ from contextlib import aclosing
 from dataclasses import dataclass
 from typing import cast
 
-from mc_server_dashboard_api.servers.domain.errors import PluginCacheBlobNotFoundError
+from mc_server_dashboard_api.servers.domain.errors import (
+    PluginCacheBlobNotFoundError,
+    PluginJarsMissingError,
+)
 from mc_server_dashboard_api.servers.domain.plugin import (
     ServerPlugin,
     sanitize_plugin_filename,
@@ -104,8 +107,8 @@ def _unique_name(name: str, used: set[str]) -> str:
 @dataclass(frozen=True)
 class ClientJar:
     """A client mod's jar: its row, the content address of its bytes (``None``
-    when its row names no cached jar), and the path the client modpack gives it,
-    ``mods/<name>``."""
+    when its row names no cached jar), and its path: the one the client modpack gives
+    it, ``mods/<name>``, or the member's name in an archive that puts it elsewhere."""
 
     plugin: ServerPlugin
     sha256: str | None
@@ -140,44 +143,46 @@ def stream_client_modpack(
     ``sha256``) at the path :func:`client_jars` gives it.
     """
 
-    return stream_zip(cache, [(jar.path, jar.sha256) for jar in client_jars(plugins)])
+    return stream_zip(cache, client_jars(plugins))
 
 
 async def stream_zip(
     cache: PluginCacheStore,
-    jars: Sequence[tuple[str, str | None]],
+    jars: Sequence[ClientJar],
     extra: Sequence[tuple[str, bytes]] = (),
 ) -> AsyncGenerator[bytes, None]:
     """Yield a zip archive of ``jars``, then ``extra``, drained as it is built.
 
-    Each of ``jars`` is a member's name beside the content address of its bytes,
-    read from ``cache`` in chunks. The sink is drained after every chunk so peak
+    Each of ``jars`` is a member at its path, its bytes read from ``cache`` in chunks.
+    The sink is drained after every chunk so peak
     memory stays near one chunk regardless of jar size. Each of ``extra`` is a
     member's name beside its bytes, already in memory.
 
-    One of ``jars`` the cache does not hold is :class:`PluginCacheBlobNotFoundError`
-    before the first chunk, whichever it is, so that a download can still answer a
-    status for it.
+    Those of ``jars`` the cache does not hold are one :class:`PluginJarsMissingError`
+    before the first chunk, so that a download can still answer a status naming them.
+    One that goes missing later is the same error when its turn comes.
     """
 
     held = {entry.sha256 for entry in await cache.list_entries()} if jars else set()
-    cached: list[tuple[str, str]] = []
-    for name, sha256 in jars:
-        if sha256 is None or sha256 not in held:
-            raise PluginCacheBlobNotFoundError(name)
-        cached.append((name, sha256))
+    missing = [jar.plugin for jar in jars if jar.sha256 not in held]
+    if missing:
+        raise PluginJarsMissingError(missing)
+    cached = [(jar, jar.sha256) for jar in jars if jar.sha256 is not None]
     sink = _StreamSink()
     with zipfile.ZipFile(sink, "w", zipfile.ZIP_STORED) as zf:
-        for name, sha256 in cached:
+        for jar, sha256 in cached:
             # Closed explicitly: ``async for`` does not forward a close, so a
             # download closed while a jar is open would otherwise leave that
             # blob's stream — and its store client — to the garbage collector.
             blob = cast("AsyncGenerator[bytes, None]", cache.open(sha256))
-            async with aclosing(blob):
-                with zf.open(name, "w") as entry:
-                    async for chunk in blob:
-                        entry.write(chunk)
-                        yield sink.drain()
+            try:
+                async with aclosing(blob):
+                    with zf.open(jar.path, "w") as entry:
+                        async for chunk in blob:
+                            entry.write(chunk)
+                            yield sink.drain()
+            except PluginCacheBlobNotFoundError as exc:
+                raise PluginJarsMissingError([jar.plugin]) from exc
         for name, data in extra:
             with zf.open(name, "w") as entry:
                 entry.write(data)
