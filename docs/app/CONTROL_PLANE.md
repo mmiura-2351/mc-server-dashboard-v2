@@ -136,11 +136,12 @@ envelope carries a `correlation_id` and a timestamp.
 - An unsolicited event has a fresh `correlation_id`, which the API neither reads
   nor logs.
 
-For a failed command, no id is in both logs. The API's lines carry the
-`correlation_id` of the HTTP request behind it, if any, which is a different id,
-and the Worker's carry the `command_id`. So follow the command across the two by
-server id and time. The API logs a `command_id` only for a command or a result it
-drops, and for a command whose result it does not wait for.
+Do not count on one id to be in both logs for a failed command. The API's lines
+carry the `correlation_id` of the HTTP request behind it, if any, which is a
+different id, and the Worker's carry the `command_id`. So follow the command
+across the two by server id and time. The API's log holds a `command_id` in some
+cases, such as a command or a result it drops, or the traceback of a stop that
+timed out.
 
 ```
 WorkerMessage{correlation_id, emitted_at, oneof: Register | CommandResult | Event}

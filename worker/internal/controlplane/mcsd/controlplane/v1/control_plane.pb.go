@@ -703,10 +703,10 @@ func (LogStream) EnumDescriptor() ([]byte, []int) {
 // Exactly one payload field is set.
 type WorkerMessage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// correlation_id ties a flow together end to end (REQUIREMENTS.md NFR-OBS-1).
+	// correlation_id pairs a message with its answer (CONTROL_PLANE.md Section 3).
 	// For a command_result it MUST equal the originating ApiCommand.command_id so
 	// the API can match a result to its command. For unsolicited events it is a
-	// fresh id the API can log and trace.
+	// fresh id, which the API neither reads nor logs.
 	CorrelationId string `protobuf:"bytes,1,opt,name=correlation_id,json=correlationId,proto3" json:"correlation_id,omitempty"`
 	// emitted_at is the Worker's clock reading when the message was produced.
 	EmittedAt *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=emitted_at,json=emittedAt,proto3" json:"emitted_at,omitempty"`
@@ -827,9 +827,9 @@ func (*WorkerMessage_Event) isWorkerMessage_Payload() {}
 // Exactly one payload field is set.
 type ApiMessage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// correlation_id traces the flow (REQUIREMENTS.md NFR-OBS-1). For a command it
-	// is the same value as the command's command_id; for register_ack it echoes
-	// the Register message's correlation_id.
+	// correlation_id pairs a message with its answer (CONTROL_PLANE.md Section 3).
+	// For a command it is the same value as the command's command_id; for
+	// register_ack it echoes the Register message's correlation_id.
 	CorrelationId string `protobuf:"bytes,1,opt,name=correlation_id,json=correlationId,proto3" json:"correlation_id,omitempty"`
 	// sent_at is the API's clock reading when the message was produced.
 	SentAt *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=sent_at,json=sentAt,proto3" json:"sent_at,omitempty"`
