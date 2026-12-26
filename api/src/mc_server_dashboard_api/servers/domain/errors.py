@@ -296,9 +296,10 @@ class ServerDeleteIncompleteError(ServerError):
 class StoreNotOwnedError(ServerError):
     """The store's owner marker does not name this database's installation.
 
-    Raised by an operator command's destructive pass, which deletes
-    only while the marker (STORAGE.md Section 4.3) names the installation of the
-    database it was pointed at. The message is the marker check's refusal.
+    Raised by an operator command's pass that deletes or condemns what the store does
+    not hold: it runs only while the marker (STORAGE.md Section 4.3) names the
+    installation of the database it was pointed at. The message is the marker check's
+    refusal.
     """
 
 

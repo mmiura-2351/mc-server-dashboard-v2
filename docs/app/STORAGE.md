@@ -3023,8 +3023,9 @@ Reading every archive is deliberate cost: the sweep is operator-invoked only
 config knob.
 
 **Sweep exit status.** `integrity_sweep_cli` exits 0 when the pass completed, 1
-when the store could not serve an archive read (an outage, below), 2 on a bad
-argument or configuration, with one line, and 3 when the database failed or a
+when the store could not serve an archive read (an outage, below) or the owner
+marker could not be read, 2 on a bad argument or configuration or a store that is
+not this database's (below), with one line, and 3 when the database failed or a
 server's lifecycle lock was lost (DATABASE.md Section 7). The database fails when
 it refuses a connection, at the start or mid-pass, or the driver raises an error
 (SQLAlchemy `DBAPIError`, such as a dropped connection or a terminated backend).
@@ -3036,6 +3037,15 @@ logs the traceback of a 3. Any other error ends in a traceback, and Python exits
 `OSError`s the fs adapter keeps raw, a full disk for one: a refused database
 connect is an `OSError` as well, so the command tells the two apart where it
 connects, not by type.
+
+**The sweep checks whose store it reads.** A store that is not this database's
+holds none of its archives, and neither does an fs root whose mount dropped, so
+every backup would read as missing and be marked `unreadable`, which refuses its
+restore. The sweep therefore runs only while the owner marker (Section 4.3) names
+this database's installation. It checks the marker before the pass and again
+before a missing archive marks its backup, so a store that goes away mid-pass
+stops it. Either way it exits 2. A store the API did not claim (Section 4.3) is
+refused too, until it is claimed.
 
 **Dangling-row repair.** The sweep marks a row with no archive `unreadable` but
 never deletes it. `integrity_sweep_cli --delete-dangling` is the repair (issue
