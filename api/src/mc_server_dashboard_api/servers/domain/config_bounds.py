@@ -19,7 +19,8 @@ standard-library-only checks before staging:
 - a no-null rule: a JSON ``null`` is never a meaningful ``server.properties``-style
   value, so any ``null`` (at any depth) is rejected.
 
-An override sent as anything but text is kept as text (:func:`overrides_as_text`).
+An override sent as anything but text is kept as text, and trimmed
+(:func:`overrides_as_text`).
 
 Every string handed in has a UTF-8 encoding: the request rule refuses a lone
 surrogate in any request string before a route runs.
@@ -58,6 +59,9 @@ MAX_CONFIG_DEPTH = 8
 # ceiling's 7, which hold every default under 10,000,000 MiB.
 _WIDEST_MEMORY_LIMIT_DIGITS = len(str(MEMORY_LIMIT_CEILING_MB))
 
+# The server.properties key of the MOTD, whose spaces show in the server list.
+_MOTD_KEY = "motd"
+
 # The platform's own settings that are numbers. Every other key's value is text.
 _NUMBER_KEYS = frozenset(
     {MEMORY_LIMIT_CONFIG_KEY, CPU_ALLOCATION_CONFIG_KEY, SNAPSHOT_INTERVAL_CONFIG_KEY}
@@ -78,23 +82,30 @@ class ConfigNullValueError(ServerError):
 
 
 def overrides_as_text(config: dict[str, Any]) -> dict[str, Any]:
-    """``config``, with each override that is not text made its JSON text, in place.
+    """``config``, with each override that is not text made its JSON text, and each but
+    the MOTD without surrounding whitespace, in place.
 
     ``server.properties`` holds text: a boolean is ``true`` / ``false`` there, and
     ``generator-settings`` a JSON object. A browser also reads a JSON number as a
     double, which rounds a 64-bit ``level-seed``, so a client that sends the config back
     it read would change the world's seed.
+
+    The server does not trim every value: it reads ``white-list`` as off when ``true``
+    has a space after it, and takes the default for a number that has one.
     """
 
     for key, value in config.items():
-        if key not in _NUMBER_KEYS and not isinstance(value, str):
-            config[key] = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        if key in _NUMBER_KEYS:
+            continue
+        if not isinstance(value, str):
+            value = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        config[key] = value if key == _MOTD_KEY else value.strip()
     return config
 
 
 def validate_config(config: Any) -> dict[str, Any]:
     """Validate a client-supplied config blob, returning it if sound, with its
-    overrides as text (:func:`overrides_as_text`) and otherwise unchanged.
+    overrides as trimmed text (:func:`overrides_as_text`) and otherwise unchanged.
 
     Raises :class:`ConfigInvalidShapeError` when the top level is not an object,
     the structure nests beyond :data:`MAX_CONFIG_DEPTH`, or a number is not finite,

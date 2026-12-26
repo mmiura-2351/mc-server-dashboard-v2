@@ -45,6 +45,13 @@ def test_an_override_that_is_not_text_is_kept_as_its_json_text(
     }
 
 
+def test_an_override_but_the_motd_is_trimmed() -> None:
+    assert validate_config({"white-list": "true ", "motd": " hi "}) == {
+        "white-list": "true",
+        "motd": " hi ",
+    }
+
+
 def test_non_object_top_level_is_invalid_shape() -> None:
     for value in (["a"], "x", 1, None):
         with pytest.raises(ConfigInvalidShapeError):

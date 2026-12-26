@@ -1817,12 +1817,6 @@ function systemManagedConfig(
   );
 }
 
-// The server.properties key of the world seed. The server reads a whole 64-bit
-// number as the seed and hashes any other text into one. Surrounding spaces are
-// trimmed: `Long.parseLong` refuses them, so a server that does not trim the
-// seed would hash a padded number.
-const LEVEL_SEED_KEY = "level-seed";
-
 // The config keys of the dashboard's own settings, which the API takes as
 // numbers. Every other key is a server.properties override, which is text.
 const NUMBER_CONFIG_KEYS = new Set([
@@ -1876,9 +1870,7 @@ function fromRows(rows: ConfigRow[]): Record<string, unknown> {
     }
     out[trimmed] = NUMBER_CONFIG_KEYS.has(trimmed)
       ? parseNumberValue(row.value)
-      : trimmed === LEVEL_SEED_KEY
-        ? row.value.trim()
-        : row.value;
+      : row.value;
   }
   return out;
 }

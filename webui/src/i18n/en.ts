@@ -707,7 +707,7 @@ export const en = {
   "serverDetail.settings.configAdd": "Add override",
   "serverDetail.settings.configRemove": "Remove",
   "serverDetail.settings.configHint":
-    "Values are saved as the text you type. Saving a change to them while the server is stopped writes all of them into server.properties, over a different value the file holds for the same key, such as one the console's /whitelist wrote.",
+    "Values are saved as the text you type, without spaces before or after it, except in the MOTD. Saving a change to them while the server is stopped writes all of them into server.properties, over a different value the file holds for the same key, such as one the console's /whitelist wrote.",
   // Per-server memory limit. A blank field saves no limit of its own: it runs
   // under the operator's max when one is set, and with no limit otherwise,
   // whatever the operator default (that applies only at create). The

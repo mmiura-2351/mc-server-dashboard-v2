@@ -566,9 +566,11 @@ first-class `backup` schedule (Section 8), the only cadence mechanism.
 **Overrides are text** (issues #5820, #5845). Every key but `snapshot_interval_seconds`,
 `memory_limit_mb` and `cpu_millis` holds a string, as `server.properties` is text. A
 create, an update and an import store any other value as its JSON text: `true` as
-`"true"`, an object as compact JSON. What a row already holds is read as text the same
-way, and the next write of the row's `config` stores it so. So a browser, which would
-round a `level-seed` that is a JSON number above 2^53, sends back what it read.
+`"true"`, an object as compact JSON. They also trim the whitespace around every
+override but the `motd`: vanilla reads `true` with a space after it as false. What a
+row already holds is read by the same rule, and the next write of the row's `config`
+stores it so. So a browser, which would round a `level-seed` that is a JSON number
+above 2^53, sends back what it read.
 
 **`config` bounds.** Beyond the individual keys, the blob as a whole is bounded
 before it is staged: a create or an update carrying a `config` that breaks one of
