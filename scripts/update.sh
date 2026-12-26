@@ -332,11 +332,12 @@ rm -f "$HEALTH_FILE"
 # 7. Healthcheck.
 # Polled where Compose publishes the API (scripts/api_url.sh), asked on every
 # attempt: an api container that is restarting publishes no port until it is up.
+# The body decides: the API answers 200 with `ok: false` without its database.
 echo "update: waiting for API healthcheck..."
 ok=0
 for i in $(seq 1 30); do
 	if api_url="$(scripts/api_url.sh 2> /dev/null)" &&
-		curl -sf "${api_url}/api/healthz" > /dev/null 2>&1; then
+		curl -sf "${api_url}/api/healthz" 2> /dev/null | grep -q '"ok":true'; then
 		ok=1
 		break
 	fi

@@ -2577,7 +2577,7 @@ diff from a revision that has stopped running:
 | File | Means | Written |
 |---|---|---|
 | `.last-deploy-sha` | the revision the running stack was **built and started from** | as soon as `docker compose up -d` succeeds — *before* the healthcheck |
-| `.last-deploy-health` | whether that revision then passed `/api/healthz` — `ok` or `failed` | after the healthcheck resolves |
+| `.last-deploy-health` | whether that revision then answered `/api/healthz` with `ok: true` (its database reachable too) — `ok` or `failed` | after the healthcheck resolves |
 | `.last-deploy-version` | the release tag every image of that stack was built from, each with `VERSION=<tag>` | with the stamp, by a deploy with `REF=<tag>`; a deploy of `main` removes it |
 
 The version record names a release only. A deploy of `main` removes it rather

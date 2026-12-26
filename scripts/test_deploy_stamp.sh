@@ -57,6 +57,7 @@ fail_test() { echo "  FAIL: $1"; fail=$((fail + 1)); }
 #   MOCK_HEALTH_STATUS exit status of the healthcheck curl (default 0)
 #   MOCK_API_PUBLISHED what `docker compose port api 8000` prints: where the
 #                      API is published (default 127.0.0.1:8000)
+#   MOCK_HEALTH_OK     the `ok` its body reports (default true)
 #   MOCK_HEALTHZ_URL   a glob: curl answers only a URL that matches it, and
 #                      fails as on a closed port otherwise (default: any URL)
 #   MOCK_PREFLIGHT_ARGS a file the stub preflight writes its arguments to
@@ -145,7 +146,9 @@ DOCKEREOF
 #!/bin/sh
 for url; do :; done
 case "$url" in
-	${MOCK_HEALTHZ_URL:-*}) exit "${MOCK_HEALTH_STATUS:-0}" ;;
+	${MOCK_HEALTHZ_URL:-*})
+		echo "{\"ok\":${MOCK_HEALTH_OK:-true},\"database_reachable\":${MOCK_HEALTH_OK:-true}}"
+		exit "${MOCK_HEALTH_STATUS:-0}" ;;
 esac
 exit 7
 CURLEOF
@@ -633,6 +636,26 @@ done
 			make -f "$MAKEFILE" status 2>&1
 	)"
 	assert_output_contains "make status, API bound to 10.0.0.5: reads OK" "API healthcheck: OK"
+	rm -rf "$base"
+}
+
+# 15b. An API that answers 200 with `ok: false` has lost its database (#5903).
+for script in "$UPDATE_SCRIPT" "$DEPLOY_SCRIPT"; do
+	name="$(basename "$script")"
+	base="$(make_fixture)"
+	run_script "$base" "$script" MOCK_HEALTH_OK=false
+
+	if [ "$exit_code" -ne 0 ] && [ "$(health_of "$base")" = "failed" ]; then
+		ok "$name, API answers ok: false: the healthcheck fails"
+	else
+		fail_test "$name, API answers ok: false: expected a failure and 'failed', got $exit_code and '$(health_of "$base")' -- $output"
+	fi
+	rm -rf "$base"
+done
+{
+	base="$(make_fixture)"
+	MOCK_HEALTH_OK=false run_status "$base"
+	assert_output_contains "make status, API answers ok: false: reads FAIL" "API healthcheck: FAIL"
 	rm -rf "$base"
 }
 

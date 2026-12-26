@@ -345,7 +345,7 @@ echo "deploy: waiting for API healthcheck..."
 ok=0
 for i in $(seq 1 30); do
 	if api_url="$(scripts/api_url.sh 2> /dev/null)" &&
-		curl -sf "${api_url}/api/healthz" > /dev/null 2>&1; then
+		curl -sf "${api_url}/api/healthz" 2> /dev/null | grep -q '"ok":true'; then
 		ok=1
 		break
 	fi
