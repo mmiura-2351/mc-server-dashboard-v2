@@ -348,7 +348,8 @@ class S3Client(Protocol):
         object from each folder there.
 
         It costs what the level holds, not what is below it. A folder without a key is
-        left out, as a prefix scan has nothing of it.
+        left out, as a prefix scan has nothing of it. A folder's own key, which ends in
+        ``/``, counts as none, so one never stands for a folder in place of a file.
         """
         ...
 
@@ -3035,7 +3036,8 @@ async def _forget_removed_folder(client: S3Client, key: str) -> None:
 
     An outage or a kill between the last two requests leaves the empty folder. No file's
     key ends in ``/``, so the readers pass over it (:func:`_named`,
-    :func:`_holds_a_key`), and the next write of the file removes it.
+    :func:`_holds_a_key`, :meth:`S3Client.list_level`) and still see what else its
+    parent folder holds. The next write of the file removes it.
     """
 
     folder = key + "/"
@@ -3140,7 +3142,7 @@ def _named(objs: list[S3Object], prefix: str, where: str) -> list[tuple[str, S3O
     named: list[tuple[str, S3Object]] = []
     for obj in objs:
         rest = obj.key[len(prefix) :]
-        if rest.endswith("/"):
+        if obj.key.endswith("/"):
             continue
         name = unescape_key_name(rest) if _escapes(obj.key) else rest
         if name is None:
