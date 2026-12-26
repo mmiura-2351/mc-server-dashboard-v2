@@ -2783,6 +2783,7 @@ async def test_the_http_start_stop_and_drain_share_the_app_counter() -> None:
     app.state.final_snapshot_session_ends = FinalSnapshotSessionEnds()
     app.state.stop_convergence = StopConvergenceGuard()
     app.state.worker_drain_locks = WorkerDrainLocks()
+    app.state.plugin_facts = None
     app.state.settings = Settings(database=DatabaseSettings(url="postgresql://x/y"))
     app.state.listener_started_at = _NOW
     request = Request(scope={"type": "http", "app": app})

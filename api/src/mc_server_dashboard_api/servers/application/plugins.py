@@ -938,6 +938,7 @@ class InstallPlugin:
                     mc_versions=manifest.mc_versions,
                     side=side,
                     mod_sides=manifest.mod_sides,
+                    manifest_parser=manifest.parser,
                 )
                 if working_set_present(enabled=True, side=side):
                     plugin.previous = before_change(plugin, None)

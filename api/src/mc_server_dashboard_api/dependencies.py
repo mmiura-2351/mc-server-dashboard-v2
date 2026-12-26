@@ -2649,6 +2649,7 @@ def get_import_server(
         calculator=CronsimNextRunCalculator(),
         bedrock_port_range=_bedrock_port_range(request),
         cache=cache,
+        facts=request.app.state.plugin_facts,
     )
 
 
@@ -2885,6 +2886,7 @@ def get_restore_backup(
         clock=ServersSystemClock(),
         bedrock_port_range=_bedrock_port_range(request),
         public_base_url=get_settings(request).server.public_base_url or "",
+        facts=request.app.state.plugin_facts,
     )
 
 

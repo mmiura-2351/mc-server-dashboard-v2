@@ -2003,6 +2003,32 @@ class FakePluginRepository(PluginRepository):
     async def servers_with_owed_changes(self) -> set[ServerId]:
         return {p.server_id for p in self.by_id.values() if p.previous is not None}
 
+    async def servers_with_facts_not_by(self, parser: str) -> set[ServerId]:
+        return {p.server_id for p in self.by_id.values() if p.manifest_parser != parser}
+
+    async def update_manifest_facts(self, plugin: ServerPlugin) -> None:
+        row = self.by_id.get(plugin.id)
+        if (
+            row is None
+            or (row.sha256, row.checksum_sha512)
+            != (plugin.sha256, plugin.checksum_sha512)
+            or row.previous is not None
+        ):
+            return
+        self.by_id[plugin.id] = self._copy(
+            replace(
+                row,
+                mod_identifier=plugin.mod_identifier,
+                provides=plugin.provides,
+                aliases=plugin.aliases,
+                provided_versions=plugin.provided_versions,
+                dependencies=plugin.dependencies,
+                mc_versions=plugin.mc_versions,
+                mod_sides=plugin.mod_sides,
+                manifest_parser=plugin.manifest_parser,
+            )
+        )
+
     async def find_catalog_provenance_by_sha512(
         self, checksum_sha512: str
     ) -> CatalogProvenance | None:
