@@ -18,7 +18,7 @@ from mc_server_dashboard_api.identity.domain.entities import (
     REVOKED_USER,
     RefreshToken,
 )
-from mc_server_dashboard_api.identity.domain.errors import RefreshTokenReuseError
+from mc_server_dashboard_api.identity.domain.errors import InvalidRefreshTokenError
 from mc_server_dashboard_api.identity.domain.value_objects import (
     RefreshTokenId,
     RotationChainId,
@@ -132,7 +132,7 @@ async def test_revoke_one_with_a_listed_id_ends_the_session_a_refresh_extended()
     )
 
     assert revoked is True
-    with pytest.raises(RefreshTokenReuseError):
+    with pytest.raises(InvalidRefreshTokenError):
         await refresh(refresh_token=newest)
 
 
@@ -319,7 +319,7 @@ async def test_revoke_others_stolen_rotated_predecessor_rejected() -> None:
         refresh_ttl=_TTL,
         reuse_grace=grace,
     )
-    with pytest.raises(RefreshTokenReuseError):
+    with pytest.raises(InvalidRefreshTokenError):
         await refresh(refresh_token="stolen-a")
 
 
@@ -376,7 +376,7 @@ async def test_revoke_others_restamps_rotated_preserving_revoked_at() -> None:
 async def test_revoke_others_kept_sessions_rotated_predecessor_restamped() -> None:
     """The kept session C's own rotated predecessor P is re-stamped too.
 
-    So a retry with P raises RefreshTokenReuseError: closing the grace escape takes
+    So a retry with P raises InvalidRefreshTokenError: closing the grace escape takes
     priority over retries with the kept session's predecessor.
     """
     uow = FakeUnitOfWork()
@@ -416,5 +416,5 @@ async def test_revoke_others_kept_sessions_rotated_predecessor_restamped() -> No
         refresh_ttl=_TTL,
         reuse_grace=grace,
     )
-    with pytest.raises(RefreshTokenReuseError):
+    with pytest.raises(InvalidRefreshTokenError):
         await refresh(refresh_token="predecessor-p")

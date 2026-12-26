@@ -146,7 +146,7 @@ class _FakeRefreshTokenRepository(RefreshTokenRepository):
         raise NotImplementedError
 
     async def revoke_all_for_user(
-        self, user_id: UserId, *, revoked_at: dt.datetime
+        self, user_id: UserId, *, revoked_at: dt.datetime, reason: str
     ) -> None:
         raise NotImplementedError
 

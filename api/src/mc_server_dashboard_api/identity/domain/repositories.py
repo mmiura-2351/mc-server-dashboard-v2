@@ -275,17 +275,17 @@ class RefreshTokenRepository(abc.ABC):
 
     @abc.abstractmethod
     async def revoke_all_for_user(
-        self, user_id: UserId, *, revoked_at: dt.datetime
+        self, user_id: UserId, *, revoked_at: dt.datetime, reason: str
     ) -> None:
-        """Revoke every still-active token of ``user_id`` (family revoke).
+        """Revoke every still-active token of ``user_id``.
 
         Takes the user's session lock first, so the revocation also covers a
         successor that a concurrent rotation is minting.
 
-        Stamps ``revoked_reason = 'family'``, so none of the revoked tokens is
+        Stamps ``reason`` (a ``REVOKED_*`` code), so none of the revoked tokens is
         graceable in the reuse window. Already-revoked ``'rotated'`` predecessors
-        are re-stamped to ``'family'`` too, keeping their ``revoked_at``, so the
-        grace no longer covers them either.
+        are re-stamped to it too, keeping their ``revoked_at``, so the grace no longer
+        covers them either.
         """
 
     @abc.abstractmethod

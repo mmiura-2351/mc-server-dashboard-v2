@@ -13,18 +13,20 @@ server stores only token hashes, so it cannot hand back the successor it already
 issued. Outside the window it is treated as theft: *all* of that user's
 still-active tokens (the token family) are revoked and the request rejected.
 
-The grace applies **only** to a token revoked by *rotation*. One revoked by a
-*family* revoke (the theft response, a password change, a deactivation), by
-*logout* or by the user is never graced, however recent the revocation: with the
-grace keyed on ``revoked_at`` recency alone, an attacker could re-present the
-successor a family revoke had just ended and get a new pair. A token that was
-rotated before the revoke is covered too, because the revoke re-stamps it.
+Both the grace and the theft response apply **only** to a token revoked by
+*rotation*. One revoked for another cause (the theft response, a password change, a
+deactivation, a logout, a session revoke, a superseded cookie) is rejected as an
+unknown one is, however recent the revocation, and revokes nothing. Its session was
+ended on purpose, and a device left open goes on presenting it; taking that for theft
+would end the sessions begun since. Gracing it would let an attacker re-present the
+successor a revocation had just ended and get a new pair. A token that was rotated
+before such a revocation is covered too, because the revocation re-stamps it.
 
 The presented token is read under its owner's session lock, so a rotation
 serializes with a logout and with every bulk revocation of the user's sessions: a
-rotation that waited for one reads the token as revoked and takes the theft path
-above, and a revocation that waited for a rotation revokes the successor it
-minted. A both-transports request also locks the cookie token's owner, in the
+rotation that waited for one reads the token as revoked and is rejected, and a
+revocation that waited for a rotation revokes the successor it minted. A
+both-transports request also locks the cookie token's owner, in the
 repository's lock order, and ends the superseded cookie's session as logout does.
 """
 
@@ -37,6 +39,7 @@ from mc_server_dashboard_api.identity.application.issue_tokens import issue_toke
 from mc_server_dashboard_api.identity.application.token_pair import TokenPair
 from mc_server_dashboard_api.identity.domain.clock import Clock
 from mc_server_dashboard_api.identity.domain.entities import (
+    REVOKED_FAMILY,
     REVOKED_ROTATED,
     REVOKED_SUPERSEDED,
     RefreshToken,
@@ -79,22 +82,21 @@ class RefreshSession:
             stored = locked.get(token_hash)
             if stored is None or stored.expires_at <= now:
                 raise InvalidRefreshTokenError
-            if stored.revoked_reason == REVOKED_SUPERSEDED:
-                # Retired because the body token won precedence on a
-                # both-transports request: no client holds it, so re-presenting it
-                # is NOT evidence of theft and must NOT trip the family
-                # revocation, which would log its user out everywhere.
+            if (
+                stored.revoked_at is not None
+                and stored.revoked_reason != REVOKED_ROTATED
+            ):
+                # Its session was ended on purpose, so re-presenting it is no sign
+                # of theft and must not end the user's other sessions.
                 raise InvalidRefreshTokenError
-            if stored.revoked_at is not None and not (
-                stored.revoked_reason == REVOKED_ROTATED
-                and now - stored.revoked_at <= self.reuse_grace
+            if (
+                stored.revoked_at is not None
+                and now - stored.revoked_at > self.reuse_grace
             ):
                 # Not a concurrent refresh: a rotated token re-presented past the
-                # window, or one revoked for another cause re-presented at any
-                # time. Treat it as theft and revoke the whole family. Re-revoking
-                # an already-dead family is a no-op.
+                # window. Treat it as theft and revoke the whole family.
                 await self.uow.refresh_tokens.revoke_all_for_user(
-                    stored.user_id, revoked_at=now
+                    stored.user_id, revoked_at=now, reason=REVOKED_FAMILY
                 )
                 await self.uow.commit()
                 # Distinguishable from a plain bad token so the route can record

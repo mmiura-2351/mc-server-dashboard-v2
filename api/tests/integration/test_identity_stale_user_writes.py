@@ -57,7 +57,7 @@ from mc_server_dashboard_api.identity.domain.errors import (
 )
 from mc_server_dashboard_api.identity.domain.password_policy import PasswordPolicy
 from mc_server_dashboard_api.identity.domain.value_objects import UserId, Username
-from tests.identity.fakes import FakeClock, StubHasher, make_user
+from tests.identity.fakes import FakeClock, FakeTokenService, StubHasher, make_user
 from tests.integration.migrate import downgrade_base, upgrade_head
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
@@ -135,7 +135,12 @@ def _policy() -> PasswordPolicy:
 
 def _change_password(uow: SqlAlchemyUnitOfWork) -> ChangePassword:
     return ChangePassword(
-        uow=uow, hasher=StubHasher(), clock=FakeClock(_NOW), policy=_policy()
+        uow=uow,
+        hasher=StubHasher(),
+        clock=FakeClock(_NOW),
+        policy=_policy(),
+        tokens=FakeTokenService(),
+        refresh_ttl=dt.timedelta(days=14),
     )
 
 

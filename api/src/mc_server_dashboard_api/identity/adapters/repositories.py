@@ -37,7 +37,6 @@ from mc_server_dashboard_api.identity.adapters.models import (
     UserModel,
 )
 from mc_server_dashboard_api.identity.domain.entities import (
-    REVOKED_FAMILY,
     REVOKED_ROTATED,
     RefreshToken,
     User,
@@ -395,7 +394,7 @@ class SqlAlchemyRefreshTokenRepository(RefreshTokenRepository):
         )
 
     async def revoke_all_for_user(
-        self, user_id: UserId, *, revoked_at: dt.datetime
+        self, user_id: UserId, *, revoked_at: dt.datetime, reason: str
     ) -> None:
         await self._lock_sessions([user_id.value])
         stmt = (
@@ -407,7 +406,7 @@ class SqlAlchemyRefreshTokenRepository(RefreshTokenRepository):
             )
             .values(
                 revoked_at=func.coalesce(RefreshTokenModel.revoked_at, revoked_at),
-                revoked_reason=REVOKED_FAMILY,
+                revoked_reason=reason,
             )
         )
         await self._session.execute(stmt)

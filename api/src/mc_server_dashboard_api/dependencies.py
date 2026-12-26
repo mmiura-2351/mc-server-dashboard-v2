@@ -1041,11 +1041,14 @@ def get_change_password(request: Request) -> ChangePassword:
 
     settings = get_settings(request)
     session_factory = create_session_factory(get_engine(request))
+    clock = SystemClock()
     return ChangePassword(
         uow=SqlAlchemyUnitOfWork(session_factory),
         hasher=_build_password_hasher(settings.auth.password),
-        clock=SystemClock(),
+        clock=clock,
         policy=_build_password_policy(settings.auth.password),
+        tokens=_build_token_service(settings.auth.token, clock),
+        refresh_ttl=dt.timedelta(seconds=settings.auth.token.refresh_ttl_seconds),
     )
 
 

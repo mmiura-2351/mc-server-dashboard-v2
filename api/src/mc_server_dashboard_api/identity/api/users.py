@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from mc_server_dashboard_api.audit.domain import operations as ops
 from mc_server_dashboard_api.audit.domain.events import AuditEvent, Outcome
 from mc_server_dashboard_api.audit.domain.recorder import AuditRecorder
+from mc_server_dashboard_api.config import Settings
 from mc_server_dashboard_api.dependencies import (
     get_audit_recorder,
     get_change_password,
@@ -27,11 +28,13 @@ from mc_server_dashboard_api.dependencies import (
     get_register_user,
     get_revoke_other_sessions,
     get_revoke_session,
+    get_settings,
     get_update_profile,
 )
 from mc_server_dashboard_api.http_body_limit import RequestBodyLimitRoute
 from mc_server_dashboard_api.http_datetime import UtcDatetime
 from mc_server_dashboard_api.http_problem import ProblemException, problem
+from mc_server_dashboard_api.identity.api.auth import set_refresh_cookie
 from mc_server_dashboard_api.identity.api.problems import password_hasher_unavailable
 from mc_server_dashboard_api.identity.application.change_password import ChangePassword
 from mc_server_dashboard_api.identity.application.delete_account import DeleteAccount
@@ -205,12 +208,14 @@ async def change_password(
     user: Annotated[User, Depends(get_current_user)],
     use_case: Annotated[ChangePassword, Depends(get_change_password)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> Response:
     # A wrong current password is the same uniform 401 login returns. An
     # outstanding access token stays valid until its short TTL ends; the use case
-    # revokes every refresh token so sessions cannot be renewed.
+    # revokes every refresh token so sessions cannot be renewed, and starts a new
+    # session for this client.
     try:
-        await use_case(
+        pair = await use_case(
             user_id=user.id,
             current_password=body.current_password,
             new_password=body.new_password,
@@ -232,9 +237,13 @@ async def change_password(
             target_id=user.id.value,
         )
     )
-    # No ``Cache-Control``: a response to PUT is not cacheable (RFC 9110 Section
-    # 9.3.4), so the header would guard nothing.
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    # The refresh cookie is a credential, as on a login, so no cache may keep the
+    # response.
+    response = Response(
+        status_code=status.HTTP_204_NO_CONTENT, headers={"Cache-Control": "no-store"}
+    )
+    set_refresh_cookie(response, pair.refresh_token, settings.auth.token)
+    return response
 
 
 @router.patch("/users/me")

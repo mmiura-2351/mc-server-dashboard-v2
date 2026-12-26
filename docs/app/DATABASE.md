@@ -254,7 +254,7 @@ revocation/expiry record.
 | `issued_at` | timestamptz | |
 | `expires_at` | timestamptz | |
 | `revoked_at` | timestamptz nullable | set on logout; non-null ⇒ invalid |
-| `revoked_reason` | text nullable | why revoked (`rotated` / `family` / `logout` / `user_revoked` / `superseded`); null exactly when `revoked_at` is null. **No CHECK constraint** — unlike other enum-like columns (Section 2), this column is a plain `text` validated in application code, a bare `String` column. The null-exactly-when pairing is an application invariant, not a DB constraint |
+| `revoked_reason` | text nullable | why revoked (`rotated` / `family` (the theft response) / `password_change` / `deactivated` / `logout` / `user_revoked` / `superseded`; a password change or a deactivation before issue #5705 is `family` too); null exactly when `revoked_at` is null. **No CHECK constraint** — unlike other enum-like columns (Section 2), this column is a plain `text` validated in application code, a bare `String` column. The null-exactly-when pairing is an application invariant, not a DB constraint |
 
 Constraints: `UNIQUE(token_hash)`. Index on `(user_id)` for "revoke all sessions",
 and an index on `(chain_id)` for logout and the session endpoints. A token is
@@ -307,11 +307,11 @@ Rotations inherit the legacy chain, so the coupling lasts until the user's legac
 sessions end and they sign in afresh; sessions started after the upgrade have
 chains of their own.
 
-`revoked_reason` records the *cause* so the refresh-token reuse grace window
-(AUTH_API.md Section 4) can grace only a `rotated` predecessor (a legitimate
-concurrent refresh / lost-response retry): a `family`- or `logout`-revoked token
-is never re-issued, so an attacker cannot escape a family revoke by re-presenting
-a just-revoked successor inside the window.
+`revoked_reason` records the *cause* so that a refresh (AUTH_API.md Section 4) can
+grace, or past the grace window take for theft, only a `rotated` predecessor. A
+token revoked for any other cause is refused and revokes nothing. It is never
+re-issued, so an attacker cannot escape a revocation by re-presenting a
+just-revoked successor inside the window.
 
 ---
 
