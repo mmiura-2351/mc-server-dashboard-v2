@@ -220,9 +220,9 @@ type CommandResult struct {
 	TransferFailureReason TransferFailureReason
 }
 
-// FileListing is a directory listing returned by a ListFiles command. Truncated
-// is set when the directory held more entries than the per-listing cap and
-// Entries was clipped to that cap.
+// FileListing is a directory listing returned by a ListFiles command. Entries is
+// sorted by name. Truncated is set when the directory held more entries than the
+// per-listing cap and Entries was clipped to the first of them.
 type FileListing struct {
 	Entries   []FileEntry
 	Truncated bool

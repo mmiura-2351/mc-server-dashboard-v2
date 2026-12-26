@@ -53,6 +53,7 @@ import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
 import { whileSessionLasts } from "../auth/sessionEnd.ts";
 import { ActionButton } from "../components/ActionControl.tsx";
+import { FieldError, fieldErrorProps } from "../components/FieldError.tsx";
 import { isComposing } from "../components/isComposing.ts";
 import { getToastZone, Modal, topmostDialog } from "../components/Modal.tsx";
 import { clampPopoverOffset, VIEWPORT_MARGIN } from "../components/Popover.tsx";
@@ -4499,6 +4500,8 @@ function PromptDialog({
   onClose: () => void;
 }) {
   const hintId = useId();
+  const errorId = useId();
+  const errorProps = fieldErrorProps(error !== undefined && errorId);
   return (
     <Modal
       open
@@ -4525,14 +4528,19 @@ function PromptDialog({
         <input
           type="text"
           value={value}
-          aria-describedby={hint === undefined ? undefined : hintId}
+          {...errorProps}
+          aria-describedby={
+            [errorProps["aria-describedby"], hint !== undefined && hintId]
+              .filter(Boolean)
+              .join(" ") || undefined
+          }
           onChange={(e) => onChange(e.target.value)}
         />
       </label>
       {error !== undefined && (
-        <p className="field-error" role="alert">
+        <FieldError id={errorId} as="p">
           {error}
-        </p>
+        </FieldError>
       )}
       {hint !== undefined && (
         <p className="field-hint" id={hintId}>

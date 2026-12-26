@@ -12,7 +12,7 @@ import {
   useState,
 } from "react";
 import { onSessionEnd } from "../auth/sessionEnd.ts";
-import { t } from "../i18n/index.ts";
+import { getLanguage, type Language, t } from "../i18n/index.ts";
 import { isFocusVisible } from "./focusVisible.ts";
 import { isComposing } from "./isComposing.ts";
 import { setToastZone, topmostDialog } from "./Modal.tsx";
@@ -25,6 +25,8 @@ export type ToastVariant = "success" | "error";
 interface Toast {
   id: number;
   message: string;
+  // The UI language the message is in: it stays so when the user switches.
+  language: Language;
   // The API's own words under the message, such as which archive member was
   // refused: fixed English text, shown as it is and never translated.
   detail: string | undefined;
@@ -197,6 +199,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       // A new toast takes its raise's number as its id: unique, where two
       // raises in one millisecond share a timestamp.
       const id = raisedAt;
+      const language = getLanguage();
       setStack((prev) => {
         const same =
           variant === "error"
@@ -226,7 +229,16 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         return {
           toasts: [
             ...kept,
-            { id, message, detail, variant, scope, count: 1, raisedAt },
+            {
+              id,
+              message,
+              language,
+              detail,
+              variant,
+              scope,
+              count: 1,
+              raisedAt,
+            },
           ],
           dropped: prev.dropped + (droppedError ? 1 : 0),
         };
@@ -392,7 +404,7 @@ function ToastItem({
       role={isError ? "alert" : "status"}
       className={`toast ${toast.variant}`}
     >
-      <span id={messageId} className="toast-message">
+      <span id={messageId} className="toast-message" lang={toast.language}>
         {toast.message}
         {toast.detail !== undefined && (
           <span className="toast-detail" lang="en">

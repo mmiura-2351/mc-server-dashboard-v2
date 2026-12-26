@@ -1,12 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { useReducer, useState } from "react";
+import { useId, useReducer, useState } from "react";
 import { ApiError, api } from "../api/client.ts";
 import { attachmentsKeys, groupsKeys } from "../api/communityQueryKeys.ts";
 import { MAX_NAME_LENGTH, nameFits } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
 import { ActionButton } from "../components/ActionControl.tsx";
+import {
+  FieldError,
+  type FormError,
+  fieldErrorProps,
+} from "../components/FieldError.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { SimpleConfirmDialog } from "../components/SimpleConfirmDialog.tsx";
 import { useToast } from "../components/Toast.tsx";
@@ -62,6 +67,21 @@ function groupErrorMessage(error: unknown): TranslationKey {
   }
   return "communitySettings.groups.error";
 }
+
+// A group's name refusal is about its name; any other is about no field.
+function groupNameError(error: unknown): FormError<"name"> {
+  return {
+    message: t(groupErrorMessage(error)),
+    fields:
+      error instanceof ApiError &&
+      (error.reason === "group_name_exists" ||
+        error.reason === "invalid_group_name")
+        ? ["name"]
+        : [],
+  };
+}
+
+type PlayerError = FormError<"username" | "uuid">;
 
 // The names a Java Edition account can have. Any other name is answered
 // "not found" without a request, which also keeps a name such as `..` out of
@@ -593,15 +613,15 @@ type PlayerForm = {
   // The UUID the last lookup filled in: editing the username clears it, so
   // Add gets a looked-up pair or a typed one, never a mix. A typed UUID stays.
   lookedUpUuid: string | null;
-  error: string | null;
+  error: PlayerError | null;
 };
 
 type PlayerFormAction =
   | { type: "editUsername"; value: string }
   | { type: "editUuid"; value: string }
   | { type: "lookedUp"; name: string; player: PlayerResponse }
-  | { type: "lookUpFailed"; name: string; error: string }
-  | { type: "error"; error: string | null }
+  | { type: "lookUpFailed"; name: string; error: PlayerError }
+  | { type: "error"; error: PlayerError | null }
   | { type: "added" };
 
 const EMPTY_PLAYER_FORM: PlayerForm = {
@@ -663,6 +683,7 @@ function AddPlayerForm({
     playerFormReducer,
     EMPTY_PLAYER_FORM,
   );
+  const errorId = useId();
 
   const lookUp = useMutation({
     mutationFn: (name: string) =>
@@ -680,7 +701,13 @@ function AddPlayerForm({
       dispatch({
         type: "lookUpFailed",
         name,
-        error: t(groupErrorMessage(err)),
+        error: {
+          message: t(groupErrorMessage(err)),
+          fields:
+            err instanceof ApiError && err.reason === "player_not_found"
+              ? ["username"]
+              : [],
+        },
       });
     },
   });
@@ -707,7 +734,16 @@ function AddPlayerForm({
       if (onForbidden(err) || onGone(err)) {
         return;
       }
-      dispatch({ type: "error", error: t(groupErrorMessage(err)) });
+      dispatch({
+        type: "error",
+        error: {
+          message: t(groupErrorMessage(err)),
+          fields:
+            err instanceof ApiError && err.reason === "invalid_player"
+              ? ["username", "uuid"]
+              : [],
+        },
+      });
     },
   });
 
@@ -716,7 +752,10 @@ function AddPlayerForm({
     if (!JAVA_NAME.test(trimmedName)) {
       dispatch({
         type: "error",
-        error: t("communitySettings.groups.errPlayerNotFound"),
+        error: {
+          message: t("communitySettings.groups.errPlayerNotFound"),
+          fields: ["username"],
+        },
       });
       return;
     }
@@ -730,7 +769,13 @@ function AddPlayerForm({
     if (trimmedUuid.length === 0 || trimmedName.length === 0) {
       dispatch({
         type: "error",
-        error: t("communitySettings.groups.playerFieldsEmpty"),
+        error: {
+          message: t("communitySettings.groups.playerFieldsEmpty"),
+          fields: [
+            ...(trimmedName.length === 0 ? (["username"] as const) : []),
+            ...(trimmedUuid.length === 0 ? (["uuid"] as const) : []),
+          ],
+        },
       });
       return;
     }
@@ -744,6 +789,8 @@ function AddPlayerForm({
         {t("communitySettings.groups.usernameLabel")}
         <input
           type="text"
+          aria-required
+          {...fieldErrorProps(error?.fields.includes("username") && errorId)}
           value={username}
           placeholder={t("communitySettings.groups.usernamePlaceholder")}
           onChange={(e) =>
@@ -763,6 +810,8 @@ function AddPlayerForm({
         {t("communitySettings.groups.uuidLabel")}
         <input
           type="text"
+          aria-required
+          {...fieldErrorProps(error?.fields.includes("uuid") && errorId)}
           value={uuid}
           placeholder={t("communitySettings.groups.uuidPlaceholder")}
           onChange={(e) =>
@@ -778,7 +827,7 @@ function AddPlayerForm({
       >
         {t("communitySettings.groups.addPlayer")}
       </ActionButton>
-      {error !== null && <span className="field-error">{error}</span>}
+      {error !== null && <FieldError id={errorId}>{error.message}</FieldError>}
     </div>
   );
 }
@@ -797,7 +846,8 @@ function CreateGroupDialog({
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
   const [kind, setKind] = useState("op");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<FormError<"name"> | null>(null);
+  const errorId = useId();
 
   const close = () => {
     setName("");
@@ -824,18 +874,24 @@ function CreateGroupDialog({
         close();
         return;
       }
-      setError(t(groupErrorMessage(err)));
+      setError(groupNameError(err));
     },
   });
 
   const submit = () => {
     const trimmed = name.trim();
     if (trimmed.length === 0) {
-      setError(t("communitySettings.groups.nameEmpty"));
+      setError({
+        message: t("communitySettings.groups.nameEmpty"),
+        fields: ["name"],
+      });
       return;
     }
     if (!nameFits(trimmed)) {
-      setError(t("common.nameTooLong", { max: MAX_NAME_LENGTH }));
+      setError({
+        message: t("common.nameTooLong", { max: MAX_NAME_LENGTH }),
+        fields: ["name"],
+      });
       return;
     }
     setError(null);
@@ -867,6 +923,8 @@ function CreateGroupDialog({
         {t("communitySettings.groups.nameLabel")}
         <input
           type="text"
+          aria-required
+          {...fieldErrorProps(error?.fields.includes("name") && errorId)}
           value={name}
           placeholder={t("communitySettings.groups.namePlaceholder")}
           onChange={(e) => setName(e.target.value)}
@@ -881,7 +939,7 @@ function CreateGroupDialog({
           </option>
         </select>
       </label>
-      {error !== null && <span className="field-error">{error}</span>}
+      {error !== null && <FieldError id={errorId}>{error.message}</FieldError>}
     </Modal>
   );
 }
@@ -900,7 +958,8 @@ function RenameGroupDialog({
   const onGone = useOnGroupGone(communityId);
   const queryClient = useQueryClient();
   const [name, setName] = useState(group.name);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<FormError<"name"> | null>(null);
+  const errorId = useId();
 
   const rename = useMutation({
     mutationFn: (newName: string) =>
@@ -921,18 +980,24 @@ function RenameGroupDialog({
         onClose();
         return;
       }
-      setError(t(groupErrorMessage(err)));
+      setError(groupNameError(err));
     },
   });
 
   const submit = () => {
     const trimmed = name.trim();
     if (trimmed.length === 0) {
-      setError(t("communitySettings.groups.nameEmpty"));
+      setError({
+        message: t("communitySettings.groups.nameEmpty"),
+        fields: ["name"],
+      });
       return;
     }
     if (!nameFits(trimmed)) {
-      setError(t("common.nameTooLong", { max: MAX_NAME_LENGTH }));
+      setError({
+        message: t("common.nameTooLong", { max: MAX_NAME_LENGTH }),
+        fields: ["name"],
+      });
       return;
     }
     setError(null);
@@ -964,12 +1029,14 @@ function RenameGroupDialog({
         {t("communitySettings.groups.nameLabel")}
         <input
           type="text"
+          aria-required
+          {...fieldErrorProps(error?.fields.includes("name") && errorId)}
           value={name}
           placeholder={t("communitySettings.groups.namePlaceholder")}
           onChange={(e) => setName(e.target.value)}
         />
       </label>
-      {error !== null && <span className="field-error">{error}</span>}
+      {error !== null && <FieldError id={errorId}>{error.message}</FieldError>}
     </Modal>
   );
 }

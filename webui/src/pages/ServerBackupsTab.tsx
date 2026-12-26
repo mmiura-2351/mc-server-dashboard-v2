@@ -33,6 +33,11 @@ import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
 import { ActionButton } from "../components/ActionControl.tsx";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
+import {
+  FieldError,
+  type FormError,
+  fieldErrorProps,
+} from "../components/FieldError.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { ResizableTable } from "../components/ResizableColumns.tsx";
 import { useToast } from "../components/Toast.tsx";
@@ -694,7 +699,10 @@ function RetentionEditor({
   const [daily, setDaily] = useState(initial.daily);
   const [weekly, setWeekly] = useState(initial.weekly);
   const [monthly, setMonthly] = useState(initial.monthly);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<FormError<
+    "keepLast" | "daily" | "weekly" | "monthly"
+  > | null>(null);
+  const errorId = useId();
 
   const retentionPath = apiPath(
     "/api/communities/{community_id}/servers/{server_id}/backups/retention",
@@ -719,7 +727,7 @@ function RetentionEditor({
 
   const onMutationError = (err: unknown) => {
     if (err instanceof ApiError && err.reason === "invalid_retention_policy") {
-      setError(t("backups.retention.error.invalid"));
+      setError({ message: t("backups.retention.error.invalid"), fields: [] });
       return;
     }
     onError(err);
@@ -765,9 +773,12 @@ function RetentionEditor({
         n < 1 ||
         n > MAX_RETENTION_COUNT
       ) {
-        setError(
-          t("backups.retention.error.keepLast", { max: MAX_RETENTION_COUNT }),
-        );
+        setError({
+          message: t("backups.retention.error.keepLast", {
+            max: MAX_RETENTION_COUNT,
+          }),
+          fields: ["keepLast"],
+        });
         return;
       }
       save.mutate({ keep_last: n });
@@ -777,9 +788,18 @@ function RetentionEditor({
     const w = tierValue(weekly);
     const m = tierValue(monthly);
     if (d === null || w === null || m === null || d + w + m === 0) {
-      setError(
-        t("backups.retention.error.tiered", { max: MAX_RETENTION_COUNT }),
-      );
+      // With every count valid, what is wrong is that they are all 0.
+      const allZero = d !== null && w !== null && m !== null;
+      setError({
+        message: t("backups.retention.error.tiered", {
+          max: MAX_RETENTION_COUNT,
+        }),
+        fields: [
+          ...(allZero || d === null ? (["daily"] as const) : []),
+          ...(allZero || w === null ? (["weekly"] as const) : []),
+          ...(allZero || m === null ? (["monthly"] as const) : []),
+        ],
+      });
       return;
     }
     save.mutate({ daily: d, weekly: w, monthly: m });
@@ -819,6 +839,8 @@ function RetentionEditor({
             min={1}
             max={MAX_RETENTION_COUNT}
             aria-label={t("backups.retention.keepLastLabel")}
+            aria-required
+            {...fieldErrorProps(error?.fields.includes("keepLast") && errorId)}
             value={keepLast}
             onChange={(e) => setKeepLast(e.target.value)}
           />
@@ -834,6 +856,7 @@ function RetentionEditor({
               min={0}
               max={MAX_RETENTION_COUNT}
               aria-label={t("backups.retention.dailyLabel")}
+              {...fieldErrorProps(error?.fields.includes("daily") && errorId)}
               value={daily}
               onChange={(e) => setDaily(e.target.value)}
             />
@@ -845,6 +868,7 @@ function RetentionEditor({
               min={0}
               max={MAX_RETENTION_COUNT}
               aria-label={t("backups.retention.weeklyLabel")}
+              {...fieldErrorProps(error?.fields.includes("weekly") && errorId)}
               value={weekly}
               onChange={(e) => setWeekly(e.target.value)}
             />
@@ -856,6 +880,7 @@ function RetentionEditor({
               min={0}
               max={MAX_RETENTION_COUNT}
               aria-label={t("backups.retention.monthlyLabel")}
+              {...fieldErrorProps(error?.fields.includes("monthly") && errorId)}
               value={monthly}
               onChange={(e) => setMonthly(e.target.value)}
             />
@@ -882,7 +907,12 @@ function RetentionEditor({
         )}
       </p>
       {error !== null && (
-        <span className="field-error backups-retention-error">{error}</span>
+        <FieldError
+          id={errorId}
+          className="field-error backups-retention-error"
+        >
+          {error.message}
+        </FieldError>
       )}
     </div>
   );

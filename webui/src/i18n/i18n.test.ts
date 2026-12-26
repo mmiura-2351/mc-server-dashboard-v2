@@ -137,6 +137,18 @@ describe("language detection and override", () => {
     unsubscribe();
   });
 
+  it("the page declares the UI language, on boot and after a switch", () => {
+    localStorage.setItem("mcsd.lang", "ja");
+    initLanguage();
+    expect(document.documentElement.lang).toBe("ja");
+
+    setLanguage("en");
+    expect(document.documentElement.lang).toBe("en");
+
+    setLanguage("ja");
+    expect(document.documentElement.lang).toBe("ja");
+  });
+
   it("setLanguage to the current language is a no-op (no notify)", () => {
     const notified = vi.fn();
     const unsubscribe = subscribeLanguage(notified);

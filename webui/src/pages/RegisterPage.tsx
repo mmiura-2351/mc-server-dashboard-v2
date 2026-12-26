@@ -6,6 +6,7 @@ import { fieldErrorsFromValidation } from "../api/validationErrors.ts";
 import { useSession } from "../auth/SessionProvider.tsx";
 import { accessTokenFromBody } from "../auth/session.ts";
 import { ActionButton } from "../components/ActionControl.tsx";
+import { FieldError, fieldErrorProps } from "../components/FieldError.tsx";
 import { PasswordInput } from "../components/PasswordInput.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { type TranslationKey, t } from "../i18n/index.ts";
@@ -192,11 +193,14 @@ export function RegisterPage() {
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             required
+            {...fieldErrorProps(
+              errors.username !== undefined && "register-username-error",
+            )}
           />
           {errors.username !== undefined ? (
-            <div className="error" role="alert">
+            <FieldError id="register-username-error" as="div" className="error">
               {errors.username}
-            </div>
+            </FieldError>
           ) : null}
         </div>
         <div className="field">
@@ -209,11 +213,14 @@ export function RegisterPage() {
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             required
+            {...fieldErrorProps(
+              errors.email !== undefined && "register-email-error",
+            )}
           />
           {errors.email !== undefined ? (
-            <div className="error" role="alert">
+            <FieldError id="register-email-error" as="div" className="error">
               {errors.email}
-            </div>
+            </FieldError>
           ) : null}
         </div>
         <div className="field">
@@ -225,12 +232,15 @@ export function RegisterPage() {
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
+            {...fieldErrorProps(
+              errors.password !== undefined && "register-password-error",
+            )}
           />
           <div className="hint">{t("register.passwordHint")}</div>
           {errors.password !== undefined ? (
-            <div className="error" role="alert">
+            <FieldError id="register-password-error" as="div" className="error">
               {errors.password}
-            </div>
+            </FieldError>
           ) : null}
         </div>
         <div className="field">

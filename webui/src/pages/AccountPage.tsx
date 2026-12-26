@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useId, useState } from "react";
 import { ApiError, api } from "../api/client.ts";
 import { trimAsApi } from "../api/limits.ts";
 import type { components } from "../api/schema";
@@ -7,6 +7,11 @@ import { useSession } from "../auth/SessionProvider.tsx";
 import { useCurrentUser } from "../auth/useCurrentUser.ts";
 import { ActionButton } from "../components/ActionControl.tsx";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
+import {
+  FieldError,
+  type FormError,
+  fieldErrorProps,
+} from "../components/FieldError.tsx";
 import { PasswordInput } from "../components/PasswordInput.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { type TranslationKey, t } from "../i18n/index.ts";
@@ -25,6 +30,38 @@ function errorMessage(error: unknown): string {
     }
   }
   return t("account.error.generic");
+}
+
+// The field a refusal is about. Any other refusal is about none.
+const PROFILE_REASON_FIELD: Record<string, "username" | "email"> = {
+  username_taken: "username",
+  invalid_username: "username",
+  email_taken: "email",
+  invalid_email: "email",
+};
+const PASSWORD_REASON_FIELD: Record<string, "current" | "next"> = {
+  invalid_credentials: "current",
+  too_short: "next",
+  too_long: "next",
+  too_long_for_bcrypt: "next",
+  insufficient_complexity: "next",
+  common_password: "next",
+  contains_user_info: "next",
+  simple_pattern: "next",
+};
+
+function formError<Field extends string>(
+  error: unknown,
+  reasonField: Record<string, Field>,
+): FormError<Field> {
+  const field =
+    error instanceof ApiError && error.reason !== undefined
+      ? reasonField[error.reason]
+      : undefined;
+  return {
+    message: errorMessage(error),
+    fields: field === undefined ? [] : [field],
+  };
 }
 
 const KNOWN_ERROR_REASONS = new Set<string>([
@@ -154,7 +191,12 @@ interface ProfileSectionProps {
 function ProfileSection({ user, showToast, onSaved }: ProfileSectionProps) {
   const [username, setUsername] = useState(user.username);
   const [email, setEmail] = useState(user.email);
-  const [fieldError, setFieldError] = useState<string | null>(null);
+  const [error, setError] = useState<FormError<"username" | "email"> | null>(
+    null,
+  );
+  const errorId = useId();
+  const usernameErrorId = useId();
+  const emailErrorId = useId();
   const [required, setRequired] = useState<{
     username?: string;
     email?: string;
@@ -164,12 +206,12 @@ function ProfileSection({ user, showToast, onSaved }: ProfileSectionProps) {
     mutationFn: () =>
       api.patch("/api/users/me", { body: JSON.stringify({ username, email }) }),
     onSuccess: () => {
-      setFieldError(null);
+      setError(null);
       showToast(t("account.profile.saved"), "success");
       onSaved();
     },
-    onError: (error) => {
-      setFieldError(errorMessage(error));
+    onError: (err) => {
+      setError(formError(err, PROFILE_REASON_FIELD));
     },
   });
 
@@ -184,8 +226,8 @@ function ProfileSection({ user, showToast, onSaved }: ProfileSectionProps) {
       local.email = t("common.fieldError.required");
     }
     setRequired(local);
+    setError(null);
     if (Object.keys(local).length > 0) {
-      setFieldError(null);
       return;
     }
     mutation.mutate();
@@ -199,26 +241,42 @@ function ProfileSection({ user, showToast, onSaved }: ProfileSectionProps) {
           {t("account.profile.username")}
           <input
             type="text"
+            aria-label={t("account.profile.username")}
+            aria-required
+            {...fieldErrorProps(
+              required.username !== undefined && usernameErrorId,
+              error?.fields.includes("username") && errorId,
+            )}
             value={username}
             onChange={(event) => setUsername(event.target.value)}
           />
           {required.username !== undefined && (
-            <span className="field-error">{required.username}</span>
+            <FieldError id={usernameErrorId}>{required.username}</FieldError>
           )}
         </label>
         <label className="field">
           {t("account.profile.email")}
           <input
             type="email"
+            aria-label={t("account.profile.email")}
+            aria-required
+            {...fieldErrorProps(
+              required.email !== undefined && emailErrorId,
+              error?.fields.includes("email") && errorId,
+            )}
             value={email}
             onChange={(event) => setEmail(event.target.value)}
           />
           {required.email !== undefined && (
-            <span className="field-error">{required.email}</span>
+            <FieldError id={emailErrorId}>{required.email}</FieldError>
           )}
         </label>
       </div>
-      {fieldError !== null && <p className="field-error">{fieldError}</p>}
+      {error !== null && (
+        <FieldError id={errorId} as="p">
+          {error.message}
+        </FieldError>
+      )}
       <ActionButton
         type="submit"
         className="btn primary"
@@ -240,7 +298,12 @@ function PasswordSection({
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<FormError<
+    "current" | "next" | "confirm"
+  > | null>(null);
+  const errorId = useId();
+  const currentErrorId = useId();
+  const nextErrorId = useId();
   const [required, setRequired] = useState<{
     current?: string;
     next?: string;
@@ -262,7 +325,7 @@ function PasswordSection({
       showToast(t("account.password.changed"), "success");
     },
     onError: (err) => {
-      setError(errorMessage(err));
+      setError(formError(err, PASSWORD_REASON_FIELD));
     },
   });
 
@@ -277,14 +340,17 @@ function PasswordSection({
       local.next = t("common.fieldError.required");
     }
     setRequired(local);
+    setError(null);
     if (Object.keys(local).length > 0) {
-      setError(null);
       return;
     }
     // Client-side match check, as on the register form. The API enforces the
     // password policy.
     if (next !== confirm) {
-      setError(t("account.password.mismatch"));
+      setError({
+        message: t("account.password.mismatch"),
+        fields: ["confirm"],
+      });
       return;
     }
     mutation.mutate();
@@ -312,12 +378,18 @@ function PasswordSection({
         <PasswordInput
           id="account-password-current"
           name="current-password"
+          aria-label={t("account.password.current")}
+          aria-required
+          {...fieldErrorProps(
+            required.current !== undefined && currentErrorId,
+            error?.fields.includes("current") && errorId,
+          )}
           autoComplete="current-password"
           value={current}
           onChange={(event) => setCurrent(event.target.value)}
         />
         {required.current !== undefined && (
-          <span className="field-error">{required.current}</span>
+          <FieldError id={currentErrorId}>{required.current}</FieldError>
         )}
       </label>
       <div className="form-row">
@@ -326,12 +398,18 @@ function PasswordSection({
           <PasswordInput
             id="account-password-new"
             name="new-password"
+            aria-label={t("account.password.new")}
+            aria-required
+            {...fieldErrorProps(
+              required.next !== undefined && nextErrorId,
+              error?.fields.includes("next") && errorId,
+            )}
             autoComplete="new-password"
             value={next}
             onChange={(event) => setNext(event.target.value)}
           />
           {required.next !== undefined && (
-            <span className="field-error">{required.next}</span>
+            <FieldError id={nextErrorId}>{required.next}</FieldError>
           )}
         </label>
         <label className="field" htmlFor="account-password-confirm">
@@ -339,6 +417,9 @@ function PasswordSection({
           <PasswordInput
             id="account-password-confirm"
             name="confirm-password"
+            aria-label={t("account.password.confirm")}
+            aria-required
+            {...fieldErrorProps(error?.fields.includes("confirm") && errorId)}
             autoComplete="new-password"
             value={confirm}
             onChange={(event) => setConfirm(event.target.value)}
@@ -346,7 +427,11 @@ function PasswordSection({
         </label>
       </div>
       <p className="field-hint">{t("account.password.hint")}</p>
-      {error !== null && <p className="field-error">{error}</p>}
+      {error !== null && (
+        <FieldError id={errorId} as="p">
+          {error.message}
+        </FieldError>
+      )}
       <ActionButton
         type="submit"
         className="btn primary"

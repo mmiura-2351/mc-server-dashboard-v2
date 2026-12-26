@@ -36,6 +36,11 @@ import { schedulesKey } from "../api/scheduleQueryKeys.ts";
 import type { components } from "../api/schema";
 import { fieldErrorsFromValidation } from "../api/validationErrors.ts";
 import { ActionCheckbox } from "../components/ActionControl.tsx";
+import {
+  FieldError,
+  type FormError,
+  fieldErrorProps,
+} from "../components/FieldError.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { ResizableTable } from "../components/ResizableColumns.tsx";
 import { useToast } from "../components/Toast.tsx";
@@ -575,6 +580,31 @@ export function ServerSchedulesTab({
 interface WarningStepForm {
   offset: string;
   message: string;
+  /** The fields the last refusal was about. */
+  refused?: { offset: boolean; message: boolean };
+}
+
+function warningOffsetFits(step: WarningStepForm): boolean {
+  const offset = Number(step.offset);
+  return (
+    Number.isInteger(offset) &&
+    offset >= MIN_OFFSET_MINUTES &&
+    offset <= MAX_OFFSET_MINUTES
+  );
+}
+
+// The fields the API refuses in steps the form let through: a message that is
+// only spaces, else the offsets that are equal, else all of them, since one is
+// not shorter than the interval.
+function apiRefusedWarnings(steps: WarningStepForm[]) {
+  const blank = (step: WarningStepForm) => step.message.trim() === "";
+  const repeated = (step: WarningStepForm) =>
+    steps.filter((other) => Number(other.offset) === Number(step.offset))
+      .length > 1;
+  return (step: WarningStepForm) => ({
+    message: blank(step),
+    offset: !steps.some(blank) && (repeated(step) || !steps.some(repeated)),
+  });
 }
 
 /**
@@ -739,16 +769,49 @@ function ScheduleDialog({
   const [warningError, setWarningError] = useState<string | null>(null);
   const [retentionError, setRetentionError] = useState<string | null>(null);
 
+  const nameErrorId = useId();
+  const cadenceErrorId = useId();
+  const noDaysErrorId = useId();
+  const timezoneErrorId = useId();
+  const commandErrorId = useId();
+  const warningErrorId = useId();
+  const retentionErrorId = useId();
+  const [previewError, setPreviewError] = useState<PreviewError | null>(null);
+  const previewErrorId = useId();
+
   const showWarnings = WARNING_ACTIONS.has(action);
   const noDaysSelected =
     cadenceMode === "dailyWeekly" &&
     dwRepeat === "specificDays" &&
     dwDays.size === 0;
+  // Until a day has been picked, having none is not the user's mistake.
+  const [daysTouched, setDaysTouched] = useState(false);
+  // The preview's refusal can be of a value the user is still typing, so it only
+  // describes its field. The submit's error speaks for a field that has both.
+  // With no day picked, the preview refuses the missing days, not the time.
+  const cadenceErrorProps =
+    cadenceError !== null
+      ? fieldErrorProps(cadenceErrorId)
+      : previewError?.fields.includes("cadence") && !noDaysSelected
+        ? { "aria-describedby": previewErrorId }
+        : {};
   // An edited schedule's zone may be missing from TIMEZONES, a curated short
   // list: offer the stored value too.
   const tzOptions = TIMEZONES.includes(timezone)
     ? TIMEZONES
     : [timezone, ...TIMEZONES];
+
+  // The marks are kept with the steps, so an edit or a removal of one leaves
+  // them on the fields the error is about.
+  const refuseWarnings = (
+    message: string,
+    refused: (step: WarningStepForm) => WarningStepForm["refused"],
+  ) => {
+    setWarnings((prev) =>
+      prev.map((step) => ({ ...step, refused: refused(step) })),
+    );
+    setWarningError(message);
+  };
 
   const clearErrors = () => {
     setNameError(null);
@@ -850,7 +913,10 @@ function ScheduleDialog({
         return;
       case "invalid_payload":
         if (showWarnings) {
-          setWarningError(t("schedules.error.invalidWarnings"));
+          refuseWarnings(
+            t("schedules.error.invalidWarnings"),
+            apiRefusedWarnings(warnings),
+          );
           return;
         }
         if (action === "command") {
@@ -1025,8 +1091,12 @@ function ScheduleDialog({
         (step) => utf8ByteLength(step.message) > MAX_WARNING_MESSAGE_BYTES,
       )
     ) {
-      setWarningError(
+      refuseWarnings(
         t("schedules.error.warningTooLong", { max: MAX_WARNING_MESSAGE_BYTES }),
+        (step) => ({
+          offset: false,
+          message: utf8ByteLength(step.message) > MAX_WARNING_MESSAGE_BYTES,
+        }),
       );
       return;
     }
@@ -1036,17 +1106,12 @@ function ScheduleDialog({
     // accepts.
     if (
       showWarnings &&
-      warnings.some((step) => {
-        const offset = Number(step.offset);
-        return (
-          step.message === "" ||
-          !Number.isInteger(offset) ||
-          offset < MIN_OFFSET_MINUTES ||
-          offset > MAX_OFFSET_MINUTES
-        );
-      })
+      warnings.some((step) => step.message === "" || !warningOffsetFits(step))
     ) {
-      setWarningError(t("schedules.error.invalidWarnings"));
+      refuseWarnings(t("schedules.error.invalidWarnings"), (step) => ({
+        offset: !warningOffsetFits(step),
+        message: step.message === "",
+      }));
       return;
     }
     if (showRetention && retentionMode === "keepLast" && keepLastN === null) {
@@ -1102,10 +1167,15 @@ function ScheduleDialog({
         {t("schedules.dialog.nameLabel")}
         <input
           type="text"
+          aria-label={t("schedules.dialog.nameLabel")}
+          aria-required
+          {...fieldErrorProps(nameError !== null && nameErrorId)}
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
-        {nameError !== null && <span className="field-error">{nameError}</span>}
+        {nameError !== null && (
+          <FieldError id={nameErrorId}>{nameError}</FieldError>
+        )}
       </label>
 
       <label className="field">
@@ -1144,6 +1214,9 @@ function ScheduleDialog({
             }
             onChange={(e) => {
               const v = e.target.value;
+              // The error is about the fields this choice replaces.
+              setCadenceError(null);
+              setDaysTouched(false);
               if (v === "interval") {
                 setCadenceMode("interval");
               } else if (v === "daily") {
@@ -1175,6 +1248,8 @@ function ScheduleDialog({
               type="number"
               min={1}
               aria-label={t("schedules.dialog.intervalLabel")}
+              aria-required
+              {...cadenceErrorProps}
               value={intervalValue}
               onChange={(e) => setIntervalValue(e.target.value)}
             />
@@ -1200,8 +1275,14 @@ function ScheduleDialog({
                 <label key={d} className="checkbox">
                   <input
                     type="checkbox"
+                    {...(daysTouched
+                      ? fieldErrorProps(noDaysSelected && noDaysErrorId)
+                      : noDaysSelected && {
+                          "aria-describedby": noDaysErrorId,
+                        })}
                     checked={dwDays.has(d)}
                     onChange={() => {
+                      setDaysTouched(true);
                       setDwDays((prev) => {
                         const next = new Set(prev);
                         if (next.has(d)) next.delete(d);
@@ -1215,9 +1296,9 @@ function ScheduleDialog({
               ))}
             </div>
             {noDaysSelected && (
-              <span className="field-error">
+              <FieldError id={noDaysErrorId} announce={daysTouched}>
                 {t("schedules.dialog.noDaysSelected")}
-              </span>
+              </FieldError>
             )}
           </>
         )}
@@ -1231,6 +1312,7 @@ function ScheduleDialog({
                 min={0}
                 max={23}
                 aria-label={t("schedules.dialog.hourLabel")}
+                {...cadenceErrorProps}
                 value={dwHour}
                 onChange={(e) => setDwHour(e.target.value)}
               />
@@ -1243,6 +1325,7 @@ function ScheduleDialog({
                 min={0}
                 max={59}
                 aria-label={t("schedules.dialog.minuteLabel")}
+                {...cadenceErrorProps}
                 value={dwMinute}
                 onChange={(e) => setDwMinute(e.target.value)}
               />
@@ -1255,6 +1338,8 @@ function ScheduleDialog({
             <input
               type="text"
               aria-label={t("schedules.dialog.cronLabel")}
+              aria-required
+              {...cadenceErrorProps}
               placeholder={t("schedules.dialog.cronPlaceholder")}
               value={cron}
               onChange={(e) => setCron(e.target.value)}
@@ -1266,7 +1351,7 @@ function ScheduleDialog({
         )}
 
         {cadenceError !== null && (
-          <span className="field-error">{cadenceError}</span>
+          <FieldError id={cadenceErrorId}>{cadenceError}</FieldError>
         )}
       </div>
 
@@ -1282,6 +1367,9 @@ function ScheduleDialog({
         })}
         timezone={timezone}
         approximate={cadenceMode === "interval" && !editing}
+        error={previewError}
+        errorId={previewErrorId}
+        onError={setPreviewError}
       />
 
       <label className="field">
@@ -1291,6 +1379,11 @@ function ScheduleDialog({
         <select
           value={timezone}
           aria-label={t("schedules.dialog.timezoneLabel")}
+          {...(timezoneError !== null
+            ? fieldErrorProps(timezoneErrorId)
+            : previewError?.fields.includes("timezone") && {
+                "aria-describedby": previewErrorId,
+              })}
           onChange={(e) => setTimezone(e.target.value)}
         >
           {tzOptions.map((zone) => (
@@ -1300,7 +1393,7 @@ function ScheduleDialog({
           ))}
         </select>
         {timezoneError !== null && (
-          <span className="field-error">{timezoneError}</span>
+          <FieldError id={timezoneErrorId}>{timezoneError}</FieldError>
         )}
       </label>
 
@@ -1309,12 +1402,15 @@ function ScheduleDialog({
           {t("schedules.dialog.commandLabel")}
           <input
             type="text"
+            aria-label={t("schedules.dialog.commandLabel")}
+            aria-required
+            {...fieldErrorProps(commandError !== null && commandErrorId)}
             placeholder={t("schedules.dialog.commandPlaceholder")}
             value={command}
             onChange={(e) => setCommand(e.target.value)}
           />
           {commandError !== null && (
-            <span className="field-error">{commandError}</span>
+            <FieldError id={commandErrorId}>{commandError}</FieldError>
           )}
         </label>
       )}
@@ -1331,6 +1427,12 @@ function ScheduleDialog({
                 min={MIN_OFFSET_MINUTES}
                 max={MAX_OFFSET_MINUTES}
                 aria-label={t("schedules.dialog.warning.offset")}
+                aria-required
+                {...fieldErrorProps(
+                  warningError !== null &&
+                    step.refused?.offset &&
+                    warningErrorId,
+                )}
                 value={step.offset}
                 onChange={(e) =>
                   updateWarning(index, { offset: e.target.value })
@@ -1339,6 +1441,12 @@ function ScheduleDialog({
               <input
                 type="text"
                 aria-label={t("schedules.dialog.warning.message")}
+                aria-required
+                {...fieldErrorProps(
+                  warningError !== null &&
+                    step.refused?.message &&
+                    warningErrorId,
+                )}
                 value={step.message}
                 onChange={(e) =>
                   updateWarning(index, { message: e.target.value })
@@ -1359,7 +1467,7 @@ function ScheduleDialog({
             </button>
           )}
           {warningError !== null && (
-            <span className="field-error">{warningError}</span>
+            <FieldError id={warningErrorId}>{warningError}</FieldError>
           )}
         </fieldset>
       )}
@@ -1404,6 +1512,11 @@ function ScheduleDialog({
                 type="number"
                 min={1}
                 max={MAX_RETENTION_COUNT}
+                aria-label={t("backups.retention.keepLastLabel")}
+                aria-required
+                {...fieldErrorProps(
+                  retentionError !== null && retentionErrorId,
+                )}
                 value={keepLast}
                 onChange={(e) => {
                   setKeepLast(e.target.value);
@@ -1411,7 +1524,7 @@ function ScheduleDialog({
                 }}
               />
               {retentionError !== null && (
-                <span className="field-error">{retentionError}</span>
+                <FieldError id={retentionErrorId}>{retentionError}</FieldError>
               )}
             </label>
           )}
@@ -1602,6 +1715,8 @@ function formatInTimezone(iso: string, tz: string): string {
   }
 }
 
+type PreviewError = FormError<"cadence" | "timezone">;
+
 /**
  * Preview of a cadence's next occurrences (5 of them) from the preview endpoint.
  *
@@ -1614,6 +1729,9 @@ function NextRunsPreview({
   cadenceBody,
   timezone,
   approximate,
+  error,
+  errorId,
+  onError,
 }: {
   communityId: string;
   serverId: string;
@@ -1625,9 +1743,12 @@ function NextRunsPreview({
   /** Whether the list is approximate (shows the caption): an interval
    *  cadence with no schedule id to seed its jitter, as on create. */
   approximate: boolean;
+  /** The preview's refusal, held by the dialog, whose fields it is about. */
+  error: PreviewError | null;
+  errorId: string;
+  onError: (error: PreviewError | null) => void;
 }) {
   const [runs, setRuns] = useState<string[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountRef = useRef(true);
@@ -1640,7 +1761,7 @@ function NextRunsPreview({
 
     const doFetch = () => {
       setLoading(true);
-      setError(null);
+      onError(null);
       api
         .post(
           apiPath(
@@ -1662,13 +1783,22 @@ function NextRunsPreview({
           if (err instanceof ApiError) {
             switch (err.reason) {
               case "invalid_cron":
-                setError(t("schedules.error.invalidCron"));
+                onError({
+                  message: t("schedules.error.invalidCron"),
+                  fields: ["cadence"],
+                });
                 return;
               case "invalid_cadence":
-                setError(t("schedules.error.invalidCadence"));
+                onError({
+                  message: t("schedules.error.invalidCadence"),
+                  fields: ["cadence"],
+                });
                 return;
               case "invalid_timezone":
-                setError(t("schedules.error.invalidTimezone"));
+                onError({
+                  message: t("schedules.error.invalidTimezone"),
+                  fields: ["timezone"],
+                });
                 return;
             }
           }
@@ -1689,7 +1819,7 @@ function NextRunsPreview({
       }
       controller.abort();
     };
-  }, [communityId, serverId, cadenceBody]);
+  }, [communityId, serverId, cadenceBody, onError]);
 
   return (
     <div className="schedule-preview" data-testid="next-runs-preview">
@@ -1697,7 +1827,11 @@ function NextRunsPreview({
       {loading && (
         <p className="sub">{t("schedules.dialog.nextRunsLoading")}</p>
       )}
-      {error !== null && <span className="field-error">{error}</span>}
+      {error !== null && (
+        <FieldError id={errorId} announce={false}>
+          {error.message}
+        </FieldError>
+      )}
       {runs !== null && !loading && error === null && (
         <>
           <ul className="schedule-preview-list">

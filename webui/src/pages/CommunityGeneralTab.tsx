@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { type RefObject, useState } from "react";
+import { type RefObject, useId, useState } from "react";
 import { useNavigate } from "react-router";
 import { ApiError, api } from "../api/client.ts";
 import { MAX_NAME_LENGTH, nameFits } from "../api/limits.ts";
@@ -7,6 +7,7 @@ import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
 import { ActionButton } from "../components/ActionControl.tsx";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
+import { FieldError, fieldErrorProps } from "../components/FieldError.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import { useActiveCommunity } from "../permissions/ActiveCommunityProvider.tsx";
@@ -52,6 +53,7 @@ export function CommunityGeneralTab({
   const canUpdate = can("community:update");
   const canDelete = can("community:delete");
   const nameOk = nameFits(name);
+  const nameErrorId = useId();
 
   const rename = useMutation({
     mutationFn: () =>
@@ -122,14 +124,17 @@ export function CommunityGeneralTab({
           {t("communitySettings.general.nameLabel")}
           <input
             type="text"
+            aria-label={t("communitySettings.general.nameLabel")}
+            aria-required
+            {...fieldErrorProps(!nameOk && nameErrorId)}
             value={name}
             disabled={!canUpdate}
             onChange={(e) => setName(e.target.value)}
           />
           {!nameOk && (
-            <span className="field-error">
+            <FieldError id={nameErrorId}>
               {t("common.nameTooLong", { max: MAX_NAME_LENGTH })}
-            </span>
+            </FieldError>
           )}
         </label>
         <ActionButton

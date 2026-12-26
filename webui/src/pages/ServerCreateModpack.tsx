@@ -11,6 +11,7 @@ import { MAX_NAME_LENGTH, nameFits, serverNameBlank } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema.ts";
 import { ActionButton } from "../components/ActionControl.tsx";
+import { FieldError, fieldErrorProps } from "../components/FieldError.tsx";
 import { FilePicker } from "../components/FilePicker.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { UploadProgressList } from "../components/UploadProgress.tsx";
@@ -262,19 +263,23 @@ export function ModpackForm({ communityId }: { communityId: string }) {
         <input
           id="modpack-name"
           type="text"
+          aria-required
+          {...fieldErrorProps(
+            (!nameOk || nameError !== undefined) && "modpack-name-error",
+          )}
           value={name}
           placeholder={t("serverCreate.namePlaceholder")}
           onChange={(e) => setName(e.target.value)}
         />
         {!nameOk ? (
-          <div className="error" role="alert">
+          <FieldError id="modpack-name-error" as="div" className="error">
             {t("serverCreate.nameTooLong", { max: MAX_NAME_LENGTH })}
-          </div>
+          </FieldError>
         ) : (
           nameError !== undefined && (
-            <div className="error" role="alert">
+            <FieldError id="modpack-name-error" as="div" className="error">
               {nameError}
-            </div>
+            </FieldError>
           )
         )}
       </div>

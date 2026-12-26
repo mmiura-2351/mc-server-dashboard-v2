@@ -6024,6 +6024,7 @@ describe("ServerDetailPage Console tab", () => {
     );
     fireEvent.change(input, { target: { value: line } });
 
+    expect(input).toBeInvalid();
     expect(screen.getByRole("alert")).toHaveTextContent(
       t("serverDetail.console.tooLong", {
         max: MAX_CONSOLE_LINE_BYTES,

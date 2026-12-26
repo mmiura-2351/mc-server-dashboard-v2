@@ -2029,7 +2029,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   `server_count` is above zero; a 409 `community_has_servers` from a stale count
   still says the same. A row with servers offers **View servers** (#3275): a
   dialog listing them from `GET /admin/communities/{cid}/servers` (name, state
-  pill) with Stop and Delete per server, offered where the member controls offer
+  pill), in name order, so that a stop moves no row (#5872), with Stop and
+  Delete per server, offered where the member controls offer
   them: Stop as on a dashboard row (`actionApplies`), Delete held with the
   reason until the server is at rest with no Worker assigned, as in the
   server's danger zone (6.9), and a typed confirm on the server name. A stop reads `stopping` until it answers. A refused stop shows
@@ -2473,6 +2474,17 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   `permission` and `worker_state` members are enumerated in
   [`AUTH_API.md`](../app/AUTH_API.md) Section 2.
 - API error surfaced via toast + inline field errors (422 `errors` list).
+- **Inline form errors.** An inline error is a `role="alert"`, so a screen
+  reader announces it when it appears. Each field it is about has `aria-invalid`
+  and names the error in `aria-describedby`; an error no field can mend, such as
+  an outage, is tied to none. One that shows while the user is still filling the
+  form in, with no mistake made yet, is no alert and marks no field as invalid:
+  it only describes its field. The schedule preview's refusal is one until the
+  submit, and so is "Select at least one day" until a day has been picked. A
+  field the API requires has `required` or
+  `aria-required`. A field whose `<label>` also wraps its error has an
+  `aria-label`, or the error would become part of the field's name. The shared
+  piece is `FieldError.tsx`.
 - **Database outages.** A 503 `database_unavailable`, which any request can
   answer while the API's database is down ([`AUTH_API.md`](../app/AUTH_API.md)
   Section 2), has one shared message that names the database and asks to try
@@ -2504,8 +2516,13 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   `aria-disabled` and ignores its use, and becomes natively disabled only once
   the focus leaves it. So the next Tab goes on from it, and it can be pressed
   again as soon as it is ready. `ActionControl.tsx` has the button, the checkbox
-  and the select that do this. A control in a dialog hands the focus to the
-  dialog instead (Modal focus, below).
+  and the select that do this, in a dialog's list too, as the Stop of a server
+  in the admin Servers dialog. A dialog's own submit button is not one: it hands
+  the focus to the dialog, or closes it (Modal focus, below). A dialog that
+  closes hands the focus back to the control that opened it, also when its
+  request has just disabled that control. A plugin row that goes while it holds
+  the focus hands it to the next row's Remove, else the one before, else the
+  toolbar.
 - **Modal focus.** While a modal is open, Tab keeps focus in the topmost
   dialog and the toast stack. A Tab that lands focus anywhere else, such as
   the page behind or a dialog below, is pulled back by the topmost dialog to
@@ -2928,7 +2945,8 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   open stays, and a create or a delete still running ends as it would have
   without the switch (#5630). A toast already showing keeps the language it was
   raised in, and so does an error already shown in a form, until the next
-  submit.
+  submit. The page's `lang` attribute names the active language,
+  and a toast's message the one it was raised in (#5876).
   Dark theme via CSS custom properties (a light theme later is a
   token swap, not a rewrite).
 

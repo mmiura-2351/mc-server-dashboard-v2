@@ -7,8 +7,10 @@
  * Community column on top.
  */
 
+import { useId } from "react";
 import type { components } from "../api/schema";
 import { ActionButton } from "../components/ActionControl.tsx";
+import { FieldError, fieldErrorProps } from "../components/FieldError.tsx";
 import { ResizableTable } from "../components/ResizableColumns.tsx";
 import { type TranslationKey, t } from "../i18n/index.ts";
 
@@ -214,6 +216,7 @@ export function AuditFilterFields({
   actorError: boolean;
   onChange: (next: AuditFilters) => void;
 }) {
+  const actorErrorId = useId();
   return (
     <>
       <label className="field">
@@ -229,14 +232,16 @@ export function AuditFilterFields({
         {t("communitySettings.audit.filterActor")}
         <input
           type="text"
+          aria-label={t("communitySettings.audit.filterActor")}
+          {...fieldErrorProps(actorError && actorErrorId)}
           value={draft.actor}
           placeholder={t("communitySettings.audit.filterActorPlaceholder")}
           onChange={(e) => onChange({ ...draft, actor: e.target.value })}
         />
         {actorError ? (
-          <span className="field-error">
+          <FieldError id={actorErrorId}>
             {t("communitySettings.audit.filterActorInvalid")}
-          </span>
+          </FieldError>
         ) : null}
       </label>
       <label className="field">

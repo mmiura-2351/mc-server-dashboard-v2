@@ -50,9 +50,16 @@ function detectLanguage(): Language {
   return navigator.language.startsWith("ja") ? "ja" : "en";
 }
 
+// `<html lang>` names the active language too: a screen reader picks its voice by
+// it, and a browser decides by it whether to offer a translation.
+function activate(lang: Language): void {
+  currentLanguage = lang;
+  document.documentElement.lang = lang;
+}
+
 /** Resolve the active language on boot (localStorage override, else browser). */
 export function initLanguage(): void {
-  currentLanguage = detectLanguage();
+  activate(detectLanguage());
 }
 
 export function getLanguage(): Language {
@@ -68,7 +75,7 @@ export function setLanguage(lang: Language): void {
     return;
   }
   localStorage.setItem(STORAGE_KEY, lang);
-  currentLanguage = lang;
+  activate(lang);
   for (const callback of languageSubscribers) {
     callback();
   }

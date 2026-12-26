@@ -13,6 +13,7 @@ import { fieldErrorsFromValidation } from "../api/validationErrors.ts";
 import { useCurrentUser } from "../auth/useCurrentUser.ts";
 import { ActionButton } from "../components/ActionControl.tsx";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
+import { FieldError, fieldErrorProps } from "../components/FieldError.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { PasswordInput } from "../components/PasswordInput.tsx";
 import { ResizableTable } from "../components/ResizableColumns.tsx";
@@ -546,11 +547,18 @@ function CreateUserDialog({
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             required
+            {...fieldErrorProps(
+              errors.username !== undefined && "admin-create-username-error",
+            )}
           />
           {errors.username !== undefined ? (
-            <div className="error" role="alert">
+            <FieldError
+              id="admin-create-username-error"
+              as="div"
+              className="error"
+            >
               {errors.username}
-            </div>
+            </FieldError>
           ) : null}
         </div>
         <div className="field">
@@ -564,11 +572,18 @@ function CreateUserDialog({
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             required
+            {...fieldErrorProps(
+              errors.email !== undefined && "admin-create-email-error",
+            )}
           />
           {errors.email !== undefined ? (
-            <div className="error" role="alert">
+            <FieldError
+              id="admin-create-email-error"
+              as="div"
+              className="error"
+            >
               {errors.email}
-            </div>
+            </FieldError>
           ) : null}
         </div>
         <div className="field">
@@ -582,12 +597,19 @@ function CreateUserDialog({
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
+            {...fieldErrorProps(
+              errors.password !== undefined && "admin-create-password-error",
+            )}
           />
           <div className="hint">{t("admin.users.passwordHint")}</div>
           {errors.password !== undefined ? (
-            <div className="error" role="alert">
+            <FieldError
+              id="admin-create-password-error"
+              as="div"
+              className="error"
+            >
               {errors.password}
-            </div>
+            </FieldError>
           ) : null}
         </div>
       </form>

@@ -258,6 +258,41 @@ describe("CommunityGrantsTab", () => {
     });
   });
 
+  it("announces an incomplete grant and ties the error to what is missing (#5873)", async () => {
+    routeGet({
+      members: [member({ user_id: "u1", username: "alice" })],
+      servers: [server({ id: "s1", name: "survival" })],
+      grants: [grant()],
+    });
+    renderPage();
+    await openGrants();
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: t("communitySettings.grants.create"),
+      }),
+    );
+    const memberSelect = screen.getByLabelText(
+      t("communitySettings.grants.memberLabel"),
+    );
+    fireEvent.change(memberSelect, { target: { value: "u1" } });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("communitySettings.grants.createSubmit"),
+      }),
+    );
+
+    const message = t("communitySettings.grants.createIncomplete");
+    expect(screen.getByRole("alert")).toHaveTextContent(message);
+    for (const missing of [
+      screen.getByLabelText(t("communitySettings.grants.serverLabel")),
+      screen.getByLabelText("server:stop"),
+    ]) {
+      expect(missing).toBeInvalid();
+      expect(missing).toHaveAccessibleDescription(message);
+    }
+    expect(memberSelect).toBeValid();
+  });
+
   it("surfaces a 409 grant_exists on create as an inline message", async () => {
     routeGet({
       members: [member({ user_id: "u1", username: "alice" })],

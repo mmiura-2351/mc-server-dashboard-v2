@@ -1,11 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { ApiError, api } from "../api/client.ts";
 import { membersKeys, rolesKeys } from "../api/communityQueryKeys.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
 import { useCurrentUser } from "../auth/useCurrentUser.ts";
 import { ActionButton } from "../components/ActionControl.tsx";
+import {
+  FieldError,
+  type FormError,
+  fieldErrorProps,
+} from "../components/FieldError.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { SimpleConfirmDialog } from "../components/SimpleConfirmDialog.tsx";
 import { useToast } from "../components/Toast.tsx";
@@ -399,16 +404,22 @@ function MemberRow({
 // Map the add-member rejection to its inline message: a username no account has
 // is 422 `user_not_found`; an existing membership is 409 `already_member`
 // (members.py).
-function addErrorMessage(error: unknown): string {
+function addError(error: unknown): FormError<"username"> {
   if (error instanceof ApiError) {
     if (error.reason === "user_not_found") {
-      return t("communitySettings.members.errUserNotFound");
+      return {
+        message: t("communitySettings.members.errUserNotFound"),
+        fields: ["username"],
+      };
     }
     if (error.reason === "already_member") {
-      return t("communitySettings.members.errAlreadyMember");
+      return {
+        message: t("communitySettings.members.errAlreadyMember"),
+        fields: ["username"],
+      };
     }
   }
-  return t("communitySettings.members.errGeneric");
+  return { message: t("communitySettings.members.errGeneric"), fields: [] };
 }
 
 function AddMemberDialog({
@@ -424,7 +435,8 @@ function AddMemberDialog({
   const onForbidden = useOnForbidden();
   const queryClient = useQueryClient();
   const [username, setUsername] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<FormError<"username"> | null>(null);
+  const errorId = useId();
 
   const close = () => {
     setUsername("");
@@ -452,14 +464,17 @@ function AddMemberDialog({
         close();
         return;
       }
-      setError(addErrorMessage(err));
+      setError(addError(err));
     },
   });
 
   const submit = () => {
     const name = username.trim();
     if (name.length === 0) {
-      setError(t("communitySettings.members.addEmpty"));
+      setError({
+        message: t("communitySettings.members.addEmpty"),
+        fields: ["username"],
+      });
       return;
     }
     setError(null);
@@ -492,12 +507,14 @@ function AddMemberDialog({
         {t("communitySettings.members.usernameLabel")}
         <input
           type="text"
+          aria-required
+          {...fieldErrorProps(error?.fields.includes("username") && errorId)}
           value={username}
           placeholder={t("communitySettings.members.usernamePlaceholder")}
           onChange={(e) => setUsername(e.target.value)}
         />
       </label>
-      {error !== null && <span className="field-error">{error}</span>}
+      {error !== null && <FieldError id={errorId}>{error.message}</FieldError>}
     </Modal>
   );
 }

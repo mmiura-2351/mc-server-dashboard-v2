@@ -16,6 +16,9 @@
   position: sticky;
   top: 0;
   height: 100vh;
+  /* Its own scroll, for a window shorter than its links: being sticky, it does
+   * not move with the page. */
+  overflow-y: auto;
 }
 
 .sidebar .brand {
@@ -297,6 +300,13 @@ select.community-switcher {
 .btn[aria-disabled="true"] {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+/* A checkbox held while it has the focus looks like a natively disabled one,
+ * whose grey is the browser's own. */
+input[type="checkbox"][aria-disabled="true"] {
+  accent-color: #767676;
+  filter: contrast(0.4) brightness(1.15);
 }
 
 .card {

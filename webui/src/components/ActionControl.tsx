@@ -34,9 +34,13 @@ function useKeepFocus<E extends Element>({
         onFocus?.(event);
       },
       onBlur: (event: FocusEvent<E>) => {
-        // A window that loses focus blurs the control and leaves it the active
-        // element: it has the focus again when the window does.
-        setFocused(document.activeElement === event.currentTarget);
+        // Not lost for good to a window that loses focus, which leaves the
+        // control the active element, or to a dialog, which hands it back on
+        // closing: a confirm closes just as its request disables the control.
+        setFocused(
+          document.activeElement === event.currentTarget ||
+            event.relatedTarget?.closest('[role="dialog"]') != null,
+        );
         onBlur?.(event);
       },
     },

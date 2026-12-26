@@ -8,7 +8,13 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import {
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   ApiError,
   api,
@@ -157,6 +163,13 @@ export function ServerPluginsTab({
   const queryClient = useQueryClient();
   const fileInput = useRef<HTMLInputElement>(null);
   const [removeTarget, setRemoveTarget] = useState<PluginResponse | null>(null);
+  // Where the focus goes from a removed row. Taken here, once the commit that
+  // removed the row has also enabled the control again.
+  const focusNextRef = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    focusNextRef.current?.focus();
+    focusNextRef.current = null;
+  });
   const [browseOpen, setBrowseOpen] = useState(false);
   const [resolveOpen, setResolveOpen] = useState(false);
   // The rows whose jars the last client-mods download found missing. A row
@@ -648,6 +661,7 @@ export function ServerPluginsTab({
                     communityId={communityId}
                     serverId={serverId}
                     noun={noun}
+                    focusNextRef={focusNextRef}
                     onEnable={() => enableMutation.mutate(plugin)}
                     onDisable={() => disableMutation.mutate(plugin)}
                     onRemove={() => setRemoveTarget(plugin)}
@@ -746,6 +760,7 @@ function PluginRow({
   communityId,
   serverId,
   noun,
+  focusNextRef,
   onEnable,
   onDisable,
   onRemove,
@@ -763,6 +778,7 @@ function PluginRow({
   communityId: string;
   serverId: string;
   noun: ContentNoun;
+  focusNextRef: RefObject<HTMLElement | null>;
   onEnable: () => void;
   onDisable: () => void;
   onRemove: () => void;
@@ -770,10 +786,38 @@ function PluginRow({
   onSetSide: (side: string) => void;
 }) {
   const [depsOpen, setDepsOpen] = useState(false);
+  const rowRef = useRef<HTMLTableRowElement>(null);
+
+  // A removed row that holds the focus, as after its own Remove, names where it
+  // goes: the next row's Remove, else the one before, else the toolbar. A layout
+  // effect's cleanup runs while the row is still in the document.
+  useLayoutEffect(() => {
+    const row = rowRef.current;
+    return () => {
+      if (!row?.contains(document.activeElement)) {
+        return;
+      }
+      const rows = [...(row.parentElement?.children ?? [])];
+      const removeIn = (candidates: Element[]) =>
+        candidates
+          .map((tr) =>
+            tr.querySelector<HTMLElement>(".row-actions .btn.danger"),
+          )
+          .find((button) => button !== null);
+      const at = rows.indexOf(row);
+      focusNextRef.current =
+        removeIn(rows.slice(at + 1)) ??
+        removeIn(rows.slice(0, at).reverse()) ??
+        row
+          .closest("section")
+          ?.querySelector<HTMLElement>(".plugins-toolbar button") ??
+        null;
+    };
+  }, [focusNextRef]);
 
   return (
     <>
-      <tr>
+      <tr ref={rowRef}>
         <td>
           <strong>{plugin.display_name}</strong>
           {jarMissing && (
