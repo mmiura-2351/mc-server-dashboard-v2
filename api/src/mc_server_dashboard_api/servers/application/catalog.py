@@ -30,9 +30,13 @@ from mc_server_dashboard_api.servers.application.plugins import (
     owing_files,
     reconciled,
     refuse_what_is_in_the_way,
-    settle_owed_changes,
     undo_on_failure,
     withdraw_install,
+)
+from mc_server_dashboard_api.servers.application.unfinished import (
+    FinishOwedSteps,
+    finish_first,
+    refuse_owed_steps,
 )
 from mc_server_dashboard_api.servers.domain.catalog_provider import (
     CatalogDependency,
@@ -394,6 +398,7 @@ class InstallFromCatalog:
     clock: Clock
     lifecycle_lock: LifecycleLock = NullLifecycleLock()
     bedrock_port_range: PortRange | None = None
+    finish: FinishOwedSteps | None = None
 
     async def __call__(
         self,
@@ -407,6 +412,10 @@ class InstallFromCatalog:
         on_server: bool = False,
         on_player: bool = False,
     ) -> ServerPlugin:
+        await finish_first(
+            self.uow, self.finish, community_id=community_id, server_id=server_id
+        )
+
         # Phase 1: Read server metadata (no lock needed).
         async with self.uow:
             server = await _load(self.uow, community_id, server_id)
@@ -477,14 +486,7 @@ class InstallFromCatalog:
                 server = await _load(self.uow, community_id, server_id)
                 if not server.is_quiescent():
                     raise server.not_quiescent_error(ServerFilesUnsettledError)
-                await settle_owed_changes(
-                    lock,
-                    uow=self.uow,
-                    file_store=self.file_store,
-                    now=self.clock.now(),
-                    community_id=community_id,
-                    server=server,
-                )
+                await refuse_owed_steps(self.uow, server)
 
                 self.file_store.validate_rel_path(rel_path)
 
@@ -787,6 +789,7 @@ class UpdatePlugin:
     cache: PluginCacheStore
     clock: Clock
     lifecycle_lock: LifecycleLock = NullLifecycleLock()
+    finish: FinishOwedSteps | None = None
 
     async def __call__(
         self,
@@ -796,6 +799,10 @@ class UpdatePlugin:
         plugin_id: PluginId,
         version_id: str,
     ) -> ServerPlugin:
+        await finish_first(
+            self.uow, self.finish, community_id=community_id, server_id=server_id
+        )
+
         # Phase 1: Read server + plugin metadata (no lock).
         async with self.uow:
             server = await _load(self.uow, community_id, server_id)
@@ -856,14 +863,7 @@ class UpdatePlugin:
                 server = await _load(self.uow, community_id, server_id)
                 if not server.is_quiescent():
                     raise server.not_quiescent_error(ServerFilesUnsettledError)
-                await settle_owed_changes(
-                    lock,
-                    uow=self.uow,
-                    file_store=self.file_store,
-                    now=self.clock.now(),
-                    community_id=community_id,
-                    server=server,
-                )
+                await refuse_owed_steps(self.uow, server)
 
                 self.file_store.validate_rel_path(new_clean_path)
 

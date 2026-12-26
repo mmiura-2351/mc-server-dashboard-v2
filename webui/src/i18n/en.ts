@@ -2638,6 +2638,10 @@ export const en = {
     "This file name cannot be used as the {noun}'s display name. Rename the file so its name before .jar is 1 to 200 characters long, then upload it again.",
   "plugins.error.bedrockPortRangeExhausted":
     "No free port is available in the Bedrock port range. Please try again later.",
+  // 503 seed_failed on any change: it first finishes what an interrupted backup
+  // restore or plugin change left, as a start does, and could not.
+  "plugins.error.seedFailed":
+    "Could not make the change: an earlier backup restore or plugin change was interrupted, and finishing it failed. Try again shortly. If it keeps failing, ask a platform administrator to check the storage.",
   "plugins.error.bedrockPortTaken":
     "The Bedrock port is already in use. Please try again.",
   "plugins.error.notFound": "{Noun} not found. It may have been removed.",
