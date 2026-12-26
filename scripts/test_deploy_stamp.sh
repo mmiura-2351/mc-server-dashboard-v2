@@ -639,7 +639,7 @@ done
 	rm -rf "$base"
 }
 
-# 15b. An API that answers 200 with `ok: false` has lost its database (#5903).
+# 15b. An API that answers 200 with `ok: false` has lost its database.
 for script in "$UPDATE_SCRIPT" "$DEPLOY_SCRIPT"; do
 	name="$(basename "$script")"
 	base="$(make_fixture)"
