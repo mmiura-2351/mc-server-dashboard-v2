@@ -117,10 +117,9 @@ class ServerModel(Base):
     # The Minecraft game port, assigned at create from the configured range and unique
     # deployment-wide. Nullable: a row from before port tracking carries none.
     game_port: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    # The public Bedrock UDP port, allocated from the dedicated UDP window when Geyser
-    # is detected among the server's plugins and released on Geyser uninstall or on a
-    # backup restore that leaves no Geyser. Nullable: NULL is the not-Bedrock-enabled
-    # state.
+    # The public Bedrock UDP port, allocated from the dedicated UDP window when the
+    # server gets a Geyser plugin that it loads and released on Geyser uninstall or on a
+    # backup restore that leaves no Geyser. Nullable: NULL until then.
     bedrock_port: Mapped[int | None] = mapped_column(Integer, nullable=True)
     desired_state: Mapped[str] = mapped_column(String, nullable=False)
     observed_state: Mapped[str] = mapped_column(String, nullable=False)

@@ -1452,9 +1452,10 @@ Global___TunnelDial: _TypeAlias = TunnelDial  # noqa: Y015
 @_typing.final
 class OpenBedrockTunnel(_message.Message):
     """OpenBedrockTunnel instructs the Worker to open a Bedrock relay tunnel for one
-    server. While a relay is registered, the API sends it each time it records a
-    server with a Bedrock port (server.bedrock_port) and an enabled Geyser plugin
-    as running, and again for each such running server when the relay's Register
+    server. While a relay is registered and the deployment's Bedrock gate is on, the
+    API sends it each time it records a server with a Bedrock port
+    (server.bedrock_port) and a Geyser plugin that it loads (enabled, with a side
+    other than client) as running, and again for each such running server when the relay's Register
     changes the API's stored registration.
 
     The Worker's QUIC dial-out to the relay carries (server_id, bedrock_port,
@@ -1522,8 +1523,10 @@ Global___OpenBedrockTunnel: _TypeAlias = OpenBedrockTunnel  # noqa: Y015
 class CloseBedrockTunnel(_message.Message):
     """CloseBedrockTunnel instructs the Worker to close a previously opened Bedrock
     relay tunnel for one server. The API sends it, for a server with a Bedrock
-    port and an enabled Geyser plugin, when it applies a Worker's report of any
-    state but running or when a stop converges. A Worker disconnect sends none.
+    port and a Geyser plugin that it loads, when it applies a Worker's report of
+    any state but running or when a stop converges. With the Bedrock gate off it
+    also sends it where it would send OpenBedrockTunnel. A Worker disconnect sends
+    none.
     """
 
     DESCRIPTOR: _descriptor.Descriptor

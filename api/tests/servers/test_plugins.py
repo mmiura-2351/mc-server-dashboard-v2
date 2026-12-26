@@ -1699,6 +1699,43 @@ async def test_install_geyser_exhausted_window_aborts_install() -> None:
     assert fs.files == {}
 
 
+@pytest.mark.parametrize("change", ["enable", "side"])
+async def test_a_change_that_makes_the_server_load_geyser_allocates_the_port(
+    change: str,
+) -> None:
+    # Installed while the gate was off, so the server has no port yet.
+    uow = FakeUnitOfWork()
+    server = _server()
+    uow.servers.seed(server)
+    fs, cache = FakeFileStore(), FakePluginCacheStore()
+    cache.blobs["sha"] = b"jar"
+    row = _geyser_row(server_id=server.id, rel_path="mods/Geyser.jar")
+    row.sha256 = "sha"
+    if change == "enable":
+        row.enabled, row.rel_path = False, "mods/Geyser.jar.disabled"
+        fs.files[row.rel_path] = b"jar"
+        uow.plugins.seed(row)
+        await TogglePlugin(
+            uow=uow,
+            file_store=fs,
+            cache=cache,
+            clock=FakeClock(_NOW),
+            bedrock_port_range=_BEDROCK_RANGE,
+        )(community_id=_COMMUNITY, server_id=server.id, plugin_id=row.id, enable=True)
+    else:
+        row.side = "client"
+        uow.plugins.seed(row)
+        await SetPluginSide(
+            uow=uow,
+            file_store=fs,
+            cache=cache,
+            clock=FakeClock(_NOW),
+            bedrock_port_range=_BEDROCK_RANGE,
+        )(community_id=_COMMUNITY, server_id=server.id, plugin_id=row.id, side="both")
+
+    assert uow.servers.by_id[server.id].bedrock_port == _BEDROCK_RANGE.start
+
+
 async def test_remove_geyser_releases_bedrock_port() -> None:
     uow = FakeUnitOfWork()
     server = _server(server_type=ServerType.PAPER)

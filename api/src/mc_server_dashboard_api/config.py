@@ -611,7 +611,7 @@ class PortsSettings(_Section):
 
     ``bedrock_range_start`` / ``bedrock_range_end`` bound the dedicated **UDP**
     window for per-server public Bedrock ports (``server.bedrock_port``),
-    allocated when Geyser is detected among a server's plugins. An
+    allocated when a server gets a Geyser plugin that it loads. An
     independent namespace from the TCP game-port range above (TCP and UDP ports
     do not collide); the default ``19132..19231`` starts at Bedrock's
     conventional port so the first allocation lands there.
@@ -707,8 +707,8 @@ class RelaySettings(_Section):
     game_port: int = Field(default=25565, gt=0, le=65535)
     tunnel_port: int = Field(default=25665, gt=0, le=65535)
     # Bedrock ingress capability. ``bedrock_enabled`` gates
-    # ``bedrock_port`` allocation on Geyser detection and the Bedrock response
-    # surface; the deployment gate is ``enabled`` AND ``bedrock_enabled`` (a
+    # ``bedrock_port`` allocation, the Bedrock response surface and the tunnel
+    # open; the deployment gate is ``enabled`` AND ``bedrock_enabled`` (a
     # Bedrock port has no meaning without the relay's UDP ingress path).
     # ``bedrock_tunnel_port`` is the relay container's published Bedrock tunnel
     # (QUIC) UDP listener host port; when the gate is on, the allocator excludes
