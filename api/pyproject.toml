@@ -57,7 +57,7 @@ dependencies = [
     # player lookup and the storage capacity probe. starlette's TestClient imports
     # it too, so the tests need no pin of their own. Security floor: every release
     # below 2.12.0 carries published advisories.
-    "httpx2>=2.16.2,<3",
+    "httpx2>=2.18.1,<3",
     # Prometheus metric primitives and text exposition behind the /metrics
     # endpoint (NFR-OBS).
     "prometheus-client>=0.26.0,<0.27",
