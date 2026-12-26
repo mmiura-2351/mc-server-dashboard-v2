@@ -914,6 +914,22 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
     });
   });
 
+  it("sums the plan up in the line that said it was being computed", async () => {
+    mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
+    mockApi.post.mockResolvedValue(RESOLVE_PLAN);
+    renderTab();
+    fireEvent.click(await screen.findByText(t("plugins.resolve.action")));
+    const status = within(screen.getByRole("dialog")).getByRole("status");
+    expect(status).toHaveTextContent(t("plugins.resolve.loading"));
+
+    await waitFor(() =>
+      expect(status).toHaveTextContent(
+        `${t("plugins.resolve.importsHeading")}: 1`,
+      ),
+    );
+    expect(status).toBeInTheDocument();
+  });
+
   it("refetches the list after an apply a storage outage stopped (#3317)", async () => {
     // The apply installed the dep, then met the outage: the list the API
     // serves afterwards holds the dep it installed.
@@ -1980,6 +1996,58 @@ describe("Modrinth modal: popular mods on initial open (issue #1351)", () => {
       // installed plugins table).
       expect(hits.length).toBeGreaterThanOrEqual(2);
     });
+  });
+});
+
+describe("ServerPluginsTab announces what a read found (#5891)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("says how a search ended in the line that said it was loading", async () => {
+    mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
+    const listed = mockApi.get.getMockImplementation();
+    const hit = { project_id: "P", title: "Lithium", downloads: 1 };
+    mockApi.get.mockImplementation((url: string) => {
+      if (!url.includes("/catalog/search")) {
+        return listed?.(url);
+      }
+      if (url.includes("q=down")) {
+        return Promise.reject(
+          new ApiError(502, { reason: "catalog_upstream_failed" }),
+        );
+      }
+      return Promise.resolve({
+        hits: url.includes("q=zzzz") ? [] : [{ ...hit, icon_url: null }],
+      });
+    });
+    renderTab();
+    fireEvent.click(await screen.findByText(t("plugins.browse")));
+    const dialog = within(screen.getByRole("dialog"));
+    const status = dialog.getByRole("status");
+    expect(status).toHaveTextContent(/^Loading/);
+    const search = (value: string) =>
+      fireEvent.change(dialog.getByRole("textbox"), { target: { value } });
+
+    const found = t("plugins.search.count", { count: 1 });
+    await waitFor(() => expect(status).toHaveTextContent(found));
+    const popular = status.firstChild;
+
+    // The same count for another search is a new line, so it is announced.
+    search("lith");
+    await waitFor(() => expect(status.firstChild).not.toBe(popular));
+    await waitFor(() => expect(status).toHaveTextContent(found));
+
+    search("zzzz");
+    await waitFor(() =>
+      expect(status).toHaveTextContent(t("plugins.search.empty")),
+    );
+    expect(status).toBeInTheDocument();
+
+    search("down");
+    expect(await dialog.findByRole("alert")).toHaveTextContent(
+      t("plugins.error.catalogUpstreamFailed"),
+    );
   });
 });
 

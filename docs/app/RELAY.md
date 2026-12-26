@@ -513,7 +513,7 @@ fallback).
 |---|---|---|
 | `relay.enabled` | `false` (default) | `true` |
 | Player address | `<worker host>:<game_port>` | `<slug>.<base_domain>` |
-| `driver.container.game_bind_ip` | `0.0.0.0` (compose default) | keep the worker default `127.0.0.1` — no inbound game port at all |
+| `driver.container.game_bind_ip` | `0.0.0.0` (compose default) | `127.0.0.1` (`MCD_WORKER_GAME_BIND_IP` in `.env` under compose) — no inbound game port at all |
 | Host firewall | game-port range open | nothing inbound on the Worker |
 
 The two paths are not mutually exclusive at the protocol level (a server can

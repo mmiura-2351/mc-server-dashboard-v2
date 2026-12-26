@@ -1743,10 +1743,11 @@ duplicate another server's port fails loudly — resolve the duplicate before
 retrying. After backfilling, the WARN stops on the next restart.
 
 The host interface the **game port** binds to is configurable via
-`driver.container.game_bind_ip` (env `MCD_WORKER_DRIVER_CONTAINER_GAME_BIND_IP`).
-The in-code default is `127.0.0.1` (loopback-only); this `compose.yaml` overrides
-it to `0.0.0.0` so a started server accepts players out of the box, leaving the
-host firewall to govern which game ports are actually exposed.
+`MCD_WORKER_GAME_BIND_IP` in `.env`, from which this `compose.yaml` sets the
+Worker's `driver.container.game_bind_ip`. The in-code default is `127.0.0.1`
+(loopback-only); this `compose.yaml` defaults it to `0.0.0.0` so a started server
+accepts players out of the box, leaving the host firewall to govern which game
+ports are actually exposed.
 
 The **RCON port** is the worker's control channel and is never exposed off-host.
 Inside each server's container it is 25575, which is never a game port (see

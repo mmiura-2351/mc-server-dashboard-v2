@@ -33,6 +33,7 @@ import {
 import type { components } from "../api/schema";
 import { ActionButton, ActionSelect } from "../components/ActionControl.tsx";
 import { Modal } from "../components/Modal.tsx";
+import { QueryStatus } from "../components/QueryStatus.tsx";
 import { SimpleConfirmDialog } from "../components/SimpleConfirmDialog.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { UploadProgressList } from "../components/UploadProgress.tsx";
@@ -488,13 +489,17 @@ export function ServerPluginsTab({
   }
   const listState = classifyQueryResult(listQuery);
   if (listState.kind === "pending") {
-    return <p className="sub">{tn("plugins.loading")}</p>;
+    return <QueryStatus>{tn("plugins.loading")}</QueryStatus>;
   }
   // Error only when there is nothing to show (initial load failed). A failed
   // background refetch retains `data`, so the cached list keeps rendering
   // through transient API blips.
   if (listState.kind === "error") {
-    return <p className="field-error">{tn("plugins.loadError")}</p>;
+    return (
+      <p className="field-error" role="alert">
+        {tn("plugins.loadError")}
+      </p>
+    );
   }
 
   const plugins = listState.data.plugins;
@@ -964,48 +969,54 @@ function DependenciesView({
 
   const queryState = classifyQueryResult(query);
 
-  if (queryState.kind === "pending") {
-    return <p className="sub">{t("plugins.dependencies.loading")}</p>;
-  }
   // Error only when there is nothing to show (initial load failed). A failed
   // background refetch retains `data`, so the cached list keeps rendering
   // through transient API blips.
   if (queryState.kind === "error") {
     return (
-      <p className="field-error">
+      <p className="field-error" role="alert">
         {readErrorText(query.error, noun, "catalog")}
       </p>
     );
   }
-  const deps = queryState.data.dependencies;
-  if (deps.length === 0) {
-    return <p className="sub">{t("plugins.dependencies.empty")}</p>;
-  }
+  const deps =
+    queryState.kind === "data" ? queryState.data.dependencies : undefined;
   return (
-    <ul className="plugins-deps">
-      {deps.map((dep) => (
-        <li key={dep.project_id}>
-          <strong>
-            {dep.project_title ?? dep.project_slug ?? dep.project_id}
-          </strong>{" "}
-          <span className="badge">
-            {dep.dependency_type === "required"
-              ? t("plugins.dependencies.required")
-              : dep.dependency_type === "incompatible"
-                ? t("plugins.dependencies.incompatible")
-                : dep.dependency_type === "embedded"
-                  ? t("plugins.dependencies.embedded")
-                  : t("plugins.dependencies.optional")}
-          </span>{" "}
-          {dep.dependency_type !== "embedded" && (
-            <DependencyPresence
-              installed={dep.installed}
-              incompatible={dep.dependency_type === "incompatible"}
-            />
-          )}
-        </li>
-      ))}
-    </ul>
+    <>
+      <QueryStatus hidden={deps !== undefined && deps.length > 0}>
+        {deps === undefined
+          ? t("plugins.dependencies.loading")
+          : deps.length === 0
+            ? t("plugins.dependencies.empty")
+            : t("plugins.dependencies.count", { count: deps.length })}
+      </QueryStatus>
+      {deps !== undefined && deps.length > 0 && (
+        <ul className="plugins-deps">
+          {deps.map((dep) => (
+            <li key={dep.project_id}>
+              <strong>
+                {dep.project_title ?? dep.project_slug ?? dep.project_id}
+              </strong>{" "}
+              <span className="badge">
+                {dep.dependency_type === "required"
+                  ? t("plugins.dependencies.required")
+                  : dep.dependency_type === "incompatible"
+                    ? t("plugins.dependencies.incompatible")
+                    : dep.dependency_type === "embedded"
+                      ? t("plugins.dependencies.embedded")
+                      : t("plugins.dependencies.optional")}
+              </span>{" "}
+              {dep.dependency_type !== "embedded" && (
+                <DependencyPresence
+                  installed={dep.installed}
+                  incompatible={dep.dependency_type === "incompatible"}
+                />
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
   );
 }
 
@@ -1262,12 +1273,34 @@ function PluginResolveModal({
     (e) => e.status === "needs_other_version" && !e.blocked,
   );
   const busy = applyMutation.isPending;
+  // How many lines each section of the plan shows, for the status line.
+  const summary = (
+    [
+      ["plugins.resolve.importsHeading", imports.length],
+      ["plugins.resolve.conflictsHeading", conflicts.length],
+      ["plugins.resolve.unresolvableHeading", unresolvable.length],
+      ["plugins.resolve.needsEnableHeading", toEnable.length],
+      ["plugins.resolve.needsServerSideHeading", toServerSide.length],
+      ["plugins.resolve.needsClientSideHeading", toClientSide.length],
+      ["plugins.resolve.needsOtherVersionHeading", wrongVersion.length],
+    ] as const
+  ).filter(([, count]) => count > 0);
 
   return (
     <Modal open={true} title={t("plugins.resolve.title")} onClose={onClose}>
-      {planMutation.isPending ? (
-        <p className="sub">{t("plugins.resolve.loading")}</p>
-      ) : (
+      {/* A failed plan is announced by its toast. */}
+      {!planMutation.isError && (
+        <QueryStatus hidden={plan !== undefined && summary.length > 0}>
+          {plan === undefined
+            ? t("plugins.resolve.loading")
+            : summary.length === 0
+              ? t("plugins.resolve.nothing")
+              : summary
+                  .map(([heading, count]) => `${t(heading)}: ${count}`)
+                  .join(", ")}
+        </QueryStatus>
+      )}
+      {!planMutation.isPending && (
         <div className="plugins-resolve">
           {/* A plan request that failed left no plan: say so, and keep the
               all-clear for a plan that found nothing to do. */}
@@ -1276,17 +1309,6 @@ function PluginResolveModal({
               {readErrorText(planMutation.error, noun, "browse")}
             </p>
           )}
-
-          {plan !== undefined &&
-            imports.length === 0 &&
-            conflicts.length === 0 &&
-            unresolvable.length === 0 &&
-            toEnable.length === 0 &&
-            toServerSide.length === 0 &&
-            toClientSide.length === 0 &&
-            wrongVersion.length === 0 && (
-              <p className="field-hint">{t("plugins.resolve.nothing")}</p>
-            )}
 
           {imports.length > 0 && (
             <section>
@@ -1582,52 +1604,58 @@ function SearchResults({
 
   const searchState = classifyQueryResult(searchQuery);
 
-  if (searchState.kind === "pending") {
-    return <p className="sub">{applyNoun(t("plugins.loading"), noun)}</p>;
-  }
   // Error only when there is nothing to show (initial load failed). A failed
   // background refetch retains `data`, so the cached list keeps rendering
   // through transient API blips.
   if (searchState.kind === "error") {
     return (
-      <p className="field-error">
+      <p className="field-error" role="alert">
         {readErrorText(searchQuery.error, noun, "browse")}
       </p>
     );
   }
-  const hits = searchState.data.hits;
-  if (hits.length === 0) {
-    return <p className="sub">{t("plugins.search.empty")}</p>;
-  }
+  const hits = searchState.kind === "data" ? searchState.data.hits : undefined;
   return (
-    <div className="plugins-search-results">
-      {hits.map((hit: CatalogSearchResultResponse) => (
-        <button
-          key={hit.project_id}
-          type="button"
-          className="plugins-search-hit"
-          onClick={() => onSelect(hit.project_id)}
-        >
-          {hit.icon_url !== null && (
-            <img
-              src={hit.icon_url}
-              alt=""
-              className="plugins-search-icon"
-              width={40}
-              height={40}
-            />
-          )}
-          <div className="plugins-search-hit-info">
-            <strong>{hit.title}</strong>
-            <span className="sub">
-              {t("plugins.search.by")} {hit.author} ·{" "}
-              {hit.downloads.toLocaleString()} {t("plugins.search.downloads")}
-            </span>
-            <span className="sub">{hit.description}</span>
-          </div>
-        </button>
-      ))}
-    </div>
+    <>
+      <QueryStatus of={query} hidden={hits !== undefined && hits.length > 0}>
+        {hits === undefined
+          ? applyNoun(t("plugins.loading"), noun)
+          : hits.length === 0
+            ? t("plugins.search.empty")
+            : t("plugins.search.count", { count: hits.length })}
+      </QueryStatus>
+      {hits !== undefined && hits.length > 0 && (
+        <div className="plugins-search-results">
+          {hits.map((hit: CatalogSearchResultResponse) => (
+            <button
+              key={hit.project_id}
+              type="button"
+              className="plugins-search-hit"
+              onClick={() => onSelect(hit.project_id)}
+            >
+              {hit.icon_url !== null && (
+                <img
+                  src={hit.icon_url}
+                  alt=""
+                  className="plugins-search-icon"
+                  width={40}
+                  height={40}
+                />
+              )}
+              <div className="plugins-search-hit-info">
+                <strong>{hit.title}</strong>
+                <span className="sub">
+                  {t("plugins.search.by")} {hit.author} ·{" "}
+                  {hit.downloads.toLocaleString()}{" "}
+                  {t("plugins.search.downloads")}
+                </span>
+                <span className="sub">{hit.description}</span>
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -1719,11 +1747,17 @@ function ProjectDetailModal({
         </button>
       }
     >
-      {detailQuery.isPending && (
-        <p className="sub">{applyNoun(t("plugins.loading"), noun)}</p>
+      {(detailQuery.isPending || detailQuery.data !== undefined) && (
+        <QueryStatus hidden={detailQuery.data !== undefined}>
+          {detailQuery.data === undefined
+            ? applyNoun(t("plugins.loading"), noun)
+            : t("plugins.search.versionCount", {
+                count: detailQuery.data.versions.length,
+              })}
+        </QueryStatus>
       )}
       {detailQuery.isError && (
-        <p className="field-error">
+        <p className="field-error" role="alert">
           {readErrorText(detailQuery.error, noun, "browse")}
         </p>
       )}
