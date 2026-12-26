@@ -646,7 +646,7 @@ describe("ServerPluginsTab side + client modpack (issue #1308)", () => {
         plugins: [plugin({ side: "client" })],
         validation: EMPTY_VALIDATION,
       });
-      return Promise.resolve({});
+      return Promise.resolve(plugin({ side: "client" }));
     });
     renderTab();
     const select = await screen.findByLabelText<HTMLSelectElement>("Runs on");
@@ -671,6 +671,36 @@ describe("ServerPluginsTab side + client modpack (issue #1308)", () => {
       expect.stringContaining("/plugins/p1/side"),
       { body: JSON.stringify({ side: "client" }) },
     );
+  });
+
+  it("sends one write for a second click on Apply before the list is read again", async () => {
+    mockGets({
+      plugins: [plugin({ side: "both" })],
+      validation: EMPTY_VALIDATION,
+    });
+    mockApi.post.mockImplementation(() => {
+      mockApi.get.mockImplementation(() => new Promise(() => {}));
+      return Promise.resolve(plugin({ side: "client" }));
+    });
+    renderTab();
+    const select = await screen.findByLabelText<HTMLSelectElement>("Runs on");
+    fireEvent.change(select, { target: { value: "client" } });
+    const apply = screen.getByRole("button", { name: t("plugins.side.apply") });
+
+    fireEvent.click(apply);
+    await screen.findByText(
+      t("plugins.sideUpdated").replaceAll("{Noun}", "Mod"),
+    );
+    await waitFor(() =>
+      expect(select).not.toHaveAttribute("aria-disabled", "true"),
+    );
+    fireEvent.click(apply);
+    // A second write would have reached the API by now.
+    await act(async () => {});
+
+    expect(mockApi.post).toHaveBeenCalledTimes(1);
+    expect(apply).not.toBeInTheDocument();
+    expect(select).toHaveValue("client");
   });
 
   it("shows the download button when client mods exist and downloads", async () => {

@@ -224,20 +224,27 @@ export function ServerPluginsTab({
     });
     refreshServer();
   };
-  // An enable or disable answers with the plugin as the list holds it. The
-  // updates and the dependencies are the same for an enabled and a disabled
-  // plugin, and reading them asks the catalog, so they are not read again.
-  const showToggled = (toggled: PluginResponse) => {
-    const listKey = pluginsKey(communityId, serverId);
+  // An enable, a disable and a side change answer with the plugin as the list
+  // holds it, so the row shows the change before the list is read again.
+  const storeInList = (answered: PluginResponse) =>
     queryClient.setQueryData<PluginListResponse>(
-      listKey,
+      pluginsKey(communityId, serverId),
       (list) =>
         list && {
           ...list,
-          plugins: list.plugins.map((p) => (p.id === toggled.id ? toggled : p)),
+          plugins: list.plugins.map((p) =>
+            p.id === answered.id ? answered : p,
+          ),
         },
     );
-    queryClient.invalidateQueries({ queryKey: listKey, exact: true });
+  // The updates and the dependencies are the same for an enabled and a disabled
+  // plugin, and reading them asks the catalog, so they are not read again.
+  const showToggled = (toggled: PluginResponse) => {
+    storeInList(toggled);
+    queryClient.invalidateQueries({
+      queryKey: pluginsKey(communityId, serverId),
+      exact: true,
+    });
     queryClient.invalidateQueries({
       queryKey: pluginValidationKey(communityId, serverId),
     });
@@ -389,8 +396,11 @@ export function ServerPluginsTab({
         ),
         { body: JSON.stringify({ side }) },
       ),
-    onSuccess: () => {
+    onSuccess: (updated) => {
       showToast(tn("plugins.sideUpdated"), "success");
+      // The pick equals the saved side from here on, so Apply goes at once and
+      // a second click on it sends nothing.
+      storeInList(updated);
       refresh();
     },
     onError,
