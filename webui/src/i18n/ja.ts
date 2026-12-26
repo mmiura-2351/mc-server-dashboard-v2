@@ -571,7 +571,11 @@ export const ja: Record<TranslationKey, string> = {
     "この変更を行う前にサーバーを停止してください。",
   "serverDetail.error.unsettled": "この操作にはサーバーの停止が必要です。",
   "serverDetail.error.configChanged":
-    "他のユーザーがこのサーバーの設定を変更したため、何も保存されていません。変更後の値をフォームに読み込みます。内容を確認してから、もう一度保存してください。",
+    "このページを読み込んだ後にサーバーの設定が変更されたため、何も保存されていません。変更後の値をフォームに読み込みます。内容を確認してから、もう一度保存してください。",
+  "serverDetail.error.seedFailed":
+    "設定をサーバーのファイルに書き込めませんでした。しばらくしてからもう一度保存してください。解決しない場合は、プラットフォーム管理者にストレージの確認を依頼してください。",
+  "serverDetail.error.noBedrockPort":
+    "何も保存されていません: 中断していたバックアップの復元で Geyser が戻りましたが、割り当てられる Bedrock ポートがありません。不要なサーバーから Geyser を削除するか、プラットフォーム管理者に Bedrock ポートの追加を依頼してください。",
   "serverDetail.error.serverBusy":
     "このサーバーでは別の操作が実行中のため、何も変更されていません。しばらくしてからもう一度お試しください。",
   "serverDetail.error.invalidServerName":

@@ -816,9 +816,18 @@ export const en = {
   // action.
   "serverDetail.error.unsettled": "The server must be stopped for this action.",
   "serverDetail.error.configChanged":
-    "Someone else has changed this server's settings, so nothing was saved. The form now loads their values. Check it, then save again.",
+    "This server's settings have changed since this page read them, so nothing was saved. The form now loads the new values. Check it, then save again.",
   // 409 server_busy on a save or delete: another operation held the server past
   // the wait, and this one was refused without being applied.
+  // 503 seed_failed on a save: the stored settings may have changed, or not when
+  // an interrupted restore or plugin change could not be finished first. Saving
+  // again is the remedy for both.
+  "serverDetail.error.seedFailed":
+    "The save could not be written to the server's files. Save again shortly. If it keeps failing, ask a platform administrator to check the storage.",
+  // 503 bedrock_port_range_exhausted on a save: the interrupted restore it first
+  // finishes brought Geyser back.
+  "serverDetail.error.noBedrockPort":
+    "Nothing was saved: an interrupted backup restore brought Geyser back, and no Bedrock port is free for it. Remove Geyser from a server that does not need it, or ask a platform administrator to add Bedrock ports.",
   "serverDetail.error.serverBusy":
     "Another operation on this server is still running, so nothing was changed. Try again in a moment.",
   "serverDetail.error.invalidServerName":

@@ -1706,6 +1706,13 @@ async def update_server(
     ``platform_managed_key`` naming the key, before the commit, so nothing
     changes. The files API repairs such a file.
 
+    **An interrupted restore.** An edit that writes overrides (**Repair**, below) first
+    finishes the steps an interrupted backup restore or plugin change left. The stored
+    overrides then follow the restored file, so an ``expected_config`` from before is
+    409 ``config_changed``. When the steps cannot be finished, the answer is 503
+    ``seed_failed``, or 503 ``bedrock_port_range_exhausted`` when a restored Geyser
+    finds no free Bedrock port, with nothing of the edit changed.
+
     **Repair.** On a server at rest that no Worker holds, an edit rewrites
     ``server.properties`` to what the row says for what the edit carries, wherever the
     file says otherwise, changed or not: a ``game_port`` or a ``config`` the tracked
@@ -1844,9 +1851,16 @@ async def update_server(
         # as the memory limit: the re-issued config then neither changes them nor
         # equals the row's, so it does not write them; sending the stored config
         # does. The committed change stands, so it is audited as the success path
-        # does.
-        await _record(recorder, ops.SERVER_UPDATE, authorized, community_id, server_id)
+        # does. Not committed: the steps an interrupted restore or plugin change
+        # left could not be run, so nothing of the edit changed.
+        if exc.committed:
+            await _record(
+                recorder, ops.SERVER_UPDATE, authorized, community_id, server_id
+            )
         raise _service_unavailable("seed_failed") from exc
+    except PortRangeExhaustedError as exc:
+        # One of those steps: a restored Geyser finds no free Bedrock port.
+        raise _service_unavailable("bedrock_port_range_exhausted") from exc
     await _record(
         recorder, ops.SERVER_UPDATE, authorized, community_id, server.id.value
     )

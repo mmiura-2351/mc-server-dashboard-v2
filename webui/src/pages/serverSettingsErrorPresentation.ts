@@ -41,6 +41,10 @@ const SETTINGS_ERROR_KEY: Record<string, TranslationKey> = {
   invalid_server_name: "serverDetail.error.invalidServerName",
   // A rename onto a name another server of the community holds.
   server_name_exists: "serverDetail.error.serverNameExists",
+  // A save that did not reach the server's files: they could not be written, or
+  // it first had to finish an interrupted restore or plugin change and could not.
+  seed_failed: "serverDetail.error.seedFailed",
+  bedrock_port_range_exhausted: "serverDetail.error.noBedrockPort",
   port_taken: "serverDetail.error.portTaken",
   port_out_of_range: "serverDetail.error.portOutOfRange",
   invalid_snapshot_interval: "serverDetail.error.invalidSnapshotInterval",

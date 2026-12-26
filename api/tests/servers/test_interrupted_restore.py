@@ -27,6 +27,7 @@ from mc_server_dashboard_api.servers.application.export_import import (
     ExportServer,
 )
 from mc_server_dashboard_api.servers.application.lifecycle import StartServer
+from mc_server_dashboard_api.servers.application.manage_server import UpdateServer
 from mc_server_dashboard_api.servers.domain.backup import (
     Backup,
     BackupHealth,
@@ -36,6 +37,7 @@ from mc_server_dashboard_api.servers.domain.backup import (
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
     PortRangeExhaustedError,
+    ServerConfigChangedError,
     WorkingSetSeedFailedError,
 )
 from mc_server_dashboard_api.servers.domain.groups import (
@@ -311,3 +313,79 @@ async def test_a_start_that_finds_no_bedrock_port_for_a_killed_restore_says_so()
     server = world.uow.servers.by_id[world.server_id]
     assert server.restore_incomplete is True
     assert server.desired_state is DesiredState.STOPPED
+
+
+_BEFORE_THE_RESTORE = {"motd": "new", "difficulty": "hard"}
+
+
+class _SettingsWorld(_World):
+    """:class:`_World`, whose row and restored file set two overrides otherwise."""
+
+    async def restore_and_kill(self) -> None:
+        await super().restore_and_kill()
+        self.files.files["server.properties"] = b"motd=old\ndifficulty=easy\n"
+        self.uow.servers.by_id[self.server_id].config = dict(_BEFORE_THE_RESTORE)
+
+    async def save(self, config: dict[str, Any], started_from: dict[str, Any]) -> None:
+        async def allow(_permission: str) -> bool:
+            return True
+
+        await UpdateServer(
+            uow=self.uow,
+            clock=FakeClock(_NOW),
+            file_store=self.files,
+            port_range=PortRange(start=25565, end=25600),
+            finish=self.restore.finish,
+        )(
+            community_id=_COMMUNITY,
+            server_id=self.server_id,
+            config=config,
+            expected_config=started_from,
+            authorize=allow,
+        )
+
+    def config(self) -> dict[str, Any]:
+        return self.uow.servers.by_id[self.server_id].config
+
+    def lines(self) -> set[str]:
+        return set(self.files.files["server.properties"].decode().splitlines())
+
+
+async def test_a_save_from_before_a_killed_restore_leaves_the_restored_file() -> None:
+    world = _SettingsWorld()
+    await world.restore_and_kill()
+
+    with pytest.raises(ServerConfigChangedError):
+        await world.save(
+            {**_BEFORE_THE_RESTORE, "max-players": "5"},
+            started_from=_BEFORE_THE_RESTORE,
+        )
+
+    assert {"motd=old", "difficulty=easy"} <= world.lines()
+    assert world.config() == {"motd": "old", "difficulty": "easy"}
+
+    # The page has read the server again.
+    read = dict(world.config())
+    await world.save({**read, "max-players": "5"}, started_from=read)
+
+    assert {"motd=old", "difficulty=easy", "max-players=5"} <= world.lines()
+
+
+async def test_a_save_of_a_limit_leaves_a_killed_restore_to_the_next_start() -> None:
+    # It writes no override into the file, so it does not wait for the steps.
+    world = _SettingsWorld()
+    await world.restore_and_kill()
+
+    await world.save(
+        {**_BEFORE_THE_RESTORE, "memory_limit_mb": 2048},
+        started_from=_BEFORE_THE_RESTORE,
+    )
+
+    assert {"motd=old", "difficulty=easy"} <= world.lines()
+    assert world.uow.servers.by_id[world.server_id].restore_incomplete
+    await world.restore.finish(_COMMUNITY, world.server_id)
+    assert world.config() == {
+        "motd": "old",
+        "difficulty": "easy",
+        "memory_limit_mb": 2048,
+    }

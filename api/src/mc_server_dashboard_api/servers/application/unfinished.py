@@ -1,7 +1,8 @@
 """What a server's working set and rows still wait for, asked in one place.
 
 A start and an export both need them whole: a start would launch what is there, and an
-export would import as a whole server.
+export would import as a whole server. A plugin change and a save of the overrides need
+them so too: each writes from rows that a restore's steps replace.
 """
 
 from __future__ import annotations
@@ -66,7 +67,7 @@ async def finish_owed_steps(
     """
 
     if finish is None:
-        raise WorkingSetSeedFailedError(str(server_id.value))
+        raise WorkingSetSeedFailedError(str(server_id.value), committed=False)
     try:
         await finish(community_id, server_id)
     except (
@@ -83,7 +84,7 @@ async def finish_owed_steps(
             extra={"server_id": str(server_id.value)},
             exc_info=True,
         )
-        raise WorkingSetSeedFailedError(str(server_id.value)) from exc
+        raise WorkingSetSeedFailedError(str(server_id.value), committed=False) from exc
 
 
 async def finish_first(
@@ -93,10 +94,11 @@ async def finish_first(
     community_id: CommunityId,
     server_id: ServerId,
 ) -> None:
-    """Run the steps ``server_id`` owes before a plugin change reads its rows.
+    """Run the steps ``server_id`` owes before a plugin change or a save of the
+    overrides reads its rows.
 
-    The rows can be another set after it: a restore's steps make them those of the
-    restored files, so a plugin the caller names may be gone. Holds no lock and no unit
+    The rows can be others after it: a restore's steps make them say what the restored
+    files say, so a plugin the caller names may be gone. Holds no lock and no unit
     of work once it returns; :func:`refuse_owed_steps` is the check under the lock. A
     server that the community does not have is left to the caller's own read.
     """

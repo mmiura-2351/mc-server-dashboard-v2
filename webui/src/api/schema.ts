@@ -1114,6 +1114,13 @@ export interface paths {
          *     ``platform_managed_key`` naming the key, before the commit, so nothing
          *     changes. The files API repairs such a file.
          *
+         *     **An interrupted restore.** An edit that writes overrides (**Repair**, below) first
+         *     finishes the steps an interrupted backup restore or plugin change left. The stored
+         *     overrides then follow the restored file, so an ``expected_config`` from before is
+         *     409 ``config_changed``. When the steps cannot be finished, the answer is 503
+         *     ``seed_failed``, or 503 ``bedrock_port_range_exhausted`` when a restored Geyser
+         *     finds no free Bedrock port, with nothing of the edit changed.
+         *
          *     **Repair.** On a server at rest that no Worker holds, an edit rewrites
          *     ``server.properties`` to what the row says for what the edit carries, wherever the
          *     file says otherwise, changed or not: a ``game_port`` or a ``config`` the tracked

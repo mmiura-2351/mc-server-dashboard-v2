@@ -23,6 +23,11 @@ from mc_server_dashboard_api.servers.application.platform_properties import (
     refuse_platform_key_change,
 )
 from mc_server_dashboard_api.servers.application.storable import storable
+from mc_server_dashboard_api.servers.application.unfinished import (
+    FinishOwedSteps,
+    finish_first,
+    refuse_owed_steps,
+)
 from mc_server_dashboard_api.servers.domain.backup_store import BackupArchiveStore
 from mc_server_dashboard_api.servers.domain.bedrock_tunnel import (
     BedrockTunnelCredentials,
@@ -230,6 +235,26 @@ def properties_overrides(config: dict[str, Any]) -> dict[str, str]:
     return {
         key: value for key, value in config.items() if key not in _RESERVED_CONFIG_KEYS
     }
+
+
+def _overrides_to_write(
+    held: dict[str, Any], config: dict[str, Any]
+) -> dict[str, str] | None:
+    """The overrides an edit from ``held``, the row's config, to ``config`` writes into
+    ``server.properties``, or ``None`` when it writes none.
+
+    They are written when the edit changes them, or when it sends the config the row
+    already holds, as the retry of a failed edit does (:class:`UpdateServer`). The
+    system-written JAR keys are left out of that comparison.
+    """
+
+    overrides = properties_overrides(config)
+    held, sent = dict(held), dict(config)
+    _strip_system_jar_keys(held)
+    _strip_system_jar_keys(sent)
+    if overrides != properties_overrides(held) or held == sent:
+        return overrides
+    return None
 
 
 def config_after_restore(
@@ -860,6 +885,14 @@ class UpdateServer:
     is removed there, which the files API allows for a key the platform does not manage.
     An edit allowed on a server that is not quiescent leaves the file to a later one.
 
+    An edit that writes overrides first finishes the steps an interrupted restore or
+    plugin change left (``finish``): a restored file whose values the row does not hold
+    yet would lose them to the row's. The overrides then follow that file, so an
+    ``expected_config`` from before the restore is refused as above. A step that fails
+    is refused with nothing changed (:func:`~.unfinished.finish_owed_steps`). Any other
+    edit, such as one of the memory limit, leaves the file's overrides alone, and the
+    steps to a later operation.
+
     A **config-overrides** edit on a server whose ``server.properties`` is absent seeds
     the whole platform half before applying the overrides, as a restore does, so the
     published file is never overrides-only. That also heals the file the port rewrite
@@ -882,6 +915,10 @@ class UpdateServer:
     # Fills in ``rcon.password`` when the platform half is seeded from scratch, injected
     # so tests are deterministic.
     token_generator: Callable[[], str] = field(default=new_rcon_password)
+    # Runs the steps an interrupted restore or plugin change left
+    # (``RestoreBackup.finish``). ``None`` only at the call sites (unit tests) with no
+    # restore.
+    finish: FinishOwedSteps | None = None
 
     async def __call__(
         self,
@@ -929,6 +966,10 @@ class UpdateServer:
         # caller without it.
         if not await authorize(_SERVER_UPDATE_PERMISSION):
             raise PermissionDeniedError(_SERVER_UPDATE_PERMISSION)
+        if config is not None and _overrides_to_write(found.config, config) is not None:
+            await finish_first(
+                self.uow, self.finish, community_id=community_id, server_id=server_id
+            )
         # Held from the at-rest check to the server.properties rewrite, so a start
         # cannot flip desired=running in between.
         async with self.lifecycle_lock.hold(server_id) as lock:
@@ -965,6 +1006,13 @@ class UpdateServer:
                 # still in flight would publish over.
                 if not safe_only and not server.is_quiescent():
                     raise server.not_quiescent_error(ServerNotStoppedError)
+                overrides = (
+                    None
+                    if config is None
+                    else _overrides_to_write(server.config, config)
+                )
+                if overrides is not None:
+                    await refuse_owed_steps(self.uow, server)
                 if new_name is not None and new_name != server.name:
                     clash = await self.uow.servers.get_by_community_and_name(
                         community_id, new_name
@@ -972,16 +1020,10 @@ class UpdateServer:
                     if clash is not None and clash.id != server_id:
                         raise ServerNameAlreadyExistsError(new_name.value)
                     server.name = new_name
-                overrides: dict[str, str] | None = None
                 removed_overrides: AbstractSet[str] = frozenset()
                 if config is not None:
                     old_overrides = properties_overrides(server.config)
                     new_overrides = properties_overrides(config)
-                    # Written when this edit changes them, or when it sends the config
-                    # the row already holds, as the retry of a failed edit does (class
-                    # docstring).
-                    if new_overrides != old_overrides or not changed_keys:
-                        overrides = new_overrides
                     # Overrides this edit drops leave the file too. The row keeps no
                     # trace of them, so only this request can say their lines go.
                     removed_overrides = old_overrides.keys() - new_overrides.keys()
