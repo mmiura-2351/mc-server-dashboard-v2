@@ -385,12 +385,14 @@ class DocsSettings(_Section):
 class DatabaseSettings(_Section):
     """Persistence (CONFIGURATION.md Section 5.2).
 
-    ``url`` and ``password`` are secrets. Loading puts ``password`` in ``url``, which
-    is all that a connection needs.
+    ``url`` and ``password`` are secrets. Loading puts ``user``, ``password`` and
+    ``name`` in ``url``, which is all that a connection needs.
     """
 
-    # Declared before ``url``, whose validator reads it.
+    # Declared before ``url``, whose validator reads them.
+    user: str | None = None
     password: str | None = None
+    name: str | None = None
     url: str
     # Connection-pool sizing. The defaults are SQLAlchemy's own.
     pool_size: int = Field(default=5, gt=0)
@@ -413,11 +415,11 @@ class DatabaseSettings(_Section):
     # ``${MCD_API_DATABASE__URL}`` interpolation) passes the presence check but
     # boots an engine that cannot connect. Reject it at load.
     _nonblank_url = field_validator("url")(_require_nonblank)
-    _blank_password = field_validator("password")(_blank_to_none)
+    _blank_parts = field_validator("user", "password", "name")(_blank_to_none)
 
     @field_validator("url")
     @classmethod
-    def _add_password(cls, value: str, info: ValidationInfo) -> str:
+    def _add_parts(cls, value: str, info: ValidationInfo) -> str:
         try:
             url = make_url(value)
             # The first ``@`` after the password's ``:`` ends the password, so with
@@ -436,19 +438,22 @@ class DatabaseSettings(_Section):
                 "in it, such as an @ in the password, or leave the password out and "
                 "set database.password"
             )
-        # compose cannot percent-encode the password it is given, so it passes it
-        # apart from the URL. A password in the URL itself wins.
-        password = info.data.get("password")
-        if password is None:
+        # compose cannot percent-encode the values it is given, so it passes them
+        # apart from the URL. What the URL itself holds wins.
+        user = None if url.username else info.data.get("user")
+        password = None if url.password is not None else info.data.get("password")
+        name = None if url.database else info.data.get("name")
+        if password is not None and url.username is None and user is None:
+            # A URL without a user has no place for a password. An empty one, as in
+            # ``@host``, has: the user can then come from ``?user=`` or ``PGUSER``.
+            raise ValueError(
+                "must name a user before the host, as in user@host, or database.user "
+                "must be set, when database.password is set"
+            )
+        if user is None and password is None and name is None:
             return value
-        if url.password is None:
-            if not url.username:
-                # A URL without a user has no place for a password.
-                raise ValueError(
-                    "must name a user before the host, as in user@host, when "
-                    "database.password is set"
-                )
-            url = url.set(password=password)
+        # ``set`` leaves a part given as ``None`` as it is.
+        url = url.set(username=user, password=password, database=name)
         return url.render_as_string(hide_password=False)
 
     @model_validator(mode="after")
