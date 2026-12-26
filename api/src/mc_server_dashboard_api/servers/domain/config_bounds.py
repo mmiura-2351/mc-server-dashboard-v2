@@ -43,6 +43,9 @@ from mc_server_dashboard_api.servers.domain.memory_limit import (
     MEMORY_LIMIT_CEILING_MB,
     MEMORY_LIMIT_CONFIG_KEY,
 )
+from mc_server_dashboard_api.servers.domain.server_properties import (
+    PLATFORM_MANAGED_KEYS,
+)
 from mc_server_dashboard_api.servers.domain.snapshot_cadence import (
     SNAPSHOT_INTERVAL_CONFIG_KEY,
 )
@@ -102,6 +105,17 @@ def overrides_as_text(config: dict[str, Any]) -> dict[str, Any]:
             value = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
         config[key] = value if key in _UNTRIMMED_KEYS else value.strip()
     return config
+
+
+def config_as_read(stored: dict[str, Any]) -> dict[str, Any]:
+    """A row's ``config`` as a save would take it: its overrides as trimmed text
+    (:func:`overrides_as_text`), without the keys the platform manages, which a save
+    refuses and nothing writes into ``server.properties``.
+    """
+
+    return overrides_as_text(
+        {k: v for k, v in stored.items() if k not in PLATFORM_MANAGED_KEYS}
+    )
 
 
 def validate_config(config: Any) -> dict[str, Any]:

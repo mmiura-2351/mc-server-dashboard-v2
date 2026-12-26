@@ -696,6 +696,10 @@ async def restore_backup(
     store, which the restore marks ``unreadable``; 404 ``not_found`` is for a backup
     that does not exist.
 
+    The server's stored ``server.properties`` overrides then follow the restored file:
+    each takes the value the file holds, and one the file does not set is dropped. The
+    other ``config`` keys, such as the memory limit, stay.
+
     Two steps follow the publish, and a failure in either is a 503 over a working set
     that IS restored — retrying the restore heals both: ``seed_failed`` when the
     platform-managed ``server.properties`` keys could not be re-applied,

@@ -727,6 +727,11 @@ export interface paths {
          *     checked as the blob, so ``"config": null`` is refused with 422
          *     ``config_invalid_shape``. The update PATCH reads the same ``null`` as ``config``
          *     left out (DATABASE.md Section 7).
+         *
+         *     **Platform keys.** A ``config`` that carries a ``server.properties`` key the
+         *     platform manages (``server-port``, ``enable-rcon``, ``rcon.port``,
+         *     ``rcon.password`` and the four resource-pack keys) is 422 ``platform_managed_key``
+         *     with the key in the ``key`` member, before the server is created.
          */
         post: operations["create_server_api_communities__community_id__servers_post"];
         delete?: never;
@@ -1061,8 +1066,9 @@ export interface paths {
          *
          *     **Error precedence.** Validation runs first: config-bounds (``config_too_large`` /
          *     ``config_invalid_shape`` / ``config_null_value``), a retired config key
-         *     (``retired_config_key``), the cadence-override floor/maximum/shape
-         *     (``invalid_snapshot_interval``; the maximum is one year, 31536000 seconds), and the
+         *     (``retired_config_key``), a key the platform manages (``platform_managed_key``,
+         *     below), the cadence-override floor/maximum/shape (``invalid_snapshot_interval``;
+         *     the maximum is one year, 31536000 seconds), and the
          *     game-port range (``port_out_of_range``) are 422 and are evaluated before any state
          *     gating. Only then does the state gate apply: an edit that requires the server to be
          *     at rest but finds it running is 409 (``server_not_stopped``). So a below-floor
@@ -1096,7 +1102,9 @@ export interface paths {
          *     on that read, before the commit, is 503 ``storage_unavailable``, with nothing
          *     changed.
          *
-         *     **Platform keys.** Java 7 and 8 read some crafted lines of
+         *     **Platform keys.** A ``config`` that carries a ``server.properties`` key the
+         *     platform manages is 422 ``platform_managed_key`` naming the key, as on create.
+         *     Java 7 and 8 read some crafted lines of
          *     ``server.properties`` otherwise than later Javas do, so rewriting or
          *     removing an override's line can change which line they read as a key the
          *     platform manages. An edit whose rewrite would leave a file that a Java the
@@ -1455,6 +1463,10 @@ export interface paths {
          *     server's keys as much as the archive. So is one whose archive is missing from the
          *     store, which the restore marks ``unreadable``; 404 ``not_found`` is for a backup
          *     that does not exist.
+         *
+         *     The server's stored ``server.properties`` overrides then follow the restored file:
+         *     each takes the value the file holds, and one the file does not set is dropped. The
+         *     other ``config`` keys, such as the memory limit, stay.
          *
          *     Two steps follow the publish, and a failure in either is a 503 over a working set
          *     that IS restored — retrying the restore heals both: ``seed_failed`` when the
@@ -1917,7 +1929,9 @@ export interface paths {
          *     with the offending key in the ``key`` member. The comparison is against the file's
          *     current bytes, so leaving those keys untouched — the ordinary case for editing
          *     ``motd`` or ``max-players`` — passes; removing one, or appending a second line for
-         *     one, counts as changing it.
+         *     one, counts as changing it. A resource-pack key that is absent on one side and the
+         *     server's default on the other does not: the server reads both the same, and writes
+         *     those lines itself at its first start.
          *
          *     **Size.** For a server with a port, a write of the root ``server.properties`` that
          *     the server's next start would take past 4 MiB, the most the Worker reads, writing

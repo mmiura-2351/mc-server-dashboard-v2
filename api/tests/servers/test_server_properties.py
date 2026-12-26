@@ -578,6 +578,13 @@ def test_added_platform_key_is_reported() -> None:
     assert changed_platform_managed_keys(current, incoming) == ["rcon.password"]
 
 
+def test_an_added_pack_key_that_is_not_the_default_is_reported() -> None:
+    # The server reads an absent key as its default, so only the default is no change.
+    current = b"server-port=25565\n"
+    incoming = b"server-port=25565\nresource-pack=\nrequire-resource-pack=true\n"
+    assert changed_platform_managed_keys(current, incoming) == ["require-resource-pack"]
+
+
 def test_appended_duplicate_platform_key_is_reported() -> None:
     # Java's Properties.load is last-occurrence-wins, so leaving the original
     # line intact and appending a second one still changes what the server reads.

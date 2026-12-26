@@ -707,7 +707,7 @@ export const en = {
   "serverDetail.settings.configAdd": "Add override",
   "serverDetail.settings.configRemove": "Remove",
   "serverDetail.settings.configHint":
-    "Values are saved as the text you type, without spaces before or after it, except in motd and level-name. Saving a change to them while the server is stopped writes all of them into server.properties, over a different value the file holds for the same key, such as one the console's /whitelist wrote.",
+    "Values are saved as the text you type, without spaces before or after it, except in motd and level-name. Saving a change to them while the server is stopped writes all of them into server.properties, over a different value the file holds for the same key, such as one the console's /whitelist wrote. The platform manages the port, RCON and resource pack keys, so they cannot be set here.",
   // Per-server memory limit. A blank field saves no limit of its own: it runs
   // under the operator's max when one is set, and with no limit otherwise,
   // whatever the operator default (that applies only at create). The
@@ -855,6 +855,9 @@ export const en = {
     "This change would make server.properties larger than 4 MiB, the most the server reads at start, as written or once its next start writes its port and RCON settings to it. Nothing was changed. Shorten server.properties in the Files tab, then try again.",
   // A settings save, or a resource pack's assign or removal, after which a
   // Java the server may run on would read a platform-managed key otherwise.
+  // A create or a settings save with an override the platform manages.
+  "common.managedOverride":
+    "“{key}” is managed by the platform and cannot be set as an override. Nothing was changed. Remove that override, then try again.",
   "serverDetail.error.platformManagedKey":
     "server.properties has a line that some Java versions read differently: with this change, they would not read a setting the platform manages, such as the port, RCON or the resource pack, as the platform wrote it. Nothing was changed. Fix server.properties in the Files tab, then try again.",
   "serverDetail.error.generic": "Something went wrong. Please try again.",
@@ -948,7 +951,7 @@ export const en = {
   "backups.restoreDialog.stop": "Stop server",
   "backups.restoreDialog.stopping": "Stopping the server…",
   "backups.restoreDialog.body":
-    "This overwrites the server's current data with this backup. This cannot be undone.",
+    "This overwrites the server's current data with this backup. The config overrides in Settings follow the backup's server.properties. This cannot be undone.",
   // Hover title on the disabled restore action of an unreadable backup.
   "backups.restoreUnavailableUnreadable":
     "This backup cannot be restored: its file could not be read back from storage, or it holds a file a server cannot start with.",

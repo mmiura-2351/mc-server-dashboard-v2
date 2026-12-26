@@ -499,7 +499,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.settings.configAdd": "上書きを追加",
   "serverDetail.settings.configRemove": "削除",
   "serverDetail.settings.configHint":
-    "値は入力したとおりの文字列で保存されます（motd と level-name 以外は前後の空白を除きます）。サーバー停止中にこれらを変更して保存すると、すべての値が server.properties に書き込まれ、同じキーのファイル上の別の値（コンソールの /whitelist が書いた値など）は上書きされます。",
+    "値は入力したとおりの文字列で保存されます（motd と level-name 以外は前後の空白を除きます）。サーバー停止中にこれらを変更して保存すると、すべての値が server.properties に書き込まれ、同じキーのファイル上の別の値（コンソールの /whitelist が書いた値など）は上書きされます。ポート、RCON、リソースパックのキーはプラットフォームが管理しているため、ここでは設定できません。",
   "serverDetail.settings.memoryLimit": "メモリ上限（MiB）",
   "serverDetail.settings.memoryLimitPlaceholderNoLimit": "上限なし",
   "serverDetail.settings.memoryLimitHintNoLimit":
@@ -593,6 +593,8 @@ export const ja: Record<TranslationKey, string> = {
     "設定の上書きが大きすぎます。全体で64KiB以内に収まるよう、値を短くするか削除してください。",
   "serverDetail.error.propertiesTooLarge":
     "この変更を適用すると、server.properties がサーバーの起動時に読める上限の 4 MiB を超えます（書き込んだ時点、または次回の起動時にポートと RCON の設定が書き込まれた時点で）。変更は行われていません。ファイルタブで server.properties を短くしてから、もう一度お試しください。",
+  "common.managedOverride":
+    "「{key}」はプラットフォームが管理しているため、上書きには設定できません。変更は行われていません。その上書きを削除してから、もう一度お試しください。",
   "serverDetail.error.platformManagedKey":
     "server.properties に、Java のバージョンによって読み方が異なる行があります。この変更を適用すると、一部の Java では、プラットフォームが管理する設定（ポート、RCON、リソースパックなど）がプラットフォームの書き込んだとおりに読まれなくなります。変更は行われていません。ファイルタブで server.properties を修正してから、もう一度お試しください。",
   "serverDetail.error.configNullValue":
@@ -677,7 +679,7 @@ export const ja: Record<TranslationKey, string> = {
   "backups.restoreDialog.stop": "サーバーを停止",
   "backups.restoreDialog.stopping": "サーバーを停止しています…",
   "backups.restoreDialog.body":
-    "サーバーの現在のデータをこのバックアップで上書きします。この操作は元に戻せません。",
+    "サーバーの現在のデータをこのバックアップで上書きします。設定タブの「設定の上書き」も、バックアップの server.properties の値に合わせて変わります。この操作は元に戻せません。",
   "backups.restoreUnavailableUnreadable":
     "このバックアップは復元できません。バックアップファイルをストレージから読み出せなかったか、その中にサーバーが起動に使えないファイルが含まれています。",
   "backups.restoreDialog.prompt": "確認のため RESTORE と入力",

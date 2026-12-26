@@ -1603,6 +1603,11 @@ tracked port, not the archive's. A restore whose backup carries no
 `server.properties` at all gets one holding just those keys, the same platform
 keys a create seeds; if that rewrite fails, the restore answers 503
 `seed_failed` (the world data is restored, the seed is not — retry the restore).
+A restore then makes the row's overrides follow the restored file (issue #5855):
+each takes the value the file holds, and one the file does not set is dropped,
+so Settings shows what the server uses. A key that only the file has stays
+there and is not made an override. The memory and CPU limits and the snapshot
+interval stay as they are.
 An API killed after the publish finishes this rewrite and the plugin list at its
 next start, or when the server starts, whichever comes first (issue #5811): see
 `restore_incomplete` in [`../app/DATABASE.md`](../app/DATABASE.md) Section 7.
@@ -1657,9 +1662,9 @@ server. One thing a repeated
 request cannot do: remove an override that the failed request removed. The row
 no longer names that key, so its line stays in `server.properties`. Delete the
 line in the file editor; an override's key is not platform-managed, so the
-editor allows it. A restore also re-applies the tracked port, but not the
-overrides. An import does not repair this: it creates a new server rather than
-rewriting an existing one.
+editor allows it. A restore also re-applies the tracked port, but it makes the
+overrides follow the restored file instead of writing them. An import does not
+repair this: it creates a new server rather than rewriting an existing one.
 
 Every API path — create and import alike — assigns a port, so a row with
 `game_port = NULL` arises only outside the API (a direct SQL write). For such a
