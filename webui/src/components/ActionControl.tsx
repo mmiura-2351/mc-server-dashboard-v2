@@ -35,11 +35,13 @@ function useKeepFocus<E extends Element>({
       },
       onBlur: (event: FocusEvent<E>) => {
         // Not lost for good to a window that loses focus, which leaves the
-        // control the active element, or to a dialog, which hands it back on
-        // closing: a confirm closes just as its request disables the control.
+        // control the active element, or to a dialog opened from the control,
+        // which hands it back on closing: a confirm closes just as its request
+        // disables the control. A dialog the control is in hands nothing back.
+        const dialog = event.relatedTarget?.closest('[role="dialog"]');
         setFocused(
           document.activeElement === event.currentTarget ||
-            event.relatedTarget?.closest('[role="dialog"]') != null,
+            dialog?.contains(event.currentTarget) === false,
         );
         onBlur?.(event);
       },
