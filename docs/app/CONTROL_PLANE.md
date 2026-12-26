@@ -878,9 +878,9 @@ Notes:
   for a slot of the Worker-wide concurrency cap. So a file listed or read
   during a backup queues behind the backup's snapshot. `ListFiles` has no
   5.1 trigger completion to await: it touches no data plane. The listing is
-  non-recursive (immediate children) and read-only, and is
-  bounded to a per-listing cap (the Worker clips a pathological directory and sets
-  `file_listing.truncated`). Each `FileEntry` carries `name` / `kind` / `size`,
+  non-recursive (immediate children) and read-only, sorted by name as the at-rest
+  listing is, and bounded to a per-listing cap (the Worker clips a pathological
+  directory to its first entries by name and sets `file_listing.truncated`). Each `FileEntry` carries `name` / `kind` / `size`,
   and the API answers the at-rest listing in the same shape, so the running and
   at-rest sources unify into one response. The Worker lists every entry; the API
   leaves out the platform's own marker files (issue #5253): a root entry whose
