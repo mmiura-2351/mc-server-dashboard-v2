@@ -1365,6 +1365,13 @@ def same_properties(first: bytes, second: bytes, *, utf8: bool) -> bool:
     return _reading(first, utf8=utf8) == _reading(second, utf8=utf8)
 
 
+def read_values(content: bytes, *, utf8: bool) -> dict[str, str]:
+    """The value of every key in *content*, as the server reads it: escapes and
+    continuation lines resolved, and the last of a key set more than once."""
+
+    return _last_values(_reading(content, utf8=utf8))
+
+
 def _reading(content: bytes, *, utf8: bool) -> dict[str, list[str]]:
     """Every value of every key in *content*, decoded as the server decodes it.
 

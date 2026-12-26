@@ -22,13 +22,18 @@ from mc_server_dashboard_api.servers.application.platform_properties import (
     read_properties,
     refuse_platform_key_change,
 )
+from mc_server_dashboard_api.servers.application.storable import storable
 from mc_server_dashboard_api.servers.domain.backup_store import BackupArchiveStore
 from mc_server_dashboard_api.servers.domain.bedrock_tunnel import (
     BedrockTunnelCredentials,
     NullBedrockTunnelCredentials,
 )
 from mc_server_dashboard_api.servers.domain.clock import Clock
-from mc_server_dashboard_api.servers.domain.config_bounds import check_config_size
+from mc_server_dashboard_api.servers.domain.config_bounds import (
+    ConfigTooLargeError,
+    check_config_size,
+    overrides_as_text,
+)
 from mc_server_dashboard_api.servers.domain.cpu_allocation import (
     CPU_ALLOCATION_CONFIG_KEY,
     cpu_allocation_from_config,
@@ -85,6 +90,7 @@ from mc_server_dashboard_api.servers.domain.server_properties import (
     new_rcon_password,
     new_server_properties,
     properties_fit,
+    read_values,
     reads_properties_as_utf8,
     remove_keys,
     same_properties,
@@ -217,6 +223,42 @@ def properties_overrides(config: dict[str, Any]) -> dict[str, str]:
     return {
         key: value for key, value in config.items() if key not in _RESERVED_CONFIG_KEYS
     }
+
+
+def config_after_restore(
+    config: dict[str, Any], properties: bytes, *, mc_version: str
+) -> dict[str, Any]:
+    """``config`` with its overrides as ``properties``, the restored file, has them.
+
+    Each override takes the file's value, as a save stores one
+    (:func:`~..domain.config_bounds.overrides_as_text`), and one the file does not set
+    is dropped. So is one that cannot be stored: a value with a NUL or a lone
+    surrogate, and the longest ones while the config is past its cap. The other keys
+    stay. A key that only the file has is not taken: the file does not tell an override
+    from a line the server wrote.
+    """
+
+    values = read_values(properties, utf8=reads_properties_as_utf8(mc_version))
+    overrides = overrides_as_text(
+        {
+            key: values[key]
+            for key in properties_overrides(config)
+            if key in values and storable(values[key])
+        }
+    )
+    restored = {
+        key: overrides.get(key, value)
+        for key, value in config.items()
+        if key in overrides or key in _RESERVED_CONFIG_KEYS
+    }
+    for key in sorted(overrides, key=lambda key: len(overrides[key]), reverse=True):
+        try:
+            check_config_size(restored)
+            break
+        except ConfigTooLargeError:
+            _logger.warning("a restored override does not fit the config: %r", key[:64])
+            del restored[key]
+    return restored
 
 
 def _parse_server_type(value: str) -> ServerType:
