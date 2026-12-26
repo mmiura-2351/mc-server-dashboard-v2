@@ -2,11 +2,11 @@
  * Console-tab command error presentation.
  *
  * A failed console command appends one transcript line under the echoed
- * command. The causes the command route can report call for different next
- * actions, so each gets its own line.
+ * command, and raises a toast with the same text. The causes the command route
+ * can report call for different next actions, so each gets its own line.
  *
  * This is deliberately its own map rather than `lifecycleErrors.ts`: those
- * strings are toasts beside a state badge, and several are wrong for a console
+ * strings are toasts about a state change, and several are wrong for a console
  * line — `worker_unavailable` there says "try again", but a console command
  * whose dispatch timed out may already have run, and `server_not_running` there
  * is the "state changed — refreshed" toast, which names nothing in a
