@@ -119,6 +119,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
+    CommandDispatchError,
     FileAlreadyExistsError,
     FileTooLargeError,
     InvalidFilePathError,
@@ -2341,6 +2342,39 @@ def test_write_unsettled_records_denied_audit() -> None:
     assert resp.status_code == 409
     assert [e.operation for e in recorder.events] == [ops.FILE_WRITE]
     assert recorder.events[0].outcome is Outcome.DENIED
+
+
+@pytest.mark.parametrize(
+    ("error", "status_code", "reason"),
+    [
+        (WorkerUnavailableError("x"), 503, "worker_unavailable"),
+        (CommandDispatchError("x"), 409, "command_failed"),
+    ],
+)
+def test_a_live_edit_the_worker_failed_or_never_answered_is_audited_as_an_error(
+    error: Exception, status_code: int, reason: str
+) -> None:
+    # The Worker writes before it answers, so the edit may stand.
+    user = make_user()
+    recorder = RecordingAuditRecorder()
+    app = _app(
+        member=True,
+        allow=True,
+        write=_FakeUseCase(error=error),
+        recorder=recorder,
+        subject=user,
+    )
+    resp = _client(app).put(
+        _url(uuid.uuid4(), uuid.uuid4()),
+        params={"path": "ops.json"},
+        json={"content_base64": ""},
+    )
+
+    assert resp.status_code == status_code
+    assert resp.json()["reason"] == reason
+    [event] = recorder.events
+    assert (event.operation, event.outcome) == (ops.FILE_WRITE, Outcome.ERROR)
+    assert event.actor_id == user.id.value
 
 
 @pytest.mark.parametrize(
