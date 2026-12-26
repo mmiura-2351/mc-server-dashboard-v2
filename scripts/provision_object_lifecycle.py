@@ -3,11 +3,10 @@
 
 Run as a one-shot compose service (mirrors ``migrate``) against the in-compose
 SeaweedFS S3 gateway, using the same ``MCD_API_STORAGE__OBJECT__*`` env as the
-api service. It is the storage-layer backstop the object sweep's own comments
-recommend (``object_store.py`` ``MultipartUploadsUnsupportedError`` /
-``_sweep_multipart``): a hard crash after ``CreateMultipartUpload`` but before
-the first part leaves an entry the app sweep cannot age-gate, so a bucket
-lifecycle rule reclaims it instead (docs/dev/DEPLOYMENT.md Section 5).
+api service. The rule is stored, not executed: SeaweedFS runs lifecycle rules only
+in ``weed worker`` or by the shell's ``s3.lifecycle.run-shard``, and compose starts
+neither. The API's own sweep (``object_store.py`` ``_sweep_multipart``) is what
+aborts orphan uploads (docs/dev/DEPLOYMENT.md Section 5).
 
 The rule's window (``DAYS_AFTER_INITIATION``) sits safely above the app sweep's
 1h/24h age thresholds so it never races the app-level abort.
@@ -21,9 +20,8 @@ dependency. The script:
    rule did not round-trip — this is the SeaweedFS-support gate, so the service fails
    loudly rather than silently no-op'ing.
 
-Self-verify proves the config was *accepted and persisted*, not that an abort
-actually executed (``DaysAfterInitiation`` is integer-days, so real execution is
-not observable in CI); acceptance is the best that is verifiable here.
+Self-verify proves the config was *accepted and persisted*, not that anything
+executes it.
 """
 
 from __future__ import annotations
