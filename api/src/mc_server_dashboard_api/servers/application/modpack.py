@@ -139,6 +139,9 @@ from mc_server_dashboard_api.servers.domain.plugin import (
 )
 from mc_server_dashboard_api.servers.domain.plugin_cache_store import PluginCacheStore
 from mc_server_dashboard_api.servers.domain.ports import PortRange
+from mc_server_dashboard_api.servers.domain.server_properties import (
+    with_new_server_defaults,
+)
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     ServerName,
@@ -250,7 +253,8 @@ class CreateServerFromModpack:
     ``add_plugin_rows``, as the import does. The pack's ``server.properties``
     has its ``server-port``, ``enable-rcon`` and ``rcon.port`` replaced with the
     server's and its resource-pack keys cleared; an ``rcon.password`` it sets
-    stays in the file until the server's first start writes a fresh one. Its
+    stays in the file until the server's first start writes a fresh one. It gets
+    ``sync-chunk-writes=false``, as any new server's does, unless it sets the key. Its
     ``eula.txt`` and ``modrinth.index.json`` are not written.
 
     The caps are fields so that a test can trip each with a small pack.
@@ -532,6 +536,8 @@ class CreateServerFromModpack:
                     writes.append((path, member))
             elif working_set_present(enabled=True, side=row_jar.side):
                 writes.append((path, row_jar.member or row_jar.sha256))
+        with refuse_full_temp_dir(_CREATION, "spilling the pack's server.properties"):
+            writes = await run_archive_validation(_with_defaults, spill, writes)
         # The keys the publish writes, and the server's first start, must not
         # take the pack's server.properties past 4 MiB, judged before the row, as
         # the import judges it, with the password it gets.
@@ -870,6 +876,23 @@ def _sha512(spill: ArchiveSpill, member: SpilledMember) -> str:
     while chunk := reader.read(_HASH_CHUNK_BYTES):
         hasher.update(chunk)
     return hasher.hexdigest()
+
+
+def _with_defaults(
+    spill: ArchiveSpill, writes: list[tuple[str, SpilledMember | str]]
+) -> list[tuple[str, SpilledMember | str]]:
+    """``writes``, a root ``server.properties`` with a new server's defaults.
+
+    The publish writes it over the file :class:`CreateServer` seeds. It is read whole,
+    at most 4 MiB, so this runs on the archive pool.
+    """
+
+    return [
+        (path, spill.add(path, with_new_server_defaults(spill.read(source))))
+        if path == _PROPERTIES and isinstance(source, SpilledMember)
+        else (path, source)
+        for path, source in writes
+    ]
 
 
 def _row(
