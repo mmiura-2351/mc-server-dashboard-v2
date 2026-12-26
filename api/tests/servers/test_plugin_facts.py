@@ -9,6 +9,7 @@ import json
 import subprocess
 import sys
 import zipfile
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +37,9 @@ from mc_server_dashboard_api.servers.domain.backup import (
     BackupHealth,
     BackupId,
     BackupSource,
+)
+from mc_server_dashboard_api.servers.domain.errors import (
+    PluginCacheStorageUnavailableError,
 )
 from mc_server_dashboard_api.servers.domain.plugin import ServerPlugin
 from mc_server_dashboard_api.servers.domain.ports import PortRange
@@ -83,6 +87,11 @@ def test_the_digest_covers_every_project_module_the_parser_loads() -> None:
     assert set(loaded) <= set(parser_sources())
 
 
+async def _settled(facts: PluginFactsRefresh) -> None:
+    while facts._task is not None:
+        await facts._task
+
+
 class _World:
     """A server whose row has the facts of an older parser."""
 
@@ -106,8 +115,7 @@ class _World:
         self.uow.plugins.seed(self.plugin)
 
     async def row(self, server_id: ServerId | None = None) -> ServerPlugin:
-        while self.facts._task is not None:
-            await self.facts._task
+        await _settled(self.facts)
         [row] = await self.uow.plugins.list_for_server(server_id or self.server.id)
         return row
 
@@ -127,6 +135,49 @@ async def test_the_pass_of_an_api_start_reads_the_jar_again(held_by: str) -> Non
     else:
         assert (row.mod_identifier, row.manifest_parser) == ("right", MANIFEST_PARSER)
         assert row.side == "server"
+
+
+@pytest.mark.parametrize("file_is_intact", [True, False])
+async def test_a_cached_jar_that_cannot_be_read_stops_no_other(
+    file_is_intact: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = _World()
+    jars = [
+        _jar("fabric.mod.json", json.dumps({"id": f"m{n}", "version": "1"}).encode())
+        for n in range(6)
+    ]
+    world.uow.plugins.by_id.clear()
+    for n, jar in enumerate(jars):
+        plugin = _plugin(
+            server_id=world.server.id,
+            rel_path=f"mods/{n}.jar",
+            display_name=str(n),
+            sha256=hashlib.sha256(jar).hexdigest(),
+            checksum_sha512=hashlib.sha512(jar).hexdigest(),
+        )
+        world.uow.plugins.seed(plugin)
+        world.cache.blobs[str(plugin.sha256)] = jar
+    broken = hashlib.sha256(jars[1]).hexdigest()
+    if file_is_intact:
+        world.files.files["mods/1.jar"] = jars[1]
+    read = world.cache.open
+
+    async def breaks_off(sha256: str) -> AsyncIterator[bytes]:
+        async for chunk in read(sha256):
+            if sha256 == broken:
+                yield chunk[:10]
+                raise PluginCacheStorageUnavailableError(sha256)
+            yield chunk
+
+    monkeypatch.setattr(world.cache, "open", breaks_off)
+
+    world.facts.start()
+    await _settled(world.facts)
+
+    rows = await world.uow.plugins.list_for_server(world.server.id)
+    expected = [f"m{n}" if n != 1 or file_is_intact else None for n in range(6)]
+    assert [row.mod_identifier for row in rows] == expected
+    assert (rows[1].manifest_parser == MANIFEST_PARSER) is file_is_intact
 
 
 async def test_an_import_reads_the_facts_its_archive_carries_again() -> None:

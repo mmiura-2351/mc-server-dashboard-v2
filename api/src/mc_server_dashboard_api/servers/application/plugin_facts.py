@@ -21,7 +21,9 @@ from mc_server_dashboard_api.servers.application.plugin_manifest import (
 )
 from mc_server_dashboard_api.servers.domain.errors import (
     PluginCacheBlobNotFoundError,
+    PluginCacheStorageUnavailableError,
     ServerFileNotFoundError,
+    ServerFileStorageUnavailableError,
 )
 from mc_server_dashboard_api.servers.domain.file_store import FileStore
 from mc_server_dashboard_api.servers.domain.plugin import (
@@ -42,8 +44,8 @@ class PluginFactsRefresh:
     One per process, on app state, with a unit of work of its own: a single task takes
     the servers in turn, one jar at a time. The API's start asks for every server with
     a stale row, and an import or a restore for its own. A server whose pass fails is
-    logged and keeps its stale rows for the next one, as does a row whose jar is
-    nowhere to be found. ``aclose`` cancels the pass, at shutdown.
+    logged and keeps its stale rows for the next one, as does a row whose jar is missing
+    or cannot be read. ``aclose`` cancels the pass, at shutdown.
 
     ``side`` is not read again: Modrinth or a user can have set it.
     """
@@ -128,7 +130,7 @@ class PluginFactsRefresh:
             _LOG.log(
                 logging.WARNING if missing else logging.INFO,
                 "read the manifests of %d plugins again; %d keep what an older parser "
-                "read, as their jar is not found",
+                "read, as their jar is missing or cannot be read",
                 read,
                 missing,
                 extra={"server_id": str(server_id.value)},
@@ -144,8 +146,8 @@ class PluginFactsRefresh:
                 return b"".join(
                     [chunk async for chunk in self._cache.open(plugin.sha256)]
                 )
-            except PluginCacheBlobNotFoundError:
-                pass
+            except (PluginCacheBlobNotFoundError, PluginCacheStorageUnavailableError):
+                pass  # a damaged blob breaks off part way, at every read
         path = current_working_set_path(plugin)
         if path is None:
             return None
@@ -153,7 +155,7 @@ class PluginFactsRefresh:
             jar = await self._file_store.read_file(
                 community_id=community_id, server_id=plugin.server_id, rel_path=path
             )
-        except ServerFileNotFoundError:
+        except (ServerFileNotFoundError, ServerFileStorageUnavailableError):
             return None
         digest = await asyncio.to_thread(hashlib.sha512, jar)
         return jar if digest.hexdigest() == plugin.checksum_sha512 else None

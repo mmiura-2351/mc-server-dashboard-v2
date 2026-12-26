@@ -1134,12 +1134,13 @@ running API's is read again from its jar, in the background, so a fix of the
 parser reaches the plugins already installed. The API's start does it for every
 server, after the pass above, and an import and a restore do it for their own
 server once they are done. One pass takes one jar at a time, from the plugin
-cache, or else from the server's files when the file there has the row's
-`checksum_sha512`. It writes the manifest columns and `manifest_parser` alone,
-without the lifecycle lock, and only while the row still names the same jar and
-owes no change (`previous`). `side` stays, since Modrinth or a user can have set
-it. A row whose jar is not found keeps its facts and its `manifest_parser`, with
-one log line per server, and the next pass tries it again.
+cache, or else, when the cache lacks it or cannot read it, from the server's
+files when the file there has the row's `checksum_sha512`. It writes the
+manifest columns and `manifest_parser` alone, without the lifecycle lock, and
+only while the row still names the same jar and owes no change (`previous`).
+`side` stays, since Modrinth or a user can have set it. A row whose jar is
+missing or cannot be read keeps its facts and its `manifest_parser`, with one
+log line per server, and the next pass tries it again.
 
 **A removal deletes the jar first, then the row** (#3317), the reverse of the
 order above, so it never leaves a jar that no row describes. A store outage on
