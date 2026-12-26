@@ -585,9 +585,12 @@ than its default 24h); it is optional and complementary to the API sweep.
 
 ### Bucket lifecycle rule (AbortIncompleteMultipartUpload)
 
-Behind the API sweep, a bucket-level `AbortIncompleteMultipartUpload` lifecycle
-rule on the `mcsd` bucket is the storage-layer backstop for the residual gap
-above — the partless orphan the sweep cannot age-gate. It is
+The `mcsd` bucket also carries an `AbortIncompleteMultipartUpload` lifecycle rule.
+**Under compose the rule is stored but never executed**, so the API sweep above is
+what reclaims orphan uploads. SeaweedFS's `weed server` only stores lifecycle
+rules; `weed worker` or the shell command `s3.lifecycle.run-shard` executes them
+(read in the 4.57 source, and an upload aged 5 days stayed under the 2-day rule
+until that command ran), and compose starts neither. The rule is
 applied by a one-shot compose service, `seaweedfs-lifecycle`, that mirrors
 `migrate`: gated behind the `object` profile, it waits for the SeaweedFS S3
 gateway to be healthy and then runs `scripts/provision_object_lifecycle.py` (sync
@@ -601,8 +604,7 @@ The script creates the bucket if absent, applies the rule with
 lifecycle rule never races the app-level abort — then **self-verifies** with
 `GetBucketLifecycleConfiguration` and exits non-zero if SeaweedFS did not honor
 the rule, so the one-shot fails loudly rather than silently no-op'ing. Self-verify
-proves the config was accepted and persisted; because `DaysAfterInitiation` is
-integer-days, actual abort execution is not observable at deploy time.
+proves the config was accepted and persisted, not that anything executes it.
 
 ### Opting back to the fs backend
 
@@ -985,15 +987,10 @@ Then do one of the following:
 
 #### Steady-state prevention
 
-Four steady-state mechanisms keep the store from filling in normal operation; this
+Three steady-state mechanisms keep the store from filling in normal operation; this
 runbook is the fallback for when they have already fallen behind. Do not re-tune
 them here — each has its own subsection:
 
-- **Incomplete-upload lifecycle rule.** A bucket-level
-  `AbortIncompleteMultipartUpload` rule with `DaysAfterInitiation: 2` aborts
-  orphaned multipart uploads at the storage layer. See
-  [Bucket lifecycle rule (AbortIncompleteMultipartUpload)](#bucket-lifecycle-rule-abortincompletemultipartupload)
-  above.
 - **Auto-vacuum threshold.** `compose.yaml` sets `-master.garbageThreshold=0.1`,
   so SeaweedFS's built-in periodic vacuum compacts a volume once its garbage
   ratio crosses 10% — early enough that the headroom to compact is still
@@ -1017,6 +1014,11 @@ them here — each has its own subsection:
   row names, once past their grace, on a loop (daily by default,
   `storage_sweep.interval_seconds`). See CONFIGURATION.md
   [Section 5.15](../app/CONFIGURATION.md#515-crash-recovery-storage-sweep).
+
+The bucket's `AbortIncompleteMultipartUpload` rule is not one of them: nothing
+compose starts executes it
+([Bucket lifecycle rule](#bucket-lifecycle-rule-abortincompletemultipartupload)
+above).
 
 #### Disk headroom
 

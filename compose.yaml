@@ -353,9 +353,9 @@ services:
 
   seaweedfs-lifecycle:
     # One-shot bucket provisioner, mirroring `migrate`: it creates the mcsd
-    # bucket if it is absent and applies the `AbortIncompleteMultipartUpload`
-    # lifecycle rule on it — the storage-layer backstop the object sweep's own
-    # comments recommend for orphan multipart parts (STORAGE.md Section 7.3,
+    # bucket if it is absent and stores the `AbortIncompleteMultipartUpload`
+    # lifecycle rule on it. Nothing here executes that rule: the API's sweep is
+    # what aborts orphan multipart uploads (STORAGE.md Section 7.3,
     # DEPLOYMENT.md Section 5). Reuses the api image (its `aioboto3` ships a
     # working SYNC boto3) with the script bind-mounted, so no new image or
     # dependency. Gated behind the `object` profile like seaweedfs, and waits
@@ -402,8 +402,7 @@ services:
     # is "the bound" here, only an arbitrary one. Nothing durable rides on it
     # either: killing an upload is a failed upload the Worker re-runs at its
     # next snapshot, and the half-written object is reclaimed by the app-level
-    # multipart sweep plus the bucket's AbortIncompleteMultipartUpload rule
-    # (DEPLOYMENT.md Section 5).
+    # multipart sweep (DEPLOYMENT.md Section 5).
     #
     # The lifespan's own teardown cancels its background tasks, stops the gRPC
     # server with grace=None (every RPC aborted immediately, so the long-lived

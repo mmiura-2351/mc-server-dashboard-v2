@@ -2778,16 +2778,14 @@ designed for many small files). The deployment wiring, credentials, opt-out, and
 the live contract tests are in
 [DEPLOYMENT.md Section 5](../dev/DEPLOYMENT.md#5-storage-backend-object-on-seaweedfs-default).
 The app implements its own snapshot/version logic, so S3 versioning / object-lock
-are not required. Orphan multipart reclamation is **defense-in-depth**:
-the startup sweep age-gates uploads via `ListParts` when SeaweedFS omits
-`Initiated` (Section 4.3), and behind it a bucket-level
-`AbortIncompleteMultipartUpload` lifecycle rule reclaims the residual gap the
-sweep cannot age-gate — an upload that crashes after `CreateMultipartUpload` but
-before its first part, which carries no timestamp on a store that omits
-`Initiated`. The rule is applied by a
-one-shot compose service (`seaweedfs-lifecycle`) on startup and self-verifies
-that SeaweedFS honored it (DEPLOYMENT.md Section 5); `weed shell
-s3.clean.uploads` is an optional operator-side cleanup as well.
+are not required. The API's sweep, at startup and then periodically, is what
+reclaims orphan multipart uploads (Section 4.3). On the pinned SeaweedFS that
+includes an upload that crashed before its first part. A one-shot compose service
+(`seaweedfs-lifecycle`) also puts a bucket-level `AbortIncompleteMultipartUpload`
+lifecycle rule in the store on startup and verifies that the store kept it. The
+rule is **stored, not executed**: nothing compose starts runs SeaweedFS's lifecycle
+rules (DEPLOYMENT.md Section 5). `weed shell s3.clean.uploads` is an optional
+operator-side cleanup.
 **Bucket provisioning.**
 SeaweedFS auto-creates the bucket on the first **write**, not on read, so a fresh
 deployment needs no manual bucket setup: every **read** against the not-yet-created
@@ -3822,12 +3820,10 @@ lifecycle and are backend-specific (not all backends offer cheap clones).
   cleanup routes through the *translated* idempotent abort, so a
   complete-vs-abort race makes that cleanup a no-op and the original error is
   not masked). No in-sweep detection of a live upload is provided; the
-  mitigations are the daily loop cadence, which keeps the sweep cold so overlap
-  with a multipart upload still running after an hour stays rare, and the
-  storage-layer `AbortIncompleteMultipartUpload` bucket lifecycle rule
-  (Section 7.3), the primary defense — it reclaims orphan parts natively with
-  its own generous age, so the sweep's in-process multipart abort is a backstop
-  rather than the mechanism that must catch every orphan within a tight window.
+  mitigation is the daily loop cadence, which keeps the sweep cold so overlap
+  with a multipart upload still running after an hour stays rare. The bucket's
+  `AbortIncompleteMultipartUpload` rule does not take the sweep's place: compose
+  starts nothing that executes it (Section 7.3).
 - **Continuous delta sync** (FR-DATA-5) is not implemented; the streaming Port
   shape leaves room for it.
 
