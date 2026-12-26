@@ -1998,6 +1998,18 @@ function Settings({
     if (onForbidden(error)) {
       return;
     }
+    // The API refuses an override the platform manages with the reason of a file
+    // some Java would misread, whose remedy is another: it is this one when the
+    // form holds the key.
+    if (
+      error instanceof ApiError &&
+      error.reason === "platform_managed_key" &&
+      error.key !== undefined &&
+      rows.some((row) => row.key.trim() === error.key)
+    ) {
+      showToast(t("common.managedOverride", { key: error.key }), "error");
+      return;
+    }
     // Slug-specific errors land inline on the field rather than as toasts.
     const { target, key } = serverSettingsErrorPresentation(
       error instanceof ApiError ? error.reason : undefined,

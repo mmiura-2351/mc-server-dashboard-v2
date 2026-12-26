@@ -573,6 +573,12 @@ already holds is read by the same rule, and the next write of the row's `config`
 stores it so. So a browser, which would round a `level-seed` that is a JSON number
 above 2^53, sends back what it read.
 
+**No override is a key the platform manages** (issue #5856): `server-port`,
+`enable-rcon`, `rcon.port`, `rcon.password` and the four resource-pack keys. A create
+or an update carrying one is rejected with `422` `platform_managed_key`, whose `key`
+member names it. An import drops it, and one that a row already holds is not read, as
+neither was ever written into `server.properties`.
+
 **`config` bounds.** Beyond the individual keys, the blob as a whole is bounded
 before it is staged: a create or an update carrying a `config` that breaks one of
 these rules is rejected with `422` and the reason naming the rule, so the surface
