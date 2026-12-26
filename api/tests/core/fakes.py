@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gc
 import socket
 import socketserver
 import threading
@@ -159,15 +160,23 @@ async def first_failure(
     The guard's own expiry is not returned: it escapes as the ``TimeoutError`` of
     ``asyncio.timeout``, which the driver's bound also raises, so a test cannot
     mistake the guard for the bound it checks.
+
+    The garbage collector is held off meanwhile: late in the suite a worker holds
+    millions of objects, and one full collection stops the event loop for over a
+    second, which is no part of the wait.
     """
 
-    started = time.monotonic()
-    async with asyncio.timeout(_STALL_GUARD_SECONDS):
-        try:
-            await query()
-        except Exception as exc:
-            return exc, time.monotonic() - started
-    raise AssertionError("the stalled server answered")
+    gc.disable()
+    try:
+        started = time.monotonic()
+        async with asyncio.timeout(_STALL_GUARD_SECONDS):
+            try:
+                await query()
+            except Exception as exc:
+                return exc, time.monotonic() - started
+        raise AssertionError("the stalled server answered")
+    finally:
+        gc.enable()
 
 
 @contextlib.contextmanager
