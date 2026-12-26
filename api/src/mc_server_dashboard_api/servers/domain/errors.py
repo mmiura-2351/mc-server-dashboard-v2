@@ -565,7 +565,7 @@ class PlatformManagedKeyError(ServerError):
     (:data:`~mc_server_dashboard_api.servers.domain.server_properties.PLATFORM_MANAGED_KEYS`):
     ``server-port`` tracks the DB ``game_port``, the RCON triple is how the control
     plane reaches the server, and the resource-pack keys come from the assignment
-    row. The configuration path already refuses to take them from user input; the
+    row. A create and a settings edit refuse a config that names one; the
     files API refuses the same values by a different route, so a
     hand edit through the file browser cannot set ``rcon.password`` or move the
     bind port behind the DB's back.

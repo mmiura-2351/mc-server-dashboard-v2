@@ -487,6 +487,8 @@ async def test_import_strips_the_system_jar_keys_from_the_descriptors_config() -
             {"config": {"backup_interval_hours": 6, "motd": "hi"}},
             "backup_interval_hours",
         ),
+        # A platform-managed key.
+        ({"config": {"resource-pack": "x", "motd": "hi"}}, "resource-pack"),
         # Past the 10,000 a retention write takes.
         (
             {"config": {"motd": "hi"}, "backup_retention": {"keep_last": 10_001}},
