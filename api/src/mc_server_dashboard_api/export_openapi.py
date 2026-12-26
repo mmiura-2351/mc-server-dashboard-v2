@@ -21,6 +21,8 @@ import json
 import sys
 from pathlib import Path
 
+from pydantic_settings import BaseSettings, PydanticBaseSettingsSource
+
 from mc_server_dashboard_api.app import create_app
 from mc_server_dashboard_api.config import (
     AuthSettings,
@@ -29,6 +31,21 @@ from mc_server_dashboard_api.config import (
     Settings,
     TokenSettings,
 )
+
+
+class _HermeticSettings(Settings):
+    """Settings from the arguments alone, whatever ``MCD_API_`` variables are set."""
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        return (init_settings,)
 
 
 def _hermetic_settings() -> Settings:
@@ -40,7 +57,7 @@ def _hermetic_settings() -> Settings:
     key satisfies the auth-router fail-fast.
     """
 
-    return Settings(
+    return _HermeticSettings(
         database=DatabaseSettings(
             url="postgresql+asyncpg://export:export@localhost/export"
         ),

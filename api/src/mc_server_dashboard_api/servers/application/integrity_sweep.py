@@ -32,6 +32,12 @@ published by an atomic swap. A publish in the API process can still reclaim the
 snapshot under the CLI's walk, since the fsck's reader lease is per process; the
 fsck then re-reads ``current`` and walks the snapshot a publish moved it to.
 
+A store that is not this database's answers NotFound for every archive, and so does
+one that goes away, as an fs root whose mount drops. So before a missing archive
+condemns a backup, ``ownership`` is asked whether the store is still this database's
+(STORAGE.md Section 4.3). A refusal stops the pass with :class:`StoreNotOwnedError`;
+the verdicts already written stay.
+
 A quarantined backup, an unreadable backup and a flagged snapshot each emit an
 audit entry, a backup's once its verdict has committed. The actor is the operator
 who ran the sweep (``None`` when run headless). Re-running it is safe: the same
@@ -66,12 +72,14 @@ from mc_server_dashboard_api.servers.domain.errors import (
     BackupStorageUnavailableError,
     BackupUnreadableError,
     ServerBusyError,
+    StoreNotOwnedError,
 )
 from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
     HeldLifecycleLock,
     LifecycleLock,
     NullLifecycleLock,
 )
+from mc_server_dashboard_api.servers.domain.store_ownership import StoreOwnership
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
@@ -138,6 +146,7 @@ class IntegritySweep:
     uow: UnitOfWork
     backup_store: BackupArchiveStore
     audit: AuditRecorder
+    ownership: StoreOwnership
     lifecycle_lock: LifecycleLock = NullLifecycleLock()
 
     async def __call__(
@@ -251,6 +260,9 @@ class IntegritySweep:
                 storage_ref=backup.storage_ref,
             )
         except BackupNotFoundError:
+            refusal = await self.ownership.refusal()
+            if refusal is not None:
+                raise StoreNotOwnedError(refusal) from None
             # No archive at all: nothing to restore, override or not, so it
             # gets the same verdict as bytes the store cannot produce. Each
             # verdict line is logged once its verdict is written.
