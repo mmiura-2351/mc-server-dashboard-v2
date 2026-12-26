@@ -754,10 +754,10 @@ class BedrockJoinability:
     """Whether a server's Bedrock response fields may be surfaced.
 
     ``ServerResponse.bedrock_address`` / ``bedrock_port`` need, besides a port and the
-    deployment's Bedrock gate, at least one *enabled* Geyser copy: a disabled Geyser is
-    not listening on its RakNet port, so the address would be a join target nothing
-    answers. The ``has_enabled_geyser`` predicate is the one the Bedrock tunnel dispatch
-    asks (``BedrockTunnelSyncer``), so the two do not drift.
+    deployment's Bedrock gate, a Geyser copy the server loads: any other does not listen
+    on its RakNet port, so the address would be a join target nothing answers. The
+    ``has_enabled_geyser`` predicate is the one the Bedrock tunnel dispatch asks
+    (``BedrockTunnelSyncer``), so the two do not drift.
 
     :meth:`for_servers` is the batched form for the servers list endpoint, so listing
     does not add one plugin query per server.

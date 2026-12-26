@@ -1,6 +1,6 @@
 """Startup sweep that gives Geyser servers a missing Bedrock port.
 
-A server that got an enabled Geyser plugin while ``relay.bedrock_enabled`` was
+A server that got a Geyser plugin it loads while ``relay.bedrock_enabled`` was
 off has no ``bedrock_port``, so once the operator turns it on and restarts the
 API that server is still not Bedrock-joinable. :class:`SweepBedrockPorts` runs at
 startup while Bedrock is enabled and allocates the port. Servers that already
@@ -25,7 +25,7 @@ _LOG = logging.getLogger(__name__)
 
 @dataclass
 class SweepBedrockPorts:
-    """Allocate ``bedrock_port`` for every Geyser-enabled server missing one."""
+    """Allocate ``bedrock_port`` for every server that loads a Geyser and has none."""
 
     uow: UnitOfWork
     port_range: PortRange

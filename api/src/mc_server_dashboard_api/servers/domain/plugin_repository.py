@@ -50,13 +50,13 @@ class PluginRepository(abc.ABC):
     async def enabled_geyser_server_ids(
         self, server_ids: Iterable[ServerId]
     ) -> set[ServerId]:
-        """Return the subset of ``server_ids`` with at least one enabled Geyser copy.
+        """Return the subset of ``server_ids`` with a Geyser copy the server loads.
 
         The batched counterpart to ``list_for_server``: a caller that
         must classify many servers' Bedrock-joinable state at once (the servers list
         response gate) uses this instead of one ``list_for_server`` call per server,
         so listing a community's servers stays a fixed number of queries regardless
-        of how many servers it has. Applies the same enabled-Geyser predicate as the
+        of how many servers it has. Applies the same Geyser predicate as the
         single-server callers (``has_enabled_geyser``).
         """
 

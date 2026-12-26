@@ -451,7 +451,8 @@ is returned as stored while the server runs at the max; #5042),
 renameable via PATCH), `join_hostname` (`<slug>.<base_domain>` when relay
 enabled, else null), `bedrock_address` / `bedrock_port` (Bedrock join address:
 non-null only while the deployment's Bedrock gate is on AND the server carries
-at least one *enabled* Geyser plugin copy — see `BEDROCK.md`; the end-to-end
+a Geyser copy that it loads: enabled, with a side other than `client` (#5867) —
+see `BEDROCK.md`; the end-to-end
 Bedrock join is verified on Paper only, BEDROCK.md Section 1),
 `desired_state`, `observed_state`, `observed_at`,
 `assigned_worker_id`, `crash_reason` and `crash_detail` (the last crash's
@@ -824,7 +825,10 @@ server, as a start does ([`DATABASE.md`](../app/DATABASE.md) Section 7). When
 they cannot, they answer `503 seed_failed`, or
 `503 bedrock_port_range_exhausted` when a restored Geyser finds no free Bedrock
 port, and `409 server_busy` while another operation holds the server. Nothing
-else was changed then. The Plugins tab's message for `seed_failed` says that an
+else was changed then. With the Bedrock gate on, an enable or a side change that
+makes the server load a Geyser allocates its Bedrock port, as an install does
+(#5867). It answers the same 503 when none is free, or `409 bedrock_port_taken`
+when a concurrent allocation took it, and the plugin stays as it was. The Plugins tab's message for `seed_failed` says that an
 earlier restore or change was interrupted and could not be finished. A finished
 restore can replace the plugins that the page lists, so a request for one that
 is gone is `404 not_found`, and the tab reads its list again.

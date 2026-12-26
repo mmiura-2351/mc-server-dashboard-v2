@@ -13,9 +13,10 @@ with the servers repository. The servers *domain*/*application* never reach into
 fleet (import-linter); only this edge module bridges the two.
 
 It is also where a report drives the Bedrock relay tunnel — ``OpenBedrockTunnel`` when a
-Bedrock-enabled server's freshest known state is ``running``, ``CloseBedrockTunnel`` for
-every other state a Worker reports
-(starting/stopping/stopped/restarting/crashed/unknown). The lifecycle use cases drive it
+Bedrock-joinable server's freshest known state is ``running``, ``CloseBedrockTunnel``
+for every other state a Worker reports
+(starting/stopping/stopped/restarting/crashed/unknown), and for ``running`` too while
+the Bedrock gate is off. The lifecycle use cases drive it
 through :class:`BedrockTunnelSyncer` for the ``running`` and ``stopped`` they write
 themselves. Gating on "freshest known" (the repository's monotonic write guard) matters
 here: an out-of-order/stale report must not flip the tunnel the wrong way.

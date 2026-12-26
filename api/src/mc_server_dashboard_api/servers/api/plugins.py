@@ -1310,6 +1310,11 @@ async def enable_plugin(
     repeating the request is a no-op. Removing the plugin and installing it again
     restores its jar.
 
+    Enabling Geyser allocates the server's Bedrock port when the
+    deployment's Bedrock gate is on, as an install does. With none free the answer is
+    503 ``bedrock_port_range_exhausted``, or 409 ``bedrock_port_taken`` for a concurrent
+    allocation, and nothing is changed.
+
     The steps an interrupted backup restore or plugin change left are finished first.
     When they cannot be, the answer is 503 ``seed_failed``, or 503
     ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
@@ -1357,8 +1362,12 @@ async def enable_plugin(
         # The steps an interrupted restore or plugin change left could not be run.
         raise _service_unavailable("seed_failed") from exc
     except PortRangeExhaustedError as exc:
-        # One of those steps: a restored Geyser finds no free Bedrock port.
+        # The Geyser finds no free Bedrock port, or one of those steps does for a
+        # restored one.
         raise _service_unavailable("bedrock_port_range_exhausted") from exc
+    except PortAlreadyTakenError as exc:
+        # As for an install: a concurrent allocation took the port first.
+        raise _conflict("bedrock_port_taken") from exc
     except ServerBusyError as exc:
         await _record_plugin_failure(
             recorder, ops.PLUGIN_ENABLE, authorized, community_id, plugin_id
@@ -1555,6 +1564,11 @@ async def set_plugin_side(
     repeating the request is a no-op. Removing the plugin and installing it again
     restores its jar.
 
+    A side that makes the server load Geyser allocates the server's Bedrock port when
+    the deployment's Bedrock gate is on, as an install does. With none free the answer
+    is 503 ``bedrock_port_range_exhausted``, or 409 ``bedrock_port_taken`` for a
+    concurrent allocation, and nothing is changed.
+
     The steps an interrupted backup restore or plugin change left are finished first.
     When they cannot be, the answer is 503 ``seed_failed``, or 503
     ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
@@ -1604,8 +1618,12 @@ async def set_plugin_side(
         # The steps an interrupted restore or plugin change left could not be run.
         raise _service_unavailable("seed_failed") from exc
     except PortRangeExhaustedError as exc:
-        # One of those steps: a restored Geyser finds no free Bedrock port.
+        # The Geyser finds no free Bedrock port, or one of those steps does for a
+        # restored one.
         raise _service_unavailable("bedrock_port_range_exhausted") from exc
+    except PortAlreadyTakenError as exc:
+        # As for an install: a concurrent allocation took the port first.
+        raise _conflict("bedrock_port_taken") from exc
     except ServerBusyError as exc:
         await _record_plugin_failure(
             recorder, ops.PLUGIN_SET_SIDE, authorized, community_id, plugin_id

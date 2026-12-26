@@ -79,9 +79,9 @@ class ServerRepository(abc.ABC):
         """Return the Bedrock UDP ports currently taken across all servers.
 
         Deployment-wide, like :meth:`list_game_ports`: a Bedrock port is a
-        deployment resource (one public UDP port per Bedrock-enabled server on
-        the relay). Used on Geyser detection to pick the lowest free in-window
-        port. NULL ports (servers without Geyser) hold no port and are excluded.
+        deployment resource (one public UDP port per server on the relay).
+        Used to pick the lowest free in-window port for a server that gets a Geyser it
+        loads. A server with none (NULL) is excluded.
         """
 
     @abc.abstractmethod

@@ -2788,6 +2788,11 @@ export interface paths {
          *     repeating the request is a no-op. Removing the plugin and installing it again
          *     restores its jar.
          *
+         *     Enabling Geyser allocates the server's Bedrock port when the
+         *     deployment's Bedrock gate is on, as an install does. With none free the answer is
+         *     503 ``bedrock_port_range_exhausted``, or 409 ``bedrock_port_taken`` for a concurrent
+         *     allocation, and nothing is changed.
+         *
          *     The steps an interrupted backup restore or plugin change left are finished first.
          *     When they cannot be, the answer is 503 ``seed_failed``, or 503
          *     ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
@@ -2829,6 +2834,11 @@ export interface paths {
          *     side: the plugin list shows it, the working set holds no file for the plugin, and
          *     repeating the request is a no-op. Removing the plugin and installing it again
          *     restores its jar.
+         *
+         *     A side that makes the server load Geyser allocates the server's Bedrock port when
+         *     the deployment's Bedrock gate is on, as an install does. With none free the answer
+         *     is 503 ``bedrock_port_range_exhausted``, or 409 ``bedrock_port_taken`` for a
+         *     concurrent allocation, and nothing is changed.
          *
          *     The steps an interrupted backup restore or plugin change left are finished first.
          *     When they cannot be, the answer is 503 ``seed_failed``, or 503

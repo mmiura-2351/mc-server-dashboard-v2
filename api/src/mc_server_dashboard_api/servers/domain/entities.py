@@ -61,10 +61,11 @@ class Server:
     # outside the API (DATABASE.md Section 7): the create flow always sets it.
     game_port: int | None = None
     # The public Bedrock UDP port, allocated from the dedicated UDP
-    # window when Geyser is detected among the server's plugins and released on
-    # Geyser uninstall or on a backup restore that leaves no Geyser.
-    # ``None`` is the not-Bedrock-enabled state -- non-None *is*
-    # Bedrock-enabled, there is no separate boolean. Unique deployment-wide.
+    # window when the server gets a Geyser plugin that it loads and released on
+    # Geyser uninstall or on a backup restore that leaves no Geyser. A port alone
+    # does not make the server Bedrock-joinable: a Geyser disabled or made
+    # client-only later, and the Bedrock gate turned off, keep it. Unique
+    # deployment-wide.
     bedrock_port: int | None = None
     # The relay slug: a DNS-label string unique deployment-wide,
     # auto-generated at create and renameable via the server update PATCH.

@@ -457,9 +457,9 @@ class ServerResponse(BaseModel):
     # The Bedrock join surface: the relay base domain (no slug —
     # Bedrock routes by port, not hostname) and the server's public UDP port.
     # Both are set only when the deployment's Bedrock gate is on (relay enabled +
-    # Bedrock capability) AND the server holds a port (Geyser installed) AND at
-    # least one Geyser copy on the server is enabled (a disabled Geyser keeps the port
-    # allocated but is not listening); both ``None`` otherwise, so non-None is the UI's
+    # Bedrock capability) AND the server holds a port AND it loads a Geyser
+    # copy (a disabled or client-only Geyser keeps the port allocated but is not
+    # listening); both ``None`` otherwise, so non-None is the UI's
     # "Bedrock joinable" switch.
     bedrock_address: str | None
     bedrock_port: int | None

@@ -1976,7 +1976,7 @@ def get_bedrock_joinability(request: Request) -> BedrockJoinability:
 
     Used by the servers response builders to decide whether
     ``bedrock_address``/``bedrock_port`` should be surfaced: only when the server
-    also carries an enabled Geyser copy, not merely an allocated port.
+    also loads a Geyser copy, not merely an allocated port.
     """
 
     session_factory = create_session_factory(get_engine(request))
@@ -3093,6 +3093,7 @@ def get_toggle_plugin(
         clock=ServersSystemClock(),
         lifecycle_lock=get_lifecycle_lock(request),
         finish=restore_backup.finish,
+        bedrock_port_range=_bedrock_port_range(request),
     )
 
 
@@ -3112,6 +3113,7 @@ def get_set_plugin_side(
         clock=ServersSystemClock(),
         lifecycle_lock=get_lifecycle_lock(request),
         finish=restore_backup.finish,
+        bedrock_port_range=_bedrock_port_range(request),
     )
 
 
