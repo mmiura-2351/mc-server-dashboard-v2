@@ -1618,6 +1618,48 @@ describe("modpack tab (#4987)", () => {
     });
   });
 
+  it("announces what a search and a pack's versions came to (#5891)", async () => {
+    mockApi.get.mockImplementation((path: string) =>
+      path.includes("q=down")
+        ? Promise.reject(new ApiError(502, { reason: "x" }))
+        : modpackGet(path),
+    );
+    renderPage(`/communities/${CID}/servers/new#modpack`);
+    const box = await screen.findByLabelText(
+      t("serverCreate.modpack.searchLabel"),
+    );
+    const search = (value: string) =>
+      fireEvent.change(box, { target: { value } });
+    const status = (
+      await screen.findByText(t("serverCreate.modpack.searchLoading"))
+    ).closest("p");
+    expect(status).toHaveRole("status");
+    await waitFor(() =>
+      expect(status).toHaveTextContent(t("plugins.search.empty")),
+    );
+    search("cobble");
+    await waitFor(() =>
+      expect(status).toHaveTextContent(t("plugins.search.count", { count: 1 })),
+    );
+    search("down");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      t("serverCreate.modpack.searchError"),
+    );
+
+    search("cobble");
+    fireEvent.click(await screen.findByText("Cobble Pack"));
+    const versions = (
+      await screen.findByText(t("serverCreate.modpack.versionsLoading"))
+    ).closest("p");
+    await waitFor(() =>
+      expect(versions).toHaveTextContent(
+        t("plugins.search.versionCount", { count: 2 }),
+      ),
+    );
+    expect(versions).toHaveRole("status");
+    expect(versions).toBeInTheDocument();
+  });
+
   it("lists a version for a loader no server runs, and does not let it be picked", async () => {
     await openProject();
 
