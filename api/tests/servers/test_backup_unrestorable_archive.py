@@ -72,6 +72,7 @@ from tests.storage.helpers import (
     tar_bytes,
     tar_stream,
 )
+from tests.store_ownership import FakeStoreOwnership
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 
@@ -279,6 +280,7 @@ async def test_sweep_records_an_unrestorable_archive_and_checks_the_next(
     sweep = IntegritySweep(
         uow=FakeUnitOfWork(servers=servers, backups=backups),
         backup_store=StorageBackupStoreAdapter(storage=storage),
+        ownership=FakeStoreOwnership(),
         audit=RecordingAuditRecorder(),
     )
 
