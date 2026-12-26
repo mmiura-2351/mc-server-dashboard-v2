@@ -3828,6 +3828,7 @@
         "type": "object"
       },
       "SearchResponse": {
+        "description": "``stopped_by`` names the limit that ended a ``truncated`` search, else null.",
         "properties": {
           "paths": {
             "items": {
@@ -3836,6 +3837,22 @@
             "title": "Paths",
             "type": "array"
           },
+          "stopped_by": {
+            "anyOf": [
+              {
+                "enum": [
+                  "results",
+                  "files",
+                  "time"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stopped By"
+          },
           "truncated": {
             "title": "Truncated",
             "type": "boolean"
@@ -3843,7 +3860,8 @@
         },
         "required": [
           "paths",
-          "truncated"
+          "truncated",
+          "stopped_by"
         ],
         "title": "SearchResponse",
         "type": "object"
@@ -12064,7 +12082,7 @@
     },
     "/api/communities/{community_id}/servers/{server_id}/files/search": {
       "post": {
-        "description": "Search the authoritative copy by name or content at rest (file:read).\n\nAt rest only (Section 6.9): a running server is 409 ``server_unsettled``, as the\nsearch reads the authoritative Storage copy, which is only well-defined at rest.\n``by`` must be ``name`` or ``content`` (else 422). Results, the files scanned and\nthe time taken are bounded; ``truncated`` flags a clipped result.",
+        "description": "Search the authoritative copy by name or content at rest (file:read).\n\nAt rest only (Section 6.9): a running server is 409 ``server_unsettled``, as the\nsearch reads the authoritative Storage copy, which is only well-defined at rest.\n``by`` must be ``name`` or ``content`` (else 422). Results, the files scanned and\nthe time taken are bounded; ``truncated`` flags a clipped result, and\n``stopped_by`` names the limit it met: ``results``, ``files`` or ``time``.",
         "operationId": "search_files_api_communities__community_id__servers__server_id__files_search_post",
         "parameters": [
           {

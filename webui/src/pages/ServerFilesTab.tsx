@@ -2159,7 +2159,14 @@ function SearchBox({
         ) : (
           <>
             {results.truncated && (
-              <p className="field-hint">{t("files.search.truncated")}</p>
+              <p className="field-hint">
+                {t(
+                  // A narrower query stops at the file or the time limit too.
+                  results.stopped_by === "results"
+                    ? "files.search.truncated"
+                    : "files.search.partial",
+                )}
+              </p>
             )}
             <ul className="files-search-results">
               {hits.map((path) => (

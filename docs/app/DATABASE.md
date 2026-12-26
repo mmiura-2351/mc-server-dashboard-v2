@@ -1032,16 +1032,30 @@ by the `plugin:read` / `plugin:manage` permission codes (Appendix A).
 Constraints: `UNIQUE(server_id, rel_path)` (`uq_server_plugin_server_rel`) — one
 row per jar path per server. Indexes on `(server_id)` and `(checksum_sha512)`.
 Rows cascade away when their server is deleted; a Community that holds a
-server is not deleted (Section 10). The five manifest columns and
-`catalog_dependencies` are nullable. An ingest writes NULL to `mod_identifier`
-when the jar carried no recognized manifest, or only one whose id is past its
-cap (#5010), and an empty list (an empty object
-for `provided_versions`) to a JSON column for metadata it did not produce; a
-JSON column holds NULL only on a row written before it was added (`0021`,
-`0023`, `0057`, `0063`, `0064`), until it is re-ingested (a re-install, an update, or a restore
-that finds the jar changed picks the metadata up). The repository maps a NULL
-JSON column to an empty list or object, except `aliases` and `mod_sides`: there NULL is
-not known, which their entries above say more of. An ingest or an import stores at most 64 KiB of
+server is not deleted (Section 10). The manifest columns
+(`mod_identifier`, `provides`, `aliases`, `provided_versions`, `dependencies`,
+`mc_versions` and `mod_sides`) and `catalog_dependencies` are nullable. An ingest
+writes NULL to `mod_identifier` when the jar carried no recognized manifest, or
+only one whose id is past its cap (#5010).
+
+In `aliases` and `mod_sides`, NULL means not known. A row written before the column
+was added holds it, but an ingest writes it too: for a jar whose `mod_identifier` it
+stores as NULL, whatever the server's loader, and in the cases that the two entries
+above give, a Paper jar among them. So a NULL there does not mean that a re-install
+would fill it in. An empty object is known: no mod that the ingest read declares an
+alias, or each is for both sides. The repository returns the NULL as it is, and an
+update of the row keeps it.
+
+To each of the other JSON columns, an ingest writes an empty list (an empty object
+for `provided_versions`) for metadata it did not produce, and never NULL. A NULL
+there is from before the column was added (`0021`, `0023`, `0057`). The repository
+maps it to an empty list or object, and any update of the row writes that back:
+enable, disable and a side change do so without reading the jar. So on a row that
+old, an empty value does not show that the jar declares nothing. A re-install, an
+update of the plugin, or a restore that finds the jar changed reads the jar again
+and picks the metadata up; a restore does not pick up `catalog_dependencies`.
+
+An ingest or an import stores at most 64 KiB of
 `provided_versions`, measured as JSON (#4901): it keeps the ids in order,
 `mod_identifier` first, and leaves out the first id past the budget and every
 id after it. Those ids stay in `provides`, and their version is unknown.

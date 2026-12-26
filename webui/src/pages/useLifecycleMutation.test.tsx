@@ -2,6 +2,7 @@ import {
   QueryClient,
   QueryClientProvider,
   type QueryKey,
+  skipToken,
   useQuery,
 } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
@@ -252,6 +253,41 @@ describe("useLifecycleMutation", () => {
   });
 
   describe.each(CACHES)("in the $shape cache", (cache) => {
+    // A read sent before the click, or a live snapshot, can land while the POST is
+    // open, with the state the click found.
+    it("draws the transitional state until the API answers or the server moves on (#5826)", async () => {
+      cache.seed("starting");
+      mockApi.post.mockReturnValue(new Promise(() => {}));
+      const { result } = renderLifecycle("s1", cache.key);
+      const drawn: (string | undefined)[] = [];
+      renderHook(
+        () => {
+          useQuery({ queryKey: cache.key, queryFn: skipToken });
+          drawn.push(cache.read());
+        },
+        {
+          wrapper: ({ children }: { children: ReactNode }) => (
+            <QueryClientProvider client={queryClient}>
+              {children}
+            </QueryClientProvider>
+          ),
+        },
+      );
+
+      act(() => result.current.mutate({ action: "stop" }));
+      await waitFor(() => expect(drawn).toEqual(["starting", "stopping"]));
+      await act(async () => {
+        cache.push("starting");
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+      expect(new Set(drawn.slice(1))).toEqual(new Set(["stopping"]));
+
+      // Once the server has moved on, the earlier state is news again.
+      act(() => cache.push("running"));
+      act(() => cache.push("starting"));
+      expect(cache.read()).toBe("starting");
+    });
+
     it("rolls back to the captured state when nothing newer arrived", async () => {
       cache.seed("running");
       const post = deferred();

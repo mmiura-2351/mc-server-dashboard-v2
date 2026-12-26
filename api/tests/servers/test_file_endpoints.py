@@ -2874,8 +2874,8 @@ def test_a_mkdir_at_or_below_a_managed_jar_name_is_409_content_dir_protected(
     assert "make-dir" not in [op for _, op in file_store.events]
 
 
-def test_search_returns_paths_and_truncated() -> None:
-    result = SearchResult(paths=["config/ops.json"], truncated=True)
+def test_search_returns_paths_and_the_limit_that_ended_it() -> None:
+    result = SearchResult(paths=["config/ops.json"], stopped_by="files")
     search = _FakeUseCase(result=result)
     app = _app(member=True, allow=True, search=search)
     client = _client(app)
@@ -2886,7 +2886,7 @@ def test_search_returns_paths_and_truncated() -> None:
     assert resp.status_code == 200
     body = resp.json()
     assert body["paths"] == ["config/ops.json"]
-    assert body["truncated"] is True
+    assert (body["truncated"], body["stopped_by"]) == (True, "files")
     assert search.calls[0]["query"] == "ops"
     assert search.calls[0]["by"] == "name"
     assert search.calls[0]["max_results"] == 50
@@ -2928,7 +2928,7 @@ def test_search_success_records_audit() -> None:
     app = _app(
         member=True,
         allow=True,
-        search=_FakeUseCase(result=SearchResult(paths=[], truncated=False)),
+        search=_FakeUseCase(result=SearchResult(paths=[], stopped_by=None)),
         recorder=recorder,
     )
     client = _client(app)
@@ -3030,7 +3030,11 @@ async def test_a_found_name_that_is_not_utf8_is_shown_escaped(
     )
 
     assert resp.status_code == 200
-    assert resp.json() == {"paths": ["a\x7fffb.dat"], "truncated": False}
+    assert resp.json() == {
+        "paths": ["a\x7fffb.dat"],
+        "truncated": False,
+        "stopped_by": None,
+    }
 
 
 def test_file_read_grant_on_one_server_opens_exactly_that_server() -> None:
