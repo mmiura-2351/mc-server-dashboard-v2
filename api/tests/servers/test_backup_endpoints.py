@@ -199,7 +199,7 @@ from tests.servers.test_files import (
     _tar_gz_with_a_bad_sparse_field,
 )
 from tests.storage.fake_s3 import FakeS3Store
-from tests.storage.faulty_s3 import Faults, faulty_s3_factory
+from tests.storage.faulty_s3 import Faults, deletes_a_file, faulty_s3_factory
 from tests.storage.helpers import (
     drain,
     healthy_region_bytes,
@@ -1246,7 +1246,7 @@ def test_a_post_publish_cleanup_outage_still_records_the_force_restore() -> None
         community_id, server_id, faults
     )
     scope = (StorageCommunityId(community_id), StorageServerId(server_id))
-    faults.when = lambda op, key: op == "delete_object"
+    faults.when = deletes_a_file
 
     resp, recorder, backups, backup = _force_restore_through_the_route(
         backup_store=StorageBackupStoreAdapter(storage=storage),

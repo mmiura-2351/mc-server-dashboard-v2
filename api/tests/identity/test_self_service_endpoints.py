@@ -18,6 +18,7 @@ from mc_server_dashboard_api.dependencies import (
     get_delete_account,
     get_update_profile,
 )
+from mc_server_dashboard_api.identity.application.token_pair import TokenPair
 from mc_server_dashboard_api.identity.domain.errors import (
     CommunityOwnedError,
     EmailAlreadyExistsError,
@@ -84,13 +85,18 @@ def _client(user: object, **overrides: object) -> TestClient:
 def test_change_password_returns_204_and_audits() -> None:
     user = make_user()
     recorder = RecordingAuditRecorder()
-    fake = _Fake(result=None)
+    fake = _Fake(result=TokenPair(access_token="a", refresh_token="new-secret"))
     client = _client(user, change_password=fake, recorder=recorder)
     resp = client.put(
         "/api/users/me/password",
         json={"current_password": "old", "new_password": _VALID_PASSWORD},
     )
     assert resp.status_code == 204
+    # The client that made the change stays signed in, in a new session.
+    cookie = resp.headers["set-cookie"]
+    assert cookie.startswith("mcd_refresh=new-secret; HttpOnly; ")
+    assert "Path=/api/auth; SameSite=strict" in cookie
+    assert resp.headers["cache-control"] == "no-store"
     assert fake.calls == [
         {
             "user_id": user.id,
@@ -359,7 +365,7 @@ def test_update_profile_rejects_a_field_past_the_request_cap(
 
 def test_change_password_accepts_a_current_password_at_the_cap() -> None:
     user = make_user()
-    fake = _Fake(result=None)
+    fake = _Fake(result=TokenPair(access_token="a", refresh_token="r"))
     client = _client(user, change_password=fake)
     resp = client.put(
         "/api/users/me/password",

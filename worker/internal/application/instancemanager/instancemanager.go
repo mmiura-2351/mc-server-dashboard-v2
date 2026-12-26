@@ -22,6 +22,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -4782,9 +4783,9 @@ func (m *Manager) writeFile(ctx context.Context, commandID, serverID, path strin
 
 // MaxDirEntries bounds a ListFiles response. A pathological directory (a world
 // with tens of thousands of region files) must not fill the control-plane stream
-// with one enormous result; the listing is clipped to this many entries and the
-// result carries a Truncated marker the browse view surfaces. The cap is generous
-// enough for any realistic config directory.
+// with one enormous result; the listing is clipped to its first this many entries
+// by name and the result carries a Truncated marker the browse view surfaces. The
+// cap is generous enough for any realistic config directory.
 const MaxDirEntries = 4096
 
 // handleListFiles lists a directory in the live working set (REQUIREMENTS.md
@@ -4855,8 +4856,11 @@ func (m *Manager) openListDir(root, relPath string) (int, error) {
 		unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 }
 
-// readDirEntries reads the immediate children of dirFd (not recursive), bounded
-// to MaxDirEntries. It dups the fd into an *os.File so os.File.ReadDir does the
+// readDirEntries reads the immediate children of dirFd (not recursive), sorted by
+// name and bounded to the first MaxDirEntries. A byte-wise sort of UTF-8 names is
+// the code point order the API's at-rest listing uses. The names are read in
+// batches and clipped after each, so a pathological directory never has all its
+// names in memory. It dups the fd into an *os.File so os.File.ReadDir does the
 // getdents loop; the dup keeps the caller's fd ownership intact (os.File closes
 // its own copy). Each entry is stat'd relative to dirFd without following a
 // symlink, so an entry's type/size reflect the link itself, not its target.
@@ -4868,14 +4872,22 @@ func readDirEntries(dirFd int) (*session.FileListing, error) {
 	dir := os.NewFile(uintptr(dup), ".")
 	defer func() { _ = dir.Close() }()
 
-	names, err := dir.Readdirnames(MaxDirEntries + 1)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, err
-	}
+	var names []string
 	truncated := false
-	if len(names) > MaxDirEntries {
-		names = names[:MaxDirEntries]
-		truncated = true
+	for {
+		batch, err := dir.Readdirnames(MaxDirEntries)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		names = append(names, batch...)
+		slices.Sort(names)
+		if len(names) > MaxDirEntries {
+			names = names[:MaxDirEntries]
+			truncated = true
+		}
 	}
 
 	entries := make([]session.FileEntry, 0, len(names))

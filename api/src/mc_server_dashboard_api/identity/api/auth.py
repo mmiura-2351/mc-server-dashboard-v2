@@ -67,7 +67,7 @@ _COOKIE_PATH = "/api/auth"
 _COOKIE_SAMESITE: Literal["strict"] = "strict"
 
 
-def _set_refresh_cookie(
+def set_refresh_cookie(
     response: Response, token: str, token_cfg: TokenSettings
 ) -> None:
     response.set_cookie(
@@ -203,7 +203,7 @@ async def login(
     # The access token in the body and the refresh cookie on the response are both
     # credentials, so no cache may keep this response.
     response.headers["Cache-Control"] = "no-store"
-    _set_refresh_cookie(response, result.pair.refresh_token, settings.auth.token)
+    set_refresh_cookie(response, result.pair.refresh_token, settings.auth.token)
     return AccessTokenResponse(access_token=result.pair.access_token)
 
 
@@ -255,7 +255,7 @@ async def refresh(
     response.headers["Cache-Control"] = "no-store"
     # Rotate the cookie only for clients that carried it.
     if cookie_token is not None:
-        _set_refresh_cookie(response, pair.refresh_token, token_cfg)
+        set_refresh_cookie(response, pair.refresh_token, token_cfg)
     if body.refresh_token is None:
         return AccessTokenResponse(access_token=pair.access_token)
     return TokenResponse.from_pair(pair)

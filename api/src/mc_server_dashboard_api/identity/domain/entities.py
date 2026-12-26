@@ -46,13 +46,27 @@ class User:
 #
 # Only a ``ROTATED`` predecessor is eligible for the reuse grace window: a
 # re-presented rotated token can be a concurrent refresh or a retry after a lost
-# response. A ``FAMILY`` token (theft response, password change, deactivation,
-# deletion), a ``LOGOUT`` or a ``USER`` one is never graced, so re-presenting it
-# stays on the theft path and an attacker cannot escape a family revoke by
-# re-presenting a just-revoked successor within the window. For the same reason
-# ``revoke_all_for_user`` re-stamps ``ROTATED`` predecessors to ``FAMILY``.
+# response. Past the window it is a sign of theft, and only it is: a token revoked
+# for any other cause ended on purpose, and its holder, say a second device left
+# open, can go on presenting it. Its refresh is refused as a plain invalid token
+# (``InvalidRefreshTokenError``) and revokes nothing, so it never ends a session
+# begun since. It is never graced either: an attacker must not escape a revocation
+# by re-presenting a just-revoked successor. For the same reason a revocation
+# re-stamps the ``ROTATED`` predecessors of the sessions it ends to its own cause.
 REVOKED_ROTATED = "rotated"
+# A ``ROTATED`` predecessor of the session that "revoke all other sessions" kept. Its
+# session is alive, so its reuse is still theft: were it a plain invalid token, a thief
+# who refreshed first could hide from the victim's next refresh by keeping their own
+# session. It is never graced, so one stolen just before the call cannot be traded for
+# a new pair after it.
+REVOKED_ROTATED_UNGRACED = "rotated_ungraced"
+# The causes that a revocation re-stamps when it ends the session.
+ROTATED_CAUSES = (REVOKED_ROTATED, REVOKED_ROTATED_UNGRACED)
+# The theft response, and a deletion of the user, whose rows go with it. Rows from
+# before ``PASSWORD_CHANGE`` and ``DEACTIVATED`` existed hold it for those too.
 REVOKED_FAMILY = "family"
+REVOKED_PASSWORD_CHANGE = "password_change"
+REVOKED_DEACTIVATED = "deactivated"
 REVOKED_LOGOUT = "logout"
 # A session the user ended through the session-management API
 # (``DELETE /users/me/sessions[/{id}]``).
@@ -60,10 +74,7 @@ REVOKED_USER = "user_revoked"
 # The cookie's session on a refresh or logout that also carried a body token, which
 # takes precedence (the cookie's token alone when a refresh finds both in one
 # session). The response overwrites or clears the cookie, so no client holds the
-# token any more; revoking it keeps it from staying valid unheld. It is never
-# graced, but re-presenting it to a refresh is not theft either: the refresh is
-# refused as a plain invalid token (``InvalidRefreshTokenError``) and revokes
-# nothing.
+# token any more; revoking it keeps it from staying valid unheld.
 REVOKED_SUPERSEDED = "superseded"
 
 

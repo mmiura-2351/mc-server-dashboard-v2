@@ -17,6 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from mc_server_dashboard_api.identity.domain.clock import Clock
+from mc_server_dashboard_api.identity.domain.entities import REVOKED_FAMILY
 from mc_server_dashboard_api.identity.domain.errors import (
     CommunityOwnedError,
     LastPlatformAdminError,
@@ -57,7 +58,9 @@ class AdminDeleteUser:
                 raise LastPlatformAdminError(str(target_id.value))
 
             await self.uow.refresh_tokens.revoke_all_for_user(
-                user.id, revoked_at=self.clock.now()
+                user.id,
+                revoked_at=self.clock.now(),
+                reason=REVOKED_FAMILY,
             )
             await self.uow.users.delete(user.id)
             await self.uow.commit()

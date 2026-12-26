@@ -68,7 +68,7 @@ needs only membership.
 | POST | `/auth/refresh` | refresh token → new access token (rotates). The cookie's successor comes back in the cookie only; a token sent in the body gets its successor in the body (AUTH_API.md Section 3). |
 | POST | `/auth/logout` | `{user_id}` → invalidates the refresh token, unless it is another user's (7.1). |
 | GET / PATCH / DELETE | `/users/me` | Profile read / update (username, email) / account deletion. |
-| PUT | `/users/me/password` | Change password (current + new). |
+| PUT | `/users/me/password` | Change password (current + new). Ends every session of the user and sets the refresh cookie of a new one, so this browser stays signed in and the other devices are signed out at their next refresh (#5705). |
 | GET / DELETE | `/users/me/sessions[/{id}]` | List the caller's sessions / revoke one, or every one but the current ([AUTH_API.md](../app/AUTH_API.md) Section 7). The account page does not offer them (Section 8). |
 | GET | `/admin/users` `[A]` | Paginated user list (`limit`/`offset`, returns `total`, `active`, `created_at`). |
 | POST | `/admin/users` `[A]` | Create a user (username, email, password); exempt from the open-registration switch and per-IP cap. |
