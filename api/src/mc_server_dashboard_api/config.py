@@ -9,6 +9,8 @@ loader raises rather than starting half-configured.
 
 from __future__ import annotations
 
+import ipaddress
+import re
 import tomllib
 from ipaddress import IPv4Network, IPv6Network, ip_network
 from pathlib import Path
@@ -70,6 +72,76 @@ def _require_nonblank(value: str) -> str:
     return value
 
 
+# A hostname as a client can look it up: dot-separated ASCII labels, an underscore
+# allowed as in a compose service name.
+_LABEL = r"[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?"
+_HOSTNAME = re.compile(rf"{_LABEL}(?:\.{_LABEL})*")
+_ORIGIN = re.compile(
+    rf"(?i:https?)://(?:{_HOSTNAME.pattern}\.?|\[(?P<ipv6>[^\]]+)\])"
+    r"(?::(?P<port>[0-9]{1,5}))?"
+)
+
+
+def _origin(value: str | None) -> str | None:
+    """Hold a base URL to an origin, which the API's paths are appended to.
+
+    A trailing slash means the same and is dropped, as ``scripts/deploy.sh`` drops it.
+    """
+
+    value = _blank_to_none(value)
+    if value is None:
+        return None
+    origin = value.removesuffix("/")
+    match = _ORIGIN.fullmatch(origin)
+    if (
+        match is None
+        or not 1 <= int(match["port"] or 80) <= 65535
+        or (match["ipv6"] is not None and not _is_ipv6(match["ipv6"]))
+    ):
+        raise ValueError(
+            "must be an origin, http(s)://host[:port] with no path, such as "
+            "https://mc.example.com"
+        )
+    return origin
+
+
+def _is_ipv6(value: str) -> bool:
+    try:
+        ipaddress.IPv6Address(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _bare_hostname(value: str | None) -> str | None:
+    """Hold the routing domain to a hostname, without a leading or trailing dot.
+
+    The relay learns the value from here, so the rule for the dots has one place.
+    """
+
+    value = _blank_to_none(value)
+    if value is None:
+        return None
+    hostname = value.removeprefix(".").removesuffix(".")
+    if _HOSTNAME.fullmatch(hostname) is None:
+        raise ValueError(
+            "must be a hostname alone, such as mc.example.com: no scheme, port or "
+            "wildcard"
+        )
+    return hostname
+
+
+def _metadata_secret(value: str | None) -> str | None:
+    """Refuse a credential that gRPC metadata cannot carry."""
+
+    value = _blank_to_none(value)
+    if value is not None and not (value.isascii() and value.isprintable()):
+        raise ValueError(
+            "must hold printable ASCII characters only: gRPC metadata carries no other"
+        )
+    return value
+
+
 # Minimum HS256 signing-key length: the key is the shared-secret entropy of the
 # MAC, so it should be at least as long as the 256-bit (32-byte) digest
 # (CONFIGURATION.md Section 5.3).
@@ -122,6 +194,8 @@ class ServerSettings(_Section):
     # Worker's working-set upload bypasses the edge rather than hairpinning
     # through it and 413ing.
     data_plane_base_url: str | None = None
+
+    _origins = field_validator("public_base_url", "data_plane_base_url")(_origin)
 
     @property
     def effective_data_plane_base_url(self) -> str | None:
@@ -215,7 +289,7 @@ class ControlSettings(_Section):
     # A blank ``${MCD_API_CONTROL__WORKER_CREDENTIAL}`` arrives as "" rather than
     # unset; collapse it to None so the app factory's fail-fast (control enabled
     # without a credential) treats a blank as missing.
-    _blank_credential = field_validator("worker_credential")(_blank_to_none)
+    _credential = field_validator("worker_credential")(_metadata_secret)
 
     @field_validator(
         "command_timeout_seconds",
@@ -722,7 +796,8 @@ class RelaySettings(_Section):
     # A blank ``${MCD_API_RELAY__CREDENTIAL}`` / ``BASE_DOMAIN`` arrives as ""
     # rather than unset; collapse it to None so the app factory's fail-fast (relay
     # enabled without a credential or base domain) treats a blank as missing.
-    _blank_values = field_validator("credential", "base_domain")(_blank_to_none)
+    _credential = field_validator("credential")(_metadata_secret)
+    _base_domain = field_validator("base_domain")(_bare_hostname)
 
 
 class WebuiSettings(_Section):
