@@ -2920,7 +2920,8 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   open stays, and a create or a delete still running ends as it would have
   without the switch (#5630). A toast already showing keeps the language it was
   raised in, and so does an error already shown in a form, until the next
-  submit.
+  submit. The page's `lang` attribute names the active language,
+  and a toast's message the one it was raised in (#5876).
   Dark theme via CSS custom properties (a light theme later is a
   token swap, not a rewrite).
 
