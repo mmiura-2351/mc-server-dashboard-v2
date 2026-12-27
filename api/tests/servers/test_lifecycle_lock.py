@@ -135,12 +135,13 @@ def _assert_around(
     work could run before acquire or after release and stay green.
     """
 
-    acquire_at = events.index((server_id, "acquire"))
-    release_at = events.index((server_id, "release"))
     for label in work:
         assert (server_id, label) in events, (label, events)
         at = events.index((server_id, label))
-        assert acquire_at < at < release_at, (label, events)
+        # An op may hold the lock more than once: the hold is the latest one.
+        holds = [e for e in events[:at] if e[1] in ("acquire", "release")]
+        assert holds and holds[-1] == (server_id, "acquire"), (label, events)
+        assert (server_id, "release") in events[at:], (label, events)
 
 
 def _assert_checked_right_before(
@@ -319,8 +320,11 @@ async def test_start_and_restore_take_the_same_keyed_lock() -> None:
         lifecycle_lock=lock,
     )(community_id=_COMMUNITY, server_id=server.id)
 
-    # The holds alone: the checks inside them are pinned below.
+    # The holds alone: the checks inside them are pinned below. The start holds the lock
+    # twice, before and after it ensures the JAR.
     assert [e for e in lock.events if e[1] != "check"] == [
+        (server.id, "acquire"),
+        (server.id, "release"),
         (server.id, "acquire"),
         (server.id, "release"),
         (server.id, "acquire"),
