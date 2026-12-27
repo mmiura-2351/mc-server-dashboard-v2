@@ -96,7 +96,11 @@ class GeyserMcCatalog(CatalogProvider):
     def handles_url(self, url: str) -> bool:
         """Whether ``url`` points at GeyserMC's download host."""
 
-        return urlparse(url).hostname == _HOST
+        try:
+            return urlparse(url).hostname == _HOST
+        except ValueError:
+            # Malformed, so no host's: the default catalog's download refuses it.
+            return False
 
     async def search(
         self,
@@ -243,7 +247,7 @@ class GeyserMcCatalog(CatalogProvider):
             if exc.response.status_code == 404:
                 raise CatalogProjectNotFoundError(url) from exc
             raise CatalogUpstreamFailedError(str(exc)) from exc
-        except httpx2.TransportError as exc:
+        except httpx2.HTTPError as exc:
             raise CatalogUpstreamFailedError(str(exc)) from exc
         except TimeoutError as exc:
             raise CatalogUpstreamFailedError(
@@ -354,7 +358,7 @@ class GeyserMcCatalog(CatalogProvider):
             raise
         except httpx2.HTTPStatusError as exc:
             raise CatalogUpstreamFailedError(str(exc)) from exc
-        except (httpx2.TransportError, ValueError) as exc:
+        except (httpx2.HTTPError, ValueError) as exc:
             raise CatalogUpstreamFailedError(str(exc)) from exc
         except TimeoutError as exc:
             raise CatalogUpstreamFailedError(

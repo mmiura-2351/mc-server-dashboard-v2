@@ -16,6 +16,7 @@ from mc_server_dashboard_api.versions.adapters.fabric import (
     _loader_for_game_url,
     _server_jar_url,
 )
+from mc_server_dashboard_api.versions.adapters.http_jar_fetcher import HttpxJarFetcher
 from mc_server_dashboard_api.versions.adapters.vanilla import (
     _MANIFEST_URL,
     VanillaCatalog,
@@ -484,5 +485,32 @@ async def test_download_failure_without_pooled_key_raises() -> None:
     jar_fetcher = _FailingJarFetcher({})
     ensure = EnsureJar(catalog=catalog, fetcher=jar_fetcher, pool=pool)
 
+    with pytest.raises(JarDownloadError):
+        await ensure(server_type=ServerType.VANILLA, version="1.21.1")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://piston-data.mojang.com:99999/server.jar",
+        "https://[piston-data.mojang.com/server.jar",
+    ],
+)
+async def test_malformed_jar_url_is_a_failed_download(url: str) -> None:
+    """The start falls back to its pooled JAR, or fails as ``jar_unavailable``."""
+    detail = {"downloads": {"server": {"sha1": "0" * 40, "url": url}}}
+    json_fetcher = FakeJsonFetcher({_MANIFEST_URL: _manifest(), _VERSION_URL: detail})
+    catalog = CompositeCatalog(
+        by_type={ServerType.VANILLA: VanillaCatalog(fetcher=json_fetcher)}
+    )
+    pool = FakeJarPool()
+    key = await pool.put(_JAR)
+    ensure = EnsureJar(catalog=catalog, fetcher=HttpxJarFetcher(), pool=pool)
+
+    result = await ensure(
+        server_type=ServerType.VANILLA, version="1.21.1", known_key=key
+    )
+    assert result.key == key
     with pytest.raises(JarDownloadError):
         await ensure(server_type=ServerType.VANILLA, version="1.21.1")
