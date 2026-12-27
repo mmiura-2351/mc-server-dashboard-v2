@@ -485,10 +485,14 @@ class RefreshTokenRepositoryContract:
             await transaction.commit()
 
         async with harness.open() as transaction:
-            await transaction.repository.revoke_chain(
+            ended = await transaction.repository.revoke_chain(
+                chain, revoked_at=_NOW, reason=REVOKED_LOGOUT
+            )
+            again = await transaction.repository.revoke_chain(
                 chain, revoked_at=_NOW, reason=REVOKED_LOGOUT
             )
             await transaction.commit()
+        assert (ended, again) == (True, False)
 
         async with harness.open() as transaction:
             states = {
@@ -506,6 +510,44 @@ class RefreshTokenRepositoryContract:
             "dead": (earlier, REVOKED_FAMILY),
             "other-session": (None, None),
         }
+
+    @pytest.mark.parametrize("successor", ["revoked", "expired"])
+    async def test_revoke_chain_ends_no_session_of_a_rotated_token_alone(
+        self,
+        refresh_token_repository_harness: RefreshTokenRepositoryHarness,
+        successor: str,
+    ) -> None:
+        # The session ended with its successor, and the rotated token kept its cause:
+        # re-stamping it ends nothing.
+        harness = refresh_token_repository_harness
+        chain = RotationChainId.new()
+        earlier = _NOW - dt.timedelta(minutes=5)
+        latest = _token(harness, "successor", chain_id=chain)
+        if successor == "expired":
+            latest = replace(latest, expires_at=_NOW)
+        async with harness.open() as transaction:
+            await transaction.repository.add(_token(harness, "rotated", chain_id=chain))
+            await transaction.repository.add(latest)
+            await transaction.repository.revoke(
+                "rotated", revoked_at=earlier, reason=REVOKED_ROTATED
+            )
+            if successor == "revoked":
+                await transaction.repository.revoke(
+                    "successor", revoked_at=earlier, reason=REVOKED_USER
+                )
+            await transaction.commit()
+
+        async with harness.open() as transaction:
+            ended = await transaction.repository.revoke_chain(
+                chain, revoked_at=_NOW, reason=REVOKED_LOGOUT
+            )
+            await transaction.commit()
+
+        assert ended is False
+        async with harness.open() as transaction:
+            rotated = await transaction.repository.get_by_token_hash("rotated")
+        assert rotated is not None
+        assert rotated.revoked_reason == REVOKED_LOGOUT
 
     async def test_revoke_by_id_ends_the_whole_session_of_a_replaced_token(
         self, refresh_token_repository_harness: RefreshTokenRepositoryHarness

@@ -151,9 +151,12 @@ class _PausingRefreshTokenRepository(SqlAlchemyRefreshTokenRepository):
 
     async def revoke_chain(
         self, chain_id: RotationChainId, *, revoked_at: dt.datetime, reason: str
-    ) -> None:
-        await super().revoke_chain(chain_id, revoked_at=revoked_at, reason=reason)
+    ) -> bool:
+        ended = await super().revoke_chain(
+            chain_id, revoked_at=revoked_at, reason=reason
+        )
         await self._pause.hold()
+        return ended
 
     async def revoke_all_for_user(
         self, user_id: UserId, *, revoked_at: dt.datetime, reason: str

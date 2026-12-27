@@ -100,11 +100,12 @@ async def test_logout_ends_only_the_sessions_of_the_named_user(own: set[str]) ->
         for secret in ("body", "cookie")
     }
 
-    left_alone = await _logout(uow)(
+    result = await _logout(uow)(
         refresh_token="body", superseded_token="cookie", user_id=user_id
     )
 
-    assert left_alone == {"body", "cookie"} - own
+    assert result.left_alone == {"body", "cookie"} - own
+    assert result.ended is bool(own)
     ended = {
         secret
         for secret, token_hash in hashes.items()
