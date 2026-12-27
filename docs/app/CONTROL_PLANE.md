@@ -127,13 +127,21 @@ Both directions wrap their payload in a `oneof` envelope so the single stream
 can multiplex many message types and grow new ones without a new RPC. Every
 envelope carries a `correlation_id` and a timestamp.
 
-`correlation_id` traces a flow end to end (REQUIREMENTS.md NFR-OBS-1):
+`correlation_id` pairs a message with its answer:
 
 - An `ApiCommand` carries its own `command_id`. The matching `CommandResult`
   sets the enclosing `WorkerMessage.correlation_id` to that same `command_id`,
   so the API pairs a result to its command.
 - `RegisterAck` echoes the `Register` message's `correlation_id`.
-- Unsolicited events use a fresh `correlation_id` the API logs and traces.
+- An unsolicited event has a fresh `correlation_id`, which the API neither reads
+  nor logs.
+
+Do not count on one id to be in both logs for a failed command. The API's lines
+carry the `correlation_id` of the HTTP request behind it, if any, which is a
+different id, and the Worker's carry the `command_id`. So follow the command
+across the two by server id and time. The API's log holds a `command_id` in some
+cases, such as a command or a result it drops, or the traceback of a stop that
+timed out.
 
 ```
 WorkerMessage{correlation_id, emitted_at, oneof: Register | CommandResult | Event}
@@ -2070,7 +2078,7 @@ files, as it regenerates the file before the launch, answers the same 409
 | REQUIREMENTS.md Section 6.9 / ARCHITECTURE.md Section 7.2 (running-server file access) | `ReadFile`, `EditFile`, `ListFiles` (Section 5) |
 | FR-MON-1..3 (status/log/metrics) | `StatusChange`, `LogLine`, `Metrics` (Section 6) |
 | FR-EXE-5 (Worker picks Java runtime) | `StartServer.minecraft_version`; no Java field from the API (Section 5) |
-| NFR-OBS-1 (correlation IDs, error reporting) | `correlation_id`, `command_id`, `CommandError` (Section 3, Section 7) |
+| NFR-OBS-1 (correlation IDs, error reporting) | `command_id`, `CommandError` (Section 3, Section 7); each side logs its own id |
 
 ---
 

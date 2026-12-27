@@ -716,6 +716,15 @@ dedicated connection across the operation's several transactions and its storage
 writes. A waiter gives up after a few seconds with `409 server_busy`
 ([`CONFIGURATION.md`](CONFIGURATION.md) Section 5.2 sizes the pool for it).
 
+A start takes it twice (issue #5939). Under the first hold it makes its checks
+and writes an accepted `eula.txt`. It then downloads the server's JAR, if it needs
+one, with neither the lock nor a transaction held, since that can take minutes.
+Under the second hold it makes every check again and commits its flip. A change
+that commits in between therefore ends the start with that check's own refusal,
+such as `404` for a delete and `409 invalid_transition` for another start. An
+update that changed the server's type or version, or another start that was
+stopped again, ends it with `409 transition_conflict`.
+
 A server's creation holds it too, from before its row commits until its last
 create-time write: the seed of `server.properties` and `eula.txt`, and for an
 import the publish of the archive and its plugin rows (issue #4045). Each of
@@ -1515,6 +1524,10 @@ though the store may have applied the change in part or in whole before it
 stopped answering. The repeat of a
 delete that landed answers 404 and records nothing either, so that delete
 leaves no `file:delete` row of any outcome.
+A file write to a running server that answers 503 `worker_unavailable` or 409
+`command_failed` records `error` as `file:write`, with the user who sent it
+(#5938). The Worker writes the file before it answers, so the edit may stand when
+its answer is lost. The file history names no user for such an edit.
 Backup restore is the exception: any failure after its publish records `error`.
 That covers 503 `seed_failed`, 503 `plugin_reconcile_incomplete`, 503
 `publish_incomplete` from a store that failed after its flip, 503
