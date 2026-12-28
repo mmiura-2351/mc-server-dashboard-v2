@@ -188,6 +188,18 @@ store capacity probe's GET to `storage.object.seaweedfs_volume_url` ignores
 them too. The object store client
 (`storage.object.endpoint`) is not covered by this rule.
 
+Each of these fetches ends at a fixed total deadline, however slowly the source
+keeps sending (issue #5939): 30 s for a document or a lookup, and 10 minutes for
+a file, which is a server JAR, a catalog plugin, a modpack or one file of a
+modpack. No setting changes them. A source that sends nothing is given up on
+sooner, after 10 to 15 s for a document or a lookup, 60 s for a server JAR and
+120 s for any other file. A fetch that passes its deadline fails as any other
+failed fetch does. Up to three tries are made for a version document, so a start
+can wait up to about 90 s for each one its server type reads, and then 10 minutes
+for the JAR. It holds neither the server's lifecycle lock nor a database
+transaction meanwhile. A scheduled start holds the scheduler's tick for as long
+(Section 5.14).
+
 The tables below give the **logical key name**. The environment-variable form
 is the key prefixed per service (`MCD_API_` for `api/`, `MCD_WORKER_` for
 `worker/`, `MCD_RELAY_` for `relay/`) to avoid collisions; the file form nests

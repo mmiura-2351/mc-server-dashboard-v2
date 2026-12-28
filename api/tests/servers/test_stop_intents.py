@@ -20,6 +20,9 @@ state while a start may be out that the Worker has not reported on.
 A stop also withdraws a start intent no Worker holds yet, such as one whose placement
 keeps failing.
 
+A start ensures its JAR under no lock, so any of these, a delete or an update can commit
+meanwhile. It checks the server again after, and never undoes a newer stop.
+
 Each test runs the real use cases, each with its own unit of work over one shared
 repository and one shared ``StopIntentCounter``, as in production. The competing
 write is injected at an exact point: inside the start's re-read once the row
@@ -116,7 +119,9 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidLifecycleTransitionError,
     LifecycleTransitionConflictError,
     ServerBusyError,
+    ServerNotFoundError,
 )
+from mc_server_dashboard_api.servers.domain.jar_provisioner import ProvisionedJar
 from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
     HeldLifecycleLock,
     LifecycleLock,
@@ -330,6 +335,10 @@ class _ExclusiveLock(LifecycleLock):
         self.busy = False
         self.waited = asyncio.Event()
 
+    @property
+    def held(self) -> bool:
+        return self._lock.locked()
+
     @contextlib.asynccontextmanager
     async def hold(self, server_id: ServerId) -> AsyncIterator[HeldLifecycleLock]:
         if self.busy:
@@ -487,6 +496,20 @@ class _Worker(FakeControlPlane):
         return outcome
 
 
+class _JarProvisioner(FakeJarProvisioner):
+    """Runs the world's ``during_jar`` once, as a write made during a download."""
+
+    def __init__(self, world: _World) -> None:
+        super().__init__()
+        self._world = world
+
+    async def ensure(self, **jar: Any) -> ProvisionedJar:
+        hook, self._world.during_jar = self._world.during_jar, None
+        if hook is not None:
+            await hook()
+        return await super().ensure(**jar)
+
+
 class _World:
     """One server, one Worker, and the use cases that race over them."""
 
@@ -501,6 +524,8 @@ class _World:
         self.server_id = ServerId(uuid.uuid4())
         self.worker = WorkerId(uuid.uuid4())
         self.repo = _Repository()
+        # Runs once, while the next start or placement ensures its JAR.
+        self.during_jar: Hook | None = None
         self.repo.seed(
             self.row(
                 self.server_id, desired=desired, assigned=assigned, observed=observed
@@ -558,7 +583,7 @@ class _World:
             uow=uow or FakeUnitOfWork(servers=self.repo),
             control_plane=control_plane or self.cp,
             clock=FakeClock(_NOW),
-            jar_provisioner=FakeJarProvisioner(),
+            jar_provisioner=_JarProvisioner(self),
             store_generation=FakeStoreGenerationReader(
                 generation=self.store_generation
             ),
@@ -607,6 +632,14 @@ class _World:
             control_plane=self.cp,
             clock=FakeClock(_NOW),
         )(community_id=self.community, server_id=self.server_id)
+
+    def after_jar_and_next_read(self, hook: Hook) -> None:
+        """Run ``hook`` inside the read that follows the next ensured JAR."""
+
+        async def arm() -> None:
+            self.repo.after_next_read = hook
+
+        self.during_jar = arm
 
     def after_hydrate_and_next_read(self, hook: Hook) -> None:
         """Run ``hook`` inside the read that follows the next hydrate: the re-read."""
@@ -2581,8 +2614,8 @@ async def test_a_stop_of_an_unplaced_intent_whose_commit_raised_still_bumps(
 
 
 async def test_a_stop_after_the_placement_read_the_row_wins_the_compare() -> None:
-    # The stop commits once the placement has read (running, unassigned), while it
-    # provisions the JAR and picks a Worker. The placement's compare-and-set
+    # The stop commits once the placement has read (running, unassigned) for the last
+    # time, while it picks a Worker. The placement's compare-and-set
     # expects the row it read and matches nothing: it releases its reservation,
     # answers the conflict and sends nothing.
     world = _World(desired=DesiredState.RUNNING)
@@ -2590,7 +2623,7 @@ async def test_a_stop_after_the_placement_read_the_row_wins_the_compare() -> Non
     async def stop() -> None:
         await world.stop()
 
-    world.repo.after_next_read = stop
+    world.after_jar_and_next_read(stop)
 
     with pytest.raises(LifecycleTransitionConflictError):
         await world.place()
@@ -2715,7 +2748,7 @@ async def test_a_stale_placement_loses_to_a_stop_and_the_user_start_after_it() -
         starts.append(asyncio.create_task(world.start()))
         await _either(starts[0], lock.waited)
 
-    world.repo.after_next_read = stop_then_start
+    world.after_jar_and_next_read(stop_then_start)
 
     with pytest.raises(LifecycleTransitionConflictError):
         await world.place()
@@ -3012,3 +3045,118 @@ async def test_a_placement_between_the_compare_and_the_clear_keeps_its_mark() ->
         True,
     )
     await _due_tick_sends_nothing_new(world)
+
+
+@pytest.mark.parametrize("placement", [False, True])
+async def test_a_start_holds_no_lock_and_no_transaction_while_it_ensures_the_jar(
+    placement: bool,
+) -> None:
+    # A download can take minutes. Held across it, the lock would refuse every other
+    # operation on the server, and the transaction would sit idle.
+    world = _World(desired=DesiredState.RUNNING if placement else DesiredState.STOPPED)
+    world.lock = lock = _ExclusiveLock()
+    uow = _OpenCountingUnitOfWork(servers=world.repo)
+    seen: list[tuple[bool, int]] = []
+
+    async def look() -> None:
+        seen.append((lock.held, uow.open))
+
+    world.during_jar = look
+    use_case = world.start_server(uow)
+    run = use_case.place_and_start if placement else use_case
+    await run(community_id=world.community, server_id=world.server_id)
+
+    assert seen == [(False, 0)]
+    assert world.kinds() == ["hydrate", "start"]
+
+
+class _OpenCountingUnitOfWork(FakeUnitOfWork):
+    """Counts the blocks open on it: its transactions."""
+
+    open = 0
+
+    async def __aenter__(self) -> FakeUnitOfWork:
+        self.open += 1
+        return await super().__aenter__()
+
+    async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:
+        self.open -= 1
+
+
+async def _delete(world: _World) -> None:
+    del world.repo.by_id[world.server_id]
+
+
+async def _update_version(world: _World) -> None:
+    row = world.repo.by_id[world.server_id]
+    world.repo.by_id[world.server_id] = replace(row, mc_version="1.20.6")
+
+
+async def _start(world: _World) -> None:
+    await world.start()
+
+
+async def _stop(world: _World) -> None:
+    await world.stop()
+
+
+async def _start_then_stop(world: _World) -> None:
+    await world.start()
+    await world.stop()
+
+
+async def _stop_then_start(world: _World) -> None:
+    await world.stop()
+    await world.start()
+
+
+@pytest.mark.parametrize(
+    ("placement", "meanwhile", "refusal", "sent"),
+    [
+        (False, _delete, ServerNotFoundError, []),
+        # The JAR ensured is the old version's.
+        (False, _update_version, LifecycleTransitionConflictError, []),
+        (False, _start, InvalidLifecycleTransitionError, ["hydrate", "start"]),
+        # Stopped again, so the row alone would let the older start go on.
+        (
+            False,
+            _start_then_stop,
+            LifecycleTransitionConflictError,
+            ["hydrate", "start", "stop", "snapshot"],
+        ),
+        (True, _delete, ServerNotFoundError, []),
+        (True, _update_version, LifecycleTransitionConflictError, []),
+        (True, _stop, InvalidLifecycleTransitionError, []),
+        (
+            True,
+            _stop_then_start,
+            InvalidLifecycleTransitionError,
+            ["hydrate", "start"],
+        ),
+    ],
+)
+async def test_a_start_whose_server_changed_while_it_ensured_the_jar_sends_nothing(
+    placement: bool,
+    meanwhile: Callable[[_World], Awaitable[None]],
+    refusal: type[Exception],
+    sent: list[str],
+) -> None:
+    # The lock excludes here as it does in production, so a start that still held it
+    # would never let the change in.
+    world = _World(desired=DesiredState.RUNNING if placement else DesiredState.STOPPED)
+    world.lock = _ExclusiveLock()
+
+    async def change() -> None:
+        await meanwhile(world)
+        stored.append(world.repo.by_id.get(world.server_id))
+
+    stored: list[Server | None] = []
+    world.during_jar = change
+
+    async with asyncio.timeout(5):
+        with pytest.raises(refusal):
+            await (world.place() if placement else world.start())
+
+    # Only what the change itself sent, and the row as it left it.
+    assert world.kinds() == sent
+    assert world.repo.by_id.get(world.server_id) == stored[0]

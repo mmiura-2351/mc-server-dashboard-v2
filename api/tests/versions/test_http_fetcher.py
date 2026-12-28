@@ -70,6 +70,22 @@ async def test_get_text_returns_body(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("charset", ["hex", "undefined"])
+async def test_get_text_ignores_a_charset_that_decodes_no_text(
+    monkeypatch: pytest.MonkeyPatch, charset: str
+) -> None:
+    def handler(_: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            200,
+            headers={"Content-Type": f"text/xml; charset={charset}"},
+            content=b"<metadata/>",
+        )
+
+    _install_transport(monkeypatch, handler)
+    assert await HttpxJsonFetcher().get_text(_URL) == "<metadata/>"
+
+
+@pytest.mark.asyncio
 async def test_get_json_non_2xx_is_fetch_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
