@@ -9,10 +9,10 @@ DNS-rebinding is defeated by pinning the resolved IP into the request URL so the
 subsequent HTTP client connection goes to the already-validated address rather than
 re-resolving the hostname.
 
-The guard has no host allowlist: the version sources (Mojang / PaperMC / Fabric / Forge)
-and their download CDNs are public but not a closed, enumerable set, so an allowlist
-would break version installs. Modrinth and GeyserMC downloads add one on top
-(``servers/adapters/catalog_ssrf.py``).
+The guard has no host allowlist: the version sources (Mojang / PaperMC / Fabric /
+Forge / NeoForge) and their download CDNs are public but not a closed, enumerable set,
+so an allowlist would break version installs. Modrinth and GeyserMC downloads add one on
+top (``servers/adapters/catalog_ssrf.py``).
 
 The versions fetchers do not follow redirects (httpx2 defaults ``follow_redirects`` to
 ``False`` and neither fetcher overrides it), so validating the single requested URL is

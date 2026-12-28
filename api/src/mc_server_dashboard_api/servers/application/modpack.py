@@ -781,8 +781,9 @@ class SearchModpacks:
 class GetModpackProject:
     """A modpack project and every version of it.
 
-    A version for a loader no server type runs is listed too, so the user sees
-    it; a creation from it is refused as for an uploaded pack.
+    A version none of whose loaders is Fabric or Forge, the loaders a pack can
+    make a server of, is listed too, so the user sees it; a creation from it
+    is refused as for an uploaded pack.
     """
 
     catalog: CatalogProvider

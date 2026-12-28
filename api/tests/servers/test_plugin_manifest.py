@@ -563,6 +563,19 @@ class TestProvidedVersions:
                 {"mousetweaks": ["2.25.1"]},
                 id="forge-jar-version",
             ),
+            pytest.param(
+                "neoforge",
+                {
+                    "META-INF/mods.toml": _MOUSETWEAKS_TOML,
+                    "META-INF/MANIFEST.MF": (
+                        "Manifest-Version: 1.0\r\n"
+                        "Implementation-Version: 2.25.1\r\n"
+                        "\r\n"
+                    ),
+                },
+                {"mousetweaks": ["2.25.1"]},
+                id="neoforge-jar-version",
+            ),
             # Without an Implementation-Version the version is unknown, not the
             # placeholder, which no range accepts.
             pytest.param(

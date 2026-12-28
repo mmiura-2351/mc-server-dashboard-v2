@@ -1773,7 +1773,8 @@ export const en = {
   "serverCreate.modpack.versionsError":
     "Could not load this modpack's versions. Please try again later.",
   "serverCreate.modpack.versionMeta": "{loaders} for Minecraft {versions}",
-  "serverCreate.modpack.loaderUnsupported": "No server type runs {loaders}.",
+  "serverCreate.modpack.loaderUnsupported":
+    "A server can be created only from a pack for Fabric or Forge.",
   "serverCreate.modpack.fileLabel": "Modpack file (.mrpack)",
   "serverCreate.modpack.running":
     "Creating a server from a modpack downloads every file of the pack, which can take several minutes for a large one. The server appears in the server list once it is done.",

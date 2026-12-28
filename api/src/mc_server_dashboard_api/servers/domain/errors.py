@@ -748,8 +748,8 @@ class FileOriginNotRecordedError(ServerError):
 class ContentDirProtectedError(ServerError):
     """A Files API operation targeted the content directory or a managed jar.
 
-    The content directory (``mods/`` for Fabric/Forge, ``plugins/`` for Paper)
-    itself, and each top-level ``*.jar`` / ``*.jar.disabled`` in it (any case),
+    The content directory (``mods/`` for Fabric/Forge/NeoForge, ``plugins/`` for
+    Paper) itself, and each top-level ``*.jar`` / ``*.jar.disabled`` in it (any case),
     are managed exclusively by the Plugin API; writes, deletes, renames, and
     uploads of them through the Files API are rejected to prevent DB/FS
     divergence. A path below such a name, at any depth, is
@@ -991,7 +991,7 @@ class InvalidModpackIndexError(ServerError):
 
 
 class UnsupportedModpackLoaderError(ServerError):
-    """A ``.mrpack`` asks for a loader the platform runs no server for.
+    """A ``.mrpack`` is not for exactly one of Fabric and Forge.
 
     ``loaders`` are the dependency ids of the pack's index other than
     ``minecraft``, sorted, so the message can name them: none, two, or one other

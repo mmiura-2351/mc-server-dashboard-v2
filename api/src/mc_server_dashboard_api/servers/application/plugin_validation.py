@@ -85,7 +85,7 @@ from mc_server_dashboard_api.servers.domain.plugin import ServerPlugin
 # The version-range dialect of each server loader (see :mod:`version_range`). A
 # server runs a single loader family, so the dialect is the same for every plugin
 # on it.
-_MAVEN_SERVER_TYPES = frozenset({"forge"})
+_MAVEN_SERVER_TYPES = frozenset({"forge", "neoforge"})
 _PAPER_SERVER_TYPES = frozenset({"paper"})
 
 

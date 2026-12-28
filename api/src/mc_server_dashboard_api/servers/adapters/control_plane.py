@@ -154,7 +154,8 @@ _KIND_BY_FLEET_KIND: dict[FleetFileEntryKind, FileEntryKind] = {
 
 
 def _launch_mode_for(server_type: ServerType) -> LaunchMode:
-    """Forge launches via the supervised installer + args file; all else via JAR.
+    """Forge and NeoForge launch via the supervised installer + args file; all
+    else via JAR.
 
     The launch mode is carried explicitly on StartServer; the Worker never infers it
     from the working-set contents (CONTROL_PLANE.md Section 5).
@@ -162,6 +163,8 @@ def _launch_mode_for(server_type: ServerType) -> LaunchMode:
 
     if server_type is ServerType.FORGE:
         return LaunchMode.FORGE_ARGSFILE
+    if server_type is ServerType.NEOFORGE:
+        return LaunchMode.NEOFORGE_ARGSFILE
     return LaunchMode.JAR
 
 

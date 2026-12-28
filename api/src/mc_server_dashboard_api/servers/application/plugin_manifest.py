@@ -15,11 +15,15 @@ fabric        ``fabric.mod.json``             JSON (root)
 fabric        ``quilt.mod.json``              JSON (``quilt_loader.*``)
 forge         ``META-INF/mods.toml``          TOML
 forge         ``META-INF/neoforge.mods.toml`` TOML
+neoforge      ``META-INF/mods.toml``          TOML
+neoforge      ``META-INF/neoforge.mods.toml`` TOML
 paper         ``paper-plugin.yml`` / ``plugin.yml``  YAML subset
 ============  ==============================  ==========================
 
 (A ``fabric`` server runs Fabric or Quilt mods; a ``forge`` server runs Forge or
-NeoForge mods, so each family tries both of its descriptors.)
+NeoForge mods, so each family tries both of its descriptors. A ``neoforge``
+server reads ``mods.toml`` too, which NeoForge's mods for Minecraft 1.20.2 to
+1.20.4 ship.)
 
 The ids a jar provides beyond its own are read from three places: the mods nested
 in a Fabric jar, which its ``fabric.mod.json`` lists under ``jars`` and each of
@@ -173,14 +177,15 @@ _FORGE_MANIFEST = "META-INF/mods.toml"
 _NEOFORGE_MANIFEST = "META-INF/neoforge.mods.toml"
 _PAPER_MANIFEST = "paper-plugin.yml"
 _BUKKIT_MANIFEST = "plugin.yml"
-# The jar's own manifest, read on a Forge server for the version a Forge or
-# NeoForge descriptor leaves to the jar (``_FORGE_JAR_VERSION``).
+# The jar's own manifest, read on a Forge or NeoForge server for the version a
+# Forge or NeoForge descriptor leaves to the jar (``_FORGE_JAR_VERSION``).
 _JAR_MANIFEST = "META-INF/MANIFEST.MF"
 
 # Which manifest files each server type's parser reads, in priority order.
 _FAMILY_MANIFESTS: dict[str, tuple[str, ...]] = {
     "fabric": (_FABRIC_MANIFEST, _QUILT_MANIFEST),
     "forge": (_NEOFORGE_MANIFEST, _FORGE_MANIFEST),
+    "neoforge": (_NEOFORGE_MANIFEST, _FORGE_MANIFEST),
     "paper": (_PAPER_MANIFEST, _BUKKIT_MANIFEST),
 }
 
@@ -267,10 +272,10 @@ def parse_manifest(jar: bytes | BinaryIO, *, server_type: str) -> ParsedManifest
     ``jar`` is the jar's bytes, or a binary file holding it, such as an upload's
     spool, which is read where it lies and never whole.
     ``server_type`` selects which loader descriptors to read (``fabric`` ->
-    fabric/quilt, ``forge`` -> forge/neoforge, ``paper`` -> paper/bukkit). Raises
-    :class:`InvalidModJarError` if the jar is not a readable, bounded zip, and
-    the ``OSError`` itself when reading the file fails. Returns
-    :meth:`ParsedManifest.empty` if no usable manifest is found.
+    fabric/quilt, ``forge`` and ``neoforge`` -> forge/neoforge, ``paper`` ->
+    paper/bukkit). Raises :class:`InvalidModJarError` if the jar is not a
+    readable, bounded zip, and the ``OSError`` itself when reading the file
+    fails. Returns :meth:`ParsedManifest.empty` if no usable manifest is found.
     """
 
     manifests = _FAMILY_MANIFESTS.get(server_type)
@@ -296,7 +301,10 @@ def parse_manifest(jar: bytes | BinaryIO, *, server_type: str) -> ParsedManifest
                         continue
                     if info.filename in wanted:
                         names[info.filename] = _read_entry_chunked(zf, info.filename)
-                    elif server_type == "forge" and info.filename == _JAR_MANIFEST:
+                    elif (
+                        server_type in ("forge", "neoforge")
+                        and info.filename == _JAR_MANIFEST
+                    ):
                         jar_manifest = _read_jar_manifest(zf)
                 fabric = names.get(_FABRIC_MANIFEST)
                 if server_type == "fabric" and fabric is not None:
@@ -316,7 +324,7 @@ def parse_manifest(jar: bytes | BinaryIO, *, server_type: str) -> ParsedManifest
         result = _PARSERS[manifest_name](raw)
         # An id past its cap leaves the manifest with no identity.
         if result is not None and kept_mod_identifier(result.mod_identifier):
-            if server_type == "forge":
+            if server_type in ("forge", "neoforge"):
                 result = _with_jar_version(result, jar_manifest)
             elif manifest_name == _FABRIC_MANIFEST:
                 result = _with_nested(result, nested)
@@ -332,8 +340,8 @@ def parse_manifest_at_ingest(jar: bytes | BinaryIO, *, loader: str) -> ParsedMan
     the pass that reads the jar.
 
     ``loader`` is the Modrinth family string for the server's type
-    (``fabric``/``forge``/``paper``). The loader is known from the server type
-    regardless of the manifest, so a jar that is not a readable zip (an
+    (``fabric``/``forge``/``neoforge``/``paper``). The loader is known from the server
+    type regardless of the manifest, so a jar that is not a readable zip (an
     :class:`InvalidModJarError`) must not block the install: it carries no parsed
     dependency metadata. An ``OSError`` reading the file is raised, as
     :func:`parse_manifest` raises it.

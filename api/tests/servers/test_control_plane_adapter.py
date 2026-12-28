@@ -709,6 +709,7 @@ async def test_dropped_console_command_maps_to_status() -> None:
     ("server_type", "launch_mode"),
     [
         (ServerType.FORGE, LaunchMode.FORGE_ARGSFILE),
+        (ServerType.NEOFORGE, LaunchMode.NEOFORGE_ARGSFILE),
         (ServerType.VANILLA, LaunchMode.JAR),
         (ServerType.PAPER, LaunchMode.JAR),
         (ServerType.FABRIC, LaunchMode.JAR),

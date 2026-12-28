@@ -1364,7 +1364,7 @@ export const ja: Record<TranslationKey, string> = {
     "このモッドパックのバージョンを読み込めませんでした。しばらくしてからもう一度お試しください。",
   "serverCreate.modpack.versionMeta": "Minecraft {versions} 用 {loaders}",
   "serverCreate.modpack.loaderUnsupported":
-    "{loaders} を実行するサーバーの種類はありません。",
+    "サーバーを作成できるのは、Fabric または Forge 用のパックだけです。",
   "serverCreate.modpack.fileLabel": "モッドパックファイル（.mrpack）",
   "serverCreate.modpack.running":
     "モッドパックからの作成では、パックのファイルをすべてダウンロードするため、大きなパックでは数分かかることがあります。完了するとサーバー一覧に表示されます。",
