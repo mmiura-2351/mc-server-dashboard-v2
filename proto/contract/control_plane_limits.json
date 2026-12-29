@@ -1,6 +1,6 @@
 {
   "$comment": [
-    "Cross-language size limits of the control-plane Session stream (issue #3360).",
+    "Cross-language size limits of the control-plane Session stream.",
     "The SINGLE SOURCE OF TRUTH for two numbers the API (Python) and the Worker (Go)",
     "must agree on; each side holds its own constant and a test asserting it equals",
     "the value here:",
@@ -16,7 +16,7 @@
     "See docs/app/CONTROL_PLANE.md Section 3.1.",
     "",
     "max_console_line_bytes is the cap on a ServerCommand line in UTF-8 bytes",
-    "(inclusive; issue #3363): the largest command body the game server's RCON",
+    "(inclusive): the largest command body the game server's RCON",
     "listener accepts in one packet (a 1,460-byte read minus 14 bytes of framing).",
     "The API refuses a longer line at its HTTP edge and the Worker before it dials",
     "RCON. Its tests:",
@@ -24,7 +24,7 @@
     "  - worker: worker/internal/application/instancemanager/files_properties_cap_test.go",
     "",
     "register_ack_timeout_seconds is how long the Worker waits for the RegisterAck",
-    "after it sends Register (issue #4050). The API ends a registration whose",
+    "after it sends Register. The API ends a registration whose",
     "database work has not answered within a third of it, so the Worker hears the",
     "refusal before it gives up. Its tests:",
     "  - api:    api/tests/fleet/test_grpc_session.py",

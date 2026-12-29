@@ -1,17 +1,11 @@
 """server plugins: server_plugin table + plugin:read/plugin:manage permissions
 
-Adds the ``server_plugin`` table (issue #1150): one row per installed
-plugin/mod jar in a server's content directory. ``server_id`` FKs ``server``
-(``ON DELETE CASCADE``); ``loader_type`` and ``source`` are CHECK-constrained
-enums; ``(server_id, rel_path)`` is unique. ``installed_by`` is a soft
-reference (no FK) so the row survives the actor's deletion.
+Adds the ``server_plugin`` table: one row per plugin or mod jar installed on a
+server, deleted with the server. ``installed_by`` has no foreign key, so a row
+survives the user's deletion.
 
-Also backfills the new ``plugin:read`` and ``plugin:manage`` permission codes
-onto every existing **preset** Owner role, mirroring 0008/0012/0017: the codes
-were added to the catalog (the seed for *new* communities' Owner role), so
-already-provisioned communities' Owner roles lack them and a data backfill
-grants them. Only preset Owner rows (``is_preset = true`` AND ``name =
-'Owner'``) are touched. Idempotent both ways.
+Also adds ``plugin:read`` and ``plugin:manage`` to the existing preset Owner roles,
+as 0008 does for its code.
 
 Revision ID: 0019_server_plugins
 Revises: 0018_resource_packs
@@ -85,7 +79,6 @@ def upgrade() -> None:
         ["server_id"],
     )
 
-    # Backfill new codes onto existing preset Owner roles (mirrors 0008/0012/0017).
     for perm in _NEW_PERMISSIONS:
         op.execute(
             f"""

@@ -1,5 +1,5 @@
 /**
- * The app's shared {@link QueryClient} and its default retry policy (#3361).
+ * The app's shared {@link QueryClient} and its default retry policy.
  *
  * TanStack Query retries every failed query three times by default, whatever
  * the failure. A 4xx is the API's deterministic answer — a missing file, a

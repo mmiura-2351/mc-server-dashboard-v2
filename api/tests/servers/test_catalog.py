@@ -312,7 +312,7 @@ async def test_install_from_catalog_happy_path() -> None:
     assert plugin.checksum_sha512 == hashlib.sha512(content).hexdigest()
     # File was written to the store.
     assert "mods/fabric-api-0.92.0.jar" in fs.files
-    assert uow.commits == 1
+    assert uow.commits == 2
 
 
 # The project's title becomes the display name, which the user did not type, so a title
@@ -1837,6 +1837,7 @@ async def test_update_plugin_same_filename() -> None:
     server = _server()
     uow.servers.seed(server)
     fs = FakeFileStore()
+    fs.files["mods/fabric-api-0.92.0.jar"] = b"old"
 
     plugin = _plugin(server_id=server.id, source_version_id="ver-1")
     uow.plugins.seed(plugin)
@@ -1869,8 +1870,9 @@ async def test_update_plugin_same_filename() -> None:
     assert result.source_version_id == "ver-2"
     assert result.version_number == "0.93.0"
     assert result.checksum_sha512 == hashlib.sha512(new_content).hexdigest()
-    assert "mods/fabric-api-0.92.0.jar" in fs.files
-    assert uow.commits == 1
+    assert fs.files["mods/fabric-api-0.92.0.jar"] == new_content
+    assert fs.kept_versions == []
+    assert uow.commits == 2
 
 
 async def test_update_plugin_reparses_manifest() -> None:
@@ -2048,6 +2050,7 @@ async def test_update_plugin_different_filename() -> None:
     assert result.filename == "fabric-api-0.93.0.jar"
     assert "mods/fabric-api-0.93.0.jar" in fs.files
     assert "mods/fabric-api-0.92.0.jar" not in fs.files
+    assert fs.kept_versions == []
 
 
 def _update_to(
@@ -2080,6 +2083,54 @@ def _seed_update(
     catalog.seed_project(_project(), [ver_new])
     catalog.seed_file(ver_new.files[0].url, new_content)
     return uow, fs, catalog, server, plugin
+
+
+@pytest.mark.parametrize(
+    ("change", "files"),
+    [
+        pytest.param({}, set(), id="removed"),
+        pytest.param({"enabled": False}, {"mods/new.jar.disabled"}, id="disabled"),
+        pytest.param({"side": "client"}, set(), id="client"),
+    ],
+)
+async def test_update_plugin_keeps_a_change_made_during_the_download(
+    change: dict[str, Any], files: set[str]
+) -> None:
+    uow, fs, catalog, server, plugin = _seed_update("new.jar")
+    old_path = plugin.rel_path
+    download = catalog.download_file
+
+    async def download_and_change(url: str) -> bytes:
+        # What a second request does meanwhile, under the lock that is free here.
+        old = fs.files.pop(old_path)
+        if not change:
+            await uow.plugins.delete(plugin.id)
+        elif "enabled" in change:
+            path = f"{old_path}.disabled"
+            fs.files[path] = old
+            await uow.plugins.update(replace(plugin, rel_path=path, **change))
+        else:
+            await uow.plugins.update(replace(plugin, **change))
+        return await download(url)
+
+    catalog.download_file = download_and_change  # type: ignore[method-assign]
+    update = _update_to(catalog, fs, uow)(
+        community_id=_COMMUNITY,
+        server_id=server.id,
+        plugin_id=plugin.id,
+        version_id="ver-2",
+    )
+    if change:
+        updated = await update
+        assert (updated.enabled, updated.side) == (
+            change.get("enabled", True),
+            change.get("side", "both"),
+        )
+    else:
+        with pytest.raises(PluginNotFoundError):
+            await update
+
+    assert set(fs.files) == files
 
 
 @pytest.mark.parametrize("filename", _UNSAFE_CATALOG_FILENAMES)
@@ -2373,7 +2424,7 @@ async def test_update_plugin_geyser_reresolves_latest() -> None:
     assert result.sha256 == hashlib.sha256(new_content).hexdigest()
     assert result.checksum_sha512 is None
     assert "plugins/floodgate-spigot.jar" in fs.files
-    assert uow.commits == 1
+    assert uow.commits == 2
 
 
 async def test_update_plugin_rel_path_collision() -> None:
@@ -2797,11 +2848,14 @@ async def test_install_from_catalog_cache_hit_skips_download_when_url_dead() -> 
     assert catalog.downloads == []
 
 
-async def test_cache_hit_verifies_sha512_rejects_corrupted_blob() -> None:
-    """A cache hit re-hashes the blob and rejects it when SHA-512 no longer matches.
+@pytest.mark.parametrize("corrupted", [True, False])
+async def test_a_cached_blob_with_another_sha512_is_a_cache_miss(
+    corrupted: bool,
+) -> None:
+    """A blob that is not the published file never decides the install.
 
-    If the cached blob is corrupted or tampered with in object storage, the cache-hit
-    path must detect the mismatch instead of silently serving bad data.
+    Either the blob was corrupted in object storage, or a row, of any community,
+    names a blob its SHA-512 is not the digest of.
     """
     uow = FakeUnitOfWork()
     server = _server()
@@ -2811,18 +2865,17 @@ async def test_cache_hit_verifies_sha512_rejects_corrupted_blob() -> None:
     version, content = _version()
     catalog = FakeCatalogProvider()
     catalog.seed_project(project, [version])
-    # Do NOT seed the file URL: if the cache hit falls through, the test fails
-    # for the wrong reason (download error instead of checksum mismatch).
+    catalog.seed_file(version.files[0].url, content)
 
     sha256 = hashlib.sha256(content).hexdigest()
     cache = FakePluginCacheStore()
-    # Seed the cache with CORRUPTED bytes under the correct sha256 key.
-    cache.blobs[sha256] = b"corrupted-blob-bytes"
+    named = sha256 if corrupted else hashlib.sha256(b"other-bytes").hexdigest()
+    cache.blobs[named] = b"other-bytes"
     # Seed the download-cache index so the cache-hit path is taken.
     prior = _plugin(
         server_id=ServerId.new(),
         checksum_sha512=version.files[0].sha512,
-        sha256=sha256,
+        sha256=named,
     )
     uow.plugins.seed(prior)
 
@@ -2833,13 +2886,16 @@ async def test_cache_hit_verifies_sha512_rejects_corrupted_blob() -> None:
         cache=cache,
         clock=FakeClock(_NOW),
     )
-    with pytest.raises(CatalogChecksumMismatchError):
-        await uc(
-            community_id=_COMMUNITY,
-            server_id=server.id,
-            project_id="proj-1",
-            version_id="ver-1",
-        )
+    plugin = await uc(
+        community_id=_COMMUNITY,
+        server_id=server.id,
+        project_id="proj-1",
+        version_id="ver-1",
+    )
+
+    assert plugin.sha256 == sha256
+    assert cache.blobs[sha256] == content
+    assert catalog.downloads == [version.files[0].url]
 
 
 async def test_cache_hit_does_not_reupload_blob() -> None:

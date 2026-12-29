@@ -1,16 +1,28 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { ApiError, api } from "../api/client.ts";
 import { membersKeys, rolesKeys } from "../api/communityQueryKeys.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
+import { useCurrentUser } from "../auth/useCurrentUser.ts";
+import { ActionButton } from "../components/ActionControl.tsx";
+import {
+  FieldError,
+  type FormError,
+  fieldErrorProps,
+} from "../components/FieldError.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { SimpleConfirmDialog } from "../components/SimpleConfirmDialog.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { type TranslationKey, t } from "../i18n/index.ts";
+import { refetchCapabilities } from "../permissions/capabilities.ts";
 import type { Can } from "../permissions/useCan.ts";
-import { useOnForbidden } from "../permissions/useOnForbidden.ts";
+import {
+  useOnForbidden,
+  useOnForbiddenRead,
+} from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
+import { useOnItemGone } from "./useOnItemGone.ts";
 
 type MemberResponse = components["schemas"]["MemberResponse"];
 type MemberRole = components["schemas"]["MemberRoleResponse"];
@@ -29,10 +41,9 @@ function changeErrorMessage(
 }
 
 // Members tab (WEBUI_SPEC.md 6.10): table of username + role chips, add by
-// exact username, inline role changes, remove with a revocation confirm. Role
-// changes are gated by `role:manage` (the API gates them there — a role changes
-// what a member can do), the choices come from `role:read`, and add/remove use
-// `member:add`/`member:remove`.
+// username, inline role changes, remove with a revocation confirm. Role changes
+// are gated by `role:manage` (a role changes what a member can do), the choices
+// come from `role:read`, and add/remove use `member:add`/`member:remove`.
 export function CommunityMembersTab({
   communityId,
   can,
@@ -55,9 +66,10 @@ export function CommunityMembersTab({
         { signal },
       ),
   });
+  useOnForbiddenRead(members);
 
-  // Role choices for the role picker; only fetched when the caller can both
-  // read roles and manage them (otherwise the picker is hidden anyway).
+  // Role choices for the role picker, which only a caller who can both read and
+  // manage roles sees.
   const roles = useQuery({
     queryKey: rolesKeys.list(communityId),
     queryFn: ({ signal }) =>
@@ -69,10 +81,13 @@ export function CommunityMembersTab({
       ),
     enabled: canReadRoles && canManageRoles,
   });
+  useOnForbiddenRead(roles);
 
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
+  const onItemGone = useOnItemGone(communityId);
   const queryClient = useQueryClient();
+  const { data: me } = useCurrentUser();
   const [addOpen, setAddOpen] = useState(false);
   const [removing, setRemoving] = useState<MemberResponse | null>(null);
 
@@ -84,16 +99,26 @@ export function CommunityMembersTab({
           user_id: member.user_id,
         }),
       ),
-    onSuccess: () => {
+    onSuccess: (_data, member) => {
       showToast(t("communitySettings.members.removed"), "success");
+      // A user who removed themselves is out of the community, so the caller's
+      // list, which the switcher shows, and all of this community are read again.
       queryClient.invalidateQueries({
-        queryKey: membersKeys.list(communityId),
+        queryKey:
+          member.user_id === me?.id
+            ? ["communities"]
+            : membersKeys.list(communityId),
       });
       setRemoving(null);
     },
     onError: (error) => {
       setRemoving(null);
-      if (onForbidden(error)) {
+      if (
+        onForbidden(error) ||
+        onItemGone(error, "communitySettings.members.gone", [
+          membersKeys.list(communityId),
+        ])
+      ) {
         return;
       }
       showToast(
@@ -108,9 +133,8 @@ export function CommunityMembersTab({
   if (membersState.kind === "pending") {
     return <p className="sub">{t("communitySettings.members.loading")}</p>;
   }
-  // Error only when there is nothing to show (the initial load failed). A
-  // failed background refetch retains `data`, so the cached list keeps
-  // rendering through transient API blips (#1797).
+  // Error only when there is nothing to show: a failed background refetch keeps
+  // `data`, so the cached list keeps rendering.
   if (membersState.kind === "error") {
     return (
       <p className="field-error">{t("communitySettings.members.loadError")}</p>
@@ -202,7 +226,9 @@ function MemberRow({
 }) {
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
+  const onItemGone = useOnItemGone(communityId);
   const queryClient = useQueryClient();
+  const { data: me } = useCurrentUser();
   // The picker's unapplied choices, by role id; null while it is closed. A role
   // it does not name is as the member holds it, so a list that refetches under
   // an open picker changes what it shows, and Apply starts from that.
@@ -216,9 +242,9 @@ function MemberRow({
       ),
     );
 
-  // One request per change, with nothing read behind it (#4097): the row shows
-  // the new roles at once, and on success they are the member's roles. The API
-  // refuses the change when the member's roles are no longer `from`.
+  // One request per change, with nothing read behind it: the row shows the new
+  // roles at once, and on success they are the member's roles. The API refuses
+  // the change when the member's roles are no longer `from`.
   const change = useMutation({
     mutationFn: ({ from, to }: { from: MemberRole[]; to: MemberRole[] }) =>
       api.put(
@@ -240,8 +266,20 @@ function MemberRow({
       showRoles(to);
       return { reading };
     },
+    onSuccess: () => {
+      // The page's controls follow the caller's own roles.
+      if (member.user_id === me?.id) {
+        void refetchCapabilities(queryClient, communityId);
+      }
+    },
     onError: (error) => {
-      if (onForbidden(error)) {
+      // The members' list is read again below.
+      if (
+        onForbidden(error) ||
+        onItemGone(error, "communitySettings.members.roleChangeGone", [
+          rolesKeys.list(communityId),
+        ])
+      ) {
         return;
       }
       showToast(
@@ -291,7 +329,7 @@ function MemberRow({
             <span className="chip" key={role.id}>
               {role.name}
               {canManageRoles && (
-                <button
+                <ActionButton
                   type="button"
                   className="chip-x"
                   aria-label={`${t("communitySettings.members.unassignRole")}: ${role.name}`}
@@ -304,13 +342,13 @@ function MemberRow({
                   }
                 >
                   ×
-                </button>
+                </ActionButton>
               )}
             </span>
           ))}
           {canManageRoles && (
             <span className="chip-assign">
-              <button
+              <ActionButton
                 type="button"
                 className="btn sm ghost"
                 aria-label={t("communitySettings.members.assignRole")}
@@ -318,11 +356,11 @@ function MemberRow({
                 onClick={() => setPicks((p) => (p === null ? new Map() : null))}
               >
                 +
-              </button>
+              </ActionButton>
               {picks !== null && (
                 <span className="chip-menu" role="menu">
                   {roles.map((role) => (
-                    <button
+                    <ActionButton
                       key={role.id}
                       type="button"
                       role="menuitemcheckbox"
@@ -335,9 +373,9 @@ function MemberRow({
                     >
                       {picked(role.id) && <span aria-hidden="true">✓ </span>}
                       {role.name}
-                    </button>
+                    </ActionButton>
                   ))}
-                  <button
+                  <ActionButton
                     type="button"
                     role="menuitem"
                     className="btn sm primary"
@@ -345,7 +383,7 @@ function MemberRow({
                     onClick={apply}
                   >
                     {t("communitySettings.members.applyRoles")}
-                  </button>
+                  </ActionButton>
                 </span>
               )}
             </span>
@@ -363,19 +401,25 @@ function MemberRow({
   );
 }
 
-// Map the add-member rejection reason to a specific inline message: a missing
-// user or a non-member username is 422 `user_not_found`; an existing membership
-// is 409 `already_member` (members.py; #355 contract).
-function addErrorMessage(error: unknown): string {
+// Map the add-member rejection to its inline message: a username no account has
+// is 422 `user_not_found`; an existing membership is 409 `already_member`
+// (members.py).
+function addError(error: unknown): FormError<"username"> {
   if (error instanceof ApiError) {
     if (error.reason === "user_not_found") {
-      return t("communitySettings.members.errUserNotFound");
+      return {
+        message: t("communitySettings.members.errUserNotFound"),
+        fields: ["username"],
+      };
     }
     if (error.reason === "already_member") {
-      return t("communitySettings.members.errAlreadyMember");
+      return {
+        message: t("communitySettings.members.errAlreadyMember"),
+        fields: ["username"],
+      };
     }
   }
-  return t("communitySettings.members.errGeneric");
+  return { message: t("communitySettings.members.errGeneric"), fields: [] };
 }
 
 function AddMemberDialog({
@@ -391,7 +435,8 @@ function AddMemberDialog({
   const onForbidden = useOnForbidden();
   const queryClient = useQueryClient();
   const [username, setUsername] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<FormError<"username"> | null>(null);
+  const errorId = useId();
 
   const close = () => {
     setUsername("");
@@ -419,14 +464,17 @@ function AddMemberDialog({
         close();
         return;
       }
-      setError(addErrorMessage(err));
+      setError(addError(err));
     },
   });
 
   const submit = () => {
     const name = username.trim();
     if (name.length === 0) {
-      setError(t("communitySettings.members.addEmpty"));
+      setError({
+        message: t("communitySettings.members.addEmpty"),
+        fields: ["username"],
+      });
       return;
     }
     setError(null);
@@ -459,12 +507,14 @@ function AddMemberDialog({
         {t("communitySettings.members.usernameLabel")}
         <input
           type="text"
+          aria-required
+          {...fieldErrorProps(error?.fields.includes("username") && errorId)}
           value={username}
           placeholder={t("communitySettings.members.usernamePlaceholder")}
           onChange={(e) => setUsername(e.target.value)}
         />
       </label>
-      {error !== null && <span className="field-error">{error}</span>}
+      {error !== null && <FieldError id={errorId}>{error.message}</FieldError>}
     </Modal>
   );
 }

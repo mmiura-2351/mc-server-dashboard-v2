@@ -11,12 +11,11 @@ import { signIn } from "./ui.ts";
 
 const API_URL = process.env.MCD_E2E_API_URL ?? "http://127.0.0.1:8000";
 
-// Schedules tab flows (WEBUI_SPEC.md 6.13, issue #1842). Schedule CRUD is
-// API-side only (the runner needs no worker), so these flows run in the
-// default CI setup — unlike the file-browser suite there is no worker gate.
+// Schedules tab flows (WEBUI_SPEC.md 6.13). Schedule CRUD is API-side only, so
+// these flows need no Worker.
 
-// Helper: create a user, community, and a stopped server via API (avoids the
-// wizard flow and its external catalog dependency).
+// Create a user, community, and a stopped server over the API, which still
+// checks the version against the real catalog.
 async function setupServer(
   request: import("@playwright/test").APIRequestContext,
 ) {
@@ -39,7 +38,7 @@ async function setupServer(
         mc_edition: "java",
         mc_version: "1.21.6",
         // game_port omitted: the API auto-allocates a free in-range port, so
-        // parallel/sequential setups never collide on the global port space.
+        // setups never collide on the global port space.
       },
     },
   );
@@ -63,7 +62,7 @@ async function listSchedules(
 }
 
 // Owner creates a schedule through the dialog, toggles it off, inspects run
-// history, and deletes it. Asserts the API-visible outcome at each step.
+// history, and deletes it.
 test("owner creates, toggles, and deletes a schedule", async ({
   page,
   request,
@@ -93,12 +92,11 @@ test("owner creates, toggles, and deletes a schedule", async ({
   const toggle = row.getByRole("checkbox");
   await expect(toggle).toBeChecked();
 
-  // API-visible: the schedule exists with a computed next run.
   const created = await listSchedules(request, token, communityId, serverId);
   expect(created.map((s) => s.name)).toContain(scheduleName);
 
   // API-visible: the dialog's retention step set its default, keep-last 7, on
-  // this keep-all server (#4084).
+  // this keep-all server.
   await expect
     .poll(async () => {
       const res = await request.get(
@@ -109,17 +107,15 @@ test("owner creates, toggles, and deletes a schedule", async ({
     })
     .toEqual({ keep_last: 7 });
 
-  // Disable: the toggle unchecks (next_run_at nulls out server-side).
   await toggle.click();
   await expect(toggle).not.toBeChecked();
 
-  // Run history opens (empty — the runner has not fired).
+  // Empty: the runner has not fired.
   await row.getByRole("button", { name: "Run history" }).click();
   const history = page.getByRole("dialog", { name: /Run history/ });
   await expect(history.getByText("No runs recorded yet.")).toBeVisible();
   await history.getByRole("button", { name: "Close" }).click();
 
-  // Delete with confirm; the empty state returns.
   await row.getByRole("button", { name: "Delete", exact: true }).click();
   await page
     .getByRole("dialog", { name: "Delete schedule" })
@@ -127,7 +123,6 @@ test("owner creates, toggles, and deletes a schedule", async ({
     .click();
   await expect(page.getByText("No schedules yet.")).toBeVisible();
 
-  // API-visible: the schedule is gone.
   const remaining = await listSchedules(request, token, communityId, serverId);
   expect(remaining.map((s) => s.name)).not.toContain(scheduleName);
 });
@@ -140,7 +135,6 @@ test("schedule:read-only member sees a read-only view", async ({
   const { communityId, serverId, token } = await setupServer(request);
   const scheduleName = uniqueName("readonly");
 
-  // Owner seeds a schedule via API.
   const createRes = await request.post(
     `${API_URL}/api/communities/${communityId}/servers/${serverId}/schedules`,
     {
@@ -154,7 +148,7 @@ test("schedule:read-only member sees a read-only view", async ({
   );
   expect(createRes.status(), await createRes.text()).toBe(201);
 
-  // A member holding server:read + schedule:read (no manage, no action codes).
+  // No schedule:manage and no action code.
   const member = uniqueUser("schedreader");
   const { id: memberId } = await registerUser(request, member);
   const { id: roleId } = await createRole(

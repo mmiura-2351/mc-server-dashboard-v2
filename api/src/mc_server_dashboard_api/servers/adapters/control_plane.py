@@ -15,6 +15,7 @@ Container is the only execution backend. The adapter hardcodes
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import uuid
 from collections.abc import Sequence
 from dataclasses import replace
@@ -51,7 +52,11 @@ from mc_server_dashboard_api.fleet.domain.control_plane import (
     TransferFailureReason as FleetTransferFailureReason,
 )
 from mc_server_dashboard_api.fleet.domain.entities import WorkerStatus
-from mc_server_dashboard_api.fleet.domain.placement import PlacementCandidate, place
+from mc_server_dashboard_api.fleet.domain.placement import (
+    PlacementCandidate,
+    PlacementFilter,
+    place,
+)
 from mc_server_dashboard_api.fleet.domain.registry import WorkerRegistry
 from mc_server_dashboard_api.fleet.domain.value_objects import DriverKind
 from mc_server_dashboard_api.fleet.domain.value_objects import WorkerId as FleetWorkerId
@@ -63,6 +68,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandStatus,
     ControlPlane,
     FileEdit,
+    NoWorkerState,
     PinnedWorkerState,
     UnavailableWorkerState,
     WorkerUnavailableError,
@@ -91,6 +97,8 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     WorkerId,
 )
 from mc_server_dashboard_api.storage.adapters.object_key import unescape_key_name
+
+_logger = logging.getLogger(__name__)
 
 # Map the fleet result code to the servers outcome status (same names, distinct
 # enums on either side of the seam).
@@ -146,7 +154,8 @@ _KIND_BY_FLEET_KIND: dict[FleetFileEntryKind, FileEntryKind] = {
 
 
 def _launch_mode_for(server_type: ServerType) -> LaunchMode:
-    """Forge launches via the supervised installer + args file; all else via JAR.
+    """Forge and NeoForge launch via the supervised installer + args file; all
+    else via JAR.
 
     The launch mode is carried explicitly on StartServer; the Worker never infers it
     from the working-set contents (CONTROL_PLANE.md Section 5).
@@ -154,6 +163,8 @@ def _launch_mode_for(server_type: ServerType) -> LaunchMode:
 
     if server_type is ServerType.FORGE:
         return LaunchMode.FORGE_ARGSFILE
+    if server_type is ServerType.NEOFORGE:
+        return LaunchMode.NEOFORGE_ARGSFILE
     return LaunchMode.JAR
 
 
@@ -276,7 +287,7 @@ class FleetControlPlaneAdapter(ControlPlane):
         memory_limit_mb: int | None,
         committed_by_worker: dict[WorkerId, CommittedResources],
         pinned_worker_id: WorkerId | None = None,
-    ) -> WorkerId | PinnedWorkerState | None:
+    ) -> WorkerId | PinnedWorkerState | NoWorkerState:
         # Re-key the commit-based accounting (servers UUID worker ids) by the registry's
         # fleet worker-id string so it lines up with the advertised candidates, then
         # fold the committed CPU sum onto each candidate before the pure placement
@@ -322,7 +333,33 @@ class FleetControlPlaneAdapter(ControlPlane):
             # The pin is connected and not drained, so the server cap or the
             # memory gate refused it.
             return PinnedWorkerState.FULL
-        return None
+        state = self._no_worker_state(chosen.refused_by)
+        _logger.warning(
+            "no Worker can take the server: %s; it declares %s MiB, and the Workers "
+            "that take placements are: %s",
+            state.value,
+            memory_limit_mb or 0,
+            "; ".join(
+                f"{c.worker_id.value} at {c.load} servers of {c.capacity or 'any'}, "
+                f"{c.committed_memory_mb} MiB committed of {c.memory_capacity_mb}"
+                for c in candidates
+            )
+            or "none",
+            extra={"server_id": str(server_id.value)},
+        )
+        return state
+
+    def _no_worker_state(self, refused_by: PlacementFilter) -> NoWorkerState:
+        if refused_by is PlacementFilter.SERVER_CAP:
+            return NoWorkerState.AT_SERVER_CAP
+        if refused_by is PlacementFilter.MEMORY:
+            return NoWorkerState.INSUFFICIENT_MEMORY
+        if any(
+            worker.status is WorkerStatus.DRAINING
+            for worker in self._registry.list_workers()
+        ):
+            return NoWorkerState.DRAINING
+        return NoWorkerState.NOT_CONNECTED
 
     def _with_committed_cpu(
         self,

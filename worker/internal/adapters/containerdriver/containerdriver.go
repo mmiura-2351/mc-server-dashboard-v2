@@ -13,12 +13,13 @@
 // is in flight is a crash (StateCrashed, FR-SRV-4); an exit during a Stop is a
 // clean StateStopped.
 //
-// Stop semantics (ARCHITECTURE.md Section 5.2): a graceful stop prefers the
-// in-band RCON "stop" command (reusing the ServerControl seam), then falls back
-// to SIGTERM, then a direct `docker kill`. A forced stop skips the RCON step.
-// Each wait lasts while the server's world files keep being written — its
-// shutdown save — and escalates after an idle window or at a hard cap
-// (stopWatch).
+// Stop semantics (ARCHITECTURE.md Section 5.2): a graceful stop first runs the
+// caller's flush of the world, and a flush that succeeds is followed by a direct
+// `docker kill` at once. After one that fails, the stop sends the in-band RCON
+// "stop" command (reusing the ServerControl seam), then falls back to SIGTERM,
+// then the kill. A forced stop skips the flush and the RCON step. Each wait lasts
+// while the server's world files keep being written — its shutdown save — and
+// escalates after an idle window or at a hard cap (stopWatch).
 //
 // Memory is enforced as a hard container limit: the create path sets the Docker
 // host-config Memory and MemorySwap fields from InstanceSpec.MemoryLimitMB
@@ -1414,8 +1415,8 @@ const containerStateRunning = "running"
 //
 // A RUNNING orphan is stopped gracefully first, so the MC server's shutdown hook
 // saves the world before the container goes away; a plain force-remove would
-// SIGKILL it and lose unsaved data. The stop follows the same rule as
-// a graceful stop of a tracked server (stopWatch): SIGTERM, then a
+// SIGKILL it and lose unsaved data. The stop follows the same rule as a tracked
+// server's graceful stop once its flush has failed (stopWatch): SIGTERM, then a
 // wait that lasts while the orphan's world keeps being written, and a SIGKILL only
 // once the world has gone the idle window without a write or the stop's cap has
 // passed. The world is the working set bind-mounted at the container's working
@@ -1508,7 +1509,7 @@ func (d *Driver) sweepContainer(ctx context.Context, c Container) error {
 	return errors.Join(errs...)
 }
 
-// sweepStop stops a running orphan under the graceful stop's rule:
+// sweepStop stops a running orphan under the rule of a graceful stop's escalation:
 // SIGTERM, a wait while its world keeps being written (stopWatch), and a SIGKILL
 // at the idle window or the cap. Without a working set to watch it falls back to
 // a fixed-grace `docker stop`.
@@ -1840,6 +1841,9 @@ type instance struct {
 	// is not logged again, so a persistent one (a refused server.properties)
 	// costs one line rather than one per metrics tick. Guarded by metricsMu.
 	metricsOpenErr string
+	// vanillaList is set once "minecraft:list" answered for a "list" that a plugin
+	// replaced, so later samples send only that. Guarded by metricsMu.
+	vanillaList bool
 	// metricsClosed latches once the instance terminates and closeMetricsControl has
 	// run, so a late in-flight sample does not redial a connection nobody would
 	// close.
@@ -1857,8 +1861,9 @@ type instance struct {
 	// eventual exit as stopped — not a spurious crash — even when the container
 	// survived the kill window and then died after the latch reset.
 	stopRequested bool
-	// exitObserved is set by supervise under the lock the moment it observes the
-	// container exit, before recording the terminal state. The survived-kill restore
+	// exitObserved is set by the supervisor under the lock the moment it observes the
+	// current container's exit, before recording the terminal state; publishing the
+	// next container resets it (publishContainerLocked). The survived-kill restore
 	// checks it under the same lock and skips the reset when set, so it cannot stomp
 	// a terminal state supervise reached during the post-kill wait window.
 	exitObserved bool
@@ -1880,8 +1885,15 @@ type instance struct {
 // install container during the install phase, the launch container after).
 func (i *instance) setContainerID(id string) {
 	i.mu.Lock()
-	i.containerID = id
+	i.publishContainerLocked(id)
 	i.mu.Unlock()
+}
+
+// publishContainerLocked makes id the instance's current container, whose exit
+// nothing has observed yet. The caller holds i.mu.
+func (i *instance) publishContainerLocked(id string) {
+	i.containerID = id
+	i.exitObserved = false
 }
 
 // currentContainerID returns the instance's current container id under the lock.
@@ -2133,8 +2145,7 @@ func (i *instance) superviseInstall(installID string) {
 			i.finishInstallCrash(execution.CrashReasonForgeInstallFailed, loader+" install retry failed: "+err.Error())
 			return
 		}
-		i.containerID = newID
-		i.exitObserved = false
+		i.publishContainerLocked(newID)
 		i.mu.Unlock()
 		installID = newID
 	}
@@ -2237,7 +2248,7 @@ func (i *instance) superviseInstall(installID string) {
 	if running {
 		i.launched.record(i.spec.ServerID, gamePort, rconDial)
 	}
-	i.containerID = id
+	i.publishContainerLocked(id)
 	i.mu.Unlock()
 
 	// The launch is now the current container; reap the exited install container.
@@ -2605,7 +2616,10 @@ func (i *instance) Sample(ctx context.Context) (execution.MetricsSample, error) 
 }
 
 // queryPlayers reuses a persistent per-instance RCON connection and sends
-// "list" to get the online players. Dialing once and reusing the connection
+// "list" to get the online players. When a plugin replaced that command and its
+// reply has no count parsePlayerList reads, as EssentialsX's does, it sends
+// "minecraft:list", the name a Paper server keeps the vanilla command under. No
+// other server type has that name, and there "list" answers. Dialing once and reusing the connection
 // across samples keeps the vanilla server from logging a "Thread RCON Client
 // started/shutting down" pair on every metrics tick.
 //
@@ -2641,15 +2655,25 @@ func (i *instance) queryPlayers(ctx context.Context) playerList {
 		i.metricsControl = ctrl
 	}
 
-	reply, err := i.metricsControl.Execute(ctx, "list")
-	if err != nil {
-		// The rcon client poisoned this connection; discard it so the next sample
-		// redials rather than reading off a broken stream.
-		_ = i.metricsControl.Close()
-		i.metricsControl = nil
-		return playerList{}
+	lines := []string{"list", "minecraft:list"}
+	if i.vanillaList {
+		lines = lines[1:]
 	}
-	return parsePlayerList(reply)
+	for _, line := range lines {
+		reply, err := i.metricsControl.Execute(ctx, line)
+		if err != nil {
+			// The rcon client poisoned this connection; discard it so the next sample
+			// redials rather than reading off a broken stream.
+			_ = i.metricsControl.Close()
+			i.metricsControl = nil
+			return playerList{}
+		}
+		if players, ok := parsePlayerList(reply); ok {
+			i.vanillaList = line == "minecraft:list"
+			return players
+		}
+	}
+	return playerList{}
 }
 
 // openFailureCause is the key queryPlayers de-duplicates RCON open failures
@@ -2702,16 +2726,16 @@ type playerList struct {
 // "There are N of a max of M players online: A, B" (1.13.2 "of a max M"), 1.3.1
 // to 1.12.2 "There are N/M players online:A, B", and 1.2.5 and
 // earlier "Connected players: A, B" with no count, so the names are counted.
-// The count is 0 when the format is unrecognised. The names are
+// It reports false when the format is unrecognised. The names are
 // those that follow "players online:" or "Connected players:", read by
 // splitPlayerNames.
-func parsePlayerList(reply string) playerList {
+func parsePlayerList(reply string) (playerList, bool) {
 	const prefix = "There are "
 	idx := strings.Index(reply, prefix)
 	if idx < 0 {
 		_, text, ok := strings.Cut(reply, "Connected players:")
 		if !ok {
-			return playerList{}
+			return playerList{}, false
 		}
 		text = strings.TrimSpace(text)
 		var count uint32
@@ -2719,23 +2743,23 @@ func parsePlayerList(reply string) playerList {
 			count = uint32(strings.Count(text, ",") + 1)
 		}
 		names, known := splitPlayerNames(text, count)
-		return playerList{count: count, names: names, namesKnown: known}
+		return playerList{count: count, names: names, namesKnown: known}, true
 	}
 	rest := reply[idx+len(prefix):]
 	end := strings.IndexByte(rest, ' ')
 	if end <= 0 {
-		return playerList{}
+		return playerList{}, false
 	}
 	count, _, _ := strings.Cut(rest[:end], "/")
 	n, err := strconv.ParseUint(count, 10, 32)
 	if err != nil {
-		return playerList{}
+		return playerList{}, false
 	}
 	list := playerList{count: uint32(n)}
 	if _, text, ok := strings.Cut(rest, "players online:"); ok {
 		list.names, list.namesKnown = splitPlayerNames(strings.TrimSpace(text), list.count)
 	}
-	return list
+	return list, true
 }
 
 // splitPlayerNames splits the trimmed names text of a "list" reply on ", ". The
@@ -2774,9 +2798,11 @@ func validPlayerName(name string) bool {
 		!strings.ContainsFunc(name, unicode.IsControl)
 }
 
-// Stop ends the instance. A graceful stop tries RCON "stop", then SIGTERM, then a
-// direct `docker kill`; a forced stop skips the RCON step. Each wait escalates on
-// the world's write progress rather than a fixed grace (stopWatch).
+// Stop ends the instance. A graceful stop first runs preFallback, the caller's
+// flush of the world, and if that succeeds sends a direct `docker kill` at once.
+// Otherwise it tries RCON "stop", then SIGTERM, then the kill; a forced stop skips
+// the flush and the RCON step. Each wait escalates on the world's write progress
+// rather than a fixed grace (stopWatch).
 // Any terminal state makes Stop a prompt no-op success.
 func (i *instance) Stop(ctx context.Context, graceful bool, preFallback ...func(context.Context) bool) error {
 	i.mu.Lock()
@@ -2990,7 +3016,7 @@ func (i *instance) Stop(ctx context.Context, graceful bool, preFallback ...func(
 		// The container survived the kill, so this Stop failed but the container is
 		// still alive. Reset the stopping latch (and the recorded state back to its
 		// pre-stop value, since the container is still alive) so a subsequent Stop
-		// re-runs the full graceful→SIGTERM→kill→confirm sequence instead
+		// re-runs the full sequence, flush included, instead
 		// of short-circuiting on the entry guard and returning a false success.
 		// Restoring the prior state rather than hardcoding running keeps a
 		// still-starting instance labelled starting. The reset is

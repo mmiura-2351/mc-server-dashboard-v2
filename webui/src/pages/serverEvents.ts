@@ -2,18 +2,16 @@
  * Per-server events WebSocket client (WEBUI_SPEC.md 6.4, 6.5, 7.2).
  *
  * A thin wrapper over the shared {@link EventsSocketClient} core
- * (`eventsSocket.ts`) for one open server-detail page's events stream
- * (`WS /communities/{cid}/servers/{sid}/events?streams=…`). The core owns the
- * socket lifecycle (connect, backoff reconnect, reconnect-on-rotate, teardown);
- * this module builds the stream-subscription URL and parses the API's typed
- * frames (`_frame` in events.py: `{stream, ts, payload}`, no `server_id` on the
+ * (`eventsSocket.ts`) for one open server-detail page's events stream (`WS
+ * /communities/{cid}/servers/{sid}/events?streams=…`). The core owns the socket
+ * lifecycle (connect, backoff reconnect, reconnect-on-rotate, teardown); this
+ * module builds the stream-subscription URL and parses the API's typed frames
+ * (`_frame` in events.py: `{stream, ts, payload}`, no `server_id` on the
  * per-server stream) into a discriminated {@link ServerFrame}, including the
  * status `snapshot` the API sends on subscribe and after every gap that dropped
  * status frames.
  *
- * One connection per open detail page, shared by all tabs (Overview, Console):
- * the caller subscribes to all three streams once and routes parsed frames to
- * each tab's consumer (WEBUI_SPEC.md 7.2).
+ * One connection per open detail page, shared by all tabs.
  */
 
 import { api } from "../api/client.ts";
@@ -21,36 +19,29 @@ import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
 import { EventsSocketClient, wsOrigin } from "./eventsSocket.ts";
 
-/** The subscribable streams (the GAP marker is always delivered, never asked). */
+/**
+ * The streams the page subscribes to. The API's gap marker is always delivered,
+ * never asked for.
+ */
 export type Stream = "status" | "log" | "metrics";
 
-/** A server's backup retention policy, as the API stores it (#1841). */
+/** A server's backup retention policy, as the API stores it. */
 export type RetentionPolicy = Record<string, unknown>;
 
 /**
  * The snapshot publish the data plane last refused for the server's working
- * set, and the lost files it named (#900).
+ * set, and the lost files it named.
  */
 export type WorkingSetCondition =
   components["schemas"]["WorkingSetConditionResponse"];
 
 /**
  * A parsed status frame. It sets the server state fields it carries: an
- * observed transition carries `state` + optional crash detail, a change of the
- * server's intent carries `desiredState` (#3428), a placement or release
- * carries `assignedWorkerId`, `null` once released (#3818), a refusal of
- * the stop's final snapshot carries `finalSnapshotRefusal`, which a release
- * clears to `null` (#4054), a final snapshot that failed carries
- * `snapshotFailure`, its fields `null` once cleared (#3977), a snapshot
- * publish refused for the working set carries `workingSetCondition`, `null`
- * once a publish commits (#900), a write of the backup retention policy
- * carries `backupRetention`, `null` once cleared (#4169), the end of the server's creation carries
- * `creationIncomplete: false` (#4068), a write of one of its backup
- * schedules carries `hasEnabledBackupSchedule` (#4167), and the mark of a
- * working set a Worker holds torn carries `tornWorkerId`, `null` once a
- * platform admin clears it (#3204). `reason` names a crash
- * the Worker classified (e.g. `forge_install_failed`, issue #1093); it is empty
- * for an unclassified crash and for every other state.
+ * observed transition carries `state`, its `detail` and `reason`, and any other
+ * write only the fields it changed, `null` for one it cleared.
+ * `creationIncomplete` arrives as `false`, at the end of the server's creation.
+ * `reason` names a crash the Worker classified (`forge_install_failed`, say);
+ * it is empty for an unclassified crash and for every other state.
  */
 export interface StatusFrame {
   kind: "status";
@@ -90,9 +81,9 @@ export interface MetricsFrame {
 }
 
 /**
- * The last crash the API stores with a server's observed state (#3281): the
- * reason the Worker classified it with and the Worker's detail, each `null`
- * when there is none. Both are `null` unless the server reads `crashed`.
+ * The last crash the API stores with a server's observed state: the reason the
+ * Worker classified it with and the Worker's detail, each `null` when there is
+ * none. Both are `null` unless the server reads `crashed`.
  */
 export interface Crash {
   reason: string | null;
@@ -100,8 +91,8 @@ export interface Crash {
 }
 
 /**
- * The final snapshot of the server's last stop that failed (#3977): the reason
- * and the Worker that still holds the working set, both `null` for none.
+ * The final snapshot of the server's last stop that failed: the reason and the
+ * Worker that still holds the working set, both `null` for none.
  */
 export interface SnapshotFailure {
   reason: string | null;
@@ -110,15 +101,10 @@ export interface SnapshotFailure {
 
 /**
  * The status snapshot the API sends on subscribe and after every gap that
- * dropped status frames (#1795):
- * the server's persisted observed state and, when the API reports them, its
- * desired state (#3428), assigned Worker (#3818), last crash and whether the
- * reconciler leaves that crash alone (#3281), the final-snapshot refusal
- * (#4054), the failed final snapshot (#3977), the working-set condition
- * (#900), the backup retention policy (#4169), whether its creation has yet to finish (#4068), whether it has an
- * enabled backup schedule (#4167) and the Worker that holds its working set
- * torn (#3204). The live `detail` of any other state is not
- * stored, so it has no counterpart.
+ * dropped status frames: the server's persisted state fields, as the REST
+ * server read reports them. A field the payload lacks, or carries malformed, is
+ * left out. Only a crash's detail is stored, so the live `detail` of any other
+ * state has no counterpart.
  */
 export interface SnapshotFrame {
   kind: "snapshot";
@@ -202,7 +188,7 @@ export function refusalOf(payload: object): string | null | undefined {
 }
 
 /**
- * The failed final snapshot a status or snapshot payload carries (#3977), or
+ * The failed final snapshot a status or snapshot payload carries, or
  * `undefined` when it does not carry both fields as a string or `null`.
  */
 function snapshotFailureOf(payload: object): SnapshotFailure | undefined {
@@ -225,7 +211,7 @@ function snapshotFailureOf(payload: object): SnapshotFailure | undefined {
 }
 
 /**
- * The `working_set_condition` a status or snapshot payload carries (#900): the
+ * The `working_set_condition` a status or snapshot payload carries: the
  * refusal, `null` for none, or `undefined` when the payload does not carry it
  * (or carries something that is neither).
  */
@@ -274,7 +260,7 @@ export function retentionOf(
 }
 
 /**
- * The `creation_incomplete` a status or snapshot payload carries (#4068), or
+ * The `creation_incomplete` a status or snapshot payload carries, or
  * `undefined` when it does not carry it as a boolean.
  */
 export function creationIncompleteOf(payload: object): boolean | undefined {
@@ -288,9 +274,9 @@ export function creationIncompleteOf(payload: object): boolean | undefined {
 }
 
 /**
- * The `working_set_torn_worker_id` a status or snapshot payload carries
- * (#3204): the Worker that holds the server's working set torn, `null` for
- * none, or `undefined` when the payload does not carry it as either.
+ * The `working_set_torn_worker_id` a status or snapshot payload carries: the
+ * Worker that holds the server's working set torn, `null` for none, or
+ * `undefined` when the payload does not carry it as either.
  */
 export function tornWorkerOf(payload: object): string | null | undefined {
   if (!("working_set_torn_worker_id" in payload)) {
@@ -301,8 +287,8 @@ export function tornWorkerOf(payload: object): string | null | undefined {
 }
 
 /**
- * The `has_enabled_backup_schedule` a status or snapshot payload carries
- * (#4167), or `undefined` when it does not carry it as a boolean.
+ * The `has_enabled_backup_schedule` a status or snapshot payload carries, or
+ * `undefined` when it does not carry it as a boolean.
  */
 export function backupScheduleOf(payload: object): boolean | undefined {
   if (!("has_enabled_backup_schedule" in payload)) {
@@ -482,13 +468,13 @@ export function parseServerFrame(raw: string): ServerFrame | null {
   return null;
 }
 
-/** All three subscribable streams, the page-wide subscription (one socket). */
+/** The page-wide subscription, on one socket. */
 export const ALL_STREAMS: readonly Stream[] = ["status", "log", "metrics"];
 
 /**
  * Owns one server events socket and its reconnect loop. Construct it, call
  * {@link start}, and {@link close} it on page leave. Not for reuse across
- * servers — make a new one per open detail page.
+ * servers.
  */
 export class ServerEventsClient {
   private readonly socket: EventsSocketClient;

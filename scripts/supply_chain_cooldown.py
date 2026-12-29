@@ -91,11 +91,6 @@ class CooldownError(Exception):
 Transport = Callable[[str], dict]
 
 
-# --------------------------------------------------------------------------- #
-# Pure parsing / formatting (covered by --self-test)                          #
-# --------------------------------------------------------------------------- #
-
-
 def ecosystem_from_branch(branch: str) -> str | None:
     """Map a Dependabot branch name to its canonical ecosystem, or None."""
     parts = branch.split("/")
@@ -203,11 +198,6 @@ def parse_iso(value: str) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
-# --------------------------------------------------------------------------- #
-# Registry-address construction (pure; covered by --self-test)                #
-# --------------------------------------------------------------------------- #
-
-
 def _gomod_escape(module: str) -> str:
     """Case-encode a Go module path for proxy.golang.org (Foo -> !foo)."""
     return re.sub(r"[A-Z]", lambda m: "!" + m.group(0).lower(), module)
@@ -228,15 +218,15 @@ def _github_tag_candidates(version: str) -> list[str]:
 
 
 def qualify_docker_image(image: str, sources: Callable[[], list[str]]) -> str:
-    """Restore the registry host Dependabot's commit trailer drops (issue #2506).
+    """Restore the registry host Dependabot's commit trailer drops.
 
     ``updated-dependencies`` names an image without its registry, so
-    ``ghcr.io/astral-sh/uv`` arrives as ``astral-sh/uv`` and parse_docker_ref
-    below would fall through to Docker Hub -- where uv does not exist -- and
-    block a release that is in fact months old (PR #2365). The host is therefore
-    recovered from the image's own pin in ``sources()`` (the ``FROM`` / ``image:``
-    lines). PR evaluation supplies the changed head manifests read through the
-    API. ``sources`` is a callable so an already-qualified name costs no read.
+    ``ghcr.io/astral-sh/uv`` arrives as ``astral-sh/uv`` and parse_docker_ref below
+    would fall through to Docker Hub -- where uv does not exist -- and block it whatever
+    its age. The host is therefore recovered from the image's own pin in ``sources()``
+    (the ``FROM`` / ``image:`` lines). PR evaluation supplies the changed head manifests
+    read through the API. ``sources`` is a callable so an already-qualified name costs
+    no read.
 
     Matching is a name-anchored search rather than Dockerfile/compose parsing --
     both file kinds write ``[host/]name[:tag|@digest]`` the same way, and the
@@ -297,11 +287,6 @@ def parse_docker_ref(image: str) -> tuple[str, str, str]:
 def _dockerhub_ref(path: str) -> tuple[str, str, str]:
     namespace, repo = path.split("/", 1) if "/" in path else ("library", path)
     return ("dockerhub", namespace, repo)
-
-
-# --------------------------------------------------------------------------- #
-# Live transports (network / gh -- swapped for stubs in --self-test)          #
-# --------------------------------------------------------------------------- #
 
 
 def _http_json(url: str) -> dict:
@@ -602,9 +587,9 @@ def release_date(
 ) -> datetime:
     """Upstream publish date for name@version, per docs/dev/DEPENDENCIES.md.
 
-    ``http_get`` / ``gh_get`` / ``image_sources`` are injected so the
-    per-ecosystem field extraction (the part that historically hid a bug) and the
-    docker registry-host recovery are exercised offline in --self-test.
+    ``http_get`` / ``gh_get`` / ``image_sources`` are injected so the per-ecosystem
+    field extraction and the docker registry-host recovery are exercised offline in
+    --self-test.
     """
     try:
         if ecosystem == "pip":
@@ -651,11 +636,6 @@ def release_date(
         raise CooldownError(
             f"could not read release date for {name}@{version}: {exc}"
         ) from exc
-
-
-# --------------------------------------------------------------------------- #
-# GitHub mutations                                                            #
-# --------------------------------------------------------------------------- #
 
 
 def _gh(args: list[str]) -> None:
@@ -710,11 +690,6 @@ def remove_label(repo: str, pr: int) -> None:
         pass  # Not present (404) -- nothing to remove.
 
 
-# --------------------------------------------------------------------------- #
-# Orchestration                                                               #
-# --------------------------------------------------------------------------- #
-
-
 def _repo() -> str:
     env = os.environ.get("GITHUB_REPOSITORY")
     if env:
@@ -725,9 +700,10 @@ def _repo() -> str:
 def evaluate_pr(repo: str, pr: int, now: datetime | None = None) -> str:
     """Evaluate one PR, post its status/label, and return the outcome string.
 
-    Fail closed: once the head SHA is known, any unexpected error still posts a
-    blocking status (and re-raises so the run surfaces it) -- a check that dies
-    silently would leave the required context unset and let the PR merge.
+    Fail closed: once the head SHA is known, any unexpected error still posts a blocking
+    status (and re-raises so the run surfaces it) -- a check that dies silently would
+    leave the required context as it was: unset, with nothing on the PR to say why, or a
+    stale pass.
     """
     now = now or datetime.now(timezone.utc)
     meta = _gh_json(f"repos/{repo}/pulls/{pr}")
@@ -853,11 +829,6 @@ def main() -> int:
         print(f"PR #{args.pr}: ERROR {exc}", file=sys.stderr)
         return 1
     return 0
-
-
-# --------------------------------------------------------------------------- #
-# Self-test                                                                   #
-# --------------------------------------------------------------------------- #
 
 
 def _self_test() -> int:  # noqa: C901 -- a flat table of independent assertions
@@ -1042,7 +1013,7 @@ def _self_test() -> int:  # noqa: C901 -- a flat table of independent assertions
         datetime(2026, 7, 7, 23, 14, 13, tzinfo=timezone.utc),
     )
     check(
-        "rd docker ghcr bare",  # issue #2506: the trailer's host-less name must still reach ghcr
+        "rd docker ghcr bare",  # the trailer's host-less name must still reach ghcr
         rd("docker", "astral-sh/uv", "0.11.30",
            http_get=boom_http, image_sources=lambda: [dockerfile],
            gh_get=gh_stub({"repos/astral-sh/uv/releases/tags/0.11.30": {"published_at": "2026-07-20T20:48:06Z"}})),

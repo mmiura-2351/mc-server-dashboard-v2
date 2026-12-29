@@ -15,7 +15,10 @@ adapter's per-operation ``client_factory()`` usage.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
+import logging
+import time
 from collections.abc import AsyncGenerator, AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager, suppress
 from typing import Any
@@ -40,9 +43,22 @@ from mc_server_dashboard_api.storage.domain.errors import (
     ObjectStoreUnreachableError,
 )
 
+_logger = logging.getLogger(__name__)
+
+# A store that is down or full fails every operation until it recovers, so each
+# class of failure is logged at WARNING at most once in this many seconds.
+_FAULT_WARNING_INTERVAL_SECONDS = 30.0
+_fault_warnings: dict[tuple[str, str, str], float] = {}
+
 # Stream/multipart chunk size: 8 MiB respects the S3 5 MiB minimum for non-final
 # multipart parts while keeping per-call memory bounded.
 _PART = 8 * 1024 * 1024
+
+# How a folder listing asks each folder in it for a key (``list_level``): this many keys
+# a request, this many requests at once, and up to this many folders.
+_FOLDER_PROBE_KEYS = 10
+_FOLDER_PROBE_CONCURRENCY = 8
+_MAX_FOLDER_PROBES = 100
 
 # The transport failures: the request never got a usable HTTP response back
 # (connection refused, connect/read timeout, connection closed). ``ConnectionError``
@@ -80,6 +96,43 @@ def _is_backend_fault(exc: ClientError) -> bool:
     return isinstance(status, int) and status >= 500
 
 
+def _log_fault(exc: Exception) -> None:
+    """Log what the store answered, or how it failed to.
+
+    The error the caller gets names only our operation and key, and a route
+    answers it with a bare 503, so this line is where an operator reads the cause.
+    A failure's class is its type and, for an answer, its S3 error code and
+    operation: a message can name a key, and would be a class for each.
+    """
+
+    code = operation = ""
+    if isinstance(exc, ClientError):
+        code = str(exc.response.get("Error", {}).get("Code"))
+        operation = exc.operation_name
+    fault = (type(exc).__name__, code, operation)
+    now = time.monotonic()
+    last = _fault_warnings.get(fault)
+    if last is not None and now - last < _FAULT_WARNING_INTERVAL_SECONDS:
+        return
+    _fault_warnings[fault] = now
+    _logger.warning(
+        "object store unavailable (%s: %s): failures of this class are not logged "
+        "again for %g s",
+        type(exc).__name__,
+        str(exc).partition("\n")[0],
+        _FAULT_WARNING_INTERVAL_SECONDS,
+    )
+
+
+def _unavailable(
+    operation: str, key: str, exc: Exception
+) -> ObjectStoreUnavailableError:
+    """Log the store's fault and build the error for a caller to raise from it."""
+
+    _log_fault(exc)
+    return ObjectStoreUnavailableError(f"object store {operation} failed for {key!r}")
+
+
 @contextmanager
 def _translating_backend_faults(operation: str, key: str) -> Iterator[None]:
     """Translate a store outage into :class:`ObjectStoreUnavailableError`.
@@ -105,11 +158,10 @@ def _translating_backend_faults(operation: str, key: str) -> Iterator[None]:
         raise _unencodable(key) from exc
     except ClientError as exc:
         if _is_backend_fault(exc):
-            raise ObjectStoreUnavailableError(
-                f"object store {operation} failed for {key!r}"
-            ) from exc
+            raise _unavailable(operation, key, exc) from exc
         raise
     except _TRANSPORT_FAILURE_ERRORS as exc:
+        _log_fault(exc)
         raise ObjectStoreUnreachableError(
             f"object store {operation} failed for {key!r}"
         ) from exc
@@ -124,6 +176,18 @@ def _unencodable(key: str) -> ObjectKeyUnencodableError:
     """
 
     return ObjectKeyUnencodableError(f"object key {key!r} is not UTF-8")
+
+
+def _without_folder_keys(objs: list[S3Object]) -> list[S3Object]:
+    return [obj for obj in objs if not obj.key.endswith("/")]
+
+
+def _s3_object(entry: dict[str, Any]) -> S3Object:
+    # S3 ``LastModified`` is a timezone-aware datetime (UTC); the JAR-pool GC safety
+    # window reads it through S3Object.
+    return S3Object(
+        key=entry["Key"], size=entry["Size"], last_modified=entry["LastModified"]
+    )
 
 
 class _Aioboto3S3Client:
@@ -177,13 +241,9 @@ class _Aioboto3S3Client:
         except ClientError as exc:
             if not _is_backend_fault(exc):
                 raise
-            raise ObjectStoreUnavailableError(
-                f"object store put failed for {key!r}"
-            ) from exc
+            raise _unavailable("put", key, exc) from exc
         except _TRANSPORT_FAILURE_ERRORS as exc:
-            raise ObjectStoreUnavailableError(
-                f"object store put failed for {key!r}"
-            ) from exc
+            raise _unavailable("put", key, exc) from exc
 
     async def put_object_if_absent(self, key: str, body: bytes) -> bool:
         # S3 conditional write: ``If-None-Match: *`` makes the store
@@ -204,13 +264,9 @@ class _Aioboto3S3Client:
                 ) from exc
             if not _is_backend_fault(exc):
                 raise
-            raise ObjectStoreUnavailableError(
-                f"object store put failed for {key!r}"
-            ) from exc
+            raise _unavailable("put", key, exc) from exc
         except _TRANSPORT_FAILURE_ERRORS as exc:
-            raise ObjectStoreUnavailableError(
-                f"object store put failed for {key!r}"
-            ) from exc
+            raise _unavailable("put", key, exc) from exc
         return True
 
     async def upload_multipart(self, key: str, parts: AsyncIterator[bytes]) -> None:
@@ -272,13 +328,9 @@ class _Aioboto3S3Client:
         except ClientError as exc:
             if not _is_backend_fault(exc):
                 raise
-            raise ObjectStoreUnavailableError(
-                f"object store upload failed for {key!r}"
-            ) from exc
+            raise _unavailable("upload", key, exc) from exc
         except _TRANSPORT_FAILURE_ERRORS as exc:
-            raise ObjectStoreUnavailableError(
-                f"object store upload failed for {key!r}"
-            ) from exc
+            raise _unavailable("upload", key, exc) from exc
 
     async def _upload_part(
         self, key: str, upload_id: str, part_number: int, data: bytearray
@@ -349,21 +401,61 @@ class _Aioboto3S3Client:
                 async for page in paginator.paginate(
                     Bucket=self._bucket, Prefix=prefix
                 ):
-                    for entry in page.get("Contents", []):
-                        # S3 ``LastModified`` is a timezone-aware datetime (UTC); the
-                        # JAR-pool GC safety window reads it through S3Object.
-                        out.append(
-                            S3Object(
-                                key=entry["Key"],
-                                size=entry["Size"],
-                                last_modified=entry["LastModified"],
-                            )
-                        )
+                    out += [_s3_object(e) for e in page.get("Contents", [])]
             except ClientError as exc:
                 if _is_no_such_bucket(exc):
                     return []
                 raise
         return out
+
+    async def list_level(self, prefix: str) -> list[S3Object]:
+        # A bucketless store reads as empty and an outage is typed, as for
+        # ``list_objects``.
+        paginator = self._client.get_paginator("list_objects_v2")
+        level: list[S3Object] = []
+        folders: list[str] = []
+        with _translating_backend_faults("list", prefix):
+            try:
+                async for page in paginator.paginate(
+                    Bucket=self._bucket, Prefix=prefix, Delimiter="/"
+                ):
+                    level += [_s3_object(e) for e in page.get("Contents", [])]
+                    folders += [e["Prefix"] for e in page.get("CommonPrefixes", [])]
+            except ClientError as exc:
+                if _is_no_such_bucket(exc):
+                    return []
+                raise
+        # SeaweedFS lists a folder whose keys were all deleted too (seen on 4.57), so
+        # each one is asked for a key. With many of them the plain scan is cheaper.
+        if len(folders) > _MAX_FOLDER_PROBES:
+            return _without_folder_keys(await self.list_objects(prefix))
+        sem = asyncio.Semaphore(_FOLDER_PROBE_CONCURRENCY)
+
+        async def probe(folder: str) -> S3Object | None:
+            async with sem:
+                return await self._first_object(folder)
+
+        probes = [asyncio.create_task(probe(folder)) for folder in folders]
+        try:
+            found = await asyncio.gather(*probes)
+        finally:
+            # None goes on past a failed one: the caller closes the client then.
+            for task in probes:
+                task.cancel()
+            await asyncio.gather(*probes, return_exceptions=True)
+        return _without_folder_keys(level) + [obj for obj in found if obj is not None]
+
+    async def _first_object(self, prefix: str) -> S3Object | None:
+        """The lowest object below ``prefix``, a folder's own key left out. A small page
+        mostly shows it, and can miss one behind deleted keys (:meth:`first_key`), so an
+        empty one is not trusted."""
+
+        entry = await self._first_entry(
+            prefix, folder_keys=False, MaxKeys=_FOLDER_PROBE_KEYS
+        )
+        if entry is None:
+            entry = await self._first_entry(prefix, folder_keys=False)
+        return None if entry is None else _s3_object(entry)
 
     async def first_key(
         self, prefix: str, *, start_after: str | None = None
@@ -375,17 +467,30 @@ class _Aioboto3S3Client:
         # key followed. A truncated page without a key is followed too: it shows
         # nothing. A bucketless store holds nothing; an outage is
         # typed, as for ``list_objects``.
-        request: dict[str, str] = {"Bucket": self._bucket, "Prefix": prefix}
-        if start_after is not None:
-            request["StartAfter"] = start_after
+        limits: dict[str, Any] = (
+            {} if start_after is None else {"StartAfter": start_after}
+        )
+        entry = await self._first_entry(prefix, **limits)
+        if entry is None:
+            return None
+        key: str = entry["Key"]
+        return key
+
+    async def _first_entry(
+        self, prefix: str, *, folder_keys: bool = True, **limits: Any
+    ) -> dict[str, Any] | None:
+        """The first ``Contents`` entry below ``prefix``, following the pages that show
+        none. Without ``folder_keys``, a key that ends in ``/`` does not count."""
+
+        request = {"Bucket": self._bucket, "Prefix": prefix, **limits}
         with _translating_backend_faults("list", prefix):
             try:
                 while True:
                     page = await self._client.list_objects_v2(**request)
-                    contents = page.get("Contents")
-                    if contents:
-                        key: str = contents[0]["Key"]
-                        return key
+                    entry: dict[str, Any]
+                    for entry in page.get("Contents", []):
+                        if folder_keys or not entry["Key"].endswith("/"):
+                            return entry
                     if not page.get("IsTruncated"):
                         return None
                     request = {
@@ -580,6 +685,7 @@ async def _iter_body(body: Any) -> AsyncGenerator[bytes, None]:
                 return
             yield chunk
     except Exception as exc:
+        _log_fault(exc)
         raise ObjectStoreUnavailableError(f"object store read failed: {exc}") from exc
     finally:
         body.close()

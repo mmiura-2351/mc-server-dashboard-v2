@@ -1,18 +1,8 @@
 """servers: server.backup_retention
 
-Adds the scheduled-backup retention policy to ``server`` (issue #1841). The
-column is **nullable** jsonb: ``NULL`` means no retention is configured, so
-scheduled backups accumulate unbounded (the pre-1841 behavior). A non-NULL
-value is one of the two owner-confirmed policy forms — ``{"keep_last": N}``
-(keep the newest N scheduled backups, N >= 1) or
-``{"daily": D, "weekly": W, "monthly": M}`` (keep the newest scheduled backup
-per UTC calendar day / ISO week / calendar month over those windows; each
-tier >= 0, at least one > 0). The shape is validated in the domain
-(``RetentionPolicy``), not by a CHECK constraint — mirroring the free-form
-``config`` jsonb posture.
-
-The policy applies only to ``source = scheduled`` backup rows; manual /
-uploaded / event rows are never auto-pruned (DATABASE.md Section 7).
+Adds the scheduled-backup retention policy to ``server`` (DATABASE.md Section 7).
+NULL means no retention: scheduled backups accumulate. The domain's
+``RetentionPolicy`` validates the shape of the JSON, not a CHECK.
 
 Revision ID: 0032_server_backup_retention
 Revises: 0031_retire_backup_interval

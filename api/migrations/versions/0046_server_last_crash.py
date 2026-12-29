@@ -1,21 +1,11 @@
 """server: store the last crash's reason and detail with the observed state
 
-Issue #3281: a crash's free-text ``detail`` and its typed reason (issue #1093)
-rode only the live status frame. A page loaded after the crash could not explain
-it, and the reconciler could not tell a crash the Worker deliberately does not
-retry from one it may restart.
+``crash_reason`` is the last crash's reason as the Worker classified it, NULL for an
+unclassified one, and ``crash_detail`` is the Worker's text. The write that records
+``crashed`` sets them, and the next write of any other state sets them to NULL.
 
-``crash_reason`` and ``crash_detail`` are written by the observed-state write
-that records ``crashed`` and set to NULL by the next write of any other state.
-``crash_reason`` is NULL for an unclassified crash; its CHECK
-(``ck_server_crash_reason``, pinned on the model) admits the reasons the
-control-plane ``CrashReason`` names. ``crash_detail`` is the Worker's text,
-bounded by the API before the write.
-
-No backfill: neither value was stored before, so a server already crashed reads
-NULL in both until its next crash.
-
-Downgrade drops both columns, their CHECK with them.
+No backfill: a server that crashed before the upgrade reads NULL in both until its
+next crash.
 
 Revision ID: 0046_server_last_crash
 Revises: 0045_installation

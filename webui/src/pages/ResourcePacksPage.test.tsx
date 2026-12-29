@@ -12,14 +12,19 @@ import {
   _resetForTesting as resetUploadProgress,
   useUploadProgress,
 } from "../components/useUploadProgress.ts";
+import { en } from "../i18n/en.ts";
 import { t } from "../i18n/index.ts";
-import { installMockXhrUpload } from "../test/mockXhrUpload.ts";
+import { ja } from "../i18n/ja.ts";
+import {
+  installMockXhrUpload,
+  reportUploadProgress,
+} from "../test/mockXhrUpload.ts";
 import { renderApp } from "../test/render.tsx";
 
-// Resource packs library page (#1178). Driven through the real router +
-// providers via renderApp; a fetch mock dispatches on URL + method so a single
-// case can stand up bootstrap (/users/me, /communities, permissions) plus the
-// resource pack list, upload, download, and delete.
+// Resource packs library page. Driven through the real router + providers via
+// renderApp; a fetch mock dispatches on URL + method so a single case can stand
+// up bootstrap (/users/me, /communities, permissions) plus the resource pack
+// list, upload, download, and delete.
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -103,6 +108,8 @@ interface MockOverrides {
   listError?: boolean;
   uploadError?: boolean;
   uploadHeld?: boolean;
+  uploadRefusal?: readonly [status: number, reason: string | undefined];
+  gone?: boolean;
   uploadStorageUnavailable?: boolean;
   uploadInvalidFilename?: boolean;
   uploadInvalidDisplayName?: boolean;
@@ -113,7 +120,7 @@ interface MockOverrides {
 
 function signedIn(overrides: MockOverrides = {}) {
   const user = overrides.user ?? ADMIN;
-  const packs = overrides.packs ?? PACKS;
+  let packs = overrides.packs ?? PACKS;
 
   fetchMock.mockImplementation(
     (input: RequestInfo | URL, init?: RequestInit) => {
@@ -127,6 +134,12 @@ function signedIn(overrides: MockOverrides = {}) {
       if (url.endsWith("/me/permissions"))
         return Promise.resolve(jsonResponse({}));
 
+      // Another user deletes the pack once the list is read.
+      if (overrides.gone && url.startsWith("/api/resource-packs/rp1")) {
+        packs = { resource_packs: PACKS.resource_packs.slice(1) };
+        return Promise.resolve(errorResponse(404, "not_found"));
+      }
+
       if (url === "/api/resource-packs" && method === "GET") {
         return Promise.resolve(
           overrides.listError ? errorResponse(503) : jsonResponse(packs),
@@ -135,6 +148,17 @@ function signedIn(overrides: MockOverrides = {}) {
 
       if (url === "/api/resource-packs" && method === "POST") {
         if (overrides.uploadHeld) return new Promise(() => {});
+        if (overrides.uploadRefusal !== undefined) {
+          const [status, reason] = overrides.uploadRefusal;
+          return Promise.resolve(
+            reason === undefined
+              ? new Response("<html></html>", {
+                  status,
+                  headers: { "content-type": "text/html" },
+                })
+              : errorResponse(status, reason),
+          );
+        }
         if (overrides.uploadStorageUnavailable) {
           return Promise.resolve(errorResponse(503, "storage_unavailable"));
         }
@@ -199,8 +223,8 @@ beforeEach(() => {
   fetchMock.mockReset();
   calls = [];
   clearAccessToken();
-  // Uploads go through postFormWithProgress (XHR, #1207); route XHR through the
-  // same fetch dispatcher so the upload hits the mocked POST handler.
+  // Uploads go through postFormWithProgress (XHR); route XHR through the same
+  // fetch dispatcher so the upload hits the mocked POST handler.
   restoreXhr = installMockXhrUpload(fetchMock);
 });
 
@@ -331,14 +355,14 @@ describe("resource packs library", () => {
 
     await screen.findByText(t("resourcePacks.uploaded"));
 
-    // The shared upload-progress singleton must be idle after a successful
-    // upload — otherwise other upload surfaces show a stale progress bar.
+    // The shared list of uploads must be empty after a successful upload —
+    // otherwise other upload surfaces show a stale progress bar.
     const { result } = renderHook(() => useUploadProgress());
-    expect(result.current.active).toBe(false);
+    expect(result.current).toEqual([]);
   });
 
   // Once its body is sent the API stores the pack even if the client goes, so
-  // an abort would only hide it (#5009).
+  // an abort would only hide it.
   it("offers Cancel while the body uploads, not once it is all sent (#5009)", async () => {
     resetUploadProgress();
     signedIn({ uploadHeld: true });
@@ -366,16 +390,15 @@ describe("resource packs library", () => {
         "button",
         { name: t("common.cancel") },
       );
-    const { result } = renderHook(() => useUploadProgress());
 
-    act(() => result.current.onProgress(999, 1000));
+    act(() => reportUploadProgress(999, 1000));
     expect(cancel()).toBeInTheDocument();
 
-    act(() => result.current.onProgress(1000, 1000));
+    act(() => reportUploadProgress(1000, 1000));
     expect(bar).toHaveAttribute("aria-valuenow", "100");
     expect(cancel()).toBeNull();
 
-    act(() => result.current.reset());
+    act(() => resetUploadProgress());
   });
 
   it("shows an error toast when upload fails", async () => {
@@ -411,7 +434,7 @@ describe("resource packs library", () => {
 
   it("names the storage outage when an upload answers 503 storage_unavailable", async () => {
     // Nothing was stored and no pack was created, so the upload is worth
-    // sending again — which the generic toast would not say (issue #2458).
+    // sending again — which the generic toast would not say.
     signedIn({ uploadStorageUnavailable: true });
 
     renderApp({ path: "/resource-packs" });
@@ -446,8 +469,8 @@ describe("resource packs library", () => {
   });
 
   it("names the filename when an upload answers 422 invalid_filename", async () => {
-    // The file's name cannot be stored as a pack's (issue #3907): renaming the
-    // file is the remedy, which the generic toast would not say.
+    // The file's name cannot be stored as a pack's: renaming the file is the
+    // remedy, which the generic toast would not say.
     signedIn({ uploadInvalidFilename: true });
 
     renderApp({ path: "/resource-packs" });
@@ -482,8 +505,8 @@ describe("resource packs library", () => {
   });
 
   it("names the display name when an upload answers 422 invalid_display_name", async () => {
-    // A control character or a name over 200 characters (issue #3922): the
-    // remedy is in the name field, which the generic toast would not say.
+    // A control character or a name over 200 characters: the remedy is in the
+    // name field, which the generic toast would not say.
     signedIn({ uploadInvalidDisplayName: true });
 
     renderApp({ path: "/resource-packs" });
@@ -516,6 +539,81 @@ describe("resource packs library", () => {
       screen.queryByText(t("resourcePacks.error.uploadFailed")),
     ).not.toBeInTheDocument();
   });
+
+  it.each([
+    [422, "invalid_resource_pack", "resourcePacks.error.invalidPack"],
+    [422, "filename_not_zip", "resourcePacks.error.notZip"],
+    [507, "insufficient_storage", "common.insufficientStorage"],
+    [503, "resource_pack_store_unavailable", "resourcePacks.error.noStore"],
+    [413, "credential_required_for_body", "login.sessionExpired"],
+    // A proxy's cap on the upload.
+    [413, undefined, "common.uploadRefusedByProxy"],
+  ] as const)(
+    "names the cause of an upload's %i %s (#5728)",
+    async (status, reason, key) => {
+      signedIn({ uploadRefusal: [status, reason] });
+      renderApp({ path: "/resource-packs" });
+      fireEvent.click(
+        await screen.findByRole("button", { name: t("resourcePacks.upload") }),
+      );
+      fireEvent.change(await screen.findByRole("textbox"), {
+        target: { value: "My Pack" },
+      });
+      fireEvent.change(screen.getByLabelText(t("common.chooseFile")), {
+        target: { files: [new File(["content"], "pack.zip")] },
+      });
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: t("resourcePacks.uploadDialog.submit"),
+        }),
+      );
+
+      expect(await screen.findByText(t(key))).toBeInTheDocument();
+    },
+  );
+
+  // The API refuses all of these with the one reason.
+  it.each([
+    ["en", en],
+    ["ja", ja],
+  ] as const)(
+    "names each limit an invalid pack can break (%s)",
+    (_language, messages) => {
+      for (const limit of ["ZIP", "pack.mcmeta", "10,000", "512 MiB"]) {
+        expect(messages["resourcePacks.error.invalidPack"]).toContain(limit);
+      }
+    },
+  );
+
+  it.each(["delete", "download"] as const)(
+    "says that a pack is gone and drops its row on a %s of it (#5728)",
+    async (action) => {
+      signedIn({ gone: true });
+      renderApp({ path: "/resource-packs" });
+      await screen.findByText("Faithful");
+      fireEvent.click(
+        screen.getAllByRole("button", {
+          name: t(`resourcePacks.${action}`),
+        })[0],
+      );
+      if (action === "delete") {
+        fireEvent.change(await screen.findByPlaceholderText("Faithful"), {
+          target: { value: "Faithful" },
+        });
+        fireEvent.click(
+          screen.getByRole("button", {
+            name: t("resourcePacks.deleteDialog.confirm"),
+          }),
+        );
+      }
+
+      expect(
+        await screen.findByText(t("resourcePacks.error.gone")),
+      ).toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByText("Faithful")).toBeNull());
+      expect(screen.getByText("Sphax")).toBeInTheDocument();
+    },
+  );
 
   it("names the storage outage when a download answers 503 storage_unavailable", async () => {
     signedIn({ downloadStorageUnavailable: true });

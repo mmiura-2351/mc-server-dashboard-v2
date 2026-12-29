@@ -17,8 +17,8 @@ function prefersReducedMotion(): boolean {
   return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 }
 
-// Obfuscated text shows random glyphs that change, as in the client; a screen
-// reader gets the text itself.
+// Obfuscated text shows random glyphs that change, as in the client (they stand
+// still under prefers-reduced-motion); a screen reader gets the text itself.
 function Obfuscated({ text }: { text: string }) {
   const [shown, setShown] = useState(() => scramble(text));
   useEffect(() => {
@@ -54,8 +54,8 @@ function runStyle(run: MotdRun): CSSProperties {
 
 /**
  * A §-coded MOTD drawn as styled text, its first two lines as the Minecraft
- * server list shows them (issue #1655). The text is only ever rendered as text,
- * never as markup.
+ * server list shows them. The text is only ever rendered as text, never as
+ * markup.
  */
 export function MotdText({ text }: { text: string }) {
   const lines: MotdRun[][] = [[]];

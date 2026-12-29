@@ -11,8 +11,8 @@ import { signIn } from "./ui.ts";
 const API_URL = process.env.MCD_E2E_API_URL ?? "http://127.0.0.1:8000";
 
 // The platform admin deletes a user on the admin Users page (WEBUI_SPEC.md
-// 6.12, 7.4, issue #1594). The confirm stays disabled until the exact username
-// is typed, and Cancel keeps the user.
+// 6.12, 7.4). The confirm stays disabled until the exact username is typed, and
+// Cancel keeps the user.
 test("admin deletes a user after typing the username", async ({
   page,
   request,

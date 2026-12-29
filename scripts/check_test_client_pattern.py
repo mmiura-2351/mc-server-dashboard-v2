@@ -1,20 +1,13 @@
 #!/usr/bin/env python3
-"""Guard against ``next(_client(...))`` reappearing in the api test suite (#1980).
+"""Guard against ``next(_client(...))`` in the api test suite.
 
-``next(_client(...))`` over a ``def _client(...): with TestClient(app): yield``
-helper finalizes the generator the instant ``next()`` returns, so the app's
-lifespan *shutdown* runs before the test body issues its first request -- every
-request is served against a torn-down app. The fix replaces the pattern with the
-``enter_client`` helper (``api/tests/client_utils.py``), which keeps the lifespan
-open until per-test teardown.
+``next(_client(...))`` over a ``def _client(...): with TestClient(app): yield`` helper
+finalizes the generator the instant ``next()`` returns, so the app's lifespan *shutdown*
+runs before the test body issues its first request -- every request is served against a
+torn-down app. The ``enter_client`` helper (``api/tests/client_utils.py``) keeps the
+lifespan open until per-test teardown instead.
 
-The pattern was actively re-proliferating (598 -> 758 call sites between the
-issue's filing and its investigation), so this fast grep fails the gate if it
-reappears, keeping the fix from eroding.
-
-Scope: all of ``api/tests``. PR 1 converted identity/audit/fleet/core and scanned
-only those; PR 2 converted servers/, community/ and integration/ and dropped the
-allow-list, so no directory is exempt any more.
+Scope: all of ``api/tests``, with no directory exempt.
 
 Pure standard library; runs under any Python 3.8+ (the api/ venv or a system
 python). Exit status is non-zero when the pattern is found.

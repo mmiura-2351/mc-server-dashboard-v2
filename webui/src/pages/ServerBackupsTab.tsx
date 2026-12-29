@@ -3,19 +3,18 @@
  *
  * Stats header (count / total size / newest / oldest), a backups table with
  * per-row download / restore / delete, a create button (works while running —
- * the API takes the save-all + snapshot path), and an upload picker. Scheduled
- * backups are no longer configured here: the FR-BAK-3 cadence moved to the
- * general scheduler (a first-class `backup` schedule, #1840), so the tab only
- * points `backup:schedule` holders at the Schedules surface. Those same holders
- * also get the scheduled-backup retention editor (keep-N / tiered / clear, the
- * #1841 API), which prunes only `scheduled` backups (#1843).
+ * the API takes the save-all + snapshot path), and an upload picker. Backup
+ * cadence is not configured here: it is a first-class `backup` schedule on the
+ * general scheduler, so the tab only points `backup:schedule` holders at the
+ * Schedules surface. Those same holders also get the scheduled-backup retention
+ * editor (keep-N / tiered / clear), which prunes only `scheduled` backups.
  *
  * Restore requires the server at rest, by `atRestWriteRefusal`: under a stopped
  * intent and reading stopped, crashed or unknown (the API answers 409
- * `server_not_stopped` otherwise, #4546), and released by the stop's Worker
- * (409 `server_assigned`, #3998). Rather than a fragile auto-chain, the restore
- * dialog explains the requirement, offers a one-click stop while the server is
- * not at rest, and asks the user to retry once it is — the honest two-step
+ * `server_not_stopped` otherwise), and released by the stop's Worker (409
+ * `server_assigned`). Rather than a fragile auto-chain, the restore dialog
+ * explains the requirement, offers a one-click stop while the server is not at
+ * rest, and asks the user to retry once it is — the honest two-step
  * (WEBUI_SPEC.md 6.7).
  */
 
@@ -32,13 +31,19 @@ import { saveUrlAs } from "../api/download.ts";
 import { MAX_RETENTION_COUNT } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
+import { ActionButton } from "../components/ActionControl.tsx";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
+import {
+  FieldError,
+  type FormError,
+  fieldErrorProps,
+} from "../components/FieldError.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { ResizableTable } from "../components/ResizableColumns.tsx";
 import { useToast } from "../components/Toast.tsx";
-import { UploadProgress } from "../components/UploadProgress.tsx";
+import { UploadProgressList } from "../components/UploadProgress.tsx";
 import { useServerToast } from "../components/useServerToast.ts";
-import { useUploadProgress } from "../components/useUploadProgress.ts";
+import { trackUpload } from "../components/useUploadProgress.ts";
 import { formatDateTime, humanizeBytes, shortId } from "../format.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
@@ -58,6 +63,7 @@ import {
   normalizeState,
   serverAssignedKey,
 } from "./serverState.ts";
+import { gotNoAnswer, type WatchedBody, watchBody } from "./unanswered.ts";
 import {
   backupsGrowUnbounded,
   UnboundedBackupsWarning,
@@ -93,7 +99,7 @@ export function ServerBackupsTab({
   communityId: string;
   can: Can;
 }) {
-  // What the backup writers can write: 8 GiB plus 8 MiB (#3932).
+  // What the backup writers can write: 8 GiB plus 8 MiB.
   const MAX_UPLOAD_BYTES = 8 * 1024 * 1024 * 1024 + 8 * 1024 * 1024;
   const serverId = server.id;
   const { showToast } = useToast();
@@ -104,16 +110,13 @@ export function ServerBackupsTab({
     null,
   );
   const [deleteTarget, setDeleteTarget] = useState<BackupResponse | null>(null);
-  const progress = useUploadProgress();
 
   const canRead = can("backup:read", { serverId });
   const canCreate = can("backup:create", { serverId });
   const canRestore = can("backup:restore", { serverId });
   const canDelete = can("backup:delete", { serverId });
-  // The FR-BAK-3 inline cadence field is retired (#1840): scheduled backups are
-  // now a first-class `backup` schedule managed on the Schedules surface. Those
-  // who used to hold `backup:schedule` are pointed there instead of editing a
-  // config key here.
+  // Scheduled backups are a first-class `backup` schedule managed on the
+  // Schedules surface; holders of `backup:schedule` are pointed there.
   const canSchedule = can("backup:schedule", { serverId });
   // The restore dialog's one-click stop hits the lifecycle stop endpoint, gated
   // on server:stop. Without it the user must ask an operator to stop the server.
@@ -125,13 +128,13 @@ export function ServerBackupsTab({
     server.assigned_worker_id !== null,
   );
   // The API takes a restore from a server at rest under a stopped intent,
-  // crashed or unknown as well as stopped (#4546).
+  // crashed or unknown as well as stopped.
   const stopped = writeRefusal !== "not_at_rest";
   // A stop holds its Worker until the final snapshot settles, and the API
   // refuses a restore and a manual backup until the release (409
-  // server_assigned, #3998): the server reads stopped by then, so the dialog
-  // holds its confirm and the toolbar holds Create (#4146). A running server's
-  // Create stays offered: it takes the snapshot path.
+  // server_assigned): the server reads stopped by then, so the dialog holds its
+  // confirm and the toolbar holds Create. A running server's Create stays
+  // offered: it takes the snapshot path.
   const held = writeRefusal === "server_assigned";
   const refusal = finalSnapshotRefusal(server.final_snapshot_refusal);
   const createHeldId = useId();
@@ -147,6 +150,16 @@ export function ServerBackupsTab({
       undefined,
       backupErrorDetail(problem?.reason, problem?.detail),
     );
+  };
+
+  // A create or a whole upload that no answer came back for may still be saved.
+  const onSaveError = (error: unknown) => {
+    const problem = error instanceof ApiError ? error : undefined;
+    if (gotNoAnswer(problem?.status, problem?.reason)) {
+      showToast(t("backups.error.saveNoAnswer"), "error");
+      return;
+    }
+    onError(error);
   };
 
   const statsQuery = useQuery({
@@ -185,8 +198,7 @@ export function ServerBackupsTab({
   };
 
   // A backup the API no longer has, such as one a keep-last prune deleted after
-  // the list was read (#4494): no retry can reach it, so the list is read again
-  // (#4530).
+  // the list was read: no retry can reach it, so the list is read again.
   const onRowError = (error: unknown) => {
     if (error instanceof ApiError && error.reason === "not_found") {
       showToast(t("backups.error.gone"), "error");
@@ -208,41 +220,52 @@ export function ServerBackupsTab({
       showToast(t("backups.created"), "success");
       refresh();
     },
-    onError,
+    onError: (error) => {
+      // A crashed server is neither starting nor stopping, and waiting may
+      // never settle it: the stop is the remedy.
+      if (
+        error instanceof ApiError &&
+        error.reason === "server_unsettled" &&
+        normalizeState(server.observed_state) === "crashed"
+      ) {
+        showToast(t("backups.error.crashed"), "error");
+        return;
+      }
+      onSaveError(error);
+    },
   });
 
   const upload = useMutation({
-    mutationFn: (file: File) => {
+    mutationFn: ({ file, body }: { file: File; body: WatchedBody }) => {
       const form = new FormData();
       form.append("file", file);
-      const signal = progress.start(file.size);
-      return postFormWithProgress(
-        apiPath(
-          "/api/communities/{community_id}/servers/{server_id}/backups/upload",
-          { community_id: communityId, server_id: serverId },
+      return trackUpload(file, (onProgress, signal) =>
+        postFormWithProgress(
+          apiPath(
+            "/api/communities/{community_id}/servers/{server_id}/backups/upload",
+            { community_id: communityId, server_id: serverId },
+          ),
+          form,
+          body.watch(onProgress),
+          signal,
         ),
-        form,
-        progress.onProgress,
-        signal,
       );
     },
     onSuccess: () => {
-      progress.reset();
       showToast(t("backups.uploaded"), "success");
       refresh();
     },
-    onError: (error) => {
-      progress.reset();
+    onError: (error, { body }) => {
       if (isUploadAbortError(error)) return;
-      onError(error);
+      (body.sent ? onSaveError : onError)(error);
     },
   });
 
   // A backup archive can be multi-GB, so it must never be buffered into a Blob
-  // just to attach the Bearer header (#2314): mint a short-lived self-
-  // authenticating URL and hand it to the browser, which streams it to disk.
-  // The grant lives ~30 s, so minting and clicking are one step — never minted
-  // ahead of time or cached.
+  // just to attach the Bearer header: mint a short-lived self-authenticating
+  // URL and hand it to the browser, which streams it to disk. The grant lives
+  // 30 s by default, so minting and clicking are one step — never minted ahead
+  // of time or cached.
   const download = useMutation({
     mutationFn: async (backup: BackupResponse) => {
       const grant = await api.post(
@@ -284,16 +307,16 @@ export function ServerBackupsTab({
   }
   // The listing is the primary content; its loading/error drive the whole tab.
   // Statistics is secondary and handled inline below, so a stats-only failure
-  // can no longer blank a healthy listing (#2554).
+  // does not blank a healthy listing.
   const listState = classifyQueryResult(listQuery);
   if (listState.kind === "pending") {
     return <p className="sub">{t("backups.loading")}</p>;
   }
   // Error only when there is nothing to show (an initial load failed). A
   // failed background refetch retains `data`, so the cached page keeps
-  // rendering through transient API blips (#1805). Route the error through
-  // the presentation contract so a specific reason (e.g. storage_unavailable) reaches
-  // the user instead of the generic load message (#2554).
+  // rendering through transient API blips. Route the error through the
+  // presentation contract so a specific reason (e.g. storage_unavailable)
+  // reaches the user instead of the generic load message.
   if (listState.kind === "error") {
     return (
       <p className="field-error">
@@ -308,10 +331,10 @@ export function ServerBackupsTab({
 
   return (
     <section className="backups">
-      {/* Statistics is secondary: a failure here must not blank the listing
-          (#2554). While it is still loading render nothing (transient — it
-          resolves alongside the listing); on failure surface its reason in the
-          slot rather than discarding the message. */}
+      {/* Statistics is secondary: a failure here must not blank the listing.
+          While it is still loading render nothing (transient — it resolves
+          alongside the listing); on failure surface its reason in the slot
+          rather than discarding the message. */}
       {statsQuery.isPending ? null : stats === undefined ? (
         <p className="field-error backups-stats-error">
           {t(backupErrorKey(statsQuery.error, "backups.stats.loadError"))}
@@ -323,8 +346,8 @@ export function ServerBackupsTab({
             labelKey="backups.stat.totalSize"
             value={humanizeBytes(stats.total_bytes)}
             // total_bytes sums only backups with a recorded size; legacy
-            // NULL-size rows are excluded (#281). Flag the figure as partial so
-            // it is not misread as full usage (#640).
+            // NULL-size rows are excluded. Flag the figure as partial so it is
+            // not misread as full usage.
             hint={
               stats.unknown_size_count > 0
                 ? t("backups.stat.totalSizePartial")
@@ -353,7 +376,7 @@ export function ServerBackupsTab({
       <div className="backups-toolbar">
         {canCreate && (
           <>
-            <button
+            <ActionButton
               type="button"
               className="btn primary"
               disabled={busy || held}
@@ -361,15 +384,15 @@ export function ServerBackupsTab({
               onClick={() => create.mutate()}
             >
               {t("backups.create")}
-            </button>
-            <button
+            </ActionButton>
+            <ActionButton
               type="button"
               className="btn"
               disabled={busy}
               onClick={() => fileInput.current?.click()}
             >
               {t("backups.upload")}
-            </button>
+            </ActionButton>
             <input
               ref={fileInput}
               type="file"
@@ -381,7 +404,7 @@ export function ServerBackupsTab({
                   if (file.size > MAX_UPLOAD_BYTES) {
                     showToast(t("backups.error.tooLarge"), "error");
                   } else {
-                    upload.mutate(file);
+                    upload.mutate({ file, body: watchBody(file.size) });
                   }
                 }
                 e.target.value = "";
@@ -418,15 +441,7 @@ export function ServerBackupsTab({
         </div>
       )}
 
-      {progress.active && (
-        <UploadProgress
-          loaded={progress.loaded}
-          total={progress.total}
-          percent={progress.percent}
-          elapsedMs={progress.elapsedMs}
-          onCancel={progress.cancel}
-        />
-      )}
+      <UploadProgressList />
 
       <div className="card backups-table">
         <ResizableTable storageKey="mcsd.colw.backups" className="data">
@@ -470,20 +485,18 @@ export function ServerBackupsTab({
                   </td>
                   <td className="row-actions">
                     {/* Disabled while any mint is in flight, so a double-click
-                        cannot mint two grants and save twice (#2326). The mint
-                        settles in ~100 ms, so briefly disabling the other rows
-                        too is unnoticeable. */}
-                    <button
+                        cannot mint two grants and save twice. */}
+                    <ActionButton
                       type="button"
                       className="btn sm"
                       disabled={download.isPending}
                       onClick={() => download.mutate(backup)}
                     >
                       {t("backups.download")}
-                    </button>
+                    </ActionButton>
                     {canRestore && (
-                      // An unreadable archive (#2374) has no bytes to restore and
-                      // no override, so the action is disabled and says why.
+                      // An unreadable backup cannot be restored, forced or not,
+                      // so the action is disabled and says why.
                       <button
                         type="button"
                         className="btn sm"
@@ -548,13 +561,12 @@ export function ServerBackupsTab({
   );
 }
 
-// Condition badge driven by the API `health` field (#745). A healthy backup
-// renders nothing — only the at-risk states (quarantined / unreadable / unknown,
-// and any future value, which reads as unknown) earn a badge, so a clean list
-// stays quiet. Each badge carries a plain-language hover title; no internal
-// jargon leaks. Unreadable (#2374) is kept apart from quarantined because the
-// remedy differs: a damaged world can still be force-restored, an archive whose
-// bytes are gone cannot.
+// Condition badge driven by the API `health` field. A healthy backup renders
+// nothing — only the at-risk states (quarantined / unreadable / unknown, and
+// any future value, which reads as unknown) earn a badge, so a clean list stays
+// quiet. Each badge carries a plain-language hover title; no internal jargon
+// leaks. Unreadable is kept apart from quarantined because the remedy differs:
+// a damaged world can still be force-restored, an unreadable backup cannot.
 const HEALTH_BADGES: Record<
   string,
   { className: string; label: TranslationKey; title: TranslationKey }
@@ -661,14 +673,14 @@ function tierValue(raw: string): number | null {
   return Number.isInteger(n) && n >= 0 && n <= MAX_RETENTION_COUNT ? n : null;
 }
 
-// The scheduled-backup retention policy (#1841 API / #1843 UI), gated on
-// backup:schedule. Three shapes: none (Save clears via DELETE), keep-N (PUT
-// {keep_last}), and tiered (PUT {daily, weekly, monthly}). It prunes ONLY
-// `scheduled` backups. The editor is keyed on the persisted policy so a save
-// remounts it with the stored value; nothing mutates on mount. The
-// client-side check mirrors the API's keep_last >= 1 XOR (each tier >= 0, at
-// least one > 0) rule, with the server's invalid_retention_policy as a backstop,
-// and the API's bound of MAX_RETENTION_COUNT on each count (#4519).
+// The scheduled-backup retention policy, gated on backup:schedule. Three
+// shapes: none (Save clears via DELETE), keep-N (PUT {keep_last}), and tiered
+// (PUT {daily, weekly, monthly}). It prunes ONLY `scheduled` backups. The
+// editor is keyed on the persisted policy so a save remounts it with the stored
+// value; nothing mutates on mount. The client-side check mirrors the API's
+// keep_last >= 1 XOR (each tier >= 0, at least one > 0) rule, with the server's
+// invalid_retention_policy as a backstop, and the API's bound of
+// MAX_RETENTION_COUNT on each count.
 function RetentionEditor({
   server,
   communityId,
@@ -687,16 +699,19 @@ function RetentionEditor({
   const [daily, setDaily] = useState(initial.daily);
   const [weekly, setWeekly] = useState(initial.weekly);
   const [monthly, setMonthly] = useState(initial.monthly);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<FormError<
+    "keepLast" | "daily" | "weekly" | "monthly"
+  > | null>(null);
+  const errorId = useId();
 
   const retentionPath = apiPath(
     "/api/communities/{community_id}/servers/{server_id}/backups/retention",
     { community_id: communityId, server_id: server.id },
   );
 
-  // The status frame of the write carries the policy into the cached server
-  // (#4169) and normally lands before the response: the server is read again
-  // only when it has not, as while the socket is down (#4097).
+  // The status frame of the write carries the policy into the cached server and
+  // normally lands before the response: the server is read again only when it
+  // has not, as while the socket is down.
   const onWritten = (policy: ServerResponse["backup_retention"]) => {
     const key = serverKey(communityId, server.id);
     const cached =
@@ -712,7 +727,7 @@ function RetentionEditor({
 
   const onMutationError = (err: unknown) => {
     if (err instanceof ApiError && err.reason === "invalid_retention_policy") {
-      setError(t("backups.retention.error.invalid"));
+      setError({ message: t("backups.retention.error.invalid"), fields: [] });
       return;
     }
     onError(err);
@@ -724,11 +739,10 @@ function RetentionEditor({
     onSuccess: (policy) => {
       showToast(t("backups.retention.saved"), "success");
       onWritten(policy);
-      // The PUT starts a prune of the scheduled backups, which runs on after
-      // it answers (#4168), so the backups table and stats strip refetch too:
-      // they show what the prune has deleted so far, and a later refetch the
-      // rest. The list's key is a prefix of the statistics', so this covers
-      // both.
+      // The PUT starts a prune of the scheduled backups, which runs on after it
+      // answers, so the backups table and stats strip refetch too: they show
+      // what the prune has deleted so far, and a later refetch the rest. The
+      // list's key is a prefix of the statistics', so this covers both.
       queryClient.invalidateQueries({
         queryKey: backupsKey(communityId, server.id),
       });
@@ -759,9 +773,12 @@ function RetentionEditor({
         n < 1 ||
         n > MAX_RETENTION_COUNT
       ) {
-        setError(
-          t("backups.retention.error.keepLast", { max: MAX_RETENTION_COUNT }),
-        );
+        setError({
+          message: t("backups.retention.error.keepLast", {
+            max: MAX_RETENTION_COUNT,
+          }),
+          fields: ["keepLast"],
+        });
         return;
       }
       save.mutate({ keep_last: n });
@@ -771,9 +788,18 @@ function RetentionEditor({
     const w = tierValue(weekly);
     const m = tierValue(monthly);
     if (d === null || w === null || m === null || d + w + m === 0) {
-      setError(
-        t("backups.retention.error.tiered", { max: MAX_RETENTION_COUNT }),
-      );
+      // With every count valid, what is wrong is that they are all 0.
+      const allZero = d !== null && w !== null && m !== null;
+      setError({
+        message: t("backups.retention.error.tiered", {
+          max: MAX_RETENTION_COUNT,
+        }),
+        fields: [
+          ...(allZero || d === null ? (["daily"] as const) : []),
+          ...(allZero || w === null ? (["weekly"] as const) : []),
+          ...(allZero || m === null ? (["monthly"] as const) : []),
+        ],
+      });
       return;
     }
     save.mutate({ daily: d, weekly: w, monthly: m });
@@ -813,6 +839,8 @@ function RetentionEditor({
             min={1}
             max={MAX_RETENTION_COUNT}
             aria-label={t("backups.retention.keepLastLabel")}
+            aria-required
+            {...fieldErrorProps(error?.fields.includes("keepLast") && errorId)}
             value={keepLast}
             onChange={(e) => setKeepLast(e.target.value)}
           />
@@ -828,6 +856,7 @@ function RetentionEditor({
               min={0}
               max={MAX_RETENTION_COUNT}
               aria-label={t("backups.retention.dailyLabel")}
+              {...fieldErrorProps(error?.fields.includes("daily") && errorId)}
               value={daily}
               onChange={(e) => setDaily(e.target.value)}
             />
@@ -839,6 +868,7 @@ function RetentionEditor({
               min={0}
               max={MAX_RETENTION_COUNT}
               aria-label={t("backups.retention.weeklyLabel")}
+              {...fieldErrorProps(error?.fields.includes("weekly") && errorId)}
               value={weekly}
               onChange={(e) => setWeekly(e.target.value)}
             />
@@ -850,6 +880,7 @@ function RetentionEditor({
               min={0}
               max={MAX_RETENTION_COUNT}
               aria-label={t("backups.retention.monthlyLabel")}
+              {...fieldErrorProps(error?.fields.includes("monthly") && errorId)}
               value={monthly}
               onChange={(e) => setMonthly(e.target.value)}
             />
@@ -857,14 +888,14 @@ function RetentionEditor({
         </span>
       )}
 
-      <button
+      <ActionButton
         type="button"
         className="btn sm"
         disabled={disabled}
         onClick={submit}
       >
         {t("backups.retention.save")}
-      </button>
+      </ActionButton>
 
       <p className="sub backups-retention-hint">
         {t(
@@ -876,26 +907,31 @@ function RetentionEditor({
         )}
       </p>
       {error !== null && (
-        <span className="field-error backups-retention-error">{error}</span>
+        <FieldError
+          id={errorId}
+          className="field-error backups-retention-error"
+        >
+          {error.message}
+        </FieldError>
       )}
     </div>
   );
 }
 
-// Restore is at-rest-only, by `atRestWriteRefusal` (#4546). While the server is
-// not at rest this dialog explains the requirement and offers a one-click stop;
-// the user retries restore once it has settled (the honest two-step — no
+// Restore is at-rest-only, by `atRestWriteRefusal`. While the server is not at
+// rest this dialog explains the requirement and offers a one-click stop; the
+// user retries restore once it has settled (the honest two-step — no
 // auto-chain). At rest it is a typed-confirm restore, whose confirm is held,
-// with the reason, while the stop's Worker is still assigned (#4003). A 409 server_not_stopped (state
-// changed mid-flight) is surfaced specifically.
+// with the reason, while the stop's Worker is still assigned. A 409
+// server_not_stopped (state changed mid-flight) is surfaced specifically.
 //
 // A quarantined backup (health === "quarantined") is known-damaged: the restore
 // is gated behind an extra explicit acknowledgement and sent with force=true,
-// the operator override the API requires for a corrupt backup (#745). A healthy
-// (or unknown) backup keeps the existing typed-confirm path with no force, until
-// the API refuses it as corrupt (500 working_set_corrupt) and quarantines it:
-// the dialog then turns to the forced restore, and the list is read again so
-// the row shows Damaged (#4547).
+// the operator override the API requires for a corrupt backup. A healthy (or
+// unknown) backup takes the typed-confirm path with no force, until the API
+// refuses it as corrupt (500 working_set_corrupt) and quarantines it: the
+// dialog then turns to the forced restore, and the list is read again so the
+// row shows Damaged.
 function RestoreDialog({
   backup,
   server,
@@ -945,42 +981,40 @@ function RestoreDialog({
   const restore = useMutation({
     mutationFn: () =>
       // force=true is the operator override the API requires to restore a
-      // known-corrupt backup (#745); a healthy backup restores without it. The
-      // query suffix keeps the schema-literal path type via the cast.
+      // known-corrupt backup; a healthy backup restores without it. The query
+      // suffix keeps the schema-literal path type via the cast.
       api.post(
         quarantined
           ? (`${restorePath}?force=true` as typeof restorePath)
           : restorePath,
       ),
+    // The Bedrock address in the page header follows the restored plugins. A
+    // restore that answers with an error may have published too.
+    onSettled: invalidateServer,
     onSuccess: () => {
       showToast(t("backups.restored"), "success");
       onDone();
-      onClose();
     },
     onError: (error) => {
       if (onForbidden(error)) {
-        onClose();
         return;
       }
       const problem = error instanceof ApiError ? error : undefined;
-      // No retry can restore a backup the API no longer has (#4530).
+      // No retry can restore a backup the API no longer has.
       if (problem?.reason === "not_found") {
         showToast(t("backups.error.gone"), "error");
         onDone();
-        onClose();
         return;
       }
       if (problem?.reason === "working_set_corrupt") {
         setRefusedCorrupt(true);
         onDone();
       }
-      // The API has recorded the backup unreadable (#3230, #4824), so no retry
-      // can restore it: the list is read again and the row shows it (#4899).
-      // One the platform keys would take past 4 MiB is not recorded (#5115),
-      // and its row stays as it was.
+      // The API has recorded the backup unreadable, so no retry can restore it:
+      // the list is read again and the row shows it. One the platform keys
+      // would take past 4 MiB is not recorded, and its row stays as it was.
       if (problem?.reason === "backup_unreadable") {
         onDone();
-        onClose();
       }
       showToast(
         t(
@@ -997,8 +1031,26 @@ function RestoreDialog({
     },
   });
 
-  // A lifecycle stop: its toasts name the server, as the header's do (#3862),
-  // and word its failures as the header's do, a held server's apart (#4156).
+  // The callbacks of a `mutate` call do not run once the dialog has closed, so an
+  // answer never closes another backup's dialog, opened since.
+  const sendRestore = () =>
+    restore.mutate(undefined, {
+      onSuccess: onClose,
+      onError: (error) => {
+        // The rest of the errors leave a retry open.
+        if (
+          error instanceof ApiError &&
+          (error.status === 403 ||
+            error.reason === "not_found" ||
+            error.reason === "backup_unreadable")
+        ) {
+          onClose();
+        }
+      },
+    });
+
+  // A lifecycle stop: its toasts name the server, as the header's do, and word
+  // its failures as the header's do, a held server's apart.
   const stop = useMutation({
     mutationFn: () =>
       api.post(
@@ -1050,7 +1102,7 @@ function RestoreDialog({
                 held
               }
               aria-describedby={held ? heldId : undefined}
-              onClick={() => restore.mutate()}
+              onClick={sendRestore}
             >
               {t(
                 quarantined

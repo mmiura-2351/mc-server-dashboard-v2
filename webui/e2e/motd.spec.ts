@@ -17,10 +17,10 @@ import { signIn } from "./ui.ts";
 const API_URL = process.env.MCD_E2E_API_URL ?? "http://127.0.0.1:8000";
 
 // A server card cuts a long MOTD line short instead of widening the dashboard
-// (issue #1655, WEBUI_SPEC.md 6.2): at 768 and 1024 px, the narrowest widths
-// the UI supports (Section 8), with a long ASCII and a long full-width first
-// line, in either UI language. Servers are created over the API; creation
-// checks the version against the real catalog, as the wizard spec's does.
+// (WEBUI_SPEC.md 6.2): at 768 px, the narrowest width the UI supports (Section
+// 8), and at 1024 px, with a long ASCII and a long full-width first line, in
+// either UI language. Servers are created over the API; creation checks the
+// version against the real catalog, as the wizard spec's does.
 test("a long MOTD line does not widen the dashboard", async ({
   page,
   request,
@@ -131,11 +131,11 @@ async function expectRawMotd(page: Page, value: string): Promise<void> {
   ).toHaveValue(value);
 }
 
-// The browser's menu Redo after a keyboard undo in the MOTD text box (issue
-// #4386): it redoes, colours included. Chromium greys out its Redo, and fires
-// no `historyRedo`, unless it made the undo itself. The test sends the Redo as
-// the context menu does, as a Redo editing command, which only Chromium's
-// DevTools protocol can send.
+// The browser's menu Redo after a keyboard undo in the MOTD text box: it
+// redoes, colours included. Chromium greys out its Redo, and fires no
+// `historyRedo`, unless it made the undo itself. The test sends the Redo as the
+// context menu does, as a Redo editing command, over Chromium's DevTools
+// protocol.
 test("the browser's Redo redoes a keyboard undo in the MOTD text box", async ({
   page,
   request,

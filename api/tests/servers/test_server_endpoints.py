@@ -21,6 +21,7 @@ import logging
 import pathlib
 import uuid
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 import sqlalchemy.exc
@@ -98,6 +99,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     RetiredConfigKeyError,
     ServerAssignedError,
     ServerBusyError,
+    ServerConfigChangedError,
     ServerFileStorageUnavailableError,
     ServerNotFoundError,
     ServerNotStoppedError,
@@ -105,6 +107,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerPropertiesMissingError,
     UnknownServerTypeError,
     UnsupportedEditionError,
+    WorkingSetSeedFailedError,
 )
 from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
     HeldLifecycleLock,
@@ -117,6 +120,7 @@ from mc_server_dashboard_api.servers.domain.memory_limit import (
 from mc_server_dashboard_api.servers.domain.plugin import (
     LoaderType,
     PluginId,
+    PluginSide,
     PluginSource,
     ServerPlugin,
 )
@@ -238,7 +242,11 @@ def _server_entity(
 
 
 def _geyser_plugin(
-    server_id: ServerId, *, enabled: bool = True, rel_path: str = "plugins/Geyser.jar"
+    server_id: ServerId,
+    *,
+    enabled: bool = True,
+    side: PluginSide = "both",
+    rel_path: str = "plugins/Geyser.jar",
 ) -> ServerPlugin:
     # Detected as Geyser by is_geyser_plugin() through its mod_identifier, so the
     # response gate runs the actual has_enabled_geyser() predicate.
@@ -258,6 +266,7 @@ def _geyser_plugin(
         sha256=None,
         size_bytes=100,
         enabled=enabled,
+        side=side,
         installed_by=None,
         created_at=_NOW,
         updated_at=_NOW,
@@ -1032,6 +1041,22 @@ def test_update_of_a_server_a_worker_still_holds_is_409_server_assigned() -> Non
     assert body["detail"] == _SERVER_ASSIGNED_DETAIL
 
 
+def test_update_that_started_from_another_config_is_409_config_changed() -> None:
+    update = _FakeUseCase(error=ServerConfigChangedError("x"))
+    client = _client(_app(member=True, allow=True, update=update))
+    url = f"/api/communities/{uuid.uuid4()}/servers/{uuid.uuid4()}"
+
+    resp = client.patch(
+        url, json={"config": {"cpu_millis": 1500}, "expected_config": {"a": 1}}
+    )
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "config_changed"
+    assert update.calls[0]["expected_config"] == {"a": 1}
+    # What the caller read says nothing of a config it does not send.
+    assert client.patch(url, json={"expected_config": {"a": 1}}).status_code == 422
+
+
 def test_update_snapshot_interval_below_floor_is_422() -> None:
     app = _app(
         member=True,
@@ -1284,6 +1309,72 @@ def test_update_whose_properties_rewrite_would_pass_4_mib_is_413() -> None:
     )
     assert resp.status_code == 413
     assert resp.json()["reason"] == "file_too_large"
+    assert recorder.events == []
+
+
+def test_create_with_a_platform_managed_override_is_422_naming_the_key() -> None:
+    uow = FakeUnitOfWork()
+    app = _app(
+        member=True,
+        allow=True,
+        create=CreateServer(
+            uow=uow,
+            clock=FakeClock(_NOW),
+            version_validator=FakeVersionValidator(),
+            file_store=FakeFileStore(),
+            port_range=PortRange(start=25565, end=25664),
+        ),
+    )
+    body = _create_body()
+    body["config"] = {
+        "server-port": "25999",
+        "enable-rcon": "false",
+        "resource-pack": "https://example.invalid/pack.zip",
+        "require-resource-pack": "true",
+    }
+    resp = _client(app).post(f"/api/communities/{uuid.uuid4()}/servers", json=body)
+    assert resp.status_code == 422
+    assert resp.json()["reason"] == "platform_managed_key"
+    assert resp.json()["key"] == "enable-rcon"
+    assert uow.servers.by_id == {}
+
+
+def test_update_with_a_platform_managed_override_is_422_naming_the_key() -> None:
+    community = uuid.uuid4()
+    server = _server_entity(community_id=community)
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    app = _app(member=True, allow=True, update=_real_update(uow))
+    resp = _client(app).patch(
+        f"/api/communities/{community}/servers/{server.id.value}",
+        json={"config": {"motd": "hi", "server-port": "26000"}},
+    )
+    assert resp.status_code == 422
+    assert resp.json()["reason"] == "platform_managed_key"
+    assert resp.json()["key"] == "server-port"
+    assert uow.commits == 0
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (WorkingSetSeedFailedError("s", committed=False), "seed_failed"),
+        (PortRangeExhaustedError(), "bedrock_port_range_exhausted"),
+    ],
+)
+def test_update_that_cannot_finish_a_restore_is_503_and_not_audited(
+    error: Exception, reason: str
+) -> None:
+    recorder = RecordingAuditRecorder()
+    app = _app(
+        member=True, allow=True, update=_FakeUseCase(error=error), recorder=recorder
+    )
+    resp = _client(app).patch(
+        f"/api/communities/{uuid.uuid4()}/servers/{uuid.uuid4()}",
+        json={"config": {"zz": "ok"}},
+    )
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == reason
     assert recorder.events == []
 
 
@@ -2258,11 +2349,9 @@ def test_update_at_size_bound_is_accepted(body_credential: dict[str, str]) -> No
     assert resp.status_code == 200
 
 
-# The bound holds for the config the row stores: one that is past
-# it once the memory limit is added, or once jsonb prints each 1e300 with its
-# 301 digits, is refused.
+# The bound holds for the config the row stores: one that is past it once the
+# memory limit is added is refused.
 _AT_BOUND_AS_SENT = {"k": "a" * (MAX_CONFIG_BYTES - len('{"k": ""}'))}
-_AS_JSONB_READS = {"k": [1e300] * 300}
 
 
 @pytest.mark.parametrize(
@@ -2272,7 +2361,6 @@ _AS_JSONB_READS = {"k": [1e300] * 300}
         pytest.param(
             {"config": _AT_BOUND_AS_SENT, "memory_limit_mb": 2048}, id="alias"
         ),
-        pytest.param({"config": _AS_JSONB_READS}, id="jsonb"),
     ],
 )
 def test_create_of_a_config_stored_past_the_bound_is_422_too_large(
@@ -2301,17 +2389,8 @@ def test_create_of_a_config_stored_past_the_bound_is_422_too_large(
     assert uow.servers.by_id == {}
 
 
-@pytest.mark.parametrize(
-    "fields",
-    [
-        pytest.param(
-            {"config": _AT_BOUND_AS_SENT, "memory_limit_mb": 2048}, id="alias"
-        ),
-        pytest.param({"config": _AS_JSONB_READS}, id="jsonb"),
-    ],
-)
 def test_update_to_a_config_stored_past_the_bound_is_422_too_large(
-    fields: dict[str, object], body_credential: dict[str, str]
+    body_credential: dict[str, str],
 ) -> None:
     community = uuid.uuid4()
     server = _server_entity(community_id=community)
@@ -2320,7 +2399,7 @@ def test_update_to_a_config_stored_past_the_bound_is_422_too_large(
     app = _app(member=True, allow=True, update=_real_update(uow))
     resp = _client(app).patch(
         f"/api/communities/{community}/servers/{server.id.value}",
-        json=fields,
+        json={"config": _AT_BOUND_AS_SENT, "memory_limit_mb": 2048},
         headers=body_credential,
     )
     assert resp.status_code == 422, resp.text
@@ -2538,8 +2617,13 @@ def _bedrock_join_config() -> JoinHostnameConfig:
     )
 
 
-def test_read_server_bedrock_fields_null_when_sole_geyser_disabled() -> None:
-    # The port stays allocated while a Geyser is installed, enabled or not, but the
+@pytest.mark.parametrize(
+    "geyser", [{"enabled": False}, {"side": "client"}], ids=["disabled", "client_side"]
+)
+def test_read_server_bedrock_fields_null_when_the_server_loads_no_geyser(
+    geyser: dict[str, Any],
+) -> None:
+    # The port stays allocated while a Geyser is installed, loaded or not, but the
     # response must not advertise an address nothing is listening on.
     community = uuid.uuid4()
     server = _bedrock_server(community, bedrock_port=19132)
@@ -2548,7 +2632,7 @@ def test_read_server_bedrock_fields_null_when_sole_geyser_disabled() -> None:
         allow=True,
         read=_FakeUseCase(result=server),
         join_config=_bedrock_join_config(),
-        bedrock=_bedrock_joinability(_geyser_plugin(server.id, enabled=False)),
+        bedrock=_bedrock_joinability(_geyser_plugin(server.id, **geyser)),
     )
     client = _client(app)
     resp = client.get(f"/api/communities/{community}/servers/{uuid.uuid4()}")

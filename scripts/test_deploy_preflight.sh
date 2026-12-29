@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 #
 # test_deploy_preflight.sh: unit tests for the Postgres major-version guard
-# (issue #2133) and the object store free-space guard (issue #4204) in
-# scripts/deploy_preflight.sh.
+# and the object store free-space guard in scripts/deploy_preflight.sh.
 #
 # The guard shells out to `sg docker -c "docker ..."`. Both are stubbed on PATH
 # so these tests never reach a real Docker daemon and never touch the live
 # db-data volume: the stub `sg` just runs its command string, and the stub
-# `docker` answers `compose config`, `volume inspect`, and `run` from MOCK_*
+# `docker` answers `compose config`, `volume ls`, and `run` from MOCK_*
 # environment variables.
 #
 # Exit code: 0 = all pass, non-zero = at least one failure.
@@ -41,7 +40,6 @@ write_compose() {
 	printf 'volumes:\n  db-data:\n' >> "$1/compose.yaml"
 }
 
-# ---------------------------------------------------------------------------
 # Fixture: a clean temp repo on 'main' (so the two pre-existing checks pass)
 # with an 'origin' it can fetch from, plus stub `sg` and `docker` in a sibling
 # bin/ -- outside the repo, or the stubs themselves would make the working tree
@@ -55,7 +53,6 @@ write_compose() {
 # preflight in, since all of them run it before the checkout moves and
 # `docker compose up` follows. The remote-tracking ref is dropped afterwards, so
 # origin/main only resolves if the guard really fetches.
-# ---------------------------------------------------------------------------
 make_fixture() {
 	local wt_image="${1:-postgres:18}" origin_image="${2:-}" store_cmd="${3:-}" base dir bin
 	origin_image="${origin_image:-$wt_image}"
@@ -219,10 +216,9 @@ assert_skipped() {
 	esac
 }
 
-# ---------------------------------------------------------------------------
 echo "=== deploy_preflight Postgres version guard tests ==="
 
-# --- 1. No db-data volume yet (fresh deployment) -- pass, stay quiet ---
+# 1. No db-data volume yet (fresh deployment) -- pass, stay quiet.
 {
 	base="$(make_fixture)"
 	run_preflight "$base" MOCK_VOLUME_EXISTS=0
@@ -244,7 +240,7 @@ echo "=== deploy_preflight Postgres version guard tests ==="
 	rm -rf "$base"
 }
 
-# --- 2. PG17 data under a postgres:18 target -- refuse ---
+# 2. PG17 data under a postgres:18 target -- refuse.
 {
 	base="$(make_fixture postgres:18)"
 	run_preflight "$base" MOCK_PG_VERSION=17
@@ -264,7 +260,7 @@ echo "=== deploy_preflight Postgres version guard tests ==="
 		*) fail_test "PG17 data + postgres:18 target: message lacks the runbook pointer -- $output" ;;
 	esac
 	# The refusal has to name the way out, not just the problem: the operator is
-	# mid-deploy and the fix is one deliberately-invoked script (#2304).
+	# mid-deploy and the fix is one deliberately-invoked script.
 	case "$output" in
 		*"scripts/pg_major_upgrade.sh"*)
 			ok "PG17 data + postgres:18 target: message names the upgrade script" ;;
@@ -274,7 +270,7 @@ echo "=== deploy_preflight Postgres version guard tests ==="
 	rm -rf "$base"
 }
 
-# --- 3. Matching major -- pass ---
+# 3. Matching major -- pass.
 {
 	base="$(make_fixture postgres:18)"
 	run_preflight "$base" MOCK_PG_VERSION=18
@@ -286,7 +282,7 @@ echo "=== deploy_preflight Postgres version guard tests ==="
 	rm -rf "$base"
 }
 
-# --- 4. Volume exists but holds no cluster -- pass (must not be a hard error) ---
+# 4. Volume exists but holds no cluster -- pass (must not be a hard error).
 {
 	base="$(make_fixture postgres:18)"
 	run_preflight "$base" MOCK_PG_VERSION=
@@ -298,7 +294,7 @@ echo "=== deploy_preflight Postgres version guard tests ==="
 	rm -rf "$base"
 }
 
-# --- 5. Docker unusable -- skip the check with a note, do not block ---
+# 5. Docker unusable -- skip the check with a note, do not block.
 {
 	base="$(make_fixture)"
 	# Simulate a session that cannot reach the daemon (no docker group, no
@@ -314,7 +310,7 @@ echo "=== deploy_preflight Postgres version guard tests ==="
 	rm -rf "$base"
 }
 
-# --- 6. Registry host with a port -- the port is not a major version ---
+# 6. Registry host with a port -- the port is not a major version.
 {
 	base="$(make_fixture registry.example.com:5000/postgres:18)"
 	run_preflight "$base" MOCK_PG_VERSION=18
@@ -326,7 +322,7 @@ echo "=== deploy_preflight Postgres version guard tests ==="
 	rm -rf "$base"
 }
 
-# --- 7. Digest-pinned image -- no readable major, skip rather than guess ---
+# 7. Digest-pinned image -- no readable major, skip rather than guess.
 {
 	base="$(make_fixture postgres@sha256:18f0e6c9c8b1a2d3e4f5061728394a5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c)"
 	run_preflight "$base" MOCK_PG_VERSION=17
@@ -339,7 +335,7 @@ echo "=== deploy_preflight Postgres version guard tests ==="
 	rm -rf "$base"
 }
 
-# --- 8. Non-numeric tag -- no readable major, skip rather than guess ---
+# 8. Non-numeric tag -- no readable major, skip rather than guess.
 {
 	base="$(make_fixture postgres:latest)"
 	run_preflight "$base" MOCK_PG_VERSION=17
@@ -352,7 +348,7 @@ echo "=== deploy_preflight Postgres version guard tests ==="
 	rm -rf "$base"
 }
 
-# --- 9. Tag with a leading integer -- the major is read from it ---
+# 9. Tag with a leading integer -- the major is read from it.
 {
 	base="$(make_fixture postgres:18.4-bookworm)"
 	run_preflight "$base" MOCK_PG_VERSION=17
@@ -364,7 +360,7 @@ echo "=== deploy_preflight Postgres version guard tests ==="
 	rm -rf "$base"
 }
 
-# --- 10. python3 missing -- skip loudly, never silently no-op ---
+# 10. python3 missing -- skip loudly, never silently no-op.
 {
 	base="$(make_fixture)"
 	run_preflight_without_python3 "$base"
@@ -381,7 +377,7 @@ echo "=== deploy_preflight Postgres version guard tests ==="
 	rm -rf "$base"
 }
 
-# --- 11. The probe reuses the db image, not a separate helper image ---
+# 11. The probe reuses the db image, not a separate helper image.
 {
 	base="$(make_fixture postgres:18)"
 	run_preflight "$base" MOCK_PG_VERSION=18 MOCK_RUN_LOG="$base/run.log"
@@ -397,7 +393,7 @@ echo "=== deploy_preflight Postgres version guard tests ==="
 	rm -rf "$base"
 }
 
-# --- 12. Checkout not moved yet: the target comes from origin/main, not the tree
+# 12. Checkout not moved yet: the target comes from origin/main, not the tree.
 # Every deploy path runs the preflight before the checkout moves, so the tree
 # still pins the OLD image when the guard runs. Reading it compares 17 against
 # 17, passes, and the stack goes down on the `up` that follows the move.
@@ -418,7 +414,7 @@ echo "=== deploy_preflight Postgres version guard tests ==="
 	rm -rf "$base"
 }
 
-# --- 13. origin/main unreachable -- skip the check, never refuse ---
+# 13. origin/main unreachable -- skip the check, never refuse.
 # The fetch is the one part of this guard that needs the network. An offline or
 # flaky host must fall back to the same loud skip as every other "could not
 # determine" case, not block a deploy.
@@ -439,12 +435,12 @@ echo "=== deploy_preflight Postgres version guard tests ==="
 	rm -rf "$base"
 }
 
-# --- 14. The daemon cannot answer whether the volume exists -- skip, loudly ---
-# "Volume absent" and "could not ask" used to share an outcome, because
-# `docker volume inspect` exits non-zero for both. Absence is a real answer a
-# fresh host gives and stays silent (test 1); an unanswerable question is a
-# "could not determine" case like every other, and the one thing the guard must
-# never do is disappear without saying so (#2301).
+# 14. The daemon cannot answer whether the volume exists -- skip, loudly.
+# "Volume absent" and "could not ask" must not share an outcome, although `docker
+# volume inspect` exits non-zero for both. Absence is a real answer a fresh host
+# gives and stays silent (test 1); an unanswerable question is a "could not
+# determine" case like every other, and the one thing the guard must never do is
+# disappear without saying so.
 {
 	base="$(make_fixture postgres:18)"
 	run_preflight "$base" MOCK_VOLUME_LS_FAILS=1 MOCK_PG_VERSION=17
@@ -463,7 +459,7 @@ echo "=== deploy_preflight Postgres version guard tests ==="
 	rm -rf "$base"
 }
 
-# --- 15. A volume whose name merely CONTAINS the target's is not the target ---
+# 15. A volume whose name merely CONTAINS the target's is not the target.
 # The absent/unanswerable split reads the daemon's list of volumes; matching that
 # list loosely would invent a cluster to compare against on a fresh host.
 {
@@ -481,11 +477,11 @@ echo "=== deploy_preflight Postgres version guard tests ==="
 	rm -rf "$base"
 }
 
-# --- 16. A HANGING fetch is bounded -- skip rather than stall forever ---
+# 16. A HANGING fetch is bounded -- skip rather than stall forever.
 # A hard-down network fails fast and reaches the skip in test 13. A black-holed
 # route or a stalled proxy does not: the fetch blocks and the preflight blocks
-# with it, indefinitely, with no output explaining why (#2306). The remote is an
-# ssh:// URL and `ssh` is stubbed to sleep, which is a real hang rather than a
+# with it, indefinitely, with no output explaining why. The remote is an ssh://
+# URL and `ssh` is stubbed to sleep, which is a real hang rather than a
 # simulated one; `timeout` is stubbed to keep its semantics on a shorter
 # deadline, so the test does not have to wait out the production bound.
 {
@@ -519,11 +515,9 @@ echo "=== deploy_preflight Postgres version guard tests ==="
 	rm -rf "$base"
 }
 
-# --- 17. No `timeout` on the host -- run the fetch unbounded, never fail ---
-# The bound is an improvement on a hang, not a new prerequisite. A host without
-# coreutils' `timeout` must get the guard it had before, not a skip on every
-# deploy -- which would make the guard useless in exactly the way #2295 spent
-# three rounds avoiding.
+# 17. No `timeout` on the host -- run the fetch unbounded, never fail.
+# The bound is an improvement on a hang, not a prerequisite. A host without
+# coreutils' `timeout` must still get the guard, not a skip on every deploy.
 {
 	base="$(make_fixture postgres:17 postgres:18)"
 	run_preflight_without_timeout "$base" MOCK_PG_VERSION=17
@@ -539,16 +533,16 @@ echo "=== deploy_preflight Postgres version guard tests ==="
 	rm -rf "$base"
 }
 
-# --- 18. A volume name the shell would rewrite crosses the `sg` boundary ---
+# 18. A volume name the shell would rewrite crosses the `sg` boundary.
 # Every value the guard puts in a docker invocation crosses one shell re-parse:
 # `sg` has only a `-c <string>` interface, so the command is a string exactly
 # once. The volume name is the value that reaches it from furthest away -- the
 # operator's own .env, via `docker compose config` -- and a space, an apostrophe
-# or a `$` in it is a typo, not an attack. Pasted into the string unquoted
-# (#2308) this name split into three words and its unbalanced quote made the
-# whole command a syntax error: the probe failed, the guard skipped, and the
-# deploy it had to refuse went ahead. Both halves are asserted -- the outcome,
-# and that docker was handed the name as ONE argument.
+# or a `$` in it is a typo, not an attack. Pasted into the string unquoted, this
+# name would split into three words and its unbalanced quote make the whole
+# command a syntax error: the probe would fail, the guard skip, and the deploy it
+# has to refuse go ahead. Both halves are asserted -- the outcome, and that docker
+# was handed the name as ONE argument.
 #
 # All three characters are load-bearing. A wrapper that merely put DOUBLE quotes
 # around each argument keeps the name in one word and satisfies everything else
@@ -575,7 +569,6 @@ echo "=== deploy_preflight Postgres version guard tests ==="
 	rm -rf "$base"
 }
 
-# ---------------------------------------------------------------------------
 echo
 echo "=== deploy_preflight object store free-space guard tests ==="
 
@@ -587,7 +580,7 @@ store_cmd="weed server -dir=/data -volume.minFreeSpace=5 -volume.max=70"
 # (used over used plus available, rounded up) is 95%, i.e. 5% free.
 low_figures="100000 90000 4990 95%"
 
-# --- 19. The store's filesystem is below the incoming minimum -- refuse ---
+# 19. The store's filesystem is below the incoming minimum -- refuse.
 {
 	base="$(make_fixture postgres:18 "" "$store_cmd")"
 	run_preflight "$base" MOCK_DF_FIGURES="$low_figures"
@@ -605,7 +598,7 @@ low_figures="100000 90000 4990 95%"
 	rm -rf "$base"
 }
 
-# --- 20. df on the store's volume cannot be read -- refuse ---
+# 20. df on the store's volume cannot be read -- refuse.
 {
 	base="$(make_fixture postgres:18 "" "$store_cmd")"
 	run_preflight "$base" MOCK_DF_FAILS=1
@@ -623,7 +616,7 @@ low_figures="100000 90000 4990 95%"
 	rm -rf "$base"
 }
 
-# --- 21. The override skips the check, and says so ---
+# 21. The override skips the check, and says so.
 {
 	base="$(make_fixture postgres:18 "" "$store_cmd")"
 	run_preflight "$base" MOCK_DF_FIGURES="$low_figures" MCSD_ALLOW_LOW_STORE_SPACE=1
@@ -641,9 +634,9 @@ low_figures="100000 90000 4990 95%"
 	rm -rf "$base"
 }
 
-# --- 22. The render is not parsed into services -- skip, never refuse ---
+# 22. The render is not parsed into services -- skip, never refuse.
 # Until the parser has read the services, nothing says the `object` profile is
-# in use, so an fs host must not be refused (#4651).
+# in use, so an fs host must not be refused.
 {
 	for label in "python3 fails to run" "compose render is not JSON"; do
 		base="$(make_fixture)"
@@ -669,11 +662,10 @@ low_figures="100000 90000 4990 95%"
 	done
 }
 
-# ---------------------------------------------------------------------------
 echo
 echo "=== deploy_preflight incoming revision of a REF deploy ==="
 
-# --- 23. A release that pins 18 is checked as 18, while origin/main pins 19 ---
+# 23. A release that pins 18 is checked as 18, while origin/main pins 19.
 # scripts/update.sh and scripts/deploy.sh pass the REF they deploy and the commit
 # it resolved to. That commit, not origin/main, is what the checkout then moves
 # to and builds, so PostgreSQL 18 data is no reason to refuse it.
@@ -697,7 +689,6 @@ echo "=== deploy_preflight incoming revision of a REF deploy ==="
 	rm -rf "$base"
 }
 
-# ---------------------------------------------------------------------------
 echo
 echo "=== deploy_preflight after a hotfix deploy ==="
 
@@ -712,7 +703,7 @@ run_preflight_ref() {
 	)" || exit_code=$?
 }
 
-# --- 24. The detached HEAD a hotfix deploy leaves is accepted, and no other ---
+# 24. The detached HEAD a hotfix deploy leaves is accepted, and no other.
 # The hotfix's commit is not on main. Its deploy leaves the checkout detached
 # there, and stamps it once `docker compose up` succeeds. The next preflight
 # accepts that checkout: at the stamp, when it deploys main, and with no stamp,
@@ -766,7 +757,6 @@ run_preflight_ref() {
 	rm -rf "$base"
 }
 
-# ---------------------------------------------------------------------------
 echo
 echo "Results: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -21,8 +21,8 @@ class UnsupportedServerTypeError(ServerError):
     """The server type is valid in the schema but not resolvable by the catalog.
 
     Defensive: every current schema type is catalogued — vanilla/paper/fabric/
-    forge. This guards against a schema CHECK enum value the catalog has no source
-    for; create rejects it as unsupported.
+    forge/neoforge. This guards against a schema CHECK enum value the catalog has no
+    source for; create rejects it as unsupported.
     """
 
 

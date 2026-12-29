@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
@@ -25,6 +26,7 @@ from botocore.exceptions import (
     ResponseStreamingError,
 )
 
+from mc_server_dashboard_api.storage.adapters import object_client
 from mc_server_dashboard_api.storage.adapters.object_client import (
     _Aioboto3S3Client,
     _iter_body,
@@ -273,6 +275,35 @@ async def test_upload_multipart_translates_transport_errors(
         await client.upload_multipart("communities/k/backups/x.tar.gz", _one_part())
 
     assert excinfo.value.__cause__ is error
+
+
+async def test_a_store_fault_is_logged_once_per_class(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    warned: dict[tuple[str, str, str], float] = {}
+    monkeypatch.setattr(object_client, "_fault_warnings", warned)
+
+    async def fail(error: BaseException, key: str) -> list[str]:
+        caplog.clear()
+        client = _Aioboto3S3Client(_UploadPartRaisingClient(error), "bucket")
+        with pytest.raises(ObjectStoreUnavailableError):
+            await client.upload_multipart(key, _one_part())
+        return [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+
+    full = _service_error("UploadPart", 500, "InternalError")
+    [line] = await fail(full, "a")
+    assert "ClientError: An error occurred (InternalError)" in line
+    assert "UploadPart" in line
+    assert await fail(full, "b") == []
+
+    # The message names the URL, and so the key: still one class.
+    [line] = await fail(EndpointConnectionError(endpoint_url="http://store/a"), "a")
+    assert "EndpointConnectionError" in line
+    assert await fail(EndpointConnectionError(endpoint_url="http://store/b"), "b") == []
+
+    for fault in warned:
+        warned[fault] -= 30.0
+    assert len(await fail(full, "a")) == 1
 
 
 class _CreateRaisingClient:
@@ -575,6 +606,35 @@ class _ThreePagePaginator:
 
     def paginate(self, **kwargs: object) -> AsyncIterator[dict[str, object]]:
         return self._pages(kwargs)
+
+
+async def test_a_failed_folder_probe_leaves_none_running() -> None:
+    # The caller closes the client on the way out.
+    running = 0
+
+    class _Client:
+        def get_paginator(self, _name: str) -> _Client:
+            return self
+
+        async def paginate(self, **_kwargs: object) -> AsyncIterator[dict[str, object]]:
+            yield {"CommonPrefixes": [{"Prefix": f"p/{i}/"} for i in range(3)]}
+
+        async def list_objects_v2(self, **kwargs: object) -> dict[str, object]:
+            nonlocal running
+            running += 1
+            try:
+                await asyncio.sleep(0)
+                if kwargs["Prefix"] == "p/0/":
+                    raise _client_error("AccessDenied")
+                await asyncio.Event().wait()
+            finally:
+                running -= 1
+            return {}
+
+    with pytest.raises(ClientError):
+        await _Aioboto3S3Client(_Client(), "bucket").list_level("p/")
+
+    assert running == 0
 
 
 async def test_check_reachable_makes_one_bounded_request() -> None:

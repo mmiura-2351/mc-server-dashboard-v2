@@ -2,15 +2,14 @@
  * Typed path-parameter interpolation over the generated OpenAPI {@link paths}.
  *
  * Templated paths in the schema carry their parameters as `{name}` segments
- * (e.g. `/communities/{community_id}/me/permissions`). Call sites need the
+ * (e.g. `/api/communities/{community_id}/me/permissions`). Call sites need the
  * concrete URL but must keep the literal path type so the {@link api} helpers
  * stay typed against the schema. {@link apiPath} does both: it substitutes the
  * params and returns a value typed as the original template path `P`, so no
  * `as` cast is needed at the call site.
  *
  * The param object is type-derived from the template by {@link PathParams}, so
- * a wrong or missing param name is a compile error — the interpolation stays
- * honest against the path it claims to produce.
+ * a wrong or missing param name is a compile error.
  */
 
 import type { paths } from "./schema";

@@ -17,7 +17,7 @@ import logging
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field, fields, replace
-from typing import cast
+from typing import Any, cast
 
 import pytest
 
@@ -268,7 +268,6 @@ def _env(
             uow=uow,
             backup_store=store,
             audit=audit,
-            clock=the_clock,
         ),
     )
     return _Env(uow, runner, notifier, audit, cp, the_clock)
@@ -841,6 +840,96 @@ async def test_a_backup_retry_of_a_server_a_worker_still_holds_waits_too(
         ScheduleRunOutcome.SUCCESS,
     ]
     assert env.runner._deferred == {}
+
+
+def _started_at_now(env: _Env, *, seen_running: bool = False) -> None:
+    """The API started at ``_NOW``: the startup reset ran then."""
+
+    base_factory = env.runner.make_execute
+    env.runner.make_execute = lambda: replace(
+        base_factory(),
+        startup_reset_at=lambda: _NOW,
+        seen_running=lambda _server_id: seen_running,
+    )
+
+
+@pytest.mark.parametrize("action", [ScheduleAction.BACKUP, ScheduleAction.COMMAND])
+@pytest.mark.parametrize(
+    "reports",
+    [
+        [],
+        [ObservedState.STOPPED],
+        [ObservedState.STOPPED, ObservedState.STARTING],
+    ],
+    ids=["api-restarted", "worker-restarted", "worker-restarted-and-boots"],
+)
+async def test_an_action_waits_for_a_server_that_has_not_run_since_the_api_started(
+    action: ScheduleAction, reports: list[ObservedState]
+) -> None:
+    # The Worker is back 25 s after the API, past the runner's first tick. One that
+    # restarted too first reports the server stopped, and the reconciler starts it.
+    env = _env()
+    _started_at_now(env)
+    server = _server(
+        desired=DesiredState.RUNNING, observed=ObservedState.UNKNOWN, worker=_WORKER
+    )
+    server.observed_at = _NOW
+    due = _NOW - dt.timedelta(seconds=10)
+    schedule = _schedule(
+        server,
+        action=action,
+        command="say hi" if action is ScheduleAction.COMMAND else None,
+        next_run_at=due,
+    )
+    env.uow.servers.seed(server)
+    env.uow.schedules.seed(schedule)
+
+    at = _NOW + dt.timedelta(seconds=20)
+    env.clock.set(at)
+    await env.runner.tick()
+    for observed in [*reports, ObservedState.RUNNING]:
+        assert _runs(env, schedule) == []
+        assert env.uow.schedules.by_id[schedule.id].next_run_at == due
+        at += dt.timedelta(seconds=20)
+        env.uow.servers.by_id[server.id].observe(observed, at)
+        env.clock.set(at)
+        await env.runner.tick()
+
+    assert _runs(env, schedule) == [ScheduleRunOutcome.SUCCESS]
+    assert env.runner._deferred == {}
+
+
+async def test_a_server_that_ran_since_the_api_started_is_not_waited_for() -> None:
+    env = _env()
+    _started_at_now(env, seen_running=True)
+    server = _server(
+        desired=DesiredState.RUNNING, observed=ObservedState.CRASHED, worker=_WORKER
+    )
+    schedule = _schedule(server, action=ScheduleAction.BACKUP, next_run_at=_NOW)
+    env.uow.servers.seed(server)
+    env.uow.schedules.seed(schedule)
+    env.clock.set(_NOW + dt.timedelta(seconds=20))
+
+    await env.runner.tick()
+
+    assert _runs(env, schedule) == [ScheduleRunOutcome.SKIPPED]
+
+
+async def test_a_server_its_worker_reports_unknown_is_not_waited_for() -> None:
+    env = _env()
+    _started_at_now(env)
+    server = _server(
+        desired=DesiredState.RUNNING, observed=ObservedState.UNKNOWN, worker=_WORKER
+    )
+    server.observed_at = _NOW + dt.timedelta(seconds=5)
+    schedule = _schedule(server, action=ScheduleAction.BACKUP, next_run_at=_NOW)
+    env.uow.servers.seed(server)
+    env.uow.schedules.seed(schedule)
+    env.clock.set(_NOW + dt.timedelta(seconds=20))
+
+    await env.runner.tick()
+
+    assert _runs(env, schedule) == [ScheduleRunOutcome.SKIPPED]
 
 
 # The row can stay held for as long as the Worker refuses the snapshot. So the
@@ -2068,7 +2157,7 @@ async def test_an_owed_record_whose_commit_applied_is_written_and_audited_once()
 async def test_a_retry_whose_record_fails_runs_once_and_is_recorded_later() -> None:
     store = FakeBackupArchiveStore(missing=True)  # the occurrence fails
     env = _env(backup_store=store)
-    spy = _SpyPrune(uow=env.uow, backup_store=store, audit=env.audit, clock=env.clock)
+    spy = _SpyPrune(uow=env.uow, backup_store=store, audit=env.audit)
     env.runner.prune_backups = spy
     schedule = _backup_schedule(env)
     await _tick_at(env, _NOW)  # arms the retry 30 minutes on
@@ -2128,7 +2217,7 @@ async def test_a_retry_record_whose_commit_applied_is_written_and_audited_once()
 ):
     store = FakeBackupArchiveStore(missing=True)  # the occurrence fails
     env = _env(backup_store=store)
-    spy = _SpyPrune(uow=env.uow, backup_store=store, audit=env.audit, clock=env.clock)
+    spy = _SpyPrune(uow=env.uow, backup_store=store, audit=env.audit)
     env.runner.prune_backups = spy
     schedule = _backup_schedule(env)
     await _tick_at(env, _NOW)  # arms the retry 30 minutes on
@@ -3893,6 +3982,42 @@ async def test_a_start_of_a_held_server_failed_and_names_why(
     assert _run_details(env, schedule) == [detail]
 
 
+@pytest.mark.parametrize(
+    ("missing", "detail"),
+    [
+        ({"file_store": FakeFileStore()}, "eula_not_accepted"),
+        ({"jar_provisioner": FakeJarProvisioner(fail=True)}, "jar_unavailable"),
+    ],
+    ids=["eula", "jar"],
+)
+async def test_a_start_refused_for_something_missing_names_it_in_run_and_notice(
+    missing: dict[str, Any], detail: str
+) -> None:
+    # The run and the notice carry the reason the HTTP start answers.
+    env = _env(control_plane=FakeControlPlane(place_to=_WORKER))
+    make_execute = env.runner.make_execute
+
+    def refused() -> ExecuteScheduleAction:
+        execute = make_execute()
+        return replace(execute, start_server=replace(execute.start_server, **missing))
+
+    env.runner.make_execute = refused
+    server = _stopped_server()
+    schedule = _schedule(
+        server,
+        action=ScheduleAction.START,
+        next_run_at=_NOW - dt.timedelta(seconds=10),
+    )
+    env.uow.servers.seed(server)
+    env.uow.schedules.seed(schedule)
+
+    await env.runner.tick()
+
+    assert _rows(env, schedule) == [(ScheduleRunOutcome.FAILURE, detail)]
+    [notice] = env.notifier.notifications
+    assert detail in notice
+
+
 async def test_a_start_the_worker_refused_failed() -> None:
     # A refusal StartServer compensates reverts the intent: the start definitely
     # did not happen and will not.
@@ -4988,7 +5113,6 @@ async def test_failed_backup_run_does_not_prune() -> None:
         uow=env.uow,
         backup_store=FakeBackupArchiveStore(),
         audit=env.audit,
-        clock=env.clock,
     )
     env.runner.prune_backups = spy
     schedule = _schedule(
@@ -5205,6 +5329,33 @@ async def test_schedule_edited_after_the_poll_is_not_dispatched(
     assert [r.levelno for r in caplog.records if "not dispatched" in r.message] == [
         logging.INFO
     ]
+
+
+async def test_a_command_edited_after_the_poll_runs_as_edited() -> None:
+    env = _env()
+    server = _running_server()
+    schedule = _schedule(
+        server,
+        action=ScheduleAction.COMMAND,
+        command="say old",
+        next_run_at=_NOW - dt.timedelta(seconds=10),
+    )
+    env.uow.servers.seed(server)
+    env.uow.schedules.seed(schedule)
+    poll = env.uow.schedules.list_due
+
+    async def list_then_edit(now: dt.datetime) -> list[Schedule]:
+        due = await poll(now)
+        stored = env.uow.schedules.by_id[schedule.id]
+        env.uow.schedules.by_id[schedule.id] = replace(stored, command="say new")
+        return due
+
+    env.uow.schedules.list_due = list_then_edit  # type: ignore[method-assign]
+
+    await env.runner.tick()
+
+    assert [line for _server_id, line in env.control_plane.commands] == ["say new"]
+    assert _runs(env, schedule) == [ScheduleRunOutcome.SUCCESS]
 
 
 # The lifespan shutdown stops the schedule loop taking ticks and gives the tick

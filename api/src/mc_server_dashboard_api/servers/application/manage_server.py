@@ -22,13 +22,23 @@ from mc_server_dashboard_api.servers.application.platform_properties import (
     read_properties,
     refuse_platform_key_change,
 )
+from mc_server_dashboard_api.servers.application.storable import storable
+from mc_server_dashboard_api.servers.application.unfinished import (
+    FinishOwedSteps,
+    finish_first,
+    refuse_owed_steps,
+)
 from mc_server_dashboard_api.servers.domain.backup_store import BackupArchiveStore
 from mc_server_dashboard_api.servers.domain.bedrock_tunnel import (
     BedrockTunnelCredentials,
     NullBedrockTunnelCredentials,
 )
 from mc_server_dashboard_api.servers.domain.clock import Clock
-from mc_server_dashboard_api.servers.domain.config_bounds import check_config_size
+from mc_server_dashboard_api.servers.domain.config_bounds import (
+    ConfigTooLargeError,
+    check_config_size,
+    overrides_as_text,
+)
 from mc_server_dashboard_api.servers.domain.cpu_allocation import (
     CPU_ALLOCATION_CONFIG_KEY,
     cpu_allocation_from_config,
@@ -45,10 +55,12 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidSnapshotIntervalError,
     LifecycleLockLostError,
     PermissionDeniedError,
+    PlatformManagedKeyError,
     PortAlreadyTakenError,
     PortOutOfRangeError,
     RetiredConfigKeyError,
     ServerAssignedError,
+    ServerConfigChangedError,
     ServerDeleteIncompleteError,
     ServerNameAlreadyExistsError,
     ServerNotFoundError,
@@ -84,6 +96,7 @@ from mc_server_dashboard_api.servers.domain.server_properties import (
     new_rcon_password,
     new_server_properties,
     properties_fit,
+    read_values,
     reads_properties_as_utf8,
     remove_keys,
     same_properties,
@@ -142,6 +155,7 @@ _RETIRED_CONFIG_KEYS = frozenset({"backup_interval_hours"})
 # The errors :meth:`CreateServer._check_config` refuses a config value with.
 _CONFIG_REFUSALS = (
     RetiredConfigKeyError,
+    PlatformManagedKeyError,
     InvalidSnapshotIntervalError,
     InvalidMemoryLimitError,
     InvalidCpuAllocationError,
@@ -185,15 +199,20 @@ def _strip_system_jar_keys(config: dict[str, Any]) -> None:
         config.pop(key, None)
 
 
-def _reject_retired_config_keys(config: dict[str, Any]) -> None:
-    """Refuse a config that carries a retired platform key.
+def _reject_unsettable_config_keys(config: dict[str, Any]) -> None:
+    """Refuse a config that carries a retired platform key, or a ``server.properties``
+    key the platform manages.
 
-    Raises :class:`RetiredConfigKeyError` naming the first offending key.
+    Raises :class:`RetiredConfigKeyError` or :class:`PlatformManagedKeyError`, naming
+    the first offending key.
     """
 
     retired = sorted(_RETIRED_CONFIG_KEYS & config.keys())
     if retired:
         raise RetiredConfigKeyError(retired[0])
+    managed = sorted(PLATFORM_MANAGED_KEYS & config.keys())
+    if managed:
+        raise PlatformManagedKeyError(managed[0])
 
 
 def _changed_config_keys(current: dict[str, Any], incoming: dict[str, Any]) -> set[str]:
@@ -210,17 +229,68 @@ def _changed_config_keys(current: dict[str, Any], incoming: dict[str, Any]) -> s
 def properties_overrides(config: dict[str, Any]) -> dict[str, str]:
     """Extract the server.properties key-value pairs from a config dict.
 
-    Every key that is not reserved. Values are stringified because ``server.properties``
-    is a plain-text key=value file. A boolean is written ``true`` / ``false``, as every
-    server writes it back at its next start; ``str`` would write ``True``, which the
-    next rewrite would then see as changed for nothing.
+    Every key that is not reserved. Each value is text (``overrides_as_text``).
     """
 
     return {
-        key: ("true" if value else "false") if isinstance(value, bool) else str(value)
-        for key, value in config.items()
-        if key not in _RESERVED_CONFIG_KEYS
+        key: value for key, value in config.items() if key not in _RESERVED_CONFIG_KEYS
     }
+
+
+def _overrides_to_write(
+    held: dict[str, Any], config: dict[str, Any]
+) -> dict[str, str] | None:
+    """The overrides an edit from ``held``, the row's config, to ``config`` writes into
+    ``server.properties``, or ``None`` when it writes none.
+
+    They are written when the edit changes them, or when it sends the config the row
+    already holds, as the retry of a failed edit does (:class:`UpdateServer`). The
+    system-written JAR keys are left out of that comparison.
+    """
+
+    overrides = properties_overrides(config)
+    held, sent = dict(held), dict(config)
+    _strip_system_jar_keys(held)
+    _strip_system_jar_keys(sent)
+    if overrides != properties_overrides(held) or held == sent:
+        return overrides
+    return None
+
+
+def config_after_restore(
+    config: dict[str, Any], properties: bytes, *, mc_version: str
+) -> dict[str, Any]:
+    """``config`` with its overrides as ``properties``, the restored file, has them.
+
+    Each override takes the file's value, as a save stores one
+    (:func:`~..domain.config_bounds.overrides_as_text`), and one the file does not set
+    is dropped. So is one that cannot be stored: a value with a NUL or a lone
+    surrogate, and the longest ones while the config is past its cap. The other keys
+    stay. A key that only the file has is not taken: the file does not tell an override
+    from a line the server wrote.
+    """
+
+    values = read_values(properties, utf8=reads_properties_as_utf8(mc_version))
+    overrides = overrides_as_text(
+        {
+            key: values[key]
+            for key in properties_overrides(config)
+            if key in values and storable(values[key])
+        }
+    )
+    restored = {
+        key: overrides.get(key, value)
+        for key, value in config.items()
+        if key in overrides or key in _RESERVED_CONFIG_KEYS
+    }
+    for key in sorted(overrides, key=lambda key: len(overrides[key]), reverse=True):
+        try:
+            check_config_size(restored)
+            break
+        except ConfigTooLargeError:
+            _logger.warning("a restored override does not fit the config: %r", key[:64])
+            del restored[key]
+    return restored
 
 
 def _parse_server_type(value: str) -> ServerType:
@@ -251,10 +321,10 @@ class CreateServer:
     again.
 
     The row is added with ``creation_incomplete`` set, and the creation ends, clearing
-    it, once the last write of the working set has returned: the seed's, or
-    ``populate``'s when one is given. A creation that fails, is cancelled or dies before
-    then leaves it set, and :class:`StartServer` refuses the row, since its working set
-    is only what was written.
+    it, once its last step has returned: the seed, or ``populate`` and
+    ``add_plugin_rows`` when they are given. A creation that fails, is cancelled or dies
+    before then leaves it set, and :class:`StartServer` refuses the row, since its
+    working set is only what was written, or holds jars that no plugin row describes.
 
     The server's **lifecycle lock** is held from before the row commits until the last
     create-time write. Each seed write publishes on its own, so a start admitted in
@@ -263,9 +333,8 @@ class CreateServer:
     hold it; a start racing the creation waits for it and then hydrates the whole seed,
     or is refused ``server_busy`` once its acquire budget runs out. ``populate`` writes
     more of the working set inside the same hold after the seed: import and modpack
-    creation publish theirs there. ``after_creation`` is create-time work that is not
-    the working set, run inside the same hold once the creation has ended: both pass the
-    creation of the plugin rows, whose failure leaves the server startable. The held
+    creation publish theirs there. ``add_plugin_rows`` then gives the jars among
+    it their rows, inside the same hold. The held
     lock is confirmed before the row's commit and before each seed write. A loss before
     the commit raises :class:`LifecycleLockLostError` with no row created; a loss before
     a seed write is the seed failure above, as the row already stands.
@@ -325,7 +394,7 @@ class CreateServer:
         drop_refused_config: bool = False,
         schedules: Sequence[Schedule] = (),
         populate: Callable[[Server, HeldLifecycleLock], Awaitable[None]] | None = None,
-        after_creation: Callable[[Server, HeldLifecycleLock], Awaitable[Server]]
+        add_plugin_rows: Callable[[Server, HeldLifecycleLock], Awaitable[Server]]
         | None = None,
     ) -> Server:
         # The name is refused before any other check, as an update refuses it first.
@@ -437,9 +506,9 @@ class CreateServer:
                 )
                 if populate is not None:
                     await populate(server, lock)
+                if add_plugin_rows is not None:
+                    server = await add_plugin_rows(server, lock)
                 await self._end_creation(server)
-                if after_creation is not None:
-                    server = await after_creation(server, lock)
             except WorkingSetSeedFailedError as exc:
                 if await self._row_gone(server.id):
                     raise WorkingSetSeedFailedError(
@@ -452,13 +521,14 @@ class CreateServer:
         """Refuse a ``config`` value this deployment does not take, before the row.
 
         Each check raises one of :data:`_CONFIG_REFUSALS`, which create answers with
-        422, and reads one key alone: a retired platform key; a snapshot-interval
-        override of a bad shape, or under the floor or over the maximum; a memory limit
-        and a CPU allocation of a bad shape or out of range, the memory ceiling the
-        operator-configurable max. Host capacity is not checked here.
+        422, and reads one key alone: a retired platform key; a key the platform
+        manages; a snapshot-interval override of a bad shape, or under the floor or over
+        the maximum; a memory limit and a CPU allocation of a bad shape or out of range,
+        the memory ceiling the operator-configurable max. Host capacity is not checked
+        here.
         """
 
-        _reject_retired_config_keys(config)
+        _reject_unsettable_config_keys(config)
         override_from_config(config, floor=self.min_interval_seconds)
         memory_limit_from_config(config, ceiling_mb=self.max_memory_limit_mb)
         cpu_allocation_from_config(config)
@@ -504,7 +574,8 @@ class CreateServer:
     async def _end_creation(self, server: Server) -> None:
         """Clear the row's ``creation_incomplete``: its working set is whole.
 
-        Runs once the last write of the working set has returned. There is no
+        Runs once the last write of the working set, and the plugin rows of an import or
+        a modpack, are done. There is no
         ``ensure_held()`` before it, or between its attempts: it writes nothing a start
         hydrates, and every write it vouches for is done. Were the lock lost by now, a
         start taking it would read the flag still set and be refused, which loses
@@ -683,10 +754,10 @@ class BedrockJoinability:
     """Whether a server's Bedrock response fields may be surfaced.
 
     ``ServerResponse.bedrock_address`` / ``bedrock_port`` need, besides a port and the
-    deployment's Bedrock gate, at least one *enabled* Geyser copy: a disabled Geyser is
-    not listening on its RakNet port, so the address would be a join target nothing
-    answers. The ``has_enabled_geyser`` predicate is the one the Bedrock tunnel dispatch
-    asks (``BedrockTunnelSyncer``), so the two do not drift.
+    deployment's Bedrock gate, a Geyser copy the server loads: any other does not listen
+    on its RakNet port, so the address would be a join target nothing answers. The
+    ``has_enabled_geyser`` predicate is the one the Bedrock tunnel dispatch asks
+    (``BedrockTunnelSyncer``), so the two do not drift.
 
     :meth:`for_servers` is the batched form for the servers list endpoint, so listing
     does not add one plugin query per server.
@@ -789,6 +860,12 @@ class UpdateServer:
     DB commit, so a commit failure, such as a unique-violation race, does not leave the
     file and row out of step.
 
+    ``expected_config`` is the config the caller's ``config`` started from. When the row
+    holds another one by now, and not the one asked for either, the edit is refused
+    (:class:`ServerConfigChangedError`) rather than undo the edit that made it so. The
+    system-written JAR keys are left out of the comparison. ``None``: the config is
+    replaced whatever it holds.
+
     The file is read before the commit too, and an edit whose rewrite would leave it
     past 4 MiB, as written or once the next start has written its seed over it, is
     :class:`FileTooLargeError`, with nothing committed (:meth:`_check_properties`).
@@ -807,6 +884,14 @@ class UpdateServer:
     other exception: the row no longer names it, so its line stays in the file until it
     is removed there, which the files API allows for a key the platform does not manage.
     An edit allowed on a server that is not quiescent leaves the file to a later one.
+
+    An edit that writes overrides first finishes the steps an interrupted restore or
+    plugin change left (``finish``): a restored file whose values the row does not hold
+    yet would lose them to the row's. The overrides then follow that file, so an
+    ``expected_config`` from before the restore is refused as above. A step that fails
+    is refused with nothing changed (:func:`~.unfinished.finish_owed_steps`). Any other
+    edit, such as one of the memory limit, leaves the file's overrides alone, and the
+    steps to a later operation.
 
     A **config-overrides** edit on a server whose ``server.properties`` is absent seeds
     the whole platform half before applying the overrides, as a restore does, so the
@@ -830,6 +915,10 @@ class UpdateServer:
     # Fills in ``rcon.password`` when the platform half is seeded from scratch, injected
     # so tests are deterministic.
     token_generator: Callable[[], str] = field(default=new_rcon_password)
+    # Runs the steps an interrupted restore or plugin change left
+    # (``RestoreBackup.finish``). ``None`` only at the call sites (unit tests) with no
+    # restore.
+    finish: FinishOwedSteps | None = None
 
     async def __call__(
         self,
@@ -838,6 +927,7 @@ class UpdateServer:
         server_id: ServerId,
         name: str | None = None,
         config: dict[str, Any] | None = None,
+        expected_config: dict[str, Any] | None = None,
         game_port: int | None = None,
         slug: str | None = None,
         authorize: Callable[[str], Awaitable[bool]],
@@ -855,7 +945,7 @@ class UpdateServer:
             # the JAR keys, which only a start writes and an export leaves out, so a
             # config create takes is one this takes too. It comes first, as on create.
             check_config_size(config)
-            _reject_retired_config_keys(config)
+            _reject_unsettable_config_keys(config)
             # Each raises on a bad value, before any write. Range only: host capacity is
             # not checked here.
             override_from_config(config, floor=self.min_interval_seconds)
@@ -876,6 +966,10 @@ class UpdateServer:
         # caller without it.
         if not await authorize(_SERVER_UPDATE_PERMISSION):
             raise PermissionDeniedError(_SERVER_UPDATE_PERMISSION)
+        if config is not None and _overrides_to_write(found.config, config) is not None:
+            await finish_first(
+                self.uow, self.finish, community_id=community_id, server_id=server_id
+            )
         # Held from the at-rest check to the server.properties rewrite, so a start
         # cannot flip desired=running in between.
         async with self.lifecycle_lock.hold(server_id) as lock:
@@ -895,6 +989,12 @@ class UpdateServer:
                     if config is None
                     else _changed_config_keys(server.config, config)
                 )
+                if expected_config is not None and changed_keys:
+                    held, read = dict(server.config), dict(expected_config)
+                    _strip_system_jar_keys(held)
+                    _strip_system_jar_keys(read)
+                    if held != read:
+                        raise ServerConfigChangedError(str(server_id.value))
                 # A slug rename is safe while running: routing is consulted only at join
                 # time (RELAY.md Section 4).
                 safe_only = (
@@ -906,6 +1006,13 @@ class UpdateServer:
                 # still in flight would publish over.
                 if not safe_only and not server.is_quiescent():
                     raise server.not_quiescent_error(ServerNotStoppedError)
+                overrides = (
+                    None
+                    if config is None
+                    else _overrides_to_write(server.config, config)
+                )
+                if overrides is not None:
+                    await refuse_owed_steps(self.uow, server)
                 if new_name is not None and new_name != server.name:
                     clash = await self.uow.servers.get_by_community_and_name(
                         community_id, new_name
@@ -913,16 +1020,10 @@ class UpdateServer:
                     if clash is not None and clash.id != server_id:
                         raise ServerNameAlreadyExistsError(new_name.value)
                     server.name = new_name
-                overrides: dict[str, str] | None = None
                 removed_overrides: AbstractSet[str] = frozenset()
                 if config is not None:
                     old_overrides = properties_overrides(server.config)
                     new_overrides = properties_overrides(config)
-                    # Written when this edit changes them, or when it sends the config
-                    # the row already holds, as the retry of a failed edit does (class
-                    # docstring).
-                    if new_overrides != old_overrides or not changed_keys:
-                        overrides = new_overrides
                     # Overrides this edit drops leave the file too. The row keeps no
                     # trace of them, so only this request can say their lines go.
                     removed_overrides = old_overrides.keys() - new_overrides.keys()

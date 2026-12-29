@@ -99,7 +99,7 @@ class PlayerResponse(BaseModel):
 
 
 class GroupResponse(BaseModel):
-    """Public view of a player group (issue #276)."""
+    """Public view of a player group."""
 
     id: str
     community_id: str

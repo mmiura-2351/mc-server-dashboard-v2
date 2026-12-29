@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // Pinned to jsdom: getByLabelText("Current password") is unambiguous under
-// jsdom but matches both the input and the show/hide toggle under happy-dom
-// (issue #1751).
+// jsdom but matches both the input and the show/hide toggle under happy-dom.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   fireEvent,
@@ -66,7 +65,6 @@ beforeEach(() => {
   mockApi.put.mockReset();
   mockApi.delete.mockReset();
   mockLogout.mockReset();
-  // Default: /users/me then /communities.
   mockApi.get.mockImplementation((path: string) => {
     if (path === "/api/users/me") return Promise.resolve(me);
     if (path === "/api/communities")
@@ -186,6 +184,59 @@ describe("AccountPage profile", () => {
   });
 });
 
+describe("AccountPage field errors", () => {
+  it("announces an empty field's error and ties it to the field (#5873)", async () => {
+    renderPage();
+    await waitForLoaded();
+
+    const username = screen.getByLabelText(t("account.profile.username"));
+    expect(username).toBeRequired();
+    expect(username).not.toHaveAttribute("aria-invalid");
+    fireEvent.change(username, { target: { value: " " } });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("account.profile.save") }),
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      t("common.fieldError.required"),
+    );
+    expect(username).toBeInvalid();
+    expect(username).toHaveAccessibleDescription(
+      t("common.fieldError.required"),
+    );
+    // The label wraps the error, which must not join the name.
+    expect(username).toHaveAccessibleName(t("account.profile.username"));
+    expect(screen.getByLabelText(t("account.profile.email"))).toBeValid();
+  });
+
+  it("announces a refusal and ties it to the field it is about (#5873)", async () => {
+    mockApi.put.mockRejectedValue(
+      new ApiError(401, { reason: "invalid_credentials" }),
+    );
+    renderPage();
+    await waitForLoaded();
+
+    const current = screen.getByLabelText(t("account.password.current"));
+    const next = screen.getByLabelText(t("account.password.new"));
+    const confirm = screen.getByLabelText(t("account.password.confirm"));
+    fireEvent.change(current, { target: { value: "wrong" } });
+    fireEvent.change(next, { target: { value: "NewPass123!" } });
+    fireEvent.change(confirm, { target: { value: "NewPass123!" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("account.password.change") }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      t("account.error.invalid_credentials"),
+    );
+    expect(current).toBeInvalid();
+    expect(current).toHaveAccessibleDescription(
+      t("account.error.invalid_credentials"),
+    );
+    expect(next).toBeValid();
+  });
+});
+
 describe("AccountPage password", () => {
   it("blocks submission when the new passwords do not match", async () => {
     renderPage();
@@ -287,11 +338,10 @@ describe("AccountPage password", () => {
     ).toBeInTheDocument();
   });
 
-  // Password managers match a saved credential to a change-password form by
-  // its username field, and save a generated password against it, so the form
-  // carries the signed-in username in a field that is present but out of
-  // sight, out of the tab order and out of the accessibility tree (#4093,
-  // #4094).
+  // Password managers match a saved credential to a change-password form by its
+  // username field, and save a generated password against it, so the form
+  // carries the signed-in username in a field that is present but out of sight,
+  // out of the tab order and out of the accessibility tree.
   it("carries the signed-in username in a hidden read-only field of the password form", async () => {
     renderPage();
     await waitForLoaded();
@@ -310,8 +360,8 @@ describe("AccountPage password", () => {
     expect(username).toHaveClass("visually-hidden");
   });
 
-  // A script's form.submit() fires no submit event, so a GET form would put
-  // the named credentials in the URL (#4180).
+  // A script's form.submit() fires no submit event, so a GET form would put the
+  // named credentials in the URL.
   it("posts the change-password form", async () => {
     renderPage();
     await waitForLoaded();
@@ -375,7 +425,6 @@ describe("AccountPage deletion", () => {
     });
     expect(confirmButton).toBeDisabled();
 
-    // Both gates satisfied enables the destructive button.
     fireEvent.change(screen.getByLabelText(t("account.delete.password")), {
       target: { value: "MyPass123!" },
     });
@@ -392,7 +441,7 @@ describe("AccountPage deletion", () => {
   });
 
   // The delete dialog's password field sits in a form with the signed-in
-  // username, for password managers to offer the saved credential (#4121).
+  // username, for password managers to offer the saved credential.
   it("carries the signed-in username in the delete dialog's password form", async () => {
     renderPage();
     await waitForLoaded();
@@ -480,6 +529,17 @@ describe("AccountPage deletion", () => {
 });
 
 describe("AccountPage logout", () => {
+  it("sends one logout for a double click (#5631)", async () => {
+    mockLogout.mockReturnValue(new Promise(() => {}));
+    renderPage();
+    await waitForLoaded();
+
+    const button = screen.getByRole("button", { name: t("account.signOut") });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(mockLogout).toHaveBeenCalledTimes(1);
+  });
+
   it("logs out via the session layer", async () => {
     renderPage();
     await waitForLoaded();

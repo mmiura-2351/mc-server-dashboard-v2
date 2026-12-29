@@ -137,7 +137,6 @@ from mc_server_dashboard_api.fleet.domain.real_time_events import RealTimeEvents
 from mc_server_dashboard_api.fleet.domain.registry import WorkerRegistry
 from mc_server_dashboard_api.http_problem import ProblemException, problem
 from mc_server_dashboard_api.identity.adapters.client_ip import (
-    forwarded_for_header,
     resolve_client_ip,
 )
 from mc_server_dashboard_api.identity.adapters.clock import SystemClock
@@ -1042,11 +1041,14 @@ def get_change_password(request: Request) -> ChangePassword:
 
     settings = get_settings(request)
     session_factory = create_session_factory(get_engine(request))
+    clock = SystemClock()
     return ChangePassword(
         uow=SqlAlchemyUnitOfWork(session_factory),
         hasher=_build_password_hasher(settings.auth.password),
-        clock=SystemClock(),
+        clock=clock,
         policy=_build_password_policy(settings.auth.password),
+        tokens=_build_token_service(settings.auth.token, clock),
+        refresh_ttl=dt.timedelta(seconds=settings.auth.token.refresh_ttl_seconds),
     )
 
 
@@ -1204,7 +1206,8 @@ def get_client_ip(request: Request) -> str | None:
     peer_ip = request.client.host if request.client is not None else None
     return resolve_client_ip(
         peer_ip=peer_ip,
-        forwarded_for=forwarded_for_header(request.headers),
+        # Every header line, in order: the right-most untrusted hop counts.
+        forwarded_for=",".join(request.headers.getlist("x-forwarded-for")),
         trust_forwarded_headers=proxy.trust_forwarded_headers,
         trusted_proxies=proxy.trusted_proxies,
     )
@@ -1973,7 +1976,7 @@ def get_bedrock_joinability(request: Request) -> BedrockJoinability:
 
     Used by the servers response builders to decide whether
     ``bedrock_address``/``bedrock_port`` should be surfaced: only when the server
-    also carries an enabled Geyser copy, not merely an allocated port.
+    also loads a Geyser copy, not merely an allocated port.
     """
 
     session_factory = create_session_factory(get_engine(request))
@@ -1995,6 +1998,7 @@ def get_enabled_backup_schedules(connection: HTTPConnection) -> EnabledBackupSch
 def get_update_server(
     request: Request,
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
+    restore_backup: Annotated[RestoreBackup, Depends(get_restore_backup)],
 ) -> UpdateServer:
     """Assemble the :class:`UpdateServer` use case (server:update).
 
@@ -2020,6 +2024,7 @@ def get_update_server(
         lifecycle_lock=get_lifecycle_lock(request),
         max_memory_limit_mb=settings.memory_limit.max_mb,
         public_base_url=settings.server.public_base_url or "",
+        finish=restore_backup.finish,
     )
 
 
@@ -2322,6 +2327,7 @@ def get_start_server(
     ensure_jar: Annotated[EnsureJar, Depends(get_ensure_jar)],
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
+    restore_backup: Annotated[RestoreBackup, Depends(get_restore_backup)],
 ) -> StartServer:
     """Assemble the :class:`StartServer` use case (server:start).
 
@@ -2348,6 +2354,7 @@ def get_start_server(
         nothing_held=request.app.state.nothing_held,
         audit=recorder,
         max_memory_limit_mb=get_settings(request).memory_limit.max_mb,
+        finish_restore=restore_backup.finish,
     )
 
 
@@ -2577,25 +2584,33 @@ def get_download_file(
 def get_export_server(
     request: Request,
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
+    restore_backup: Annotated[RestoreBackup, Depends(get_restore_backup)],
 ) -> ExportServer:
     """Assemble the :class:`ExportServer` use case (file:read).
 
     Binds the file seam to Storage (the export source is the authoritative working
     set) and the clock seam so ``export_metadata.json``'s ``exported_at`` comes
-    from the time Port, never a direct wall-clock read.
+    from the time Port, never a direct wall-clock read. The plugin cache, ``None``
+    unless the storage backend is ``object``, holds the client-only mods' jars.
     """
 
     session_factory = create_session_factory(get_engine(request))
+    cache: PluginCacheStore | None = getattr(
+        request.app.state, "plugin_cache_store", None
+    )
     return ExportServer(
         uow=ServersUnitOfWork(session_factory),
         clock=ServersSystemClock(),
         file_store=file_store,
+        cache=cache,
+        finish=restore_backup.finish,
     )
 
 
 def get_resolve_server_export(
     request: Request,
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
+    restore_backup: Annotated[RestoreBackup, Depends(get_restore_backup)],
 ) -> ResolveServerExport:
     """Assemble the :class:`ResolveServerExport` use case (grant mint).
 
@@ -2603,10 +2618,15 @@ def get_resolve_server_export(
     """
 
     session_factory = create_session_factory(get_engine(request))
+    cache: PluginCacheStore | None = getattr(
+        request.app.state, "plugin_cache_store", None
+    )
     return ResolveServerExport(
         uow=ServersUnitOfWork(session_factory),
         clock=ServersSystemClock(),
         file_store=file_store,
+        cache=cache,
+        finish=restore_backup.finish,
     )
 
 
@@ -2638,6 +2658,7 @@ def get_import_server(
         calculator=CronsimNextRunCalculator(),
         bedrock_port_range=_bedrock_port_range(request),
         cache=cache,
+        facts=request.app.state.plugin_facts,
     )
 
 
@@ -2874,6 +2895,7 @@ def get_restore_backup(
         clock=ServersSystemClock(),
         bedrock_port_range=_bedrock_port_range(request),
         public_base_url=get_settings(request).server.public_base_url or "",
+        facts=request.app.state.plugin_facts,
     )
 
 
@@ -2908,7 +2930,6 @@ def _prune_scheduled_backups(
         uow=ServersUnitOfWork(session_factory),
         backup_store=backup_store,
         audit=get_audit_recorder(request),
-        clock=ServersSystemClock(),
         lifecycle_lock=get_lifecycle_lock(request),
     )
 
@@ -3023,6 +3044,7 @@ def get_install_plugin(
     request: Request,
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
     cache: Annotated[PluginCacheStore, Depends(get_plugin_cache_store)],
+    restore_backup: Annotated[RestoreBackup, Depends(get_restore_backup)],
 ) -> InstallPlugin:
     """Assemble the :class:`InstallPlugin` use case (plugin:manage)."""
 
@@ -3033,6 +3055,7 @@ def get_install_plugin(
         cache=cache,
         clock=ServersSystemClock(),
         lifecycle_lock=get_lifecycle_lock(request),
+        finish=restore_backup.finish,
         bedrock_port_range=_bedrock_port_range(request),
     )
 
@@ -3040,6 +3063,7 @@ def get_install_plugin(
 def get_remove_plugin(
     request: Request,
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
+    restore_backup: Annotated[RestoreBackup, Depends(get_restore_backup)],
 ) -> RemovePlugin:
     """Assemble the :class:`RemovePlugin` use case (plugin:manage)."""
 
@@ -3049,6 +3073,7 @@ def get_remove_plugin(
         file_store=file_store,
         clock=ServersSystemClock(),
         lifecycle_lock=get_lifecycle_lock(request),
+        finish=restore_backup.finish,
     )
 
 
@@ -3056,6 +3081,7 @@ def get_toggle_plugin(
     request: Request,
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
     cache: Annotated[PluginCacheStore, Depends(get_plugin_cache_store)],
+    restore_backup: Annotated[RestoreBackup, Depends(get_restore_backup)],
 ) -> TogglePlugin:
     """Assemble the :class:`TogglePlugin` use case (plugin:manage)."""
 
@@ -3066,6 +3092,8 @@ def get_toggle_plugin(
         cache=cache,
         clock=ServersSystemClock(),
         lifecycle_lock=get_lifecycle_lock(request),
+        finish=restore_backup.finish,
+        bedrock_port_range=_bedrock_port_range(request),
     )
 
 
@@ -3073,6 +3101,7 @@ def get_set_plugin_side(
     request: Request,
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
     cache: Annotated[PluginCacheStore, Depends(get_plugin_cache_store)],
+    restore_backup: Annotated[RestoreBackup, Depends(get_restore_backup)],
 ) -> SetPluginSide:
     """Assemble the :class:`SetPluginSide` use case (plugin:manage)."""
 
@@ -3083,6 +3112,8 @@ def get_set_plugin_side(
         cache=cache,
         clock=ServersSystemClock(),
         lifecycle_lock=get_lifecycle_lock(request),
+        finish=restore_backup.finish,
+        bedrock_port_range=_bedrock_port_range(request),
     )
 
 
@@ -3111,7 +3142,7 @@ def get_catalog_provider() -> CatalogProvider:
 
     A router over Modrinth (the default catalog) and GeyserMC's download API,
     which serves the Floodgate-Spigot build Modrinth lacks. Every
-    project except ``floodgate`` resolves from Modrinth. Stateless
+    project except ``geysermc-floodgate`` resolves from Modrinth. Stateless
     adapters; each request creates a fresh httpx2 client per call.
     """
 
@@ -3179,6 +3210,7 @@ def get_install_from_catalog(
     catalog: Annotated[CatalogProvider, Depends(get_catalog_provider)],
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
     cache: Annotated[PluginCacheStore, Depends(get_plugin_cache_store)],
+    restore_backup: Annotated[RestoreBackup, Depends(get_restore_backup)],
 ) -> InstallFromCatalog:
     """Assemble :class:`InstallFromCatalog` (plugin:manage)."""
 
@@ -3190,6 +3222,7 @@ def get_install_from_catalog(
         cache=cache,
         clock=ServersSystemClock(),
         lifecycle_lock=get_lifecycle_lock(request),
+        finish=restore_backup.finish,
         bedrock_port_range=_bedrock_port_range(request),
     )
 
@@ -3221,6 +3254,7 @@ def get_apply_plugin_resolution(
         uow=ServersUnitOfWork(session_factory),
         catalog=catalog,
         install_from_catalog=install_from_catalog,
+        finish=install_from_catalog.finish,
     )
 
 
@@ -3335,6 +3369,7 @@ def get_update_plugin(
     catalog: Annotated[CatalogProvider, Depends(get_catalog_provider)],
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
     cache: Annotated[PluginCacheStore, Depends(get_plugin_cache_store)],
+    restore_backup: Annotated[RestoreBackup, Depends(get_restore_backup)],
 ) -> UpdatePlugin:
     """Assemble :class:`UpdatePlugin` (plugin:manage)."""
 
@@ -3346,6 +3381,7 @@ def get_update_plugin(
         cache=cache,
         clock=ServersSystemClock(),
         lifecycle_lock=get_lifecycle_lock(request),
+        finish=restore_backup.finish,
     )
 
 

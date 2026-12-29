@@ -27,10 +27,16 @@ from mc_server_dashboard_api.servers.application.plugin_manifest import (
 from mc_server_dashboard_api.servers.application.plugins import (
     allocate_bedrock_port_if_geyser,
     holds_jar,
+    owing_files,
     reconciled,
     refuse_what_is_in_the_way,
     undo_on_failure,
     withdraw_install,
+)
+from mc_server_dashboard_api.servers.application.unfinished import (
+    FinishOwedSteps,
+    finish_first,
+    refuse_owed_steps,
 )
 from mc_server_dashboard_api.servers.domain.catalog_provider import (
     CatalogDependency,
@@ -69,6 +75,7 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     PluginSide,
     PluginSource,
     ServerPlugin,
+    before_change,
     content_dir_for_server_type,
     current_working_set_path,
     is_valid_plugin_filename,
@@ -270,9 +277,16 @@ async def _resolve_sha512_content(
     """Resolve a file whose published integrity hash is SHA-512 (Modrinth).
 
     If a prior install recorded this version's published SHA-512 against a cached
-    SHA-256 whose blob still exists, the bytes are served from the cache and the
-    HTTP download is skipped. With ``rewrite`` the blob is written either way,
+    SHA-256 whose blob still exists and has that SHA-512, the bytes are served from
+    the cache and the HTTP download is skipped. A blob with another SHA-512 is a
+    cache miss: the row may be any community's, and the blob may have been corrupted
+    in object storage since it was cached. The download is then written over any
+    blob cached under its key. With ``rewrite`` the blob is written either way,
     which restarts its store time.
+
+    The published SHA-512 must be the catalog's own word. One a user sends is no
+    proof that they may read the jar, which another community may have uploaded:
+    :func:`_download_sha512_content` takes such a file.
     """
 
     if not file.sha512:
@@ -283,16 +297,26 @@ async def _resolve_sha512_content(
     if cached_sha256 is not None:
         cached = await _read_cached(cache, cached_sha256)
         if cached is not None:
-            # The blob may have been corrupted or tampered with in object storage
-            # since it was cached.
             cached_hash = (await asyncio.to_thread(hashlib.sha512, cached)).hexdigest()
-            if cached_hash != file.sha512:
-                raise CatalogChecksumMismatchError(
-                    f"cached blob {cached_sha256} failed SHA-512 re-verification"
-                )
-            if rewrite:
-                await ingest_into_cache(cache, cached, rewrite=True)
-            return cached, cached_sha256
+            if cached_hash == file.sha512:
+                if rewrite:
+                    await ingest_into_cache(cache, cached, rewrite=True)
+                return cached, cached_sha256
+            rewrite = True
+
+    return await _download_sha512_content(
+        catalog=catalog, cache=cache, file=file, rewrite=rewrite
+    )
+
+
+async def _download_sha512_content(
+    *,
+    catalog: CatalogProvider,
+    cache: PluginCacheStore,
+    file: CatalogFile,
+    rewrite: bool,
+) -> tuple[bytes, str]:
+    """Download ``file``, check its SHA-512 and store it in the cache."""
 
     content = await catalog.download_file(file.url)
     computed_hash = (await asyncio.to_thread(hashlib.sha512, content)).hexdigest()
@@ -374,6 +398,7 @@ class InstallFromCatalog:
     clock: Clock
     lifecycle_lock: LifecycleLock = NullLifecycleLock()
     bedrock_port_range: PortRange | None = None
+    finish: FinishOwedSteps | None = None
 
     async def __call__(
         self,
@@ -384,7 +409,13 @@ class InstallFromCatalog:
         version_id: str,
         installed_by: uuid.UUID | None = None,
         refuse_installed_mod_id: bool = False,
+        on_server: bool = False,
+        on_player: bool = False,
     ) -> ServerPlugin:
+        await finish_first(
+            self.uow, self.finish, community_id=community_id, server_id=server_id
+        )
+
         # Phase 1: Read server metadata (no lock needed).
         async with self.uow:
             server = await _load(self.uow, community_id, server_id)
@@ -436,6 +467,15 @@ class InstallFromCatalog:
             side: PluginSide = "server"
         else:
             side = side_from_modrinth(project.client_side, project.server_side)
+        # For Resolve's apply only: a dependency of a plugin on the server has to be
+        # on the server too. So has a jar whose manifest says it is for clients only:
+        # Fabric Loader does not load it there, but does not start without it either.
+        # The loader makes no difference between a server and a player's machine, so
+        # the same goes for a dependency of a plugin that players load.
+        if (on_server and side == "client") or (
+            on_player and side == "server" and server.server_type != ServerType.PAPER
+        ):
+            side = "both"
 
         catalog_dependencies = await capture_catalog_dependencies(self.catalog, version)
 
@@ -446,6 +486,7 @@ class InstallFromCatalog:
                 server = await _load(self.uow, community_id, server_id)
                 if not server.is_quiescent():
                     raise server.not_quiescent_error(ServerFilesUnsettledError)
+                await refuse_owed_steps(self.uow, server)
 
                 self.file_store.validate_rel_path(rel_path)
 
@@ -514,12 +555,17 @@ class InstallFromCatalog:
                     updated_at=now,
                     mod_identifier=manifest.mod_identifier or None,
                     provides=manifest.provides,
+                    aliases=manifest.aliases,
                     provided_versions=manifest.provided_versions,
                     dependencies=manifest.dependencies,
                     mc_versions=manifest.mc_versions,
                     side=side,
+                    mod_sides=manifest.mod_sides,
+                    manifest_parser=manifest.parser,
                     catalog_dependencies=catalog_dependencies,
                 )
+                if working_set_present(enabled=True, side=side):
+                    plugin.previous = before_change(plugin, None)
                 bedrock_port = server.bedrock_port
                 await self.uow.plugins.add(plugin)
                 # A Geyser install allocates the server's public UDP port in the
@@ -541,23 +587,26 @@ class InstallFromCatalog:
                 # working-set jar with no row, and a failed write takes the row
                 # back out unless the jar landed.
                 if working_set_present(enabled=True, side=side):
-                    async with undo_on_failure(
-                        self.uow,
-                        lambda: withdraw_install(
+                    async with (
+                        owing_files(self.uow, plugin),
+                        undo_on_failure(
                             self.uow,
-                            server=server,
-                            plugin_id=plugin.id,
-                            bedrock_port=bedrock_port,
-                            now=now,
-                        ),
-                        landed=lambda: holds_jar(
-                            self.file_store,
-                            community_id=community_id,
+                            lambda: withdraw_install(
+                                self.uow,
+                                server=server,
+                                plugin_id=plugin.id,
+                                bedrock_port=bedrock_port,
+                                now=now,
+                            ),
+                            landed=lambda: holds_jar(
+                                self.file_store,
+                                community_id=community_id,
+                                server_id=server_id,
+                                rel_path=rel_path,
+                                sha256=sha256,
+                            ),
                             server_id=server_id,
-                            rel_path=rel_path,
-                            sha256=sha256,
                         ),
-                        server_id=server_id,
                     ):
                         # ``<content dir>/<filename>``: one level deep, under a
                         # name ``_catalog_filename`` bounds to 246 bytes, so the
@@ -568,6 +617,7 @@ class InstallFromCatalog:
                             server_id=server_id,
                             rel_path=rel_path,
                             content=content,
+                            keep_version=False,
                         )
                 return plugin
 
@@ -740,6 +790,7 @@ class UpdatePlugin:
     cache: PluginCacheStore
     clock: Clock
     lifecycle_lock: LifecycleLock = NullLifecycleLock()
+    finish: FinishOwedSteps | None = None
 
     async def __call__(
         self,
@@ -749,6 +800,10 @@ class UpdatePlugin:
         plugin_id: PluginId,
         version_id: str,
     ) -> ServerPlugin:
+        await finish_first(
+            self.uow, self.finish, community_id=community_id, server_id=server_id
+        )
+
         # Phase 1: Read server + plugin metadata (no lock).
         async with self.uow:
             server = await _load(self.uow, community_id, server_id)
@@ -804,18 +859,26 @@ class UpdatePlugin:
         # working-set path follows the plugin's (enabled, side) state: a disabled
         # server/both jar lives at the .disabled path, a client jar has no file.
         new_clean_path = f"{content_dir}/{safe_filename}"
-        old_clean_path = strip_disabled_suffix(plugin.rel_path)
-        old_path = current_working_set_path(plugin)
-        new_path = working_set_path(
-            clean_path=new_clean_path, enabled=plugin.enabled, side=plugin.side
-        )
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
                 server = await _load(self.uow, community_id, server_id)
                 if not server.is_quiescent():
                     raise server.not_quiescent_error(ServerFilesUnsettledError)
+                await refuse_owed_steps(self.uow, server)
 
                 self.file_store.validate_rel_path(new_clean_path)
+
+                # Read again: it may have been removed, toggled or moved to another
+                # side during the download.
+                plugin = await self.uow.plugins.get_by_id(server_id, plugin_id)
+                if plugin is None:
+                    raise PluginNotFoundError(str(plugin_id.value))
+                old_row = plugin
+                old_clean_path = strip_disabled_suffix(plugin.rel_path)
+                old_path = current_working_set_path(plugin)
+                new_path = working_set_path(
+                    clean_path=new_clean_path, enabled=plugin.enabled, side=plugin.side
+                )
 
                 if new_path is not None and new_path != old_path:
                     existing = await self.uow.plugins.get_by_rel_path(
@@ -860,12 +923,17 @@ class UpdatePlugin:
                     updated_at=now,
                     mod_identifier=manifest.mod_identifier or None,
                     provides=manifest.provides,
+                    aliases=manifest.aliases,
                     provided_versions=manifest.provided_versions,
                     dependencies=manifest.dependencies,
                     mc_versions=manifest.mc_versions,
                     side=plugin.side,
+                    mod_sides=manifest.mod_sides,
+                    manifest_parser=manifest.parser,
                     catalog_dependencies=catalog_dependencies,
                 )
+                if new_path is not None:
+                    updated_plugin.previous = before_change(updated_plugin, old_row)
                 await self.uow.plugins.update(updated_plugin)
                 # As in InstallFromCatalog.
                 await lock.ensure_held()
@@ -876,55 +944,58 @@ class UpdatePlugin:
                 # write fails: the old file is still in place then. A write that
                 # landed keeps the new version, and its old file goes as on
                 # success. A client-only jar has no working-set file.
-                if new_path is not None:
-                    async with undo_on_failure(
-                        self.uow,
-                        lambda: self.uow.plugins.update(plugin),
-                        landed=lambda: holds_jar(
-                            self.file_store,
-                            community_id=community_id,
-                            server_id=server_id,
-                            rel_path=new_path,
-                            sha256=sha256,
-                        ),
-                        server_id=server_id,
-                    ):
-                        # ``<content dir>/<filename>``, ``.disabled`` or not: one
-                        # level deep, under a name ``_catalog_filename`` bounds
-                        # to 246 bytes, so the member-name rule admits it, and
-                        # this write does not ask it.
-                        await self.file_store.write_file(
-                            community_id=community_id,
-                            server_id=server_id,
-                            rel_path=new_path,
-                            content=content,
-                        )
-                # A failed delete of the old file puts the row back on its old
-                # version too, in a block of its own, as it reads back its own
-                # step: the old file gone. The new file stays beside the old one,
-                # and a repeat writes it again and deletes the old one.
-                if old_path is not None and old_path != new_path:
-                    async with undo_on_failure(
-                        self.uow,
-                        lambda: self.uow.plugins.update(plugin),
-                        landed=lambda: reconciled(
-                            self.file_store,
-                            community_id=community_id,
-                            server_id=server_id,
-                            clean_path=old_clean_path,
-                            current_path=old_path,
-                            desired_path=None,
-                        ),
-                        server_id=server_id,
-                    ):
-                        try:
-                            await self.file_store.delete_file(
+                async with owing_files(self.uow, updated_plugin):
+                    if new_path is not None:
+                        async with undo_on_failure(
+                            self.uow,
+                            lambda: self.uow.plugins.update(old_row),
+                            landed=lambda: holds_jar(
+                                self.file_store,
                                 community_id=community_id,
                                 server_id=server_id,
-                                rel_path=old_path,
+                                rel_path=new_path,
+                                sha256=sha256,
+                            ),
+                            server_id=server_id,
+                        ):
+                            # ``<content dir>/<filename>``, ``.disabled`` or not: one
+                            # level deep, under a name ``_catalog_filename`` bounds
+                            # to 246 bytes, so the member-name rule admits it, and
+                            # this write does not ask it.
+                            await self.file_store.write_file(
+                                community_id=community_id,
+                                server_id=server_id,
+                                rel_path=new_path,
+                                content=content,
+                                keep_version=False,
                             )
-                        except ServerFileNotFoundError:
-                            pass
+                    # A failed delete of the old file puts the row back on its old
+                    # version too, in a block of its own, as it reads back its own
+                    # step: the old file gone. The new file stays beside the old one,
+                    # and a repeat writes it again and deletes the old one.
+                    if old_path is not None and old_path != new_path:
+                        async with undo_on_failure(
+                            self.uow,
+                            lambda: self.uow.plugins.update(old_row),
+                            landed=lambda: reconciled(
+                                self.file_store,
+                                community_id=community_id,
+                                server_id=server_id,
+                                clean_path=old_clean_path,
+                                current_path=old_path,
+                                desired_path=None,
+                            ),
+                            server_id=server_id,
+                        ):
+                            try:
+                                await self.file_store.delete_file(
+                                    community_id=community_id,
+                                    server_id=server_id,
+                                    rel_path=old_path,
+                                    keep_version=False,
+                                )
+                            except ServerFileNotFoundError:
+                                pass
                 return updated_plugin
 
 

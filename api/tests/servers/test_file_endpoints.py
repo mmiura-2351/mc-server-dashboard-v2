@@ -14,9 +14,11 @@ import datetime as dt
 import errno
 import io
 import json
+import logging
 import os
 import random
 import tarfile
+import tempfile
 import uuid
 import zipfile
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -28,6 +30,7 @@ import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.types import Message
 
 from mc_server_dashboard_api.audit.domain import operations as ops
 from mc_server_dashboard_api.audit.domain.events import Outcome
@@ -116,6 +119,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
+    CommandDispatchError,
     FileAlreadyExistsError,
     FileTooLargeError,
     InvalidFilePathError,
@@ -1733,6 +1737,44 @@ def test_upload_over_cap_is_413() -> None:
     assert resp.json()["reason"] == "file_too_large"
 
 
+@pytest.mark.parametrize(
+    ("max_entries", "max_bytes", "extract", "reason"),
+    [
+        (2, 10_000, True, "archive_too_large"),
+        (10, 1000, True, "archive_too_large"),
+        (10, 100, False, "file_too_large"),
+    ],
+    ids=["too many entries", "too much unpacked", "a plain upload over its cap"],
+)
+def test_an_extract_past_an_archive_cap_has_its_own_413(
+    max_entries: int, max_bytes: int, extract: bool, reason: str
+) -> None:
+    # The upload itself can be far under the file cap, so its reason would mislead.
+    community, server = uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_stopped_server(community, server))
+    store = FakeFileStore()
+    upload = UploadFile(
+        uow=uow, file_store=store, max_bytes=max_bytes, max_entries=max_entries
+    )
+    app = _app(member=True, allow=True)
+    cast(FastAPI, app).dependency_overrides[get_upload_file] = lambda: upload
+    body = io.BytesIO()
+    with zipfile.ZipFile(body, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name in ("a.txt", "b.txt", "c.txt"):
+            zf.writestr(name, b"0" * 500)
+
+    resp = _client(app).post(
+        _url(community, server, "/upload"),
+        params={"path": ".", "extract": str(extract).lower()},
+        files={"file": ("pack.zip", body.getvalue(), "application/zip")},
+    )
+
+    assert resp.status_code == 413
+    assert resp.json()["reason"] == reason
+    assert store.writes == []
+
+
 def test_upload_unreadable_archive_is_422_invalid_archive() -> None:
     app = _app(
         member=True,
@@ -1748,6 +1790,43 @@ def test_upload_unreadable_archive_is_422_invalid_archive() -> None:
     assert resp.status_code == 422
     assert resp.json()["reason"] == "invalid_archive"
     assert "detail" not in resp.json()
+
+
+def _on_a_full_disk() -> BinaryIO:
+    # A real buffered file whose every write fails with ENOSPC, so its flush and
+    # its close meet the full disk too.
+    return open("/dev/full", "w+b")  # noqa: SIM115
+
+
+def test_an_extract_that_fills_the_temporary_directory_is_507_and_writes_nothing(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    community, server = uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_stopped_server(community, server))
+    store = FakeFileStore()
+    app = _app(member=True, allow=True)
+    cast(FastAPI, app).dependency_overrides[get_upload_file] = lambda: UploadFile(
+        uow=uow, file_store=store
+    )
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("a.txt", b"a")
+    monkeypatch.setattr(tempfile, "TemporaryFile", _on_a_full_disk)
+    caplog.set_level(logging.WARNING)
+
+    resp = _client(app).post(
+        _url(community, server, "/upload"),
+        params={"path": ".", "extract": "true"},
+        files={"file": ("pack.zip", archive.getvalue(), "application/zip")},
+    )
+
+    assert resp.status_code == 507
+    assert resp.json()["reason"] == "insufficient_storage"
+    [record] = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert "ENOSPC" in record.getMessage()
+    assert tempfile.gettempdir() in record.getMessage()
+    assert store.files == {}
 
 
 @pytest.mark.parametrize(("filename", "content"), _UNREADABLE_ARCHIVES)
@@ -2263,6 +2342,39 @@ def test_write_unsettled_records_denied_audit() -> None:
     assert resp.status_code == 409
     assert [e.operation for e in recorder.events] == [ops.FILE_WRITE]
     assert recorder.events[0].outcome is Outcome.DENIED
+
+
+@pytest.mark.parametrize(
+    ("error", "status_code", "reason"),
+    [
+        (WorkerUnavailableError("x"), 503, "worker_unavailable"),
+        (CommandDispatchError("x"), 409, "command_failed"),
+    ],
+)
+def test_a_live_edit_the_worker_failed_or_never_answered_is_audited_as_an_error(
+    error: Exception, status_code: int, reason: str
+) -> None:
+    # The Worker writes before it answers, so the edit may stand.
+    user = make_user()
+    recorder = RecordingAuditRecorder()
+    app = _app(
+        member=True,
+        allow=True,
+        write=_FakeUseCase(error=error),
+        recorder=recorder,
+        subject=user,
+    )
+    resp = _client(app).put(
+        _url(uuid.uuid4(), uuid.uuid4()),
+        params={"path": "ops.json"},
+        json={"content_base64": ""},
+    )
+
+    assert resp.status_code == status_code
+    assert resp.json()["reason"] == reason
+    [event] = recorder.events
+    assert (event.operation, event.outcome) == (ops.FILE_WRITE, Outcome.ERROR)
+    assert event.actor_id == user.id.value
 
 
 @pytest.mark.parametrize(
@@ -2796,8 +2908,8 @@ def test_a_mkdir_at_or_below_a_managed_jar_name_is_409_content_dir_protected(
     assert "make-dir" not in [op for _, op in file_store.events]
 
 
-def test_search_returns_paths_and_truncated() -> None:
-    result = SearchResult(paths=["config/ops.json"], truncated=True)
+def test_search_returns_paths_and_the_limit_that_ended_it() -> None:
+    result = SearchResult(paths=["config/ops.json"], stopped_by="files")
     search = _FakeUseCase(result=result)
     app = _app(member=True, allow=True, search=search)
     client = _client(app)
@@ -2808,7 +2920,7 @@ def test_search_returns_paths_and_truncated() -> None:
     assert resp.status_code == 200
     body = resp.json()
     assert body["paths"] == ["config/ops.json"]
-    assert body["truncated"] is True
+    assert (body["truncated"], body["stopped_by"]) == (True, "files")
     assert search.calls[0]["query"] == "ops"
     assert search.calls[0]["by"] == "name"
     assert search.calls[0]["max_results"] == 50
@@ -2850,7 +2962,7 @@ def test_search_success_records_audit() -> None:
     app = _app(
         member=True,
         allow=True,
-        search=_FakeUseCase(result=SearchResult(paths=[], truncated=False)),
+        search=_FakeUseCase(result=SearchResult(paths=[], stopped_by=None)),
         recorder=recorder,
     )
     client = _client(app)
@@ -2858,6 +2970,52 @@ def test_search_success_records_audit() -> None:
     assert resp.status_code == 200
     assert [e.operation for e in recorder.events] == [ops.FILE_SEARCH]
     assert recorder.events[0].outcome is Outcome.SUCCESS
+
+
+async def test_a_search_ends_quietly_when_its_client_disconnects() -> None:
+    # An exception out of the app is what the server logs as an ERROR.
+    started = asyncio.Event()
+    cancelled = False
+
+    async def search(**_: object) -> SearchResult:
+        nonlocal cancelled
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
+        raise AssertionError
+
+    app = cast(FastAPI, _app(member=True, allow=True))
+    app.dependency_overrides[get_search_files] = lambda: search
+    body = [b'{"query": "x"}']
+
+    async def receive() -> Message:
+        if body:
+            return {"type": "http.request", "body": body.pop(), "more_body": False}
+        await started.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(_: Message) -> None:
+        pass
+
+    path = _url(uuid.uuid4(), uuid.uuid4(), "/search")
+    scope = {
+        "type": "http",
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "headers": [(b"content-type", b"application/json")],
+        "client": ("127.0.0.1", 1),
+        "server": ("testserver", 80),
+    }
+    await asyncio.wait_for(app(scope, receive, send), 10)
+
+    assert cancelled
 
 
 def test_search_refuses_a_lone_surrogate_in_the_query() -> None:
@@ -2906,7 +3064,11 @@ async def test_a_found_name_that_is_not_utf8_is_shown_escaped(
     )
 
     assert resp.status_code == 200
-    assert resp.json() == {"paths": ["a\x7fffb.dat"], "truncated": False}
+    assert resp.json() == {
+        "paths": ["a\x7fffb.dat"],
+        "truncated": False,
+        "stopped_by": None,
+    }
 
 
 def test_file_read_grant_on_one_server_opens_exactly_that_server() -> None:

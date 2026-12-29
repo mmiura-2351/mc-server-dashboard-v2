@@ -1,7 +1,8 @@
 """Entity and value objects for server plugin/mod content management.
 
 A :class:`ServerPlugin` is the metadata of a plugin or mod jar installed in a
-server's content directory (``mods/`` for Fabric/Forge, ``plugins/`` for Paper).
+server's content directory (``mods/`` for Fabric/Forge/NeoForge, ``plugins/`` for
+Paper).
 The jar bytes live behind the :class:`FileStore` seam; this entity only indexes
 them. The shape mirrors the ``server_plugin`` table (DATABASE.md Section 7).
 
@@ -17,9 +18,9 @@ import datetime as dt
 import enum
 import uuid
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, replace
 from pathlib import PurePosixPath
-from typing import Literal
+from typing import Any, Literal, cast
 
 from mc_server_dashboard_api.servers.domain.errors import (
     UnsupportedPluginServerTypeError,
@@ -144,6 +145,11 @@ class ServerPlugin:
     validator reads these to surface missing required deps, conflicts, and MC-version
     mismatch.
 
+    ``aliases`` maps a mod in a Fabric or Quilt jar, the jar's own or a nested one, to
+    the ids in ``provides`` that its descriptor declares; a mod that declares none is
+    left out. The loader loads no separate copy of an id that a loaded mod declares.
+    ``None`` is not known: another loader's jar, or a row written before the field.
+
     ``provided_versions`` maps ``mod_identifier`` and each id in
     ``provides`` to the versions declared for it, parsed at ingest: the jar's,
     and that of each nested mod that also provides it, each listed once.
@@ -160,15 +166,29 @@ class ServerPlugin:
     ``both``} deploys to the running server (see :func:`working_set_present`); a
     ``client``-only jar is tracked and cached but never placed in the working set.
 
-    ``catalog_dependencies`` are the **required** Modrinth catalog
-    dependencies of a Modrinth-sourced plugin, captured at ingest from the
+    ``mod_sides`` maps each mod in a Fabric jar, its own and the nested ones, to the
+    side that its ``environment`` names, and is empty when all are for both. ``side``
+    can differ from the jar's: Modrinth or a user sets it. The loader skips a mod
+    outside its environment, with what it nests. ``None`` is not known: another loader's
+    jar, or a row written before the field.
+
+    ``catalog_dependencies`` are the **required** and **incompatible** Modrinth
+    catalog dependencies of a Modrinth-sourced plugin, captured at ingest from the
     selected version's ``dependencies``. Keyed by ``project_id`` (a different
     namespace from the manifest ``mod_identifier`` deps), they use the shape
-    ``[{"project_id", "required", "slug", "title"}]`` -- the ``slug`` / ``title``
+    ``[{"project_id", "required", "slug", "title"}]``, with ``"incompatible"`` in
+    place of ``"required"`` for an incompatible one -- the ``slug`` / ``title``
     carried so a human label needs no extra Modrinth round-trip. Many mods (e.g.
     Roughly Enough Items) declare deps only in Modrinth metadata, not the jar
     manifest, so validation/resolution also evaluate these (by ``project_id``)
     for Modrinth plugins. A local upload leaves this empty.
+
+    ``manifest_parser`` names the parser that read the manifest fields from the jar
+    (``manifest_parser_digest.py``). ``None`` is not known: a row written before the
+    field, or fields an export carried.
+
+    ``previous`` is set while a committed change still owes its step on the jar's file:
+    what :func:`before_change` gives of the row as it was. ``None`` owes nothing.
     """
 
     id: PluginId
@@ -191,11 +211,47 @@ class ServerPlugin:
     updated_at: dt.datetime
     mod_identifier: str | None = None
     provides: list[str] = field(default_factory=list)
+    aliases: dict[str, list[str]] | None = None
     provided_versions: dict[str, list[str]] = field(default_factory=dict)
     dependencies: list[dict[str, object]] = field(default_factory=list)
     mc_versions: list[str] = field(default_factory=list)
     side: PluginSide = "both"
+    mod_sides: dict[str, PluginSide] | None = None
     catalog_dependencies: list[dict[str, object]] = field(default_factory=list)
+    manifest_parser: str | None = None
+    previous: dict[str, object] | None = None
+
+
+def before_change(plugin: ServerPlugin, old: ServerPlugin | None) -> dict[str, object]:
+    """The ``previous`` of ``plugin``, whose row was ``old``, ``None`` for an install.
+
+    JSON: ``{"row": ...}`` with ``null``, or the old values of the fields that differ.
+    """
+
+    if old is None:
+        return {"row": None}
+    row = {
+        name: getattr(old, name)
+        for name in (f.name for f in fields(ServerPlugin) if f.name != "previous")
+        if getattr(old, name) != getattr(plugin, name)
+    }
+    if "updated_at" in row:
+        row["updated_at"] = old.updated_at.isoformat()
+    return {"row": row}
+
+
+def row_before_change(plugin: ServerPlugin) -> ServerPlugin | None:
+    """The row as it was before the change ``plugin`` still owes, ``None`` for an
+    install. The inverse of :func:`before_change`."""
+
+    if plugin.previous is None:
+        raise ValueError("the plugin owes no change")
+    row = cast("dict[str, Any] | None", plugin.previous["row"])
+    if row is None:
+        return None
+    if "updated_at" in row:
+        row = {**row, "updated_at": dt.datetime.fromisoformat(row["updated_at"])}
+    return replace(plugin, **row, previous=None)
 
 
 # Geyser detection: installing Geyser as a normal plugin IS the
@@ -221,8 +277,9 @@ _GEYSER_MODRINTH_PROJECT_IDS = frozenset({"wKkoqHrH", "geyser"})
 def is_geyser_plugin(plugin: ServerPlugin) -> bool:
     """Whether ``plugin`` is the Geyser Bedrock translator.
 
-    Geyser presence drives the server's ``bedrock_port`` lifecycle: detected on
-    install (allocate), on uninstall (release) and on a backup restore (either).
+    Geyser presence drives the server's ``bedrock_port`` lifecycle: a copy the server
+    loads (:func:`has_enabled_geyser`) allocates it, and it is released once no copy
+    is left, on an uninstall or a backup restore.
     Floodgate is the expected companion but is NOT the detection key: Geyser owns the
     UDP listener.
 
@@ -239,17 +296,20 @@ def is_geyser_plugin(plugin: ServerPlugin) -> bool:
 
 
 def has_enabled_geyser(plugins: Iterable[ServerPlugin]) -> bool:
-    """Whether ``plugins`` contains at least one *enabled* Geyser copy.
+    """Whether ``plugins`` contains at least one Geyser copy the server loads: an
+    enabled one whose side is not ``client`` (:func:`working_set_present`).
 
-    The single predicate behind two independent "is this server actually
-    Bedrock-reachable" checks that must not drift apart: the Bedrock tunnel open
-    (``BedrockTunnelSyncer``) and the ``ServerResponse``
-    ``bedrock_address``/``bedrock_port`` surfacing gate. A disabled Geyser is not
-    listening on its RakNet port, so neither the tunnel nor the response should treat
-    the server as joinable.
+    With the deployment's Bedrock gate on, this decides whether a server is
+    Bedrock-joinable, for the port allocation, the ``ServerResponse``
+    ``bedrock_address``/``bedrock_port`` and the tunnel open
+    (``BedrockTunnelSyncer``) alike. Any other copy does not listen on its RakNet
+    port.
     """
 
-    return any(p.enabled and is_geyser_plugin(p) for p in plugins)
+    return any(
+        is_geyser_plugin(p) and working_set_present(enabled=p.enabled, side=p.side)
+        for p in plugins
+    )
 
 
 def working_set_present(*, enabled: bool, side: PluginSide) -> bool:
@@ -322,12 +382,12 @@ def current_working_set_path(plugin: ServerPlugin) -> str | None:
 def content_dir_for_server_type(server_type: ServerType) -> str:
     """Return the content directory name for ``server_type``.
 
-    Fabric and Forge use ``mods/``; Paper uses ``plugins/``. Vanilla does not
-    support managed content and raises
+    Fabric, Forge and NeoForge use ``mods/``; Paper uses ``plugins/``. Vanilla
+    does not support managed content and raises
     :class:`UnsupportedPluginServerTypeError`.
     """
 
-    if server_type in (ServerType.FABRIC, ServerType.FORGE):
+    if server_type in (ServerType.FABRIC, ServerType.FORGE, ServerType.NEOFORGE):
         return "mods"
     if server_type is ServerType.PAPER:
         return "plugins"
@@ -337,11 +397,11 @@ def content_dir_for_server_type(server_type: ServerType) -> str:
 def loader_type_for_server_type(server_type: ServerType) -> LoaderType:
     """Return the :class:`LoaderType` for ``server_type``.
 
-    Same mapping as :func:`content_dir_for_server_type`: Fabric/Forge are mods,
-    Paper is plugins. Vanilla raises.
+    Same mapping as :func:`content_dir_for_server_type`: Fabric/Forge/NeoForge
+    are mods, Paper is plugins. Vanilla raises.
     """
 
-    if server_type in (ServerType.FABRIC, ServerType.FORGE):
+    if server_type in (ServerType.FABRIC, ServerType.FORGE, ServerType.NEOFORGE):
         return LoaderType.MOD
     if server_type is ServerType.PAPER:
         return LoaderType.PLUGIN
@@ -351,6 +411,7 @@ def loader_type_for_server_type(server_type: ServerType) -> LoaderType:
 _MODRINTH_LOADER_MAP: dict[ServerType, str] = {
     ServerType.FABRIC: "fabric",
     ServerType.FORGE: "forge",
+    ServerType.NEOFORGE: "neoforge",
     ServerType.PAPER: "paper",
 }
 
@@ -358,8 +419,8 @@ _MODRINTH_LOADER_MAP: dict[ServerType, str] = {
 def modrinth_loader_for_server_type(server_type: ServerType) -> str:
     """Return the Modrinth ``loader`` facet string for ``server_type``.
 
-    Fabric -> ``"fabric"``, Forge -> ``"forge"``, Paper -> ``"paper"``.
-    Vanilla raises :class:`UnsupportedPluginServerTypeError`.
+    Fabric -> ``"fabric"``, Forge -> ``"forge"``, NeoForge -> ``"neoforge"``,
+    Paper -> ``"paper"``. Vanilla raises :class:`UnsupportedPluginServerTypeError`.
     """
 
     loader = _MODRINTH_LOADER_MAP.get(server_type)

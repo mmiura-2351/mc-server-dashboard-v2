@@ -62,14 +62,14 @@ describe("limits", () => {
   });
 
   // The API trims a name with Python's `str.strip()`, which keeps U+FEFF and
-  // strips U+0085; JavaScript's `trim()` does the opposite (#4511).
+  // strips U+0085; JavaScript's `trim()` does the opposite.
   it("counts a name once trimmed of what the API trims", () => {
     expect(nameFits(`${"a".repeat(100)}\ufeff`)).toBe(false);
     expect(nameFits(`${"a".repeat(100)}\x85`)).toBe(true);
   });
 
-  // The API trims U+001C, and refuses a name of format characters only, such
-  // as U+200B, as blank (#4002, #4511).
+  // The API trims U+001C, and refuses a name of format characters only, such as
+  // U+200B, as blank.
   it("judges a server name blank as the API does", () => {
     expect(serverNameBlank("\x1c")).toBe(true);
     expect(serverNameBlank("\u200b")).toBe(true);

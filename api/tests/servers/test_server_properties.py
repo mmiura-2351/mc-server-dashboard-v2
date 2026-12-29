@@ -145,7 +145,7 @@ def test_set_resource_pack_with_prompt() -> None:
     out = set_resource_pack_properties(
         b"", url=_RP_URL, sha1=_RP_SHA1, prompt="Install this pack"
     )
-    assert b"resource-pack-prompt=Install this pack\n" in out
+    assert b'resource-pack-prompt="Install this pack"\n' in out
 
 
 def test_set_resource_pack_without_prompt_preserves_existing() -> None:
@@ -319,13 +319,26 @@ def test_apply_overrides_leaves_an_ordinary_value_readable() -> None:
     assert out == b"resource-pack=https://example.test/pack.zip\n"
 
 
-def test_resource_pack_prompt_round_trips_a_non_latin1_value() -> None:
-    # Encoded as UTF-8, a Japanese prompt would reach a pre-1.20 server, which reads the
-    # file as latin-1, mojibaked.
-    out = set_resource_pack_properties(
-        b"", url=_RP_URL, sha1=_RP_SHA1, prompt="リソースパック"
+@pytest.mark.parametrize(
+    "prompt",
+    ["Please accept our pack", "リソースパック", 'Say "yes" \\o/', "two\nlines"],
+)
+def test_resource_pack_prompt_is_written_as_a_json_string(prompt: str) -> None:
+    # The server parses the value it loads as a JSON text component. Encoded as UTF-8,
+    # a Japanese prompt would reach a pre-1.20 server, which reads the file as latin-1,
+    # mojibaked.
+    pack = ResourcePackProperties(
+        url=_RP_URL, sha1=_RP_SHA1, require=True, prompt=prompt
     )
-    assert _get_property(out, "resource-pack-prompt") == "リソースパック"
+    for out in (
+        set_resource_pack_properties(b"", url=_RP_URL, sha1=_RP_SHA1, prompt=prompt),
+        apply_platform_properties(
+            b"", game_port=25565, rcon_password="tok", resource_pack=pack
+        ),
+    ):
+        value = _get_property(out, "resource-pack-prompt")
+        assert value is not None
+        assert json.loads(value) == prompt
 
 
 def test_a_non_latin1_value_is_written_as_unicode_escapes() -> None:
@@ -443,7 +456,7 @@ def test_ascii_platform_writes_are_byte_identical() -> None:
         f"resource-pack={_RP_URL}\n"
         f"resource-pack-sha1={_RP_SHA1}\n"
         f"require-resource-pack=true\n"
-        f"resource-pack-prompt=Use this pack\n"
+        f'resource-pack-prompt="Use this pack"\n'
     ).encode("ascii")
 
 
@@ -565,6 +578,13 @@ def test_added_platform_key_is_reported() -> None:
     assert changed_platform_managed_keys(current, incoming) == ["rcon.password"]
 
 
+def test_an_added_pack_key_that_is_not_the_default_is_reported() -> None:
+    # The server reads an absent key as its default, so only the default is no change.
+    current = b"server-port=25565\n"
+    incoming = b"server-port=25565\nresource-pack=\nrequire-resource-pack=true\n"
+    assert changed_platform_managed_keys(current, incoming) == ["require-resource-pack"]
+
+
 def test_appended_duplicate_platform_key_is_reported() -> None:
     # Java's Properties.load is last-occurrence-wins, so leaving the original
     # line intact and appending a second one still changes what the server reads.
@@ -653,7 +673,7 @@ def test_apply_platform_properties_covers_every_managed_key() -> None:
     assert props["resource-pack"] == "https://new/pack.zip"
     assert props["resource-pack-sha1"] == "new-sha"
     assert props["require-resource-pack"] == "true"
-    assert props["resource-pack-prompt"] == "new"
+    assert props["resource-pack-prompt"] == '"new"'
     assert props["motd"] == "hi"
 
 

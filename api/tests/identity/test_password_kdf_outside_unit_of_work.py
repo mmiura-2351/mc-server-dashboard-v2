@@ -107,7 +107,12 @@ async def test_change_password_verifies_and_hashes_outside_the_unit_of_work() ->
     hasher = _WatchingHasher(uow)
 
     await ChangePassword(
-        uow=uow, hasher=hasher, clock=FakeClock(_NOW), policy=_policy()
+        uow=uow,
+        hasher=hasher,
+        clock=FakeClock(_NOW),
+        policy=_policy(),
+        tokens=FakeTokenService(),
+        refresh_ttl=dt.timedelta(days=14),
     )(user_id=user.id, current_password=_PASSWORD, new_password=_NEW)
 
     assert hasher.calls == [("verify", "outside"), ("hash", "outside")]
@@ -123,7 +128,12 @@ async def test_change_password_rejects_a_policy_violation_before_hashing() -> No
 
     with pytest.raises(PasswordPolicyError):
         await ChangePassword(
-            uow=uow, hasher=hasher, clock=FakeClock(_NOW), policy=_policy()
+            uow=uow,
+            hasher=hasher,
+            clock=FakeClock(_NOW),
+            policy=_policy(),
+            tokens=FakeTokenService(),
+            refresh_ttl=dt.timedelta(days=14),
         )(user_id=user.id, current_password=_PASSWORD, new_password="short")
 
     assert hasher.calls == [("verify", "outside")]

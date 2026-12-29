@@ -8,10 +8,13 @@ import pytest
 
 from mc_server_dashboard_api.identity.application.refresh_session import RefreshSession
 from mc_server_dashboard_api.identity.domain.entities import (
+    REVOKED_DEACTIVATED,
     REVOKED_FAMILY,
     REVOKED_LOGOUT,
+    REVOKED_PASSWORD_CHANGE,
     REVOKED_ROTATED,
     REVOKED_SUPERSEDED,
+    REVOKED_USER,
     RefreshToken,
 )
 from mc_server_dashboard_api.identity.domain.errors import (
@@ -203,75 +206,36 @@ async def test_reuse_after_rotation_revokes_the_family() -> None:
     assert uow.commits == 1
 
 
-async def test_family_revoked_token_within_grace_is_rejected() -> None:
-    # A token revoked by a *family* revoke must NOT be graced even if the revoke
-    # happened a moment ago (5 s, inside the 60 s window): an attacker could
-    # otherwise re-present a just-revoked successor and escape the theft response.
-    uow = FakeUnitOfWork()
-    reused_hash = _seed_token(
-        uow,
-        secret="stolen-successor",
-        revoked_at=_NOW - dt.timedelta(seconds=5),
-        revoked_reason=REVOKED_FAMILY,
-    )
-    clock = FakeClock(_NOW)
-
-    with pytest.raises(RefreshTokenReuseError) as exc_info:
-        await _refresh(uow, clock)(refresh_token="stolen-successor")
-
-    # Stays on the theft path: attributed to the user, no fresh pair issued.
-    # Re-revoking the already-dead family is a no-op, so the token keeps its
-    # original revocation time.
-    assert exc_info.value.user_id == _USER.value
-    assert isinstance(exc_info.value, InvalidRefreshTokenError)
-    assert "hash::refresh-secret-1" not in uow.refresh_tokens.by_hash
-    assert uow.refresh_tokens.by_hash[reused_hash].revoked_at == _NOW - dt.timedelta(
-        seconds=5
-    )
-    assert uow.commits == 1
-
-
-async def test_logout_revoked_token_within_grace_is_rejected() -> None:
-    # A logout-revoked token is likewise not a rotation, so re-presenting it
-    # within the window does not grace it: logout ended that session deliberately.
-    uow = FakeUnitOfWork()
-    _seed_token(
-        uow,
-        secret="logged-out",
-        revoked_at=_NOW - dt.timedelta(seconds=5),
-        revoked_reason=REVOKED_LOGOUT,
-    )
-    clock = FakeClock(_NOW)
-
-    with pytest.raises(RefreshTokenReuseError):
-        await _refresh(uow, clock)(refresh_token="logged-out")
-
-    assert "hash::refresh-secret-1" not in uow.refresh_tokens.by_hash
-    assert uow.commits == 1
-
-
-async def test_superseded_revoked_token_re_presented_is_plainly_invalid() -> None:
-    # A *superseded* token was retired because the body token won precedence on a
-    # both-transports request, so re-presenting it is NOT evidence of theft and must
-    # not trip the family revocation. Revoked 5 s ago: recency does not grace it
-    # either.
+@pytest.mark.parametrize(
+    "reason",
+    [
+        REVOKED_FAMILY,
+        REVOKED_PASSWORD_CHANGE,
+        REVOKED_DEACTIVATED,
+        REVOKED_LOGOUT,
+        REVOKED_USER,
+        REVOKED_SUPERSEDED,
+    ],
+)
+@pytest.mark.parametrize(
+    "ago", [dt.timedelta(seconds=5), dt.timedelta(hours=1)], ids=["in_grace", "past_it"]
+)
+async def test_a_token_revoked_for_another_cause_is_plainly_invalid(
+    reason: str, ago: dt.timedelta
+) -> None:
+    # Its session was ended on purpose, so it is no sign of theft: the user's other
+    # session goes on. It is not graced either, or an attacker could re-present a
+    # just-revoked successor and escape the revocation.
     uow = FakeUnitOfWork()
     sibling_hash = _seed_token(uow, secret="sibling")
-    _seed_token(
-        uow,
-        secret="superseded-cookie",
-        revoked_at=_NOW - dt.timedelta(seconds=5),
-        revoked_reason=REVOKED_SUPERSEDED,
-    )
-    clock = FakeClock(_NOW)
+    _seed_token(uow, secret="ended", revoked_at=_NOW - ago, revoked_reason=reason)
 
     with pytest.raises(InvalidRefreshTokenError) as exc_info:
-        await _refresh(uow, clock)(refresh_token="superseded-cookie")
+        await _refresh(uow, FakeClock(_NOW))(refresh_token="ended")
 
-    # Plain invalid, not a RefreshTokenReuseError: the user's other active session
-    # survives and nothing is committed.
     assert not isinstance(exc_info.value, RefreshTokenReuseError)
     assert uow.refresh_tokens.by_hash[sibling_hash].revoked_at is None
+    assert "hash::refresh-secret-1" not in uow.refresh_tokens.by_hash
     assert uow.commits == 0
 
 
@@ -430,7 +394,7 @@ async def test_rotated_predecessor_after_family_revoke_is_rejected() -> None:
     # after it, though its rotation is still inside the window.
     # The attacker holds stolen token A; the legitimate client rotates
     # A->B at T0; the user changes the password at T0+10s (revokes B, re-stamps A to
-    # 'family'); the attacker presents A at T0+20s -- must be rejected.
+    # 'password_change'); the attacker presents A at T0+20s -- must be rejected.
     uow = FakeUnitOfWork()
     t0 = _NOW - dt.timedelta(seconds=20)
 
@@ -441,11 +405,13 @@ async def test_rotated_predecessor_after_family_revoke_is_rejected() -> None:
 
     # The password change at T0+10s.
     family_revoke_time = t0 + dt.timedelta(seconds=10)
-    await uow.refresh_tokens.revoke_all_for_user(_USER, revoked_at=family_revoke_time)
+    await uow.refresh_tokens.revoke_all_for_user(
+        _USER, revoked_at=family_revoke_time, reason=REVOKED_PASSWORD_CHANGE
+    )
 
     # Attacker presents A at T0+20s (== _NOW), within original grace of T0.
     clock = FakeClock(_NOW)
-    with pytest.raises(RefreshTokenReuseError):
+    with pytest.raises(InvalidRefreshTokenError):
         await _refresh(uow, clock)(refresh_token="stolen-A")
 
     # No fresh pair issued.
@@ -467,7 +433,9 @@ async def test_revoke_all_restamps_rotated_to_family_preserving_revoked_at() -> 
     _seed_token(uow, secret="active-tok")
 
     sweep_at = _NOW
-    await uow.refresh_tokens.revoke_all_for_user(_USER, revoked_at=sweep_at)
+    await uow.refresh_tokens.revoke_all_for_user(
+        _USER, revoked_at=sweep_at, reason=REVOKED_FAMILY
+    )
 
     rotated = uow.refresh_tokens.by_hash["hash::rotated-tok"]
     superseded = uow.refresh_tokens.by_hash["hash::superseded-tok"]

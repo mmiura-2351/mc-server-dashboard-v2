@@ -92,6 +92,7 @@ from mc_server_dashboard_api.storage.adapters.fs import (
     _stored_server_scope,
     _translating_io_faults,
     _writing_off_loop,
+    reclaim_temp_dir_spools,
 )
 from mc_server_dashboard_api.storage.adapters.object_key import (
     escape_key_name,
@@ -128,6 +129,7 @@ from mc_server_dashboard_api.storage.domain.port import (
     JarPoolStats,
     PropertiesCheck,
     PublisherFence,
+    SearchView,
     SnapshotHandle,
     Storage,
     StoredServer,
@@ -341,6 +343,16 @@ class S3Client(Protocol):
         """List every object whose key starts with ``prefix`` (a prefix scan)."""
         ...
 
+    async def list_level(self, prefix: str) -> list[S3Object]:
+        """List the objects directly below ``prefix``, which ends in ``/``, and one
+        object from each folder there.
+
+        It costs what the level holds, not what is below it. A folder without a key is
+        left out, as a prefix scan has nothing of it. A folder's own key, which ends in
+        ``/``, counts as none, so one never stands for a folder in place of a file.
+        """
+        ...
+
     async def first_key(
         self, prefix: str, *, start_after: str | None = None
     ) -> str | None:
@@ -480,6 +492,7 @@ class ObjectStorage(Storage):
         self._max_restore_bytes = max_restore_bytes
         self._max_backup_entries = max_backup_entries
         self._seam = failure_seam or FailureSeam()
+        self._temp_dir_reclaimed = False
         self._leases: dict[str, int] = {}
         # Active-staging handles: the ``incoming/<transfer>/`` prefix of each
         # in-flight transfer is held here for the life of its handle (begin ->
@@ -777,8 +790,15 @@ class ObjectStorage(Storage):
         staging and abort its uploads. The pass therefore re-reads the owner marker
         first and is refused, with an ERROR, unless the marker names this
         installation.
+
+        Local spools: the first pass, which runs before the API serves, also removes the
+        archive spools a killed process left in the system temp dir. Later passes do
+        not: a spool of this process may be in use then.
         """
 
+        if not self._temp_dir_reclaimed:
+            self._temp_dir_reclaimed = True
+            await asyncio.to_thread(reclaim_temp_dir_spools)
         if self._ownership is not None:
             refusal = await self._ownership.refusal()
             if refusal is not None:
@@ -2218,7 +2238,7 @@ class ObjectStorage(Storage):
                 client, community_id, server_id
             )
             try:
-                objs = await client.list_objects(_key(snapshot_prefix, dir_suffix))
+                objs = await client.list_level(_key(snapshot_prefix, dir_suffix))
             finally:
                 self._release_lease(snapshot_prefix)
         if not objs and sub:
@@ -2290,7 +2310,29 @@ class ObjectStorage(Storage):
                 key = _key(snapshot_prefix, sub)
                 if await client.head_object(key) is not None:
                     return True
-                return bool(await client.list_objects(key + "/"))
+                return await _holds_a_key(client, key + "/")
+            finally:
+                self._release_lease(snapshot_prefix)
+
+    @asynccontextmanager
+    async def open_search_view(
+        self, community_id: CommunityId, server_id: ServerId
+    ) -> AsyncIterator[SearchView]:
+        # One client, one lease and one listing for the whole search: a client a call
+        # took most of its time, some 20 ms a file.
+        async with shielded_exit(self._client_factory()) as client:
+            server_prefix = self._server_prefix(community_id, server_id)
+            if await self._read_pointer(client, server_prefix) is None:
+                yield _ObjectSearchView(self, client, "", {"": {}})
+                return
+            snapshot_prefix = await self._lease_live_snapshot(
+                client, community_id, server_id
+            )
+            try:
+                objs = await client.list_objects(_key(snapshot_prefix, ""))
+                # In a thread: over the keys of a large web map it takes a second.
+                tree = await asyncio.to_thread(_entries_by_dir, objs, snapshot_prefix)
+                yield _ObjectSearchView(self, client, snapshot_prefix, tree)
             finally:
                 self._release_lease(snapshot_prefix)
 
@@ -2307,6 +2349,7 @@ class ObjectStorage(Storage):
         data: bytes | BinaryIO,
         *,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         sub = self._safe_subkey(rel_path)
         # The working-set root (an empty rel_path, e.g. the file route's default
@@ -2340,7 +2383,7 @@ class ObjectStorage(Storage):
                 # ``config`` write where ``config/...`` objects exist would create a
                 # file/prefix collision. The fs backend raises IsADirectoryError here;
                 # match it with the invalid-path refusal.
-                if await client.list_objects(key + "/"):
+                if await _holds_a_key(client, key + "/"):
                     raise PathIsADirectoryError(
                         f"rel_path names a directory, not a file: {rel_path.value!r}"
                     )
@@ -2349,7 +2392,8 @@ class ObjectStorage(Storage):
                     client, snapshot_prefix, sub.rpartition("/")[0], rel_path
                 )
                 # Capture the prior version BEFORE overwriting (Section 4.4/5).
-                captured = await client.head_object(key) is not None
+                replaces = await client.head_object(key) is not None
+                captured = replaces and keep_version
                 if captured:
                     await self._capture_version(
                         client, community_id, server_id, rel_path, key, origin
@@ -2367,6 +2411,8 @@ class ObjectStorage(Storage):
                 # PUT the new object, then re-write the pointer so the published state
                 # stays named explicitly; the pointer PUT is the atomic point
                 # (Section 4.4).
+                if not replaces:
+                    await _forget_removed_folder(client, key)
                 await _put_file(client, key, data)
                 self._seam.reach(PublishPhase.AFTER_FILE_TEMP_WRITE)
                 await client.put_object(
@@ -2432,6 +2478,7 @@ class ObjectStorage(Storage):
         rel_path: RelPath,
         *,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         sub = self._safe_subkey(rel_path)
         async with self._client_factory() as client:
@@ -2449,9 +2496,10 @@ class ObjectStorage(Storage):
                     raise NotFoundError(f"file not found: {rel_path.value!r}")
                 # Capture the content BEFORE removing it (Section 5), so a delete is
                 # reversible by rollback exactly like an overwrite is.
-                await self._capture_version(
-                    client, community_id, server_id, rel_path, key, origin
-                )
+                if keep_version:
+                    await self._capture_version(
+                        client, community_id, server_id, rel_path, key, origin
+                    )
                 self._seam.reach(PublishPhase.AFTER_VERSION_CAPTURE)
                 # Authoritative edit -> bump the generation, before the
                 # mutation.
@@ -2529,7 +2577,7 @@ class ObjectStorage(Storage):
                 # A directory already at the destination is in the way: the copy
                 # would put a file key beside its prefix, where
                 # fs refuses the rename with EISDIR. The same 409 as fs.
-                if await client.list_objects(dst_key + "/"):
+                if await _holds_a_key(client, dst_key + "/"):
                     raise PathOccupiedError(
                         f"rel_path {to_path.value!r} is blocked by an existing entry"
                     )
@@ -2544,6 +2592,9 @@ class ObjectStorage(Storage):
                     self._server_prefix(community_id, server_id),
                     API_EDIT_PUBLISHER,
                 )
+                # A file there is replaced, so no folder was removed there.
+                if await client.head_object(dst_key) is None:
+                    await _forget_removed_folder(client, dst_key)
                 await client.copy_object(src_key, dst_key)
                 await client.delete_object(src_key)
                 await client.put_object(
@@ -2580,7 +2631,7 @@ class ObjectStorage(Storage):
                 await _refuse_file_in_the_way(client, snapshot_prefix, to_sub, to_path)
                 # So is a directory at the destination, empty or not:
                 # the copy loop would merge the source into it.
-                if await client.list_objects(dst_dir):
+                if await _holds_a_key(client, dst_dir):
                     raise PathOccupiedError(
                         f"rel_path {to_path.value!r} is blocked by an existing entry"
                     )
@@ -2593,7 +2644,12 @@ class ObjectStorage(Storage):
                 )
                 # Per-object copy+delete loop — not crash-atomic.
                 for obj in objs:
-                    await client.copy_object(obj.key, dst_dir + obj.key[len(src_dir) :])
+                    if obj.key.endswith("/"):
+                        # :func:`_forget_removed_folder` left it: no file's key.
+                        continue
+                    dst_key = dst_dir + obj.key[len(src_dir) :]
+                    await _forget_removed_folder(client, dst_key)
+                    await client.copy_object(obj.key, dst_key)
                 for obj in objs:
                     await client.delete_object(obj.key)
                 await client.put_object(
@@ -2965,6 +3021,44 @@ async def _delete_prefix(client: S3Client, prefix: str) -> None:
         await client.delete_object(obj.key)
 
 
+async def _forget_removed_folder(client: S3Client, key: str) -> None:
+    """Keep SeaweedFS from deleting the file about to be stored at the new ``key``.
+
+    Its EmptyFolderCleaner removes a folder whose last key is gone, in the background
+    and by its path alone, minutes later. It queues a folder a second time when it
+    removes a folder below it. A file stored at that path in between is deleted as if it
+    were the empty folder, with nothing reported. Only the creation of a folder takes
+    the path out of the queue, so an empty one is made there and removed before the file
+    is stored. That creation counts only where no folder stands, and the emptied one can
+    still be there, so it is removed first.
+
+    Undocumented behaviour, read in the source of SeaweedFS 4.57 and measured on it.
+    ``test_a_file_at_a_removed_folders_path_is_kept`` checks it on the live store. Any
+    other S3 store takes the three requests for an empty object that comes and goes. A
+    snapshot's and a restore's keys are under a prefix of their own, never used before,
+    and need none of this.
+
+    An outage or a kill between the last two requests leaves the empty folder. No file's
+    key ends in ``/``, so the readers pass over it (:func:`_named`,
+    :func:`_holds_a_key`, :meth:`S3Client.list_level`) and still see what else its
+    parent folder holds. The next write of the file removes it.
+    """
+
+    folder = key + "/"
+    await client.delete_object(folder)
+    try:
+        await client.put_object(folder, b"")
+    finally:
+        await client.delete_object(folder)
+
+
+async def _holds_a_key(client: S3Client, folder: str) -> bool:
+    """Whether the store holds a key below ``folder``, which ends in ``/``, besides the
+    one :func:`_forget_removed_folder` can leave for the folder itself."""
+
+    return await client.first_key(folder, start_after=folder) is not None
+
+
 async def _refuse_file_in_the_way(
     client: S3Client, snapshot_prefix: str, dir_sub: str, rel_path: RelPath
 ) -> None:
@@ -3045,12 +3139,15 @@ def _named(objs: list[S3Object], prefix: str, where: str) -> list[tuple[str, S3O
     """Each object below ``prefix`` with the name its key holds.
 
     A key whose escapes are not canonical names nothing the adapter wrote, so it
-    is left out of the ``where`` with a warning, as a non-canonical name is.
+    is left out of the ``where`` with a warning, as a non-canonical name is. An empty
+    folder that :func:`_forget_removed_folder` left is no file, and is left out too.
     """
 
     named: list[tuple[str, S3Object]] = []
     for obj in objs:
         rest = obj.key[len(prefix) :]
+        if obj.key.endswith("/"):
+            continue
         name = unescape_key_name(rest) if _escapes(obj.key) else rest
         if name is None:
             _LOG.warning(
@@ -3067,7 +3164,8 @@ def _named(objs: list[S3Object], prefix: str, where: str) -> list[tuple[str, S3O
 def _entries_at_level(
     objs: list[S3Object], snapshot_prefix: str, dir_suffix: str
 ) -> list[DirEntry]:
-    """Collapse a prefix scan into one directory level's entries (Section 3.4).
+    """Collapse a prefix scan, or :meth:`S3Client.list_level`, into one directory
+    level's entries (Section 3.4).
 
     ``dir_suffix`` is a name. Keys directly under its key are files; keys with a
     further ``/`` are a subdirectory, reported once with size 0 (object stores have
@@ -3097,6 +3195,37 @@ def _entries_at_level(
         DirEntry(name=name, is_dir=False, size=size) for name, size in files.items()
     ]
     return sorted(entries, key=lambda e: e.name)
+
+
+def _entries_by_dir(
+    objs: list[S3Object], snapshot_prefix: str
+) -> dict[str, dict[str, DirEntry]]:
+    """Every directory of a whole-snapshot scan with its entries by name.
+
+    ``""`` is the root. Each directory has the entries that :func:`_entries_at_level`
+    gives it, in one pass over the keys.
+    """
+
+    tree: dict[str, dict[str, DirEntry]] = {"": {}}
+    for name, obj in _named(objs, _key(snapshot_prefix, ""), "listing"):
+        if _is_poisoned_key_suffix(obj.key[len(snapshot_prefix) :]):
+            continue
+        parent = ""
+        *dirs, leaf = name.split("/")
+        for part in dirs:
+            if not is_canonical_name(part):
+                break
+            tree[parent].setdefault(part, DirEntry(name=part, is_dir=True, size=0))
+            parent = f"{parent}/{part}" if parent else part
+            tree.setdefault(parent, {})
+        else:
+            if leaf == _DIR_MARKER:
+                continue
+            if is_canonical_name(leaf):
+                tree[parent][leaf] = DirEntry(name=leaf, is_dir=False, size=obj.size)
+                continue
+        _warn_non_canonical_key(obj.key, "listing")
+    return tree
 
 
 async def _spool_stream(
@@ -3649,6 +3778,34 @@ async def _write_backup_targz(
         await jobs.close(archive)
 
 
+class _ObjectSearchView(SearchView):
+    """A search's view of one leased snapshot, listed once, over one client."""
+
+    def __init__(
+        self,
+        storage: ObjectStorage,
+        client: S3Client,
+        snapshot_prefix: str,
+        tree: dict[str, dict[str, DirEntry]],
+    ) -> None:
+        self._storage = storage
+        self._client = client
+        self._snapshot_prefix = snapshot_prefix
+        self._tree = tree
+
+    async def list_dir(self, rel_path: RelPath) -> list[DirEntry]:
+        entries = self._tree.get(self._storage._safe_subkey(rel_path))
+        if entries is None:
+            raise NotFoundError(f"directory not found: {rel_path.value!r}")
+        # The tree is in memory: without this a walk over it never lets others run.
+        await asyncio.sleep(0)
+        return sorted(entries.values(), key=lambda e: e.name)
+
+    async def read_file(self, rel_path: RelPath) -> bytes:
+        sub = self._storage._safe_subkey(rel_path)
+        return await _read_all(self._client, _key(self._snapshot_prefix, sub))
+
+
 class _ObjectWorkingSetView(WorkingSetView):
     """Pinned read-only view of a working set for the object adapter.
 
@@ -3710,7 +3867,7 @@ class _ObjectWorkingSetView(WorkingSetView):
         sub = self._storage._safe_subkey(rel_path)
         dir_suffix = sub + "/" if sub else ""
         async with shielded_exit(self._storage._client_factory()) as client:
-            objs = await client.list_objects(_key(self._snapshot_prefix, dir_suffix))
+            objs = await client.list_level(_key(self._snapshot_prefix, dir_suffix))
         if not objs and sub:
             raise NotFoundError(f"directory not found: {rel_path.value!r}")
         return _entries_at_level(objs, self._snapshot_prefix, dir_suffix)

@@ -34,7 +34,7 @@ import contextlib
 import logging
 import posixpath
 import zipfile
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Iterator, Sequence
 from typing import BinaryIO
 
 from mc_server_dashboard_api.servers.domain.errors import (
@@ -48,10 +48,13 @@ from mc_server_dashboard_api.servers.domain.errors import (
 )
 from mc_server_dashboard_api.servers.domain.file_store import (
     ArchiveTally,
+    ExportEntry,
     FileEntry,
     FileEntryKind,
+    FileSearchView,
     FileStore,
     FileVersion,
+    StreamedContent,
     SubtreeExtent,
     VersionOrigin,
 )
@@ -70,7 +73,12 @@ from mc_server_dashboard_api.storage.domain.errors import (
     StorageUnavailableError,
     SymlinkRefusedError,
 )
-from mc_server_dashboard_api.storage.domain.port import Storage, WorkingSetView
+from mc_server_dashboard_api.storage.domain.port import (
+    DirEntry,
+    SearchView,
+    Storage,
+    WorkingSetView,
+)
 from mc_server_dashboard_api.storage.domain.value_objects import (
     CommunityId as StorageCommunityId,
 )
@@ -166,7 +174,7 @@ def _needs_zip64(size: int) -> bool:
 
 
 def _left_out_of_export(
-    rel_path: str, arcname: str, extra: list[tuple[str, bytes]]
+    rel_path: str, arcname: str, extra: Sequence[ExportEntry]
 ) -> str | None:
     """Why an export leaves the walked member ``arcname`` out, or ``None``.
 
@@ -177,9 +185,9 @@ def _left_out_of_export(
       prefix: the import refuses the whole archive over it, and a restore drops
       it, as this does. The rule is the restore's, on the member's path from the
       working-set root, so the same name deeper in the tree stays.
-    - one at the name of an ``extra`` entry, the export's own descriptor: the
-      zip would hold two members of that name, and the import reads the
-      descriptor and publishes neither.
+    - one at the name of an ``extra`` entry, the export's own descriptor or a
+      client-only mod's jar: the zip would hold two members of that name, and the
+      import reads the export's own and publishes neither.
     """
 
     if is_reserved_root_member(posixpath.join(rel_path, arcname)):
@@ -237,6 +245,48 @@ def _storage_origin(origin: VersionOrigin | None) -> StorageVersionOrigin | None
     if origin is None:
         return None
     return StorageVersionOrigin(actor_id=origin.actor_id, operation=origin.operation)
+
+
+@contextlib.contextmanager
+def _seam_errors(server_id: ServerId, rel_path: str) -> Iterator[None]:
+    """Raise a storage error of a read or a listing as the servers file error."""
+
+    try:
+        yield
+    except StorageUnavailableError as exc:
+        raise ServerFileStorageUnavailableError(str(server_id.value)) from exc
+    except _PATH_REFUSED as exc:
+        raise _refused(rel_path, exc) from exc
+    except NotFoundError as exc:
+        raise ServerFileNotFoundError(str(server_id.value)) from exc
+
+
+def _file_entries(entries: list[DirEntry]) -> list[FileEntry]:
+    # The store reports a directory or not. It takes in plain files and directories
+    # only (STORAGE.md Section 8), so "not" is a file; a link an older fs store
+    # still holds is listed as one.
+    return [
+        FileEntry(
+            name=entry.name,
+            kind=FileEntryKind.DIRECTORY if entry.is_dir else FileEntryKind.FILE,
+            size=entry.size,
+        )
+        for entry in entries
+    ]
+
+
+class _StorageSearchView(FileSearchView):
+    def __init__(self, view: SearchView, server_id: ServerId) -> None:
+        self._view = view
+        self._server_id = server_id
+
+    async def list_dir(self, rel_path: str) -> list[FileEntry]:
+        with _seam_errors(self._server_id, rel_path):
+            return _file_entries(await self._view.list_dir(_rel_path(rel_path)))
+
+    async def read_file(self, rel_path: str) -> bytes:
+        with _seam_errors(self._server_id, rel_path):
+            return await self._view.read_file(_rel_path(rel_path))
 
 
 class StorageFileStoreAdapter(FileStore):
@@ -317,17 +367,17 @@ class StorageFileStoreAdapter(FileStore):
             raise _refused(rel_path, exc) from exc
         except NotFoundError as exc:
             raise ServerFileNotFoundError(str(server_id.value)) from exc
-        # The store reports a directory or not. It takes in plain files and directories
-        # only (STORAGE.md Section 8), so "not" is a file; a link an older fs store
-        # still holds is listed as one.
-        return [
-            FileEntry(
-                name=entry.name,
-                kind=FileEntryKind.DIRECTORY if entry.is_dir else FileEntryKind.FILE,
-                size=entry.size,
-            )
-            for entry in entries
-        ]
+        return _file_entries(entries)
+
+    @contextlib.asynccontextmanager
+    async def open_search_view(
+        self, *, community_id: CommunityId, server_id: ServerId
+    ) -> AsyncIterator[FileSearchView]:
+        with _seam_errors(server_id, "."):
+            async with self._storage.open_search_view(
+                *_scope(community_id, server_id)
+            ) as view:
+                yield _StorageSearchView(view, server_id)
 
     async def path_exists(
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
@@ -350,6 +400,7 @@ class StorageFileStoreAdapter(FileStore):
         rel_path: str,
         content: bytes | BinaryIO,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         community, server = _scope(community_id, server_id)
         try:
@@ -359,6 +410,7 @@ class StorageFileStoreAdapter(FileStore):
                 _rel_path(rel_path),
                 content,
                 origin=_storage_origin(origin),
+                keep_version=keep_version,
             )
         except StorageUnavailableError as exc:
             raise ServerFileStorageUnavailableError(str(server_id.value)) from exc
@@ -419,11 +471,16 @@ class StorageFileStoreAdapter(FileStore):
         server_id: ServerId,
         rel_path: str,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         community, server = _scope(community_id, server_id)
         try:
             await self._storage.delete_file(
-                community, server, _rel_path(rel_path), origin=_storage_origin(origin)
+                community,
+                server,
+                _rel_path(rel_path),
+                origin=_storage_origin(origin),
+                keep_version=keep_version,
             )
         except StorageUnavailableError as exc:
             raise ServerFileStorageUnavailableError(str(server_id.value)) from exc
@@ -543,11 +600,11 @@ class StorageFileStoreAdapter(FileStore):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        extra: list[tuple[str, bytes]],
+        extra: Sequence[ExportEntry],
     ) -> AsyncIterator[bytes]:
         # Same incremental, bounded-memory zip stream as download_dir, with the
-        # ``extra`` in-memory entries (the export_metadata.json descriptor) appended
-        # after the subtree's files.
+        # ``extra`` entries (the client-only mods' jars and the export_metadata.json
+        # descriptor) appended after the subtree's files.
         return self._download_dir_gen(community_id, server_id, rel_path, extra=extra)
 
     async def tally_export(
@@ -556,7 +613,7 @@ class StorageFileStoreAdapter(FileStore):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        extra: list[tuple[str, bytes]],
+        extra: Sequence[ExportEntry],
         max_members: int,
         max_bytes: int,
     ) -> ArchiveTally:
@@ -590,7 +647,7 @@ class StorageFileStoreAdapter(FileStore):
         server_id: ServerId,
         rel_path: str,
         *,
-        extra: list[tuple[str, bytes]] | None = None,
+        extra: Sequence[ExportEntry] | None = None,
     ) -> AsyncIterator[bytes]:
         # An outage anywhere in the zip — pinning the view, a listing, a member's read —
         # is translated here, once, so no storage type crosses the seam. It still ends
@@ -620,7 +677,7 @@ class StorageFileStoreAdapter(FileStore):
         server_id: ServerId,
         rel_path: str,
         *,
-        extra: list[tuple[str, bytes]] | None = None,
+        extra: Sequence[ExportEntry] | None = None,
         owned: contextlib.AsyncExitStack,
     ) -> AsyncGenerator[bytes, None]:
         community, server = _scope(community_id, server_id)
@@ -704,7 +761,18 @@ class StorageFileStoreAdapter(FileStore):
                     for out in sink.drain():
                         yield out
                 for arcname, content in extra or ():
-                    zf.writestr(arcname, content)
+                    if isinstance(content, StreamedContent):
+                        entry_stream = content.open()
+                        owned.push_async_callback(_aclose, entry_stream)
+                        with zf.open(
+                            arcname, mode="w", force_zip64=_needs_zip64(content.size)
+                        ) as member:
+                            async for chunk in entry_stream:
+                                member.write(chunk)
+                                for out in sink.drain():
+                                    yield out
+                    else:
+                        zf.writestr(arcname, content)
                     for out in sink.drain():
                         yield out
             for out in sink.drain():

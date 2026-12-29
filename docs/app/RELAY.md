@@ -513,7 +513,7 @@ fallback).
 |---|---|---|
 | `relay.enabled` | `false` (default) | `true` |
 | Player address | `<worker host>:<game_port>` | `<slug>.<base_domain>` |
-| `driver.container.game_bind_ip` | `0.0.0.0` (compose default) | keep the worker default `127.0.0.1` — no inbound game port at all |
+| `driver.container.game_bind_ip` | `0.0.0.0` (compose default) | `127.0.0.1` (`MCD_WORKER_GAME_BIND_IP` in `.env` under compose) — no inbound game port at all |
 | Host firewall | game-port range open | nothing inbound on the Worker |
 
 The two paths are not mutually exclusive at the protocol level (a server can
@@ -620,7 +620,7 @@ config, wiring at the edge.
 | `relay.base_domain` | — (required when enabled) | e.g. `mc.example.com`; builds `join_hostname` and validates registration. |
 | `relay.game_port` | `25565` | Relay container's published game-listener host port. The allocator excludes it from the assignable game-port range when the relay is enabled. |
 | `relay.tunnel_port` | `25665` | Relay container's published tunnel-listener host port. Excluded from the assignable range like `game_port`. |
-| `relay.bedrock_enabled` | `false` | Bedrock ingress gate. When on (with `relay.enabled`), Geyser detection allocates a Bedrock port and server responses surface `bedrock_address`/`bedrock_port`. |
+| `relay.bedrock_enabled` | `false` | Bedrock ingress gate. When on (with `relay.enabled`), a server that loads a Geyser gets a Bedrock port, its responses surface `bedrock_address`/`bedrock_port`, and a start opens its tunnel (CONFIGURATION.md Section 5.13). |
 | `relay.bedrock_tunnel_port` | `25675` | Relay container's published Bedrock tunnel (QUIC) UDP listener host port. Excluded from the assignable Bedrock window when the Bedrock gate is on. |
 | `relay.session_retention_days` | `90` | `game_session` prune window. |
 
@@ -635,7 +635,7 @@ config, wiring at the edge.
 | `game.max_conns_per_ip` / `game.joins_per_ip_per_second` | `32` / `10` | Hygiene caps (Section 11). The join-rate cap gates both login attempts and status-cache-miss resolves. |
 | `tunnel.listen` | `:25665` | Worker dial-back listener (TLS). |
 | `tunnel.max_conns_per_ip` | `64` | Per-IP concurrent-connection cap on the tunnel listener (Section 11). |
-| `tunnel.public_endpoint` | — (required) | `host:port` advertised to Workers via `Register` → `TunnelDial`. |
+| `tunnel.public_endpoint` | — (required) | `host:port` advertised to Workers via `Register` → `TunnelDial`. No scheme, and a port from 1 to 65535. |
 | `tunnel.tls.cert_file` / `tunnel.tls.key_file` | — (required) | Tunnel listener TLS material. Self-signed is fine: the matching CA PEM travels `Register` → API → `TunnelDial` → Worker verification. |
 | `tunnel.tls.advertised_ca_file` | — (derive from `cert_file`) | CA bundle advertised to Workers for verifying the tunnel cert. Unset → derive from `cert_file` (self-signed). `system` → advertise empty (Workers use system roots; for a publicly-issued cert). A path → advertise that PEM. |
 | `bedrock.enabled` | `false` | Master switch for the Bedrock QUIC/UDP tunnel listener. Off by default so a Java-only relay neither binds nor requires the Bedrock UDP ports below. Wired from the same operator setting as the API's `relay.bedrock_enabled`, via `MCD_RELAY_BEDROCK_ENABLED` (compose sets it from `MCD_API_RELAY__BEDROCK_ENABLED`). |
@@ -686,7 +686,10 @@ authoritative persistence reference):
 `server_id` / `hostname` / `player_ip` / `started_at` are nullable only so that
 a `SessionEnd` arriving before its `SessionStart` (an out-of-order batch retry,
 Section 6) can create a placeholder row carrying `id` + `ended_at`; the start
-fills the rest in, so in steady state every row has them.
+fills the rest in. A row whose start the API dropped, such as one for a server
+deleted before the start arrived, keeps them NULL until the retention prune
+deletes it by its `ended_at`. An end that arrives after a server's deletion has
+removed its session's row leaves such a row too.
 
 - **Permission seeding**: `session:read` is in the permission catalog
   (REQUIREMENTS.md Appendix A), so the preset Owner role of a new community

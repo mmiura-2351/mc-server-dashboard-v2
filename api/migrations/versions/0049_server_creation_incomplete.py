@@ -1,20 +1,12 @@
 """server: mark a server whose creation has yet to finish
 
-Issue #4065: a create commits the server's row and then writes its working set,
-the seed and for an import the archive, one write at a time. A creation that
-fails or is interrupted part-way leaves the row with the working set as far as
-it got, and a start hydrated that: an import missing its region files ran, and
-Minecraft generated the chunks they held.
+A create commits the server's row before it writes the working set. A creation that
+fails part-way would leave a server that starts on an incomplete world, and Minecraft
+would generate the chunks that are missing.
 
-``creation_incomplete`` is set by the insert that creates the row and cleared
-once the last write of the working set has returned, so a creation that fails,
-is cancelled or dies before then leaves it set. While it is set, a start is
-refused.
-
-No backfill beyond the column default: every existing row reads ``false``,
-startable as it was before this column.
-
-Downgrade drops the column.
+``creation_incomplete`` is set by the insert and cleared once the last write of the
+working set has returned. While it is set, a start is refused. Existing rows read
+``false``.
 
 Revision ID: 0049_server_creation_incomplete
 Revises: 0048_final_snapshot_refusal

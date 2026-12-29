@@ -12,27 +12,19 @@ import {
 import { t } from "../i18n/index.ts";
 
 /**
- * Shared user-resizable table columns (#520). Owner UX feedback: fixed column
- * widths fight long ids/names on one side and narrow screens on the other.
+ * Shared user-resizable table columns.
  *
- * Mechanism: the table is rendered `table-layout: fixed` with a generated
- * `<colgroup>`; each header cell gets a drag handle on its right boundary. A
- * pointer drag adjusts that column's `<col>` width (clamped to a minimum);
- * double-click resets the column to auto. Widths persist per table in
- * localStorage under the caller's `storageKey`, so they survive reloads.
- *
- * No new dependency — plain pointer events with capture + window-level
- * listeners that clean up on release.
+ * The table is rendered `table-layout: fixed` with a generated `<colgroup>`;
+ * each header cell gets a drag handle on its right boundary. A pointer drag
+ * adjusts that column's `<col>` width (clamped to a minimum); double-click
+ * resets the column to auto. Widths persist per table in localStorage under the
+ * caller's `storageKey`, so they survive reloads.
  *
  * A11y: the handles are a pointer-only affordance (`title` tooltip), hidden
- * from assistive tech because they offer no keyboard path — matching the
- * hover-only posture elsewhere in the webui (the audit table's title-on-hover,
- * #519). Keyboard-driven resize is intentionally out of scope here and tracked
- * as a #496-class gap.
+ * from assistive tech because they offer no keyboard path.
  */
 
-// Smallest a column may be dragged to (px). Keeps a column from collapsing to
-// an unusable sliver.
+// Smallest a column may be dragged to (px).
 const MIN_WIDTH = 48;
 
 // Per-column width overrides, keyed by column index. A missing entry means the
@@ -84,7 +76,6 @@ interface ResizableTableProps {
   children: ReactNode;
 }
 
-// A drag handle injected on each header cell's right boundary.
 function ResizeHandle({
   onResizeStart,
   onReset,
@@ -135,7 +126,7 @@ export function ResizableTable({
   // Normalize the <thead> children once and reuse the same array below: each
   // Children.toArray call clones its inputs, so a second call would yield fresh
   // elements that no longer reference-match `headerRow`, leaking the original
-  // header row back into `rest` and rendering the header twice (#534).
+  // header row back into `rest` and rendering the header twice.
   const theadChildren = thead ? Children.toArray(thead.props.children) : [];
   const headerRow = theadChildren.find(
     (c): c is ReactElement<{ children?: ReactNode }> =>
@@ -205,9 +196,8 @@ export function ResizableTable({
     [setColumnWidth],
   );
 
-  // If the table unmounts mid-drag (plausible when pagination/state changes
-  // swap it out), tear down the live window listeners and body cursor class so
-  // nothing is left stuck.
+  // If the table unmounts mid-drag, tear down the live window listeners and
+  // body cursor class so nothing is left stuck.
   useEffect(() => {
     return () => {
       endDragRef.current?.();

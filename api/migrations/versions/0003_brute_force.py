@@ -1,11 +1,10 @@
 """brute-force: login_attempt and account_lockout tables
 
-Creates the two auth-hardening tables per docs/app/SECURITY.md Section 3, kept
-separate from the core entity model: ``login_attempt`` is the append-only record
-the per-username/per-IP sliding windows COUNT over (with the matching
-``(username, created_at)`` and ``(ip, created_at)`` indexes), and
-``account_lockout`` holds at most one row per username with the active lockout
-and the historic count that drives the exponential back-off.
+Creates the two auth-hardening tables of docs/app/SECURITY.md Section 3, kept
+apart from the core entity model: ``login_attempt``, one row per attempt, which
+the per-username and per-IP sliding windows count over, and ``account_lockout``,
+at most one row per username with the active lockout and the count that drives
+the exponential back-off.
 
 Revision ID: 0003_brute_force
 Revises: 0002_identity
@@ -36,13 +35,13 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.PrimaryKeyConstraint("id", name="pk_login_attempt"),
     )
-    # Per-username sliding-window COUNT (SECURITY.md Section 3).
+    # For the per-username window.
     op.create_index(
         "ix_login_attempt_username_created_at",
         "login_attempt",
         ["username", "created_at"],
     )
-    # Per-IP sliding-window COUNT (SECURITY.md Section 3).
+    # For the per-IP window.
     op.create_index(
         "ix_login_attempt_ip_created_at",
         "login_attempt",

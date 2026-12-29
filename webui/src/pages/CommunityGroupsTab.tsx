@@ -1,18 +1,28 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { useReducer, useState } from "react";
+import { useId, useReducer, useState } from "react";
 import { ApiError, api } from "../api/client.ts";
 import { attachmentsKeys, groupsKeys } from "../api/communityQueryKeys.ts";
 import { MAX_NAME_LENGTH, nameFits } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
+import { ActionButton } from "../components/ActionControl.tsx";
+import {
+  FieldError,
+  type FormError,
+  fieldErrorProps,
+} from "../components/FieldError.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { SimpleConfirmDialog } from "../components/SimpleConfirmDialog.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
-import { useOnForbidden } from "../permissions/useOnForbidden.ts";
-import { classifyQueryResult } from "../queryState.ts";
+import {
+  useOnForbidden,
+  useOnForbiddenRead,
+} from "../permissions/useOnForbidden.ts";
+import { classifyQueryResult, type QueryResultState } from "../queryState.ts";
+import { useOnItemGone } from "./useOnItemGone.ts";
 
 type GroupResponse = components["schemas"]["GroupResponse"];
 type PlayerResponse = components["schemas"]["PlayerResponse"];
@@ -36,12 +46,14 @@ const KIND_CLASS: Record<string, string> = {
 };
 
 // Map a create/rename/add-player/lookup rejection to a specific message;
-// otherwise the generic one (groups.py: 409 group_name_exists, 422
-// invalid_player, 404 player_not_found, 502 player_lookup_failed).
+// otherwise the generic one.
 function groupErrorMessage(error: unknown): TranslationKey {
   if (error instanceof ApiError) {
     if (error.reason === "group_name_exists") {
       return "communitySettings.groups.errNameTaken";
+    }
+    if (error.reason === "invalid_group_name") {
+      return "communitySettings.groups.errInvalidName";
     }
     if (error.reason === "invalid_player") {
       return "communitySettings.groups.errInvalidPlayer";
@@ -56,15 +68,39 @@ function groupErrorMessage(error: unknown): TranslationKey {
   return "communitySettings.groups.error";
 }
 
+// A group's name refusal is about its name; any other is about no field.
+function groupNameError(error: unknown): FormError<"name"> {
+  return {
+    message: t(groupErrorMessage(error)),
+    fields:
+      error instanceof ApiError &&
+      (error.reason === "group_name_exists" ||
+        error.reason === "invalid_group_name")
+        ? ["name"]
+        : [],
+  };
+}
+
+type PlayerError = FormError<"username" | "uuid">;
+
 // The names a Java Edition account can have. Any other name is answered
 // "not found" without a request, which also keeps a name such as `..` out of
 // the URL path (WEBUI_SPEC.md 6.10).
 const JAVA_NAME = /^[A-Za-z0-9_]{1,16}$/;
 
-// Groups tab (WEBUI_SPEC.md 6.10): op/whitelist groups with create/rename/
-// delete; an expandable detail panel per group manages its players (uuid +
-// username) and its server attachments. Reads gate on `group:read`, every
-// mutation on `group:manage`.
+// A 404 on a group: another member deleted it. No retry can change that.
+function useOnGroupGone(communityId: string): (error: unknown) => boolean {
+  const onItemGone = useOnItemGone(communityId);
+  return (error) =>
+    onItemGone(error, "communitySettings.groups.gone", [
+      groupsKeys.list(communityId),
+    ]);
+}
+
+// Groups tab (WEBUI_SPEC.md 6.10): op/whitelist groups; an expandable detail
+// panel per group manages its players (uuid + username) and its server
+// attachments. Reads gate on `group:read`, every mutation and the player lookup
+// on `group:manage`.
 export function CommunityGroupsTab({
   communityId,
   can,
@@ -73,8 +109,10 @@ export function CommunityGroupsTab({
   can: Can;
 }) {
   const canManage = can("group:manage");
+  const canReadServers = can("server:read");
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
+  const onGone = useOnGroupGone(communityId);
   const queryClient = useQueryClient();
 
   const [createOpen, setCreateOpen] = useState(false);
@@ -92,8 +130,11 @@ export function CommunityGroupsTab({
         { signal },
       ),
   });
+  useOnForbiddenRead(groups);
 
-  // Community servers feed the attach picker; only needed to manage attachments.
+  // Feeds the attach picker and the attached servers' names. The API gates it on
+  // `server:read`, so a member without it sends no request: the picker says so,
+  // and a server not already cached shows as unknown.
   const servers = useQuery({
     queryKey: ["communities", communityId, "servers"],
     queryFn: ({ signal }) =>
@@ -103,8 +144,9 @@ export function CommunityGroupsTab({
         }),
         { signal },
       ),
-    enabled: canManage,
+    enabled: canReadServers,
   });
+  useOnForbiddenRead(servers);
 
   const invalidateGroups = () =>
     queryClient.invalidateQueries({ queryKey: groupsKeys.list(communityId) });
@@ -121,7 +163,7 @@ export function CommunityGroupsTab({
       showToast(t("communitySettings.groups.deleted"), "success");
       invalidateGroups();
       // A deleted group also disappears from each server's attached-group list,
-      // which ServerPlayersTab reads under the attachments prefix (#473).
+      // which ServerPlayersTab reads under the attachments prefix.
       queryClient.invalidateQueries({
         queryKey: attachmentsKeys.all(communityId),
       });
@@ -129,7 +171,7 @@ export function CommunityGroupsTab({
     },
     onError: (error) => {
       setDeleting(null);
-      if (onForbidden(error)) {
+      if (onForbidden(error) || onGone(error)) {
         return;
       }
       showToast(t("communitySettings.groups.error"), "error");
@@ -141,9 +183,8 @@ export function CommunityGroupsTab({
   if (groupsState.kind === "pending") {
     return <p className="sub">{t("communitySettings.groups.loading")}</p>;
   }
-  // Error only when there is nothing to show (the initial load failed). A
-  // failed background refetch retains `data`, so the cached list keeps
-  // rendering through transient API blips (#1797).
+  // Error only when there is nothing to show: a failed background refetch keeps
+  // `data`, so the cached list keeps rendering.
   if (groupsState.kind === "error") {
     return (
       <p className="field-error">{t("communitySettings.groups.loadError")}</p>
@@ -214,7 +255,11 @@ export function CommunityGroupsTab({
                 <GroupDetail
                   communityId={communityId}
                   group={group}
-                  servers={servers.data ?? []}
+                  serversState={classifyQueryResult(servers)}
+                  serversFailed={
+                    servers.data === undefined && servers.errorUpdateCount > 0
+                  }
+                  canReadServers={canReadServers}
                   canManage={canManage}
                 />
               )}
@@ -258,38 +303,66 @@ export function CommunityGroupsTab({
 function GroupDetail({
   communityId,
   group,
-  servers,
+  serversState,
+  serversFailed,
+  canReadServers,
   canManage,
 }: {
   communityId: string;
   group: GroupResponse;
-  servers: ServerResponse[];
+  /** The community's servers. */
+  serversState: QueryResultState<ServerResponse[]>;
+  /** A read of them failed and none has succeeded. It stays so while they are
+   * read again, when `serversState` is pending. */
+  serversFailed: boolean;
+  canReadServers: boolean;
   canManage: boolean;
 }) {
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
+  const onItemGone = useOnItemGone(communityId);
   const queryClient = useQueryClient();
+  const onGone = useOnGroupGone(communityId);
   const [removingPlayer, setRemovingPlayer] = useState<PlayerResponse | null>(
     null,
   );
 
   const onError = (error: unknown) => {
-    if (onForbidden(error)) {
+    // Applying the group or removing it from a server: either can be gone, or
+    // the group is no longer applied there.
+    if (
+      onForbidden(error) ||
+      onItemGone(error, "communitySettings.groups.attachmentGone", [
+        groupsKeys.list(communityId),
+        ["communities", communityId, "servers"],
+      ])
+    ) {
       return;
     }
     showToast(t("communitySettings.groups.error"), "error");
   };
   const invalidateGroups = () =>
     queryClient.invalidateQueries({ queryKey: groupsKeys.list(communityId) });
-  // Attach/detach and player add/remove both change the relation rendered from
-  // both ends, so invalidate the whole attachment prefix: this refreshes this
-  // group's server list here and the server's group list (with its
-  // group.players.length count) in ServerPlayersTab wherever it is mounted
-  // (#473, #611).
-  const invalidateAttachments = () =>
-    queryClient.invalidateQueries({
+  // Attach/detach and player add/remove change what both ends render, so
+  // invalidate the whole attachment prefix: this group's server list here and
+  // the server's group list (with its player count) in ServerPlayersTab. Not
+  // returned: the buttons are free at the answer.
+  const invalidateAttachments = () => {
+    void queryClient.invalidateQueries({
       queryKey: attachmentsKeys.all(communityId),
     });
+  };
+  // The group's servers without this one, and with it when it is attached. In
+  // the API's order, so that no row moves when the list is read again.
+  const showAttached = (serverId: string, isAttached: boolean) =>
+    queryClient.setQueryData<string[]>(
+      attachmentsKeys.forGroup(communityId, group.id),
+      (ids) =>
+        ids
+          ?.filter((id) => id !== serverId)
+          .concat(isAttached ? serverId : [])
+          .sort(),
+    );
 
   const attachedServers = useQuery({
     queryKey: attachmentsKeys.forGroup(communityId, group.id),
@@ -302,6 +375,7 @@ function GroupDetail({
         { signal },
       ),
   });
+  useOnForbiddenRead(attachedServers);
 
   const removePlayer = useMutation({
     mutationFn: (uuid: string) =>
@@ -325,7 +399,9 @@ function GroupDetail({
     },
     onError: (error) => {
       setRemovingPlayer(null);
-      onError(error);
+      if (!onGone(error)) {
+        onError(error);
+      }
     },
   });
 
@@ -341,8 +417,10 @@ function GroupDetail({
           },
         ),
       ),
-    onSuccess: () =>
-      showToast(t("communitySettings.groups.attached"), "success"),
+    onSuccess: (_data, serverId) => {
+      showAttached(serverId, true);
+      showToast(t("communitySettings.groups.attached"), "success");
+    },
     onSettled: invalidateAttachments,
     onError,
   });
@@ -359,17 +437,30 @@ function GroupDetail({
           },
         ),
       ),
-    onSuccess: () =>
-      showToast(t("communitySettings.groups.detached"), "success"),
+    onSuccess: (_data, serverId) => {
+      showAttached(serverId, false);
+      showToast(t("communitySettings.groups.detached"), "success");
+    },
     onSettled: invalidateAttachments,
     onError,
   });
 
+  const servers = serversState.kind === "data" ? serversState.data : [];
   const serverById = new Map(servers.map((s) => [s.id, s]));
   const attachedServersState = classifyQueryResult(attachedServers);
   const attachedIds = attachedServers.data ?? [];
+  // Without `server:read` this tab does not request the list, and the state is
+  // whatever the dashboard's read of the same query left, so it says nothing
+  // about the names.
+  const namesFailed = canReadServers && serversFailed;
+  // The rows stay while a failed list is read again, and so does the focus on a
+  // Remove.
+  const namesPending =
+    canReadServers &&
+    !serversFailed &&
+    serversState.kind === "pending" &&
+    attachedIds.length > 0;
   const attachedSet = new Set(attachedIds);
-  // Picker = community servers not already attached.
   const candidates = servers.filter((s) => !attachedSet.has(s.id));
   const serverBusy = attach.isPending || detach.isPending;
 
@@ -387,14 +478,14 @@ function GroupDetail({
                 player={player}
                 action={
                   canManage ? (
-                    <button
+                    <ActionButton
                       type="button"
                       className="btn sm danger"
                       disabled={removePlayer.isPending}
                       onClick={() => setRemovingPlayer(player)}
                     >
                       {t("communitySettings.groups.removePlayer")}
-                    </button>
+                    </ActionButton>
                   ) : null
                 }
               />
@@ -408,11 +499,10 @@ function GroupDetail({
 
       <div className="card">
         <h3>{t("communitySettings.groups.serversHeading")}</h3>
-        {attachedServersState.kind === "pending" ? (
+        {attachedServersState.kind === "pending" || namesPending ? (
           <p className="sub">{t("communitySettings.groups.serversLoading")}</p>
-        ) : /* Error only when there is nothing to show (the initial load
-               failed). A failed background refetch retains `data`, so the
-               cached list keeps rendering through transient blips (#1797). */
+        ) : /* Error only when there is nothing to show: a failed background
+             refetch keeps `data`, so the cached list keeps rendering. */
         attachedServersState.kind === "error" ? (
           <p className="field-error">
             {t("communitySettings.groups.serversLoadError")}
@@ -425,17 +515,21 @@ function GroupDetail({
               <li className="server-row" key={serverId}>
                 <span className="server-name">
                   {serverById.get(serverId)?.name ??
-                    t("communitySettings.groups.unknownServer")}
+                    t(
+                      namesFailed
+                        ? "communitySettings.groups.serverNameLoadError"
+                        : "communitySettings.groups.unknownServer",
+                    )}
                 </span>
                 {canManage && (
-                  <button
+                  <ActionButton
                     type="button"
                     className="btn sm danger"
                     disabled={serverBusy}
                     onClick={() => detach.mutate(serverId)}
                   >
                     {t("communitySettings.groups.detach")}
-                  </button>
+                  </ActionButton>
                 )}
               </li>
             ))}
@@ -445,21 +539,33 @@ function GroupDetail({
         {canManage && (
           <div className="group-attach">
             <h4>{t("communitySettings.groups.attachHeading")}</h4>
-            {candidates.length === 0 ? (
+            {!canReadServers ? (
+              <p className="sub">
+                {t("communitySettings.groups.attachNoRead")}
+              </p>
+            ) : serversState.kind === "pending" ? (
+              <p className="sub">
+                {t("communitySettings.groups.serversLoading")}
+              </p>
+            ) : serversState.kind === "error" ? (
+              <p className="field-error">
+                {t("communitySettings.groups.serversLoadError")}
+              </p>
+            ) : candidates.length === 0 ? (
               <p className="sub">{t("communitySettings.groups.attachEmpty")}</p>
             ) : (
               <ul className="server-list">
                 {candidates.map((server) => (
                   <li className="server-row" key={server.id}>
                     <span className="server-name">{server.name}</span>
-                    <button
+                    <ActionButton
                       type="button"
                       className="btn sm"
                       disabled={serverBusy}
                       onClick={() => attach.mutate(server.id)}
                     >
                       {t("communitySettings.groups.attach")}
-                    </button>
+                    </ActionButton>
                   </li>
                 ))}
               </ul>
@@ -507,15 +613,15 @@ type PlayerForm = {
   // The UUID the last lookup filled in: editing the username clears it, so
   // Add gets a looked-up pair or a typed one, never a mix. A typed UUID stays.
   lookedUpUuid: string | null;
-  error: string | null;
+  error: PlayerError | null;
 };
 
 type PlayerFormAction =
   | { type: "editUsername"; value: string }
   | { type: "editUuid"; value: string }
   | { type: "lookedUp"; name: string; player: PlayerResponse }
-  | { type: "lookUpFailed"; name: string; error: string }
-  | { type: "error"; error: string | null }
+  | { type: "lookUpFailed"; name: string; error: PlayerError }
+  | { type: "error"; error: PlayerError | null }
   | { type: "added" };
 
 const EMPTY_PLAYER_FORM: PlayerForm = {
@@ -571,11 +677,13 @@ function AddPlayerForm({
 }) {
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
+  const onGone = useOnGroupGone(communityId);
   const queryClient = useQueryClient();
   const [{ username, uuid, error }, dispatch] = useReducer(
     playerFormReducer,
     EMPTY_PLAYER_FORM,
   );
+  const errorId = useId();
 
   const lookUp = useMutation({
     mutationFn: (name: string) =>
@@ -593,7 +701,13 @@ function AddPlayerForm({
       dispatch({
         type: "lookUpFailed",
         name,
-        error: t(groupErrorMessage(err)),
+        error: {
+          message: t(groupErrorMessage(err)),
+          fields:
+            err instanceof ApiError && err.reason === "player_not_found"
+              ? ["username"]
+              : [],
+        },
       });
     },
   });
@@ -610,18 +724,26 @@ function AddPlayerForm({
     onSuccess: () => {
       showToast(t("communitySettings.groups.playerAdded"), "success");
       queryClient.invalidateQueries({ queryKey: groupsKeys.list(communityId) });
-      // Refresh the server's-groups projection too so the Players tab's
-      // group.players.length count stops being stale (#611).
+      // The server's-groups projection carries the Players tab's player count.
       queryClient.invalidateQueries({
         queryKey: attachmentsKeys.all(communityId),
       });
       dispatch({ type: "added" });
     },
     onError: (err) => {
-      if (onForbidden(err)) {
+      if (onForbidden(err) || onGone(err)) {
         return;
       }
-      dispatch({ type: "error", error: t(groupErrorMessage(err)) });
+      dispatch({
+        type: "error",
+        error: {
+          message: t(groupErrorMessage(err)),
+          fields:
+            err instanceof ApiError && err.reason === "invalid_player"
+              ? ["username", "uuid"]
+              : [],
+        },
+      });
     },
   });
 
@@ -630,7 +752,10 @@ function AddPlayerForm({
     if (!JAVA_NAME.test(trimmedName)) {
       dispatch({
         type: "error",
-        error: t("communitySettings.groups.errPlayerNotFound"),
+        error: {
+          message: t("communitySettings.groups.errPlayerNotFound"),
+          fields: ["username"],
+        },
       });
       return;
     }
@@ -644,7 +769,13 @@ function AddPlayerForm({
     if (trimmedUuid.length === 0 || trimmedName.length === 0) {
       dispatch({
         type: "error",
-        error: t("communitySettings.groups.playerFieldsEmpty"),
+        error: {
+          message: t("communitySettings.groups.playerFieldsEmpty"),
+          fields: [
+            ...(trimmedName.length === 0 ? (["username"] as const) : []),
+            ...(trimmedUuid.length === 0 ? (["uuid"] as const) : []),
+          ],
+        },
       });
       return;
     }
@@ -658,6 +789,8 @@ function AddPlayerForm({
         {t("communitySettings.groups.usernameLabel")}
         <input
           type="text"
+          aria-required
+          {...fieldErrorProps(error?.fields.includes("username") && errorId)}
           value={username}
           placeholder={t("communitySettings.groups.usernamePlaceholder")}
           onChange={(e) =>
@@ -665,18 +798,20 @@ function AddPlayerForm({
           }
         />
       </label>
-      <button
+      <ActionButton
         type="button"
         className="btn"
         disabled={username.trim().length === 0 || lookUp.isPending}
         onClick={lookUpPlayer}
       >
         {t("communitySettings.groups.lookUp")}
-      </button>
+      </ActionButton>
       <label className="field">
         {t("communitySettings.groups.uuidLabel")}
         <input
           type="text"
+          aria-required
+          {...fieldErrorProps(error?.fields.includes("uuid") && errorId)}
           value={uuid}
           placeholder={t("communitySettings.groups.uuidPlaceholder")}
           onChange={(e) =>
@@ -684,15 +819,15 @@ function AddPlayerForm({
           }
         />
       </label>
-      <button
+      <ActionButton
         type="button"
         className="btn"
         disabled={add.isPending}
         onClick={submit}
       >
         {t("communitySettings.groups.addPlayer")}
-      </button>
-      {error !== null && <span className="field-error">{error}</span>}
+      </ActionButton>
+      {error !== null && <FieldError id={errorId}>{error.message}</FieldError>}
     </div>
   );
 }
@@ -711,7 +846,8 @@ function CreateGroupDialog({
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
   const [kind, setKind] = useState("op");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<FormError<"name"> | null>(null);
+  const errorId = useId();
 
   const close = () => {
     setName("");
@@ -738,18 +874,24 @@ function CreateGroupDialog({
         close();
         return;
       }
-      setError(t(groupErrorMessage(err)));
+      setError(groupNameError(err));
     },
   });
 
   const submit = () => {
     const trimmed = name.trim();
     if (trimmed.length === 0) {
-      setError(t("communitySettings.groups.nameEmpty"));
+      setError({
+        message: t("communitySettings.groups.nameEmpty"),
+        fields: ["name"],
+      });
       return;
     }
     if (!nameFits(trimmed)) {
-      setError(t("common.nameTooLong", { max: MAX_NAME_LENGTH }));
+      setError({
+        message: t("common.nameTooLong", { max: MAX_NAME_LENGTH }),
+        fields: ["name"],
+      });
       return;
     }
     setError(null);
@@ -781,6 +923,8 @@ function CreateGroupDialog({
         {t("communitySettings.groups.nameLabel")}
         <input
           type="text"
+          aria-required
+          {...fieldErrorProps(error?.fields.includes("name") && errorId)}
           value={name}
           placeholder={t("communitySettings.groups.namePlaceholder")}
           onChange={(e) => setName(e.target.value)}
@@ -795,7 +939,7 @@ function CreateGroupDialog({
           </option>
         </select>
       </label>
-      {error !== null && <span className="field-error">{error}</span>}
+      {error !== null && <FieldError id={errorId}>{error.message}</FieldError>}
     </Modal>
   );
 }
@@ -811,9 +955,11 @@ function RenameGroupDialog({
 }) {
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
+  const onGone = useOnGroupGone(communityId);
   const queryClient = useQueryClient();
   const [name, setName] = useState(group.name);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<FormError<"name"> | null>(null);
+  const errorId = useId();
 
   const rename = useMutation({
     mutationFn: (newName: string) =>
@@ -830,22 +976,28 @@ function RenameGroupDialog({
       onClose();
     },
     onError: (err) => {
-      if (onForbidden(err)) {
+      if (onForbidden(err) || onGone(err)) {
         onClose();
         return;
       }
-      setError(t(groupErrorMessage(err)));
+      setError(groupNameError(err));
     },
   });
 
   const submit = () => {
     const trimmed = name.trim();
     if (trimmed.length === 0) {
-      setError(t("communitySettings.groups.nameEmpty"));
+      setError({
+        message: t("communitySettings.groups.nameEmpty"),
+        fields: ["name"],
+      });
       return;
     }
     if (!nameFits(trimmed)) {
-      setError(t("common.nameTooLong", { max: MAX_NAME_LENGTH }));
+      setError({
+        message: t("common.nameTooLong", { max: MAX_NAME_LENGTH }),
+        fields: ["name"],
+      });
       return;
     }
     setError(null);
@@ -877,12 +1029,14 @@ function RenameGroupDialog({
         {t("communitySettings.groups.nameLabel")}
         <input
           type="text"
+          aria-required
+          {...fieldErrorProps(error?.fields.includes("name") && errorId)}
           value={name}
           placeholder={t("communitySettings.groups.namePlaceholder")}
           onChange={(e) => setName(e.target.value)}
         />
       </label>
-      {error !== null && <span className="field-error">{error}</span>}
+      {error !== null && <FieldError id={errorId}>{error.message}</FieldError>}
     </Modal>
   );
 }

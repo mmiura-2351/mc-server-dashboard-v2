@@ -1,23 +1,17 @@
 """relay ingress: game_session table + session:read permission
 
-Adds the ``game_session`` table (RELAY.md Section 14, issue #957): one row per
-accepted login session recorded by the relay, keyed on the relay-minted ``id``
-(the ``ReportSessions`` idempotency key). ``player_ip`` is a PostgreSQL ``INET``;
-``server_id`` FKs ``server`` (``ON DELETE CASCADE``) and is indexed with
-``started_at`` for the newest-first listing.
+Adds the ``game_session`` table (RELAY.md Section 14): one row per login session
+the relay accepted, keyed on the ``id`` the relay mints, which is the idempotency
+key of ``ReportSessions``.
 
-``server_id`` / ``hostname`` / ``player_ip`` / ``started_at`` are nullable so a
-``SessionEnd`` that arrives before its ``SessionStart`` (an out-of-order batch
-retry) can create a placeholder row carrying only ``id`` + ``ended_at`` (the
-start fills the rest in). ``username`` / ``player_uuid`` are the *claimed* Login
-Start values (RELAY.md Section 8) and may be ``NULL``; ``ended_at`` is ``NULL``
-while the session is open.
+``server_id``, ``hostname``, ``player_ip`` and ``started_at`` are nullable because
+a ``SessionEnd`` can arrive before its ``SessionStart``: it creates a row with only
+``id`` and ``ended_at``, and the start fills in the rest. ``username`` and
+``player_uuid`` are what the client claimed at login (RELAY.md Section 8), and may
+be NULL. ``ended_at`` is NULL while the session is open.
 
-Also backfills the new ``session:read`` permission code onto every existing
-**preset** Owner role, mirroring 0008/0012: the code was added to the catalog
-(the seed for *new* communities' Owner role), so already-provisioned communities'
-Owner roles lack it and a data backfill grants it. Only preset Owner rows
-(``is_preset = true`` AND ``name = 'Owner'``) are touched. Idempotent both ways.
+Also adds ``session:read`` to the existing preset Owner roles, as 0008 does for its
+code.
 
 Revision ID: 0017_game_session
 Revises: 0016_relay_ingress
@@ -66,7 +60,6 @@ def upgrade() -> None:
         ["server_id", "started_at"],
     )
 
-    # Backfill the new code onto existing preset Owner roles (mirrors 0008/0012).
     op.execute(
         f"""
         UPDATE role

@@ -196,8 +196,9 @@ class _FileAccessReasonEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_File
     FILE_ACCESS_REASON_UNSPECIFIED: _FileAccessReason.ValueType  # 0
     """Unspecified is the default for a non-file failure, for a genuine path
     denial (a traversal-unsafe path: absolute, a ".." component, or a
-    resolution refusal) and for a read of a FIFO, socket or device. The API
-    maps it to 422 invalid_path.
+    resolution refusal), for an edit whose path is too deep or too long to
+    snapshot, and for a read of a FIFO, socket or device. The API maps it to
+    422 invalid_path.
     """
     FILE_ACCESS_REASON_IS_A_DIRECTORY: _FileAccessReason.ValueType  # 1
     """The target path resolves to a directory where a file was required (a read or
@@ -227,8 +228,9 @@ class FileAccessReason(_FileAccessReason, metaclass=_FileAccessReasonEnumTypeWra
 FILE_ACCESS_REASON_UNSPECIFIED: FileAccessReason.ValueType  # 0
 """Unspecified is the default for a non-file failure, for a genuine path
 denial (a traversal-unsafe path: absolute, a ".." component, or a
-resolution refusal) and for a read of a FIFO, socket or device. The API
-maps it to 422 invalid_path.
+resolution refusal), for an edit whose path is too deep or too long to
+snapshot, and for a read of a FIFO, socket or device. The API maps it to
+422 invalid_path.
 """
 FILE_ACCESS_REASON_IS_A_DIRECTORY: FileAccessReason.ValueType  # 1
 """The target path resolves to a directory where a file was required (a read or
@@ -588,10 +590,10 @@ class WorkerMessage(_message.Message):
     COMMAND_RESULT_FIELD_NUMBER: _builtins.int
     EVENT_FIELD_NUMBER: _builtins.int
     correlation_id: _builtins.str
-    """correlation_id ties a flow together end to end (REQUIREMENTS.md NFR-OBS-1).
+    """correlation_id pairs a message with its answer (CONTROL_PLANE.md Section 3).
     For a command_result it MUST equal the originating ApiCommand.command_id so
     the API can match a result to its command. For unsolicited events it is a
-    fresh id the API can log and trace.
+    fresh id, which the API neither reads nor logs.
     """
     @_builtins.property
     def emitted_at(self) -> _timestamp_pb2.Timestamp:
@@ -641,9 +643,9 @@ class ApiMessage(_message.Message):
     REGISTER_ACK_FIELD_NUMBER: _builtins.int
     API_COMMAND_FIELD_NUMBER: _builtins.int
     correlation_id: _builtins.str
-    """correlation_id traces the flow (REQUIREMENTS.md NFR-OBS-1). For a command it
-    is the same value as the command's command_id; for register_ack it echoes
-    the Register message's correlation_id.
+    """correlation_id pairs a message with its answer (CONTROL_PLANE.md Section 3).
+    For a command it is the same value as the command's command_id; for
+    register_ack it echoes the Register message's correlation_id.
     """
     @_builtins.property
     def sent_at(self) -> _timestamp_pb2.Timestamp:
@@ -1161,9 +1163,11 @@ Global___StartServer: _TypeAlias = StartServer  # noqa: Y015
 
 @_typing.final
 class StopServer(_message.Message):
-    """StopServer stops a running server. A graceful stop first flushes the world
-    and sends the server's own stop over RCON; set force to skip both. The final
-    snapshot (FR-DATA-7) is a SnapshotTrigger of its own, sent after the stop.
+    """StopServer stops a running server. A graceful stop first flushes the world,
+    and kills the server at once if that succeeds. If it fails, the server's own
+    stop is sent over RCON, then SIGTERM, then the kill. Set force to skip the
+    flush and the RCON stop. The final snapshot (FR-DATA-7) is a SnapshotTrigger of
+    its own, sent after the stop.
     """
 
     DESCRIPTOR: _descriptor.Descriptor
@@ -1448,9 +1452,10 @@ Global___TunnelDial: _TypeAlias = TunnelDial  # noqa: Y015
 @_typing.final
 class OpenBedrockTunnel(_message.Message):
     """OpenBedrockTunnel instructs the Worker to open a Bedrock relay tunnel for one
-    server. While a relay is registered, the API sends it each time it records a
-    server with a Bedrock port (server.bedrock_port) and an enabled Geyser plugin
-    as running, and again for each such running server when the relay's Register
+    server. While a relay is registered and the deployment's Bedrock gate is on, the
+    API sends it each time it records a server with a Bedrock port
+    (server.bedrock_port) and a Geyser plugin that it loads (enabled, with a side
+    other than client) as running, and again for each such running server when the relay's Register
     changes the API's stored registration.
 
     The Worker's QUIC dial-out to the relay carries (server_id, bedrock_port,
@@ -1518,8 +1523,10 @@ Global___OpenBedrockTunnel: _TypeAlias = OpenBedrockTunnel  # noqa: Y015
 class CloseBedrockTunnel(_message.Message):
     """CloseBedrockTunnel instructs the Worker to close a previously opened Bedrock
     relay tunnel for one server. The API sends it, for a server with a Bedrock
-    port and an enabled Geyser plugin, when it applies a Worker's report of any
-    state but running or when a stop converges. A Worker disconnect sends none.
+    port and a Geyser plugin that it loads, when it applies a Worker's report of
+    any state but running or when a stop converges. With the Bedrock gate off it
+    also sends it where it would send OpenBedrockTunnel. A Worker disconnect sends
+    none.
     """
 
     DESCRIPTOR: _descriptor.Descriptor
@@ -1648,7 +1655,7 @@ Global___CommandResult: _TypeAlias = CommandResult  # noqa: Y015
 @_typing.final
 class FileListing(_message.Message):
     """FileListing is the directory listing returned for a ListFiles command.
-    Entries are unordered, as the directory read returned them.
+    Entries are sorted by name, in the byte order of the name on the Worker's disk.
     """
 
     DESCRIPTOR: _descriptor.Descriptor
@@ -1657,7 +1664,7 @@ class FileListing(_message.Message):
     TRUNCATED_FIELD_NUMBER: _builtins.int
     truncated: _builtins.bool
     """truncated is true when the directory held more than the Worker's per-listing
-    cap and entries was clipped to that cap. The browse view shows a partial
+    cap and entries was clipped to the first of them by name. The browse view shows a partial
     listing rather than refusing an enormous directory.
     """
     @_builtins.property

@@ -65,6 +65,7 @@ from tests.servers.fakes import (
 )
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
 from tests.storage.helpers import malicious_tar_with_escape, stream_of, tar_bytes
+from tests.store_ownership import FakeStoreOwnership
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 
@@ -234,6 +235,7 @@ async def test_a_spool_io_fault_is_unavailable_not_a_verdict(
     sweep = IntegritySweep(
         uow=FakeUnitOfWork(servers=servers, backups=backups),
         backup_store=StorageBackupStoreAdapter(storage=storage),
+        ownership=FakeStoreOwnership(),
         audit=RecordingAuditRecorder(),
     )
     created = _spy_spools(monkeypatch)
@@ -341,6 +343,7 @@ async def test_a_spool_removal_fault_after_a_sound_check_is_unavailable(
     sweep = IntegritySweep(
         uow=FakeUnitOfWork(servers=servers, backups=backups),
         backup_store=StorageBackupStoreAdapter(storage=storage),
+        ownership=FakeStoreOwnership(),
         audit=RecordingAuditRecorder(),
     )
     created = _spy_spools(monkeypatch)

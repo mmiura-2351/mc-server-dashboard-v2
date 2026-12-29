@@ -21,7 +21,7 @@ jobs:
     steps:
       # Action versions are pinned to a commit SHA per
       # docs/dev/DEPENDENCIES.md (pinning + 7-day cooldown).
-      - name: Checkout (full history + tags for the monotonicity check)
+      - name: Checkout (full history + tags for the tag check)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
