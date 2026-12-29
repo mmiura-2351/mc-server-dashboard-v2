@@ -469,7 +469,7 @@ def _self_test() -> int:
 
     # title
     expect("title plain", check_title("Add the pr-policy workflow"), False)
-    expect("title version", check_title("Bump uv to 0.13.15"), False)
+    expect("title version", check_title("Bump uv to 0.14.0"), False)
     expect("title colon later", check_title("Read `key: value` pairs"), False)
     expect("title period", check_title("Add the pr-policy workflow."), True)
     expect("title fix:", check_title("fix: add the workflow"), True)
