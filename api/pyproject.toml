@@ -101,7 +101,7 @@ dev = [
     # Benchmark harness for `make bench-api`.
     "pytest-benchmark>=5.3.1,<6",
     # Parallel test execution (`-n auto`).
-    "pytest-xdist>=3.8.0,<4",
+    "pytest-xdist>=3.9.0,<4",
 ]
 
 [build-system]
