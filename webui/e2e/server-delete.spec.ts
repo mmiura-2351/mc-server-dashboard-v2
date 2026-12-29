@@ -10,10 +10,10 @@ import {
 } from "./api.ts";
 import { signIn } from "./ui.ts";
 
-// Owner deletes a server from its Settings tab (WEBUI_SPEC.md 6.9, 7.4, issue
-// #1594). No Worker runs, so the server is at rest and unassigned, the state
-// the API deletes in. The confirm stays disabled until the exact server name
-// is typed, and Cancel keeps the server.
+// Owner deletes a server from its Settings tab (WEBUI_SPEC.md 6.9, 7.4). No
+// Worker runs, so the server is at rest and unassigned, the state the API
+// deletes in. The confirm stays disabled until the exact server name is typed,
+// and Cancel keeps the server.
 test("owner deletes a server after typing its name", async ({
   page,
   request,

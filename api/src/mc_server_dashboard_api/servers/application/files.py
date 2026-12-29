@@ -38,6 +38,7 @@ from its stored size before reading it. A larger file is downloaded instead.
 from __future__ import annotations
 
 import asyncio
+import errno
 import gzip
 import logging
 import lzma
@@ -48,11 +49,11 @@ import threading
 import uuid
 import zipfile
 import zlib
-from collections.abc import AsyncGenerator, AsyncIterator, Iterator
-from contextlib import nullcontext
+from collections.abc import AsyncGenerator, AsyncIterator, Iterable, Iterator
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
-from typing import IO, BinaryIO, Final, cast
+from typing import IO, BinaryIO, Final, Literal, cast
 
 from mc_server_dashboard_api.archive_member import (
     UPLOAD_HEADER_LIMITS,
@@ -85,7 +86,9 @@ from mc_server_dashboard_api.servers.application.platform_properties import (
 )
 from mc_server_dashboard_api.servers.application.spooled_upload import size_of
 from mc_server_dashboard_api.servers.application.zip_entries import (
+    directory_bytes,
     file_faults_kept_apart,
+    has_a_costly_directory,
     open_member,
 )
 from mc_server_dashboard_api.servers.domain.author_directory import AuthorDirectory
@@ -97,10 +100,12 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
+    ArchiveTooLargeError,
     ContentDirProtectedError,
     FileAlreadyExistsError,
     FileOriginNotRecordedError,
     FileTooLargeError,
+    InsufficientStorageError,
     InvalidFilePathError,
     ServerFileNotFoundError,
     ServerFileStorageUnavailableError,
@@ -113,6 +118,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
 from mc_server_dashboard_api.servers.domain.file_store import (
     FileEntry,
     FileEntryKind,
+    FileSearchView,
     FileStore,
     FileVersion,
     VersionOrigin,
@@ -185,8 +191,8 @@ MAX_DECOMPRESSED_BYTES = 8 * 1024 * 1024 * 1024
 # member count is a DoS amplification independent of total size. Directory members count
 # too: they are not written, but each is a member the reader parses, a tar.gz header or
 # a zip directory record. 10_000 entries covers a real mod/datapack/world archive while
-# refusing a pathological count. Exceeding it is reported as :class:`FileTooLargeError`
-# (413), the response the size cap gives.
+# refusing a pathological count. Exceeding it is reported as
+# :class:`ArchiveTooLargeError` (413), the response the extracted-size cap gives.
 MAX_ARCHIVE_ENTRIES = 10_000
 
 # How much to pull per chunk when streaming an archive member's decompressed bytes. The
@@ -258,6 +264,13 @@ MAX_SEARCH_FILE_BYTES = 1024 * 1024
 # / datapack tree; exceeding it stops the walk and sets ``truncated``, as the result cap
 # does.
 MAX_SEARCH_SCANNED = 10_000
+
+# How long a search may take. The scanned-files cap does not bound that: what a file
+# costs depends on the store and on its load. Past it the search stops and sets
+# ``truncated``, as at the other caps. It is half of the 125 s after which the
+# Cloudflare tunnel gives up on a response (WEBUI_SPEC.md Section 6.3), so that the
+# user gets what was found, also with the time that the checks before it take.
+MAX_SEARCH_SECONDS = 60.0
 
 
 async def _load(
@@ -1246,11 +1259,11 @@ def _archive_entries(
     the archive's bytes (truncated, not an archive, damaged, encrypted).
 
     The cumulative extracted size is capped at ``max_bytes`` and the member count at
-    ``max_entries`` (both decompression-bomb guards); raises :class:`FileTooLargeError`
-    when either running total would exceed its cap. The size cap is enforced *during*
-    decompression on both paths (a member is read in chunks, counted as it inflates), so
-    a single high-ratio member cannot be materialized in memory before the guard trips.
-    A tar.gz is read through
+    ``max_entries`` (both decompression-bomb guards); raises
+    :class:`ArchiveTooLargeError` when either running total would exceed its cap. The
+    size cap is enforced *during* decompression on both paths (a member is read in
+    chunks, counted as it inflates), so a single high-ratio member cannot be
+    materialized in memory before the guard trips. A tar.gz is read through
     :class:`~mc_server_dashboard_api.archive_member.CappedReader` too, so every byte it
     decompresses counts toward ``max_bytes``, headers and skipped data included. A walk
     that seeks back, or reads a chain of extended headers too long for ``tarfile``, is
@@ -1287,7 +1300,7 @@ def _archive_entries(
         except read_errors as exc:
             raise UnreadableArchiveError(filename) from exc
         except CapExceededError as exc:
-            raise FileTooLargeError(str(exc)) from exc
+            raise ArchiveTooLargeError(str(exc)) from exc
 
 
 def _validate_archive(
@@ -1298,7 +1311,7 @@ def _validate_archive(
     Iterates the entire archive through the SAME :func:`_archive_entries` checks
     (traversal / symlink / special-member, cumulative size, entry count) and drops its
     bytes — nothing is persisted. If the whole archive validates this returns; otherwise
-    it raises the same :class:`InvalidFilePathError` / :class:`FileTooLargeError` /
+    it raises the same :class:`InvalidFilePathError` / :class:`ArchiveTooLargeError` /
     :class:`UnreadableArchiveError` the write pass would. Running this first means a
     mid-archive rejection (zip-slip / size cap / entry-count / an archive that stops
     reading) leaves NOTHING written.
@@ -1308,6 +1321,35 @@ def _validate_archive(
         filename, content, max_bytes=max_bytes, max_entries=max_entries
     ):
         pass
+
+
+# The errnos of a full disk and of a full quota.
+_FULL_DISK_ERRNOS = frozenset({errno.ENOSPC, errno.EDQUOT})
+
+
+@contextmanager
+def refuse_full_temp_dir(request: str, step: str) -> Iterator[None]:
+    """Answer a full temporary directory in the block: the errnos of a full disk or
+    quota are :class:`InsufficientStorageError`, with a ``WARNING`` naming the errno
+    and the directory.
+
+    The block must write to the temporary directory alone: a full store is not
+    answered so.
+    """
+
+    try:
+        yield
+    except OSError as exc:
+        if exc.errno not in _FULL_DISK_ERRNOS:
+            raise
+        _LOG.warning(
+            "%s refused: %s %s into %s",
+            request,
+            errno.errorcode[exc.errno],
+            step,
+            tempfile.gettempdir(),
+        )
+        raise InsufficientStorageError(str(exc)) from exc
 
 
 @dataclass(frozen=True)
@@ -1420,6 +1462,10 @@ class _SpilledBytes:
         self._member = member
         self._read = 0
 
+    def seek(self, offset: int) -> int:
+        self._read = offset
+        return offset
+
     def read(self, size: int = -1) -> bytes:
         left = self._member.size - self._read
         wanted = left if size < 0 else min(size, left)
@@ -1478,65 +1524,75 @@ def _judge_extract_target(
     _refuse_unnamable(target, is_dir=False)
 
 
+# The paths an extract writes, as nested directories: a name maps to what the members
+# write below it, or to ``None`` for a file.
+type _TargetTree = dict[str, _TargetTree | None]
+
+
+def _target_tree(targets: Iterable[str]) -> _TargetTree:
+    """The tree the members at ``targets`` write, refusing one that clashes with a
+    member before it.
+
+    A member onto a directory an earlier one implies answers as onto an existing
+    directory (``invalid_path``), one below an earlier member's file as below an
+    existing file (``destination_exists``). Duplicate members stay admitted (the last
+    one wins). Pure, so the extract runs it on the archive pool.
+    """
+
+    tree: _TargetTree = {}
+    for target in targets:
+        _refuse_root(target)
+        *folders, name = PurePosixPath(target).parts
+        node = tree
+        for folder in folders:
+            if folder not in node:
+                node[folder] = {}
+            below = node[folder]
+            if below is None:
+                raise FileAlreadyExistsError(target)
+            node = below
+        if node.get(name) is not None:
+            raise InvalidFilePathError(target)
+        node[name] = None
+    return tree
+
+
 async def _refuse_unwritable_targets(
     file_store: FileStore,
     community_id: CommunityId,
     server_id: ServerId,
-    targets: list[str],
+    tree: _TargetTree,
 ) -> None:
     """Refuse an extract whose member the store would refuse, before any write.
 
     The store refuses a file written onto the root or an existing directory
     (``invalid_path``), and one below an existing file (``destination_exists``), only
     when the write reaches that member, after the members before it were written. Judged
-    here against the store as it stands, and against what the members before it write,
-    one such member refuses the whole extract with nothing written: a member onto a
-    directory an earlier one implies answers as onto an existing directory, one below an
-    earlier member's file as below an existing file. Duplicate members stay admitted
-    (the last one wins). Each path is probed once, however many members share it.
+    here against the store as it stands, one such member refuses the whole extract with
+    nothing written. Each path of ``tree`` (:func:`_target_tree`) is probed once,
+    however many members share it, and none below a path where nothing is.
     """
 
-    # True for a directory, False for anything else, None when nothing is there.
-    kinds: dict[str, bool | None] = {}
-    # The files the members judged so far write, and the directories they imply.
-    member_files: set[str] = set()
-    member_dirs: set[str] = set()
-
-    async def is_dir(path: str) -> bool | None:
-        if path not in kinds:
+    pending = [("", tree)]
+    while pending:
+        parent, node = pending.pop()
+        for name, below in node.items():
+            path = parent + name
             if not await file_store.path_exists(
                 community_id=community_id, server_id=server_id, rel_path=path
             ):
-                kinds[path] = None
-            else:
-                try:
-                    await file_store.list_dir(
-                        community_id=community_id, server_id=server_id, rel_path=path
-                    )
-                    kinds[path] = True
-                except ServerFileNotFoundError:
-                    kinds[path] = False
-        return kinds[path]
-
-    for target in targets:
-        _refuse_root(target)
-        parts = PurePosixPath(target).parts
-        name = "/".join(parts)
-        ancestors = ["/".join(parts[:depth]) for depth in range(1, len(parts))]
-        if name in member_dirs:
-            raise InvalidFilePathError(target)
-        if any(ancestor in member_files for ancestor in ancestors):
-            raise FileAlreadyExistsError(target)
-        member_files.add(name)
-        member_dirs.update(ancestors)
-        for depth in range(1, len(parts) + 1):
-            found = await is_dir("/".join(parts[:depth]))
-            if found is None:
-                break
-            if depth < len(parts) and not found:
-                raise FileAlreadyExistsError(target)
-            if depth == len(parts) and found:
-                raise InvalidFilePathError(target)
+                continue
+            try:
+                await file_store.list_dir(
+                    community_id=community_id, server_id=server_id, rel_path=path
+                )
+            except ServerFileNotFoundError:
+                if below is not None:
+                    raise FileAlreadyExistsError(path) from None
+                continue
+            if below is None:
+                raise InvalidFilePathError(path)
+            pending.append((path + "/", below))
 
 
 def _check_entry_path(name: str) -> None:
@@ -1567,7 +1623,7 @@ def _read_capped(
             return total
         total += len(chunk)
         if total > max_bytes:
-            raise FileTooLargeError(str(total))
+            raise ArchiveTooLargeError(str(total))
         if out is not None:
             out.write(chunk)
 
@@ -1577,12 +1633,16 @@ def _zip_entries(
 ) -> Iterator[tuple[str, int]]:
     total = 0
     count = 0
+    # Before the zip is opened, which builds an entry per directory record. A body that
+    # is no zip is left to ``ZipFile``, which refuses it.
+    if zipfile.is_zipfile(content) and has_a_costly_directory(content, max_entries):
+        raise ArchiveTooLargeError(str(directory_bytes(content)))
     with zipfile.ZipFile(content) as zf:
         for info in zf.infolist():
             # Every member counts, a directory too, as on the tar.gz path.
             count += 1
             if count > max_entries:
-                raise FileTooLargeError(str(count))
+                raise ArchiveTooLargeError(str(count))
             if info.is_dir():
                 continue
             _check_entry_path(info.filename)
@@ -1626,7 +1686,7 @@ def _tar_gz_entries(
             # Every member counts, a directory too: the walk reads each one.
             count += 1
             if count > max_entries:
-                raise FileTooLargeError(str(count))
+                raise ArchiveTooLargeError(str(count))
             if member.isdir():
                 continue
             # Only regular files are materialized; a symlink/hardlink/device/fifo
@@ -1704,6 +1764,8 @@ class UploadFile:
         # Another community's server is not found before the lock.
         async with self.uow:
             server_type = (await _load(self.uow, community_id, server_id)).server_type
+        targets: _TargetTree = {}
+        properties: list[SpilledMember] = []
         with ArchiveSpill() if extract else nullcontext(None) as spill:
             if spill is not None:
                 # Both reads of the archive run before the lock. Each can queue on the
@@ -1733,10 +1795,13 @@ class UploadFile:
                 # Guard every extracted entry by its JOINED target before writing, so a
                 # single offending member rejects the whole archive cleanly: the managed
                 # jars, a directory at the root server.properties, the reserved names
-                # and the name rule. The scan runs on the pool too, with the read that
-                # spills the entries: it is per member, and on the event loop it would
-                # block every other request.
-                def judged_entries(spill: ArchiveSpill) -> None:
+                # and the name rule, and a member that clashes with one before it. The
+                # scan runs on the pool too, with the read that spills the entries: it
+                # is per member, and on the event loop it would block every other
+                # request.
+                def judged_entries(
+                    spill: ArchiveSpill,
+                ) -> tuple[_TargetTree, list[SpilledMember]]:
                     spill.fill(
                         filename,
                         content,
@@ -1750,8 +1815,20 @@ class UploadFile:
                             _join(dir_path, member.path),
                             member.size,
                         )
+                    return _target_tree(
+                        _join(dir_path, member.path) for member in spill.members
+                    ), [
+                        member
+                        for member in spill.members
+                        if _is_root_server_properties(_join(dir_path, member.path))
+                    ]
 
-                await run_archive_validation(judged_entries, spill)
+                with refuse_full_temp_dir(
+                    "files upload extract", "spilling the archive's members"
+                ):
+                    targets, properties = await run_archive_validation(
+                        judged_entries, spill
+                    )
             # Hold the per-server lifecycle lock across the at-rest check and the
             # (multi-file) republish so a concurrent start cannot race the upload
             # writing into the authoritative copy.
@@ -1771,36 +1848,31 @@ class UploadFile:
                     # more than MAX_EDIT_BYTES, so no more than that and one byte is
                     # read.
                     properties_baseline: bytes | None = None
-                    for member in spill.members:
-                        target = _join(dir_path, member.path)
-                        if _is_root_server_properties(target):
-                            if properties_baseline is None:
-                                properties_baseline = await _current_properties(
-                                    self.file_store, community_id, server_id
-                                )
-                            incoming = await asyncio.to_thread(
-                                spill.read, member, MAX_EDIT_BYTES + 1
+                    for member in properties:
+                        if properties_baseline is None:
+                            properties_baseline = await _current_properties(
+                                self.file_store, community_id, server_id
                             )
-                            # The server must still be able to start on it.
-                            await _refuse_properties_past_start(
-                                incoming, game_port=server.game_port
-                            )
-                            await _refuse_platform_key_change(
-                                properties_baseline,
-                                incoming,
-                                at_rest=True,
-                                seeded=server.game_port is not None,
-                            )
+                        incoming = await asyncio.to_thread(
+                            spill.read, member, MAX_EDIT_BYTES + 1
+                        )
+                        # The server must still be able to start on it.
+                        await _refuse_properties_past_start(
+                            incoming, game_port=server.game_port
+                        )
+                        await _refuse_platform_key_change(
+                            properties_baseline,
+                            incoming,
+                            at_rest=True,
+                            seeded=server.game_port is not None,
+                        )
                     # A member landing on the root or a directory, or below a file, is
                     # refused by the store only at its own write: judge them all against
                     # the store first. A folder marker is judged at its own path: like a
                     # file there, its make-dir needs the folder to be, or become, a
                     # directory.
                     await _refuse_unwritable_targets(
-                        self.file_store,
-                        community_id,
-                        server_id,
-                        [_join(dir_path, member.path) for member in spill.members],
+                        self.file_store, community_id, server_id, targets
                     )
                     # Duplicate entry names (two members with the same path) are written
                     # in archive order, so the last occurrence wins, as in a sequence of
@@ -2438,12 +2510,24 @@ class RenameFile:
                 )
 
 
+# What ended a search before it covered the tree: its result cap, its cap on files
+# scanned, or its time limit.
+SearchLimit = Literal["results", "files", "time"]
+
+
 @dataclass(frozen=True)
 class SearchResult:
-    """A bounded list of matching paths plus whether the result was truncated."""
+    """A bounded list of matching paths plus the limit that ended the search, if any.
+
+    Only a narrower query gets past ``results``; it stops at the other two as well.
+    """
 
     paths: list[str]
-    truncated: bool
+    stopped_by: SearchLimit | None
+
+    @property
+    def truncated(self) -> bool:
+        return self.stopped_by is not None
 
 
 @dataclass(frozen=True)
@@ -2458,8 +2542,8 @@ class SearchFiles:
     so a bulk binary / multi-GiB region file is never pulled into memory (a content
     search is for text configs). Results are bounded to ``max_results`` (capped at
     :data:`MAX_SEARCH_RESULTS`) and the whole walk is bounded to
-    :data:`MAX_SEARCH_SCANNED` files; hitting either bound sets ``truncated`` rather
-    than erroring (a partial result is still useful).
+    :data:`MAX_SEARCH_SCANNED` files and :data:`MAX_SEARCH_SECONDS`; hitting any bound
+    names it in ``stopped_by`` rather than erroring (a partial result is still useful).
 
     A name hit is a dirent the listing shows too, including one that names nothing
     fetchable: it is returned rather than filtered out, so the search and the file
@@ -2476,6 +2560,7 @@ class SearchFiles:
     file_store: FileStore
     max_file_bytes: int = MAX_SEARCH_FILE_BYTES
     max_scanned: int = MAX_SEARCH_SCANNED
+    max_seconds: float = MAX_SEARCH_SECONDS
 
     async def __call__(
         self,
@@ -2489,19 +2574,47 @@ class SearchFiles:
         if by not in ("name", "content"):
             raise InvalidFilePathError(by)
         await self._require_at_rest(community_id, server_id)
-        limit = min(max_results, MAX_SEARCH_RESULTS)
+        paths: list[str] = []
+        try:
+            async with (
+                asyncio.timeout(self.max_seconds) as limit,
+                self.file_store.open_search_view(
+                    community_id=community_id, server_id=server_id
+                ) as view,
+            ):
+                stopped_by = await self._search(
+                    view,
+                    server_id,
+                    query,
+                    by,
+                    min(max_results, MAX_SEARCH_RESULTS),
+                    paths,
+                )
+        except TimeoutError:
+            if not limit.expired():
+                raise
+            stopped_by = "time"
+        return SearchResult(paths=paths, stopped_by=stopped_by)
+
+    async def _search(
+        self,
+        view: FileSearchView,
+        server_id: ServerId,
+        query: str,
+        by: str,
+        limit: int,
+        paths: list[str],
+    ) -> SearchLimit | None:
+        """Add the matches to ``paths``; the cap that ended the search, if any."""
+
         name_needle = query.lower()
         content_needle = query.encode("utf-8")
-
-        paths: list[str] = []
-        truncated = False
         scanned = 0
-        async for rel_path, name, size in self._walk(community_id, server_id):
+        async for rel_path, name, size in self._walk(view, server_id):
             if scanned >= self.max_scanned:
                 # The aggregate scan budget is spent: stop the walk and report a
                 # partial result rather than reading the whole tree.
-                truncated = True
-                break
+                return "files"
             scanned += 1
             if by == "name":
                 # A hit even when the read seam would refuse it, as it refuses a
@@ -2509,18 +2622,17 @@ class SearchFiles:
                 matched = name_needle in name.lower()
             else:
                 matched = await self._content_matches(
-                    community_id, server_id, rel_path, size, content_needle
+                    view, server_id, rel_path, size, content_needle
                 )
             if not matched:
                 continue
             if len(paths) >= limit:
-                truncated = True
-                break
+                return "results"
             paths.append(rel_path)
-        return SearchResult(paths=paths, truncated=truncated)
+        return None
 
     async def _walk(
-        self, community_id: CommunityId, server_id: ServerId
+        self, view: FileSearchView, server_id: ServerId
     ) -> AsyncIterator[tuple[str, str, int]]:
         """Yield ``(rel_path, basename, size)`` for every file, depth-first."""
 
@@ -2542,9 +2654,7 @@ class SearchFiles:
             # operator has to go remove, and it cannot arrive through any supported
             # write.
             try:
-                entries = await self.file_store.list_dir(
-                    community_id=community_id, server_id=server_id, rel_path=current
-                )
+                entries = await view.list_dir(current)
             except ServerFileNotFoundError:
                 continue
             except InvalidFilePathError as exc:
@@ -2565,7 +2675,7 @@ class SearchFiles:
 
     async def _content_matches(
         self,
-        community_id: CommunityId,
+        view: FileSearchView,
         server_id: ServerId,
         rel_path: str,
         size: int,
@@ -2585,9 +2695,7 @@ class SearchFiles:
         # miss, because it is a standing misconfiguration an operator has to go remove
         # rather than an ordinary race.
         try:
-            data = await self.file_store.read_file(
-                community_id=community_id, server_id=server_id, rel_path=rel_path
-            )
+            data = await view.read_file(rel_path)
         except ServerFileNotFoundError:
             return False
         except InvalidFilePathError as exc:

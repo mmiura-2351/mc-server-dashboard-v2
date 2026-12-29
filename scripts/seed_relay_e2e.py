@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Seed the relay protocol-level E2E fixtures (epic #659, issue #962).
+"""Seed the relay protocol-level E2E fixtures.
 
-Registers the first user (auto-granted platform admin, issue #909), provisions a
-community owned by that user, and creates a STOPPED vanilla server. The server's
-slug is printed on stdout so the orchestrator (scripts/run_relay_e2e.sh) can hand
-it to the Go protocol client as the stopped-server hostname label.
+Registers the first user (auto-granted platform admin), provisions a community owned by
+that user, and creates a STOPPED vanilla server. The server's slug is printed on stdout
+so the orchestrator (scripts/run_relay_e2e.sh) can hand it to the Go protocol client as
+the stopped-server hostname label.
 
 The server is created but never started: a freshly-created server sits at
 ``observed_state = stopped`` with no assigned worker, which is exactly the
@@ -44,8 +44,8 @@ def _request(
 
 
 def main() -> None:
-    # Register the first user — the API auto-grants platform admin (#909). A 409
-    # means a previous run already seeded it; either way we then log in.
+    # Register the first user — the API auto-grants platform admin. A 409 means a
+    # previous run already seeded it; either way we then log in.
     status, _ = _request(
         "POST",
         "/api/users",

@@ -135,12 +135,13 @@ def _assert_around(
     work could run before acquire or after release and stay green.
     """
 
-    acquire_at = events.index((server_id, "acquire"))
-    release_at = events.index((server_id, "release"))
     for label in work:
         assert (server_id, label) in events, (label, events)
         at = events.index((server_id, label))
-        assert acquire_at < at < release_at, (label, events)
+        # An op may hold the lock more than once: the hold is the latest one.
+        holds = [e for e in events[:at] if e[1] in ("acquire", "release")]
+        assert holds and holds[-1] == (server_id, "acquire"), (label, events)
+        assert (server_id, "release") in events[at:], (label, events)
 
 
 def _assert_checked_right_before(
@@ -319,8 +320,11 @@ async def test_start_and_restore_take_the_same_keyed_lock() -> None:
         lifecycle_lock=lock,
     )(community_id=_COMMUNITY, server_id=server.id)
 
-    # The holds alone: the checks inside them are pinned below.
+    # The holds alone: the checks inside them are pinned below. The start holds the lock
+    # twice, before and after it ensures the JAR.
     assert [e for e in lock.events if e[1] != "check"] == [
+        (server.id, "acquire"),
+        (server.id, "release"),
         (server.id, "acquire"),
         (server.id, "release"),
         (server.id, "acquire"),
@@ -353,7 +357,6 @@ async def test_prune_and_restore_take_the_same_keyed_lock() -> None:
         uow=FakeUnitOfWork(servers=repo, backups=backups),
         backup_store=archive,
         audit=RecordingAuditRecorder(),
-        clock=FakeClock(_NOW),
         lifecycle_lock=lock,
     )(community_id=_COMMUNITY, server_id=server.id)
 
@@ -602,6 +605,7 @@ def test_restore_and_server_delete_factories_inject_the_shared_lifecycle_lock() 
                 worker_registry=None,
                 control_plane=None,
                 real_time_events=InProcessRealTimeEvents(),
+                plugin_facts=None,
             )
         )
     )
@@ -709,6 +713,7 @@ def test_create_and_import_factories_inject_the_shared_lifecycle_lock() -> None:
                 engine=engine,
                 settings=Settings(database=DatabaseSettings(url="postgresql://x/y")),
                 real_time_events=InProcessRealTimeEvents(),
+                plugin_facts=None,
             )
         )
     )
@@ -952,7 +957,8 @@ async def test_restore_checks_the_lock_again_before_committing_the_plugin_rows()
         await restore(community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id)
 
     assert isinstance(exc_info.value.cause, LifecycleLockLostError)
-    assert lost_uow.commits == held_uow.commits - 1
+    # Neither the rows' commit nor the one that ends the restore.
+    assert lost_uow.commits == held_uow.commits - 2
 
 
 def _delete_server_case() -> tuple[

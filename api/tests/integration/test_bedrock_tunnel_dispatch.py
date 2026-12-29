@@ -29,6 +29,7 @@ import datetime as dt
 import os
 import uuid
 from collections.abc import AsyncIterator
+from typing import Any
 
 import grpc
 import pytest
@@ -81,6 +82,7 @@ from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.plugin import (
     LoaderType,
     PluginId,
+    PluginSide,
     PluginSource,
     ServerPlugin,
 )
@@ -199,7 +201,9 @@ async def _create_running_server(
     return server.id
 
 
-def _geyser_plugin(server_id: ServerId, *, enabled: bool) -> ServerPlugin:
+def _geyser_plugin(
+    server_id: ServerId, *, enabled: bool = True, side: PluginSide = "server"
+) -> ServerPlugin:
     clean_path = "plugins/Geyser-Spigot.jar"
     return ServerPlugin(
         id=PluginId.new(),
@@ -217,6 +221,7 @@ def _geyser_plugin(server_id: ServerId, *, enabled: bool) -> ServerPlugin:
         sha256=None,
         size_bytes=100,
         enabled=enabled,
+        side=side,
         installed_by=None,
         created_at=_NOW,
         updated_at=_NOW,
@@ -257,6 +262,7 @@ class _Harness:
         registered: bool = True,
         stream: _Harness | None = None,
         start: dt.datetime = _NOW,
+        bedrock_enabled: bool = True,
     ) -> None:
         self.engine = engine
         self.worker_id = worker_id
@@ -285,6 +291,7 @@ class _Harness:
             relay_registration=self.registration,
             bedrock_tunnel_table=self.bedrock_tunnel_table,
             bedrock_tunnel_port=_BEDROCK_TUNNEL_PORT,
+            bedrock_enabled=bedrock_enabled,
         )
         self.sink = ServersServerStateSink(
             factory,
@@ -412,19 +419,42 @@ async def test_non_bedrock_server_dispatches_neither(engine: AsyncEngine) -> Non
     assert harness.queue_empty()
 
 
-async def test_disabled_geyser_dispatches_neither(engine: AsyncEngine) -> None:
-    # A present-but-disabled Geyser keeps bedrock_port but is not listening on RakNet,
-    # so the tunnel dispatch is skipped -- open and close alike.
+@pytest.mark.parametrize(
+    "geyser", [{"enabled": False}, {"side": "client"}], ids=["disabled", "client_side"]
+)
+async def test_a_geyser_the_server_does_not_load_dispatches_neither(
+    engine: AsyncEngine, geyser: dict[str, Any]
+) -> None:
+    # A disabled or client-only Geyser keeps bedrock_port but is not listening on
+    # RakNet, so the tunnel dispatch is skipped -- open and close alike.
     worker_id = uuid.uuid4()
     server_id = await _create_running_server(
         engine, bedrock_port=_BEDROCK_PORT, worker_id=worker_id
     )
-    await _add_plugin(engine, _geyser_plugin(server_id, enabled=False))
+    await _add_plugin(engine, _geyser_plugin(server_id, **geyser))
     harness = _Harness(engine, worker_id=worker_id)
 
     await harness.record(server_id=server_id, state="running")
     await harness.record(server_id=server_id, state="stopped")
 
+    assert harness.queue_empty()
+
+
+async def test_a_running_server_gets_a_close_and_no_open_with_the_gate_off(
+    engine: AsyncEngine,
+) -> None:
+    # Its port was allocated while the gate was on.
+    worker_id = uuid.uuid4()
+    server_id = await _create_running_server(
+        engine, bedrock_port=_BEDROCK_PORT, worker_id=worker_id
+    )
+    await _add_plugin(engine, _geyser_plugin(server_id))
+    harness = _Harness(engine, worker_id=worker_id, bedrock_enabled=False)
+
+    await harness.record(server_id=server_id, state="running")
+
+    command = (await harness.queue.get()).api_command
+    assert command.WhichOneof("command") == "close_bedrock_tunnel"
     assert harness.queue_empty()
 
 

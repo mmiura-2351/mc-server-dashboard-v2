@@ -108,8 +108,7 @@ class ScheduleAction(enum.Enum):
     """What a schedule does when it fires (``ck_schedule_action`` CHECK enum).
 
     ``COMMAND`` sends a console command line; ``START`` / ``STOP`` / ``RESTART``
-    drive the server lifecycle; ``BACKUP`` takes a backup (the FR-BAK-3 cadence
-    folds into this action at #1840).
+    drive the server lifecycle; ``BACKUP`` takes a backup (the FR-BAK-3 cadence).
     """
 
     COMMAND = "command"
@@ -122,11 +121,10 @@ class ScheduleAction(enum.Enum):
 class ScheduleRunOutcome(enum.Enum):
     """How one execution ended (``ck_schedule_run_outcome`` CHECK enum).
 
-    ``SKIPPED`` records a fired occurrence whose precondition was unmet (e.g.
-    stopping a server that is not running) — an honest history entry, not a
-    failure. ``UNKNOWN`` records an action whose result the Worker did not confirm
-    (issues #3660, #3781): it may have run, or may still take effect, so it is not
-    a failure either.
+    ``SKIPPED`` records a fired occurrence whose precondition was unmet (e.g. stopping a
+    server that is not running), which is not a failure. ``UNKNOWN`` records an action
+    whose result the Worker did not confirm: it may have run, or may still take effect,
+    so it is not a failure either.
     """
 
     SUCCESS = "success"

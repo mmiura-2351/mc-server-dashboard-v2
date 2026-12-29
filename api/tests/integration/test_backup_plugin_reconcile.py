@@ -88,7 +88,7 @@ async def engine() -> AsyncIterator[AsyncEngine]:
         await downgrade_base(_DB_URL)
 
 
-async def _seed_server(engine: AsyncEngine) -> Server:
+async def _seed_server(engine: AsyncEngine, server_type: str = "paper") -> Server:
     community_id = uuid.uuid4()
     community = Community(
         id=CommunityCommunityId(community_id),
@@ -111,7 +111,7 @@ async def _seed_server(engine: AsyncEngine) -> Server:
         name="survival",
         mc_edition="java",
         mc_version="1.21.1",
-        server_type="paper",
+        server_type=server_type,
         config={},
     )
 

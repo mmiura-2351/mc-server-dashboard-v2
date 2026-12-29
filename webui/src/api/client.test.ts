@@ -1,10 +1,12 @@
 // @vitest-environment node
-// DOM-free logic test; runs under Node to skip per-file jsdom setup (issue #1734).
+// No DOM here, so the test skips the per-file DOM setup.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  hardLogout,
   refreshForRetry,
   resetForTesting as resetSession,
   setHardLogoutHandler,
+  signIn,
 } from "../auth/session.ts";
 import {
   advanceAuthEpoch,
@@ -20,6 +22,7 @@ import {
   postFormWithProgress,
   setRefresher,
 } from "./client.ts";
+import { fetchFileBlob } from "./download.ts";
 import { ANONYMOUS_MAX_REQUEST_BODY_BYTES } from "./limits.ts";
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -353,7 +356,7 @@ describe("transparent 401 refresh", () => {
   });
 
   // A 401 belongs to the session the request was sent under; the refresh and
-  // the retry must not act for a session that replaced it (#3224).
+  // the retry must not act for a session that replaced it.
   it("hands the refresher the epoch the request was sent in", async () => {
     let respond: (r: Response) => void = () => {};
     fetchMock.mockImplementationOnce(
@@ -466,10 +469,10 @@ describe("transparent refresh on a body refused for want of a credential", () =>
   });
 });
 
-// A minimal XMLHttpRequest test double: progress feedback needs the real upload
-// progress events, which fetch cannot surface, so postFormWithProgress is built
-// on XHR (issue #1207). The double records each constructed instance, captures
-// the request, and lets a test drive the response and the upload progress.
+// A minimal XMLHttpRequest test double, since postFormWithProgress is built on
+// XHR for its upload progress events. The double records each constructed
+// instance, captures the request, and lets a test drive the response and the
+// upload progress.
 class MockXHR {
   static instances: MockXHR[] = [];
 
@@ -516,8 +519,6 @@ class MockXHR {
   send(body: unknown): void {
     this.body = body;
   }
-
-  // --- test drivers --------------------------------------------------------
 
   reqHeaders(): Record<string, string> {
     return this.headers;
@@ -778,26 +779,20 @@ describe("postFormWithProgress on an upload refused for want of a credential", (
     setRefresher(refreshForRetry);
     fetchMock.mockResolvedValue(new Response("", { status: 401 }));
 
-    const promise = postFormWithProgress(
-      "/api/resource-packs",
-      largeUpload(),
-    ).catch((e) => e);
+    postFormWithProgress("/api/resource-packs", largeUpload());
     MockXHR.last().respond(
       413,
       CREDENTIAL_REQUIRED,
       "application/problem+json",
     );
-    const error = await promise;
 
+    await vi.waitFor(() => expect(onLogout).toHaveBeenCalledWith("expired"));
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/auth/refresh",
       expect.anything(),
     );
-    expect(onLogout).toHaveBeenCalledWith("expired");
     expect(getAccessToken()).toBeNull();
     expect(MockXHR.instances).toHaveLength(1);
-    expect(error).toBeInstanceOf(ApiError);
-    expect(error.reason).toBe("credential_required_for_body");
   });
 
   it("does not refresh on an upload past the route's own cap", async () => {
@@ -933,19 +928,14 @@ describe("refresh before sending a body past the anonymous limit", () => {
       new Blob(["x".repeat(ANONYMOUS_MAX_REQUEST_BODY_BYTES + 1)]),
     );
 
-    const error = await postFormWithProgress("/api/resource-packs", form).catch(
-      (e) => e,
-    );
+    postFormWithProgress("/api/resource-packs", form);
 
-    expect(onLogout).toHaveBeenCalledWith("expired");
+    await vi.waitFor(() => expect(onLogout).toHaveBeenCalledWith("expired"));
     expect(MockXHR.instances).toHaveLength(0);
-    expect(error).toBeInstanceOf(ApiError);
-    expect(error.status).toBe(401);
   });
 
   // Another user signs in while the refresh ahead is in flight: the body was
-  // meant for the session it was made in, so it is not sent under the new one
-  // (#3224).
+  // meant for the session it was made in, so it is not sent under the new one.
   function switchingUserRefresher() {
     return vi.fn(async () => {
       advanceAuthEpoch();
@@ -983,6 +973,54 @@ describe("refresh before sending a body past the anonymous limit", () => {
     expect(MockXHR.instances).toHaveLength(0);
     expect(error).toBeInstanceOf(ApiError);
     expect(error.status).toBe(401);
+  });
+});
+
+describe("a request whose session ended (#5586)", () => {
+  beforeEach(() => {
+    MockXHR.instances = [];
+    vi.stubGlobal("XMLHttpRequest", MockXHR);
+    setAccessToken("alice");
+  });
+
+  afterEach(() => {
+    resetSession();
+  });
+
+  it.each([
+    ["a success", 200],
+    ["a failure", 500],
+  ])("never settles, on %s after the next sign-in", async (_label, status) => {
+    let answer: (response: Response) => void = () => {};
+    fetchMock.mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          const previous = answer;
+          answer = (response) => {
+            previous(response.clone());
+            resolve(response);
+          };
+        }),
+    );
+    const settled = vi.fn();
+    for (const request of [
+      api.post("/api/communities", { body: "{}" }),
+      fetchFileBlob("/api/file"),
+      postFormWithProgress("/api/resource-packs", new FormData()),
+    ]) {
+      request.then(settled, settled);
+    }
+
+    hardLogout();
+    signIn("bob");
+    const own = api.get("/api/communities");
+    MockXHR.last().respond(status, {});
+    answer(jsonResponse(status, {}));
+
+    // The new session's own request settles.
+    await own.catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(settled).not.toHaveBeenCalled();
   });
 });
 

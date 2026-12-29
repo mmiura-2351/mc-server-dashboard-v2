@@ -20,6 +20,7 @@ from typing import BinaryIO
 from mc_server_dashboard_api.servers.application.archive_validation import (
     run_archive_validation,
 )
+from mc_server_dashboard_api.servers.application.files import refuse_full_temp_dir
 from mc_server_dashboard_api.servers.application.platform_properties import (
     pack_download_url,
     read_properties,
@@ -122,7 +123,11 @@ class UploadResourcePack:
         # The validation decompresses every member, nested packs too, so it runs
         # on the archive-validation pool: on the default executor a few such
         # uploads would starve everything else that runs there.
-        pack_file = await run_archive_validation(validate_and_normalize, content)
+        # Its only writes are a nested or a repacked pack, to a temporary file.
+        with refuse_full_temp_dir(
+            "resource pack upload", "writing a nested or repacked pack"
+        ):
+            pack_file = await run_archive_validation(validate_and_normalize, content)
         try:
             return await self._store(pack_file, filename, display_name, uploaded_by)
         finally:

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Guard against migration numbering collisions between parallel PRs.
 
-Parallel PRs each chain a migration off the same ``main`` head; each PR's CI is
-green in isolation, and the collision only surfaces when the first one merges
-(issue #284). This check runs on the ``pull_request`` *merge ref* (PR combined
-with current ``origin/main`` -- the default for ``actions/checkout``), so it
-catches the collision the moment ``main`` moves, at the next push or re-run.
+Parallel PRs each chain a migration off the same ``main`` head; each PR's CI is green in
+isolation, and the collision only surfaces when the first one merges. In CI this check
+runs on the ``pull_request`` *merge ref* (PR combined with current ``origin/main`` --
+the default for ``actions/checkout``), so it catches the collision the moment ``main``
+moves, at the next push or re-run.
 
 It scans ``api/migrations/versions/*.py`` (pure file parsing -- no DB, no
 alembic import) and fails loudly, naming the offending files, for each
@@ -17,45 +17,41 @@ violation:
    reconciles in a ``down_revision`` tuple, so it consumes all of them and the
    tree is back to one head.
 2. **Unique revision ids.** No two files may declare the same ``revision``.
-3. **Unique filename prefixes.** No two files may share the same numeric
-   ``NNNN_`` prefix (the human-facing ordering that collided three times in M2).
+3. **Unique filename prefixes.** No two files may share the same numeric ``NNNN_``
+   prefix (the human-facing ordering).
 4. **Bounded revision ids.** Every ``revision`` must fit Alembic's
    ``alembic_version.version_num`` varchar(32) column. A longer id otherwise
    fails only when PostgreSQL applies the migration.
 
-The head count agrees with ``alembic heads --resolve-dependencies``, which CI
-runs alongside this script, on any tree whose edges are ``down_revision`` --
-including merges. It is **not** a general reimplementation of alembic's head
-resolution, so on a tree that uses a construct outside that model it
-**declines to judge** the head count rather than emit a verdict it cannot
-stand behind (#2534): it exits clean, names the construct and the file, and
-points at the authoritative ``alembic heads --resolve-dependencies`` step in
-``.github/workflows/api.yml``. Checks 2 through 4 need no graph resolution and
-still apply.
+The head count agrees with ``alembic heads --resolve-dependencies``, which CI runs
+alongside this script, on any tree whose edges are ``down_revision`` -- including
+merges. It is **not** a general reimplementation of alembic's head resolution, so on a
+tree that uses a construct outside that model it **declines to judge** the head count
+rather than emit a verdict it cannot stand behind: it reports the other checks only,
+names the construct and the file, and points at the authoritative ``alembic heads
+--resolve-dependencies`` step in ``.github/workflows/api.yml``. Checks 2 through 4 need
+no graph resolution and still apply.
 
-Two constructs trigger that decline: a non-``None`` ``depends_on`` -- alembic
-resolves a dependency into a head edge, so a revision that another head depends
-on is not itself a head (measured: a two-branch tree whose one tip declares
-``depends_on`` on the other is one head to alembic and two here) -- and a
-non-``None`` ``branch_labels``, a symbolic name alembic accepts wherever it
-accepts a revision id. Both are fields this guard reads but does not resolve
-into its graph, and neither appears by accident: all 36 version files set both
-to ``None``, as the ``script.py.mako`` template generates them.
+Two constructs trigger that decline: a non-``None`` ``depends_on`` -- alembic resolves a
+dependency into a head edge, so a revision that another head depends on is not itself a
+head (a two-branch tree whose one tip declares ``depends_on`` on the other is one head
+to alembic and two here) -- and a non-``None`` ``branch_labels``, a symbolic name
+alembic accepts wherever it accepts a revision id. Both are fields this guard reads but
+does not resolve into its graph, and neither appears by accident: the ``script.py.mako``
+template generates both as ``None``.
 
-An unknown ``down_revision`` id is deliberately *not* a decline. Alembic
-matches a ``down_revision`` edge by exact id as well (``RevisionMap`` looks the
-parent up in a dict); the partial-id resolution in ``alembic/script/revision.py``
-applies to command targets and to ``depends_on``, not to ``down_revision``
-links. Measured against alembic 1.18.4, a ``down_revision`` naming a shortened
-id or a nonexistent revision makes alembic exit non-zero, exactly as this guard
-does -- and that shape is also what a typo or a deleted parent looks like, so
-it stays a failure here. (A ``down_revision`` naming a branch label errors in
-alembic too, but such a tree declines anyway: declaring the label is itself a
-trigger.)
+An unknown ``down_revision`` id is deliberately *not* a decline. Alembic matches a
+``down_revision`` edge by exact id as well (``RevisionMap`` looks the parent up in a
+dict); the partial-id resolution in ``alembic/script/revision.py`` applies to command
+targets and to ``depends_on``, not to ``down_revision`` links. A ``down_revision``
+naming a shortened id or a nonexistent revision makes alembic exit non-zero, exactly as
+this guard does -- and that shape is also what a typo or a deleted parent looks like, so
+it stays a failure here. (A ``down_revision`` naming a branch label errors in alembic
+too, but such a tree declines anyway: declaring the label is itself a trigger.)
 
-The DB-gated metadata-sync test covers chain validity, but only on the merge
-ref and only when CI actually runs; this fast non-DB step makes the migration
-source invariants explicit and self-tested.
+The DB-gated metadata-sync test covers chain validity, but only where a test database is
+set up; this fast non-DB step makes the migration source invariants explicit and
+self-tested.
 
 Pure standard library; runs under any Python 3.8+ (the api/ venv or a system
 python). Exit status is non-zero when any check fails.
@@ -264,10 +260,10 @@ def check_migrations(migrations: list[Migration], label_root: Path) -> list[str]
             errors.append(f"duplicate filename prefix {prefix!r}: {files}")
 
     # 1. Single head: every revision that is nobody's down_revision is a head. A
-    # merge migration names every head it reconciles, so all of them are
-    # consumed -- counting only the first would leave a phantom extra head.
-    # A tree that uses a construct outside this model gets no verdict at all,
-    # rather than one computed from an incomplete graph (#2534).
+    # merge migration names every head it reconciles, so all of them are consumed --
+    # counting only the first would leave a phantom extra head. A tree that uses a
+    # construct outside this model gets no verdict at all, rather than one computed from
+    # an incomplete graph.
     if unmodelled_constructs(migrations, label_root):
         return errors
 
@@ -381,7 +377,7 @@ def _self_test() -> int:
     ]
     expect("clean chain", clean, flagged=False)
 
-    # Two heads: two migrations chained off the same parent (the M2 collision).
+    # Two heads: two migrations chained off the same parent.
     two_heads = [
         mig("0001_a.py", "0001_a", None),
         mig("0002_b.py", "0002_b", "0001_a"),
@@ -431,10 +427,9 @@ def _self_test() -> int:
     ]
     expect("partial merge", partial_merge, flagged=True)
 
-    # `depends_on` on one of two branch tips: alembic resolves the dependency
-    # into a head edge and reports one head, this guard's parent set does not
-    # model that, so it declines instead of reporting the phantom second head
-    # (#2534; measured against alembic 1.18.4).
+    # `depends_on` on one of two branch tips: alembic resolves the dependency into a
+    # head edge and reports one head, this guard's parent set does not model that, so it
+    # declines instead of reporting the phantom second head.
     depends_on_tree = [
         mig("0001_a.py", "0001_a", None),
         mig("0002_b.py", "0002_b", "0001_a"),
@@ -470,9 +465,9 @@ def _self_test() -> int:
     ]
     expect("nonexistent parent", typo_parent, flagged=True, declined=False)
 
-    # Same for a shortened parent id: alembic's partial-id resolution applies to
-    # command targets and `depends_on`, not to `down_revision` links -- measured
-    # on alembic 1.18.4, where this tree is an error, not one head.
+    # Same for a shortened parent id: alembic's partial-id resolution applies to command
+    # targets and `depends_on`, not to `down_revision` links, so this tree is an error
+    # to alembic, not one head.
     shortened_parent = [
         mig("0001_a.py", "0001_aaaaaaaa", None),
         mig("0002_b.py", "0002_bbbbbbbb", "0001_aaa"),
@@ -493,9 +488,8 @@ def _self_test() -> int:
         declined=True,
     )
 
-    # Parsing: the assignment forms alembic accepts. Everything but the merge
-    # tuple is what the real versions/ tree already exercises; a merge migration
-    # is the form no file in the tree has yet (issue #2530).
+    # Parsing: the assignment forms alembic accepts, including ones that no file in the
+    # versions/ tree uses.
     with tempfile.TemporaryDirectory() as tmp:
         version_file = Path(tmp) / "0004_m.py"
 

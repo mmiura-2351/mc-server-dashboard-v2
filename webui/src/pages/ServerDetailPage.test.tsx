@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Pinned to jsdom: the WAI-ARIA focus-return test relies on jsdom's focus
-// handling (issue #1751).
+// handling.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
@@ -10,8 +10,8 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { Fragment, type ReactNode, useSyncExternalStore } from "react";
-import { MemoryRouter, Route, Routes, useNavigate } from "react-router";
+import { useSyncExternalStore } from "react";
+import { Route, Routes, useNavigate } from "react-router";
 import {
   afterEach,
   beforeEach,
@@ -36,6 +36,7 @@ import {
 import type { Can } from "../permissions/useCan.ts";
 import { meta } from "../test/meta.ts";
 import { installMockWebSocket, MockWebSocket } from "../test/mockWebSocket.ts";
+import { MemoryDataRouter } from "../test/routers.tsx";
 import {
   ServerDetailPage,
   serverKey,
@@ -85,9 +86,8 @@ vi.mock("../permissions/ActiveCommunityProvider.tsx", () => ({
 }));
 vi.mock("../permissions/useCan.ts", () => ({ useCan: () => mockCan }));
 
-// Spy on navigate while keeping the real one working: tab switches now drive the
-// URL hash (#514), so the navigate must actually update the location, not no-op.
-// The spy records the calls (the delete test asserts the dashboard redirect).
+// Spy on navigate while keeping the real one working: a tab switch drives the
+// URL hash, so the navigate must update the location.
 const navigateMock = vi.hoisted(() => vi.fn());
 vi.mock("react-router", async () => {
   const actual =
@@ -134,16 +134,15 @@ function server(overrides: Record<string, unknown> = {}) {
 }
 
 // A lifecycle toast's text: the message, named for the server it is about, as
-// on the dashboard (#3862).
+// on the dashboard.
 function aboutServer(name: string, message: string): string {
   return `${name}: ${message}`;
 }
 
-// Route api.get by path: the Settings tab's resource-pack assignment (#1179) is
-// its own endpoint whose contract is `null | ResourcePackAssignmentResponse`, so
-// it must not be answered by the server-detail catch-all (issue #2247), and
-// /api/meta is a deployment-facts body, not a server (issue #2525).
-// Everything else still falls through to the server detail body.
+// Route api.get by path: the Settings tab's resource-pack assignment is its own
+// endpoint whose contract is `null | ResourcePackAssignmentResponse`, and
+// /api/meta is a deployment-facts body, not a server. Everything else falls
+// through to the server detail body.
 function routeGet(
   opts: {
     srv?: Record<string, unknown>;
@@ -153,8 +152,8 @@ function routeGet(
   const srv = server(opts.srv);
   mockApi.get.mockImplementation((path: string) => {
     if (path.endsWith("/resource-pack")) {
-      // "No pack assigned" is a 200 with a null body, not a 404 (issue #2238).
-      // The assigned state is covered by ServerResourcePackSection.test.tsx.
+      // "No pack assigned" is a 200 with a null body, not a 404. The assigned
+      // state is covered by ServerResourcePackSection.test.tsx.
       return Promise.resolve(null);
     }
     if (path === "/api/meta") {
@@ -164,32 +163,34 @@ function routeGet(
   });
 }
 
-// The app's language boundary (main.tsx): a language switch remounts what is
-// below it, while the query cache above it stays.
-function LanguageKeyed({ children }: { children: ReactNode }) {
-  const language = useSyncExternalStore(subscribeLanguage, getLanguage);
-  return <Fragment key={language}>{children}</Fragment>;
+// Builds the routes anew at a language switch, as `App` does, so the page renders
+// again and stays mounted.
+function LanguageRoutes() {
+  useSyncExternalStore(subscribeLanguage, getLanguage);
+  return (
+    <Routes>
+      <Route
+        path="/communities/:cid/servers/:sid"
+        element={<ServerDetailPage />}
+      />
+    </Routes>
+  );
 }
 
-function renderPage(path = `/communities/${CID}/servers/${SID}`) {
-  const queryClient = new QueryClient({
+function renderPage(
+  path = `/communities/${CID}/servers/${SID}`,
+  queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  }),
+) {
   const result = render(
-    <MemoryRouter initialEntries={[path]}>
+    <MemoryDataRouter initialEntries={[path]}>
       <QueryClientProvider client={queryClient}>
-        <LanguageKeyed>
-          <ToastProvider>
-            <Routes>
-              <Route
-                path="/communities/:cid/servers/:sid"
-                element={<ServerDetailPage />}
-              />
-            </Routes>
-          </ToastProvider>
-        </LanguageKeyed>
+        <ToastProvider>
+          <LanguageRoutes />
+        </ToastProvider>
       </QueryClientProvider>
-    </MemoryRouter>,
+    </MemoryDataRouter>,
   );
   return { ...result, queryClient };
 }
@@ -216,13 +217,11 @@ describe("ServerDetailPage scaffold + header", () => {
     renderPage();
 
     expect(await screen.findByText("survival")).toBeInTheDocument();
-    // The state pill carries the observed-state label with the pill class.
     const pill = screen
       .getAllByText(t("dashboard.state.running"))
       .find((el) => el.className.includes("pill"));
     expect(pill).toBeDefined();
-    // The worker chip is labelled and the id abbreviated (#644): "worker-a"
-    // shortens to its leading segment.
+    // The id is abbreviated: "worker-a" shortens to its leading segment.
     expect(
       screen.getByText(`${t("serverDetail.worker")}: worker`),
     ).toBeInTheDocument();
@@ -248,7 +247,6 @@ describe("ServerDetailPage scaffold + header", () => {
     fireEvent.click(
       screen.getByRole("tab", { name: t("serverDetail.tab.schedules") }),
     );
-    // The schedules panel loads and shows its empty state.
     expect(await screen.findByText(t("schedules.empty"))).toBeInTheDocument();
   });
 
@@ -294,8 +292,8 @@ describe("ServerDetailPage scaffold + header", () => {
     ).toBeInTheDocument();
   });
 
-  // Stopping a crashed server ends at (stopped, crashed, released): at rest,
-  // so no hint even though the two states differ (#3285).
+  // Stopping a crashed server ends at (stopped, crashed, released): at rest, so
+  // no hint even though the two states differ.
   it("shows no converging hint for a server that crashed under a stopped intent once released (#3285)", async () => {
     mockApi.get.mockResolvedValue(
       server({
@@ -312,8 +310,8 @@ describe("ServerDetailPage scaffold + header", () => {
     ).not.toBeInTheDocument();
   });
 
-  // Until the release the stop is still finishing, and the frames now carry
-  // the release, so the hint cannot go stale (#3818).
+  // Until the release the stop is still finishing. The frames carry the
+  // release, so the hint cannot go stale.
   it.each(["stopped", "crashed", "unknown"])(
     "shows the converging hint while the stop still holds the Worker at %s (#3818)",
     async (observed) => {
@@ -331,6 +329,31 @@ describe("ServerDetailPage scaffold + header", () => {
       ).toBeInTheDocument();
     },
   );
+
+  it("says that the server may not be viewed on a 403, over a cached copy too (#5733)", async () => {
+    const refused = new ApiError(403, {
+      reason: "forbidden",
+      permission: "server:read",
+    });
+    mockApi.get.mockRejectedValue(refused);
+    const { queryClient, unmount } = renderPage();
+    expect(
+      await screen.findByText(t("serverDetail.noRead")),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(t("serverDetail.loadError"))).toBeNull();
+
+    unmount();
+    queryClient.clear();
+    routeGet({});
+    renderPage(undefined, queryClient);
+    await screen.findByText("survival");
+    mockApi.get.mockRejectedValue(refused);
+    await act(() => queryClient.invalidateQueries());
+    expect(
+      await screen.findByText(t("serverDetail.noRead")),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("survival")).toBeNull();
+  });
 
   it("surfaces a load error", async () => {
     mockApi.get.mockRejectedValue(new ApiError(500, {}));
@@ -402,9 +425,7 @@ describe("ServerDetailPage page-specific tabs (#514, #1894, #2017, #1898)", () =
   });
 
   it("wraps the plugins tab body in a labelled tabpanel (#1894)", async () => {
-    // The plugins tab body was rendered bare, so its button's aria-controls
-    // pointed at a non-existent panel; it must wrap in the same tabpanel the
-    // sibling tabs use. Route the tab's GET calls so its child renders cleanly.
+    // The panel's id must be the one the tab's aria-controls names.
     mockApi.get.mockImplementation((path: string) => {
       if (path.endsWith("/plugins/validate")) {
         return Promise.resolve({
@@ -422,7 +443,7 @@ describe("ServerDetailPage page-specific tabs (#514, #1894, #2017, #1898)", () =
         return Promise.resolve({ plugins: [] });
       }
       if (path === "/api/meta") {
-        // The plugins tab reads the deployment's Bedrock flag (#1543).
+        // The plugins tab reads the deployment's Bedrock flag.
         return Promise.resolve(meta());
       }
       return Promise.resolve(server());
@@ -448,7 +469,7 @@ describe("ServerDetailPage page-specific tabs (#514, #1894, #2017, #1898)", () =
     // filtered-out plugins tab leaves no tab selected and strands focus.
     // ArrowRight lands on the players tab, which fires both group lists; each
     // is a `GroupResponse[]`, and the catch-all's server object would make the
-    // tab's `attachedGroups.map` throw once the query resolved (issue #2525).
+    // tab's `attachedGroups.map` throw.
     mockApi.get.mockImplementation((path: string) => {
       if (path.endsWith("/schedules")) {
         return Promise.resolve([]);
@@ -476,10 +497,9 @@ describe("ServerDetailPage page-specific tabs (#514, #1894, #2017, #1898)", () =
 
   it("a tabpanel whose content has no focusable element is focusable (#1898)", async () => {
     // A read-only user on an empty plugins list gets a panel with no focusable
-    // descendant at all; without tabindex=0 on the panel, activating the tab
-    // strands the keyboard user — Tab jumps straight past the panel content.
-    // APG tabs: the panel is focusable when it has no focusable element or its
-    // first element with content is not focusable.
+    // descendant; without tabindex=0 on the panel, activating the tab strands
+    // the keyboard user. APG tabs: the panel is focusable when it has no
+    // focusable element or its first element with content is not focusable.
     mockCan = (code) => code === "plugin:read";
     mockApi.get.mockImplementation((path: string) => {
       if (path.endsWith("/plugins/validate")) {
@@ -498,7 +518,7 @@ describe("ServerDetailPage page-specific tabs (#514, #1894, #2017, #1898)", () =
         return Promise.resolve({ plugins: [] });
       }
       if (path === "/api/meta") {
-        // The plugins tab reads the deployment's Bedrock flag (#1543).
+        // The plugins tab reads the deployment's Bedrock flag.
         return Promise.resolve(meta());
       }
       return Promise.resolve(server());
@@ -507,7 +527,6 @@ describe("ServerDetailPage page-specific tabs (#514, #1894, #2017, #1898)", () =
     await screen.findByText("survival");
 
     const panel = await screen.findByRole("tabpanel");
-    // Precondition: nothing inside the panel can take focus.
     expect(
       panel.querySelectorAll(
         "a[href], button, input, select, textarea, [tabindex]",
@@ -554,8 +573,8 @@ describe("ServerDetailPage lifecycle controls", () => {
   });
 
   // The API's start guard reads the intent and the assignment, never the
-  // observed state: under a stopped intent with no Worker assigned it accepts
-  // a start whatever the server reads (#3860).
+  // observed state: under a stopped intent with no Worker assigned it accepts a
+  // start whatever the server reads.
   it.each(KNOWN)(
     "offers Start under a stopped intent with no Worker assigned at %s (#3860)",
     async (observed) => {
@@ -585,9 +604,8 @@ describe("ServerDetailPage lifecycle controls", () => {
   );
 
   // The previous stop still holds its Worker for the final snapshot, and the
-  // API refuses a start until the release (409 transition_conflict, #3818),
-  // whatever the server reads (#3860): Start is shown disabled, with the
-  // reason.
+  // API refuses a start until the release (409 transition_conflict), whatever
+  // the server reads: Start is shown disabled, with the reason.
   it.each(KNOWN)(
     "holds Start with the reason while the stop still holds the Worker at %s (#3818)",
     async (observed) => {
@@ -678,7 +696,7 @@ describe("ServerDetailPage lifecycle controls", () => {
   });
 
   // A drained server keeps running under a stopped intent; the API's stop
-  // converges it now while a Worker is still assigned (issue #3491).
+  // converges it now while a Worker is still assigned.
   it("offers Stop for a server still running under a stopped intent", async () => {
     mockApi.get.mockResolvedValue(
       server({ observed_state: "running", desired_state: "stopped" }),
@@ -689,8 +707,8 @@ describe("ServerDetailPage lifecycle controls", () => {
     expect(screen.getByRole("button", { name: /Stop/ })).toBeEnabled();
   });
 
-  // The API restarts only under a running intent and refuses a stopped one
-  // (409 invalid_transition) even while the process still runs (issue #3502).
+  // The API restarts only under a running intent and refuses a stopped one (409
+  // invalid_transition) even while the process still runs.
   it("hides Restart for a server still running under a stopped intent", async () => {
     mockApi.get.mockResolvedValue(
       server({ observed_state: "running", desired_state: "stopped" }),
@@ -703,7 +721,7 @@ describe("ServerDetailPage lifecycle controls", () => {
     ).not.toBeInTheDocument();
   });
 
-  // The API also refuses a restart with no Worker assigned (issue #3502).
+  // The API also refuses a restart with no Worker assigned.
   it("hides Restart for a running intent once no worker is assigned", async () => {
     mockApi.get.mockResolvedValue(
       server({ observed_state: "running", assigned_worker_id: null }),
@@ -754,14 +772,11 @@ describe("ServerDetailPage lifecycle controls", () => {
       screen.getByRole("menuitem", { name: t("serverDetail.stopForce") }),
     );
 
-    // The confirmation dialog should appear.
     expect(
       screen.getByText(t("serverDetail.forceStop.dialogBody")),
     ).toBeInTheDocument();
-    // The API must NOT have been called yet.
     expect(mockApi.post).not.toHaveBeenCalled();
 
-    // Confirm the force stop.
     fireEvent.click(
       screen.getByRole("button", {
         name: t("serverDetail.forceStop.confirm"),
@@ -785,15 +800,12 @@ describe("ServerDetailPage lifecycle controls", () => {
       screen.getByRole("menuitem", { name: t("serverDetail.stopForce") }),
     );
 
-    // Dialog is open.
     expect(
       screen.getByText(t("serverDetail.forceStop.dialogBody")),
     ).toBeInTheDocument();
 
-    // Cancel.
     fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
 
-    // Dialog closes, no API call.
     expect(
       screen.queryByText(t("serverDetail.forceStop.dialogBody")),
     ).not.toBeInTheDocument();
@@ -850,9 +862,8 @@ describe("ServerDetailPage lifecycle controls", () => {
     ).not.toBeInTheDocument();
   });
 
-  // Escape under an open dialog closes the dialog, not the menu (#3920). No
-  // tab opens a dialog over the menu without the click that closes it any more
-  // (the Files drop is held whenever Stop shows, #4003), so one is mounted
+  // Escape under an open dialog closes the dialog, not the menu. No tab opens a
+  // dialog over the menu without the click that closes it, so one is mounted
   // beside the page.
   it("leaves an Escape to a dialog opened over the stop menu", async () => {
     mockApi.get.mockResolvedValue(server({ observed_state: "running" }));
@@ -877,7 +888,7 @@ describe("ServerDetailPage lifecycle controls", () => {
     ).toBeInTheDocument();
   });
 
-  // An Escape that cancels an IME conversion is the IME's (#3993).
+  // An Escape that cancels an IME conversion is the IME's.
   it.each([{ isComposing: true }, { keyCode: 229 }])(
     "keeps the stop menu open on an Escape the IME is composing with (%o)",
     async (composing) => {
@@ -942,11 +953,9 @@ describe("ServerDetailPage lifecycle controls", () => {
       expect(force).toHaveAttribute("tabindex", "0");
       expect(graceful).toHaveAttribute("tabindex", "-1");
 
-      // Wrap forward past the last item back to the first.
       fireEvent.keyDown(force, { key: "ArrowDown" });
       expect(graceful).toHaveFocus();
 
-      // Wrap backward from the first to the last.
       fireEvent.keyDown(graceful, { key: "ArrowUp" });
       expect(force).toHaveFocus();
     });
@@ -975,7 +984,7 @@ describe("ServerDetailPage lifecycle controls", () => {
       expect(graceful).toHaveFocus();
     });
 
-    // Shift is not a shortcut modifier: Shift+F is a capital F (#3993).
+    // Shift is not a shortcut modifier: Shift+F is a capital F.
     it("type-ahead takes a letter typed with Shift", async () => {
       await openWith("Enter");
       const [graceful, force] = items();
@@ -985,7 +994,7 @@ describe("ServerDetailPage lifecycle controls", () => {
       expect(force).toHaveFocus();
     });
 
-    // The browser's own shortcut, as Ctrl+F's find, still works (#3993).
+    // The browser's own shortcut, as Ctrl+F's find, still works.
     it.each([
       ["Ctrl+F", { key: "f", ctrlKey: true }, "Enter"],
       ["Ctrl+S", { key: "s", ctrlKey: true }, "ArrowUp"],
@@ -1005,7 +1014,7 @@ describe("ServerDetailPage lifecycle controls", () => {
       },
     );
 
-    // A key the IME is composing with is the IME's (#3993).
+    // A key the IME is composing with is the IME's.
     it.each([{ isComposing: true }, { keyCode: 229 }])(
       "leaves a letter the IME is composing with to it, not to type-ahead (%o)",
       async (composing) => {
@@ -1044,7 +1053,6 @@ describe("ServerDetailPage lifecycle controls", () => {
     it("Enter activates the focused item (force requires confirmation)", async () => {
       await openWith("ArrowUp"); // focuses Force stop
       fireEvent.keyDown(items()[1], { key: "Enter" });
-      // Force stop opens the confirmation dialog instead of firing immediately.
       expect(
         screen.getByText(t("serverDetail.forceStop.dialogBody")),
       ).toBeInTheDocument();
@@ -1093,11 +1101,9 @@ describe("ServerDetailPage lifecycle controls", () => {
     it("returns focus to the trigger after click activation of force via confirm (APG)", async () => {
       const trigger = await openWith("Enter");
       fireEvent.click(items()[1]);
-      // Force opens the confirm dialog; the menu closes.
       expect(
         screen.queryByRole("menuitem", { name: t("serverDetail.stopForce") }),
       ).not.toBeInTheDocument();
-      // Confirm the force stop; focus returns to the trigger.
       fireEvent.click(
         screen.getByRole("button", {
           name: t("serverDetail.forceStop.confirm"),
@@ -1105,6 +1111,49 @@ describe("ServerDetailPage lifecycle controls", () => {
       );
       expect(trigger).toHaveFocus();
     });
+  });
+
+  it("stops a server that is still starting (#5767)", async () => {
+    mockApi.get.mockResolvedValue(
+      server({ desired_state: "running", observed_state: "starting" }),
+    );
+    let rejectPost!: (err: unknown) => void;
+    mockApi.post.mockReturnValue(
+      new Promise((_resolve, reject) => {
+        rejectPost = reject;
+      }),
+    );
+    renderPage();
+    const statePill = () =>
+      document.querySelector(".detail-title .pill")?.textContent;
+
+    fireEvent.click(await screen.findByRole("button", { name: /Stop/ }));
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: t("serverDetail.stopGraceful") }),
+    );
+
+    await waitFor(() =>
+      expect(mockApi.post).toHaveBeenCalledWith(
+        `/api/communities/${CID}/servers/${SID}/stop`,
+      ),
+    );
+    // Held, and shown stopping, until the stop answers.
+    expect(statePill()).toBe(t("dashboard.state.stopping"));
+    // The closed menu gave it the focus, which it keeps.
+    expect(screen.getByRole("button", { name: /Stop/ })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+
+    act(() => rejectPost(new ApiError(409, { reason: "worker_busy" })));
+
+    expect(
+      await screen.findByText(
+        aboutServer("survival", t("dashboard.lifecycle.stopPending")),
+      ),
+    ).toBeInTheDocument();
+    expect(statePill()).toBe(t("dashboard.state.starting"));
+    expect(screen.getByRole("button", { name: /Stop/ })).toBeEnabled();
   });
 
   it("routes a lifecycle 403 through the permission glue", async () => {
@@ -1206,8 +1255,8 @@ describe("ServerDetailPage lifecycle controls", () => {
     });
 
     it("wires the Start button to POST start and the starting pill", async () => {
-      // The smoke above drives Restart; this pins that Start on a stopped
-      // server sends its own verb and writes its own transitional state.
+      // The test above drives Restart; this pins that Start on a stopped server
+      // sends its own verb and writes its own transitional state.
       mockApi.get.mockResolvedValue(
         server({
           observed_state: "stopped",
@@ -1300,8 +1349,8 @@ describe("ServerDetailPage lifecycle controls", () => {
   });
 });
 
-// The last stop was released without its final snapshot (#3977): the header says
-// why, and that the Worker still holds the working set, until the API clears it.
+// The last stop was released without its final snapshot: the header says why,
+// and that the Worker still holds the working set, until the API clears it.
 describe("ServerDetailPage a server whose final snapshot failed (#3977)", () => {
   function failed(reason: string | null) {
     return server({
@@ -1319,8 +1368,8 @@ describe("ServerDetailPage a server whose final snapshot failed (#3977)", () => 
 
   // Both the words of a known reason and the status of one this client does not
   // word name the reason the API sent. A start on that same Worker loses the
-  // working set too while a player-group change is owed (#4311), unless that
-  // Worker finds the files damaged and keeps them (#3204).
+  // working set too while a player-group change is owed, unless that Worker
+  // finds the files damaged and keeps them.
   it.each([
     [
       "en",
@@ -1361,8 +1410,8 @@ describe("ServerDetailPage a server whose final snapshot failed (#3977)", () => 
   );
 
   // A failed answer does not prove the save failed: the data plane may still
-  // have published the upload (#4493). The title and the reason say only that
-  // the save could not be confirmed.
+  // have published the upload. The title and the reason say only that the save
+  // could not be confirmed.
   it.each([
     [
       "en",
@@ -1392,9 +1441,9 @@ describe("ServerDetailPage a server whose final snapshot failed (#3977)", () => 
     },
   );
 
-  // A stop still held whose final snapshot keeps meeting a session end has
-  // its own notice, which names the host to check (#4007). Any other reason
-  // keeps the notice above.
+  // A stop still held whose final snapshot keeps meeting a session end has its
+  // own notice, which names the host to check. Any other reason keeps the
+  // notice above.
   it.each([
     [
       "en",
@@ -1483,9 +1532,8 @@ describe("ServerDetailPage a server whose final snapshot failed (#3977)", () => 
 });
 
 // A stop's Worker refused the final snapshot BUSY or UNAVAILABLE and holds the
-// server, with no bound, until a retry succeeds (#4056). The header says so,
-// and a holder of server:stop may release it without the snapshot (#4055,
-// #4057).
+// server, with no bound, until a retry succeeds. The header says so, and a
+// holder of server:stop may release it without the snapshot.
 describe("ServerDetailPage a server held by a refused final snapshot (#4057)", () => {
   function held(refusal: string | null) {
     return server({
@@ -1496,8 +1544,8 @@ describe("ServerDetailPage a server held by a refused final snapshot (#4057)", (
     });
   }
 
-  // Held by final snapshots that kept meeting the end of the host's session
-  // (#4007), with ``refusal`` recorded too, or none.
+  // Held by final snapshots that kept meeting the end of the host's session,
+  // with ``refusal`` recorded too, or none.
   function sessionEndedHold(refusal: string | null) {
     return server({
       ...held(refusal),
@@ -1553,7 +1601,7 @@ describe("ServerDetailPage a server held by a refused final snapshot (#4057)", (
   });
 
   // A stop whose final snapshot has yet to settle is held too, but may still
-  // get its snapshot, so the API refuses to release it (#4055).
+  // get its snapshot, so the API refuses to release it.
   it("offers the release only while a refusal holds the server", async () => {
     mockApi.get.mockResolvedValue(held(null));
     const { unmount } = renderPage();
@@ -1581,8 +1629,8 @@ describe("ServerDetailPage a server held by a refused final snapshot (#4057)", (
     expect(releaseButton()).not.toBeInTheDocument();
   });
 
-  // Stop's force means "kill now" only (owner decision on #3701): the
-  // release is its own control, beside the Stop menu and never in it.
+  // Force only picks how the server is stopped: the release is its own control,
+  // beside the Stop menu and never in it.
   it("never offers the release inside the Stop menu", async () => {
     mockApi.get.mockResolvedValue(held("busy"));
     renderPage();
@@ -1597,8 +1645,8 @@ describe("ServerDetailPage a server held by a refused final snapshot (#4057)", (
     ).toEqual([t("serverDetail.stopGraceful"), t("serverDetail.stopForce")]);
   });
 
-  // A hold whose final snapshot keeps meeting the end of the host's session
-  // has no bound either, so it is released the same way (#4007).
+  // A hold whose final snapshot keeps meeting the end of the host's session has
+  // no bound either, so it is released the same way.
   it("offers the release of a server held by session ends, through the same dialog", async () => {
     mockApi.get.mockResolvedValue(sessionEndedHold(null));
     mockApi.post.mockResolvedValue(
@@ -1633,10 +1681,9 @@ describe("ServerDetailPage a server held by a refused final snapshot (#4057)", (
     );
   });
 
-  // A refusal recorded beside the session ends, before or after them, holds
-  // the server while its host is away, so another stop does not release it
-  // (#4111) as the session-end notice says. The refusal's notice and its
-  // release stand alone (#4007).
+  // A refusal recorded beside the session ends, before or after them, holds the
+  // server while its host is away, so another stop does not release it as the
+  // session-end notice says. The refusal's notice and its release stand alone.
   it("shows the refusal's notice, not the session-end one, when both hold the server", async () => {
     mockApi.get.mockResolvedValue(sessionEndedHold("busy"));
     renderPage();
@@ -1668,8 +1715,8 @@ describe("ServerDetailPage a server held by a refused final snapshot (#4057)", (
       within(dialog).getByText(t("serverDetail.release.dialogBody")),
     ).toBeInTheDocument();
     // A start on that same Worker loses the progression too while a
-    // player-group change is owed (#4311), unless that Worker finds the files
-    // damaged and keeps them (#3204).
+    // player-group change is owed, unless that Worker finds the files damaged
+    // and keeps them.
     expect(
       within(dialog).getByText(
         /start on the same host .*player groups.*If that host finds those files damaged, it keeps them/,
@@ -1695,8 +1742,8 @@ describe("ServerDetailPage a server held by a refused final snapshot (#4057)", (
     expect(mockApi.post).toHaveBeenCalledTimes(1);
   });
 
-  // The force-stop dialog warns about killing a live process; this one about
-  // what the release gives up (WEBUI_SPEC.md 2.3).
+  // The force-stop dialog is about how a live process is stopped; this one
+  // about what the release gives up (WEBUI_SPEC.md 2.3).
   it("words its dialog apart from the force-stop dialog", async () => {
     mockApi.get.mockResolvedValue(held("busy"));
     renderPage();
@@ -1753,8 +1800,8 @@ describe("ServerDetailPage a server held by a refused final snapshot (#4057)", (
     },
   );
 
-  // A held server's stop whose Worker is gone releases nothing (#4111), so it
-  // is not told to stop again to release it now.
+  // A held server's stop whose Worker is gone releases nothing, so it is not
+  // told to stop again to release it now.
   it("words a held server's offline stop apart from an undelivered one", async () => {
     mockApi.get.mockResolvedValue(held("busy"));
     mockApi.post.mockRejectedValue(
@@ -1835,9 +1882,9 @@ describe("ServerDetailPage a server held by a refused final snapshot (#4057)", (
 
   // Settled either way, the release refetches the server and the list. A
   // success holds the controls until that refetch answers, as a lifecycle
-  // success does (#3860): until then the cache still shows the server held.
-  // The socket is installed but never opens, so no drop refetch stands in for
-  // the settle refetch.
+  // success does: until then the cache still shows the server held. The socket
+  // is installed but never opens, so no drop refetch stands in for the settle
+  // refetch.
   describe("the release's settle refetch", () => {
     const serverPath = `/api/communities/${CID}/servers/${SID}`;
     const stopButton = () => screen.getByRole("button", { name: /Stop/ });
@@ -1956,7 +2003,7 @@ describe("ServerDetailPage a server whose snapshots are refused (#900)", () => {
 
   // A corrupt set's refusal names no files. Once the server is stopped, its
   // host neither starts it nor replaces its world, so a platform administrator
-  // recovers it (issue #3204): a backup restore and a start do not.
+  // recovers it: a backup restore and a start do not.
   const corrupt = server({
     working_set_condition: {
       reason: "working_set_corrupt",
@@ -2033,9 +2080,8 @@ describe("ServerDetailPage a server whose snapshots are refused (#900)", () => {
     expect(container.querySelector(".working-set-notice")).toBeNull();
   });
 
-  // The recovery of a removal on purpose needs the names (D1 of #900): the
-  // notice lists those the refusal named, by folder, and says when the list
-  // was shortened.
+  // The recovery of a removal on purpose needs the names: the notice lists
+  // those the refusal named, by folder, and says when the list was shortened.
   it.each([
     [false, false],
     [true, true],
@@ -2102,9 +2148,9 @@ describe("ServerDetailPage a server whose world a host holds damaged (#3204)", (
       );
     });
 
-    // The hold stands while the administrator recovers the world, after it
-    // has left the host, so the notice does not say where the world is now
-    // or that it is damaged now (#5139).
+    // The hold stands while the administrator recovers the world, after it has
+    // left the host, so the notice does not say where the world is now or that
+    // it is damaged now.
     expect(
       await screen.findByText("Cannot start: the world was found damaged"),
     ).toBeInTheDocument();
@@ -2146,9 +2192,9 @@ describe("ServerDetailPage a server whose world a host holds damaged (#3204)", (
       ).not.toBeInTheDocument(),
     );
     // The clear leaves the condition, so the corrupt notice is back until a
-    // snapshot publishes. The world was recovered and the server can start,
-    // so the notice claims no damage now, no untouched saved copy, and no
-    // block on the start (#4810).
+    // snapshot publishes. The world was recovered and the server can start, so
+    // the notice claims no damage now, no untouched saved copy, and no block on
+    // the start.
     const notice = screen.getByText(
       t("serverDetail.workingSet.corrupt.title"),
     ).parentElement;
@@ -2225,8 +2271,8 @@ describe("ServerDetailPage a server whose creation did not finish (#4068)", () =
     );
   });
 
-  // The API refuses the export as it does the start (409
-  // creation_incomplete, #4069): its archive would import as a whole server.
+  // The API refuses the export as it does the start (409 creation_incomplete):
+  // its archive would import as a whole server.
   it("holds both Exports with the banner as their reason", async () => {
     routeGet({
       srv: {
@@ -2309,14 +2355,14 @@ describe("ServerDetailPage export (minted grant, #2353)", () => {
     await waitFor(() => expect(mockApi.post).toHaveBeenCalledWith(GRANT_PATH));
     await waitFor(() => expect(clicks).toHaveLength(1));
     expect(clicks[0].getAttribute("href")).toBe(GRANT_URL);
-    // The export response carries no Content-Disposition (#2357), so the
-    // `download` attribute is what names the saved file.
+    // The `download` attribute names the file without waiting for the
+    // response's Content-Disposition.
     expect(clicks[0].download).toBe("survival.zip");
     expect(
       await screen.findByText(t("serverDetail.exportStarted")),
     ).toBeInTheDocument();
-    // The ZIP body is never read by the tab: no capped fetch+Blob path, and no
-    // request to the grant URL at all — only the browser fetches it.
+    // The page never reads the ZIP body: only the browser fetches the grant
+    // URL.
     expect(mockDownload.downloadFile).not.toHaveBeenCalled();
     expect(fetchedUrls()).not.toContain(GRANT_URL);
     expect(fetchedUrls().filter((url) => url.includes("?grant="))).toEqual([]);
@@ -2338,7 +2384,7 @@ describe("ServerDetailPage export (minted grant, #2353)", () => {
     });
     fireEvent.click(button);
 
-    // A second click must not mint a second grant (and save twice).
+    // A second click must not mint a second grant.
     await waitFor(() => expect(button).toBeDisabled());
     fireEvent.click(button);
     expect(mockApi.post).toHaveBeenCalledTimes(1);
@@ -2366,26 +2412,39 @@ describe("ServerDetailPage export (minted grant, #2353)", () => {
     expect(clicks).toHaveLength(0);
   });
 
-  it("names the export, not a start, when the actions-bar mint finds the store down (#4885)", async () => {
-    routeGet({ srv: released });
-    mockApi.post.mockRejectedValue(
-      new ApiError(503, { reason: "storage_unavailable" }),
-    );
-    renderPage();
+  it.each([
+    [
+      "storage_unavailable",
+      "serverDetail.exportStorageUnavailable",
+      "dashboard.lifecycle.storageUnavailable",
+    ],
+    [
+      "seed_failed",
+      "serverDetail.exportSeedFailed",
+      "dashboard.lifecycle.seedFailed",
+    ],
+    [
+      "bedrock_port_range_exhausted",
+      "serverDetail.exportNoBedrockPort",
+      "dashboard.lifecycle.noBedrockPort",
+    ],
+  ] as const)(
+    "names the export, not a start, when the actions-bar mint answers 503 %s (#4885, #5846)",
+    async (reason, message, startMessage) => {
+      routeGet({ srv: released });
+      mockApi.post.mockRejectedValue(new ApiError(503, { reason }));
+      renderPage();
 
-    await screen.findByText("survival");
-    fireEvent.click(
-      screen.getByRole("button", { name: t("serverDetail.export") }),
-    );
+      await screen.findByText("survival");
+      fireEvent.click(
+        screen.getByRole("button", { name: t("serverDetail.export") }),
+      );
 
-    expect(
-      await screen.findByText(t("serverDetail.exportStorageUnavailable")),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByText(t("dashboard.lifecycle.storageUnavailable")),
-    ).not.toBeInTheDocument();
-    expect(clicks).toHaveLength(0);
-  });
+      expect(await screen.findByText(t(message))).toBeInTheDocument();
+      expect(screen.queryByText(t(startMessage))).not.toBeInTheDocument();
+      expect(clicks).toHaveLength(0);
+    },
+  );
 
   it("routes a mint 403 through the permission glue, and saves nothing", async () => {
     routeGet({ srv: released });
@@ -2455,11 +2514,11 @@ describe("ServerDetailPage export (minted grant, #2353)", () => {
     (["actions-bar", "danger-zone"] as const).flatMap((surface) =>
       (
         [
-          // A descriptor past the 2 MiB the import reads (#5025).
+          // A descriptor past the 2 MiB the import reads.
           ["export_metadata_too_large", "serverDetail.exportMetadataTooLarge"],
-          // More schedules than the import re-creates (#4988).
+          // More schedules than the import re-creates.
           ["export_too_many_schedules", "serverDetail.exportTooManySchedules"],
-          // A zip past the import's member or byte cap (#4988).
+          // A zip past the import's member or byte cap.
           ["export_too_many_files", "serverDetail.exportTooManyFiles"],
           ["export_too_large", "serverDetail.exportTooLarge"],
         ] as const
@@ -2512,8 +2571,8 @@ describe("ServerDetailPage export (minted grant, #2353)", () => {
   });
 
   // A stop holds its Worker until the final snapshot settles, and the API
-  // refuses the export grant until the release (409 server_assigned, #3998):
-  // both Exports are held, with the reason (#4146).
+  // refuses the export grant until the release (409 server_assigned): both
+  // Exports are held, with the reason.
   describe("a stopped server its Worker still holds", () => {
     const held = { ...released, assigned_worker_id: "worker-a" };
 
@@ -2544,7 +2603,7 @@ describe("ServerDetailPage export (minted grant, #2353)", () => {
   });
 
   // The cache can still show the server released when the API finds it
-  // assigned: the actions-bar mint names the hold, not a state change (#4146).
+  // assigned: the actions-bar mint names the hold, not a state change.
   it("toasts the release reason when the actions-bar mint answers 409 server_assigned", async () => {
     routeGet({ srv: released });
     mockApi.post.mockRejectedValue(
@@ -2619,7 +2678,6 @@ describe("ServerDetailPage settings", () => {
     expect(
       screen.queryByLabelText(t("serverDetail.settings.gamePort")),
     ).toBeNull();
-    // The slug (join address name) control is shown in relay mode.
     expect(
       screen.getByLabelText(t("serverDetail.settings.slug")),
     ).toBeInTheDocument();
@@ -2660,12 +2718,12 @@ describe("ServerDetailPage settings", () => {
   });
 
   it("checks port availability on blur and shows the taken hint", async () => {
-    // Route by path so that the resource-pack assignment query (#1179) and the
-    // meta query don't consume the port-check response.
+    // Route by path so that the resource-pack assignment query and the meta
+    // query don't consume the port-check response.
     const srv = server({ observed_state: "stopped" });
     mockApi.get.mockImplementation((path: string) => {
       if (path.endsWith("/resource-pack")) {
-        // "No pack assigned" is a 200 with a null body, not a 404 (#2238).
+        // "No pack assigned" is a 200 with a null body, not a 404.
         return Promise.resolve(null);
       }
       if (path === "/api/meta") {
@@ -2697,15 +2755,15 @@ describe("ServerDetailPage settings", () => {
   });
 
   it("ignores a stale out-of-order port-check response (#1592)", async () => {
-    // Two blurs in quick succession on different ports: the first port's check
-    // resolves *after* the second's. Without a request guard the stale "taken"
-    // verdict for 25570 would clobber the current "available" verdict for 25571.
+    // Two blurs in quick succession on different ports, whose checks resolve in
+    // the reverse order: the stale "taken" verdict for 25570 must not clobber
+    // the current "available" one for 25571.
     const srv = server({ observed_state: "stopped" });
     let resolveFirst: (v: unknown) => void = () => {};
     let resolveSecond: (v: unknown) => void = () => {};
     mockApi.get.mockImplementation((path: string) => {
       if (path.endsWith("/resource-pack")) {
-        // "No pack assigned" is a 200 with a null body, not a 404 (#2238).
+        // "No pack assigned" is a 200 with a null body, not a 404.
         return Promise.resolve(null);
       }
       if (path === "/api/meta") {
@@ -2728,20 +2786,17 @@ describe("ServerDetailPage settings", () => {
     await screen.findByText("survival");
     openSettings();
     const portInput = screen.getByDisplayValue("25565");
-    // First blur on 25570 leaves its check pending.
     fireEvent.change(portInput, { target: { value: "25570" } });
     fireEvent.blur(portInput);
-    // Second blur on 25571 supersedes it.
     fireEvent.change(portInput, { target: { value: "25571" } });
     fireEvent.blur(portInput);
 
-    // The current (second) request resolves first: available.
+    // The second request resolves first.
     resolveSecond({ port: 25571, in_range: true, available: true });
     expect(
       await screen.findByText(t("serverDetail.port.available")),
     ).toBeInTheDocument();
 
-    // The stale (first) request resolves later as taken — it must be ignored.
     resolveFirst({ port: 25570, in_range: true, available: false });
     await waitFor(() =>
       expect(
@@ -2778,6 +2833,7 @@ describe("ServerDetailPage settings", () => {
       name: "renamed",
       game_port: 25570,
       config: { motd: "bye" },
+      expected_config: { motd: "hi" },
     });
   });
 
@@ -2785,7 +2841,7 @@ describe("ServerDetailPage settings", () => {
     routeGet({
       srv: {
         observed_state: "stopped",
-        config: { motd: "§aSakura SMP\n§7open daily", "white-list": true },
+        config: { motd: "§aSakura SMP\n§7open daily", "white-list": "true" },
       },
     });
     mockApi.patch.mockResolvedValue(server());
@@ -2793,7 +2849,6 @@ describe("ServerDetailPage settings", () => {
 
     await screen.findByText("survival");
     openSettings();
-    // The motd row's value is the MOTD editor, not a one-line input.
     expect(screen.getByDisplayValue("motd")).toBeInTheDocument();
     const box = screen.getByRole("textbox", {
       name: t("motd.label"),
@@ -2807,8 +2862,9 @@ describe("ServerDetailPage settings", () => {
     );
 
     await waitFor(() => expect(mockApi.patch).toHaveBeenCalled());
-    expect(JSON.parse(mockApi.patch.mock.calls[0][1].body)).toEqual({
-      config: { motd: "§aSakura §6SMP§r\n§7open daily", "white-list": true },
+    expect(JSON.parse(mockApi.patch.mock.calls[0][1].body).config).toEqual({
+      motd: "§aSakura §6SMP§r\n§7open daily",
+      "white-list": "true",
     });
   });
 
@@ -2841,7 +2897,7 @@ describe("ServerDetailPage settings", () => {
   });
 
   // A MOTD that is wholly a JSON literal is still text: it is stored as
-  // written, not parsed as the generic override row's value is (#4782).
+  // written.
   it.each(['"Welcome to Sakura"', "1.50", "null"])(
     "saves the MOTD %s as the exact string typed (#4782)",
     async (motd) => {
@@ -2860,17 +2916,25 @@ describe("ServerDetailPage settings", () => {
       );
 
       await waitFor(() => expect(mockApi.patch).toHaveBeenCalled());
-      expect(JSON.parse(mockApi.patch.mock.calls[0][1].body)).toEqual({
-        config: { motd },
+      expect(JSON.parse(mockApi.patch.mock.calls[0][1].body).config).toEqual({
+        motd,
       });
     },
   );
 
-  // A seed is a 64-bit integer: parsed as a JavaScript number, one beyond
-  // 2^53 would be rounded to another seed, so it is stored as written (#4918).
-  it.each(["1234567890123456789", "-4172144997902289642"])(
-    "saves the level-seed %s as the exact digits typed (#4918)",
-    async (seed) => {
+  // server.properties holds text, so a value that reads as JSON is stored as
+  // typed too: parsed, a seed beyond 2^53 would be rounded to another one.
+  it.each([
+    ["level-seed", "1234567890123456789"],
+    ["level-seed", "-4172144997902289642"],
+    ["level-name", "1.20"],
+    [
+      "generator-settings",
+      '{"layers": [{"block": "minecraft:bedrock", "height": 1}], "features": true}',
+    ],
+  ])(
+    "saves the %s override %s as the exact text typed (#4918, #5845)",
+    async (key, value) => {
       routeGet({ srv: { observed_state: "stopped", config: {} } });
       mockApi.patch.mockResolvedValue(server());
       renderPage();
@@ -2884,22 +2948,72 @@ describe("ServerDetailPage settings", () => {
       );
       fireEvent.change(
         screen.getByLabelText(t("serverDetail.settings.configKey")),
-        { target: { value: "level-seed" } },
+        { target: { value: key } },
       );
       fireEvent.change(
         screen.getByLabelText(t("serverDetail.settings.configValue")),
-        { target: { value: seed } },
+        { target: { value } },
       );
       fireEvent.click(
         screen.getByRole("button", { name: t("serverDetail.settings.save") }),
       );
 
       await waitFor(() => expect(mockApi.patch).toHaveBeenCalled());
-      expect(JSON.parse(mockApi.patch.mock.calls[0][1].body)).toEqual({
-        config: { "level-seed": seed },
+      expect(JSON.parse(mockApi.patch.mock.calls[0][1].body).config).toEqual({
+        [key]: value,
       });
     },
   );
+
+  // The same reason refuses an override the platform manages and a file some
+  // Java would misread, and each has its own remedy.
+  it.each([
+    ["server-port", t("common.managedOverride", { key: "server-port" })],
+    ["resource-pack", t("serverDetail.error.platformManagedKey")],
+  ])(
+    "says what to fix when a save is refused for %s (#5856)",
+    async (key, message) => {
+      routeGet({
+        srv: { observed_state: "stopped", config: { "server-port": "1" } },
+      });
+      mockApi.patch.mockRejectedValue(
+        new ApiError(422, { reason: "platform_managed_key", key }),
+      );
+      renderPage();
+
+      await screen.findByText("survival");
+      openSettings();
+      fireEvent.change(screen.getByDisplayValue("1"), {
+        target: { value: "26000" },
+      });
+      fireEvent.click(
+        screen.getByRole("button", { name: t("serverDetail.settings.save") }),
+      );
+      expect(await screen.findByText(message)).toBeInTheDocument();
+    },
+  );
+
+  it("saves an edited override as the exact text typed (#5845)", async () => {
+    routeGet({
+      srv: { observed_state: "stopped", config: { "level-name": "1.20" } },
+    });
+    mockApi.patch.mockResolvedValue(server());
+    renderPage();
+
+    await screen.findByText("survival");
+    openSettings();
+    fireEvent.change(screen.getByDisplayValue("1.20"), {
+      target: { value: "1.30" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("serverDetail.settings.save") }),
+    );
+
+    await waitFor(() => expect(mockApi.patch).toHaveBeenCalled());
+    expect(JSON.parse(mockApi.patch.mock.calls[0][1].body).config).toEqual({
+      "level-name": "1.30",
+    });
+  });
 
   it("omits an unchanged game_port from the PATCH body (#4002)", async () => {
     // A port in the body makes the edit one that needs the server at rest, so
@@ -2927,6 +3041,7 @@ describe("ServerDetailPage settings", () => {
     const [, init] = mockApi.patch.mock.calls[0];
     expect(JSON.parse(init.body)).toEqual({
       config: { motd: "hi", snapshot_interval_seconds: 900 },
+      expected_config: { motd: "hi", snapshot_interval_seconds: 600 },
     });
   });
 
@@ -2937,7 +3052,7 @@ describe("ServerDetailPage settings", () => {
     routeGet({
       srv: {
         observed_state: "stopped",
-        config: { "white-list": true, memory_limit_mb: 2048 },
+        config: { "white-list": "true", memory_limit_mb: 2048 },
         memory_limit_mb: 2048,
       },
     });
@@ -2960,7 +3075,7 @@ describe("ServerDetailPage settings", () => {
 
   // A stop holds its Worker until the final snapshot settles, and the API
   // refuses a save that rewrites server.properties until the release (409
-  // server_assigned, #3998): Save is held, with the reason (#4003).
+  // server_assigned): Save is held, with the reason.
   describe("a stopped server its Worker still holds", () => {
     const held = {
       observed_state: "stopped",
@@ -2986,7 +3101,7 @@ describe("ServerDetailPage settings", () => {
       );
     });
 
-    // A refusal hold has no bound, so its reason names the refusal (#4057).
+    // A refusal hold has no bound, so its reason names the refusal.
     it.each(["busy", "unavailable"] as const)(
       "words Save's and Delete's hold by a %s refusal",
       async (refusal) => {
@@ -3007,7 +3122,7 @@ describe("ServerDetailPage settings", () => {
     );
 
     // A running server is assigned too, but waiting for a release is not its
-    // remedy: Save stays offered, as a safe-keys-only edit passes (#115).
+    // remedy: Save stays offered, as a safe-keys-only edit passes.
     it("keeps Save offered while the server runs", async () => {
       routeGet({ srv: { assigned_worker_id: "worker-a" } });
       renderPage();
@@ -3043,7 +3158,7 @@ describe("ServerDetailPage settings", () => {
     });
   });
 
-  // A save shows the server its PATCH answers with, before any refetch (#4097).
+  // A save shows the server its PATCH answers with, before any refetch.
   describe("a save's response", () => {
     const atRest = {
       desired_state: "stopped",
@@ -3185,10 +3300,8 @@ describe("ServerDetailPage settings", () => {
     );
 
     await waitFor(() => expect(mockApi.patch).toHaveBeenCalled());
-    // A freshly typed `10` is parsed with JSON-value semantics → a number.
     const config = JSON.parse(mockApi.patch.mock.calls[0][1].body).config;
-    expect(config).toEqual({ "view-distance": 10 });
-    expect(typeof config["view-distance"]).toBe("number");
+    expect(config).toEqual({ "view-distance": "10" });
   });
 
   it("preserves an untouched non-string config value when another key is renamed", async () => {
@@ -3203,7 +3316,6 @@ describe("ServerDetailPage settings", () => {
 
     await screen.findByText("survival");
     openSettings();
-    // Rename only the `motd` key; the integer override row is untouched.
     fireEvent.change(screen.getByDisplayValue("motd"), {
       target: { value: "greeting" },
     });
@@ -3214,14 +3326,12 @@ describe("ServerDetailPage settings", () => {
     await waitFor(() => expect(mockApi.patch).toHaveBeenCalled());
     const config = JSON.parse(mockApi.patch.mock.calls[0][1].body).config;
     expect(config).toEqual({ snapshot_interval_seconds: 3600, greeting: "hi" });
-    // The untouched integer survives as a number, not "3600".
     expect(typeof config.snapshot_interval_seconds).toBe("number");
   });
 
   it("preserves the original value type when only a row's key is renamed (#791)", async () => {
-    // A string value that parses as a JSON literal ("12" → 12 via
-    // parseConfigValue) must stay a string if the user only renamed the key —
-    // the row must NOT be flagged as edited in that case.
+    // A string value that parses as a JSON literal ("12") must stay a string
+    // when only the key is renamed.
     routeGet({
       srv: {
         observed_state: "stopped",
@@ -3233,7 +3343,6 @@ describe("ServerDetailPage settings", () => {
 
     await screen.findByText("survival");
     openSettings();
-    // Rename the key — the value "12" is untouched.
     fireEvent.change(screen.getByDisplayValue("motd"), {
       target: { value: "greeting" },
     });
@@ -3243,7 +3352,6 @@ describe("ServerDetailPage settings", () => {
 
     await waitFor(() => expect(mockApi.patch).toHaveBeenCalled());
     const config = JSON.parse(mockApi.patch.mock.calls[0][1].body).config;
-    // "12" must stay a string — the key rename must not trigger re-parsing.
     expect(config).toEqual({ greeting: "12" });
     expect(typeof config.greeting).toBe("string");
   });
@@ -3341,9 +3449,9 @@ describe("ServerDetailPage settings", () => {
     expect(screen.getByDisplayValue("renamed")).toBeInTheDocument();
   });
 
-  // An unchanged name is left out (#3988): a server stored with a name the rule
-  // now refuses can still save its other settings, and a safe-keys-only edit
-  // is not turned into a rename.
+  // An unchanged name is left out: a server stored with a name the rule refuses
+  // can still save its other settings, and a safe-keys-only edit is not turned
+  // into a rename.
   it("omits the name from the PATCH when it is unchanged", async () => {
     routeGet({ srv: { observed_state: "stopped", config: { motd: "hi" } } });
     mockApi.patch.mockResolvedValue(server());
@@ -3360,8 +3468,8 @@ describe("ServerDetailPage settings", () => {
     expect(body).not.toHaveProperty("name");
   });
 
-  // A cleared name is refused with the same reason as a control character
-  // (#3957), so the toast has to name both remedies.
+  // A cleared name is refused with the same reason as a control character, so
+  // the toast has to name both remedies.
   it("toasts a blank-name save with the remedy for a blank name", async () => {
     routeGet({ srv: { observed_state: "stopped" } });
     mockApi.patch.mockRejectedValue(
@@ -3385,8 +3493,8 @@ describe("ServerDetailPage settings", () => {
     expect(toast.textContent).toMatch(/blank/);
   });
 
-  // A name is at most 100 characters (#3915). A server stored with a longer
-  // name still saves its other settings, as the name is sent only when changed.
+  // A name is at most 100 characters. A server stored with a longer name still
+  // saves its other settings, as the name is sent only when changed.
   it("blocks the save of a changed name over 100 characters", async () => {
     const stored = "s".repeat(101);
     routeGet({ srv: { observed_state: "stopped", name: stored } });
@@ -3443,6 +3551,50 @@ describe("ServerDetailPage settings", () => {
     ).toBeDisabled();
   });
 
+  it("loads the values someone else saved when a save is refused for them (#5818)", async () => {
+    const srv = { observed_state: "stopped" };
+    const old = { ...srv, config: { difficulty: "easy" }, cpu_millis: null };
+    routeGet({ srv: old });
+    renderPage();
+    await screen.findByText("survival");
+    openSettings();
+    fireEvent.change(
+      screen.getByLabelText(t("serverDetail.settings.cpuAllocation")),
+      { target: { value: "1500" } },
+    );
+
+    routeGet({ srv: { ...old, config: { difficulty: "hard" } } });
+    mockApi.patch.mockRejectedValueOnce(
+      new ApiError(409, { reason: "config_changed" }),
+    );
+    const save = screen.getByRole("button", {
+      name: t("serverDetail.settings.save"),
+    });
+    fireEvent.click(save);
+
+    expect(
+      await screen.findByText(t("serverDetail.error.configChanged")),
+    ).toBeInTheDocument();
+    expect(await screen.findByDisplayValue("hard")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("1500")).toBeInTheDocument();
+
+    mockApi.patch.mockResolvedValueOnce(server(srv));
+    fireEvent.click(save);
+    await waitFor(() => expect(mockApi.patch).toHaveBeenCalledTimes(2));
+    expect(
+      mockApi.patch.mock.calls.map(([, init]) => JSON.parse(init.body)),
+    ).toEqual([
+      {
+        config: { difficulty: "easy", cpu_millis: 1500 },
+        expected_config: { difficulty: "easy" },
+      },
+      {
+        config: { difficulty: "hard", cpu_millis: 1500 },
+        expected_config: { difficulty: "hard" },
+      },
+    ]);
+  });
+
   it("re-syncs form fields when the server prop changes (#1212)", async () => {
     routeGet({
       srv: {
@@ -3464,7 +3616,6 @@ describe("ServerDetailPage settings", () => {
     expect(screen.getByDisplayValue("1024")).toBeInTheDocument();
     expect(screen.getByDisplayValue("1000")).toBeInTheDocument();
 
-    // Simulate a react-query refetch returning updated server data.
     routeGet({
       srv: {
         name: "new-name",
@@ -3485,6 +3636,91 @@ describe("ServerDetailPage settings", () => {
     expect(screen.getByDisplayValue("2048")).toBeInTheDocument();
     expect(screen.getByDisplayValue("1500")).toBeInTheDocument();
     expect(screen.getByDisplayValue("bye")).toBeInTheDocument();
+  });
+
+  it("keeps what is typed when a start writes keys the form does not show (#5655)", async () => {
+    const srv = { name: "old-name", config: { motd: "hello" } };
+    routeGet({ srv });
+    const { queryClient } = renderPage();
+    await screen.findByText("old-name");
+    openSettings();
+    fireEvent.change(screen.getByDisplayValue("old-name"), {
+      target: { value: "typed" },
+    });
+    fireEvent.change(
+      screen.getByLabelText(t("serverDetail.settings.memoryLimit")),
+      { target: { value: "4096" } },
+    );
+
+    routeGet({
+      srv: {
+        ...srv,
+        cpu_millis: 1500,
+        config: { motd: "hello", resolved_jar_sha256: "aa" },
+      },
+    });
+    await act(() => queryClient.invalidateQueries());
+
+    // Changed elsewhere, so it is loaded.
+    expect(await screen.findByDisplayValue("1500")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("typed")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("4096")).toBeInTheDocument();
+  });
+
+  it("keeps what is typed when only the order of the config keys changes (#5655)", async () => {
+    const srv = { name: "old-name" };
+    routeGet({ srv: { ...srv, config: { pvp: "on", difficulty: "hard" } } });
+    const { queryClient } = renderPage();
+    await screen.findByText("old-name");
+    openSettings();
+    fireEvent.change(screen.getByDisplayValue("hard"), {
+      target: { value: "typed" },
+    });
+
+    routeGet({
+      srv: {
+        ...srv,
+        cpu_millis: 1500,
+        config: { difficulty: "hard", pvp: "on", resolved_jar_sha256: "aa" },
+      },
+    });
+    await act(() => queryClient.invalidateQueries());
+
+    expect(await screen.findByDisplayValue("1500")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("typed")).toBeInTheDocument();
+  });
+
+  it("keeps what is typed while a save runs (#5655)", async () => {
+    routeGet({ srv: { name: "old-name" } });
+    let answer = (_server: unknown) => {};
+    mockApi.patch.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    renderPage();
+    await screen.findByText("old-name");
+    openSettings();
+    const type = (from: string, to: string) =>
+      fireEvent.change(screen.getByDisplayValue(from), {
+        target: { value: to },
+      });
+    type("old-name", "sent");
+    fireEvent.click(
+      screen.getByRole("button", { name: t("serverDetail.settings.save") }),
+    );
+    await waitFor(() => expect(mockApi.patch).toHaveBeenCalled());
+    type("sent", "typed since");
+    fireEvent.change(
+      screen.getByLabelText(t("serverDetail.settings.memoryLimit")),
+      { target: { value: "4096" } },
+    );
+
+    routeGet({ srv: { name: "sent" } });
+    await act(async () => answer(server({ name: "sent" })));
+    expect(await screen.findByText("sent")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("typed since")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("4096")).toBeInTheDocument();
   });
 });
 
@@ -3510,7 +3746,7 @@ describe("ServerDetailPage settings memory limit", () => {
 
   // A cleared field saves no limit of its own. It runs under the operator max
   // when one is set, and with no limit otherwise: the operator default applies
-  // only at create (#4772). The placeholder and hint say which.
+  // only at create. The placeholder and hint say which.
   it.each([
     {
       setting: "no operator default or max",
@@ -3658,13 +3894,8 @@ describe("ServerDetailPage settings memory limit", () => {
       ),
     ).toBeInTheDocument();
 
-    // Drive a real save so "blocks the save" is asserted, not assumed: the save
-    // button is disabled below the 512 MiB floor, so clicking it is inert and
-    // patch never fires. The bare `patch not called` was vacuous — no save was
-    // attempted — and a synchronous assert would pass for the wrong reason:
-    // react-query runs the mutationFn in a microtask, so `act` below flushes it.
-    // With the disabled gate removed the click reaches the mutation and this
-    // reddens.
+    // `act` flushes the microtask in which react-query would run the
+    // mutationFn, so a save that was sent would show.
     const saveButton = screen.getByRole("button", {
       name: t("serverDetail.settings.save"),
     });
@@ -3684,13 +3915,8 @@ describe("ServerDetailPage settings memory limit", () => {
     await screen.findByText("survival");
     openSettings();
 
-    // Wait for the operator-configured ceiling from /api/meta (#1069) to land
-    // before entering the value, so it is validated against the meta ceiling and
-    // not the hardcoded pre-meta fallback. Without this barrier findByText below
-    // resolves on the pre-meta render — whose error comes from the fallback
-    // ceiling — and the test is blind to the operator ceiling it claims to cover
-    // (issue #2597). Raising the fixture's max_memory_limit_mb above 1048577 then
-    // reddens this: the value becomes in-range and the error never renders.
+    // Wait for /api/meta to land, so the default ceiling is the one an answer
+    // with no operator maximum leaves in place.
     await waitFor(() =>
       expect(queryClient.getQueryData(["meta"])).toBeDefined(),
     );
@@ -3702,13 +3928,8 @@ describe("ServerDetailPage settings memory limit", () => {
       ),
     ).toBeInTheDocument();
 
-    // Drive a real save so "blocks the save" is asserted, not assumed: the save
-    // button is disabled while the value is out of range, so clicking it is inert
-    // and patch never fires. The bare `patch not called` was vacuous — no save
-    // was attempted (#2597) — and a synchronous assert would also pass for the
-    // wrong reason: react-query runs the mutationFn in a microtask, so `act`
-    // below flushes it. With the disabled gate removed the click reaches the
-    // mutation and this reddens.
+    // `act` flushes the microtask in which react-query would run the
+    // mutationFn, so a save that was sent would show.
     const saveButton = screen.getByRole("button", {
       name: t("serverDetail.settings.save"),
     });
@@ -3719,9 +3940,8 @@ describe("ServerDetailPage settings memory limit", () => {
   });
 
   it("rejects a value above the operator-configured ceiling that the default would allow (#1069)", async () => {
-    // With a configured max of 4096 MiB, 8192 is out of range even though it
-    // sits well under the default 1 TiB ceiling — so this reddens only if the
-    // page honours the /meta ceiling rather than the hardcoded default.
+    // 8192 is over the configured max of 4096 MiB but under the default 1 TiB
+    // ceiling, so only a page that reads the /meta ceiling refuses it.
     routeGet({
       srv: { observed_state: "stopped", memory_limit_mb: null, config: {} },
       meta: { max_memory_limit_mb: 4096 },
@@ -3739,13 +3959,8 @@ describe("ServerDetailPage settings memory limit", () => {
       ),
     ).toBeInTheDocument();
 
-    // Drive a real save so "blocks the save" is asserted, not assumed: the save
-    // button is disabled while the value exceeds the operator-configured ceiling,
-    // so clicking it is inert and patch never fires. The bare `patch not called`
-    // was vacuous — no save was attempted — and a synchronous assert would pass
-    // for the wrong reason: react-query runs the mutationFn in a microtask, so
-    // `act` below flushes it. With the disabled gate removed the click reaches
-    // the mutation and this reddens.
+    // `act` flushes the microtask in which react-query would run the
+    // mutationFn, so a save that was sent would show.
     const saveButton = screen.getByRole("button", {
       name: t("serverDetail.settings.save"),
     });
@@ -3772,13 +3987,8 @@ describe("ServerDetailPage settings memory limit", () => {
       ),
     ).toBeInTheDocument();
 
-    // Drive a real save so "blocks the save" is asserted, not assumed: the save
-    // button is disabled while the value is non-integer, so clicking it is inert
-    // and patch never fires. The bare `patch not called` was vacuous — no save
-    // was attempted — and a synchronous assert would pass for the wrong reason:
-    // react-query runs the mutationFn in a microtask, so `act` below flushes it.
-    // With the disabled gate removed the click reaches the mutation and this
-    // reddens.
+    // `act` flushes the microtask in which react-query would run the
+    // mutationFn, so a save that was sent would show.
     const saveButton = screen.getByRole("button", {
       name: t("serverDetail.settings.save"),
     });
@@ -3927,13 +4137,8 @@ describe("ServerDetailPage settings CPU allocation", () => {
       await screen.findByText(t("serverDetail.settings.cpuAllocationRange")),
     ).toBeInTheDocument();
 
-    // Drive a real save so "blocks the save" is asserted, not assumed: the save
-    // button is disabled below the 100-millicore floor, so clicking it is inert
-    // and patch never fires. The bare `patch not called` was vacuous — no save
-    // was attempted — and a synchronous assert would pass for the wrong reason:
-    // react-query runs the mutationFn in a microtask, so `act` below flushes it.
-    // With the disabled gate removed the click reaches the mutation and this
-    // reddens.
+    // `act` flushes the microtask in which react-query would run the
+    // mutationFn, so a save that was sent would show.
     const saveButton = screen.getByRole("button", {
       name: t("serverDetail.settings.save"),
     });
@@ -3958,13 +4163,8 @@ describe("ServerDetailPage settings CPU allocation", () => {
       await screen.findByText(t("serverDetail.settings.cpuAllocationRange")),
     ).toBeInTheDocument();
 
-    // Drive a real save so "blocks the save" is asserted, not assumed: the save
-    // button is disabled above the 128000-millicore ceiling, so clicking it is
-    // inert and patch never fires. The bare `patch not called` was vacuous — no
-    // save was attempted — and a synchronous assert would pass for the wrong
-    // reason: react-query runs the mutationFn in a microtask, so `act` below
-    // flushes it. With the disabled gate removed the click reaches the mutation
-    // and this reddens.
+    // `act` flushes the microtask in which react-query would run the
+    // mutationFn, so a save that was sent would show.
     const saveButton = screen.getByRole("button", {
       name: t("serverDetail.settings.save"),
     });
@@ -3989,13 +4189,8 @@ describe("ServerDetailPage settings CPU allocation", () => {
       await screen.findByText(t("serverDetail.settings.cpuAllocationRange")),
     ).toBeInTheDocument();
 
-    // Drive a real save so "blocks the save" is asserted, not assumed: the save
-    // button is disabled while the value is non-integer, so clicking it is inert
-    // and patch never fires. The bare `patch not called` was vacuous — no save
-    // was attempted — and a synchronous assert would pass for the wrong reason:
-    // react-query runs the mutationFn in a microtask, so `act` below flushes it.
-    // With the disabled gate removed the click reaches the mutation and this
-    // reddens.
+    // `act` flushes the microtask in which react-query would run the
+    // mutationFn, so a save that was sent would show.
     const saveButton = screen.getByRole("button", {
       name: t("serverDetail.settings.save"),
     });
@@ -4016,7 +4211,7 @@ describe("ServerDetailPage settings CPU allocation", () => {
   });
 });
 
-// The Worker a platform admin pins the server to (#4096).
+// The Worker a platform admin pins the server to.
 describe("ServerDetailPage settings Worker (#4096)", () => {
   const PIN = "7f3c2a10-0000-4000-8000-000000000001";
   const LISTED = "a1b2c3d4-0000-4000-8000-000000000002";
@@ -4183,8 +4378,7 @@ describe("ServerDetailPage settings Worker (#4096)", () => {
 
 describe("ServerDetailPage header addresses (issues #961, #982, #1543)", () => {
   // Display, copy and reset behavior live in ServerAddressBadges.test.tsx; this
-  // pins what the header owns: it hands the server's addresses to the badges.
-  // The relay-off port fallback is covered by the scaffold test above.
+  // pins that the header hands the server's addresses to the badges.
   it("wires the server's Java and Bedrock addresses into the header badges", async () => {
     // Joining needs no permission: a caller with no actions still sees them.
     mockCan = () => false;
@@ -4211,10 +4405,10 @@ describe("ServerDetailPage header addresses (issues #961, #982, #1543)", () => {
   });
 
   it("shows the Bedrock address once Geyser is enabled on the Plugins tab (#4775)", async () => {
-    // The server read answers a Bedrock address only while the server carries
-    // an enabled Geyser copy (WEBUI_SPEC.md), so the header follows a toggle
-    // only if the tab refetches that read. The socket never opens, so no
-    // stream event refetches it instead.
+    // The server read answers a Bedrock address only while the server has an
+    // enabled Geyser copy, so the header follows a toggle only if the tab
+    // refetches that read. The socket never opens, so no stream event refetches
+    // it instead.
     const restoreWs = installMockWebSocket();
     let geyserEnabled = false;
     mockApi.get.mockImplementation((path: string) => {
@@ -4321,7 +4515,7 @@ describe("ServerDetailPage settings slug (issue #961)", () => {
     await screen.findByText("survival");
     openSettings();
 
-    // The slug field is aria-labelled; when relay is off it must not appear.
+    // The slug field is aria-labelled.
     expect(
       screen.queryByLabelText(t("serverDetail.settings.slug")),
     ).not.toBeInTheDocument();
@@ -4414,7 +4608,7 @@ describe("ServerDetailPage settings slug (issue #961)", () => {
 
     await screen.findByText("survival");
     openSettings();
-    // Do not change the slug field; just save.
+    // The slug field is left as it is.
     fireEvent.click(
       screen.getByRole("button", { name: t("serverDetail.settings.save") }),
     );
@@ -4464,7 +4658,7 @@ describe("ServerDetailPage delete (typed confirm)", () => {
   }
 
   it("deletes after typed confirm and navigates to the dashboard", async () => {
-    // At rest with no Worker assigned: the delete the API accepts (#3852).
+    // At rest with no Worker assigned: the delete the API accepts.
     routeGet({
       srv: {
         observed_state: "stopped",
@@ -4501,8 +4695,169 @@ describe("ServerDetailPage delete (typed confirm)", () => {
       ),
     );
     await waitFor(() =>
-      expect(navigateMock).toHaveBeenCalledWith(`/communities/${CID}`),
+      expect(navigateMock).toHaveBeenCalledWith(`/communities/${CID}`, {
+        flushSync: true,
+      }),
     );
+  });
+
+  // Confirm the delete of a cached server, and hold its answer.
+  async function confirmDelete() {
+    routeGet({
+      srv: {
+        observed_state: "stopped",
+        desired_state: "stopped",
+        assigned_worker_id: null,
+      },
+    });
+    let answer = () => {};
+    mockApi.delete.mockReturnValue(
+      new Promise<void>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const { queryClient, unmount } = renderPage();
+    await screen.findByText("survival");
+    openSettings();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("serverDetail.danger.deleteButton"),
+      }),
+    );
+    fireEvent.change(screen.getByPlaceholderText("survival"), {
+      target: { value: "survival" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("serverDetail.delete.confirm") }),
+    );
+    await waitFor(() => expect(mockApi.delete).toHaveBeenCalled());
+    return { queryClient, unmount, answer };
+  }
+  const read = (queryClient: QueryClient) =>
+    act(async () => {
+      await queryClient.refetchQueries({ queryKey: serverKey(CID, SID) });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+
+  it("keeps no copy of a deleted server once its page is left (#5534)", async () => {
+    const { queryClient, answer } = await confirmDelete();
+    answer();
+
+    await waitFor(() =>
+      expect(queryClient.getQueryData(serverKey(CID, SID))).toBeUndefined(),
+    );
+  });
+
+  it("leaves the page for the dashboard at the end of a delete, only while it is open (#5587)", async () => {
+    const toDashboard = [`/communities/${CID}`, { flushSync: true }];
+    const left = await confirmDelete();
+    left.unmount();
+    left.answer();
+    await waitFor(() =>
+      expect(
+        left.queryClient.getQueryData(serverKey(CID, SID)),
+      ).toBeUndefined(),
+    );
+    expect(navigateMock).not.toHaveBeenCalledWith(...toDashboard);
+
+    // Another tab of the page is still the page.
+    const open = await confirmDelete();
+    fireEvent.click(
+      screen.getByRole("tab", {
+        name: t("serverDetail.tab.overview"),
+        hidden: true,
+      }),
+    );
+    open.answer();
+    await waitFor(() =>
+      expect(navigateMock).toHaveBeenCalledWith(...toDashboard),
+    );
+  });
+
+  it("does not say not found when a read finds the server gone during its delete (#5534)", async () => {
+    const { queryClient, answer } = await confirmDelete();
+    const notFound = vi.fn();
+    const observer = new MutationObserver(() => {
+      if (screen.queryByText(t("serverDetail.notFound.title"))) notFound();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    mockApi.get.mockRejectedValue(new ApiError(404, {}));
+    await read(queryClient);
+    expect(screen.getAllByText("survival")).not.toHaveLength(0);
+
+    await act(async () => answer());
+    await screen.findByText(t("serverDetail.deleted"));
+    await waitFor(() => expect(screen.queryByText("survival")).toBeNull());
+    observer.disconnect();
+    expect(notFound).not.toHaveBeenCalled();
+  });
+
+  it("shows a cached server as gone from a 404 until a read succeeds (#5534)", async () => {
+    routeGet({});
+    const { queryClient } = renderPage();
+    await screen.findByText("survival");
+    const key = serverKey(CID, SID);
+    const expectGone = () => {
+      expect(
+        screen.getByText(t("serverDetail.notFound.title")),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("survival")).toBeNull();
+    };
+
+    mockApi.get.mockRejectedValue(new ApiError(404, {}));
+    await read(queryClient);
+    expectGone();
+
+    // A live frame patches the cached server.
+    await act(async () => {
+      queryClient.setQueryData(key, server({ observed_state: "stopping" }));
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+    expectGone();
+
+    mockApi.get.mockRejectedValue(new ApiError(500, {}));
+    await read(queryClient);
+    expectGone();
+
+    // The socket's last refusal resets the query, which reads again.
+    mockApi.get.mockReturnValue(new Promise(() => {}));
+    await act(async () => {
+      void queryClient.resetQueries({ queryKey: key });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+    expectGone();
+
+    routeGet({});
+    await act(() => queryClient.cancelQueries({ queryKey: key }));
+    await read(queryClient);
+    expect(await screen.findByText("survival")).toBeInTheDocument();
+  });
+
+  it("does not show a gone server's cached copy on a later visit (#5567)", async () => {
+    const restoreWs = installMockWebSocket();
+    routeGet({});
+    const { queryClient, unmount } = renderPage();
+    await screen.findByText("survival");
+    act(() => MockWebSocket.last().open());
+
+    mockApi.get.mockRejectedValue(new ApiError(404, {}));
+    await read(queryClient);
+    // The API has not closed the socket yet.
+    act(() =>
+      MockWebSocket.last().message(
+        serverFrame("status", { state: "stopping" }),
+      ),
+    );
+    unmount();
+
+    mockApi.get.mockRejectedValue(new ApiError(500, {}));
+    renderPage(undefined, queryClient);
+    await read(queryClient);
+    expect(
+      screen.getByText(t("serverDetail.notFound.title")),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("survival")).toBeNull();
+    restoreWs();
   });
 
   it("hides the delete control without server:delete", async () => {
@@ -4522,8 +4877,8 @@ describe("ServerDetailPage delete (typed confirm)", () => {
   });
 
   // A stop holds its Worker until the final snapshot and the release, and the
-  // API refuses a delete until then (409 server_assigned, #3852): Delete is
-  // shown disabled, with the reason.
+  // API refuses a delete until then (409 server_assigned): Delete is shown
+  // disabled, with the reason.
   it("holds Delete with the reason while a Worker is assigned", async () => {
     routeGet({
       srv: {
@@ -4547,8 +4902,7 @@ describe("ServerDetailPage delete (typed confirm)", () => {
 
   // A start the reconciler has yet to place: no Worker is assigned, but the
   // running intent keeps the server from being at rest, and the API refuses a
-  // delete (409 server_not_stopped, #3876). Delete is shown disabled, with the
-  // reason.
+  // delete (409 server_not_stopped). Delete is shown disabled, with the reason.
   it("holds Delete with the reason under a running intent with no Worker", async () => {
     routeGet({
       srv: {
@@ -4571,8 +4925,8 @@ describe("ServerDetailPage delete (typed confirm)", () => {
   });
 
   // The cache can still show the server released when the API finds it
-  // assigned (#3852); the refusal toasts the one neutral release message
-  // every surface shows (#4003).
+  // assigned; the refusal toasts the one neutral release message every surface
+  // shows.
   it("toasts the release reason when the delete answers 409 server_assigned", async () => {
     routeGet({
       srv: {
@@ -4646,8 +5000,6 @@ describe("ServerDetailPage delete (typed confirm)", () => {
   });
 });
 
-// ── Overview live streams + Console tab (issue #440) ─────────────────────────
-
 function serverFrame(stream: string, payload: unknown) {
   return JSON.stringify({ stream, ts: "t", payload });
 }
@@ -4695,7 +5047,6 @@ describe("ServerDetailPage Overview live streams", () => {
     act(() => {
       MockWebSocket.last().open();
     });
-    // No metrics frame yet: a clear collecting state, not an empty/zero value.
     expect(
       screen.getByText(t("serverDetail.metric.collecting")),
     ).toBeInTheDocument();
@@ -4709,7 +5060,6 @@ describe("ServerDetailPage Overview live streams", () => {
         }),
       );
     });
-    // First frame renders the value immediately (no N-sample gate).
     expect(screen.getByText("1.5")).toBeInTheDocument();
     expect(
       screen.queryByText(t("serverDetail.metric.collecting")),
@@ -4721,7 +5071,7 @@ describe("ServerDetailPage Overview live streams", () => {
     renderPage();
     await screen.findByText("survival");
 
-    // Coming up but no frame yet: honest "collecting", not the stopped copy.
+    // Coming up but no frame yet: "collecting", not the stopped copy.
     expect(
       screen.getByText(t("serverDetail.metric.collecting")),
     ).toBeInTheDocument();
@@ -4754,7 +5104,7 @@ describe("ServerDetailPage Overview live streams", () => {
     });
     expect(screen.getByText("1.5")).toBeInTheDocument();
 
-    // The server stops: the strip falls back to idle, not the frozen value.
+    // The server stops: the strip falls back to idle, not the last value.
     act(() => {
       MockWebSocket.last().message(
         serverFrame("status", { state: "stopped", detail: "" }),
@@ -4764,7 +5114,7 @@ describe("ServerDetailPage Overview live streams", () => {
     expect(screen.getByText(t("serverDetail.metric.idle"))).toBeInTheDocument();
   });
 
-  // The online players card (#4985): drawn from the latest metrics frame.
+  // The online players card: drawn from the latest metrics frame.
   function playersFrame(extra: Record<string, unknown>) {
     return serverFrame("metrics", {
       cpu_millis: 1500,
@@ -5059,14 +5409,13 @@ describe("ServerDetailPage Overview live streams", () => {
       }),
     );
 
-    // The Console tab content is now visible.
     expect(
       screen.getByRole("checkbox", { name: t("serverDetail.console.follow") }),
     ).toBeInTheDocument();
   });
 
-  // Forge install diagnostics (issue #1093): the crash reason a status frame
-  // carries selects a specific message and gates the install-log affordance.
+  // Install crash diagnostics: the crash reason a status frame carries selects
+  // a specific message and gates the install-log affordance.
   async function crashWithReason(reason: string | undefined) {
     mockApi.get.mockResolvedValue(server({ observed_state: "running" }));
     renderPage();
@@ -5088,7 +5437,7 @@ describe("ServerDetailPage Overview live streams", () => {
       "forge_install_java_incompatible",
       "serverDetail.crashReason.forgeInstallJavaIncompatible",
     ],
-    // Crashes of the server process itself (issue #3283).
+    // Crashes of the server process itself.
     ["java_incompatible", "serverDetail.crashReason.javaIncompatible"],
     ["out_of_memory", "serverDetail.crashReason.outOfMemory"],
   ] as const)("explains a %s crash", async (reason, key) => {
@@ -5116,7 +5465,7 @@ describe("ServerDetailPage Overview live streams", () => {
     undefined,
     "",
     "a_reason_this_client_does_not_know",
-    // Not an install crash, and restarted like an unclassified one (#3283).
+    // Not an install crash, and restarted like an unclassified one.
     "java_incompatible",
     "out_of_memory",
   ])(
@@ -5135,8 +5484,8 @@ describe("ServerDetailPage Overview live streams", () => {
     },
   );
 
-  // Issue #3281: the crash's reason and detail are stored with the server's
-  // state, so a page loaded after the crash explains it as an open page did.
+  // The crash's reason and detail are stored with the server's state, so a page
+  // loaded after the crash explains it as an open page did.
   it("explains a crash read after a reload, with no live frame", async () => {
     mockApi.get.mockResolvedValue(
       server({
@@ -5162,8 +5511,7 @@ describe("ServerDetailPage Overview live streams", () => {
   });
 
   // A NeoForge install runs the same supervised phase under the forge_install_*
-  // reasons, so the explanation and the install log name the server's loader
-  // (#4986).
+  // reasons, so the explanation and the install log name the server's loader.
   it("names NeoForge in the explanation and the install log of a neoforge server", async () => {
     mockApi.get.mockImplementation((path: string) =>
       Promise.resolve(
@@ -5200,7 +5548,7 @@ describe("ServerDetailPage Overview live streams", () => {
   });
 
   // The language switch remounts the page under the query cache, which drops
-  // what the page only held from the live frame (#3281).
+  // what only the page's own state held.
   it("keeps a live crash's explanation across a language switch", async () => {
     mockApi.get.mockResolvedValue(server({ observed_state: "running" }));
     renderPage();
@@ -5249,8 +5597,8 @@ describe("ServerDetailPage Overview live streams", () => {
     }
   });
 
-  // The reconciler does not restart a crash the Worker reports without
-  // retrying, since the next install fails the same way (#3281).
+  // The reconciler does not restart these crashes, since the next install fails
+  // the same way.
   it.each(["forge_install_out_of_memory", "forge_install_java_incompatible"])(
     "tells the operator a %s crash under a running intent is not restarted automatically",
     async (reason) => {
@@ -5279,7 +5627,7 @@ describe("ServerDetailPage Overview live streams", () => {
 
   // Right after the operator's start the row still reads crashed with the old
   // reason, and the reconciler replays that start if its answer was lost: the
-  // API reports the crash as restarted (#3281).
+  // API reports the crash as restarted.
   it.each([
     [null, false],
     ["forge_install_failed", false],
@@ -5371,9 +5719,9 @@ describe("ServerDetailPage Overview live streams", () => {
     ).toBeInTheDocument();
   });
 
-  // A crash under a running intent: the API refuses both start and restart
-  // (the Worker holds no live instance), and the reconciler restarts the server
-  // on its own, so the banner says so and only Stop is offered (issue #3419).
+  // A crash under a running intent: the API refuses a start under that intent,
+  // a restart finds no live instance on the Worker, and the reconciler restarts
+  // the server on its own. So the banner says so and only Stop is offered.
   it("tells the operator a crash under a running intent restarts automatically and offers only Stop", async () => {
     mockApi.get.mockResolvedValue(
       server({ observed_state: "crashed", desired_state: "running" }),
@@ -5395,9 +5743,9 @@ describe("ServerDetailPage Overview live streams", () => {
     ).not.toBeInTheDocument();
   });
 
-  // The issue #3428 repro on the detail page: the server is started from
-  // another tab, then crashes; the stream carries the new intent, so the page
-  // offers the running/crashed controls without a reload.
+  // The server is started from another tab, then crashes; the stream carries
+  // the new intent, so the page offers the running/crashed controls without a
+  // reload.
   it("follows an intent changed elsewhere when the server then crashes", async () => {
     mockApi.get.mockResolvedValue(
       server({ observed_state: "stopped", desired_state: "stopped" }),
@@ -5630,6 +5978,42 @@ describe("ServerDetailPage Console tab", () => {
     );
   });
 
+  it("keeps the focus in the input while a command runs, and sends the next one after it (#5654)", async () => {
+    let answer = (_answer: { output: string }) => {};
+    mockApi.post.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    mockApi.post.mockResolvedValue({ output: "ok" });
+    await openConsole({ observed_state: "running" });
+    const input = screen.getByPlaceholderText(
+      t("serverDetail.console.commandPlaceholder"),
+    );
+    const enter = (line: string) => {
+      fireEvent.change(input, { target: { value: line } });
+      fireEvent.keyDown(input, { key: "Enter" });
+    };
+    input.focus();
+    enter("list");
+    await waitFor(() => expect(mockApi.post).toHaveBeenCalledTimes(1));
+    expect(input).toBeEnabled();
+    expect(input).toHaveFocus();
+
+    enter("say hi");
+    expect(input).toHaveValue("say hi");
+    expect(mockApi.post).toHaveBeenCalledTimes(1);
+
+    await act(async () => answer({ output: "" }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: t("serverDetail.console.send") }),
+      ).toBeEnabled(),
+    );
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(mockApi.post).toHaveBeenCalledTimes(2));
+  });
+
   it("refuses a command past the length limit before sending it", async () => {
     await openConsole({ observed_state: "running" });
 
@@ -5640,6 +6024,7 @@ describe("ServerDetailPage Console tab", () => {
     );
     fireEvent.change(input, { target: { value: line } });
 
+    expect(input).toBeInvalid();
     expect(screen.getByRole("alert")).toHaveTextContent(
       t("serverDetail.console.tooLong", {
         max: MAX_CONSOLE_LINE_BYTES,
@@ -5655,7 +6040,7 @@ describe("ServerDetailPage Console tab", () => {
     expect(input).toHaveValue(line);
   });
 
-  it("names the cause of a failed command in the transcript", async () => {
+  it("names the cause of a failed command in the transcript and in one alert", async () => {
     mockApi.post.mockRejectedValue(
       new ApiError(503, { reason: "worker_unavailable" }),
     );
@@ -5669,11 +6054,9 @@ describe("ServerDetailPage Console tab", () => {
       screen.getByRole("button", { name: t("serverDetail.console.send") }),
     );
 
-    expect(
-      await screen.findByText(
-        t("serverDetail.console.error.workerUnavailable"),
-      ),
-    ).toBeInTheDocument();
+    const message = t("serverDetail.console.error.workerUnavailable");
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(message);
   });
 
   it("recalls the last command with ArrowUp", async () => {
@@ -5694,7 +6077,7 @@ describe("ServerDetailPage Console tab", () => {
   });
 
   // Enter that confirms an IME conversion, and ↑/↓ that pick a candidate, are
-  // the IME's: no half-typed command is sent, and the line stays (#4012).
+  // the IME's: no half-typed command is sent, and the line stays.
   describe("keys the IME is composing with", () => {
     async function sendSayHi() {
       mockApi.post.mockResolvedValue({ output: "ok" });
@@ -5791,6 +6174,7 @@ describe("ServerDetailPage a direct jump to another server (#4302)", () => {
   const s2File = { path: "a.txt", content_base64: btoa("S2-text") };
 
   let restoreWs: () => void;
+  let answerS2: () => void;
   beforeEach(() => {
     restoreWs = installMockWebSocket();
     mockApi.get.mockImplementation((path: string) => {
@@ -5809,7 +6193,9 @@ describe("ServerDetailPage a direct jump to another server (#4302)", () => {
       }
       // s2's file is read again on the jump: held, so only its cache shows.
       if (path.includes(`/servers/${S2}/files?`)) {
-        return new Promise(() => {});
+        return new Promise((resolve) => {
+          answerS2 = () => resolve(s2File);
+        });
       }
       return Promise.resolve(
         path.endsWith(`/servers/${S2}`)
@@ -5833,7 +6219,10 @@ describe("ServerDetailPage a direct jump to another server (#4302)", () => {
     );
     queryClient.setQueryData(contentKey(S2), s2File);
     render(
-      <MemoryRouter initialEntries={[entry(S2), entry(SID)]} initialIndex={1}>
+      <MemoryDataRouter
+        initialEntries={[entry(S2), entry(SID)]}
+        initialIndex={1}
+      >
         <QueryClientProvider client={queryClient}>
           <ToastProvider>
             <Routes>
@@ -5845,7 +6234,7 @@ describe("ServerDetailPage a direct jump to another server (#4302)", () => {
             <BackProbe />
           </ToastProvider>
         </QueryClientProvider>
-      </MemoryRouter>,
+      </MemoryDataRouter>,
     );
     return queryClient;
   }
@@ -5862,6 +6251,10 @@ describe("ServerDetailPage a direct jump to another server (#4302)", () => {
 
   async function jumpToS2() {
     fireEvent.click(screen.getByRole("button", { name: "router-back" }));
+    // s1's draft is held, so the jump asks first.
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("files.unsaved.discard") }),
+    );
     await screen.findByRole("heading", { level: 1, name: "creative" });
   }
 
@@ -5874,6 +6267,9 @@ describe("ServerDetailPage a direct jump to another server (#4302)", () => {
 
     expect(editor().value).toBe("S2-text");
     fireEvent.change(editor(), { target: { value: "S2-edit" } });
+    // Save waits for the read of the file.
+    act(() => answerS2());
+    await waitFor(() => expect(saveButton()).toBeEnabled());
     fireEvent.click(saveButton());
     await waitFor(() => expect(mockApi.put).toHaveBeenCalledTimes(1));
     const [path, init] = mockApi.put.mock.calls[0] as [

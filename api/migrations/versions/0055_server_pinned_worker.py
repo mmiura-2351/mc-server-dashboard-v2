@@ -1,14 +1,8 @@
 """server: the Worker a platform admin pinned the server to
 
-Issue #4096 (owner decisions of 2026-12-04): a server may name the Worker it
-runs on. ``pinned_worker_id`` is that Worker; NULL is automatic placement. A
-pinned server is placed only on its Worker, and a start that Worker cannot
-take answers ``409 pinned_worker_unavailable``.
-
-No FK, as ``assigned_worker_id``: there is no ``worker`` table (DATABASE.md
-Section 7). No backfill: every existing server stays on automatic placement.
-
-Downgrade drops the column.
+``pinned_worker_id`` is the only Worker the server may be placed on; NULL is automatic
+placement. A start that Worker cannot take answers ``409 pinned_worker_unavailable``.
+It has no foreign key, since there is no ``worker`` table (DATABASE.md Section 7).
 
 Revision ID: 0055_server_pinned_worker
 Revises: 0054_working_set_condition

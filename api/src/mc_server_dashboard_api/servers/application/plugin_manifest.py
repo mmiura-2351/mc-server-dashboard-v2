@@ -15,11 +15,15 @@ fabric        ``fabric.mod.json``             JSON (root)
 fabric        ``quilt.mod.json``              JSON (``quilt_loader.*``)
 forge         ``META-INF/mods.toml``          TOML
 forge         ``META-INF/neoforge.mods.toml`` TOML
+neoforge      ``META-INF/mods.toml``          TOML
+neoforge      ``META-INF/neoforge.mods.toml`` TOML
 paper         ``paper-plugin.yml`` / ``plugin.yml``  YAML subset
 ============  ==============================  ==========================
 
 (A ``fabric`` server runs Fabric or Quilt mods; a ``forge`` server runs Forge or
-NeoForge mods, so each family tries both of its descriptors.)
+NeoForge mods, so each family tries both of its descriptors. A ``neoforge``
+server reads ``mods.toml`` too, which NeoForge's mods for Minecraft 1.20.2 to
+1.20.4 ship.)
 
 The ids a jar provides beyond its own are read from three places: the mods nested
 in a Fabric jar, which its ``fabric.mod.json`` lists under ``jars`` and each of
@@ -37,6 +41,8 @@ Robustness contract:
   returns :meth:`ParsedManifest.empty` rather than raising. The install still
   succeeds (the loader is known from the server type); the jar simply carries no
   dependency metadata.
+* A TOML manifest that would cost too much to parse is not parsed, and counts as a
+  garbled one (:func:`_is_costly_toml`).
 * A manifest whose own id is longer than ``_MAX_MOD_ID_CHARS`` is identity-less,
   with a warning that gives the id's length and first characters. The id is never
   cut, since a cut id could name another mod.
@@ -60,13 +66,17 @@ import logging
 import tomllib
 import zipfile
 import zlib
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from typing import BinaryIO
 
 from mc_server_dashboard_api.servers.application.catalog_deps import (
     MAX_VERSION_CHARS,
     add_copy,
 )
+from mc_server_dashboard_api.servers.application.manifest_parser_digest import (
+    MANIFEST_PARSER,
+)
+from mc_server_dashboard_api.servers.application.storable import storable
 from mc_server_dashboard_api.servers.application.version_range import MAX_RANGE_CHARS
 from mc_server_dashboard_api.servers.application.zip_entries import (
     file_faults_kept_apart,
@@ -80,6 +90,12 @@ _LOG = logging.getLogger(__name__)
 _MAX_MANIFEST_BYTES = 2 * 1024 * 1024  # 2 MiB (manifests are typically a few KB)
 _MAX_ENTRY_COUNT = 50_000
 _CHUNK_SIZE = 64 * 1024  # 64 KiB
+
+# The bounds on a TOML manifest, which ``tomllib`` turns into about 200 times its size
+# in memory, more for dotted keys (``_is_costly_toml``). At both bounds a parse
+# measured 0.3 s and 51 MiB at most.
+_MAX_TOML_CHARS = 256 * 1024
+_MAX_TOML_KEY_COST = 1024 * 1024
 
 # The compression methods an entry is read in. A JVM's ``java.util.zip`` reads
 # only these, so a jar whose descriptor is compressed in another does not load.
@@ -161,19 +177,22 @@ _FORGE_MANIFEST = "META-INF/mods.toml"
 _NEOFORGE_MANIFEST = "META-INF/neoforge.mods.toml"
 _PAPER_MANIFEST = "paper-plugin.yml"
 _BUKKIT_MANIFEST = "plugin.yml"
-# The jar's own manifest, read on a Forge server for the version a Forge or
-# NeoForge descriptor leaves to the jar (``_FORGE_JAR_VERSION``).
+# The jar's own manifest, read on a Forge or NeoForge server for the version a
+# Forge or NeoForge descriptor leaves to the jar (``_FORGE_JAR_VERSION``).
 _JAR_MANIFEST = "META-INF/MANIFEST.MF"
 
 # Which manifest files each server type's parser reads, in priority order.
 _FAMILY_MANIFESTS: dict[str, tuple[str, ...]] = {
     "fabric": (_FABRIC_MANIFEST, _QUILT_MANIFEST),
     "forge": (_NEOFORGE_MANIFEST, _FORGE_MANIFEST),
+    "neoforge": (_NEOFORGE_MANIFEST, _FORGE_MANIFEST),
     "paper": (_PAPER_MANIFEST, _BUKKIT_MANIFEST),
 }
 
-# Fabric/Quilt ids that are loader/runtime constraints, not real mod deps.
-_FABRIC_RUNTIME_IDS = frozenset({"minecraft", "java", "fabricloader", "fabric"})
+# Fabric/Quilt ids that are loader/runtime constraints, not real mod deps. Fabric
+# Loader carries MixinExtras. ``fabric`` is not one of them: it is an id that Fabric
+# API provides.
+_FABRIC_RUNTIME_IDS = frozenset({"minecraft", "java", "fabricloader", "mixinextras"})
 # Forge/NeoForge dependency ids that are loader/runtime constraints.
 _FORGE_RUNTIME_IDS = frozenset({"minecraft", "forge", "neoforge"})
 
@@ -207,6 +226,14 @@ class ParsedManifest:
     Forge/NeoForge ``[[mods]]`` entry after the first, whose
     ``[[dependencies.<id>]]`` join the first's in ``dependencies``.
 
+    ``aliases`` maps a mod in a Fabric or Quilt jar, the jar's own or a nested one, to
+    the ids that its descriptor declares, if it declares any. ``None`` is not known:
+    another loader's jar, or one whose copies of one mod declare different ids.
+
+    ``mod_sides`` maps each mod in a Fabric jar, its own and the nested ones, to its
+    side (:func:`_fabric_side`). It is empty when all are for both, and ``None``, not
+    known, for another loader's jar.
+
     ``provided_versions`` maps the jar's own id and each id in ``provides`` to the
     versions declared for it: Fabric ``version``, Quilt ``quilt_loader.version``,
     the Forge/NeoForge ``[[mods]]`` entry's ``version``, whose
@@ -217,14 +244,20 @@ class ParsedManifest:
     manifest attribute the jar does not carry, or declared one past the bounds
     :func:`add_copy` keeps. A Paper plugin's dependencies carry no range, so its
     version is not read.
+
+    ``parser`` is the ``MANIFEST_PARSER`` that read a jar at ingest, and ``None`` for
+    any other, such as an export's.
     """
 
     mod_identifier: str
     provides: list[str] = field(default_factory=list)
+    aliases: dict[str, list[str]] | None = None
+    mod_sides: dict[str, PluginSide] | None = None
     provided_versions: dict[str, list[str]] = field(default_factory=dict)
     mc_versions: list[str] = field(default_factory=list)
     dependencies: list[dict[str, object]] = field(default_factory=list)
     side: PluginSide = "both"
+    parser: str | None = None
 
     @classmethod
     def empty(cls) -> ParsedManifest:
@@ -239,10 +272,10 @@ def parse_manifest(jar: bytes | BinaryIO, *, server_type: str) -> ParsedManifest
     ``jar`` is the jar's bytes, or a binary file holding it, such as an upload's
     spool, which is read where it lies and never whole.
     ``server_type`` selects which loader descriptors to read (``fabric`` ->
-    fabric/quilt, ``forge`` -> forge/neoforge, ``paper`` -> paper/bukkit). Raises
-    :class:`InvalidModJarError` if the jar is not a readable, bounded zip, and
-    the ``OSError`` itself when reading the file fails. Returns
-    :meth:`ParsedManifest.empty` if no usable manifest is found.
+    fabric/quilt, ``forge`` and ``neoforge`` -> forge/neoforge, ``paper`` ->
+    paper/bukkit). Raises :class:`InvalidModJarError` if the jar is not a
+    readable, bounded zip, and the ``OSError`` itself when reading the file
+    fails. Returns :meth:`ParsedManifest.empty` if no usable manifest is found.
     """
 
     manifests = _FAMILY_MANIFESTS.get(server_type)
@@ -268,7 +301,10 @@ def parse_manifest(jar: bytes | BinaryIO, *, server_type: str) -> ParsedManifest
                         continue
                     if info.filename in wanted:
                         names[info.filename] = _read_entry_chunked(zf, info.filename)
-                    elif server_type == "forge" and info.filename == _JAR_MANIFEST:
+                    elif (
+                        server_type in ("forge", "neoforge")
+                        and info.filename == _JAR_MANIFEST
+                    ):
                         jar_manifest = _read_jar_manifest(zf)
                 fabric = names.get(_FABRIC_MANIFEST)
                 if server_type == "fabric" and fabric is not None:
@@ -288,7 +324,7 @@ def parse_manifest(jar: bytes | BinaryIO, *, server_type: str) -> ParsedManifest
         result = _PARSERS[manifest_name](raw)
         # An id past its cap leaves the manifest with no identity.
         if result is not None and kept_mod_identifier(result.mod_identifier):
-            if server_type == "forge":
+            if server_type in ("forge", "neoforge"):
                 result = _with_jar_version(result, jar_manifest)
             elif manifest_name == _FABRIC_MANIFEST:
                 result = _with_nested(result, nested)
@@ -299,18 +335,29 @@ def parse_manifest(jar: bytes | BinaryIO, *, server_type: str) -> ParsedManifest
 def parse_manifest_at_ingest(jar: bytes | BinaryIO, *, loader: str) -> ParsedManifest:
     """Parse a jar at install time; an unreadable jar gives the empty result.
 
+    So does one whose manifest holds a value that PostgreSQL cannot store
+    (:func:`~.storable.storable`): writing it would fail the install, the restore or
+    the pass that reads the jar.
+
     ``loader`` is the Modrinth family string for the server's type
-    (``fabric``/``forge``/``paper``). The loader is known from the server type
-    regardless of the manifest, so a jar that is not a readable zip (an
+    (``fabric``/``forge``/``neoforge``/``paper``). The loader is known from the server
+    type regardless of the manifest, so a jar that is not a readable zip (an
     :class:`InvalidModJarError`) must not block the install: it carries no parsed
     dependency metadata. An ``OSError`` reading the file is raised, as
     :func:`parse_manifest` raises it.
     """
 
     try:
-        return parse_manifest(jar, server_type=loader)
+        manifest = parse_manifest(jar, server_type=loader)
     except InvalidModJarError:
-        return ParsedManifest.empty()
+        manifest = ParsedManifest.empty()
+    if not storable(asdict(manifest)):
+        _LOG.warning(
+            "a jar's manifest holds a NUL or a lone surrogate, which cannot be stored; "
+            "it is taken for a jar without a manifest"
+        )
+        manifest = ParsedManifest.empty()
+    return replace(manifest, parser=MANIFEST_PARSER)
 
 
 def _read_entry_chunked(zf: zipfile.ZipFile, name: str) -> str:
@@ -398,16 +445,18 @@ def _implementation_version(jar_manifest: str | None) -> str | None:
 
     if jar_manifest is None:
         return None
-    lines: list[str] = []
+    # Each line's pieces are joined once: adding them one by one copies the line again
+    # for each.
+    lines: list[list[str]] = []
     for line in jar_manifest.splitlines():
         if not line:
             break
         if line.startswith(" ") and lines:
-            lines[-1] += line[1:]
+            lines[-1].append(line[1:])
         else:
-            lines.append(line)
-    for line in lines:
-        name, sep, value = line.partition(":")
+            lines.append([line])
+    for pieces in lines:
+        name, sep, value = "".join(pieces).partition(":")
         if sep and name.strip().lower() == "implementation-version":
             return value.strip() or None
     return None
@@ -479,7 +528,11 @@ def _nested_mod(
             mod = _parse_fabric(manifest)
             if mod is None:
                 return []
-            return [mod, *_nested_mods(inner, manifest, budget, depth=depth + 1)]
+            nested = _nested_mods(inner, manifest, budget, depth=depth + 1)
+            if mod.side != "both":
+                # Where the loader skips the mod, it does not read what the mod nests.
+                nested = [replace(other, side=mod.side) for other in nested]
+            return [mod, *nested]
     except InvalidModJarError:
         return []
     except _ZIP_READ_ERRORS:
@@ -520,22 +573,37 @@ def _with_nested(
     A nested mod provides its own id and its ``provides``, each at the version
     that mod declares, never at the jar's. The jar and each nested mod are a
     copy of the ids they provide, and every copy's version is kept
-    (:func:`add_copy`): Fabric Loader loads one copy of an id, any one the
+    (:func:`add_copy`): Fabric Loader loads one copy of an id, any one all the
     requirements on it accept. No version is compared here.
     """
 
     provides = list(manifest.provides)
     listed = {manifest.mod_identifier, *provides}
     versions: dict[str, dict[str, None] | None] = {}
+    declared: dict[str, set[frozenset[str]]] = {}
     for mod in (manifest, *nested):
+        declared.setdefault(mod.mod_identifier, set()).add(frozenset(mod.provides))
         for pid in (mod.mod_identifier, *mod.provides):
             if pid not in listed:
                 listed.add(pid)
                 provides.append(pid)
             add_copy(versions, pid, mod.provided_versions.get(pid))
+    sides: dict[str, set[PluginSide]] = {}
+    for mod in nested:
+        sides.setdefault(mod.mod_identifier, set()).add(mod.side)
+    sides[manifest.mod_identifier] = {manifest.side}
+    # A mod with copies for different sides counts on both.
+    mod_sides: dict[str, PluginSide] = {
+        pid: "both" if more else side for pid, (side, *more) in sides.items()
+    }
+    aliases = {pid: sorted(*ids) for pid, ids in declared.items() if len(ids) == 1}
     return replace(
         manifest,
         provides=provides,
+        aliases={pid: ids for pid, ids in aliases.items() if ids}
+        if len(aliases) == len(declared)
+        else None,
+        mod_sides=mod_sides if set(mod_sides.values()) != {"both"} else {},
         provided_versions={
             pid: list(known) for pid, known in versions.items() if known is not None
         },
@@ -586,6 +654,7 @@ def _parse_fabric(raw: str) -> ParsedManifest | None:
     return ParsedManifest(
         mod_identifier=mod_id,
         provides=provides,
+        aliases={mod_id: provides} if provides else {},
         provided_versions=_versions(data.get("version"), mod_id, provides),
         mc_versions=_fabric_mc_versions(depends.get("minecraft")),
         dependencies=dependencies,
@@ -639,13 +708,33 @@ def _parse_quilt(raw: str) -> ParsedManifest | None:
     return ParsedManifest(
         mod_identifier=mod_id,
         provides=provides,
+        aliases={mod_id: provides} if provides else {},
         provided_versions=_versions(loader.get("version"), mod_id, provides),
         mc_versions=mc_versions,
         dependencies=dependencies,
     )
 
 
+def _is_costly_toml(raw: str) -> bool:
+    """Whether ``raw`` is past the bounds a TOML manifest is parsed within.
+
+    ``tomllib`` keeps a copy of every prefix of a dotted key, each below the whole
+    header of its table, and walks that header for each key. So what it takes grows
+    with the parts of all the keys times the parts of the longest one: one key of
+    10,000 parts, in a jar of 179 bytes, measured 404 MiB. A key does not span lines,
+    so the dots on a line bound the parts of its keys. Dots in strings and comments
+    count too: a manifest of 1,000 lines may still hold 600 dots on one of them.
+    """
+
+    if len(raw) > _MAX_TOML_CHARS:
+        return True
+    dots = [line.count(".") for line in raw.split("\n")]
+    return (len(dots) + sum(dots)) * max(dots) > _MAX_TOML_KEY_COST
+
+
 def _parse_forge_like(raw: str) -> ParsedManifest | None:
+    if _is_costly_toml(raw):
+        return None
     try:
         data = tomllib.loads(raw)
     except _UNPARSABLE:
@@ -876,8 +965,8 @@ def stored_manifest(manifest: ParsedManifest) -> ParsedManifest:
     otherwise ``provides``, ``dependencies`` and ``mc_versions`` within their caps
     (:func:`_kept_provides`, :func:`_kept_dependencies`,
     :func:`capped_dependencies`, :func:`_kept_mc_versions`), and
-    ``provided_versions`` within its budget (:func:`_within_budget`), with no
-    entry for an id left out of ``provides``.
+    ``provided_versions`` within its budget (:func:`_within_budget`). Neither it nor
+    ``aliases`` has an id left out of ``provides``.
     """
 
     if kept_mod_identifier(manifest.mod_identifier) is None:
@@ -893,6 +982,14 @@ def stored_manifest(manifest: ParsedManifest) -> ParsedManifest:
         replace(
             manifest,
             provides=provides,
+            aliases=_kept_aliases(manifest.aliases, left_out),
+            mod_sides=None
+            if manifest.mod_sides is None
+            else {
+                pid: side
+                for pid, side in manifest.mod_sides.items()
+                if pid in (manifest.mod_identifier, *provides)
+            },
             provided_versions={
                 pid: versions
                 for pid, versions in manifest.provided_versions.items()
@@ -902,6 +999,20 @@ def stored_manifest(manifest: ParsedManifest) -> ParsedManifest:
             mc_versions=_kept_mc_versions(manifest.mc_versions, jar=jar),
         )
     )
+
+
+def _kept_aliases(
+    aliases: dict[str, list[str]] | None, left_out: set[str]
+) -> dict[str, list[str]] | None:
+    """``aliases`` without the ids ``left_out``, or ``None``, not known, when it takes
+    more than ``_MAX_PROVIDES_BYTES``."""
+
+    if aliases is None or len(json.dumps(aliases)) > _MAX_PROVIDES_BYTES:
+        return None
+    return {
+        mod_id: [pid for pid in ids if pid not in left_out]
+        for mod_id, ids in aliases.items()
+    }
 
 
 def _jar_name(mod_identifier: str | None) -> str:
@@ -1121,23 +1232,41 @@ def _quilt_provides(provides: object) -> list[str]:
     return out
 
 
+def _forge_client_only(entry: dict[str, object]) -> bool:
+    """Whether a Forge/NeoForge dependency entry applies on the client alone."""
+    return _str_or_empty(entry.get("side")).upper() == "CLIENT"
+
+
+def _forge_type(entry: dict[str, object]) -> str:
+    """A NeoForge dependency's ``type`` in lower case: the loader ignores its case."""
+    return _str_or_empty(entry.get("type")).lower()
+
+
 def _forge_required(entry: dict[str, object]) -> bool:
-    """Whether a Forge/NeoForge dependency is required.
+    """Whether a Forge/NeoForge dependency is required on the server.
+
+    One whose ``side`` is ``CLIENT`` is not: ``side`` is where the dependency must be
+    present, ``BOTH`` when it is not given.
 
     Forge uses ``mandatory = true``; NeoForge replaced it with
     ``type = "required"``. A dependency with neither is treated as required
     (the conservative default -- flag a possibly-missing dep rather than hide it).
     """
+    if _forge_client_only(entry):
+        return False
     if "mandatory" in entry:
         return bool(entry.get("mandatory"))
     if "type" in entry:
-        return entry.get("type") != "optional"
+        return _forge_type(entry) != "optional"
     return True
 
 
 def _forge_conflict(entry: dict[str, object]) -> bool:
-    """Whether a Forge/NeoForge dependency entry declares an incompatibility."""
-    return entry.get("type") in _FORGE_CONFLICT_TYPES
+    """Whether a Forge/NeoForge dependency is an incompatibility on the server.
+
+    One whose ``side`` is ``CLIENT`` is not: the loader checks it on a client only.
+    """
+    return not _forge_client_only(entry) and _forge_type(entry) in _FORGE_CONFLICT_TYPES
 
 
 def _str_list(value: object) -> list[str]:

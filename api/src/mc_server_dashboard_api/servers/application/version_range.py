@@ -21,8 +21,8 @@ Three range dialects, selected by the depending plugin's **loader**:
 * **Forge / NeoForge** -- Maven version-interval notation. ``[`` / ``]`` are
   inclusive bounds, ``(`` / ``)`` exclusive, an empty side is unbounded:
   ``[1.0,2.0)``, ``[1.0,)``, ``(,2.0]``, ``[1.5]`` (an exact pin). A bare version
-  with no brackets is treated as exact. Comma-separated intervals are ORed
-  (Maven's union semantics).
+  with no brackets is a recommendation, which any version meets. Comma-separated
+  intervals are ORed (Maven's union semantics).
 
 * **Paper** -- a Bukkit ``api-version`` minimum floor compared at
   major.minor granularity: ``1.21`` is satisfied by any ``1.21.x`` or newer
@@ -50,6 +50,7 @@ dialect keeps the component-wise order, where ``1.0.5-264`` > ``1.0.5``.
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
 # Loaders whose ranges use Maven interval notation; everything else (fabric,
 # quilt, unknown) uses the semver-predicate dialect.
@@ -69,6 +70,8 @@ _COMPARATORS = ("<=", ">=", "<", ">")
 MAX_RANGE_CHARS = 512
 
 
+# The checklist and Resolve ask the same pair more than once.
+@lru_cache(maxsize=16384)
 def version_satisfies(version: str, range_spec: str, loader: str) -> bool:
     """Return whether ``version`` satisfies ``range_spec`` under ``loader``.
 
@@ -98,7 +101,9 @@ def version_satisfies(version: str, range_spec: str, loader: str) -> bool:
 _PART_SPLIT = re.compile(r"[.\-]")
 
 
-def _components(version: str) -> list[object]:
+# One check compares few distinct versions with many bounds.
+@lru_cache(maxsize=4096)
+def _components(version: str) -> tuple[object, ...]:
     """Split a version into comparable components (ints where numeric).
 
     Semver ``+build`` metadata is dropped first: per semver it MUST NOT affect
@@ -111,7 +116,7 @@ def _components(version: str) -> list[object]:
         if raw == "":
             continue
         parts.append(int(raw) if raw.isdigit() else raw)
-    return parts
+    return tuple(parts)
 
 
 def compare_versions(a: str, b: str) -> int:
@@ -362,8 +367,8 @@ def _maven_interval(version: str, token: str) -> bool:
             # An unbalanced bracket (``[broken``) is unparseable -> any.
             raise ValueError(f"unbalanced maven interval: {token!r}")
     else:
-        # A bare version with no brackets is an exact match.
-        return _compare(version, token) == 0
+        # A bare version is Maven's recommendation: any version is accepted.
+        return True
 
     lower_inclusive = token[0] == "["
     upper_inclusive = token[-1] == "]"

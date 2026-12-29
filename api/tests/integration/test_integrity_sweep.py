@@ -39,6 +39,7 @@ from mc_server_dashboard_api.community.domain.value_objects import (
 from mc_server_dashboard_api.community.domain.value_objects import CommunityName
 from mc_server_dashboard_api.config import load_settings
 from mc_server_dashboard_api.core.adapters.database import create_session_factory
+from mc_server_dashboard_api.core.adapters.installation import read_installation_id
 from mc_server_dashboard_api.fleet.adapters.real_time_events import (
     InProcessRealTimeEvents,
 )
@@ -74,6 +75,7 @@ from mc_server_dashboard_api.servers.domain.lifecycle_lock import HeldLifecycleL
 from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, ServerId
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
+from mc_server_dashboard_api.storage.adapters.ownership import FsStoreOwnership
 from mc_server_dashboard_api.storage.domain.value_objects import (
     CommunityId as StorageCommunityId,
 )
@@ -94,6 +96,7 @@ from tests.storage.helpers import (
     region_targz,
     tar_stream,
 )
+from tests.store_ownership import FakeStoreOwnership
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 
@@ -231,6 +234,7 @@ async def test_sweep_classifies_backups_and_flags_a_corrupt_snapshot(
     sweep = IntegritySweep(
         uow=ServersUnitOfWork(factory),
         backup_store=StorageBackupStoreAdapter(storage=storage),
+        ownership=FakeStoreOwnership(),
         audit=LoggingAuditRecorder(
             SqlAlchemyAuditWriter(factory, clock=AuditSystemClock())
         ),
@@ -268,6 +272,7 @@ async def test_sweep_is_idempotent_on_the_health_column(
     sweep = IntegritySweep(
         uow=ServersUnitOfWork(factory),
         backup_store=StorageBackupStoreAdapter(storage=storage),
+        ownership=FakeStoreOwnership(),
         audit=LoggingAuditRecorder(
             SqlAlchemyAuditWriter(factory, clock=AuditSystemClock())
         ),
@@ -300,6 +305,7 @@ async def test_sweep_persists_unreadable_for_a_row_with_no_archive(
     sweep = IntegritySweep(
         uow=ServersUnitOfWork(factory),
         backup_store=StorageBackupStoreAdapter(storage=FsStorage(tmp_path)),
+        ownership=FakeStoreOwnership(),
         audit=LoggingAuditRecorder(
             SqlAlchemyAuditWriter(factory, clock=AuditSystemClock())
         ),
@@ -362,6 +368,7 @@ async def test_a_sweep_during_a_backup_publication_finds_no_row_to_condemn(
     sweep = IntegritySweep(
         uow=ServersUnitOfWork(factory),
         backup_store=StorageBackupStoreAdapter(storage=storage),
+        ownership=FakeStoreOwnership(),
         audit=audit,
         lifecycle_lock=lock,
     )
@@ -433,6 +440,7 @@ async def test_sweep_skips_a_backup_whose_delete_is_between_its_removals(
     sweep = IntegritySweep(
         uow=ServersUnitOfWork(factory),
         backup_store=StorageBackupStoreAdapter(storage=storage),
+        ownership=FakeStoreOwnership(),
         audit=audit,
         lifecycle_lock=lock,
     )
@@ -484,6 +492,54 @@ async def test_cli_sweep_completes_on_the_smallest_accepted_pool(
     async with ServersUnitOfWork(create_session_factory(engine)) as uow:
         fetched = await uow.backups.get_by_id(row.id)
     assert fetched is not None and fetched.health is BackupHealth.HEALTHY
+
+
+async def test_cli_refuses_a_store_that_is_not_this_databases(
+    engine: AsyncEngine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    # Last, so the app's handler comes off before ``capsys`` closes its stream.
+    app_log_handler_restored: None,
+) -> None:
+    """Against an empty fs root, what a dropped mount leaves, the sweep exits 2 and
+    leaves a backup's health as it was. Against the store that the marker names this
+    database's, the same sweep runs."""
+
+    assert _DB_URL is not None
+    community, server = await _seed_server(engine)
+    factory = create_session_factory(engine)
+    root, empty = tmp_path / "store", tmp_path / "empty"
+    empty.mkdir()
+    ref = await _put_backup(
+        FsStorage(root),
+        community,
+        server,
+        {"world/region/r.0.0.mca": healthy_region_bytes()},
+    )
+    await FsStoreOwnership(root).claim_explicitly(await read_installation_id(factory))
+    row = _backup(server, ref)
+    async with ServersUnitOfWork(factory) as uow:
+        await uow.backups.add(row)
+        await uow.commit()
+    # The real marker, in place of the suite's stand-in (tests/conftest.py).
+    monkeypatch.setattr(
+        "mc_server_dashboard_api.app.FsStoreOwnership", FsStoreOwnership
+    )
+    monkeypatch.setenv("MCD_API_DATABASE__URL", _DB_URL)
+    monkeypatch.setenv("MCD_API_STORAGE__BACKEND", "fs")
+
+    async def _sweep(store: Path) -> tuple[int, BackupHealth]:
+        monkeypatch.setenv("MCD_API_STORAGE__FS__ROOT", str(store))
+        status = await asyncio.to_thread(integrity_sweep_cli.main, [])
+        async with ServersUnitOfWork(factory) as uow:
+            fetched = await uow.backups.get_by_id(row.id)
+        assert fetched is not None
+        return status, fetched.health
+
+    assert await _sweep(empty) == (2, BackupHealth.UNKNOWN)
+    assert "integrity sweep: refusing to judge" in capsys.readouterr().err
+    assert await _sweep(root) == (0, BackupHealth.HEALTHY)
 
 
 class _Forwarder:

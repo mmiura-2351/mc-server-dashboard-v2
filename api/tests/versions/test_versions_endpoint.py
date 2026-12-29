@@ -94,7 +94,9 @@ def test_lists_server_types() -> None:
     with client:
         resp = client.get("/api/versions")
     assert resp.status_code == 200
-    assert resp.json() == {"server_types": ["vanilla", "paper", "fabric", "forge"]}
+    assert resp.json() == {
+        "server_types": ["vanilla", "paper", "fabric", "forge", "neoforge"]
+    }
 
 
 def test_lists_versions_for_type() -> None:

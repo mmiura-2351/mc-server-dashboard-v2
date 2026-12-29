@@ -1,35 +1,23 @@
 """resource_grant: enforce the membership and server it belongs to
 
-Issue #3216: ``CreateGrant`` checked that the target is a member and that the
-server exists, but nothing held either fact until its INSERT committed. A member
-removal or server deletion that committed in between swept the grants it could
-see and left the late grant behind -- for a removed member, a grant that
-re-adding the user silently reactivated (FR-MEM-3).
+A grant names a member and a server. Without a foreign key to each, a member removal
+or a server deletion that commits while a grant is being created leaves the grant
+behind, and adding a removed member again would revive theirs (FR-MEM-3). This
+migration adds both, ``ON DELETE CASCADE``:
 
-This migration makes both relationships foreign keys, ``ON DELETE CASCADE``:
+- ``fk_resource_grant_membership_id_membership``: the new ``membership_id``, with
+  ``(user_id, community_id)``, references ``membership(id, user_id, community_id)``.
+  It names the membership row, not the reusable pair: a member removed and added
+  again has a new row, so a grant checked against the old one cannot attach to it.
+  The pair is in the key so that the grant's own ``user_id`` and ``community_id``,
+  which the permission checker reads, equal the membership's.
+- ``fk_resource_grant_resource_id_server``: ``resource_id`` references
+  ``server.id``. ``server`` is the only ``resource_type`` the CHECK admits.
 
-- ``fk_resource_grant_membership_id_membership``: a new ``membership_id``
-  column, together with ``(user_id, community_id)``, references
-  ``membership(id, user_id, community_id)`` (backed by the new
-  ``uq_membership_id_user_community``). It names the membership *instance*, not
-  the reusable ``(user_id, community_id)`` pair: a member removed and re-added
-  while a creation is in flight holds a new membership row, so the stale
-  creation's INSERT fails instead of attaching the grant to it. Including the
-  pair keeps the grant's denormalized ``user_id`` / ``community_id`` (which the
-  permission checker reads) equal to the membership's.
-- ``fk_resource_grant_resource_id_server``: ``resource_id`` -> ``server.id``.
-  ``server`` is the only ``resource_type`` ``ck_resource_grant_resource_type``
-  admits, so the reference is no longer polymorphic in practice.
+Rows that violate either are deleted first: the removal or deletion was meant to
+revoke them. Every other row has one membership, which fills ``membership_id``.
 
-Rows that violate them are deleted first. They are by definition ghost
-permissions -- a grant whose membership was removed, or whose server was
-deleted, is exactly what the removal and deletion were meant to revoke -- so no
-data a user could still rely on is lost. Every surviving row has a membership
-for its ``(user_id, community_id)`` (unique per pair), which backfills
-``membership_id``.
-
-Downgrade drops the foreign keys, the unique constraint and the column; the
-deleted ghost rows are not restored.
+Downgrade does not restore the deleted rows.
 
 Revision ID: 0039_resource_grant_parent_fks
 Revises: 0038_backup_health_unreadable

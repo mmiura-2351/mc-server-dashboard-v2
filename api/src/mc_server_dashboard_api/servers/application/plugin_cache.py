@@ -8,12 +8,15 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-from typing import BinaryIO
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
+from typing import BinaryIO, cast
 
 from mc_server_dashboard_api.servers.application.spooled_upload import (
     hexdigest_off_loop,
     read_off_loop,
 )
+from mc_server_dashboard_api.servers.domain.errors import PluginCacheBlobNotFoundError
 from mc_server_dashboard_api.servers.domain.plugin_cache_store import (
     ByteStream,
     PluginCacheStore,
@@ -43,3 +46,15 @@ async def ingest_into_cache(
     sha256 = await hexdigest_off_loop(content, "sha256")
     await cache.put(sha256, read_off_loop(content), rewrite=rewrite)
     return sha256
+
+
+async def holds_blob(cache: PluginCacheStore, sha256: str) -> bool:
+    """Whether ``cache`` holds the blob ``sha256``, read to its first chunk only."""
+
+    blob = cast("AsyncGenerator[bytes, None]", cache.open(sha256))
+    try:
+        async with aclosing(blob):
+            await anext(blob, b"")
+    except PluginCacheBlobNotFoundError:
+        return False
+    return True

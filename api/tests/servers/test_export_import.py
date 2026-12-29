@@ -7,8 +7,10 @@ and, where the store's own path handling matters, against real Storage.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import datetime as dt
 import errno
+import hashlib
 import io
 import json
 import logging
@@ -59,6 +61,7 @@ from mc_server_dashboard_api.servers.domain.config_bounds import (
 from mc_server_dashboard_api.servers.domain.display_name import checked_display_name
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
+    CreationWithoutBedrockPortError,
     ExportTooLargeError,
     ExportTooManyFilesError,
     FileTooLargeError,
@@ -484,6 +487,8 @@ async def test_import_strips_the_system_jar_keys_from_the_descriptors_config() -
             {"config": {"backup_interval_hours": 6, "motd": "hi"}},
             "backup_interval_hours",
         ),
+        # A platform-managed key.
+        ({"config": {"resource-pack": "x", "motd": "hi"}}, "resource-pack"),
         # Past the 10,000 a retention write takes.
         (
             {"config": {"motd": "hi"}, "backup_retention": {"keep_last": 10_001}},
@@ -1736,6 +1741,42 @@ async def test_an_export_at_its_limits_imports_and_one_past_either_is_refused(
         await export(community_id=community, server_id=server_id)
 
 
+async def test_an_export_holds_a_folder_whose_first_key_a_cut_off_write_left() -> None:
+    # The object store leaves an empty folder at a new file's path when it stops between
+    # two of the write's requests.
+    backing = FakeS3Store()
+    store = StorageFileStoreAdapter(storage=ObjectStorage(fake_s3_factory(backing)))
+    community, server_id = CommunityId(uuid.uuid4()), ServerId(uuid.uuid4())
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_server(community_id=community.value, server_id=server_id.value))
+    for path in ("server.properties", "mods/b.jar"):
+        await store.write_file(
+            community_id=community, server_id=server_id, rel_path=path, content=b"x"
+        )
+    (jar,) = [key for key in backing.objects if key.endswith("/mods/b.jar")]
+    backing.objects[jar.removesuffix("b.jar") + "a.jar/"] = b""
+
+    root = await store.list_dir(
+        community_id=community, server_id=server_id, rel_path="."
+    )
+    assert "mods" in [entry.name for entry in root]
+    export = ExportServer(uow=uow, clock=FakeClock(_NOW), file_store=store)
+    started = await export(community_id=community, server_id=server_id)
+    with zipfile.ZipFile(io.BytesIO(await _drain(started.stream))) as zf:
+        names = zf.namelist()
+    assert sorted(names) == sorted(
+        [EXPORT_METADATA_FILENAME, "mods/b.jar", "server.properties"]
+    )
+    # The check before the download counts the same members.
+    with pytest.raises(ExportTooManyFilesError):
+        await ResolveServerExport(
+            uow=uow,
+            clock=FakeClock(_NOW),
+            file_store=store,
+            max_entries=len(names) - 1,
+        )(community_id=community, server_id=server_id)
+
+
 async def test_import_refuses_a_zip_directory_larger_than_its_members_take() -> None:
     # Opening a zip reads its directory whole and builds an entry for each of its
     # records. A directory past 2 KiB for each member the cap admits is refused before
@@ -1933,7 +1974,14 @@ async def test_import_publish_failure_is_seed_failed() -> None:
         # the import publish of a working-set file, so the failure exercises the
         # import publish posture rather than create's seeding posture.
         async def write_file(  # type: ignore[no-untyped-def]
-            self, *, community_id, server_id, rel_path, content, origin=None
+            self,
+            *,
+            community_id,
+            server_id,
+            rel_path,
+            content,
+            origin=None,
+            keep_version=True,
         ):
             if rel_path.startswith("world/"):
                 raise RuntimeError("forced storage write failure")
@@ -1943,6 +1991,7 @@ async def test_import_publish_failure_is_seed_failed() -> None:
                 rel_path=rel_path,
                 content=content,
                 origin=origin,
+                keep_version=keep_version,
             )
 
     failing_store = _FailWorldStore()
@@ -1977,6 +2026,7 @@ class _FailingWriteStore(FakeFileStore):
         rel_path: str,
         content: bytes | BinaryIO,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         if rel_path == self._fail_at:
             raise OSError("forced storage write failure")
@@ -1986,6 +2036,7 @@ class _FailingWriteStore(FakeFileStore):
             rel_path=rel_path,
             content=content,
             origin=origin,
+            keep_version=keep_version,
         )
 
 
@@ -2072,6 +2123,7 @@ async def test_a_cancelled_import_cannot_start() -> None:
             rel_path: str,
             content: bytes | BinaryIO,
             origin: VersionOrigin | None = None,
+            keep_version: bool = True,
         ) -> None:
             if rel_path == "world/region/r.0.0.mca":
                 parked.set()
@@ -2082,6 +2134,7 @@ async def test_a_cancelled_import_cannot_start() -> None:
                 rel_path=rel_path,
                 content=content,
                 origin=origin,
+                keep_version=keep_version,
             )
 
     store = _ParkingStore()
@@ -2108,6 +2161,33 @@ async def test_a_cancelled_import_cannot_start() -> None:
         await start(community_id=community, server_id=server.id)
     assert control_plane.dispatched == []
     assert uow.servers.by_id[server.id].creation_incomplete is True
+
+
+async def test_an_import_cut_off_before_its_plugin_rows_cannot_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    community = uuid.uuid4()
+    archive = await _export_archive(community=community, mod_identifier="sodium")
+    uow, store = FakeUnitOfWork(), FakeFileStore()
+
+    async def cut_off(_: ServerPlugin) -> None:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(uow.plugins, "add", cut_off)
+    imp = ImportServer(
+        create_server=_create_server(uow, store),
+        file_store=store,
+        calculator=CronsimNextRunCalculator(),
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await imp(
+            community_id=CommunityId(community),
+            name="fresh",
+            content=io.BytesIO(archive),
+        )
+
+    [server] = uow.servers.by_id.values()
+    assert server.creation_incomplete is True
 
 
 @pytest.mark.parametrize("plugins", [None, "Geyser-Spigot"], ids=["bare", "plugins"])
@@ -2218,6 +2298,7 @@ def _plugin(
         updated_at=_NOW,
         mod_identifier=mod_identifier,
         provides=["fabric-api-base"],
+        aliases={mod_identifier: ["fabric-api-base"]},
         provided_versions={mod_identifier: ["1.0.0"], "fabric-api-base": ["1.0.0"]},
         dependencies=[
             {
@@ -2229,6 +2310,7 @@ def _plugin(
         ],
         mc_versions=["1.21.1"],
         side="both",
+        mod_sides={"fabric-api": "client"},
         catalog_dependencies=[
             {
                 "project_id": "P7dR8mSH",
@@ -2331,15 +2413,153 @@ async def test_import_recreates_plugin_records_from_metadata() -> None:
     assert p.source is PluginSource.MODRINTH
     assert p.source_project_id == "proj-1"
     assert p.provides == ["fabric-api-base"]
+    assert p.aliases == {"fabric-api": ["fabric-api-base"]}
     assert p.provided_versions == {
         "fabric-api": ["1.0.0"],
         "fabric-api-base": ["1.0.0"],
     }
     assert p.side == "both"
+    assert p.mod_sides == plugin.mod_sides
     assert p.catalog_dependencies == plugin.catalog_dependencies
     assert p.dependencies == plugin.dependencies
     assert p.id != plugin.id
     assert p.server_id == server.id
+
+
+async def test_import_stores_the_jars_of_an_export_in_the_plugin_cache() -> None:
+    # The source's cache is another instance's, or its blob is collected by now.
+    community, src_id = uuid.uuid4(), uuid.uuid4()
+    src_uow, src_store = FakeUnitOfWork(), FakeFileStore()
+    src_uow.servers.seed(
+        _server(community_id=community, server_id=src_id, server_type=ServerType.FABRIC)
+    )
+    src_uow.plugins.seed(_plugin(server_id=src_id))
+    src_store.files["mods/fabric-api.jar"] = b"\x00jar"
+    export = ExportServer(uow=src_uow, clock=FakeClock(_NOW), file_store=src_store)
+    archive = await _drain(
+        (
+            await export(
+                community_id=CommunityId(community), server_id=ServerId(src_id)
+            )
+        ).stream
+    )
+
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    cache = FakePluginCacheStore()
+    imp = ImportServer(
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
+        cache=cache,
+    )
+    server = await imp(
+        community_id=CommunityId(community),
+        name="imported",
+        content=io.BytesIO(archive),
+    )
+
+    [plugin] = await dst_uow.plugins.list_for_server(server.id)
+    assert plugin.sha256 == hashlib.sha256(b"\x00jar").hexdigest()
+    assert cache.blobs == {plugin.sha256: b"\x00jar"}
+
+
+@pytest.mark.parametrize("jar", [b"other bytes", None])
+@pytest.mark.parametrize("cached", [True, False])
+async def test_an_import_keeps_no_hash_the_archive_claims(
+    jar: bytes | None, cached: bool
+) -> None:
+    # The catalog install finds a cached jar by any community's row, so a row's
+    # hashes are those of the jar stored, and none without one.
+    community, src_id = uuid.uuid4(), uuid.uuid4()
+    src_uow, src_store = FakeUnitOfWork(), FakeFileStore()
+    src_uow.servers.seed(
+        _server(community_id=community, server_id=src_id, server_type=ServerType.FABRIC)
+    )
+    src_uow.plugins.seed(
+        dataclasses.replace(
+            _plugin(server_id=src_id),
+            checksum_sha512=hashlib.sha512(b"published").hexdigest(),
+            sha256=hashlib.sha256(b"uploaded elsewhere").hexdigest(),
+        )
+    )
+    src_store.files["server.properties"] = b"motd=hi"
+    if jar is not None:
+        src_store.files["mods/fabric-api.jar"] = jar
+    export = ExportServer(uow=src_uow, clock=FakeClock(_NOW), file_store=src_store)
+    archive = await _drain(
+        (
+            await export(
+                community_id=CommunityId(community), server_id=ServerId(src_id)
+            )
+        ).stream
+    )
+
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    imp = ImportServer(
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
+        cache=FakePluginCacheStore() if cached else None,
+    )
+    server = await imp(
+        community_id=CommunityId(community),
+        name="imported",
+        content=io.BytesIO(archive),
+    )
+
+    [plugin] = await dst_uow.plugins.list_for_server(server.id)
+    assert plugin.checksum_sha512 == (
+        None if jar is None else hashlib.sha512(jar).hexdigest()
+    )
+    assert plugin.sha256 == (
+        None if jar is None or not cached else hashlib.sha256(jar).hexdigest()
+    )
+
+
+async def test_a_client_only_mod_keeps_its_jar_through_an_export() -> None:
+    # The jar is no file of the source's working set, nor of the copy's: a server
+    # would load it from there.
+    community, src_id = uuid.uuid4(), uuid.uuid4()
+    src_uow, src_store = FakeUnitOfWork(), FakeFileStore()
+    src_uow.servers.seed(
+        _server(community_id=community, server_id=src_id, server_type=ServerType.FABRIC)
+    )
+    src_cache, dst_cache = FakePluginCacheStore(), FakePluginCacheStore()
+    jar = b"\x00client jar"
+    sha256 = hashlib.sha256(jar).hexdigest()
+    src_cache.blobs[sha256] = jar
+    src_uow.plugins.seed(
+        dataclasses.replace(_plugin(server_id=src_id), side="client", sha256=sha256)
+    )
+    src_store.files["server.properties"] = b"motd=hi"
+    export = ExportServer(
+        uow=src_uow, clock=FakeClock(_NOW), file_store=src_store, cache=src_cache
+    )
+    archive = await _drain(
+        (
+            await export(
+                community_id=CommunityId(community), server_id=ServerId(src_id)
+            )
+        ).stream
+    )
+
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    imp = ImportServer(
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        calculator=CronsimNextRunCalculator(),
+        cache=dst_cache,
+    )
+    server = await imp(
+        community_id=CommunityId(community),
+        name="imported",
+        content=io.BytesIO(archive),
+    )
+
+    [plugin] = await dst_uow.plugins.list_for_server(server.id)
+    assert (plugin.side, plugin.sha256) == ("client", sha256)
+    assert dst_cache.blobs == {sha256: jar}
+    assert set(dst_store.files) == {"server.properties"}
 
 
 def _modrinth_mod(*, server_id: uuid.UUID, i: int) -> ServerPlugin:
@@ -3146,11 +3366,11 @@ async def test_import_geyser_without_gate_leaves_port_unset() -> None:
     assert len(imported_plugins) == 1
 
 
-async def test_import_geyser_exhausted_bedrock_window_is_seed_failed() -> None:
+async def test_import_geyser_exhausted_bedrock_window_is_its_own_seed_failure() -> None:
     # Window exhaustion during the plugin-metadata import is a post-commit failure (the
-    # server row and its working set already committed): it is the seed failure rather
-    # than the install paths' distinct ``bedrock_port_range_exhausted``, since -- unlike
-    # an install-time abort -- a row already exists here.
+    # server row and its working set already committed): it is a seed failure, which
+    # names the server, since -- unlike an install-time abort -- a row already exists
+    # here.
     community = uuid.uuid4()
     archive = await _export_archive(community=community, mod_identifier="Geyser-Spigot")
 
@@ -3164,25 +3384,24 @@ async def test_import_geyser_exhausted_bedrock_window_is_seed_failed() -> None:
         bedrock_port_range=PortRange(start=19132, end=19132),
         calculator=CronsimNextRunCalculator(),
     )
-    with pytest.raises(WorkingSetSeedFailedError):
+    with pytest.raises(CreationWithoutBedrockPortError):
         await imp(
             community_id=CommunityId(community),
             name="imported",
             content=io.BytesIO(archive),
         )
     # The row and its working set are already committed by the time the plugin
-    # import runs (two commits, from create_server: the row, and the end of its
-    # creation once the working set is whole); the plugin-import transaction
-    # itself never reaches its own commit -- the abort signal is that the commit
-    # count stops at 2 (the real UoW rolls the failed transaction back; the fake's
+    # import runs (one commit, from create_server: the row); the plugin-import
+    # transaction itself never reaches its own commit, nor does the end of the
+    # creation behind it -- the abort signal is that the commit
+    # count stops at 1 (the real UoW rolls the failed transaction back; the fake's
     # staged plugin add is not transactional, mirroring the install-path
     # exhaustion test's same caveat).
     [server] = [s for s in dst_uow.servers.by_id.values() if s.name.value == "imported"]
     assert server.bedrock_port is None
-    assert dst_uow.commits == 2
-    # The working set is whole, so the server can start; only its plugin rows are
-    # missing.
-    assert server.creation_incomplete is False
+    assert dst_uow.commits == 1
+    # Its jars have no plugin rows, so it cannot start.
+    assert server.creation_incomplete is True
 
 
 async def test_import_geyser_port_racer_is_seed_failed() -> None:
@@ -3215,12 +3434,12 @@ async def test_import_geyser_port_racer_is_seed_failed() -> None:
             content=io.BytesIO(archive),
         )
     # Same abort signal as the exhaustion test: the plugin-import transaction
-    # never reaches its own commit (count stays at 2, from create_server); the
+    # never reaches its own commit (count stays at 1, from create_server); the
     # real UoW rolls back the staged plugin rows and the failed port UPDATE
     # together (the fake's staged in-memory state is not transactional).
-    assert dst_uow.commits == 2
+    assert dst_uow.commits == 1
     [server] = dst_uow.servers.by_id.values()
-    assert server.creation_incomplete is False
+    assert server.creation_incomplete is True
 
 
 async def test_import_geyser_does_not_clobber_concurrent_patch() -> None:
@@ -3343,8 +3562,8 @@ async def test_import_plugins_that_lost_the_lock_commits_no_plugin_rows() -> Non
         await _import(lost_uow, lost)
 
     assert isinstance(exc_info.value.__cause__, LifecycleLockLostError)
-    # The import's last commit, the plugin rows', is the one the loss stops.
-    assert lost_uow.commits == held_uow.commits - 1
+    # The loss stops the plugin rows' commit, and the end of the creation after it.
+    assert lost_uow.commits == held_uow.commits - 2
 
 
 async def test_import_publishes_inside_the_lock_its_create_took() -> None:

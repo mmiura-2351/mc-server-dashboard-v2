@@ -1,15 +1,11 @@
 """server: widen ``ck_server_crash_reason`` to the server-process crash reasons
 
-Issue #3283: the Worker now also classifies a crash of the server process
-itself, as ``java_incompatible`` (the selected Java runtime refused the server
-as too new for it) and ``out_of_memory`` (the kernel OOM-killed it). The CHECK
-0046 created admits only the three Forge install reasons, so the write that
-records such a crash would violate it. This migration recreates the CHECK with
-the five values the model now renders, under the same name.
+Recreates the CHECK of 0046 with the two reasons for a crash of the server process
+itself: ``java_incompatible``, when the selected Java runtime refused the server, and
+``out_of_memory``, when the kernel killed it.
 
-Downgrade restores the 0046 three-value CHECK. A row holding one of the new
-reasons would violate it, so the downgrade first sets those to NULL, which is
-what an older Worker reports for the same crash: an unclassified one.
+Downgrade restores the three-value CHECK, which a row with a new reason would violate,
+so it first sets those reasons to NULL, for an unclassified crash.
 
 Revision ID: 0050_server_crash_reason_launch
 Revises: 0049_server_creation_incomplete

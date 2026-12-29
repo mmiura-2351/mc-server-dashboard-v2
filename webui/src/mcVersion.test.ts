@@ -1,5 +1,5 @@
 // @vitest-environment node
-// DOM-free logic test; runs under Node to skip per-file jsdom setup (issue #1734).
+// No DOM here, so the test skips the per-file DOM setup.
 import { describe, expect, it } from "vitest";
 import {
   readsServerPropertiesAsUtf8,
@@ -14,7 +14,7 @@ describe("supportsResourcePackOptions", () => {
     ["after the 1.17 boundary", "1.21.6", true],
     ["a snapshot", "24w03a", true],
     ["an unknown version", null, true],
-    // A pre-release answers as the release it precedes (#4339).
+    // A pre-release answers as the release it precedes.
     ["a pre-release below the 1.17 boundary", "1.13-pre7", false],
     ["a pre-release at the 1.17 boundary", "1.17-pre1", true],
   ])("returns %s", (_partition, version, expected) => {
@@ -24,7 +24,7 @@ describe("supportsResourcePackOptions", () => {
 
 describe("readsServerPropertiesAsUtf8 (#2851)", () => {
   // The API's reads_properties_as_utf8 is tested against the same table in
-  // api/tests/servers/test_server_properties.py (#4276).
+  // api/tests/servers/test_server_properties.py.
   it.each(propertiesUtf8.rows)("$version answers $utf8", (row) => {
     expect(readsServerPropertiesAsUtf8(row.version)).toBe(row.utf8);
   });

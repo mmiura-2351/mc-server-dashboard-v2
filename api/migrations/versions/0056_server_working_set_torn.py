@@ -1,18 +1,13 @@
 """server: hold a server whose working set a Worker knows is torn
 
-Issue #3204 (owner decisions of 2026-12-04 and 2026-12-08): a Worker that finds
-a server's working set torn keeps it, and refuses to launch it or to hydrate
-over it. The set may hold the only copy of the world, so the server must not
+A Worker that finds a server's working set torn keeps it, and refuses to launch it or to
+hydrate over it. The set may hold the only copy of the world, so the server must not
 start anywhere until a platform administrator has recovered it.
-``working_set_torn_worker_id`` is the Worker that holds the torn set; NULL is no
-hold. A Worker's report or refusal sets it, and only the admin's clear sets it
-back to NULL.
 
-No FK, as ``assigned_worker_id``: there is no ``worker`` table (DATABASE.md
-Section 7). No backfill: a set a Worker already knows is torn is reported again
-at its next registration.
+``working_set_torn_worker_id`` is that Worker; NULL is no hold. It has no foreign key,
+since there is no ``worker`` table (DATABASE.md Section 7).
 
-Downgrade drops the column.
+No backfill: a Worker reports a torn set again at its next registration.
 
 Revision ID: 0056_server_working_set_torn
 Revises: 0055_server_pinned_worker

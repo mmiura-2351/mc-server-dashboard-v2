@@ -10,6 +10,7 @@ verified (a server's schedules go with it; a schedule's runs go with it).
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import logging
 import os
@@ -60,6 +61,7 @@ from mc_server_dashboard_api.servers.application.manage_server import CreateServ
 from mc_server_dashboard_api.servers.application.schedules import (
     CreateSchedule,
     DeleteSchedule,
+    UpdateSchedule,
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.ports import PortRange
@@ -758,6 +760,60 @@ async def test_advance_run_state_skips_when_next_run_at_moved_concurrently(
     assert fetched is not None
     assert fetched.next_run_at == patched_next
     assert fetched.last_run_at is None
+
+
+async def test_update_waits_for_an_advance_and_does_not_undo_it(
+    engine: AsyncEngine,
+) -> None:
+    # An edit that keeps the due occurrence reads it under the row lock: one read
+    # before the runner's advance and written back after it would run it twice.
+    server_id = await _seed_server(engine)
+    factory = create_session_factory(engine)
+    due = _NOW - dt.timedelta(seconds=10)
+    advanced = _NOW + dt.timedelta(hours=1)
+    schedule = _schedule(server_id, enabled=True, next_run_at=due)
+    async with ServersUnitOfWork(factory) as uow:
+        await uow.schedules.add(schedule)
+        await uow.commit()
+        server = await uow.servers.get_by_id(ServerId(server_id))
+        assert server is not None
+
+    async with ServersUnitOfWork(factory, InProcessRealTimeEvents()) as runner:
+        await runner.schedules.advance_run_state(
+            schedule.id, fired_occurrence=due, next_run_at=advanced, last_run_at=due
+        )
+        edit = asyncio.create_task(
+            UpdateSchedule(
+                uow=ServersUnitOfWork(factory, InProcessRealTimeEvents()),
+                clock=FakeClock(_NOW),
+                calculator=CronsimNextRunCalculator(),
+            )(
+                community_id=server.community_id,
+                server_id=server.id,
+                schedule_id=schedule.id,
+                authorize=_allow,
+                name="renamed",
+            )
+        )
+        async with factory() as probe:
+            while not (
+                await probe.execute(
+                    text("SELECT count(*) FROM pg_locks WHERE NOT granted")
+                )
+            ).scalar_one():
+                assert not edit.done()
+                await asyncio.sleep(0.01)
+        await runner.commit()
+    await edit
+
+    async with ServersUnitOfWork(factory) as uow:
+        fetched = await uow.schedules.get_by_id(schedule.id)
+    assert fetched is not None
+    assert (fetched.name, fetched.next_run_at, fetched.last_run_at) == (
+        "renamed",
+        advanced,
+        due,
+    )
 
 
 async def test_prune_keeps_only_the_newest_runs(engine: AsyncEngine) -> None:

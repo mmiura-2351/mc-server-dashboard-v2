@@ -1,9 +1,6 @@
-// Seed the very first platform admin for the E2E run, AND assert the
-// fresh-deployment bootstrap (issue #909): the first user registered on an empty
-// database is auto-granted platform admin by the API, with NO out-of-band DB
-// step. This script performs exactly that bootstrap so the suite always starts
-// from a known admin — and the is_platform_admin assertion below is the e2e
-// coverage that the auto-grant fired.
+// Register the very first platform admin for the E2E run, AND assert the
+// fresh-deployment bootstrap: the API makes the first user registered on an
+// empty database a platform admin, with NO out-of-band DB step.
 //
 // Idempotent: a re-run against an already-seeded database treats the register
 // 409 as "already there" and re-asserts the platform-admin flag, so repeated
@@ -31,10 +28,8 @@ async function main() {
     throw new Error(`admin register failed: ${res.status} ${await res.text()}`);
   }
 
-  // No promote step: on a fresh database the first registration is already a
-  // platform admin (#909). Confirm the admin can authenticate and carries the
-  // flag, so a broken auto-grant fails the setup loudly rather than the first
-  // admin-only test.
+  // Confirm the admin can authenticate and carries the flag, so a broken
+  // auto-grant fails the setup loudly rather than the first admin-only test.
   const login = await fetch(`${API_URL}/api/auth/login`, {
     method: "POST",
     headers: { "content-type": "application/json" },

@@ -14,6 +14,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -28,6 +29,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/grpc"
@@ -588,9 +590,66 @@ func TestUnknownNextStateDropped(t *testing.T) {
 // fake Worker, exchanges the status protocol, and returns the live status JSON
 // to the player.
 func TestStatusRunningThroughTunnel(t *testing.T) {
-	h := newHarness(t)
+	pingRunningServer(t, `{"version":{"name":"1.21","protocol":765},"players":{"max":20,"online":3},"description":{"text":"A live server"}}`)
+}
 
-	const liveStatusJSON = `{"version":{"name":"1.21","protocol":765},"players":{"max":20,"online":3},"description":{"text":"A live server"}}`
+// TestStatusOfLargeForgePackThroughTunnel pings a server whose reply carries
+// Forge's mod list for 400 mods and a server icon: within the protocol's 32767
+// UTF-16 code units, but over 32767 bytes of UTF-8.
+func TestStatusOfLargeForgePackThroughTunnel(t *testing.T) {
+	icon := base64.StdEncoding.EncodeToString(make([]byte, 9000))
+	statusJSON := `{"version":{"name":"1.20.1","protocol":763},"players":{"max":20,"online":3},` +
+		`"description":{"text":"A live server"},"favicon":"data:image/png;base64,` + icon + `",` +
+		`"forgeData":{"fmlNetworkVersion":3,"d":` + jsonString(t, forgeModList(400)) + `}}`
+	if units := len(utf16.Encode([]rune(statusJSON))); units > 32767 || len(statusJSON) <= 32767 {
+		t.Fatalf("reply is %d UTF-16 units and %d bytes; the test needs a legal one over 32767 bytes", units, len(statusJSON))
+	}
+	pingRunningServer(t, statusJSON)
+}
+
+// forgeModList encodes n synthetic mods as Forge 1.20.1's ServerStatusPing does
+// for the status JSON's "d": the bytes packed 15 bits to a UTF-16 code unit.
+func forgeModList(n int) string {
+	b := []byte{0, byte(n >> 8), byte(n)}
+	for i := 0; i < n; i++ {
+		b = appendVarInt(b, 1<<1) // one channel
+		b = appendString(b, fmt.Sprintf("mod%011d", i))
+		b = appendString(b, "1.20.1-15.2.0")
+		b = appendString(b, "main")
+		b = appendString(b, "1")
+		b = append(b, 1)
+	}
+	b = append(b, 0)
+	units := []uint16{uint16(len(b) & 0x7fff), uint16(len(b) >> 15)}
+	var buf, bits uint32
+	for _, c := range b {
+		if bits >= 15 {
+			units = append(units, uint16(buf&0x7fff))
+			buf >>= 15
+			bits -= 15
+		}
+		buf |= uint32(c) << bits
+		bits += 8
+	}
+	units = append(units, uint16(buf&0x7fff))
+	return string(utf16.Decode(units))
+}
+
+func jsonString(t *testing.T, s string) string {
+	t.Helper()
+	b, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// pingRunningServer pings a running server whose Status Response is
+// liveStatusJSON, a reply with the MOTD "A live server", and checks that the
+// player gets it.
+func pingRunningServer(t *testing.T, liveStatusJSON string) {
+	t.Helper()
+	h := newHarness(t)
 
 	// Fake Worker: when the API dispatches a TunnelDial, dial back the tunnel
 	// listener, read the replayed handshake + status request, and write a real

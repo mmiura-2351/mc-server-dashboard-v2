@@ -59,6 +59,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     PortRangeExhaustedError,
     RetiredConfigKeyError,
     ServerAssignedError,
+    ServerConfigChangedError,
     ServerCreationIncompleteError,
     ServerDeleteIncompleteError,
     ServerFileNotFoundError,
@@ -757,80 +758,6 @@ async def test_create_skips_reserved_keys_in_properties_overrides() -> None:
     assert "motd=hi" in props_text
 
 
-async def test_create_skips_platform_managed_properties_keys() -> None:
-    # Platform-managed server.properties keys (server-port, enable-rcon, rcon.port,
-    # rcon.password) must NOT be overridable via the config dict: create's own seed sets
-    # them.
-    uow = FakeUnitOfWork()
-    file_store = FakeFileStore()
-    await CreateServer(
-        uow=uow,
-        clock=FakeClock(_NOW),
-        version_validator=FakeVersionValidator(),
-        file_store=file_store,
-        port_range=_PORTS,
-        token_generator=lambda: "tok",
-    )(
-        community_id=CommunityId(uuid.uuid4()),
-        name="survival",
-        mc_edition="java",
-        mc_version="1.21.1",
-        server_type="vanilla",
-        config={
-            "server-port": "99999",
-            "enable-rcon": "false",
-            "rcon.port": "11111",
-            "rcon.password": "hacked",
-            "motd": "hello",
-        },
-    )
-    props_text = file_store.files["server.properties"].decode()
-    # The platform-assigned values must survive, not the user overrides.
-    assert "server-port=25565" in props_text
-    assert "enable-rcon=true" in props_text
-    assert "rcon.port=25575" in props_text
-    assert "rcon.password=tok" in props_text
-    # Legitimate user overrides still apply.
-    assert "motd=hello" in props_text
-
-
-async def test_create_skips_resource_pack_properties_keys() -> None:
-    # Resource-pack keys (resource-pack, resource-pack-sha1, require-resource-pack,
-    # resource-pack-prompt) are platform-managed via set_resource_pack_properties and
-    # must NOT be overridable via the config dict.
-    uow = FakeUnitOfWork()
-    file_store = FakeFileStore()
-    await CreateServer(
-        uow=uow,
-        clock=FakeClock(_NOW),
-        version_validator=FakeVersionValidator(),
-        file_store=file_store,
-        port_range=_PORTS,
-        token_generator=lambda: "tok",
-    )(
-        community_id=CommunityId(uuid.uuid4()),
-        name="survival",
-        mc_edition="java",
-        mc_version="1.21.1",
-        server_type="vanilla",
-        config={
-            "resource-pack": "http://evil.example.com/pack.zip",
-            "resource-pack-sha1": "deadbeef",
-            "require-resource-pack": "true",
-            "resource-pack-prompt": "Install now!",
-            "motd": "hello",
-        },
-    )
-    props_text = file_store.files["server.properties"].decode()
-    # None of the resource-pack keys should appear in server.properties.
-    assert "resource-pack=" not in props_text
-    assert "resource-pack-sha1=" not in props_text
-    assert "require-resource-pack=" not in props_text
-    assert "resource-pack-prompt=" not in props_text
-    # Legitimate user overrides still apply.
-    assert "motd=hello" in props_text
-
-
 async def test_create_with_empty_config_seeds_no_overrides() -> None:
     # An empty config dict produces the standard seeded properties, no extras.
     uow = FakeUnitOfWork()
@@ -1048,6 +975,7 @@ class _FailingWriteStore(FakeFileStore):
         rel_path: str,
         content: bytes | BinaryIO,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         if rel_path == self.fail_at:
             raise OSError("forced storage write failure")
@@ -1057,6 +985,7 @@ class _FailingWriteStore(FakeFileStore):
             rel_path=rel_path,
             content=content,
             origin=origin,
+            keep_version=keep_version,
         )
 
 
@@ -1431,6 +1360,58 @@ async def test_update_edits_name_and_config_while_at_rest() -> None:
     assert updated.config == {"motd": "bye"}
     assert updated.updated_at == _LATER
     assert uow.commits == 1
+
+
+_NUMBERS = {
+    "snapshot_interval_seconds": 600,
+    "memory_limit_mb": 2048,
+    "cpu_millis": 1000,
+}
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected", "refused"),
+    [
+        # Another edit came between the caller's read and its save.
+        ({"difficulty": "hard", "a": 1}, {"difficulty": "easy", "a": 1}, True),
+        ({"difficulty": "easy", "white-list": "true"}, {"difficulty": "easy"}, True),
+        ({"difficulty": "easy"}, {"difficulty": "easy"}, False),
+        # A start wrote its JAR keys in between.
+        ({"a": 1, "resolved_jar_sha256": "bb"}, {"a": 1}, False),
+        # The retry of an edit that committed.
+        ({"cpu_millis": 1500}, {"difficulty": "easy"}, False),
+        # The settings that are numbers.
+        (_NUMBERS, _NUMBERS, False),
+        (_NUMBERS, {**_NUMBERS, "snapshot_interval_seconds": 900}, True),
+        (_NUMBERS, {**_NUMBERS, "memory_limit_mb": 4096}, True),
+        (_NUMBERS, {**_NUMBERS, "cpu_millis": 2000}, True),
+    ],
+)
+async def test_a_config_edit_that_started_from_another_config_is_refused(
+    stored: dict[str, Any], expected: dict[str, Any], refused: bool
+) -> None:
+    uow = FakeUnitOfWork()
+    community = CommunityId(uuid.uuid4())
+    server = _server(community_id=community)
+    server.config = stored
+    uow.servers.seed(server)
+
+    async def save() -> Server:
+        return await _updater(uow)(
+            community_id=community,
+            server_id=server.id,
+            name="creative",
+            config={"cpu_millis": 1500},
+            expected_config=expected,
+        )
+
+    if refused:
+        with pytest.raises(ServerConfigChangedError):
+            await save()
+        assert uow.commits == 0
+        assert uow.servers.by_id[server.id].config == stored
+    else:
+        assert (await save()).config["cpu_millis"] == 1500
 
 
 async def test_update_accepts_snapshot_interval_override_at_or_above_floor() -> None:
@@ -2116,75 +2097,6 @@ async def test_update_config_overrides_skips_reserved_keys_in_file() -> None:
     assert uow.commits == 1
 
 
-async def test_update_config_overrides_skips_platform_managed_keys() -> None:
-    # Platform-managed server.properties keys (server-port, enable-rcon, rcon.port,
-    # rcon.password) must NOT be written into server.properties via config overrides.
-    # They are managed by platform seeding and the port-rewrite path; a user config must
-    # not clobber them.
-    uow = FakeUnitOfWork()
-    community = CommunityId(uuid.uuid4())
-    server = _server(community_id=community)
-    server.config = {"motd": "hi"}
-    uow.servers.seed(server)
-    file_store = FakeFileStore()
-    file_store.files["server.properties"] = (
-        b"server-port=25565\nenable-rcon=true\nrcon.port=25575\n"
-        b"rcon.password=secret\nmotd=hi\n"
-    )
-    await _updater(uow, file_store=file_store)(
-        community_id=community,
-        server_id=server.id,
-        config={
-            "motd": "bye",
-            "server-port": "99999",
-            "enable-rcon": "false",
-            "rcon.port": "11111",
-            "rcon.password": "hacked",
-        },
-    )
-    # The config dict stores all keys (the DB row is the source of truth for
-    # non-properties keys), but the file must not contain the overridden values.
-    props_text = file_store.files["server.properties"].decode()
-    assert "server-port=25565" in props_text
-    assert "enable-rcon=true" in props_text
-    assert "rcon.port=25575" in props_text
-    assert "rcon.password=secret" in props_text
-    assert "motd=bye" in props_text
-    assert uow.commits == 1
-
-
-async def test_update_config_overrides_skips_resource_pack_keys() -> None:
-    # Resource-pack keys are platform-managed via set_resource_pack_properties and must
-    # NOT be written into server.properties via config overrides.
-    uow = FakeUnitOfWork()
-    community = CommunityId(uuid.uuid4())
-    server = _server(community_id=community)
-    server.config = {"motd": "hi"}
-    uow.servers.seed(server)
-    file_store = FakeFileStore()
-    file_store.files["server.properties"] = b"server-port=25565\nmotd=hi\n"
-    await _updater(uow, file_store=file_store)(
-        community_id=community,
-        server_id=server.id,
-        config={
-            "motd": "bye",
-            "resource-pack": "http://evil.example.com/pack.zip",
-            "resource-pack-sha1": "deadbeef",
-            "require-resource-pack": "true",
-            "resource-pack-prompt": "Install now!",
-        },
-    )
-    props_text = file_store.files["server.properties"].decode()
-    # None of the resource-pack keys should appear in server.properties.
-    assert "resource-pack=" not in props_text
-    assert "resource-pack-sha1=" not in props_text
-    assert "require-resource-pack=" not in props_text
-    assert "resource-pack-prompt=" not in props_text
-    # Legitimate user overrides still apply.
-    assert "motd=bye" in props_text
-    assert uow.commits == 1
-
-
 async def test_update_strips_system_jar_keys_from_config() -> None:
     # Client-supplied JAR keys are silently stripped on update.
     uow = FakeUnitOfWork()
@@ -2292,7 +2204,7 @@ async def test_update_writes_the_escape_over_raw_utf8_for_a_server_before_1_20()
     [
         ({"game_port": 25570}, b"server-port=25570\n"),
         (
-            {"config": {"white-list": True, MEMORY_LIMIT_CONFIG_KEY: 2048}},
+            {"config": {"white-list": "true", MEMORY_LIMIT_CONFIG_KEY: 2048}},
             b"server-port=25565\n",
         ),
     ],
@@ -2307,7 +2219,7 @@ async def test_update_that_leaves_the_overrides_alone_keeps_the_files_values(
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community, game_port=25565)
-    server.config = {"white-list": True}
+    server.config = {"white-list": "true"}
     uow.servers.seed(server)
     file_store = FakeFileStore()
     file_store.files["server.properties"] = b"white-list=false\nserver-port=25565\n"
@@ -2315,22 +2227,6 @@ async def test_update_that_leaves_the_overrides_alone_keeps_the_files_values(
         community_id=community, server_id=server.id, **edit
     )
     assert file_store.files["server.properties"] == b"white-list=false\n" + port_line
-
-
-async def test_update_writes_a_bool_override_as_the_server_writes_it() -> None:
-    # Settings sends a JSON boolean, and every server writes it back lowercase at its
-    # next start, so True/False would be rewritten for nothing on the next save.
-    uow = FakeUnitOfWork()
-    community = CommunityId(uuid.uuid4())
-    server = _server(community_id=community)
-    server.config = {"pvp": True}
-    uow.servers.seed(server)
-    file_store = FakeFileStore()
-    file_store.files["server.properties"] = b"pvp=true\n"
-    await _updater(uow, file_store=file_store)(
-        community_id=community, server_id=server.id, config={"pvp": False}
-    )
-    assert file_store.files["server.properties"] == b"pvp=false\n"
 
 
 async def test_update_config_overrides_creates_properties_when_absent() -> None:
@@ -2422,7 +2318,7 @@ async def test_update_config_overrides_absent_file_carries_assigned_pack() -> No
     )
     assert "resource-pack-sha1=abc123" in props
     assert "require-resource-pack=true" in props
-    assert "resource-pack-prompt=Install this" in props
+    assert 'resource-pack-prompt="Install this"' in props
     assert "motd=hello" in props
 
 

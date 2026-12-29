@@ -14,7 +14,7 @@
   --font-size-base: 14px;
   --line-height-base: 1.5;
 
-  /* Spacing scale (derived from the mockup's recurring px steps) */
+  /* Spacing scale */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -38,9 +38,9 @@
   --border-subtle: #1f2630;
   --text: #d7dee8;
   --text-dim: #8b97a8;
-  /* Lightened from #5c6878 to clear WCAG AA 4.5:1 on every surface it sits on,
-   * including --bg-overlay (the .pill.stopped background), while staying dimmer
-   * than --text-dim so the faint < dim < text hierarchy holds (#496). */
+  /* Clears WCAG AA 4.5:1 on every surface it sits on, including --bg-overlay
+   * (the .pill.stopped background), while staying dimmer than --text-dim so the
+   * faint < dim < text hierarchy holds. */
   --text-faint: #79899e;
   --accent: #4d9fff;
   --accent-dim: #2b5e9e;

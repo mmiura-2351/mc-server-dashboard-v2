@@ -5,10 +5,9 @@ second :class:`UpdateRole` run on another connection, then resumes the paused on
 The role writer persists only the columns the request supplied, so a rename
 cannot restore a permission set it read before a permission edit committed, and a
 permission edit cannot restore a name it read before a rename committed. A
-permission edit additionally reads the role under a row lock, so the permission
-ceiling is evaluated against the set its write replaces: a ``role:manage`` holder
-without ``server:delete`` cannot carry a concurrently removed ``server:delete``
-back in by resubmitting a set computed from the obsolete read.
+permission edit additionally reads the role under a row lock, and is refused when
+the role no longer holds the set it started from: of two concurrent edits, the
+second writes nothing, so neither undoes the other.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (a real PostgreSQL); skipped
 otherwise (TESTING.md Section 5), mirroring ``test_community_roles_grants.py``.
@@ -48,6 +47,9 @@ from mc_server_dashboard_api.community.application.provision_community import (
     ProvisionCommunity,
 )
 from mc_server_dashboard_api.community.domain.entities import Role
+from mc_server_dashboard_api.community.domain.errors import (
+    RolePermissionsChangedError,
+)
 from mc_server_dashboard_api.community.domain.value_objects import (
     CommunityId,
     Permission,
@@ -240,6 +242,7 @@ async def test_stale_rename_preserves_concurrent_permission_removal(
         role_id=world.target,
         actor_id=world.owner,
         permissions={_START},
+        expected_permissions={_START, _DELETE},
     )
     pause.resume.set()
     returned = await rename
@@ -263,6 +266,7 @@ async def test_stale_permission_edit_preserves_concurrent_rename(
             role_id=world.target,
             actor_id=world.owner,
             permissions={_START},
+            expected_permissions={_START, _DELETE},
         )
     )
     await pause.read_done.wait()
@@ -284,14 +288,12 @@ async def test_stale_permission_edit_preserves_concurrent_rename(
     assert persisted.name == RoleName("Operators")
 
 
-async def test_stale_permission_edit_cannot_reintroduce_a_removed_permission(
+async def test_of_two_concurrent_permission_edits_the_second_is_refused(
     engine: AsyncEngine,
 ) -> None:
-    # The manager reads {start, delete} and submits it plus server:stop, which
-    # they hold. Against that read only server:stop is newly conferred, so the
-    # ceiling passes. Had the owner's removal of server:delete committed in
-    # between, the write would confer server:delete -- a permission the manager
-    # lacks -- without the ceiling ever seeing it.
+    # Both start from {start, delete}: the manager adds server:stop, which they
+    # hold, and the owner removes server:delete. The removal waits for the
+    # manager's row lock and then finds another set than it started from.
     world = await _world(engine)
 
     pause = _Pause()
@@ -301,6 +303,7 @@ async def test_stale_permission_edit_cannot_reintroduce_a_removed_permission(
             role_id=world.target,
             actor_id=world.manager,
             permissions={_START, _DELETE, _STOP},
+            expected_permissions={_START, _DELETE},
         )
     )
     await pause.read_done.wait()
@@ -311,12 +314,14 @@ async def test_stale_permission_edit_cannot_reintroduce_a_removed_permission(
             role_id=world.target,
             actor_id=world.owner,
             permissions={_START},
+            expected_permissions={_START, _DELETE},
         )
     )
     await await_settled(engine, removal, lambda: competitor.pid)
     pause.resume.set()
-    await asyncio.gather(stale, removal)
+    await stale
+    with pytest.raises(RolePermissionsChangedError):
+        await removal
 
-    # The removal serializes behind the manager's edit and replaces its result.
     persisted = await _load(world)
-    assert persisted.permissions == {_START}
+    assert persisted.permissions == {_START, _DELETE, _STOP}

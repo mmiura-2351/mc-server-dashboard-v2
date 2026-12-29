@@ -31,9 +31,9 @@ consult the server type, whether Geyser arrives from the plugin catalog or a
 local upload (Section 4 lists the manifest ids detection keys on). Bedrock
 support by server type:
 
-- **Paper** and **Fabric** are supported. The plugin catalog queries Modrinth
-  with the server type's loader (`paper`, `fabric`), and the Geyser project
-  publishes builds for both.
+- **Paper**, **Fabric** and **NeoForge** are supported. The plugin catalog
+  queries Modrinth with the server type's loader (`paper`, `fabric`,
+  `neoforge`), and the Geyser project publishes builds for all three.
 - **Forge** (MinecraftForge) is unsupported. The catalog queries Modrinth with
   the loader `forge`, and the Geyser project publishes no build for that
   loader, so the catalog offers no Geyser version on a Forge server.
@@ -43,7 +43,7 @@ support by server type:
 Where these docs emphasise **Paper**, that is about validation coverage only: a
 real Bedrock client join is exercised end-to-end on Paper (with Floodgate;
 Section 4's version-skew note bounds which server versions such a join works
-against). Fabric is not covered by that end-to-end verification.
+against). Fabric and NeoForge are not covered by that end-to-end verification.
 
 ## 2. Activation
 
@@ -51,7 +51,8 @@ There is no dedicated "enable Bedrock" toggle and no auto-install. Installing
 Geyser through the regular plugin flow **is** the enablement switch: the
 dashboard detects Geyser on a server and automatically wires the network path
 (allocates a `bedrock_port`, opens the relay tunnel once the server is
-running). This also covers existing servers — install the plugin at rest and
+running). Only a copy that the server loads counts: one that is enabled and whose
+side is not `client`. This also covers existing servers — install the plugin at rest and
 the same detection applies on the next start.
 
 Both install from the plugin catalog, though from different sources because the
@@ -86,8 +87,9 @@ relay's `*.<base_domain>` wildcard does not cover — see
 `A`/`AAAA` record) with a per-server **port** instead of a per-server
 **subdomain**, and the player must type that port (a Bedrock client's "Add
 Server" screen has separate host and port fields). Server responses carry
-`bedrock_address` / `bedrock_port` (null when Geyser is not installed/enabled
-or the deployment gate is off); the Web UI surfaces them as a copyable badge
+`bedrock_address` / `bedrock_port` (null when the server loads no Geyser, as
+when it is disabled or its side is `client`, or the deployment gate is off); the
+Web UI surfaces them as a copyable badge
 next to the Java `join_hostname` badge (see `../ui/WEBUI_SPEC.md`).
 
 ## 4. Known limitations
@@ -112,10 +114,10 @@ next to the Java `join_hostname` badge (see `../ui/WEBUI_SPEC.md`).
 - **Detection trusts jar-declared identity.** Geyser detection keys on the
   jar's declared manifest id — `Geyser-Spigot` (Paper `plugin.yml` `name`),
   `geyser-fabric` (Fabric `fabric.mod.json` `id`), or `geyser_neoforge`
-  (NeoForge `neoforge.mods.toml` `modId`, a descriptor the `forge` type's
-  manifest parser reads) — or the Modrinth project id
+  (NeoForge `neoforge.mods.toml` `modId`, a descriptor the manifest parsers of
+  the `neoforge` and `forge` types read) — or the Modrinth project id
   (`is_geyser_plugin`), so a hostile locally-uploaded jar that merely declares
-  one of those identities self-allocates a Bedrock UDP port on install and,
+  one of those identities self-allocates a Bedrock UDP port once loaded and,
   once the server is running, opens a relay tunnel to its container port — both
   only while the deployment gate (`relay.enabled` AND `relay.bedrock_enabled`,
   Section 2) is on. Accepted without a code guard: uploading any plugin already

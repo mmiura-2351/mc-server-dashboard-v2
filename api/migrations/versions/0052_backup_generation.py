@@ -1,20 +1,12 @@
 """backup: record the store generation a scheduled backup archived
 
-Issue #4083 (owner decision of 2026-12-04, option A): a scheduled backup of a
-server whose store had not changed wrote the same full archive every run, and
-filled a production disk. A scheduled backup of a server at rest is now skipped
-when the store is still at the generation of the server's newest scheduled
-backup, so that backup's row has to carry the generation.
+``generation`` is the store generation that a scheduled backup read before it wrote its
+archive. A scheduled backup of a server at rest is skipped while the store is still at
+the generation of its newest usable scheduled backup (DATABASE.md Section 8). Other
+backups have none.
 
-``generation`` is the store generation a scheduled backup read before it wrote
-its archive. No other row carries it: the ``backup`` row had no such column, and
-a ``schedule_run`` row records only an outcome and a sanitized detail.
-
-No backfill: the generation of an existing archive is not known, so every row
-reads NULL. A NULL never matches, so the first scheduled run after the upgrade
-writes one archive, and the runs after it compare against that one.
-
-Downgrade drops the column.
+No backfill: the generation of an existing archive is not known. A NULL never matches,
+so the first scheduled run after the upgrade writes an archive.
 
 Revision ID: 0052_backup_generation
 Revises: 0051_final_snapshot_failure

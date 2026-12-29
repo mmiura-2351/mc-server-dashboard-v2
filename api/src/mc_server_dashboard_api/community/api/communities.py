@@ -85,7 +85,7 @@ class RenameCommunityRequest(BaseModel):
 
 
 class CommunityResponse(BaseModel):
-    """Public view of a community (DATABASE.md Section 5; quotas unused in M1)."""
+    """Public view of a community (DATABASE.md Section 5)."""
 
     id: str
     name: str

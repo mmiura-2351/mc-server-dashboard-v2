@@ -448,11 +448,11 @@ func (r *Runner) emitResult(ctx context.Context, results chan<- outcome, o outco
 }
 
 // expired reports the EXPIRED outcome for a queued command whose ExpiresAfter
-// budget has run out by now, or false when it may still run. The
-// API stopped waiting for such a command, so running it now would act on an
-// intent the API may already have moved past; it is answered instead, never
-// dropped. Only a command that has not started can expire: the check runs just
-// before handle, and a running command is never interrupted.
+// budget has run out by now, or false when it may still run. The API has stopped
+// waiting for such a command, or is about to, so running it now could act on an
+// intent the API has moved past; it is answered instead, never dropped. Only a
+// command that has not started can expire: the check runs just before handle, and
+// a running command is never interrupted.
 func (r *Runner) expired(q queuedCommand) (outcome, bool) {
 	cmd := q.cmd
 	if cmd.ExpiresAfter <= 0 {
@@ -496,7 +496,7 @@ func (r *Runner) handle(ctx context.Context, cmd Command) outcome {
 			"command_id", cmd.CommandID,
 			"server_id", cmd.ServerID,
 			"kind", cmd.Kind,
-			"error_code", result.ErrorCode,
+			"error_code", result.ErrorCode.String(),
 			"error_message", CappedForLog(result.ErrorMessage),
 		}
 		if ctx.Err() != nil {

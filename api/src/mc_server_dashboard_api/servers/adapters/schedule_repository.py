@@ -163,6 +163,8 @@ class SqlAlchemyScheduleRepository(ScheduleRepository):
             select(ScheduleModel)
             .where(ScheduleModel.id == schedule_id.value)
             .with_for_update()
+            # The locked read, not the copy an earlier read left in the session.
+            .execution_options(populate_existing=True)
         )
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         if row is None:

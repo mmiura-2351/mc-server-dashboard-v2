@@ -93,6 +93,12 @@ class ServerPluginModel(Base):
     # list.
     mod_identifier: Mapped[str | None] = mapped_column(String, nullable=True)
     provides: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    # {mod id: [id, ...]} for the jar's own mod and each nested one, the ids in provides
+    # that its descriptor declares. NULL is not known: a row written before the column,
+    # or another loader's jar.
+    aliases: Mapped[dict[str, list[str]] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
     # {id: [version, ...]} for the jar's own id and each id in provides, the versions
     # the jar and its nested mods declare. Nullable like the columns around it; the
     # repository maps NULL to an empty object, which means every version unknown.
@@ -107,6 +113,12 @@ class ServerPluginModel(Base):
     # manually overridable; governs working-set presence. NOT NULL with a 'both' server
     # default.
     side: Mapped[str] = mapped_column(String, nullable=False, server_default="both")
+    # {mod id: 'server' | 'client' | 'both'}: the side that the descriptor of each mod
+    # in the jar names, whatever side is set to; {} when all are for both. NULL is not
+    # known: a row written before the column, or another loader's jar.
+    mod_sides: Mapped[dict[str, str] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
     # Required and incompatible Modrinth catalog dependencies, keyed by project_id:
     # [{"project_id", "required" | "incompatible", "slug", "title"}]. Captured at ingest
     # from the selected version's catalog deps; evaluated (by project_id) alongside the
@@ -114,4 +126,12 @@ class ServerPluginModel(Base):
     # column to an empty list.
     catalog_dependencies: Mapped[list[dict[str, object]] | None] = mapped_column(
         JSONB, nullable=True
+    )
+    # The digest of the parser that read the manifest columns from the jar. NULL is not
+    # known: a row written before it, or imported ones.
+    manifest_parser: Mapped[str | None] = mapped_column(String, nullable=True)
+    # {"row": {field: value} | null}: the row before a change whose file step is not
+    # done yet, the fields that differ; null for an install. NULL when none is owed.
+    previous: Mapped[dict[str, object] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
     )

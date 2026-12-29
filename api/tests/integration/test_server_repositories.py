@@ -158,7 +158,7 @@ async def test_create_then_read_back(engine: AsyncEngine) -> None:
         mc_edition="java",
         mc_version="1.21.1",
         server_type="paper",
-        config={"motd": "hi", "max-players": 20},
+        config={"motd": "hi", "max-players": "20"},
     )
 
     async with ServersUnitOfWork(factory) as uow:
@@ -166,10 +166,49 @@ async def test_create_then_read_back(engine: AsyncEngine) -> None:
         listed = await uow.servers.list_for_community(CommunityId(community_id))
 
     assert loaded is not None
-    assert loaded.config == {"motd": "hi", "max-players": 20}
+    assert loaded.config == {"motd": "hi", "max-players": "20"}
     assert loaded.observed_at is None
     assert loaded.assigned_worker_id is None
     assert [s.id for s in listed] == [created.id]
+
+
+async def test_an_update_moves_no_server_in_its_communitys_list(
+    engine: AsyncEngine,
+) -> None:
+    community_id = CommunityId(await _seed_community(engine))
+    factory = create_session_factory(engine)
+    create = CreateServer(
+        uow=ServersUnitOfWork(factory, InProcessRealTimeEvents()),
+        clock=FakeClock(_NOW),
+        version_validator=FakeVersionValidator(),
+        file_store=FakeFileStore(),
+        port_range=PortRange(start=25565, end=25664),
+    )
+    for name in ("charlie", "alpha", "bravo"):
+        await create(
+            community_id=community_id,
+            name=name,
+            mc_edition="java",
+            mc_version="1.21.1",
+            server_type="vanilla",
+            config={},
+        )
+    # With statistics, PostgreSQL reads a small table in the order its rows lie in,
+    # and an update moves its row. Without them it reads this one by an index on the
+    # name.
+    async with engine.begin() as conn:
+        await conn.execute(text("ANALYZE server"))
+
+    async def listed() -> list[Server]:
+        async with ServersUnitOfWork(factory) as uow:
+            return await uow.servers.list_for_community(community_id)
+
+    for server in await listed():
+        async with ServersUnitOfWork(factory, InProcessRealTimeEvents()) as uow:
+            await uow.servers.update(server)
+            await uow.commit()
+        names = [row.name.value for row in await listed()]
+        assert names == ["alpha", "bravo", "charlie"]
 
 
 async def test_duplicate_name_in_community_conflicts(engine: AsyncEngine) -> None:
@@ -383,6 +422,39 @@ def _updater(
         file_store=file_store or FakeFileStore(),
         port_range=PortRange(start=25565, end=25664),
     )
+
+
+@pytest.mark.parametrize(
+    ("stored", "read"),
+    [
+        (
+            '{"level-seed": 1234567890123456789}',
+            {"level-seed": "1234567890123456789"},
+        ),
+        # A key the platform manages, which no save takes.
+        ('{"motd": "hi", "server-port": "26000"}', {"motd": "hi"}),
+    ],
+)
+async def test_a_stored_override_is_read_as_a_save_takes_it(
+    engine: AsyncEngine, stored: str, read: dict[str, object]
+) -> None:
+    community_id = await _seed_community(engine)
+    server = _server_entity(community_id)
+    factory = create_session_factory(engine)
+    async with ServersUnitOfWork(factory, InProcessRealTimeEvents()) as uow:
+        await uow.servers.add(server)
+        await uow.commit()
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE server SET config = CAST(:stored AS jsonb)"),
+            {"stored": stored},
+        )
+
+    async with ServersUnitOfWork(factory) as uow:
+        loaded = await uow.servers.get_by_id(server.id)
+
+    assert loaded is not None
+    assert loaded.config == read
 
 
 async def test_update_game_port_persists_to_row(engine: AsyncEngine) -> None:

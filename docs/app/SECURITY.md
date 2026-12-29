@@ -284,6 +284,15 @@ length of the name's next lockout (Section 2 step 4), so deleting it would reset
 that name's back-off. The table therefore grows by one row for each distinct
 name failed `username_threshold` times.
 
+`audit_log` has no prune, so it takes a row only for a login whose password was
+judged: `auth:login` with outcome `success` or `denied`. The limits of Section 2
+bound the rate of the denied ones; with `auth.brute_force.enabled=false` nothing
+does. A login that a lockout or the per-IP throttle refuses is recorded in
+`login_attempt` alone, which the prune ages out. A logout adds its `auth:logout`
+row only when it ends a session: it needs no credential and has no throttle, so one
+with an unknown or expired token, or one of a session that has already ended, adds
+none. It gets the same `204` as any other.
+
 **Alternatives considered.**
 
 1. **In-memory store inside the API process** — counters and lockouts held in
@@ -325,7 +334,9 @@ the operator runs. The API therefore resolves the client IP as follows
   is the client IP; forwarded headers are ignored.
 - When `trust_forwarded_headers` is true, the forwarded-for header is honoured
   **only** when the immediate peer is on the `trusted_proxies` allow-list
-  (IPs/CIDRs). Otherwise the immediate peer is used.
+  (IPs/CIDRs). Otherwise the immediate peer is used. Several header lines read
+  as one list, in order, so a proxy that adds its own line is read like one that
+  appends to the client's (issue #5451).
 
 The request scheme follows the same trust (issue #4909). From a trusted peer the
 API takes the right-most `X-Forwarded-Proto` value, the one that peer added,
@@ -559,9 +570,9 @@ a credential can make it read (issues #3365, #3561):
   (`http_body_limit.py`, `EARLY_ANSWER_DISCARD_BYTES`).
 
 So a request without a valid credential cannot make the API read more than the
-anonymous limit, plus at most one chunk as the server received it, before its
-401. No route keeps a list of public routes, and no route changes how it
-receives its request.
+anonymous limit, plus at most the rest of the one ASGI server message that
+crosses it, which can join several HTTP chunks, before its 401. No route keeps a
+list of public routes, and no route changes how it receives its request.
 
 A refusal on one of the six upload routes, these 413s included, leaves one INFO
 line on `mc_server_dashboard_api.http_body_limit`: the method, the route's path

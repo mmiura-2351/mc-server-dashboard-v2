@@ -2,35 +2,31 @@
  * Authenticated file download via fetch + blob (WEBUI_SPEC.md 7.1).
  *
  * These endpoints authenticate with a Bearer access token that lives in memory,
- * never in storage, so a plain `<a href>` / `window.location` to a
- * streamed-download endpoint (e.g. a single working-set file) cannot carry the
- * credential — the request would arrive unauthenticated. The honest path is to
- * fetch the URL with the Authorization header set, read the response as a Blob,
- * and click a synthesised anchor at an object URL so the browser saves the file.
+ * never in storage, so a plain `<a href>` / `window.location` to one of them
+ * cannot carry the credential — the request would arrive unauthenticated. So
+ * the file is fetched with the Authorization header set, read as a Blob, and
+ * saved by clicking a synthesised anchor at an object URL.
  *
- * This is intentionally separate from the JSON {@link api} client: that client
- * parses every body as JSON, which a binary ZIP is not. The trade-off is that
- * the whole archive buffers in memory before the save prompt; for the working
- * sets these endpoints serve that is acceptable, and it is the only way to
- * attach the in-memory token (issue #438).
+ * This is separate from the JSON {@link api} client: that client parses every
+ * body as JSON, which a binary file is not. The trade-off is that the whole
+ * file buffers in memory before the save prompt, so a body over
+ * {@link MAX_DOWNLOAD_BYTES} is refused: before a byte is read when the
+ * response declares its `Content-Length`, else by {@link readCappedBlob}'s byte
+ * counter.
  *
- * The multi-GB archives are the exceptions, and no longer take this path:
- * buffering them hit {@link MAX_DOWNLOAD_BYTES} and failed. Backup archives
- * (#2314), the server export ZIP (#2353) and a directory's streamed ZIP (#2354)
- * each mint a short-lived self-authenticating URL instead
- * (`POST …/backups/{id}/download-grant`, #2313; `POST …/export/download-grant`
- * and `POST …/files/download-grant?path=…`, #2352) and hand it to
- * {@link saveUrlAs}, so the browser streams the bytes to disk without the tab
- * reading them. A single file stays here: the API declares its `Content-Length`
- * whenever the size resolves, so an oversize one is normally rejected before a
- * byte is read — and when it does not resolve the response is chunked and
- * {@link readCappedBlob}'s byte counter caps it instead.
+ * The multi-GB archives do not take this path: a backup archive, the server
+ * export ZIP and a directory saved on its own as a ZIP each mint a short-lived
+ * self-authenticating URL instead (`POST …/backups/{id}/download-grant`,
+ * `POST …/export/download-grant` and `POST …/files/download-grant?path=…`) and
+ * hand it to {@link saveUrlAs}, so the browser streams the bytes to disk
+ * without the tab reading them.
  */
 
+import { whileSessionLasts } from "../auth/sessionEnd.ts";
 import { getAccessToken, getAuthEpoch } from "../auth/tokenStore.ts";
 import { ApiError, getRefresher } from "./client.ts";
 
-/** Maximum download size (512 MiB), matching the upload limit. */
+/** Maximum download size (512 MiB), the API's cap on an uploaded file. */
 export const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
 
 /**
@@ -48,10 +44,8 @@ export class DownloadTooLargeError extends Error {
 }
 
 /**
- * Fetch `path` with the current access token and save the response as a file
- * named `filename`. Throws {@link ApiError} on a non-2xx response so callers can
- * branch on `status` (403 → permission glue, 409 → state-changed) exactly like
- * the JSON client.
+ * Fetch `path` with the current access token, whatever the status of the
+ * answer.
  */
 async function fetchDownload(
   path: string,
@@ -68,10 +62,10 @@ async function fetchDownload(
 
 /**
  * True for the `AbortError` DOMException fetch rejects with when its signal
- * aborts (issue #1728). Callers use it to swallow intentional cancellations
- * instead of surfacing them as user-visible errors. Matched by name, not
- * `instanceof`: not every runtime puts `Error.prototype` on DOMException's
- * chain (jsdom does not).
+ * aborts. Callers use it to swallow intentional cancellations instead of
+ * surfacing them as user-visible errors. Matched by name, not `instanceof`: not
+ * every runtime puts `Error.prototype` on DOMException's chain (jsdom does
+ * not).
  */
 export function isAbortError(error: unknown): boolean {
   return (
@@ -82,17 +76,26 @@ export function isAbortError(error: unknown): boolean {
 }
 
 /**
- * Fetch a file as a {@link Blob} with auth + transparent 401 refresh.
- * Used by {@link downloadFile} for single-file saves and by the bulk-download
- * ZIP builder in `ServerFilesTab`. An aborted `signal` rejects with the
- * fetch `AbortError` (see {@link isAbortError}). A body over `maxBytes` throws
+ * Fetch a file as a {@link Blob} with auth + transparent 401 refresh. Throws
+ * {@link ApiError} on a non-2xx response, so callers can branch on it as they
+ * do with the JSON client. An aborted `signal` rejects with the fetch
+ * `AbortError` (see {@link isAbortError}). A body over `maxBytes` throws
  * {@link DownloadTooLargeError}; the bulk ZIP passes what remains of its
- * aggregate cap, so the item that passes it stops mid-read (#3757).
+ * aggregate cap, so the item that passes it is not read to its end. A download
+ * whose session has ended never settles, as in the JSON client.
  */
-export async function fetchFileBlob(
+export function fetchFileBlob(
   path: string,
   signal?: AbortSignal,
   maxBytes = MAX_DOWNLOAD_BYTES,
+): Promise<Blob> {
+  return whileSessionLasts(requestFileBlob(path, signal, maxBytes));
+}
+
+async function requestFileBlob(
+  path: string,
+  signal: AbortSignal | undefined,
+  maxBytes: number,
 ): Promise<Blob> {
   const epoch = getAuthEpoch();
   let response = await fetchDownload(path, signal);
@@ -113,14 +116,12 @@ export async function fetchFileBlob(
     throw new ApiError(response.status, await readProblem(response));
   }
 
-  // Guard against OOM: reject a download that exceeds the size cap before
-  // buffering it. A declared Content-Length rejects up front, without reading
-  // a byte.
+  // Guard against OOM: a declared Content-Length over the cap rejects up front,
+  // without reading a byte.
   const cl = response.headers.get("content-length");
   if (cl !== null) {
     const size = Number(cl);
     if (size > maxBytes) {
-      // Discard the body so the connection can be reused.
       await response.body?.cancel();
       throw new DownloadTooLargeError(size);
     }
@@ -133,12 +134,11 @@ export async function fetchFileBlob(
  * Buffer `response`'s body as a Blob, aborting past `maxBytes`.
  *
  * The header check above cannot stand alone: a chunked response declares no
- * length, so it would otherwise buffer unbounded. That is not a corner case —
- * the API streams a directory download as a zip built incrementally, with no
- * Content-Length at all (`files.py` `download_file`), so a multi-GB `world`
- * folder took exactly this path (issue #2027). Counting bytes as they arrive
- * caps every response, whatever it declares, at the cost of one extra copy
- * (the chunk list) over `response.blob()`.
+ * length, so it would otherwise buffer unbounded. The API streams a directory
+ * download so: a zip built incrementally, with no Content-Length at all
+ * (`files.py` `download_file`). Counting bytes as they arrive caps every
+ * response, whatever it declares, at the cost of one extra copy (the chunk
+ * list) over `response.blob()`.
  */
 async function readCappedBlob(
   response: Response,
@@ -170,8 +170,7 @@ async function readCappedBlob(
  * Save `url` as a file named `filename` by clicking a synthesised anchor.
  *
  * The `download` attribute only applies same-origin, which every URL handed
- * here is (WEBUI_SPEC.md 7.7). The anchor is detached again immediately; the
- * click leaves no history entry.
+ * here is (WEBUI_SPEC.md 7.7).
  */
 export function saveUrlAs(url: string, filename: string): void {
   const anchor = document.createElement("a");

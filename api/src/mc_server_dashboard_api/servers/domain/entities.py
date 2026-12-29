@@ -61,10 +61,11 @@ class Server:
     # outside the API (DATABASE.md Section 7): the create flow always sets it.
     game_port: int | None = None
     # The public Bedrock UDP port, allocated from the dedicated UDP
-    # window when Geyser is detected among the server's plugins and released on
-    # Geyser uninstall or on a backup restore that leaves no Geyser.
-    # ``None`` is the not-Bedrock-enabled state -- non-None *is*
-    # Bedrock-enabled, there is no separate boolean. Unique deployment-wide.
+    # window when the server gets a Geyser plugin that it loads and released on
+    # Geyser uninstall or on a backup restore that leaves no Geyser. A port alone
+    # does not make the server Bedrock-joinable: a Geyser disabled or made
+    # client-only later, and the Bedrock gate turned off, keep it. Unique
+    # deployment-wide.
     bedrock_port: int | None = None
     # The relay slug: a DNS-label string unique deployment-wide,
     # auto-generated at create and renameable via the server update PATCH.
@@ -117,6 +118,11 @@ class Server:
     # set, and a start refuses the row. The retry then packs nothing new over
     # the ``final.tar.gz`` the first attempt kept.
     deletion_incomplete: bool = False
+    # Whether a backup restore of the server has steps left. The restore commits it
+    # right before its publish and clears it once its last step is done, so one that
+    # failed or was killed in between leaves it set. The next start of the API or of
+    # the server finishes the steps, and the server does not start before.
+    restore_incomplete: bool = False
     # The Worker a platform admin pinned the server to, or
     # ``None`` for automatic placement. A pinned server is placed only on that
     # Worker. Written only by :meth:`ServerRepository.update_pinned_worker`,

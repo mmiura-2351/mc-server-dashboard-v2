@@ -3,14 +3,10 @@ import { useCallback, useRef, useState } from "react";
 export type NavState = { dir: string; openFile: string | null };
 
 /**
- * Browser-like navigation history for the file browser.
- *
- * Tracks directory navigation and file opens in a linear history stack.
- * Back/forward buttons move the index; navigating to a new location after
- * going back clears the forward stack (standard browser behavior).
- *
- * The returned `navigate`, `goBack`, and `goForward` are referentially stable
- * (safe as useEffect deps without triggering re-runs on every render).
+ * Browser-like navigation history for the file browser: a linear stack of the
+ * folder and open file shown. Back and Forward move the index; navigating to a
+ * new location clears the forward entries. The returned functions are
+ * referentially stable, so they are safe as effect dependencies.
  */
 export function useNavHistory(
   /** Initial state (read only on mount; later changes are ignored). */
@@ -59,11 +55,10 @@ export function useNavHistory(
   }, []);
 
   /**
-   * Sync the internal stack to an externally-driven state (browser
-   * back/forward). If the target matches an existing entry, move the index
-   * there (preserving forward history). Otherwise replace the current entry
-   * without truncating — an unknown state from the browser URL should not
-   * destroy the in-app forward stack.
+   * Sync the stack to a state set from outside (the browser's Back or Forward).
+   * When an entry matches the target, move the index there. Otherwise replace
+   * the current entry. Either way the other entries stay, so the in-app forward
+   * ones survive.
    */
   const jumpTo = useCallback((next: NavState) => {
     const st = stateRef.current;

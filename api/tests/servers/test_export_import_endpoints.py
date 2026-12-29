@@ -18,7 +18,7 @@ import zipfile
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from pathlib import Path
-from typing import BinaryIO, cast
+from typing import Any, BinaryIO, cast
 
 import httpx2
 import pytest
@@ -88,6 +88,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidExportMetadataError,
     InvalidFilePathError,
     PortAlreadyTakenError,
+    PortRangeExhaustedError,
     ServerAssignedError,
     ServerFileNotFoundError,
     ServerFileStorageUnavailableError,
@@ -137,7 +138,7 @@ from tests.servers.fakes import FakeClock as ServersFakeClock
 from tests.servers.fakes import FakeUnitOfWork as ServersFakeUnitOfWork
 from tests.servers.streamed_upload import multipart_from, traced_peak
 from tests.servers.test_backup_plugin_reconcile import _fabric_jar
-from tests.servers.test_export_import import _UNREADABLE_IMPORTS
+from tests.servers.test_export_import import _UNREADABLE_IMPORTS, _server
 from tests.servers.upload_filenames import post_raw_upload
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
 from tests.test_http_body_limit import _request
@@ -525,6 +526,51 @@ def test_export_of_a_server_whose_creation_did_not_finish_is_409_and_exports_not
 
 
 @pytest.mark.parametrize("route", ["export", "download-grant"])
+@pytest.mark.parametrize(
+    ("failure", "status", "reason"),
+    [
+        (None, 409, "server_busy"),
+        (OSError("the store is down"), 503, "seed_failed"),
+        (PortRangeExhaustedError("19132"), 503, "bedrock_port_range_exhausted"),
+    ],
+)
+def test_an_export_that_cannot_finish_an_interrupted_restore_is_refused(
+    route: str, failure: Exception | None, status: int, reason: str
+) -> None:
+    community = uuid.uuid4()
+    server = _server_entity(community_id=community)
+    server.restore_incomplete = True
+    uow = ServersFakeUnitOfWork()
+    uow.servers.seed(server)
+
+    async def finish(community_id: ServersCommunityId, server_id: ServerId) -> None:
+        # With no failure, the mark is set again by the time the rows are read.
+        if failure is not None:
+            raise failure
+
+    parts: dict[str, Any] = {
+        "uow": uow,
+        "clock": ServersFakeClock(_NOW),
+        "file_store": FakeFileStore(),
+        "finish": finish,
+    }
+    app = _app(
+        member=True,
+        allow=True,
+        export=ExportServer(**parts),
+        resolve_export=ResolveServerExport(**parts),
+    )
+    client = _client(app)
+
+    if route == "export":
+        resp = client.get(_export_url(community, server.id.value), headers=_bearer())
+    else:
+        resp = _mint(client, community, server.id.value)
+
+    assert (resp.status_code, resp.json()["reason"]) == (status, reason)
+
+
+@pytest.mark.parametrize("route", ["export", "download-grant"])
 def test_export_of_a_server_whose_delete_did_not_finish_is_409_and_audits_denied(
     route: str,
 ) -> None:
@@ -575,16 +621,14 @@ def _issue_5025_plugins(case: str) -> list[dict[str, object]]:
         return [entry(0, catalog_dependencies=[dependency] * 50_000)]
     if case == "3,900 rows":
         return [entry(i) for i in range(3_900)]
-    # Named in 200 astral letters each, with the digests an upload stores.
+    # Named in 200 astral letters each.
     return [
         entry(
             i,
             display_name="\U0001d400" * 200,
-            checksum_sha512="a" * 128,
-            sha256="b" * 64,
             size_bytes=1024,
         )
-        for i in range(700)
+        for i in range(800)
     ]
 
 
@@ -594,7 +638,7 @@ def _issue_5025_plugins(case: str) -> list[dict[str, object]]:
         "a 1,000,000 x e-acute description",
         "50,000 catalog dependencies",
         "3,900 rows",
-        "700 rows named in 200 astral letters",
+        "800 rows named in 200 astral letters",
     ],
 )
 @pytest.mark.parametrize("route", ["export", "download-grant"])
@@ -683,16 +727,23 @@ def test_export_past_the_import_caps_is_409_and_audits_denied(
     uow.servers.seed(server)
     store = FakeFileStore()
     store.files.update(files)
-    caps = {"max_entries": 2, "max_decompressed_bytes": 4096}
     recorder = RecordingAuditRecorder()
     if route == "export":
         export = ExportServer(
-            uow=uow, clock=ServersFakeClock(_NOW), file_store=store, **caps
+            uow=uow,
+            clock=ServersFakeClock(_NOW),
+            file_store=store,
+            max_entries=2,
+            max_decompressed_bytes=4096,
         )
         app = _app(member=True, allow=True, export=export, recorder=recorder)
     else:
         resolve = ResolveServerExport(
-            uow=uow, clock=ServersFakeClock(_NOW), file_store=store, **caps
+            uow=uow,
+            clock=ServersFakeClock(_NOW),
+            file_store=store,
+            max_entries=2,
+            max_decompressed_bytes=4096,
         )
         app = _app(member=True, allow=True, resolve_export=resolve, recorder=recorder)
     client = _client(app)
@@ -1893,6 +1944,7 @@ class _FailingWorldWriteStore(FakeFileStore):
         rel_path: str,
         content: bytes | BinaryIO,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         if rel_path.startswith("world/"):
             raise RuntimeError("forced storage write failure")
@@ -1902,6 +1954,7 @@ class _FailingWorldWriteStore(FakeFileStore):
             rel_path=rel_path,
             content=content,
             origin=origin,
+            keep_version=keep_version,
         )
 
 
@@ -2005,6 +2058,7 @@ class _ClientJarRemovalOutageStore(FakeFileStore):
         server_id: ServerId,
         rel_path: str,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         raise ServerFileStorageUnavailableError(rel_path)
 
@@ -2039,6 +2093,47 @@ def test_import_whose_client_only_jar_removal_fails_is_503_and_audited() -> None
     assert [(e.operation, e.target_id) for e in recorder.events] == [
         (ops.SERVER_IMPORT, server_id.value)
     ]
+
+
+@pytest.mark.parametrize("exported", [True, False], ids=["export", "elsewhere"])
+def test_import_of_geyser_with_no_free_bedrock_port_says_so(exported: bool) -> None:
+    # Both ways to the plugin rows: an export's descriptor lists them, and an archive
+    # from elsewhere has only its jars.
+    uow, file_store = ServersFakeUnitOfWork(), FakeFileStore()
+    holder = _server(community_id=uuid.uuid4(), server_id=uuid.uuid4())
+    holder.bedrock_port = 19132
+    uow.servers.seed(holder)
+    import_ = replace(
+        _real_import(uow, file_store),
+        bedrock_port_range=PortRange(start=19132, end=19132),
+    )
+    app = _app(member=True, allow=True, import_=import_)
+    if exported:
+        plugin = {
+            "rel_path": "mods/geyser.jar",
+            "filename": "geyser.jar",
+            "display_name": "Geyser",
+            "mod_identifier": "geyser-fabric",
+        }
+        resp = _post_archive(app, _export_zip(server_type="fabric", plugins=[plugin]))
+    else:
+        resp = _post_archive(
+            app,
+            _plain_zip(
+                {
+                    "server.properties": b"motd=hi\n",
+                    "mods/geyser.jar": _fabric_jar("geyser-fabric"),
+                }
+            ),
+            server_type="fabric",
+            mc_version="1.21.1",
+        )
+
+    assert resp.status_code == 503, resp.text
+    assert resp.json()["reason"] == "bedrock_port_range_exhausted"
+    [server] = [s for s in uow.servers.by_id.values() if s.id != holder.id]
+    assert resp.json()["server_id"] == str(server.id.value)
+    assert server.creation_incomplete is True
 
 
 def test_import_whose_server_is_deleted_before_its_plugin_rows_is_503() -> None:

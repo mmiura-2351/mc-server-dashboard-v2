@@ -3,39 +3,39 @@
  *
  * Wires the framework-free {@link CommunityEventsClient} into the dashboard:
  * STATUS frames patch the per-community servers-list query cache in place
- * (`setQueryData`) so a card's pill updates without a refetch, and so do its
- * actions when the server's intent changes elsewhere (#3428); a frame for a
- * server not in the loaded list (created after load) triggers one list refetch
- * to pick it up. While the socket is down it falls back to polling the servers
- * list every 10s (status only) and reports `degraded` so the dashboard can show
- * the live-degraded indicator; healthy WS does no polling. The API replays no
- * missed frames, but it opens every connection — and follows every GAP frame
- * that dropped status frames on a slow client — with a status snapshot of the
- * whole community, which patches the cache the same way (#1795). Every
- * reconnect and every GAP frame still triggers one list refetch as a
- * belt-and-suspenders reconcile (#1723).
+ * (`setQueryData`), so a card's pill and actions update without a refetch; a
+ * frame for a server not in the loaded list (created after load) triggers one
+ * list refetch to pick it up. While the socket is down it falls back to polling
+ * the servers list every 10s and reports `degraded` so the dashboard can show
+ * the live-degraded indicator. The API replays no missed frames, but it opens
+ * every connection, and follows every GAP frame that dropped status or
+ * server-set frames on a slow client, with a status snapshot of the whole
+ * community, which patches the cache the same way. Every reconnect and every
+ * GAP frame also triggers one list refetch.
  *
- * A live state outlives the list's REST reads (#3213): one received before the
- * list has loaded, or while a read is in flight, is re-applied when the
- * response lands unless that read's request started after it
- * ({@link observeRestResponses}), so an older response never rolls a pill back.
- * The server set is reconciled the same way: a live server missing from the
- * landed list, or a listed server missing from a newer snapshot, refetches it,
- * and so does a newer server-set frame (#3308): a server created elsewhere that
- * the landed list lacks, or one deleted elsewhere that it still holds.
+ * A live state outlives the list's REST reads: one received before the list has
+ * loaded, or while a read is in flight, is re-applied when the response lands
+ * unless that read's request started after it ({@link observeRestResponses}),
+ * so an older response never rolls a pill back. The server set is reconciled
+ * the same way: a live server missing from the landed list, or a listed server
+ * missing from a newer snapshot, refetches it, and so does a newer server-set
+ * frame: a server created elsewhere that the landed list lacks, or one deleted
+ * elsewhere that it still holds.
  *
  * The client is recreated per active community id and torn down on switch /
  * unmount (sign-out unmounts the dashboard), so a stale community's socket
  * never patches another community's cache.
  */
 
-import { useQueryClient } from "@tanstack/react-query";
+import { hashKey, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { ApiError } from "../api/client.ts";
 import type { components } from "../api/schema";
 import { type ToastVariant, useToast } from "../components/Toast.tsx";
 import { useServerToast } from "../components/useServerToast.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import {
+  type CommunityEventsCallbacks,
   CommunityEventsClient,
   type NotificationEvent,
   type ServerSetEvent,
@@ -48,7 +48,7 @@ import { NOT_RESTARTED_CRASH_REASONS } from "./serverState.ts";
 
 type ServerResponse = components["schemas"]["ServerResponse"];
 
-/** A live state value, stamped with when it was received (#3213). */
+/** A live state value, stamped with when it was received. */
 type Stamped<T = string> = { value: T; at: number };
 
 /** The state fields a live write sets on a cached server. */
@@ -69,7 +69,7 @@ type Fields = Partial<
 /** Poll interval while degraded (WEBUI_SPEC.md 6.2: 10s status-only polling). */
 const POLL_INTERVAL_MS = 10000;
 
-/** How a schedule notice names its action (WEBUI_SPEC.md 6.13, #3909). */
+/** How a schedule notice names its action (WEBUI_SPEC.md 6.13). */
 const NOTICE_ACTION: Record<NotificationEvent["action"], TranslationKey> = {
   command: "schedules.notice.action.command",
   start: "schedules.notice.action.start",
@@ -78,20 +78,20 @@ const NOTICE_ACTION: Record<NotificationEvent["action"], TranslationKey> = {
   backup: "schedules.notice.action.backup",
 };
 
-/** The toast variant of each kind of schedule notice (#4267). */
+/** The toast variant of each kind of schedule notice. */
 const NOTICE_VARIANT: Record<
   NotificationEvent["notificationKind"],
   ToastVariant
 > = {
   schedule_failed: "error",
   schedule_recovered: "success",
-  // Sent once for a run of skips (#4151), so it stays until dismissed.
+  // Sent once for a run of skips, so it stays until dismissed.
   schedule_skipped: "error",
 };
 
 /**
  * The words of a schedule notice: the action, and how it ended. An unknown
- * outcome is not called a failure, since the action may have run (#3660).
+ * outcome is not called a failure, since the action may have run.
  */
 function noticeMessage(event: NotificationEvent): string {
   const action = t(NOTICE_ACTION[event.action]);
@@ -129,13 +129,10 @@ export function useCommunityEvents(communityId: string): boolean {
     const key = serversKey(communityId);
     let pollTimer: ReturnType<typeof setInterval> | null = null;
 
-    // The live observed and desired states, assignments, final-snapshot
-    // refusals, backup retention policies, whether each creation has yet to
-    // finish, whether each server has an enabled backup schedule and whether
-    // the reconciler leaves each crash alone, not yet superseded by a REST
-    // read, each stamped with when it was received (#3213). They are stamped
-    // apart, as different frames carry them (#3428, #3818, #4054, #4169,
-    // #4068, #4167, #3281): a read can supersede one and not another.
+    // Each server's live fields, each stamped with when it was received, until
+    // a REST read supersedes it. They are stamped apart, as different frames
+    // carry them: a read can supersede one and not another. `notRestarted` is
+    // whether the reconciler leaves the server's crash alone.
     const observed = new Map<string, Stamped>();
     const desired = new Map<string, Stamped>();
     const assigned = new Map<string, Stamped<string | null>>();
@@ -146,8 +143,8 @@ export function useCommunityEvents(communityId: string): boolean {
     const notRestarted = new Map<string, Stamped<boolean>>();
     // The latest snapshot's server set, until a REST read supersedes it.
     let members: { ids: Set<string>; at: number } | null = null;
-    // Each server's latest server-set change (#3308), until a REST read or a
-    // snapshot supersedes it.
+    // Each server's latest server-set change, until a REST read or a snapshot
+    // supersedes it.
     const changes = new Map<string, Stamped<ServerSetEvent["change"]>>();
 
     const refetch = () => {
@@ -190,17 +187,16 @@ export function useCommunityEvents(communityId: string): boolean {
       };
     };
 
-    // Write `fields` over the cached list and reconcile its server set: a
-    // live server it lacks was created after its read, a listed server a
-    // newer snapshot lacks was deleted since, and a newer server-set frame
-    // (#3308) names a server created that it lacks or one deleted that it
-    // holds — either way one refetch loads the current set. Deferred until the
-    // list has loaded.
+    // Write `fields` over the cached list and reconcile its server set: a live
+    // server it lacks was created after its read, a listed server a newer
+    // snapshot lacks was deleted since, and a newer server-set frame names a
+    // server created that it lacks or one deleted that it holds. Either way one
+    // refetch loads the current set. Deferred until the list has loaded.
     //
     // A REST response or a snapshot replaces every state, so all live states
-    // are written over it; a status frame writes only the fields it carries,
-    // so it never rewrites a state another write (the optimistic transition
-    // `useLifecycleMutation` puts in the cache, #3428) set since.
+    // are written over it; a status frame writes only the fields it carries, so
+    // it never rewrites a state another write (the optimistic transition
+    // `useLifecycleMutation` puts in the cache) set since.
     const reconcile = (fields: (id: string) => Fields | null) => {
       const current = queryClient.getQueryData<ServerResponse[]>(key);
       if (current === undefined) {
@@ -236,10 +232,27 @@ export function useCommunityEvents(communityId: string): boolean {
       }
     };
 
+    // The user lost access to this community's servers: removed, the community
+    // deleted, or `server:read` revoked. The list's 404 or 403 says so, or the
+    // socket's close by the same two checks. The socket stops until a list read
+    // succeeds, which says that they have access again.
+    let accessLost = false;
+    const loseAccess = () => {
+      accessLost = true;
+      client.close();
+      stopPolling();
+      // The communities list drops one the user is no longer in.
+      queryClient.invalidateQueries({ queryKey: ["communities"], exact: true });
+    };
+
     const unobserve = observeRestResponses(
       queryClient,
       key,
       (readStartedAt) => {
+        if (accessLost) {
+          accessLost = false;
+          client = connect();
+        }
         for (const live of [
           observed,
           desired,
@@ -271,7 +284,7 @@ export function useCommunityEvents(communityId: string): boolean {
       }
     };
 
-    // Status-only fallback while the WS is down: refetch the list every 10s.
+    // The fallback while the socket is down: refetch the list every 10s.
     const startPolling = () => {
       if (pollTimer !== null) {
         return;
@@ -279,17 +292,11 @@ export function useCommunityEvents(communityId: string): boolean {
       pollTimer = setInterval(refetch, POLL_INTERVAL_MS);
     };
 
-    // A status frame sets the states it carries: an observed transition, a
-    // change of the server's intent (#3428), a placement or release (#3818),
-    // a final-snapshot refusal (#4054), a retention policy written or cleared
-    // (#4169), the end of a creation (#4068), or a backup schedule write
-    // (#4167). Whether the reconciler leaves
-    // a crash alone is the API's rule, a crash newer than the row's last
-    // intent commit or edit (a narrow write, such as a backup-retention
-    // change, does not count) with a reason that recurs, whose running-intent
-    // term `crashNotRestarted` checks (#3281): a crashed frame is the newest thing
-    // about the row, so its reason decides, and an intent frame is a newer
-    // write, which clears it.
+    // A status frame sets the states it carries. Whether the reconciler leaves
+    // a crash alone is the API's rule (`Server.crash_not_restarted`), whose
+    // running-intent term `crashNotRestarted` checks: a crashed frame is the
+    // newest thing about the row, so its reason decides, and an intent frame is
+    // a newer write, which clears it.
     const applyStatus = (event: StatusEvent) => {
       const at = stamp();
       let held: boolean | undefined;
@@ -358,7 +365,7 @@ export function useCommunityEvents(communityId: string): boolean {
     };
 
     // The snapshot is every server's current states and the community's whole
-    // server set (#1795): it replaces the live states and the membership.
+    // server set: it replaces the live states and the membership.
     const applySnapshot = (servers: SnapshotEntry[]) => {
       const at = stamp();
       observed.clear();
@@ -398,27 +405,26 @@ export function useCommunityEvents(communityId: string): boolean {
       reconcile(live);
     };
 
-    // A server created or deleted elsewhere (#3308) changes the server set
-    // the list holds: it is reconciled by the change, as by a snapshot's set.
+    // A server created or deleted elsewhere changes the server set the list
+    // holds: it is reconciled by the change, as by a snapshot's set.
     const applyServerSet = (event: ServerSetEvent) => {
       changes.set(event.serverId, { value: event.change, at: stamp() });
       reconcile(() => null);
     };
 
-    // Resync gate (#1723): true only until the socket's first connect outcome.
-    // Any later open — drop→reopen, an open after failed initial connects, or
-    // a rotation reconnect — follows a window in which status frames may have
-    // been dropped and are never replayed, so it must refetch the list once.
-    // The pristine first open needs no refetch: the mount fetch covers it.
+    // True only until the socket's first connect outcome. Any later open (a
+    // reopen after a drop, an open after failed initial connects, or a rotation
+    // reconnect) follows a window whose status frames are never replayed, so it
+    // refetches the list once. The first open needs no refetch: the mount fetch
+    // covers it.
     let pristine = true;
 
-    // An operator notice about a scheduled action (#1838) is a toast of its
-    // kind's variant, worded from the frame's fields in the viewer's language
-    // (#3909); the API's detail, its own English text, is the line under it.
-    // A notice about a server names it, and a failure collapses only with the
-    // same notice about that server, as a lifecycle toast does (#3862). For a
-    // server the list does not hold yet, it shows unnamed, still kept apart
-    // by the id.
+    // An operator notice about a scheduled action is a toast of its kind's
+    // variant, worded from the frame's fields in the viewer's language; the
+    // API's detail, its own English text, is the line under it. A notice about
+    // a server names it, and a failure collapses only with the same notice
+    // about that server, as a lifecycle toast does. For a server the list does
+    // not hold yet, it shows unnamed, still kept apart by the id.
     const notify = (event: NotificationEvent) => {
       const message = noticeMessage(event);
       const variant = NOTICE_VARIANT[event.notificationKind];
@@ -433,54 +439,72 @@ export function useCommunityEvents(communityId: string): boolean {
       }
     };
 
-    const client = new CommunityEventsClient(communityId, {
+    const handlers: CommunityEventsCallbacks = {
       onStatus: applyStatus,
       onSnapshot: applySnapshot,
       onNotification: notify,
       onServerSet: applyServerSet,
       onGap: () => {
-        // The stream fell behind and dropped status frames for an unknown set
-        // of servers: one list refetch reconciles them (#1723).
+        // The stream fell behind and may have dropped status frames for any of
+        // the servers: one list refetch reconciles them.
         refetch();
       },
       onOpen: () => {
         stopPolling();
         if (!pristine) {
           // Transitions between the last poll tick (or the drop itself) and
-          // this reopen were lost for good; reconcile once (#1723).
+          // this reopen were lost for good.
           refetch();
         }
         pristine = false;
         setDegraded(false);
       },
       onDown: () => {
-        // The socket reports onDown on the first failure and every later drop;
-        // each one re-enters degraded and (re)arms the poll.
+        // Reported on the first failure and every later one; each re-enters
+        // degraded and arms the poll if it is not running.
         pristine = false;
         setDegraded(true);
         startPolling();
       },
       onAccessLost: () => {
-        // The user lost access to this community's servers (removed, the
-        // community deleted, or `server:read` revoked) and the socket stopped
-        // for good (#3313). Reload from REST so the page shows its own state:
-        // the list is reset, not just refetched — a failed refetch keeps the
-        // cached rows on screen — and the communities list drops one the
-        // user is no longer in.
-        stopPolling();
+        loseAccess();
+        // Reset the list rather than only refetch it, since a failed refetch
+        // keeps the cached rows on screen.
         queryClient.resetQueries({ queryKey: key });
-        queryClient.invalidateQueries({
-          queryKey: ["communities"],
-          exact: true,
-        });
       },
+    };
+    const connect = () => {
+      const started = new CommunityEventsClient(communityId, handlers);
+      started.start();
+      return started;
+    };
+    let client = connect();
+
+    // The list may be refused before the socket's own check. Its rows go too, or
+    // the next read that fails otherwise would show them again. The read that
+    // the reset sends is refused in turn, and changes nothing more.
+    const unwatch = queryClient.getQueryCache().subscribe((event) => {
+      if (
+        event.type === "updated" &&
+        event.query.queryHash === hashKey(key) &&
+        event.action.type === "error" &&
+        event.action.error instanceof ApiError &&
+        (event.action.error.status === 403 ||
+          event.action.error.status === 404) &&
+        !accessLost
+      ) {
+        loseAccess();
+        if (event.query.state.data !== undefined) {
+          queryClient.resetQueries({ queryKey: key });
+        }
+      }
     });
-    client.start();
 
     return () => {
       client.close();
       stopPolling();
       unobserve();
+      unwatch();
     };
   }, [communityId, queryClient, showToast, showServerToast]);
 

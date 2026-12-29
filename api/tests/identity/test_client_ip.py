@@ -3,7 +3,13 @@
 from __future__ import annotations
 
 from ipaddress import ip_network
+from types import SimpleNamespace
 
+import pytest
+from starlette.requests import Request
+
+from mc_server_dashboard_api.config import ProxySettings
+from mc_server_dashboard_api.dependencies import get_client_ip
 from mc_server_dashboard_api.identity.adapters.client_ip import resolve_client_ip
 
 _PEER = "10.0.0.5"
@@ -71,3 +77,33 @@ def test_unknown_peer_returns_none() -> None:
 
 def test_blank_forwarded_falls_back_to_peer() -> None:
     assert _resolve(forwarded_for="  ") == _PEER
+
+
+@pytest.mark.parametrize(
+    ("peer_ip", "lines", "client_ip"),
+    [
+        pytest.param(_PEER, ["6.6.6.6", _FORWARDED], _FORWARDED, id="two-lines"),
+        pytest.param(_PEER, [f"6.6.6.6, {_FORWARDED}"], _FORWARDED, id="joined"),
+        pytest.param(
+            "192.0.2.1", ["6.6.6.6", _FORWARDED], "192.0.2.1", id="untrusted-peer"
+        ),
+    ],
+)
+def test_the_request_client_ip_counts_every_forwarded_for_line(
+    peer_ip: str, lines: list[str], client_ip: str
+) -> None:
+    # A proxy may add its own header line after the client's instead of
+    # appending to it.
+    proxy = ProxySettings.model_validate(
+        {"trust_forwarded_headers": True, "trusted_proxies": ["10.0.0.0/8"]}
+    )
+    settings = SimpleNamespace(auth=SimpleNamespace(proxy=proxy))
+    request = Request(
+        {
+            "type": "http",
+            "app": SimpleNamespace(state=SimpleNamespace(settings=settings)),
+            "client": (peer_ip, 40000),
+            "headers": [(b"x-forwarded-for", line.encode()) for line in lines],
+        }
+    )
+    assert get_client_ip(request) == client_ip

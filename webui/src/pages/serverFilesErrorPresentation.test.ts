@@ -102,7 +102,7 @@ describe("fileOperationErrorPresentation", () => {
     ],
     [
       // One neutral reason for every operation, upload and folder creation
-      // included (#4183).
+      // included.
       "maps server_unsettled to the neutral stop message",
       new ApiError(409, { reason: "server_unsettled" }),
       { key: "files.error.notStopped" },
@@ -118,21 +118,36 @@ describe("fileOperationErrorPresentation", () => {
       { key: "files.error.serverBusy" },
     ],
     [
-      // A write the stop's Worker still holds the server for (#3998): waiting
-      // for the release is the remedy, not stopping the server (#4003).
+      // A write the stop's Worker still holds the server for: waiting for the
+      // release is the remedy, not stopping the server.
       "maps server_assigned to the release message",
       new ApiError(409, { reason: "server_assigned" }),
       { key: "common.serverAssigned" },
     ],
     [
-      "maps an otherwise unclassified conflict",
+      "says that a file is in the way of the path",
       new ApiError(409, { reason: "destination_exists" }),
+      { key: "files.error.fileInTheWay" },
+    ],
+    [
+      "maps an otherwise unclassified conflict",
+      new ApiError(409, { reason: "some_future_reason" }),
       { key: "files.error.conflict" },
+    ],
+    [
+      "names an archive's own limits apart from an upload's (#5760)",
+      new ApiError(413, { reason: "archive_too_large" }),
+      { key: "files.error.archiveTooLarge" },
     ],
     [
       "maps an oversized file by status",
       new ApiError(413, { reason: "file_too_large" }),
       { key: "files.error.fileTooLarge" },
+    ],
+    [
+      "tells a proxy's cap on an upload apart (#5758)",
+      new ApiError(413, undefined),
+      { key: "common.uploadRefusedByProxy" },
     ],
     [
       "maps a body refused for want of a credential to the lapsed session",

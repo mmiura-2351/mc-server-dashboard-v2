@@ -11,27 +11,28 @@
 
 import { ApiError, CREDENTIAL_REQUIRED_FOR_BODY } from "../api/client.ts";
 import type { TranslationKey } from "../i18n/index.ts";
+import { refusedByProxy } from "./unanswered.ts";
 
 // `file_too_large` (413-only) deliberately uses the 413 fallback below: its
 // reason-specific message would be identical, while each remaining reason
 // changes the presentation. A 503 maps by its reason here first:
 // `lifecycle_lock_lost` and `database_unavailable` to their shared messages,
-// `storage_unavailable` to the jar store's, and `upload_busy` and
-// `catalog_unavailable` to their own. Any other 503, `worker_unavailable`
-// included, takes the Worker fallback below; no plugin or catalog route sends
-// that reason (#4498).
+// `storage_unavailable` to the jar store's, and
+// `plugin_cache_store_unavailable`, `upload_busy` and `catalog_unavailable` to
+// their own. No plugin or catalog route waits on the server's Worker, so any
+// other 503 takes the generic message.
 const PLUGIN_REASON_PRESENTATION: Record<string, TranslationKey> = {
   plugin_already_exists: "plugins.error.alreadyExists",
   server_not_stopped: "plugins.error.notStopped",
-  server_unsettled: "plugins.error.unsettled",
+  server_unsettled: "plugins.error.notStopped",
   server_busy: "plugins.error.busy",
-  // A change the stop's Worker still holds the server for (#3998, #4003).
+  // A change the stop's Worker still holds the server for.
   server_assigned: "common.serverAssigned",
-  // A change on a server whose delete did not finish (#4813).
+  // A change on a server whose delete did not finish.
   deletion_incomplete: "common.deletionIncomplete",
   invalid_path: "plugins.error.invalidPath",
-  // A file where the content directory should be (#4233), or a file, folder
-  // or symlink at the name the jar's file takes (#4680, #4684).
+  // A file where the content directory should be, or a file, folder or symlink
+  // at the name the jar's file takes.
   destination_exists: "plugins.error.inTheWay",
   catalog_upstream_failed: "plugins.error.catalogUpstreamFailed",
   catalog_project_not_found: "plugins.error.catalogNotFound",
@@ -41,19 +42,20 @@ const PLUGIN_REASON_PRESENTATION: Record<string, TranslationKey> = {
   invalid_display_name: "plugins.error.invalidDisplayName",
   bedrock_port_range_exhausted: "plugins.error.bedrockPortRangeExhausted",
   bedrock_port_taken: "plugins.error.bedrockPortTaken",
-  // Also a 503, but the jar store rather than the server's Worker: the status
-  // fallback below would blame an agent that is fine.
+  // Every change first finishes what an interrupted backup restore or plugin
+  // change left, as a start does, and could not.
+  seed_failed: "plugins.error.seedFailed",
+  // Also a 503, but the jar store rather than the server's Worker.
   storage_unavailable: "plugins.error.storageUnavailable",
-  // Too many plugin and resource-pack uploads at once (#3917), for the same
-  // reason.
+  // The storage backend has no jar cache at all: no retry can help.
+  plugin_cache_store_unavailable: "plugins.error.noCacheStore",
+  // Too many plugin and resource-pack uploads at once, not the Worker.
   upload_busy: "plugins.error.uploadBusy",
-  // The `.mrpack` download could not resolve the server's loader version
-  // (#4990), for the same reason.
+  // The `.mrpack` download could not resolve the server's loader version.
   catalog_unavailable: "plugins.error.catalogUnavailable",
-  // The API's database is down (issue #4010), for the same reason.
+  // The API's database is down, not the server's Worker.
   database_unavailable: "common.databaseUnavailable",
-  // The operation lost the server's lifecycle lock (issue #4498), for the
-  // same reason.
+  // The operation lost the server's lifecycle lock; the Worker is fine.
   lifecycle_lock_lost: "common.lifecycleLockLost",
   not_found: "plugins.error.notFound",
   plugin_jar_missing: "plugins.error.jarMissing",
@@ -65,32 +67,34 @@ const PLUGIN_REASON_PRESENTATION: Record<string, TranslationKey> = {
 /**
  * What the failed operation does with a jar: installs the user's own file
  * ("upload"), moves an installed one by an enable or disable ("toggle"),
- * installs a catalog's or none ("catalog"), or downloads the server's client
- * mods as `mods.zip` or a `.mrpack` ("download").
+ * installs a catalog's or none ("catalog"), searches the catalog, reads a
+ * project or resolves the dependencies ("browse"), or downloads the server's
+ * client mods as `mods.zip` or a `.mrpack` ("download").
  */
-export type PluginJarOperation = "upload" | "toggle" | "catalog" | "download";
+export type PluginJarOperation =
+  "upload" | "toggle" | "catalog" | "browse" | "download";
 
 /**
  * Select the Plugins-tab toast key for a failed operation.
  *
- * `invalid_filename` names the jar's file name (#3988): the user can rename an
- * upload, but not a catalog's file.
+ * `invalid_filename` names the jar's file name: the user can rename an upload,
+ * but not a catalog's file.
  *
  * An enable or disable puts the jar's file at a new name, by a move or, when
- * the working set lacks it, a write from the cache (#4419), and a side change,
- * an install, a catalog install or an update writes it at its name. A file,
- * folder or symlink at that name that is not a copy of the jar refuses each
- * with `destination_exists` (#4680, #4684), except that an update which keeps
- * the plugin's file name replaces any file there, as it is the plugin's own
- * jar, and only a folder, or a symlink that stays inside the server's files,
- * refuses it so (#4679). A file where the content folder should be refuses
- * each the same way. One message names them all. A symlink at the name an enable
- * or a disable takes that points out of the server's files refuses it with
- * `invalid_path` (#4680), which that message names too.
+ * the working set lacks it, a write from the cache, and a side change, an
+ * install, a catalog install or an update writes it at its name. A file, folder
+ * or symlink at that name that is not a copy of the jar refuses each with
+ * `destination_exists`, except that an update which keeps the plugin's file
+ * name replaces any file there, as it is the plugin's own jar, and only a
+ * folder, or a symlink that stays inside the server's files, refuses it so. A
+ * file where the content folder should be refuses each the same way. One
+ * message names them all. A symlink at the name an enable or a disable takes
+ * that points out of the server's files refuses it with `invalid_path`, which
+ * that message names too.
  *
- * The client-mods downloads answer 404 `not_found` alike for a server that is
- * gone and for a caller no longer a member of its community (REQUIREMENTS.md
- * Section 6.4), never for a mod (#5102).
+ * The "browse" routes and the client-mods downloads name no installed plugin.
+ * They answer 404 `not_found` alike for a server that is gone and for a caller no longer a member of its community (REQUIREMENTS.md
+ * Section 6.4), never for a mod.
  */
 export function pluginErrorPresentation(
   error: unknown,
@@ -108,7 +112,10 @@ export function pluginErrorPresentation(
   if (operation === "toggle" && error.reason === "invalid_path") {
     return "plugins.error.inTheWay";
   }
-  if (operation === "download" && error.reason === "not_found") {
+  if (
+    (operation === "browse" || operation === "download") &&
+    error.reason === "not_found"
+  ) {
     return "plugins.error.serverNotFound";
   }
   if (error.reason !== undefined) {
@@ -118,11 +125,13 @@ export function pluginErrorPresentation(
     }
   }
 
+  if (refusedByProxy(error.status, error.reason)) {
+    return "common.uploadRefusedByProxy";
+  }
+
   switch (error.status) {
     case 413:
       return "plugins.error.tooLarge";
-    case 503:
-      return "plugins.error.workerUnavailable";
     default:
       return "plugins.error.generic";
   }

@@ -11,26 +11,25 @@ import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
 import { fieldErrorsFromValidation } from "../api/validationErrors.ts";
 import { useCurrentUser } from "../auth/useCurrentUser.ts";
+import { ActionButton } from "../components/ActionControl.tsx";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
+import { FieldError, fieldErrorProps } from "../components/FieldError.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { PasswordInput } from "../components/PasswordInput.tsx";
 import { ResizableTable } from "../components/ResizableColumns.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import { classifyQueryResult } from "../queryState.ts";
-import { useOffsetParam } from "./urlState.ts";
+import { useLastPageWithRows, useOffsetParam } from "./urlState.ts";
 
 // Platform admin Users page (WEBUI_SPEC.md 6.12 / 2.1): a paginated user table
-// with the full lifecycle an admin owns — deactivate/reactivate, grant/revoke
-// the platform-admin flag, delete (typed-confirm), and create. All routes are
-// the platform-admin `[A]` surface (admin_users.py).
+// with the account lifecycle.
 //
-// Self-action behaviour, surfaced honestly per the API guards (admin_users.py):
-// - deactivate / delete yourself → 409 `self_target` (refused; use the account
-//   page). The row hides those actions for your own account and a stray 409
-//   still surfaces as the mapped message.
-// - revoke your own admin flag → ALLOWED by the API (only the last active admin
-//   is protected). We confirm first, since it locks the operator out of /admin.
+// On your own account the API (admin_users.py):
+// - refuses deactivate and delete with 409 `self_target` (use the account page),
+//   so the row hides them.
+// - allows revoking your own admin flag, unless you are the last active admin.
+//   We confirm first, since it locks you out of /admin.
 
 type AdminUserResponse = components["schemas"]["AdminUserResponse"];
 
@@ -45,9 +44,9 @@ function usersUrl(offset: number): "/api/admin/users" {
   return `/api/admin/users?${params.toString()}` as "/api/admin/users";
 }
 
-// Map an admin-create problem `reason` to the inline message + field. Password
-// policy reasons reuse the register copy (SECURITY.md Section 1 enumerates them,
-// shared with `POST /users`); duplicates/invalid map to their field.
+// Map an admin-create problem `reason` to its message. The password policy's
+// reasons (SECURITY.md Section 1) and the duplicate / invalid ones reuse the
+// register copy.
 const CREATE_REASON_KEY: Record<string, TranslationKey> = {
   too_short: "register.reason.too_short",
   too_long: "register.reason.too_long_for_bcrypt",
@@ -66,8 +65,8 @@ interface CreateFieldErrors {
   username?: string;
   email?: string;
   password?: string;
-  // Fallback for an unmapped reason or a non-problem failure (500/network) so
-  // the dialog never sits silent (#475).
+  // For an unmapped reason or a failure with none (network), so the dialog
+  // never sits silent.
   general?: string;
 }
 
@@ -85,8 +84,7 @@ function createFieldForReason(reason: string): keyof CreateFieldErrors {
   return "password";
 }
 
-// Conflict / not-found reasons the lifecycle routes return (admin_users.py);
-// anything unmapped falls back to the generic message.
+// The lifecycle routes' reasons (admin_users.py) with a message of their own.
 const LIFECYCLE_REASON_KEY: Record<string, TranslationKey> = {
   self_target: "admin.users.error.self_target",
   last_platform_admin: "admin.users.error.last_platform_admin",
@@ -108,27 +106,30 @@ export function AdminUsersPage() {
   const queryClient = useQueryClient();
   const { showToast } = useToast();
   const { data: me } = useCurrentUser();
-  // Page offset lives in `?offset=N` (#514) so Back restores the prior page.
+  // Page offset lives in `?offset=N` so Back restores the prior page.
   const [offset, setOffset] = useOffsetParam();
   const [createOpen, setCreateOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<AdminUserResponse | null>(
     null,
   );
   const [selfRevoke, setSelfRevoke] = useState(false);
-  // The user whose lifecycle mutation is in flight; its row's actions are
-  // disabled until it settles so a second click can't double-fire (#475).
-  const [pendingUserId, setPendingUserId] = useState<string | null>(null);
+  // The users whose lifecycle mutation is in flight; each one's row actions are
+  // disabled until it settles so a second click can't double-fire.
+  const [pendingUserIds, setPendingUserIds] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
 
   const usersQuery = useQuery({
     queryKey: ["users", "list", offset],
     queryFn: ({ signal }) => api.get(usersUrl(offset), { signal }),
     placeholderData: keepPreviousData,
   });
+  useLastPageWithRows(usersQuery, PAGE_SIZE, [offset, setOffset]);
   const usersState = classifyQueryResult(usersQuery);
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ["users", "list"] });
-    // The current-user cache changes when an admin revokes their own flag.
+    // Revoking your own flag changes the current user.
     queryClient.invalidateQueries({ queryKey: ["users", "me"] });
   };
 
@@ -137,10 +138,10 @@ export function AdminUsersPage() {
     action: () => Promise<unknown>,
     successKey: TranslationKey,
   ) => {
-    if (pendingUserId !== null) {
+    if (pendingUserIds.has(userId)) {
       return;
     }
-    setPendingUserId(userId);
+    setPendingUserIds((ids) => new Set(ids).add(userId));
     try {
       await action();
       showToast(t(successKey), "success");
@@ -148,7 +149,7 @@ export function AdminUsersPage() {
     } catch (err) {
       showToast(lifecycleErrorMessage(err), "error");
     } finally {
-      setPendingUserId(null);
+      setPendingUserIds((ids) => new Set([...ids].filter((i) => i !== userId)));
     }
   };
 
@@ -181,8 +182,7 @@ export function AdminUsersPage() {
   };
 
   const onToggleAdmin = (user: AdminUserResponse) => {
-    // Revoking your own flag is permitted by the API but locks you out of the
-    // admin area, so gate it behind a confirm.
+    // The API permits this, but it locks you out of the admin area.
     if (user.is_platform_admin && user.id === me?.id) {
       setSelfRevoke(true);
       return;
@@ -234,9 +234,8 @@ export function AdminUsersPage() {
         <p className="sub" role="status">
           {t("admin.users.loading")}
         </p>
-      ) : /* Error only when there is nothing to show (initial load failed).
-           A failed background refetch retains `data`, so the cached page
-           keeps rendering through transient API blips (#1805). */
+      ) : /* Error only when there is nothing to show: a failed background
+           refetch keeps `data`, so the cached page keeps rendering. */
       usersState.kind === "error" ? (
         <p className="field-error" role="alert">
           {t("admin.users.loadError")}
@@ -262,7 +261,7 @@ export function AdminUsersPage() {
                   key={user.id}
                   user={user}
                   isSelf={user.id === me?.id}
-                  pending={pendingUserId === user.id}
+                  pending={pendingUserIds.has(user.id)}
                   onToggleActive={() => setActive(user, !user.active)}
                   onToggleAdmin={() => onToggleAdmin(user)}
                   onDelete={() => setDeleteTarget(user)}
@@ -274,14 +273,14 @@ export function AdminUsersPage() {
       )}
 
       <div className="users-paging">
-        <button
+        <ActionButton
           type="button"
           className="btn sm ghost"
           disabled={offset === 0 || usersQuery.isFetching}
           onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
         >
           {t("admin.users.prev")}
-        </button>
+        </ActionButton>
         <span className="sub">
           {t("admin.users.range", {
             from: rangeFrom,
@@ -289,25 +288,25 @@ export function AdminUsersPage() {
             total,
           })}
         </span>
-        <button
+        <ActionButton
           type="button"
           className="btn sm ghost"
           disabled={!hasNext || usersQuery.isFetching}
           onClick={() => setOffset(offset + PAGE_SIZE)}
         >
           {t("admin.users.next")}
-        </button>
+        </ActionButton>
       </div>
 
-      <CreateUserDialog
-        open={createOpen}
-        onClose={() => setCreateOpen(false)}
-        onCreated={() => {
-          setCreateOpen(false);
-          showToast(t("admin.users.created"), "success");
-          invalidate();
-        }}
-      />
+      {createOpen && (
+        <CreateUserDialog
+          onClose={() => setCreateOpen(false)}
+          onCreated={() => {
+            showToast(t("admin.users.created"), "success");
+            invalidate();
+          }}
+        />
+      )}
 
       <ConfirmDialog
         open={deleteTarget !== null}
@@ -396,7 +395,7 @@ function UserRow({
       </td>
       <td className="num">{new Date(user.created_at).toLocaleDateString()}</td>
       <td className="row-actions">
-        <button
+        <ActionButton
           type="button"
           className="btn sm"
           disabled={pending}
@@ -405,12 +404,12 @@ function UserRow({
           {user.is_platform_admin
             ? t("admin.users.revokeAdmin")
             : t("admin.users.makeAdmin")}
-        </button>
-        {/* Deactivate/delete of your own account are 409 self_target on the API;
-            hide them for your own row (reactivate is unreachable for self). */}
+        </ActionButton>
+        {/* The API refuses these for your own account (409 self_target); a
+            signed-in account is active, so it has no reactivate either. */}
         {isSelf ? null : (
           <>
-            <button
+            <ActionButton
               type="button"
               className="btn sm"
               disabled={pending}
@@ -419,15 +418,15 @@ function UserRow({
               {user.active
                 ? t("admin.users.deactivate")
                 : t("admin.users.reactivate")}
-            </button>
-            <button
+            </ActionButton>
+            <ActionButton
               type="button"
               className="btn sm danger"
               disabled={pending}
               onClick={onDelete}
             >
               {t("admin.users.delete")}
-            </button>
+            </ActionButton>
           </>
         )}
       </td>
@@ -435,13 +434,14 @@ function UserRow({
   );
 }
 
+// Mounted for one opening: its state starts empty, and an answer that comes after
+// it is closed leaves the dialog opened next alone.
 function CreateUserDialog({
-  open,
   onClose,
   onCreated,
 }: {
-  open: boolean;
   onClose: () => void;
+  /** The user was created, whether or not this dialog is still open. */
   onCreated: () => void;
 }) {
   const [username, setUsername] = useState("");
@@ -449,32 +449,21 @@ function CreateUserDialog({
   const [password, setPassword] = useState("");
   const [errors, setErrors] = useState<CreateFieldErrors>({});
 
-  const reset = () => {
-    setUsername("");
-    setEmail("");
-    setPassword("");
-    setErrors({});
-  };
-
   const mutation = useMutation({
     mutationFn: () =>
       api.post("/api/admin/users", {
         body: JSON.stringify({ username, email, password }),
       }),
-    onSuccess: () => {
-      reset();
-      onCreated();
-    },
+    onSuccess: onCreated,
     onError: (err) => {
-      // Map a problem `reason` to its inline field. A structural 422
-      // `validation_error` arrives for what onSubmit does not check: a
-      // username over 64 characters, an email over 254 or a password over 1024
-      // (the request's max_length), or a NUL or lone surrogate in any field
-      // (#4520). Its entries go under their fields, worded by validator type
-      // (an over-length value as too long, a NUL or lone surrogate as invalid;
-      // #4727). One that names none of these fields, an unmapped reason, and
-      // a non-problem failure (500/network) fall back to a generic inline error
-      // so the dialog never sits silent.
+      // A structural 422 `validation_error` arrives for what onSubmit does not
+      // check: a username over 64 characters, an email over 254 or a password
+      // over 1024 (the request's max_length), or a NUL or lone surrogate in any
+      // field. Its entries go under their fields, worded by validator type (an
+      // over-length value as too long, a NUL or lone surrogate as invalid). One
+      // that names none of these fields, an unmapped reason, and a failure with
+      // none fall back to a generic inline error so the dialog never sits
+      // silent.
       if (err instanceof ApiError && err.reason !== undefined) {
         const key = CREATE_REASON_KEY[err.reason];
         if (key !== undefined) {
@@ -496,12 +485,6 @@ function CreateUserDialog({
     },
   });
 
-  const close = () => {
-    reset();
-    mutation.reset();
-    onClose();
-  };
-
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
     // The API refuses an empty field; it trims the username and email first.
@@ -520,17 +503,18 @@ function CreateUserDialog({
       return;
     }
     setErrors({});
-    mutation.mutate();
+    // Called only while this dialog is open.
+    mutation.mutate(undefined, { onSuccess: onClose });
   };
 
   return (
     <Modal
-      open={open}
+      open
       title={t("admin.users.createTitle")}
-      onClose={close}
+      onClose={onClose}
       footer={
         <>
-          <button type="button" className="btn ghost" onClick={close}>
+          <button type="button" className="btn ghost" onClick={onClose}>
             {t("common.cancel")}
           </button>
           <button
@@ -563,11 +547,18 @@ function CreateUserDialog({
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             required
+            {...fieldErrorProps(
+              errors.username !== undefined && "admin-create-username-error",
+            )}
           />
           {errors.username !== undefined ? (
-            <div className="error" role="alert">
+            <FieldError
+              id="admin-create-username-error"
+              as="div"
+              className="error"
+            >
               {errors.username}
-            </div>
+            </FieldError>
           ) : null}
         </div>
         <div className="field">
@@ -581,11 +572,18 @@ function CreateUserDialog({
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             required
+            {...fieldErrorProps(
+              errors.email !== undefined && "admin-create-email-error",
+            )}
           />
           {errors.email !== undefined ? (
-            <div className="error" role="alert">
+            <FieldError
+              id="admin-create-email-error"
+              as="div"
+              className="error"
+            >
               {errors.email}
-            </div>
+            </FieldError>
           ) : null}
         </div>
         <div className="field">
@@ -599,12 +597,19 @@ function CreateUserDialog({
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
+            {...fieldErrorProps(
+              errors.password !== undefined && "admin-create-password-error",
+            )}
           />
           <div className="hint">{t("admin.users.passwordHint")}</div>
           {errors.password !== undefined ? (
-            <div className="error" role="alert">
+            <FieldError
+              id="admin-create-password-error"
+              as="div"
+              className="error"
+            >
               {errors.password}
-            </div>
+            </FieldError>
           ) : null}
         </div>
       </form>

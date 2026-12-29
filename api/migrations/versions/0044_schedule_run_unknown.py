@@ -1,23 +1,13 @@
 """schedule_run: widen ``ck_schedule_run_outcome`` to ``unknown``
 
-Issue #3660 adds a fourth ``ScheduleRunOutcome`` value, ``unknown``, for a
-scheduled action the Worker did not answer in time. Such an action may still have
-run, so recording it as ``failure`` was wrong. The live CHECK must admit the new
-value or the runner's write would violate ``ck_schedule_run_outcome``. This
-migration recreates the CHECK with the four values the model now renders.
+Recreates the ``outcome`` CHECK of 0029 with ``unknown`` added, for an action that the
+Worker did not confirm and that may still have run.
 
-No backfill: a ``failure`` row written before this change may have been a timeout
-or a refusal, and its ``detail`` (``worker unavailable``) does not tell them apart,
-so existing rows stay as they are.
+No backfill: the ``detail`` of an existing ``failure`` row does not tell a timeout
+from a refusal.
 
-The constraint keeps the SAME explicit ``ck_schedule_run_outcome`` name (pinned on
-the model), so an Alembic autogenerate sees no rename. Recreating a CHECK is a drop
-+ add: the new clause matches the model's rendering exactly (``IN`` list in model
-order, single-quoted values).
-
-Downgrade restores the 0029 three-value CHECK. Any ``unknown`` rows present at
-downgrade would violate that narrower CHECK, so the downgrade first remaps them to
-``failure``, which is what the runner recorded for the same run before this change.
+Downgrade restores the three-value CHECK, which an ``unknown`` row would violate, so
+it first sets those rows to ``failure``.
 
 Revision ID: 0044_schedule_run_unknown
 Revises: 0043_worker_drain
@@ -46,8 +36,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # Remap rows that only the widened CHECK admits before re-narrowing it, so the
-    # ALTER never rejects data that was valid at head.
     op.execute("UPDATE schedule_run SET outcome = 'failure' WHERE outcome = 'unknown'")
     op.drop_constraint(_CONSTRAINT, "schedule_run", type_="check")
     op.create_check_constraint(_CONSTRAINT, "schedule_run", _OLD_CHECK)

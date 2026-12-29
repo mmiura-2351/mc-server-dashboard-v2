@@ -226,7 +226,9 @@ from mc_server_dashboard_api.servers.api import schedules as server_schedules
 from mc_server_dashboard_api.servers.api import servers
 from mc_server_dashboard_api.servers.application.backups import (
     CreateBackup,
+    FinishInterruptedRestores,
     PruneScheduledBackups,
+    RestoreBackup,
     RetentionPrunes,
 )
 from mc_server_dashboard_api.servers.application.bedrock_sweep import (
@@ -245,6 +247,9 @@ from mc_server_dashboard_api.servers.application.lifecycle import (
 from mc_server_dashboard_api.servers.application.nothing_held import NothingHeld
 from mc_server_dashboard_api.servers.application.plugin_cache_gc import (
     RunPluginCacheGc,
+)
+from mc_server_dashboard_api.servers.application.plugin_facts import (
+    PluginFactsRefresh,
 )
 from mc_server_dashboard_api.servers.application.reconciler import RunReconcilerTick
 from mc_server_dashboard_api.servers.application.resource_pack_gc import (
@@ -291,6 +296,12 @@ from mc_server_dashboard_api.servers.domain.errors import (
 )
 from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.store_capacity import StoreCapacity
+from mc_server_dashboard_api.servers.domain.value_objects import (
+    CommunityId as ServersCommunityId,
+)
+from mc_server_dashboard_api.servers.domain.value_objects import (
+    ServerId as ServersServerId,
+)
 from mc_server_dashboard_api.storage.adapters.capacity import (
     SeaweedVolumeCapacityProbe,
     StatvfsCapacityProbe,
@@ -317,6 +328,7 @@ from mc_server_dashboard_api.versions.adapters.forge import ForgeCatalog
 from mc_server_dashboard_api.versions.adapters.http_fetcher import HttpxJsonFetcher
 from mc_server_dashboard_api.versions.adapters.http_jar_fetcher import HttpxJarFetcher
 from mc_server_dashboard_api.versions.adapters.jar_gc_loop import run_jar_gc_loop
+from mc_server_dashboard_api.versions.adapters.neoforge import NeoForgeCatalog
 from mc_server_dashboard_api.versions.adapters.paper import PaperCatalog
 from mc_server_dashboard_api.versions.adapters.retry_cache import RetryCachingFetcher
 from mc_server_dashboard_api.versions.adapters.server_jar_references import (
@@ -506,12 +518,14 @@ def _build_plugin_cache_store(
 # manifest (the listing), and an all-types refresh clears the whole cache. Forge is
 # the same shape: the prefix targets the maven-metadata listing host; the
 # promotions feed (files.minecraftforge.net) and the per-build .sha1 are cleared by
-# an all-types refresh.
+# an all-types refresh. NeoForge's listing and its .sha256 sidecars share one host,
+# so its prefix covers both.
 _CATALOG_SOURCE_PREFIXES: dict[CatalogServerType, str] = {
     CatalogServerType.VANILLA: "https://launchermeta.mojang.com",
     CatalogServerType.PAPER: "https://fill.papermc.io",
     CatalogServerType.FABRIC: "https://meta.fabricmc.net",
     CatalogServerType.FORGE: "https://maven.minecraftforge.net",
+    CatalogServerType.NEOFORGE: "https://maven.neoforged.net",
 }
 
 
@@ -520,11 +534,11 @@ def _build_version_catalog() -> tuple[VersionCatalog, RetryCachingFetcher]:
 
     One httpx2 fetcher wrapped in the retry + in-process TTL cache
     (FR-VER-2), shared by the vanilla (Mojang), Paper (PaperMC), Fabric
-    (meta.fabricmc.net), and Forge (Forge Maven) catalogs so the last-good
-    manifest cache is process-wide and serves through a transient source outage. A
-    jittered, asyncio-backed backoff spaces retries. The fetcher is returned
-    alongside the catalog so the manual refresh can invalidate its cache
-    and the lifespan can end its background refreshes.
+    (meta.fabricmc.net), Forge (Forge Maven) and NeoForge (NeoForge Maven)
+    catalogs so the last-good manifest cache is process-wide and serves through a
+    transient source outage. A jittered, asyncio-backed backoff spaces retries. The
+    fetcher is returned alongside the catalog so the manual refresh can invalidate its
+    cache and the lifespan can end its background refreshes.
     """
 
     fetcher = RetryCachingFetcher(
@@ -538,6 +552,7 @@ def _build_version_catalog() -> tuple[VersionCatalog, RetryCachingFetcher]:
             CatalogServerType.PAPER: PaperCatalog(fetcher=fetcher),
             CatalogServerType.FABRIC: FabricCatalog(fetcher=fetcher),
             CatalogServerType.FORGE: ForgeCatalog(fetcher=fetcher),
+            CatalogServerType.NEOFORGE: NeoForgeCatalog(fetcher=fetcher),
         }
     )
     return catalog, fetcher
@@ -839,6 +854,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # shutdown below.
         retention_prunes = RetentionPrunes()
         app.state.retention_prunes = retention_prunes
+        # The pass that reads plugin manifests again, cancelled at shutdown below.
+        plugin_facts = PluginFactsRefresh(
+            uow=ServersUnitOfWork(create_session_factory(engine)),
+            file_store=StorageFileStoreAdapter(storage=storage),
+            cache=plugin_cache_store,
+        )
+        app.state.plugin_facts = plugin_facts
         app.state.resource_pack_store = resource_pack_store
         app.state.plugin_cache_store = plugin_cache_store
         app.state.version_catalog = version_catalog
@@ -913,9 +935,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "sweep loop runs it again"
             )
         # Bedrock gate-flip sweep: when the Bedrock deployment
-        # gate is on, allocate bedrock_port for every server that already has
-        # an installed, enabled Geyser but no port (installed while the gate
+        # gate is on, allocate bedrock_port for every server that already
+        # loads a Geyser but has no port (it got the Geyser while the gate
         # was off). Idempotent and runs once at startup.
+        bedrock_range: PortRange | None = None
         if settings.relay.enabled and settings.relay.bedrock_enabled:
             bedrock_range = PortRange(
                 start=settings.ports.bedrock_range_start,
@@ -927,6 +950,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 port_range=bedrock_range,
                 clock=ServersSystemClock(),
             )()
+
+        # Finishes the steps of a restore a killed API left, for each use on a unit of
+        # work of its own: the pass below, and a start of a server the pass has not
+        # finished.
+        async def finish_restore(
+            community_id: ServersCommunityId, server_id: ServersServerId
+        ) -> None:
+            await RestoreBackup(
+                uow=ServersUnitOfWork(create_session_factory(engine)),
+                backup_store=StorageBackupStoreAdapter(storage=storage),
+                lifecycle_lock=PgLifecycleLock(engine=engine),
+                file_store=StorageFileStoreAdapter(storage=storage),
+                cache=plugin_cache_store,
+                clock=ServersSystemClock(),
+                bedrock_port_range=bedrock_range,
+                public_base_url=settings.server.public_base_url or "",
+                facts=plugin_facts,
+            ).finish(community_id, server_id)
+
+        # Beside the API's work, not before it: a large plugin set takes a while to
+        # read, and a start of a server whose steps are still owed runs them itself.
+        # The plugin rows whose manifest facts an older parser read come after them.
+        async def finish_restores() -> None:
+            await FinishInterruptedRestores(
+                uow=ServersUnitOfWork(create_session_factory(engine)),
+                finish=finish_restore,
+            )()
+            plugin_facts.start()
+
+        finish_restores_task = asyncio.create_task(finish_restores())
         # Drain intent outlives an API restart: seed the registry
         # with the persisted drained set before the gRPC server below can accept
         # a registration, so a drained Worker re-registers DRAINING. Workers
@@ -1011,8 +1064,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # registration and its own tunnel-token table with the RelayService
         # servicer registered below (only when relay.enabled). Constructed
         # unconditionally here -- cheap, in-memory, and harmless when the relay
-        # is off, since a server never carries a bedrock_port unless the relay
-        # Bedrock gate was on at allocation time -- so the sink
+        # is off, since the syncer opens no tunnel then -- so the sink
         # can dispatch OpenBedrockTunnel/CloseBedrockTunnel regardless of
         # construction order relative to the relay.enabled block.
         relay_registration = RelayRegistration()
@@ -1032,6 +1084,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             relay_registration=relay_registration,
             bedrock_tunnel_table=bedrock_tunnel_table,
             bedrock_tunnel_port=settings.relay.bedrock_tunnel_port,
+            bedrock_enabled=settings.relay.enabled and settings.relay.bedrock_enabled,
         )
         app.state.bedrock_tunnel_sync = bedrock_tunnel_syncer
         # Process-wide in-process real-time event bus (FR-MON-1..4): the gRPC
@@ -1294,8 +1347,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 restart_timeout_seconds=settings.control.restart_timeout_seconds,
             )
 
+            # Invalidate the stale observed-state cache before the reconciler's
+            # first tick, run from inside the loop as its first
+            # action. A full-stack restart kills the API before it
+            # can observe a worker's heartbeat lapse, so an assigned, in-flight
+            # row can persist as observed=running with no live instance — which
+            # the reconciler reads as converged. Marking such rows
+            # observed=unknown (assignment kept) lets the reconciler converge
+            # truthfully once workers re-report. The loop gates ticking on this
+            # reset succeeding and retries it on failure, so a DB that is briefly
+            # unreachable at startup does not crash the boot.
+            # The schedule runner reads when it ran.
+            reconciler_reset = ResetUnverifiableObservedStates(
+                uow=ServersUnitOfWork(create_session_factory(engine), real_time_events),
+                clock=ServersSystemClock(),
+            )
+
             def _make_schedule_execute() -> ExecuteScheduleAction:
                 return ExecuteScheduleAction(
+                    startup_reset_at=lambda: reconciler_reset.reset_at,
+                    seen_running=lambda server_id: real_time_events.has_run(
+                        str(server_id.value)
+                    ),
                     uow=ServersUnitOfWork(create_session_factory(engine)),
                     send_command=SendServerCommand(
                         uow=ServersUnitOfWork(create_session_factory(engine)),
@@ -1333,6 +1406,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                             )
                         ),
                         max_memory_limit_mb=settings.memory_limit.max_mb,
+                        finish_restore=finish_restore,
                     ),
                     stop_server=StopServer(
                         uow=ServersUnitOfWork(
@@ -1403,9 +1477,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 ),
                 notifier=RealTimeEventsNotifier(real_time_events),
                 clock=ServersSystemClock(),
-                # A backup on a server a stop still holds waits at most the
-                # reconciler's grace, which outlasts the stop's own final
-                # snapshot, then is recorded as skipped.
+                # A backup on a server a stop still holds, or an action on one that
+                # has not run since the API started, waits at most the reconciler's
+                # grace, which outlasts the stop's own final snapshot, then is
+                # recorded as skipped.
                 deferral_bound=dt.timedelta(seconds=settings.reconciler.grace_seconds),
                 # A due warning stays sendable for at least one full tick, so a
                 # coarse loop cannot let a whole send window fall between wakes.
@@ -1424,7 +1499,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                             create_session_factory(engine), clock=AuditSystemClock()
                         )
                     ),
-                    clock=ServersSystemClock(),
                     lifecycle_lock=PgLifecycleLock(engine=engine),
                 ),
             )
@@ -1492,6 +1566,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         )
                     ),
                     max_memory_limit_mb=settings.memory_limit.max_mb,
+                    finish_restore=finish_restore,
                 ),
                 make_stop_server=lambda: StopServer(
                     uow=ServersUnitOfWork(
@@ -1530,20 +1605,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 backoff_base_seconds=settings.reconciler.backoff_base_seconds,
                 backoff_max_seconds=settings.reconciler.backoff_max_seconds,
                 listener_started_at=listener_started_at,
-            )
-            # Invalidate the stale observed-state cache before the reconciler's
-            # first tick, run from inside the loop as its first
-            # action. A full-stack restart kills the API before it
-            # can observe a worker's heartbeat lapse, so an assigned, in-flight
-            # row can persist as observed=running with no live instance — which
-            # the reconciler reads as converged. Marking such rows
-            # observed=unknown (assignment kept) lets the reconciler converge
-            # truthfully once workers re-report. The loop gates ticking on this
-            # reset succeeding and retries it on failure, so a DB that is briefly
-            # unreachable at startup does not crash the boot.
-            reconciler_reset = ResetUnverifiableObservedStates(
-                uow=ServersUnitOfWork(create_session_factory(engine), real_time_events),
-                clock=ServersSystemClock(),
             )
             # Surface NULL-game_port rows on startup: such
             # rows predate port tracking and are invisible to port
@@ -1679,6 +1740,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # they read are torn down below.
             if metrics_listener is not None:
                 await metrics_listener.stop()
+            finish_restores_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await finish_restores_task
             prune_attempts_task.cancel()
             with suppress(asyncio.CancelledError):
                 await prune_attempts_task
@@ -1720,6 +1784,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # A policy write's prune still running is cancelled, not drained:
             # the next run deletes what it left.
             await retention_prunes.aclose()
+            await plugin_facts.aclose()
             if grpc_server is not None:
                 await grpc_server.stop(grace=None)
                 # Drop the stopped server: grpc.aio keeps its
