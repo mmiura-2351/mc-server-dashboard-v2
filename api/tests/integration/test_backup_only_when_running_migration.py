@@ -1,11 +1,10 @@
-"""Round-trip for the 0037 backup ``only_when_running`` migration (issue #2236).
+"""Round-trip for the 0037 backup ``only_when_running`` migration.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
 skipped otherwise (TESTING.md Section 5). Verifies that:
 
-- every existing ``backup`` schedule gets ``only_when_running: true`` merged
-  into its payload on upgrade (owner decision: existing rows take the new
-  default), while non-backup payloads are untouched;
+- every existing ``backup`` schedule gets ``only_when_running: true`` merged into its
+  payload on upgrade, the default of a new one, while non-backup payloads are untouched;
 - the ``ck_schedule_backup_only_when_running`` CHECK then holds the flag to
   backup rows: a backup row must carry a boolean, any other row must not carry
   the key at all;

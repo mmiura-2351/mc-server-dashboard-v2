@@ -1,4 +1,4 @@
-"""The OpenAPI schema and docs pages are switchable, off by default (issue #2568).
+"""The OpenAPI schema and docs pages are switchable, off by default.
 
 ``cloudflared`` forwards the whole public hostname to ``api:8000``, so every route
 on the HTTP port is on the internet (SECURITY.md Section 5). The schema and the
@@ -66,10 +66,8 @@ def test_docs_surface_is_mounted_when_enabled(
 
 
 def test_compose_forwards_docs_enabled_with_the_code_default() -> None:
-    """The operator knob reaches the container, defaulted to the code default.
-
-    Unforwarded, ``MCD_API_DOCS__ENABLED=true`` in ``.env`` would be silently
-    inert on the only way this project is deployed (the issue #2794 class).
+    """Unforwarded, ``MCD_API_DOCS__ENABLED=true`` in ``.env`` would be silently
+    inert under Compose.
     """
 
     default = str(DocsSettings().enabled).lower()

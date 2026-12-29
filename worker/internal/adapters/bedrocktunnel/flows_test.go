@@ -327,7 +327,6 @@ func TestFlowRegistryReadPumpErrorEvictsFlowAndRedials(t *testing.T) {
 	r := newFlowRegistry(dialUDP, geyser.addr(), sender, discardLogger(), "s1")
 	defer r.closeAll()
 
-	// First forward: dials socket #1, starts readPump.
 	if err := r.forward(context.Background(), 1, []byte("a")); err != nil {
 		t.Fatalf("forward(1): %v", err)
 	}
@@ -342,7 +341,6 @@ func TestFlowRegistryReadPumpErrorEvictsFlowAndRedials(t *testing.T) {
 	r.mu.Unlock()
 	_ = fs.conn.Close()
 
-	// readPump should self-evict: byID[1] disappears.
 	waitFor(t, func() bool {
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -350,7 +348,6 @@ func TestFlowRegistryReadPumpErrorEvictsFlowAndRedials(t *testing.T) {
 		return !ok
 	})
 
-	// A second forward redials a fresh socket.
 	if err := r.forward(context.Background(), 1, []byte("b")); err != nil {
 		t.Fatalf("forward(1) after eviction: %v", err)
 	}
@@ -358,7 +355,6 @@ func TestFlowRegistryReadPumpErrorEvictsFlowAndRedials(t *testing.T) {
 		t.Fatalf("dials = %d after re-forward, want 2", dials.Load())
 	}
 
-	// The new pump echoes back.
 	frames := sender.waitSent(t, 2)
 	last := frames[len(frames)-1]
 	id := binary.BigEndian.Uint32(last[:flowIDSize])
@@ -374,7 +370,6 @@ func TestFlowRegistryReadPumpErrorEvictsFlowAndRedials(t *testing.T) {
 // readPump does NOT evict a replacement flow that was inserted for the same
 // id after the original was already removed (pointer-identity guard).
 func TestFlowRegistryReadPumpErrorDoesNotEvictReplacementFlow(t *testing.T) {
-	// Build a registry; we won't use forward -- we drive readPump manually.
 	sender := &fakeSender{}
 	dialUDP := func(context.Context, string) (net.Conn, error) {
 		return nil, errors.New("unused")

@@ -94,7 +94,7 @@ async def test_crash_before_flip_keeps_old_snapshot_live(
     await _assert_current_resolves_complete(tmp_path, community, server, [OLD])
 
 
-# 10 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 10 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(10 * 10 + 30)
 @pytest.mark.parametrize("phase", _AFTER_FLIP)
 async def test_crash_after_flip_keeps_new_snapshot_live(
@@ -113,7 +113,7 @@ async def test_crash_after_flip_keeps_new_snapshot_live(
     await _assert_current_resolves_complete(tmp_path, community, server, [NEW])
 
 
-# 10 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 10 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(10 * 10 + 30)
 @pytest.mark.parametrize("phase", _BEFORE_FLIP + _AFTER_FLIP)
 async def test_sweep_reclaims_orphan_after_crash_idempotently(
@@ -193,13 +193,13 @@ def _prune_server_root(
     )
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 async def test_prune_retry_after_crash_keeps_final_and_finishes_gc(
     tmp_path: Path,
 ) -> None:
-    # Crash-retry regression (#777): the prune unlinks the ``current`` symlink the
-    # instant final.tar.gz is durable, so a crash AFTER the unlink but before the
+    # Crash-retry: the prune unlinks the ``current`` symlink once
+    # final.tar.gz is durable, so a crash AFTER the unlink but before the
     # tree GC leaves: final present + no current symlink + a leftover snapshots/
     # tree. The retried DeleteServer must finish the GC WITHOUT re-packing, so it
     # never overwrites the good final.tar.gz with a partial pack from the leftover.
@@ -226,7 +226,7 @@ async def test_prune_retry_after_crash_keeps_final_and_finishes_gc(
     leaked_tmp = server_root / ".final.deadbeef.tmp"
     leaked_tmp.write_bytes(b"junk")
     # The spool is left young: a retry within the hour must still reclaim it, as no
-    # live prune can own it while this prune holds the server lock (issue #3718).
+    # live prune can own it while this prune holds the server lock.
 
     # The retry takes the no-current branch: GC completes, the leaked tmp is swept,
     # final is byte-for-byte untouched (no partial re-pack), nothing republished.
@@ -239,16 +239,15 @@ async def test_prune_retry_after_crash_keeps_final_and_finishes_gc(
     assert not list(server_root.glob(".final.*.tmp"))
 
 
-# 10 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 10 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(10 * 10 + 30)
 async def test_prune_reclaims_young_crash_left_final_spool_while_packing(
     tmp_path: Path,
 ) -> None:
-    # Issue #3718: a crash mid-pack leaves a ``.final.*.tmp`` and keeps ``current``,
-    # so the retried DeleteServer packs again. The leftover is younger than the
-    # sweep age threshold, yet no live prune can own it while this one holds the
-    # server lock, so it must go; nothing else would ever reclaim it once the
-    # server is deleted.
+    # A crash mid-pack leaves a ``.final.*.tmp`` and keeps ``current``, so the
+    # retried DeleteServer packs again. The leftover is young, yet no live prune
+    # can own it while this one holds the server lock, so it must go; nothing
+    # else would ever reclaim it once the server is deleted.
     storage = FsStorage(tmp_path)
     community, server = new_scope()
     handle = await storage.begin_snapshot(community, server)
@@ -264,12 +263,12 @@ async def test_prune_reclaims_young_crash_left_final_spool_while_packing(
     assert read_tar((server_root / "final.tar.gz").read_bytes()) == NEW
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 async def test_prune_never_removes_a_live_prunes_spool(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Issue #3718: the prune reclaims ``.final.*.tmp`` spools without an age guard,
+    # The prune reclaims ``.final.*.tmp`` spools without an age guard,
     # so it must never reach one a prune is still filling: neither its own nor a
     # concurrent prune's. The first prune is held mid-pack while a second prune of
     # the same server is started; the first's spool must survive until it is
@@ -338,12 +337,12 @@ async def test_prune_never_removes_a_live_prunes_spool(
     assert not list(server_root.glob(".final.*.tmp"))
 
 
-# 10 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 10 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(10 * 10 + 30)
 async def test_prune_fsyncs_final_before_unlinking_current(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Durability ordering (#777 review): final.tar.gz must be made durable BEFORE the
+    # Durability ordering: final.tar.gz must be made durable BEFORE the
     # ``current`` symlink is unlinked, or a power cut could commit the unlink/GC while
     # the tar's data blocks were never flushed, destroying the only re-packable source
     # and leaving a torn final. A torn-final power-loss is not reproducible in-process,
@@ -351,7 +350,7 @@ async def test_prune_fsyncs_final_before_unlinking_current(
     # fsync are issued before the ``current`` symlink is removed. We classify each
     # fsync by the fd's type (``stat.S_ISDIR`` over ``os.fstat``) so a reorder that
     # moved the *directory* fsync after the unlink is caught — a bare "some fsync
-    # precedes the unlink" check would still pass on the tmp-tar fsync alone (#837).
+    # precedes the unlink" check would still pass on the tmp-tar fsync alone.
     import os
     import stat as stat_module
 
@@ -393,10 +392,10 @@ async def test_prune_fsyncs_final_before_unlinking_current(
     assert "fsync-dir" in events and events.index("fsync-dir") < unlink_at
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 async def test_prune_advances_generation_marker(tmp_path: Path) -> None:
-    # Issue #3434: the prune advances the generation instead of dropping its marker,
+    # The prune advances the generation instead of dropping its marker,
     # so a row that survives a failed delete commit never reads a lower generation
     # than a Worker may hold. The working-set tree still goes, and with ``current``
     # gone the publisher claim is dropped (no Worker produced the pruned store).
@@ -420,7 +419,7 @@ async def test_prune_advances_generation_marker(tmp_path: Path) -> None:
 async def test_create_backup_fsyncs_archive_before_rename(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Single-file write discipline (#837): create_backup_from_current must pack into a
+    # Single-file write discipline: create_backup_from_current must pack into a
     # temp sibling, fsync the tar's data blocks, THEN rename it into ``<key>.tar.gz``,
     # then fsync the directory — so a power cut never leaves a torn archive listed as a
     # normal backup. A torn-archive power-loss is not reproducible in-process, so we
@@ -473,11 +472,11 @@ async def test_create_backup_fsyncs_archive_before_rename(
 async def test_put_backup_fsyncs_dir_after_rename(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Durability gap (issue #859): put_backup fsynced the archive data and renamed it
-    # into place but never fsynced backups/ — a power cut after the rename but before
-    # the directory flush could lose the rename (the listable backup entry disappears
-    # after recovery). Assert the ordering: the archive data (file) fsync precedes the
-    # rename, and the directory fsync follows it.
+    # put_backup must fsync backups/ after renaming the archive into place: a power
+    # cut after the rename but before the directory flush could lose the rename
+    # (the listable backup entry disappears after recovery). Assert the ordering:
+    # the archive data (file) fsync precedes the rename, and the directory fsync
+    # follows it.
     import os
     import stat as stat_module
 
@@ -528,16 +527,15 @@ async def test_put_backup_fsyncs_dir_after_rename(
     assert "rename-archive" in events
     rename_at = events.index("rename-archive")
     # The archive data (file) fsync precedes the rename; the backups/ dir fsync
-    # follows it — both required for a durable, listable backup (issue #859).
+    # follows it — both required for a durable, listable backup.
     assert "fsync-file" in events and events.index("fsync-file") < rename_at
     assert "fsync-dir" in events and events.index("fsync-dir") > rename_at
 
 
 async def test_sweep_removes_stale_backup_tmp(tmp_path: Path) -> None:
-    # Spool hygiene (issue #859): a crash mid-pack (create_backup_from_current) or
-    # mid-upload (put_backup) leaks a ``.backup.*.tmp`` in backups/ forever because
-    # sweep() did not cover it. After the fix, sweep() removes it once it is older
-    # than the age threshold (issue #903).
+    # A crash mid-pack (create_backup_from_current) or mid-upload (put_backup)
+    # leaves a ``.backup.*.tmp`` in backups/. sweep() removes it once it is older
+    # than the age threshold.
     import os
     import time
 
@@ -565,9 +563,9 @@ async def test_sweep_removes_stale_backup_tmp(tmp_path: Path) -> None:
 
 
 async def test_sweep_spares_young_backup_tmp(tmp_path: Path) -> None:
-    # Age threshold (issue #903): a ``.backup.*.tmp`` younger than the threshold may
-    # belong to a live write still filling it, so the sweep must leave it alone. This
-    # keeps the spool sweep safe now that it also runs on an interval (issue #2252).
+    # A ``.backup.*.tmp`` younger than the age threshold may belong to a live write
+    # still filling it, so the sweep, which also runs on an interval, must leave it
+    # alone.
     storage = FsStorage(tmp_path)
     community, server = new_scope()
     handle = await storage.begin_snapshot(community, server)
@@ -588,11 +586,11 @@ async def test_sweep_spares_young_backup_tmp(tmp_path: Path) -> None:
 async def test_commit_snapshot_fsyncs_staged_data_before_flip(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Durability ordering (issue #1943): _publish_and_bump must fsync the staged
+    # Durability ordering: _publish_and_bump must fsync the staged
     # tree's file data BEFORE the symlink flip. Otherwise a power cut after commit
     # but before writeback leaves torn .mca files under the new current with the
     # prior snapshot already reclaimed. The monkeypatch spy records fsync-file events
-    # and the flip (os.replace onto `current`) and asserts every file fsync precedes
+    # and the flip (os.replace onto `current`) and asserts a file fsync precedes
     # the flip.
     import os
     import stat as stat_module
@@ -635,7 +633,7 @@ async def test_commit_snapshot_fsyncs_staged_data_before_flip(
 async def test_commit_snapshot_fails_when_a_staged_directory_cannot_be_listed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # A staged directory the pre-flip fsync walk cannot list (issue #4362): its
+    # A staged directory the pre-flip fsync walk cannot list: its
     # entries are never fsynced, so the commit must fail as a failed fsync does,
     # not publish a tree that may be torn after a power loss. The fault is
     # injected only while ``_fsync_tree`` runs, so the integrity walk before it
@@ -682,13 +680,13 @@ async def test_commit_snapshot_fails_when_a_staged_directory_cannot_be_listed(
     await _assert_current_resolves_complete(tmp_path, community, server, [OLD])
 
 
-# 14 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 14 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(14 * 10 + 30)
 async def test_restore_backup_fsyncs_staged_data_before_flip(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Same ordering as test_commit_snapshot_fsyncs_staged_data_before_flip but
-    # through the restore_backup path (issue #1943).
+    # through the restore_backup path.
     import os
     import stat as stat_module
 
@@ -734,7 +732,7 @@ async def test_restore_backup_fsyncs_staged_data_before_flip(
 async def test_publish_fsyncs_snapshots_dir_after_move(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Durability ordering (issue #1943): _publish must fsync the snapshots/ directory
+    # Durability ordering: _publish must fsync the snapshots/ directory
     # after moving the staging dir into it, so the rename entry is durable before
     # the symlink flip. We spy os.fsync and os.replace and assert a dir fsync of the
     # snapshots/ parent occurs between the staging-to-snapshots move and the current
@@ -783,9 +781,6 @@ async def test_publish_fsyncs_snapshots_dir_after_move(
     )
 
 
-# --- Single-file write crash safety (issue #3989) --------------------------
-
-
 class _CopyStoreAt(FailureSeam):
     """Copy the store's root, links kept, the first time ``phase`` is reached.
 
@@ -803,14 +798,13 @@ class _CopyStoreAt(FailureSeam):
             shutil.copytree(self._root, self._copy, symlinks=True)
 
 
-# 11 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 11 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(11 * 10 + 30)
 async def test_a_write_killed_before_its_rename_leaves_the_working_set_as_it_was(
     tmp_path: Path,
 ) -> None:
     """A process killed between a write's staging and its rename leaves the
-    target's directory as it was, and the sweep reclaims what it left (issue
-    #3989)."""
+    target's directory as it was, and the sweep reclaims what it left."""
 
     root = tmp_path / "store"
     killed = tmp_path / "killed"
@@ -829,9 +823,6 @@ async def test_a_write_killed_before_its_rename_leaves_the_working_set_as_it_was
     assert len(list(incoming.iterdir())) == 1
     restarted.sweep()
     assert list(incoming.iterdir()) == []
-
-
-# --- Version capture crash safety (issue #1955) ----------------------------
 
 
 async def test_crash_mid_version_capture_leaves_no_visible_version(
@@ -949,7 +940,7 @@ async def test_sweep_skips_dot_tmp_shaped_version_directory(
     assert version_file.exists()
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 async def test_version_capture_fsyncs_before_rename(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -998,9 +989,8 @@ async def test_version_capture_fsyncs_before_rename(
     assert dir_fsyncs_after, "no dir fsync after version rename — entry not durable"
 
 
-# 24 real fsyncs on the fs backend. Under heavy IO load a 12-fsync test hit
-# the suite-wide 120 s cap: at least 10 s per fsync on average (issue #3651).
-# Budget: 10 s per fsync plus 30 s of other work.
+# 24 fsyncs on the fs backend. Under heavy IO load a 12-fsync test hit the
+# suite-wide 120 s cap, so the budget is 10 s per fsync plus 30 s.
 @pytest.mark.timeout(24 * 10 + 30)
 async def test_version_litter_does_not_consume_retention_slots(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

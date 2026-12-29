@@ -1,10 +1,10 @@
-"""The servers-side view of the loader build a start runs (issue #4990).
+"""The servers-side view of the loader build a start runs.
 
 A ``.mrpack`` index names the mod loader's version. Nothing stores it for a
-server: every start resolves the server JAR again, and with it the newest
-stable Fabric loader or Forge's promoted build. The servers domain/application
-may not import the versions context (import-linter contract), so they depend on
-this narrow Port, as on :class:`VersionValidator`; the wiring binds it to a
+server: every start resolves the server JAR again, and with it the newest stable Fabric
+loader or Forge's promoted build (recommended, else latest). The servers
+domain/application may not import the versions context (import-linter contract), so they
+depend on this narrow Port, as on :class:`VersionValidator`; the wiring binds it to a
 version-catalog-backed adapter.
 """
 

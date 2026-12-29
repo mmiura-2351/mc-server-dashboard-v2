@@ -1,4 +1,4 @@
-"""Hydrate stream failure-surfacing and lease lifecycle (STORAGE.md Section 4.2).
+"""Hydrate stream failure-surfacing and lease lifecycle (STORAGE.md Section 4.3).
 
 Two safety properties of the streaming hydrate egress that are easy to get
 wrong:
@@ -54,7 +54,7 @@ async def test_producer_failure_surfaces_as_stream_error_not_silent_eof(
         await drain(storage.open_hydrate_source(community, server))
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 async def test_open_but_never_iterated_does_not_lease_snapshot(
     tmp_path: Path,
@@ -79,13 +79,13 @@ async def test_open_but_never_iterated_does_not_lease_snapshot(
     assert not old_snapshot.exists()
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 async def test_first_chunk_then_publish_completes_old_content(
     tmp_path: Path,
 ) -> None:
-    # Existing semantics preserved: once iteration has begun (lease taken), a
-    # concurrent publish does not pull the snapshot out from under the reader.
+    # Once iteration has begun (lease taken), a concurrent publish does not pull
+    # the snapshot out from under the reader.
     storage = FsStorage(tmp_path)
     community, server = new_scope()
     await publish(storage, community, server, {"f": b"OLD"})
@@ -101,7 +101,7 @@ async def test_first_chunk_then_publish_completes_old_content(
     assert read_tar(first_chunk + rest) == {"f": b"OLD"}
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 async def test_aclose_releases_lease_and_sweep_reclaims(tmp_path: Path) -> None:
     storage = FsStorage(tmp_path)
@@ -157,7 +157,7 @@ async def test_cancel_keeps_the_pipe_read_fd_open_until_the_pending_read_finishe
     # A cancel does not stop a read job that is already on its executor thread. If
     # the stream closed the pipe's read end before the job entered ``os.read``,
     # another open could reuse the fd number and the job would read an unrelated
-    # file (issue #3582). The fd must stay the pipe until the job finishes.
+    # file. The fd must stay the pipe until the job finishes.
     entered, resume = threading.Event(), threading.Event()
     joining, closed = threading.Event(), threading.Event()
     paused: list[tuple[int, int]] = []
@@ -168,7 +168,7 @@ async def test_cancel_keeps_the_pipe_read_fd_open_until_the_pending_read_finishe
             paused.append((fd, os.fstat(fd).st_ino))
             entered.set()
             # No timeout: a hold that let go by itself would let the read finish
-            # while the test still relies on it (issue #3600). The ``finally``
+            # while the test still relies on it. The ``finally``
             # below and the pytest timeout end a hold the test never resumes.
             resume.wait()
         return real_read(fd, n)
@@ -226,7 +226,7 @@ async def test_a_pipe_read_that_fails_after_its_cancel_leaves_no_unretrieved_fau
         if not paused and stat.S_ISFIFO(os.fstat(fd).st_mode):
             paused.append(fd)
             entered.set()
-            resume.wait()  # no timeout (issue #3600), released by the finally below
+            resume.wait()  # no timeout, released by the finally below
             raise OSError("late pipe read failure")
         return real_read(fd, n)
 
@@ -313,14 +313,12 @@ async def test_a_writer_that_fails_to_start_closes_the_pipe_and_releases_once(
     assert not storage._is_leased(snapshot)
 
 
-# --- per-file streaming read leases (issue #265) ---------------------------
-#
 # open_file_stream takes the SAME active-reader lease open_hydrate_source does
 # (the live snapshot it streams a file out of must not be reclaimed mid-read),
 # so the same lease-lifecycle properties are asserted here.
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 async def test_open_file_stream_open_but_never_iterated_does_not_lease(
     tmp_path: Path,
@@ -342,7 +340,7 @@ async def test_open_file_stream_open_but_never_iterated_does_not_lease(
     assert not old_snapshot.exists()  # never leased -> reclaim removed it
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 async def test_open_file_stream_first_chunk_then_publish_completes_old_content(
     tmp_path: Path,
@@ -369,7 +367,7 @@ async def test_open_file_stream_first_chunk_then_publish_completes_old_content(
     assert first_chunk + rest == b"OLD"
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 async def test_open_file_stream_aclose_releases_lease_and_sweep_reclaims(
     tmp_path: Path,
@@ -380,7 +378,6 @@ async def test_open_file_stream_aclose_releases_lease_and_sweep_reclaims(
 
     storage = FsStorage(tmp_path)
     community, server = new_scope()
-    # A multi-chunk file so the stream is still mid-iteration when we aclose it.
     big = b"z" * 256
     await publish(storage, community, server, {"f": big})
     old_snapshot = snapshot_dir(tmp_path, community, server)
@@ -389,7 +386,7 @@ async def test_open_file_stream_aclose_releases_lease_and_sweep_reclaims(
         AsyncGenerator[bytes, None],
         storage.open_file_stream(community, server, RelPath("f")),
     )
-    await stream.__anext__()  # begin iteration -> lease acquired (still mid-file)
+    await stream.__anext__()  # begin iteration -> lease acquired
 
     await publish(storage, community, server, {"f": b"NEW"})
     assert old_snapshot.exists()  # leased

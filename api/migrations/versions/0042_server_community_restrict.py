@@ -1,20 +1,13 @@
 """server: a community holding a server cannot be deleted
 
-Issue #3218: ``fk_server_community_id_community`` was ``ON DELETE CASCADE``, so
-deleting a community deleted its ``server`` rows, and through them the backup
-rows, with none of what a server deletion does: no at-rest check, no lifecycle
-lock, no stop, no storage retention. A running server lost its control record
-while its process kept running, and its archives and working set stayed in
-storage with no row left to reach them through.
+The foreign key ``fk_server_community_id_community`` changes from ``ON DELETE
+CASCADE`` to ``ON DELETE RESTRICT``. A cascade would delete the ``server`` rows, and
+their backup rows with them, without what a server deletion does: the at-rest check,
+the lifecycle lock and the storage retention. A community's servers are deleted
+first, each through the server deletion.
 
-The foreign key becomes ``ON DELETE RESTRICT``. A community's servers are
-deleted first, each through the server deletion; the community deletion is
-refused while one remains. The same foreign key serializes that check with a
-concurrent server creation: the creation's INSERT holds the community row
-``FOR KEY SHARE`` until it commits, which the deletion waits for.
-
-No data changes: the referential condition is the same, only the action on
-delete differs. Downgrade restores ``ON DELETE CASCADE``.
+The foreign key also orders the check against a concurrent server creation, whose
+INSERT holds the community row ``FOR KEY SHARE`` until it commits.
 
 Revision ID: 0042_server_community_restrict
 Revises: 0041_server_group_sync_pending

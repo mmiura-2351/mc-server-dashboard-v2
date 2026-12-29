@@ -1,10 +1,8 @@
 """The ``LoginFailureDelay`` Port: the artificial-delay seam for failed logins.
 
-SECURITY.md Section 2 step 5 requires every failed authentication to incur the
-same delay so a caller cannot distinguish "no such user" from "wrong password"
-by timing (username-enumeration defence). The :class:`~..application.login.Login`
-use case calls it on every failure path; the M1 adapter applies the configured
-``auth.brute_force.delay_ms`` via the :class:`~.sleeper.Sleeper` Port.
+SECURITY.md Section 2 step 5 requires every refused login to incur the same delay
+(``auth.brute_force.delay_ms``), so a caller cannot distinguish "no such user"
+from "wrong password" by timing (username-enumeration defence).
 """
 
 from __future__ import annotations

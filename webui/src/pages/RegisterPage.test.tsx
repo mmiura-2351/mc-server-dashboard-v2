@@ -143,11 +143,33 @@ describe("RegisterPage", () => {
     ).toBeInTheDocument();
   });
 
+  it.each([
+    [403, "registration_disabled", "register.registrationDisabled"],
+    [429, "registration_throttled", "register.registrationThrottled"],
+    [422, "too_long", "register.reason.too_long_for_bcrypt"],
+  ] as const)(
+    "says what is wrong on a %i %s (#5707)",
+    async (status, reason, key) => {
+      queueUsers(
+        new Response(JSON.stringify({ reason, status }), {
+          status,
+          headers: { "content-type": "application/problem+json" },
+        }),
+      );
+      renderRegister();
+      fillValid();
+      submit();
+
+      expect(await screen.findByText(t(key))).toBeInTheDocument();
+      expect(screen.queryByText(t("register.genericError"))).toBeNull();
+    },
+  );
+
   it("maps a structural 422 validation_error to inline field errors in the active language", async () => {
     // A value Pydantic rejects passes localValidate and submits, and comes back
-    // as a structural validation_error carrying the per-field errors list (#410,
-    // #395 shape: loc/msg/type, input/ctx scrubbed). The field error is chosen
-    // by `type`, never the English `msg` (#4517).
+    // as a structural validation_error carrying the per-field errors list
+    // (loc/msg/type). The field error is chosen by `type`, never the English
+    // `msg`.
     queueUsers(
       new Response(
         JSON.stringify({
@@ -270,29 +292,41 @@ describe("RegisterPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("blocks submission with a client-side too-short password", () => {
+  it("leaves the password's length to the server (#5706)", async () => {
+    // The configured policy sets the minimum, so only its answer can say that a
+    // password is too short.
+    queueUsers(
+      new Response(JSON.stringify({ reason: "too_short", status: 422 }), {
+        status: 422,
+        headers: { "content-type": "application/problem+json" },
+      }),
+    );
     renderRegister();
-    fireEvent.change(screen.getByLabelText(t("auth.fieldUsername")), {
-      target: { value: "alice" },
-    });
-    fireEvent.change(screen.getByLabelText(t("auth.fieldEmail")), {
-      target: { value: "alice@example.com" },
-    });
-    fireEvent.change(screen.getByLabelText(t("auth.fieldPassword")), {
-      target: { value: "short" },
-    });
+    fillValid();
+    for (const label of [
+      t("auth.fieldPassword"),
+      t("register.confirmPassword"),
+    ]) {
+      fireEvent.change(screen.getByLabelText(label), {
+        target: { value: "Xy7#kq9!wz" },
+      });
+    }
     submit();
 
     expect(
-      screen.getByText(t("register.reason.too_short")),
+      await screen.findByText(t("register.reason.too_short")),
     ).toBeInTheDocument();
-    // Submission is blocked before any /api/users request goes out.
-    expect(fetchMock).not.toHaveBeenCalledWith("/api/users", expect.anything());
+    expect(
+      fetchMock.mock.calls.filter(([url]) =>
+        String(url).endsWith("/api/users"),
+      ),
+    ).toHaveLength(1);
   });
 
   it.each([
     ["username", "auth.fieldUsername"],
     ["email", "auth.fieldEmail"],
+    ["password", "auth.fieldPassword"],
   ] as const)("blocks submission with an empty %s", (_field, labelKey) => {
     renderRegister();
     fillValid();
@@ -347,8 +381,8 @@ describe("RegisterPage", () => {
 
   it("falls back to /login with a notice when the auto-login fails (#537)", async () => {
     queueUsers(registeredResponse());
-    // The login step fails (e.g. a registration-policy race); the user is routed
-    // to /login with the success notice rather than shown a scary error.
+    // The login step fails; the user is routed to /login with the success
+    // notice rather than shown a scary error.
     queueLogin(new Response(null, { status: 401 }));
     renderRegister();
     fillValid();
@@ -360,7 +394,7 @@ describe("RegisterPage", () => {
     expect(screen.getByText(t("register.success"))).toBeInTheDocument();
   });
 
-  // A 200 login whose body carries no usable access token (#3418) is a failed
+  // A 200 login whose body carries no usable access token is a failed
   // auto-login: nothing is stored and the user lands on /login with the notice.
   it.each([
     ["an empty object", "{}"],
@@ -386,7 +420,7 @@ describe("RegisterPage", () => {
   });
 
   // Password managers offer their generator on a sign-up form's new-password
-  // fields and save the result against its username field (#4094).
+  // fields and save the result against its username field.
   it("marks the username and named new-password fields for password managers", () => {
     renderRegister();
 
@@ -405,8 +439,8 @@ describe("RegisterPage", () => {
     }
   });
 
-  // A script's form.submit() fires no submit event, so a GET form would put
-  // the named credentials in the URL (#4180).
+  // A script's form.submit() fires no submit event, so a GET form would put the
+  // named credentials in the URL.
   it("posts the sign-up form", () => {
     renderRegister();
 

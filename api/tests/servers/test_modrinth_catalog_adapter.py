@@ -1,7 +1,7 @@
-"""Adapter-level tests for ModrinthCatalog security hardening (issue #1159).
+"""Adapter-level tests for ModrinthCatalog, over a mock transport.
 
-Tests redirect validation, JSON response size cap, and the production adapter's
-host-allowlist enforcement — these cannot be tested through the FakeCatalogProvider.
+They cover what the FakeCatalogProvider cannot: redirect validation, the JSON response
+size cap, the host allowlist, unreadable answers, and the bulk lookups.
 """
 
 from __future__ import annotations
@@ -23,8 +23,6 @@ from mc_server_dashboard_api.servers.adapters.modrinth_catalog import (
 )
 from mc_server_dashboard_api.servers.domain.catalog_provider import CatalogFile
 from mc_server_dashboard_api.servers.domain.errors import CatalogUpstreamFailedError
-
-# -- SSRF redirect bypass --
 
 
 async def test_download_redirect_to_disallowed_host_raises(
@@ -71,7 +69,8 @@ async def test_download_redirect_to_disallowed_host_raises(
 async def test_download_too_many_redirects_raises(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """More than _MAX_REDIRECTS hops raises CatalogUpstreamFailedError."""
+    """A download still redirecting after _MAX_REDIRECTS requests raises
+    CatalogUpstreamFailedError."""
     import mc_server_dashboard_api.versions.adapters.ssrf_guard as ssrf_guard
 
     async def _public_resolver(_host: str) -> list[str]:
@@ -113,7 +112,7 @@ async def test_download_too_many_redirects_raises(
     with pytest.raises(CatalogUpstreamFailedError, match="too many redirects"):
         await _patched_download("https://cdn.modrinth.com/data/test.jar")
 
-    # Verify we made exactly _MAX_REDIRECTS + 1 attempts (initial + redirects).
+    # The first request counts towards the limit.
     assert call_count == _MAX_REDIRECTS
 
 
@@ -154,9 +153,6 @@ async def test_download_redirect_to_non_https_raises(
 
     with pytest.raises(CatalogUpstreamFailedError, match="non-HTTPS"):
         await _patched_download("https://cdn.modrinth.com/data/test.jar")
-
-
-# -- DNS-rebinding / private-IP check (issue #1417, #2155) --
 
 
 async def test_download_rejects_hostname_resolving_to_private_ip(
@@ -218,9 +214,6 @@ async def test_download_pins_resolved_ip_in_request(
     assert "cdn.modrinth.com" not in str(req.url)
     # The Host header carries the original hostname for TLS/virtual-host routing.
     assert req.headers.get("host") == "cdn.modrinth.com"
-
-
-# -- Unbounded JSON response --
 
 
 async def test_get_json_oversized_response_raises() -> None:
@@ -301,9 +294,6 @@ async def test_get_json_enforces_limit_during_streaming() -> None:
     )
 
 
-# -- Constants sanity --
-
-
 def test_max_redirects_is_positive() -> None:
     assert _MAX_REDIRECTS >= 1
 
@@ -314,9 +304,6 @@ def test_max_json_bytes_is_positive() -> None:
 
 def test_allowed_download_hosts_non_empty() -> None:
     assert len(_ALLOWED_DOWNLOAD_HOSTS) > 0
-
-
-# -- URL path encoding (issue #1416) --
 
 
 async def test_get_project_encodes_slug_in_url_path() -> None:
@@ -356,7 +343,7 @@ async def test_get_project_encodes_slug_in_url_path() -> None:
     "body",
     [
         pytest.param(b"<html><body>Service Unavailable</body></html>", id="html"),
-        # ``json.loads`` raises RecursionError for it, not ValueError (#4740).
+        # ``json.loads`` raises RecursionError for it, not ValueError.
         pytest.param(b"[" * 200_000 + b"]" * 200_000, id="nested-past-the-parser"),
     ],
 )
@@ -462,7 +449,7 @@ async def test_list_versions_shape_error_raises_catalog_unavailable() -> None:
 
 
 async def test_get_project_author_is_none_not_team_id() -> None:
-    """get_project must not expose the opaque team ID as author (issue #1999)."""
+    """get_project must not expose the opaque team ID as author."""
 
     def _handler(request: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(
@@ -490,7 +477,7 @@ async def test_get_project_author_is_none_not_team_id() -> None:
 
 
 async def test_get_project_resolves_author_from_team_owner() -> None:
-    """get_project resolves author to the team owner's username (issue #2163)."""
+    """get_project resolves author to the team owner's username."""
 
     def _handler(request: httpx2.Request) -> httpx2.Response:
         url = str(request.url)
@@ -528,8 +515,8 @@ async def test_get_project_resolves_author_from_team_owner() -> None:
 async def test_get_project_caches_team_owner_resolution() -> None:
     """The team owner is resolved once and reused across get_project calls.
 
-    A fresh adapter instance per call still hits the cache (issue #2163): the
-    members endpoint is queried only once for the same team.
+    A fresh adapter instance per call still hits the cache: the members endpoint is
+    queried only once for the same team.
     """
     members_calls = 0
 
@@ -576,8 +563,8 @@ async def test_get_project_caches_team_owner_resolution() -> None:
 async def test_get_project_non_dict_json_raises_catalog_unavailable() -> None:
     """A top-level project response that is not a JSON object is wrapped.
 
-    Author resolution reads ``data.get("team")``; a list body would raise a
-    raw AttributeError unless the lookup is guarded (issue #2163).
+    Author resolution reads ``data.get("team")``; a list body would raise a raw
+    AttributeError unless the lookup is guarded.
     """
 
     def _handler(request: httpx2.Request) -> httpx2.Response:
@@ -601,7 +588,7 @@ async def test_get_project_non_dict_json_raises_catalog_unavailable() -> None:
 
 
 async def test_get_project_non_string_team_raises_catalog_unavailable() -> None:
-    """A non-string ``team`` field is wrapped rather than escaping (issue #2163).
+    """A non-string ``team`` field is wrapped rather than escaping.
 
     ``quote()`` on a non-string raises TypeError inside author resolution; it
     must surface as CatalogUpstreamFailedError like any other bad-shape response.
@@ -657,8 +644,6 @@ async def test_list_versions_encodes_slug_in_url_path() -> None:
     assert len(captured_urls) == 1
     assert "slug%2Fwith%2Fslashes" in captured_urls[0]
 
-
-# -- Bulk lookups (issue #4987) --
 
 _ESSX_CHAT_SHA512 = (
     "ca64e1c7833fc01a91241ad4bab8213252047469dd01d330606b2198d5d9a6a0"
@@ -933,8 +918,8 @@ async def test_bulk_lookups_send_a_long_list_in_batches(
 async def test_a_bulk_lookup_answered_404_is_an_upstream_failure(
     monkeypatch: pytest.MonkeyPatch, lookup: str
 ) -> None:
-    """An unknown hash or id is left out of a 200 answer, so a 404 means the
-    endpoint itself failed (issue #4987), not that a project is missing."""
+    """An unknown hash or id is left out of a 200 answer, so a 404 means the endpoint
+    itself failed, not that a project is missing."""
 
     _route_to(monkeypatch, lambda request: httpx2.Response(404))
 

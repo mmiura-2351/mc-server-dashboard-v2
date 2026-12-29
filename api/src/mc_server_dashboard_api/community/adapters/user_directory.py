@@ -1,11 +1,7 @@
 """Adapter implementing the community :class:`UserDirectory` Port over identity.
 
-This is the edge where the community context's user-directory questions are
-answered against the identity user store: "which user has this exact username?"
-so a non-admin owner can add a member (issue #355), and "what are these users'
-display names?" for member listings (issue #78). Only the *adapter* crosses
-contexts — the community domain stays unaware of identity (DATABASE.md
-Section 5) — and it asks only for usernames.
+Only the *adapter* crosses contexts — the community domain stays unaware of
+identity (DEVELOPMENT.md Section 5) — and it asks only for usernames.
 """
 
 from __future__ import annotations

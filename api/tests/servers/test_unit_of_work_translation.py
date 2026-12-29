@@ -3,38 +3,20 @@
 A duplicate server name, game port, Bedrock port, slug, schedule name, or
 group name that races past the use-case pre-check surfaces as an
 IntegrityError; the adapters must translate the unique-violation to the
-matching domain error
-(``uq_server_community_name`` -> :class:`ServerNameAlreadyExistsError`,
-``uq_server_game_port`` / ``uq_server_bedrock_port`` ->
-:class:`PortAlreadyTakenError`, ``uq_server_slug`` ->
-:class:`SlugAlreadyTakenError`, ``uq_schedule_server_id_name`` ->
-:class:`ScheduleNameAlreadyExistsError`,
-``uq_player_group_community_kind_name`` ->
-:class:`GroupNameAlreadyExistsError`) so the API returns 409, not 500. An
-unrelated violation is re-raised untranslated.
+matching domain error, so the API returns 409, not 500. An unrelated violation is
+re-raised untranslated.
 
 A concurrent *delete* is translated the same way: the FK a stale write violates
 names the row that vanished, so it surfaces as the not-found error the use case's
-own pre-read raises (``fk_group_player_group_id_player_group`` ->
-:class:`GroupNotFoundError`, 404, issue #2583;
-``fk_server_group_group_id_player_group`` /
-``fk_server_group_server_id_server`` -> :class:`GroupNotFoundError` /
-:class:`ServerNotFoundError` on an attach whose target vanished, issue #2612;
-``fk_player_group_community_id_community`` /
-``fk_server_community_id_community`` -> :class:`CommunityNotFoundError` on a
-group or server create whose *community* vanished, issues #2924 and #2940 --
-there the pre-read that answers 404 is the request's authorization gate, one
-layer above the use case).
-A write with nothing left to insert violates nothing, so ``save`` re-reads the
-group and raises the same not-found itself (issue #2613).
+own pre-read raises. For a vanished *community*, the pre-read that answers 404 is the
+request's authorization gate, one layer above the use case.
+
+A group write with nothing left to insert violates nothing, so the group's ``save``
+re-reads the group and raises the same not-found itself.
 
 The call sites share the translation (adapters/integrity.py): the UnitOfWork's
-``commit`` (an INSERT racer flushes at commit) and the server / schedule /
-group repositories' ``update`` / ``add`` / ``save`` (an UPDATE racer violates at
-execute time, inside the transaction — the re-port/slug-rename/Bedrock-allocation
-write path, issue #1541, the schedule rename path, issue #1837, the group
-create flush path, issue #2000, and the group player-edit flush path, issue
-#2583).
+``commit`` (an INSERT racer flushes at commit), and the repositories' own statements and
+flushes (an UPDATE racer violates at execute time, inside the transaction).
 
 The asyncpg/SQLAlchemy stack is faked: a session whose ``commit`` (or
 ``execute`` / ``flush``) raises a prebuilt IntegrityError carrying the violated
@@ -182,7 +164,7 @@ async def test_commit_reraises_unknown_violation_untranslated() -> None:
 
 
 async def test_commit_translates_bedrock_port_violation() -> None:
-    # issue #1541: the Bedrock UDP port shares the typed port error.
+    # The Bedrock UDP port shares the typed port error.
     uow, session = _uow_with_commit_error("uq_server_bedrock_port")
     with pytest.raises(PortAlreadyTakenError):
         await uow.commit()
@@ -190,7 +172,6 @@ async def test_commit_translates_bedrock_port_violation() -> None:
 
 
 async def test_commit_translates_schedule_name_violation() -> None:
-    # issue #1837: a schedule-create racer flushing at commit surfaces typed.
     uow, session = _uow_with_commit_error("uq_schedule_server_id_name")
     with pytest.raises(ScheduleNameAlreadyExistsError):
         await uow.commit()
@@ -198,18 +179,16 @@ async def test_commit_translates_schedule_name_violation() -> None:
 
 
 async def test_commit_translates_server_community_fk_violation() -> None:
-    # issue #2940: the server INSERT carries fk_server_community_id_community
-    # alongside the name uniqueness above, violated when a racer deletes the
-    # community between the request's read of it and the commit that emits the
-    # row. The parent that vanished is the community, so it surfaces as the
-    # not-found the authorization gate raises for a community that is gone.
+    # The server INSERT carries fk_server_community_id_community alongside the name
+    # uniqueness above, violated when a racer deletes the community between the
+    # request's read of it and the commit that emits the row. The parent that vanished
+    # is the community, so it surfaces as the not-found the authorization gate raises.
     uow, session = _uow_with_commit_error("fk_server_community_id_community")
     with pytest.raises(CommunityNotFoundError):
         await uow.commit()
     assert session.rolled_back is True
 
 
-# --- repository UPDATE path (issue #1541) ------------------------------------
 # An UPDATE violates its unique backstop at execute time, inside the
 # transaction, so the repository translates there (commit is never reached).
 
@@ -281,7 +260,6 @@ def _schedule_entity() -> Schedule:
 
 
 async def test_schedule_update_translates_name_violation_at_execute() -> None:
-    # issue #1837: a schedule-rename racer violates at execute time.
     session = _FakeExecuteSession(_integrity_error("uq_schedule_server_id_name"))
     repo = SqlAlchemyScheduleRepository(session)  # type: ignore[arg-type]
     with pytest.raises(ScheduleNameAlreadyExistsError):
@@ -295,20 +273,16 @@ async def test_schedule_update_reraises_unknown_violation_untranslated() -> None
         await repo.update(_schedule_entity())
 
 
-# --- group commit path (issue #2000, rename) ----------------------------------
-# A group rename (ORM attribute update) flushes at commit, so the UnitOfWork
-# commit backstop must translate the constraint.
+# The commit is the backstop for a group write no repository flush translated.
 
 
 async def test_commit_translates_group_name_violation() -> None:
-    # issue #2000: a group-rename racer flushing at commit surfaces typed.
     uow, session = _uow_with_commit_error("uq_player_group_community_kind_name")
     with pytest.raises(GroupNameAlreadyExistsError):
         await uow.commit()
     assert session.rolled_back is True
 
 
-# --- group repository flush path (issue #2000, create) ------------------------
 # SqlAlchemyGroupRepository.add flushes explicitly (the parent row must exist
 # before child rows), so the violation surfaces at that flush, not at commit.
 
@@ -337,7 +311,6 @@ def _group_entity() -> PlayerGroup:
 
 
 async def test_group_add_translates_name_violation_at_flush() -> None:
-    # issue #2000: a group-create racer violates at flush time.
     session = _FakeFlushSession(_integrity_error("uq_player_group_community_kind_name"))
     repo = SqlAlchemyGroupRepository(session)  # type: ignore[arg-type]
     with pytest.raises(GroupNameAlreadyExistsError):
@@ -352,11 +325,10 @@ async def test_group_add_reraises_unknown_violation_untranslated() -> None:
 
 
 async def test_group_add_translates_community_fk_violation_at_flush() -> None:
-    # issue #2924: the same flush carries fk_player_group_community_id_community,
-    # violated when the community is deleted between the caller's pre-read and the
-    # INSERT. The parent that vanished is the community, so it surfaces as the
-    # not-found (404) the authorization pre-read raises for a community that is
-    # gone -- not the group-not-found the sibling FKs carry.
+    # The same flush carries fk_player_group_community_id_community, violated when the
+    # community is deleted between the caller's pre-read and the INSERT. The parent that
+    # vanished is the community, so it surfaces as the not-found (404) the authorization
+    # pre-read raises, not the group-not-found the sibling FKs carry.
     session = _FakeFlushSession(
         _integrity_error("fk_player_group_community_id_community")
     )
@@ -365,31 +337,21 @@ async def test_group_add_translates_community_fk_violation_at_flush() -> None:
         await repo.add(_group_entity())
 
 
-# --- group repository save path (issue #2583, player edit) --------------------
-# SqlAlchemyGroupRepository.save stages the replacement group_player rows and
-# flushes them itself. A concurrent group delete makes those INSERTs violate
-# fk_group_player_group_id_player_group, which means the group is gone: the same
-# GroupNotFoundError (404) the use case's own pre-read raises.
+# SqlAlchemyGroupRepository.save stages the replacement group_player rows and flushes
+# them itself. Its row lock keeps a concurrent group delete from leaving
+# fk_group_player_group_id_player_group unmet there; should that violation surface all
+# the same, it is the GroupNotFoundError (404) the use case's own pre-read raises.
 
 
 class _FakeSaveSession:
     """A session shaped for ``save``: ``flush`` raises, the rest are no-ops.
 
     ``get`` hands back a row, because ``save`` re-asserts the group before it
-    writes anything (#2613): a read that comes back empty means a racer deleted
-    the group, and ``save`` reports that as not-found without reaching the flush.
-    So the flush these tests target is only reached for a group that is still
-    there, and ``get`` must model that. It takes ``populate_existing`` because the
-    adapter passes it -- the read has to reach the database rather than the
-    session's identity map for the assertion to mean anything -- and
-    ``with_for_update`` for the row lock the read takes (issue #2965).
-
-    The identity map would not have held the row anyway: it is **weak**, and
-    ``get_by_id`` hydrates a framework-free ``PlayerGroup`` and drops the
-    ``PlayerGroupModel``, so nothing keeps it alive (measured on PostgreSQL 18).
-    That made the guard correct by accident rather than by construction, which is
-    the reason the flag is passed explicitly. The live behaviour is pinned in
-    ``tests/integration/test_group_repositories.py``.
+    writes anything: a read that comes back empty means a racer deleted the group, and
+    ``save`` reports that as not-found without reaching the flush these tests target.
+    It takes ``populate_existing``, which sends the read to the database rather than the
+    session's identity map, and ``with_for_update`` for the row lock the read takes. The
+    live behaviour is pinned in ``tests/integration/test_group_repositories.py``.
     """
 
     def __init__(self, error: IntegrityError, *, row: object | None = None) -> None:
@@ -443,8 +405,6 @@ def _group_with_player() -> PlayerGroup:
 
 
 async def test_group_save_translates_player_fk_violation_at_flush() -> None:
-    # issue #2583: the group was deleted mid-edit, so the staged player INSERTs
-    # hit the FK; the caller gets not-found, not a raw IntegrityError (500).
     error = _integrity_error("fk_group_player_group_id_player_group")
     repo = SqlAlchemyGroupRepository(_FakeSaveSession(error))  # type: ignore[arg-type]
     with pytest.raises(GroupNotFoundError):
@@ -452,8 +412,8 @@ async def test_group_save_translates_player_fk_violation_at_flush() -> None:
 
 
 async def test_group_save_translates_name_violation_at_flush() -> None:
-    # issue #2583: save's own flush is also where a rename's UPDATE lands, so the
-    # name backstop must survive the same wrapping.
+    # A rename's UPDATE goes through save too, so its name violation must survive the
+    # same wrapping.
     session = _FakeSaveSession(_integrity_error("uq_player_group_community_kind_name"))
     repo = SqlAlchemyGroupRepository(session)  # type: ignore[arg-type]
     with pytest.raises(GroupNameAlreadyExistsError):
@@ -468,10 +428,10 @@ async def test_group_save_reraises_unknown_violation_untranslated() -> None:
 
 
 async def test_group_save_on_a_vanished_group_reports_not_found() -> None:
-    # issue #2613: with the row gone there may be nothing left to write -- a
-    # rename of a player-less group, or a removal that empties the set -- so no
-    # constraint fires and the flush translation never runs. The re-read is what
-    # asserts the group, and it raises before any write is staged.
+    # With the row gone there may be nothing left to write (a rename of a player-less
+    # group, or a removal that empties the set), so no constraint fires and the flush
+    # translation never runs. The re-read is what asserts the group, and it raises
+    # before any write is staged.
     session = _MissingRowSaveSession(_integrity_error("unused"))
     repo = SqlAlchemyGroupRepository(session)  # type: ignore[arg-type]
     with pytest.raises(GroupNotFoundError):
@@ -479,17 +439,13 @@ async def test_group_save_on_a_vanished_group_reports_not_found() -> None:
 
 
 async def test_commit_translates_group_player_fk_violation() -> None:
-    # issue #2583: RenameGroup does not query after save, so its staged player
-    # INSERTs reach commit instead — the same violation, the same typed error.
     uow, session = _uow_with_commit_error("fk_group_player_group_id_player_group")
     with pytest.raises(GroupNotFoundError):
         await uow.commit()
     assert session.rolled_back is True
 
 
-# --- FK violation path (issue #1962) ------------------------------------------
-# A concurrent assignment races past the delete pre-check; the FK violation on
-# the resource_packs row delete surfaces as ResourcePackInUseError (409), not 500.
+# The commit backstop maps the pack-assignment FK to ResourcePackInUseError (409).
 
 
 async def test_commit_translates_resource_pack_fk_violation() -> None:
@@ -501,7 +457,6 @@ async def test_commit_translates_resource_pack_fk_violation() -> None:
     assert session.rolled_back is True
 
 
-# --- statement-site wraps (issue #2612) --------------------------------------
 # The commit-time translation above never sees these: the pack DELETE is refused
 # at statement end (the FK is not DEFERRABLE), the plugin UPDATE violates at
 # execute time, and the attach INSERT executes immediately. Each repository
@@ -562,7 +517,6 @@ async def test_resource_pack_delete_reraises_unknown_violation_untranslated() ->
         await repo.delete(ResourcePackId(uuid.uuid4()))
 
 
-# --- the assignment INSERT direction (issue #2784) ----------------------------
 # The same FK, read the other way: the INSERT names a resource_packs row that is
 # gone, which is not-found (404), not in-use (409). add_assignment flushes its own
 # staged row so the violation surfaces at a statement this repository owns --
@@ -593,9 +547,9 @@ async def test_resource_pack_add_assignment_translates_fk_violation_at_flush() -
 
 
 async def test_resource_pack_add_assignment_translates_server_fk_at_flush() -> None:
-    # The assignment table's other parent (issue #2852): ON DELETE CASCADE means
-    # this FK only ever fires on the INSERT, so its one meaning -- the server is
-    # gone -- lives in the shared map, which add_assignment's wrap falls through to.
+    # The assignment table's other parent: ON DELETE CASCADE means this FK only fires on
+    # the INSERT, so its one meaning (the server is gone) lives in the shared map, which
+    # add_assignment's wrap falls through to.
     session = _FakeFlushSession(
         _integrity_error("fk_server_resource_pack_assignments_server_id_server")
     )

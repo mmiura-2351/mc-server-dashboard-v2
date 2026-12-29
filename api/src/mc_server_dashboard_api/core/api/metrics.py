@@ -1,4 +1,4 @@
-"""GET /metrics: Prometheus exposition endpoint (issue #282).
+"""GET /metrics: Prometheus exposition endpoint.
 
 Refreshes the scrape-time gauges (servers by observed state, workers by state)
 from the database and the in-memory worker registry, then renders the process-wide
@@ -7,11 +7,11 @@ metric registry in the Prometheus text exposition format.
 Unauthenticated, and mounted **only** on the observability app
 (:mod:`mc_server_dashboard_api.observability`), which serves it from its own
 listener — never on the public HTTP port, which the bundled Cloudflare tunnel
-publishes wholesale (issue #2565). The content is aggregates only, but it is
+publishes wholesale. The content is aggregates only, but it is
 operational signal (server/worker counts, per-route request counters) that an
 external party has no need to see.
 
-"Aggregates only" is pinned by a test rather than by convention (issue #2569):
+"Aggregates only" is pinned by a test:
 ``tests/test_metrics_label_vocabulary.py::
 test_exposition_label_values_stay_bounded_and_non_identifying`` renders the
 exposition and asserts every metric family in it is on an explicit allowlist,

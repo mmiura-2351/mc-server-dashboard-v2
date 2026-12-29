@@ -1,4 +1,4 @@
-"""SQLAlchemy ORM models for the resource pack tables (migration 0018).
+"""SQLAlchemy ORM models for the resource pack tables (DATABASE.md Section 8).
 
 Maps ``resource_packs`` (global resource pack metadata) and
 ``server_resource_pack_assignments`` (per-server assignment linking a server to
@@ -28,7 +28,7 @@ from mc_server_dashboard_api.core.adapters.database import Base
 
 
 class ResourcePackModel(Base):
-    """Row of the ``resource_packs`` table (migration 0018)."""
+    """Row of the ``resource_packs`` table (DATABASE.md Section 8)."""
 
     __tablename__ = "resource_packs"
 
@@ -50,7 +50,7 @@ class ResourcePackModel(Base):
 
 
 class ServerResourcePackAssignmentModel(Base):
-    """Row of the ``server_resource_pack_assignments`` table (migration 0018)."""
+    """Row of the ``server_resource_pack_assignments`` table (Section 8)."""
 
     __tablename__ = "server_resource_pack_assignments"
     __table_args__ = (

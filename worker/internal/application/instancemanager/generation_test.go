@@ -24,7 +24,7 @@ func generationMarkerPath(m *Manager, serverID string) string {
 
 // TestHydrateRecordsGeneration proves a HydrateTrigger records the store
 // generation the API served in the working set's marker, so a later registration
-// re-reports it (issue #763).
+// re-reports it.
 func TestHydrateRecordsGeneration(t *testing.T) {
 	tr := &fakeTransfer{gen: 11}
 	m := newManager(t, &fakeDriver{}, nil).WithTransfer(tr)
@@ -39,9 +39,9 @@ func TestHydrateRecordsGeneration(t *testing.T) {
 
 // TestSnapshotRecordsNewGeneration proves a RUNNING-server SnapshotTrigger records
 // the NEW store generation the publish produced, so the held generation advances to
-// match the scratch it pushed (issue #763). The running case is the one that retains
+// match the scratch it pushed. The running case is the one that retains
 // its scratch — a STOPPED-id snapshot is the post-stop final capture and GCs the
-// scratch instead of recording a generation onto a dir it is about to delete (#841).
+// scratch instead of recording a generation onto a dir it is about to delete.
 func TestSnapshotRecordsNewGeneration(t *testing.T) {
 	tr := &fakeTransfer{gen: 12}
 	ctrl := &fakeControl{reply: "ok"}
@@ -63,9 +63,9 @@ func TestSnapshotRecordsNewGeneration(t *testing.T) {
 // replaceWorkingDirLikeHydrate replaces dir the way a concurrent stream's hydrate
 // does, so a test's interleaving reproduces the real one. It MIRRORS
 // datatransfer.unpackAndSwap: build a fresh tree under a temp sibling, write the
-// marker into it before the swap (issue #917), rename the live dir aside to
+// marker into it before the swap, rename the live dir aside to
 // .displaced-<id>, then rename the temp tree in — see the
-// os.Rename(destDir, asideAt) / swapRename(tmpDir, destDir) pair in
+// asideRename(destDir, asideAt) / swapRename(tmpDir, destDir) pair in
 // internal/adapters/datatransfer/datatransfer.go.
 //
 // The rename is the whole point: it gives the path a DIFFERENT directory object. A
@@ -92,13 +92,12 @@ func replaceWorkingDirLikeHydrate(t *testing.T, dir string, gen uint64) {
 	}
 }
 
-// TestRunningSnapshotSkipsGenerationStampWhenWorkingDirReplaced is the regression
-// test for issue #2284. A running-id snapshot takes no per-id reservation (issue
-// #829 item 4), so an old dropped stream's post-upload tail can still be running
+// A running-id snapshot takes no per-id reservation, so an old dropped stream's
+// post-upload tail can still be running
 // after a NEW stream has re-placed the server here and hydrated it. Stamping the
 // newly published generation onto that replaced tree would make the marker describe
 // a world it does not hold — and because the marker would then be NEWER than the
-// tree, the #767 skip-hydrate gate (skip_hydrate = held >= store, lifecycle.py)
+// tree, the API's skip-hydrate gate (skip_hydrate = held >= store)
 // would skip the very hydrate that corrects it and boot the wrong generation,
 // silently. The stamp must be skipped instead, leaving the hydrate's own generation
 // in place so the API re-hydrates.
@@ -129,13 +128,10 @@ func TestRunningSnapshotSkipsGenerationStampWhenWorkingDirReplaced(t *testing.T)
 	}
 }
 
-// TestWriteGenerationGuardedRefusesAndRemovesItsTemp pins the pre-rename guard itself
-// (issue #2284): a guard that reports the working dir is no longer the pinned one must
+// TestWriteGenerationGuardedRefusesAndRemovesItsTemp pins the pre-rename guard itself:
+// a guard that reports the working dir is no longer the pinned one must
 // stop the marker from being published, report the distinct errWorkingDirReplaced so the
 // caller can log a skip rather than a marker-write failure, and leave no temp behind.
-// Without this the guard block can be deleted outright with the rest of the suite green,
-// because every interleaving test trips the CALLER's earlier check and returns before
-// writeGenerationGuarded is ever reached with a failing guard.
 func TestWriteGenerationGuardedRefusesAndRemovesItsTemp(t *testing.T) {
 	dir := t.TempDir()
 
@@ -161,8 +157,8 @@ func TestWriteGenerationGuardedRefusesAndRemovesItsTemp(t *testing.T) {
 }
 
 // TestWriteGenerationGuardedReportsAStampTheReplacementOvertook pins the guard's second
-// run (issue #3336). The write acts on the working dir it opened, so a replacement that
-// lands after the pre-rename guard passed no longer fails the rename: the marker is
+// run. The write acts on the working dir it opened, so a replacement that
+// lands after the pre-rename guard passed does not fail the rename: the marker is
 // published into the directory that was opened, by then parked at .displaced-<id>. That
 // stamp is true of the tree it lands on, but the slot holds the hydrate's tree, so the
 // write must not be reported as landed — the caller would declare a held generation the
@@ -245,8 +241,8 @@ func TestRunningSnapshotSkipsGenerationStampWhenWorkingDirRemoved(t *testing.T) 
 }
 
 // TestRunningSnapshotSkipsStampWhenWorkingDirReplacedAfterTheCheck drives the ONE
-// interleaving that the caller's pre-check cannot catch and the pre-rename guard must
-// (issue #2284): the replacement lands AFTER recordGenerationIfUnchanged has checked and
+// interleaving that the caller's pre-check cannot catch and the pre-rename guard must:
+// the replacement lands AFTER recordGenerationIfUnchanged has checked and
 // passed, but BEFORE writeGenerationGuarded creates the marker temp. The temp is then
 // created inside the REPLACEMENT directory, so every later step acts there
 // consistently and the rename would publish generation 12 onto a tree this snapshot
@@ -318,7 +314,7 @@ func TestRunningSnapshotSkipsStampWhenWorkingDirReplacedAfterTheCheck(t *testing
 }
 
 // assertSkippedStampWarn fails unless the records hold a skipped-stamp WARN carrying
-// reason, and no marker-write ERROR: a refused stamp must be classified as a skip
+// reason, and no marker-write failure log: a refused stamp must be classified as a skip
 // (errWorkingDirReplaced) rather than surfacing as writeGeneration's failure log.
 func assertSkippedStampWarn(t *testing.T, h *capturingSlogHandler, reason string) {
 	t.Helper()
@@ -451,11 +447,10 @@ func TestHydrateStampIsUnconditional(t *testing.T) {
 //  1. os.SameFile against the captured identity REJECTS a different directory object
 //     at the same path — the shape a hydrate's swap produces.
 //  2. The *os.File is held OPEN for the whole window, which is what makes inode ABA
-//     impossible. With a bare Stat-at-capture / Stat-at-compare token, hydrate #1
-//     could free the inode and hydrate #2's os.MkdirTemp be handed it straight back;
-//     the token would then MATCH and the stale snapshot would stamp anyway — the
-//     detector failing in the UNSAFE direction on exactly the double-hydrate case
-//     handleSnapshot documents as reachable. Holding the fd defers the inode's
+//     impossible. With a bare Stat-at-capture / Stat-at-compare token, a first hydrate
+//     could free the inode and a second hydrate's os.MkdirTemp be handed it straight
+//     back; the token would then MATCH and the stale snapshot would stamp anyway — the
+//     detector failing in the UNSAFE direction. Holding the fd defers the inode's
 //     reclamation until close, so it can never be recycled inside the window.
 func TestWorkingDirRefSurvivesUnlinkAndRejectsReplacement(t *testing.T) {
 	root := t.TempDir()
@@ -496,9 +491,9 @@ func TestWorkingDirRefSurvivesUnlinkAndRejectsReplacement(t *testing.T) {
 }
 
 // TestSnapshotDeclaresHeldGenerationAsBase proves a SnapshotTrigger declares the
-// store generation the working set was hydrated from (the held marker) as the
+// store generation its generation marker records as the
 // publish's base generation, so the API's publish-time generation guard can refuse
-// a stale publish (issue #847).
+// a stale publish.
 func TestSnapshotDeclaresHeldGenerationAsBase(t *testing.T) {
 	tr := &fakeTransfer{gen: 12}
 	ctrl := &fakeControl{reply: "ok"}
@@ -523,7 +518,7 @@ func TestSnapshotDeclaresHeldGenerationAsBase(t *testing.T) {
 // TestSnapshotDeclaresWorkerIDAsPublisher proves a SnapshotTrigger declares this
 // Worker's own id as the publisher, so the API's publish-time generation guard can
 // tell a same-Worker re-publish (lost-response self-heal) from a different-Worker
-// stale publish (issue #847 bug 3).
+// stale publish.
 func TestSnapshotDeclaresWorkerIDAsPublisher(t *testing.T) {
 	tr := &fakeTransfer{gen: 12}
 	ctrl := &fakeControl{reply: "ok"}
@@ -543,10 +538,10 @@ func TestSnapshotDeclaresWorkerIDAsPublisher(t *testing.T) {
 }
 
 // TestGenerationMarkerRemovedAfterFinalSnapshot proves the generation marker
-// follows the scratch lifecycle: the post-stop final snapshot GCs the scratch
-// (issue #762/#841), which drops the marker with it, so a reclaimed server reports
-// holding nothing and the API hydrates afresh (issue #763). The stop itself now
-// RETAINS the marker so the final snapshot can still pack the working set (#841).
+// follows the scratch lifecycle: the post-stop final snapshot GCs the scratch,
+// which drops the marker with it, so a reclaimed server reports
+// holding nothing and the API hydrates afresh. The stop itself
+// RETAINS the marker so the final snapshot can still pack the working set.
 func TestGenerationMarkerRemovedAfterFinalSnapshot(t *testing.T) {
 	tr := &fakeTransfer{}
 	m := newManager(t, &fakeDriver{}, nil).WithTransfer(tr)
@@ -576,7 +571,7 @@ func TestGenerationMarkerRemovedAfterFinalSnapshot(t *testing.T) {
 
 // TestWriteGenerationSweepsStaleTempSiblings proves a successful marker write
 // reclaims the ".mcsd_generation-XXXX" temp siblings a crashed earlier write left
-// behind (issue #2283): the leftovers are removed, the marker itself holds the new
+// behind: the leftovers are removed, the marker itself holds the new
 // generation, and real working-set content is untouched.
 func TestWriteGenerationSweepsStaleTempSiblings(t *testing.T) {
 	dir := t.TempDir()
@@ -605,7 +600,7 @@ func TestWriteGenerationSweepsStaleTempSiblings(t *testing.T) {
 }
 
 // TestWriteGenerationKeepsTempFormDirectory proves the sweep only reclaims FILES in
-// the temp form (issue #2283): a directory whose name happens to carry the temp
+// the temp form: a directory whose name happens to carry the temp
 // prefix is working-set content the scan already ignores, and deleting it would
 // silently destroy data.
 func TestWriteGenerationKeepsTempFormDirectory(t *testing.T) {
@@ -626,12 +621,12 @@ func TestWriteGenerationKeepsTempFormDirectory(t *testing.T) {
 
 // TestStrandedGenerationTempMatchesTheMarkerTempPredicates proves the temp name
 // writeGeneration actually creates is the one every consumer's marker-temp predicate
-// matches (issue #2287). The creation site and the three predicates are coupled only
+// matches. The creation site and the three predicates are coupled only
 // by the string they share, so a rename of the marker name that misses the creation
-// site would strand temps no consumer recognises: hasWorkingSet (issue #2279) and the
-// snapshot pack (issue #834) would read a leftover as working-set content — the Worker
-// then advertises holding a world it does not hold — and sweepGenerationTemps (issue
-// #2283) would stop reclaiming them.
+// site would strand temps no consumer recognises: hasWorkingSet and the
+// snapshot pack would read a leftover as working-set content — the Worker
+// then advertises holding a world it does not hold — and sweepGenerationTemps
+// would stop reclaiming them.
 //
 // So the expectations here are DERIVED from the shared marker name rather than hardcoded: a
 // rename that carries the creation site with it keeps this test green, while one that
@@ -640,8 +635,8 @@ func TestWriteGenerationKeepsTempFormDirectory(t *testing.T) {
 //
 // The temp is stranded through the real creation site, createGenerationTemp, and left
 // there unrenamed: exactly what a crash between the temp write and the rename leaves
-// behind. (Every failed write removes its own temp since issue #3350, so a failing
-// writeGeneration no longer strands one.)
+// behind. (Every failed write removes its own temp, so a failing
+// writeGeneration strands none.)
 func TestStrandedGenerationTempMatchesTheMarkerTempPredicates(t *testing.T) {
 	dir := t.TempDir()
 	dirFd, err := nofollow.OpenDir(dir)
@@ -697,7 +692,7 @@ func strandedGenerationTemp(t *testing.T, dir string) string {
 
 // TestGenerationMarkerRetainedOnRestart proves a transient restart retains the
 // generation marker (the same Worker keeps its live working set), so the held
-// generation is re-reported on the next registration (issue #763).
+// generation is re-reported on the next registration.
 func TestGenerationMarkerRetainedOnRestart(t *testing.T) {
 	d := &fakeDriver{}
 	m := newManager(t, d, nil)

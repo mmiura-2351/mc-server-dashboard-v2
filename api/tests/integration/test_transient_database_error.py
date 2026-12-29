@@ -1,4 +1,4 @@
-"""A full database, as SQLAlchemy over asyncpg really reports it (#3995).
+"""A full database, as SQLAlchemy over asyncpg really reports it.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set; skipped otherwise (TESTING.md
 Section 5). It checks the shape the unit tests' ``server_error`` fake builds

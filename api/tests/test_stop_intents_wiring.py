@@ -1,37 +1,35 @@
 """The composition root hands every lifecycle use case the one stop-intent count.
 
-A start is held back from a stop only if both use the same ``StopIntentCounter``
-(issue #3739). Each use case defaults to a private counter, so a construction
-site that forgets the app's one fails silently: its starts and stops pass each
-other unseen. ``app.py``'s lifespan closures (the schedule runner's and the
-reconciler's use cases) are never built by a test, so this scan checks them, and
-every other site, syntactically: each construction must pass ``stop_intents=``
-from ``app.state``. ``tests/servers/test_stop_intents.py`` checks the request-
-scoped sites at runtime.
+A start is held back from a stop only if both use the same ``StopIntentCounter``. Each
+use case defaults to a private counter, so a construction site that forgets the app's
+one fails silently: its starts and stops pass each other unseen. This scan checks every
+site, ``app.py``'s lifespan closures (the schedule runner's and the reconciler's use
+cases) included, syntactically: each construction must pass ``stop_intents=`` from
+``app.state``. ``tests/servers/test_stop_intents.py`` checks the request-scoped sites at
+runtime.
 
-The same holds for every ``StartServer``'s ``start_intent_lock=`` (issue #3741):
-a start on a private lock can commit its intent between a failed start's check
-and its revert, and the revert then undoes it.
+The same holds for every ``StartServer``'s ``start_intent_lock=``: a start on a private
+lock can commit its intent between a failed start's check and its revert, and the revert
+then undoes it.
 
-And for the in-memory records of a stop's outcome (issues #2478, #3441, #4152):
-the composition root's ``StopServer`` s, the late-snapshot sink and the
-reconciler share the app's one ``stop_dispatch_refusals``, ``unrecorded_stops``
-and ``unannounced_refusals`` (issue #4179). One left on a private default
-records what the one that reads the record never sees. The ``StopServer`` s
-also share the count of a hold's final snapshots that met a session end
-(``final_snapshot_session_ends``, issue #4007): the reconciler builds one per
-retry, so on a private one the count never passes one.
+And for the in-memory records of a stop's outcome: each ``StopServer`` of the
+composition root, the late-snapshot sink and the reconciler share the app's one
+``stop_dispatch_refusals``, ``unrecorded_stops`` and ``unannounced_refusals``. One left
+on a private default records what the one that reads the record never sees. Each
+``StopServer`` also shares the count of a hold's final snapshots that met a session end
+(``final_snapshot_session_ends``): the reconciler builds one per retry, so on a private
+one the count never passes one.
 
-And for the record of which Worker holds nothing for a server (issue #4312): a
-``StartServer`` on a private one leaves the app's mark in place after its start,
-and a release with the Worker gone then records no failed final snapshot for a
-Worker that may hold one. A ``StopServer`` or scheduler on a private one only
-brings back the false notice the record exists to drop.
+And for the record of which Worker holds nothing for a server: a ``StartServer`` on a
+private one leaves the app's mark in place after its start, and a release with the
+Worker gone then records no failed final snapshot for a Worker that may hold one. A
+``StopServer`` or scheduler on a private one only brings back the false notice the
+record exists to drop.
 
 The scan matches bare-name calls only (``StartServer(...)``). A qualified call
 (``lifecycle.StartServer(...)``), an ``import ... as`` alias, a subclass or a
-``functools.partial`` escapes it, and nothing checks the lifespan sites at
-runtime behind it. ``src`` has no such construction today; keep it that way.
+``functools.partial`` escapes it. ``src`` has no such construction today; keep it that
+way.
 """
 
 from __future__ import annotations
@@ -125,8 +123,8 @@ def test_every_start_gets_the_app_start_intent_lock() -> None:
     )
 
 
-# The holders of the app's one ``nothing_held`` record (issue #4312). The
-# late-snapshot sink's StopServer never reaches the release that reads it.
+# The holders of the app's one ``nothing_held`` record. The late-snapshot sink's
+# StopServer never reaches the release that reads it.
 _NOTHING_HELD_HOLDERS = {"StartServer", "StopServer", "RunSnapshotCadenceTick"}
 
 
@@ -147,7 +145,7 @@ def test_every_holder_of_the_nothing_held_record_gets_the_apps() -> None:
         "request.app.state.nothing_held), so a start forgets the mark a release "
         "reads:\n" + "\n".join(offenders)
     )
-    # Not vacuous: every holder is found.
+    # Not vacuous.
     assert {name for _, name, _ in found} == _NOTHING_HELD_HOLDERS
 
 
@@ -178,7 +176,7 @@ def test_every_holder_of_a_stops_records_gets_the_apps() -> None:
 
 
 def test_the_scan_sees_the_constructions_it_guards() -> None:
-    """Not vacuous: the composition root's sites, and the exempt one, are found."""
+    """Not vacuous: the exempt site is found too."""
 
     found = {
         name

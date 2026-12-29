@@ -3,21 +3,19 @@
 A download grant travels in the query string — the only credential a browser
 navigation carries — so its TTL *is* its exposure: it lands in reverse-proxy
 access logs, in browser history, and in any ``Referer``. That is why it is 30 s by
-default (issue #2313), which is shorter than any large transfer. A browser
-retrying an interrupted download re-presents the same URL, so the retry arrived
-with an expired grant and got a 401 — which Chrome renders as "Sign in to the
-site, then try downloading again" on a page the user is already signed into
-(issue #2373).
+default, which is shorter than any large transfer. A browser
+retrying an interrupted download re-presents the same URL, whose grant has expired
+by then.
 
 Redeeming a grant therefore *also* mints a cookie carrying the same
-resource-scoped authority on a longer TTL. The query-string window is left exactly
-as it was, and the credential that outlives the transfer is one no log, history
+resource-scoped authority on a longer TTL. The query-string window stays short, and
+the credential that outlives the transfer is one no log, history
 entry or ``Referer`` can leak. Its attributes:
 
 - **``HttpOnly``** — no script reads it, in the SPA or in an injected one.
 - **``Secure``** — HTTPS only (``auth.token.download_cookie_secure``; turn it off
   for plain-HTTP localhost dev, or the browser stores nothing and every resume
-  silently falls back to the 401 this exists to fix).
+  gets a 401).
 - **``SameSite=Strict``** — never attached to a cross-site request. A download is
   started by clicking an ``<a download>`` at a same-origin URL, so both it and the
   retry the browser issues for it are same-site and do carry the cookie. (If a
@@ -33,13 +31,13 @@ entry or ``Referer`` can leak. Its attributes:
   copy expiring is a courtesy; the JWT's own ``exp`` is what is enforced.
 
 Only a *grant-authenticated* request mints one. A Bearer client gets no
-``Set-Cookie`` it never asked for (the posture issue #372 set for the refresh
-cookie), and a request that authenticated *with* the cookie does not re-mint it —
+``Set-Cookie`` it never asked for, and a request that authenticated *with* the
+cookie does not re-mint it —
 no sliding window, so a cookie's life is bounded absolutely by the redemption
 that minted it.
 
 The mint lands here rather than on the ``Response`` a dependency can declare:
-all three download routes **return** their ``StreamingResponse``, and FastAPI
+the download routes **return** their ``StreamingResponse``, and FastAPI
 merges a dependency sub-response's headers only into a response it builds itself,
 so a ``Set-Cookie`` set there is silently dropped. The gate records the pending
 cookie on ``request.state`` and this middleware stamps it on the way out — one
@@ -55,7 +53,7 @@ from typing import Final, Literal
 from starlette.requests import Request
 from starlette.responses import Response
 
-# One fixed name for all three downloads: distinct ``Path`` scopes already keep
+# One fixed name for every download: distinct ``Path`` scopes already keep
 # one resource's cookie out of another's request, and a per-resource name would
 # instead pile every same-path resource's cookie into one ``Cookie`` header.
 DOWNLOAD_COOKIE_NAME: Final = "mcd_dl"
@@ -90,7 +88,7 @@ def remember_download_cookie(
 async def download_cookie_middleware(
     request: Request, call_next: Callable[[Request], Awaitable[Response]]
 ) -> Response:
-    """Stamp the download cookie a redeemed grant minted (issue #2373).
+    """Stamp the download cookie a redeemed grant minted.
 
     Only on a 2xx: a request whose gate passed but whose route then answered 404
     or 409 ``server_unsettled`` hands out no credential for a resource it did not
@@ -113,10 +111,7 @@ async def download_cookie_middleware(
         # A Set-Cookie does not protect itself: RFC 6265 Section 3 is explicit that
         # its presence "does not preclude HTTP caches from storing and reusing a
         # response", so only this header keeps a shared cache from replaying the
-        # credential to a second client. All three download routes declare
-        # ``no-store`` themselves (issue #2491), which already covers every
-        # response reached today -- do not delete this as redundant: it is what
-        # holds for any future route the gate mints a cookie on, whose own
-        # declaration is one line for a reader to forget.
+        # credential to a second client. The download routes declare ``no-store``
+        # themselves too; this holds for a route that forgets to.
         response.headers["Cache-Control"] = "no-store"
     return response

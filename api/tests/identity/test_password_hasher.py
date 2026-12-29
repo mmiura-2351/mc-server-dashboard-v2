@@ -1,10 +1,4 @@
-"""Tests for the PasswordHasher adapters (argon2 primary, bcrypt alternative).
-
-The hash must never be the plaintext, must verify against the algorithm's own
-verifier, and must be salted (two hashes of the same password differ). The KDF
-work also runs off the event loop (issue #938): both methods are async and
-offload to a worker thread, so a hash never stalls in-flight requests.
-"""
+"""Tests for the PasswordHasher adapters (argon2 and bcrypt)."""
 
 from __future__ import annotations
 
@@ -38,7 +32,8 @@ async def test_argon2_hash_is_not_plaintext_and_verifies() -> None:
         with window:
             assert argon2.PasswordHasher().verify(hashed, "Wm7!qz#Lp2vT") is True
     except argon2.exceptions.VerifyMismatchError as exc:
-        # The intermittent refusal of #3748: fail with its report.
+        # An intermittent argon2 refusal (docs/dev/AGENTS.md): fail with its
+        # report.
         raise AssertionError(
             argon2_mismatch_report(
                 password="Wm7!qz#Lp2vT", stored_hash=hashed, rusage=window
@@ -54,9 +49,9 @@ async def test_argon2_salts_each_hash() -> None:
 async def test_argon2_verify_returns_false_on_malformed_stored_hash(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # A corrupted/garbage stored hash makes argon2 raise InvalidHash (not a
-    # VerifyMismatchError); verify() must return False so the auth route keeps a
-    # uniform 401 instead of a 500, and the data-corruption signal is logged.
+    # A garbage stored hash makes argon2 raise InvalidHash (not a
+    # VerifyMismatchError); verify() must return False so the auth route answers the
+    # uniform 401 instead of a 500, and the corruption is logged.
     hasher = Argon2PasswordHasher()
     with caplog.at_level("WARNING"):
         result = await hasher.verify("Wm7!qz#Lp2vT", "not-a-valid-argon2-hash")
@@ -91,7 +86,7 @@ async def test_argon2_verify_returns_false_on_a_wrong_password(
     "stored",
     [
         # Each is refused by libargon2 itself, after the hash parsed far enough
-        # for argon2.extract_parameters to accept it (issue #3749).
+        # for argon2.extract_parameters to accept it.
         pytest.param(_argon2_hash(tag=_ARGON2_TAG[:-10]), id="truncated-tag"),
         pytest.param(_argon2_hash(tag=_ARGON2_TAG[:-3] + "!!!"), id="bad-base64"),
         pytest.param(_argon2_hash(tag="AAA"), id="tag-too-short"),
@@ -100,7 +95,7 @@ async def test_argon2_verify_returns_false_on_a_wrong_password(
         pytest.param(_argon2_hash(params="m=65536,t=0,p=4"), id="time-too-small"),
         pytest.param(_argon2_hash(params="m=65536,t=3,p=0"), id="too-few-lanes"),
         # One lane past libargon2's maximum, with the 8 KiB a lane needs, so the
-        # lane check is the one that fails, before any allocation (#3762).
+        # lane check is the one that fails, before any allocation.
         pytest.param(
             _argon2_hash(params="m=134217728,t=3,p=16777216"), id="too-many-lanes"
         ),
@@ -152,7 +147,7 @@ async def test_argon2_verify_raises_when_the_verifier_itself_fails(
     # libargon2 reports running out of memory or threads as a VerificationError,
     # the same class as a corrupt hash. On a well-formed hash it is a server
     # failure, not a wrong password: verify() must raise rather than return False,
-    # or a correct password is refused and counted towards a lockout (#3749).
+    # or a correct password is refused and counted towards a lockout.
     hasher = Argon2PasswordHasher()
     stored = await hasher.hash("Wm7!qz#Lp2vT")
     monkeypatch.setattr(hasher, "_hasher", _FailingArgon2(message))
@@ -175,9 +170,9 @@ async def test_argon2_hash_raises_when_the_hasher_itself_fails(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # Hashing a new password can run out of memory or threads too. That is the
-    # same server failure as on verify, so hash() raises the same error, which
-    # every route that hashes answers with a 503 instead of a 500 (#3762).
+    # Hashing a new password can run out of memory or threads too, the same server
+    # failure as on verify, so hash() raises the same error, which every route that
+    # hashes answers with a 503 instead of a 500.
     hasher = Argon2PasswordHasher()
     monkeypatch.setattr(hasher, "_hasher", _FailingArgon2(message))
 
@@ -205,10 +200,9 @@ async def test_bcrypt_salts_each_hash() -> None:
 
 
 async def test_bcrypt_raises_on_password_over_72_bytes() -> None:
-    # The policy rejects >72-byte passwords under bcrypt before they reach the
-    # adapter; this defensive guard raises rather than silently truncating, so
-    # two distinct passwords sharing a 72-byte prefix can never collide. The
-    # ValueError must still propagate out of the worker-thread offload unchanged.
+    # The policy rejects a >72-byte new password under bcrypt before it reaches the
+    # adapter; this defensive guard raises rather than silently truncating. The
+    # ValueError must propagate out of the worker-thread offload unchanged.
     hasher = BcryptPasswordHasher()
     long_password = "A1!" + "x" * 100
     with pytest.raises(ValueError):
@@ -243,7 +237,7 @@ async def test_bcrypt_verify_refuses_a_corrupt_stored_hash(
 ) -> None:
     # bcrypt raises ValueError("Invalid salt") on a stored hash it cannot parse.
     # That is corrupt data, refused like a wrong password (the uniform 401)
-    # with a WARNING, as under argon2, not a 500 (#3749).
+    # with a WARNING, as under argon2, not a 500.
     hasher = BcryptPasswordHasher()
     with caplog.at_level("WARNING"):
         result = await hasher.verify("Wm7!qz#Lp2vT", stored)
@@ -265,8 +259,7 @@ class _ThreadProbeHasher(Argon2PasswordHasher):
     """Argon2 adapter that records which thread its KDF body runs on.
 
     The blocking work lives in the inherited (sync) helpers that the async Port
-    methods hand to the dedicated KDF executor; capturing the thread there proves
-    the offload actually moved the work off the event loop's thread.
+    methods hand to the KDF executor.
     """
 
     def __init__(self) -> None:
@@ -284,17 +277,15 @@ class _ThreadProbeHasher(Argon2PasswordHasher):
 
 
 async def test_hash_and_verify_run_off_the_event_loop_thread() -> None:
-    # Regression for issue #938: argon2 is CPU-bound for tens of milliseconds, so
-    # it must not run on the event loop's thread (where it would stall every
-    # in-flight request). _run_kdf dispatches to a *non-main* worker thread;
-    # assert the KDF body observed a different thread than the loop's.
+    # argon2 is slow and CPU-bound, so it must not run on the event loop's thread,
+    # where it would stall every in-flight request.
     loop_thread = threading.current_thread()
     hasher = _ThreadProbeHasher()
 
     hashed = await hasher.hash("Wm7!qz#Lp2vT")
     with RusageWindow() as window:
         verified = await hasher.verify("Wm7!qz#Lp2vT", hashed)
-    # The report runs only on a failure, the intermittent refusal of #3748.
+    # The report runs only on a failure (docs/dev/AGENTS.md).
     assert verified is True, argon2_mismatch_report(
         password="Wm7!qz#Lp2vT", stored_hash=hashed, rusage=window
     )
@@ -306,12 +297,12 @@ async def test_hash_and_verify_run_off_the_event_loop_thread() -> None:
 
 
 async def test_kdf_runs_on_dedicated_pool() -> None:
-    """KDF work runs on the dedicated ``password-kdf`` pool, not the default (#1696)."""
+    """KDF work runs on the dedicated ``password-kdf`` pool, not the default."""
     hasher = _ThreadProbeHasher()
     hashed = await hasher.hash("Wm7!qz#Lp2vT")
     with RusageWindow() as window:
         verified = await hasher.verify("Wm7!qz#Lp2vT", hashed)
-    # The report runs only on a failure, the intermittent refusal of #3748.
+    # The report runs only on a failure (docs/dev/AGENTS.md).
     assert verified is True, argon2_mismatch_report(
         password="Wm7!qz#Lp2vT", stored_hash=hashed, rusage=window
     )
@@ -323,18 +314,12 @@ async def test_kdf_runs_on_dedicated_pool() -> None:
 
 
 async def test_hasher_not_starved_by_default_executor_saturation() -> None:
-    """Starvation regression (#1696): a saturated default executor must not block KDF.
-
-    Parks every slot in asyncio's default ``ThreadPoolExecutor`` with blocking work,
-    then verifies that the password hasher still completes within 5 seconds — proving
-    it uses a separate pool.
-    """
+    """A saturated default executor must not block the KDF."""
     import concurrent.futures
     from concurrent.futures import ThreadPoolExecutor
 
     loop = asyncio.get_running_loop()
-    # Saturate the default executor. asyncio uses a ThreadPoolExecutor(max_workers=…)
-    # as its default; we replace it with a small, fully-parked one.
+    # Replace asyncio's default executor with a small, fully parked one.
     blocker = threading.Event()
     default_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="parked")
     loop.set_default_executor(default_pool)
@@ -347,7 +332,7 @@ async def test_hasher_not_starved_by_default_executor_saturation() -> None:
             result = await asyncio.wait_for(
                 hasher.verify("Wm7!qz#Lp2vT", hashed), timeout=5
             )
-        # The report runs only on a failure, the intermittent refusal of #3748.
+        # The report runs only on a failure (docs/dev/AGENTS.md).
         assert result is True, argon2_mismatch_report(
             password="Wm7!qz#Lp2vT", stored_hash=hashed, rusage=window
         )
@@ -366,11 +351,11 @@ async def test_each_login_dummy_hash_is_one_its_own_adapter_verifies(
 ) -> None:
     # The unknown-user login verifies the dummy hash with the configured hasher.
     # A hash of the other algorithm is refused without the KDF work, which would
-    # void the timing defence (#3832).
+    # void the timing defence.
     hashed = await dependencies._DUMMY_PASSWORD_HASHES[algorithm].get()
     with RusageWindow() as window:
         verified = await adapter().verify(dependencies._DUMMY_VERIFY_PLAINTEXT, hashed)
-    # The report runs only on an argon2 failure, the intermittent refusal of #3748.
+    # The report runs only on an argon2 failure (docs/dev/AGENTS.md).
     assert verified is True, (
         argon2_mismatch_report(
             password=dependencies._DUMMY_VERIFY_PLAINTEXT,

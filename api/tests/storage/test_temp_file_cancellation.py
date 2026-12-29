@@ -1,10 +1,10 @@
-"""Temp files the storage adapters create off the loop, under cancellation (#3553).
+"""Temp files the storage adapters create off the loop, under cancellation.
 
 Every adapter operation that stages bytes through a local temp file creates it on
 an executor worker. Cancelling the caller does not stop that worker, and it does
 not stop a removal already handed to one either. Neither may leave the file, or
 its fd, behind. The object backend's health-check spool was pinned the same way in
-``tests/servers/test_object_backup_health_spool.py`` (issue #3237).
+``tests/servers/test_object_backup_health_spool.py``.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import errno
 import gc
 import gzip
 import os
+import subprocess
 import tempfile
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -25,8 +26,15 @@ from typing import Any
 import pytest
 
 from mc_server_dashboard_api.storage.adapters import object_store
-from mc_server_dashboard_api.storage.adapters.fs import _CappedTarGz, _run_spool_writer
-from mc_server_dashboard_api.storage.adapters.object_store import _spool_stream
+from mc_server_dashboard_api.storage.adapters.fs import (
+    _CappedTarGz,
+    _create_spool,
+    _run_spool_writer,
+)
+from mc_server_dashboard_api.storage.adapters.object_store import (
+    ObjectStorage,
+    _spool_stream,
+)
 from mc_server_dashboard_api.storage.domain.value_objects import (
     CommunityId,
     ServerId,
@@ -108,8 +116,8 @@ _ACQUISITIONS = [
     _Operation("fs", "put_backup", ".backup.", _put_backup, _TARGZ),
 ]
 
-# The operations whose removal of the temp file ran as a plain awaited executor
-# call — restore already discarded its spool through the shielded removal.
+# Restore is left out: it fills its spool from the store, where neither hook the
+# test below installs runs.
 _DISPOSALS = [op for op in _ACQUISITIONS if op.id != "object-restore_backup"]
 
 
@@ -131,7 +139,7 @@ def _pause_creation(monkeypatch: pytest.MonkeyPatch, prefix: str) -> _PausedCrea
             paused.created.append((fd, name))
             paused.allocated.set()
             # No timeout: a hold that let go by itself would let the thread finish
-            # before the cancel it is held for (issue #3600). The caller's
+            # before the cancel it is held for. The caller's
             # ``finally`` and the pytest timeout end a hold it never releases.
             paused.release.wait()
         return fd, name
@@ -163,7 +171,7 @@ def _fd_still_open(fd: int, name: str) -> bool:
 
 async def _until(predicate: Callable[[], bool]) -> None:
     # A bound, not a delay: a removal can wait behind a queued fsync on a loaded
-    # host (issue #3624). Each caller asserts the predicate right after.
+    # host. Each caller asserts the predicate right after.
     loop = asyncio.get_running_loop()
     deadline = loop.time() + 120
     while not predicate() and loop.time() < deadline:
@@ -197,6 +205,48 @@ async def test_a_temp_file_made_after_its_caller_was_cancelled_is_removed(
     assert not _fd_still_open(fd, name)
 
 
+@pytest.mark.parametrize(
+    ("prefix", "suffix"),
+    [
+        (".backup.", ".tar.gz"),
+        (".restore.", ".tar.gz"),
+        (".final.", ".tar.gz"),
+        (".fsck.", ".tar.gz"),
+        (".snapshot.", ".tar"),
+        (".jar.", ".tmp"),
+    ],
+)
+async def test_a_start_removes_the_spool_a_killed_process_left(
+    prefix: str, suffix: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    temp_dir = tmp_path / "tmp"
+    temp_dir.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp_dir))
+    own_pid = os.getpid()
+    # A process that has ended, one that still runs, and one with this process's id,
+    # which a container restarted in place repeats.
+    ended = subprocess.Popen(["true"])
+    ended.wait()
+    spools = {}
+    for name, pid in (("ended", ended.pid), ("runs", os.getppid()), ("own", own_pid)):
+        monkeypatch.setattr(os, "getpid", lambda pid=pid: pid)
+        spools[name] = await _create_spool(prefix, suffix)
+    monkeypatch.setattr(os, "getpid", lambda: own_pid)
+    unrelated = temp_dir / ".restore.txt"
+    unrelated.touch()
+
+    storage = build_harness("object", tmp_path).storage
+    assert isinstance(storage, ObjectStorage)
+    await storage.sweep()
+
+    assert set(temp_dir.iterdir()) == {spools["runs"], unrelated}
+
+    # A later pass runs while the API works, so it leaves this process's spools.
+    in_use = await _create_spool(prefix, suffix)
+    await storage.sweep()
+    assert in_use.exists()
+
+
 @pytest.mark.parametrize("op", _DISPOSALS, ids=lambda op: op.id)
 async def test_a_temp_file_is_removed_through_repeated_cancellation(
     op: _Operation, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -216,7 +266,7 @@ async def test_a_temp_file_is_removed_through_repeated_cancellation(
     occupied: list[asyncio.Future[bool]] = []
 
     def _occupy_the_worker() -> None:
-        # No timeout, as in _pause_creation (issue #3600): the ``finally`` below
+        # No timeout, as in _pause_creation: the ``finally`` below
         # frees the worker on every path once the operation has started.
         occupied.append(loop.run_in_executor(executor, worker_free.wait))
 
@@ -295,7 +345,7 @@ async def test_a_spool_a_late_writer_recreates_is_removed(
         if str(name) not in created:
             return _REAL_CAPPED_TAR_GZ(name, *args)
         reached.set()
-        release.wait()  # no timeout, as in _pause_creation (issue #3600)
+        release.wait()  # no timeout, as in _pause_creation
         try:
             return _REAL_CAPPED_TAR_GZ(name, *args)
         finally:
@@ -366,7 +416,7 @@ class _FailingWriter:
 
     def __call__(self, spool: Path) -> None:
         self.entered.set()
-        self.resume.wait()  # no timeout, as in _pause_creation (issue #3600)
+        self.resume.wait()  # no timeout, as in _pause_creation
         try:
             spool.touch()
             raise self.fault
@@ -390,7 +440,7 @@ async def test_a_cancelled_spool_writers_fault_is_not_left_unretrieved(
     loop_errors: list[dict[str, Any]], tmp_path: Path
 ) -> None:
     """Cancelled while the writer runs, which then fails: the fault has no caller
-    left to observe it, so it is not reported as never retrieved (issue #3595),
+    left to observe it, so it is not reported as never retrieved,
     and the spool the writer recreated is still removed."""
 
     spool = tmp_path / "spool.tar.gz"

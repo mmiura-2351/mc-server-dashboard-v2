@@ -416,13 +416,16 @@ var controlPlaneKeepalive = keepalive.ClientParameters{
 }
 
 // dial opens the gRPC client connection to the API. A configured CA file
-// verifies the API's TLS; api.tls.insecure=true selects a plaintext dial for
-// local/dev with a loud warning. Config validation guarantees exactly one is set
-// (mirrors the Worker, RELAY.md Section 13).
+// verifies the API's TLS; api.tls.insecure=true selects a plaintext dial, for
+// local development or a private network of first-party services, with a loud
+// warning. Config validation guarantees exactly one is set (mirrors the Worker,
+// RELAY.md Section 13).
 func dial(api config.APIConfig, logger *slog.Logger) (*grpc.ClientConn, error) {
 	var creds credentials.TransportCredentials
 	if api.TLS.CAFile == "" {
-		logger.Warn("dialing the API WITHOUT TLS (api.tls.insecure=true); use only for local development")
+		logger.Warn("dialing the API WITHOUT TLS (api.tls.insecure=true); use only for local development " +
+			"or on a private network whose only members are first-party services, such as the shipped " +
+			"compose stack's; never for a Relay on another host")
 		creds = insecure.NewCredentials()
 	} else {
 		caPEM, err := os.ReadFile(api.TLS.CAFile)

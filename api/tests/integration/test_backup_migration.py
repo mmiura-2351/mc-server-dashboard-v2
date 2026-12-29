@@ -31,9 +31,9 @@ pytestmark = pytest.mark.skipif(
 async def test_health_backfills_existing_rows_to_unknown() -> None:
     """The 0015 migration adds ``health`` NOT NULL and backfills legacy rows.
 
-    A backup row that predates the health column (created at 0014) must land
-    ``unknown`` after the upgrade -- the honest "not yet checked" state for rows
-    older than any integrity check (issue #742).
+    A backup row that predates the health column (created at 0014) must land ``unknown``
+    after the upgrade -- the honest "not yet checked" state for rows older than any
+    integrity check.
     """
 
     assert _DB_URL is not None
@@ -86,8 +86,8 @@ async def test_health_backfills_existing_rows_to_unknown() -> None:
                 )
             ).scalar_one()
             assert health == "unknown"
-            # Remove the rows before teardown: ``downgrade_base`` walks 0015's
-            # downgrade (drop the column) before 0005 drops the table.
+            # Remove the rows before teardown, whose ``downgrade_base`` runs every
+            # downgrade over what is left.
             await conn.execute(text("DELETE FROM backup"))
             await conn.execute(text("DELETE FROM server"))
             await conn.execute(text("DELETE FROM community"))
@@ -98,7 +98,7 @@ async def test_health_backfills_existing_rows_to_unknown() -> None:
 
 
 async def test_health_check_admits_allowed_values_after_upgrade() -> None:
-    """The 0015 migration installs ``ck_backup_health`` over the three states."""
+    """At head, ``ck_backup_health`` admits the three states 0015 installed."""
 
     assert _DB_URL is not None
     await downgrade_base(_DB_URL)
@@ -150,12 +150,11 @@ async def test_source_check_admits_uploaded_after_upgrade() -> None:
 
 
 async def test_downgrade_remaps_uploaded_rows_before_narrowing_check() -> None:
-    """0013's downgrade must not reject ``uploaded`` rows valid at head (issue #758).
+    """0013's downgrade must not reject ``uploaded`` rows valid at head.
 
     An ``uploaded`` backup is admissible at head; the downgrade re-narrows
-    ``ck_backup_source`` to the 0006 three-value set, so it must first remap such
-    rows to ``manual`` or the re-applied CHECK would fail mid-ALTER and poison the
-    batched integration teardown.
+    ``ck_backup_source`` to the 0006 three-value set, so it must first remap such rows
+    to ``manual`` or the re-applied CHECK would fail mid-ALTER.
     """
 
     assert _DB_URL is not None

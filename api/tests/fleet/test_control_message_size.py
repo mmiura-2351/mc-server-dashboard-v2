@@ -1,4 +1,4 @@
-"""Control-plane message-size limits, through a real grpc.aio stack (issue #3360).
+"""Control-plane message-size limits, through a real grpc.aio stack.
 
 One Worker's ``Session`` stream carries every server on that Worker, so a message
 gRPC refuses for its size must cost one command, never the stream. These tests
@@ -100,8 +100,8 @@ _COMMAND_TIMEOUT = 10.0
 def _gate_size(msg: pb.ApiMessage) -> int:
     """The size the send gate counts for ``msg``: its expiry stamp at its widest.
 
-    The gate runs at dispatch, before the stamp the command is sent with is known
-    (issue #3305), so it counts the widest one the dispatch's budget allows.
+    The gate runs at dispatch, before the stamp the command is sent with is known,
+    so it counts the widest one the dispatch's budget allows.
     """
 
     gated = pb.ApiMessage()
@@ -214,7 +214,7 @@ def test_the_limits_are_the_ones_the_worker_holds() -> None:
 
     assert MAX_MESSAGE_BYTES == limits["max_message_bytes"]
     assert MAX_EDIT_BYTES == limits["max_file_bytes"]
-    # The restore's server.properties cap (issue #5065).
+    # The restore's server.properties cap.
     assert MAX_SERVER_PROPERTIES_BYTES == limits["max_file_bytes"]
 
 
@@ -418,7 +418,7 @@ async def test_a_fire_and_forget_command_too_large_to_send_is_dropped(
     await harness.assert_session_survived(call)
 
 
-# --- What gRPC itself does to an over-limit message -------------------------
+# What gRPC itself does to an over-limit message.
 #
 # Both directions end the WHOLE stream with RESOURCE_EXHAUSTED: there is no
 # per-message refusal to recover from. That is why each side checks the encoded
@@ -459,7 +459,7 @@ async def test_grpc_ends_the_session_when_the_api_sends_an_over_limit_message(
     assert queue is not None
 
     # Bypass dispatch's own check: put an over-limit message straight on the
-    # Worker's outbound queue, as dispatch did before this check existed.
+    # Worker's outbound queue.
     command_id = str(uuid.uuid4())
     harness.state.register_pending(command_id, WorkerId(_WORKER))
     await queue.put(

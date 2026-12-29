@@ -1,9 +1,9 @@
-"""Concurrency test for the per-server lifecycle lock (issue #827).
+"""Concurrency test for the per-server lifecycle lock.
 
 Proves the PostgreSQL session-level advisory lock in :class:`PgLifecycleLock`
 serializes a start against an at-rest-gated operation: while a restore holds the
 lock and mutates Storage, a concurrent start blocks on the SAME lock until the
-restore releases — it cannot flip ``desired=running`` into the middle of the
+restore releases, so it cannot flip ``desired=running`` into the middle of the
 republish. Without the lock the start's compare-and-set would win the window and
 the server would come up on data being mutated underneath it.
 
@@ -112,8 +112,7 @@ class _FixedClock(Clock):
 class _BlockingBackupStore(FakeBackupArchiveStore):
     """A backup store whose ``restore`` parks until the test releases it.
 
-    Lets the test hold the lifecycle lock open across a deterministic window (the
-    restore body) so a concurrent start is observably blocked, then released.
+    Lets the test hold the lifecycle lock open across a deterministic window.
     """
 
     def __init__(self) -> None:
@@ -148,9 +147,8 @@ class _BlockingBackupStore(FakeBackupArchiveStore):
 async def engine() -> AsyncIterator[AsyncEngine]:
     # A failing run can leave a transaction open: a plugin install that leaks
     # its connection fails the no-connection assertion with the connection
-    # still checked out. pytest-timeout disarms once a test has failed, so a
-    # teardown downgrade waiting on that transaction's locks hung the process
-    # (issue #4246). race_database ends such transactions before it downgrades.
+    # still checked out. A teardown downgrade would wait on that transaction's locks;
+    # race_database ends such transactions before it downgrades.
     assert _DB_URL is not None
     async with race_database(_DB_URL) as eng:
         yield eng
@@ -219,12 +217,12 @@ async def test_start_blocks_until_restore_releases_the_lock(
     engine: AsyncEngine,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # No wall-clock ceiling on the handoff (issue #2796): under host load a real
-    # advisory-lock round trip can take seconds, so the awaits below are unbounded
-    # and the suite-wide pytest-timeout is the hang guard. The start's bounded
-    # acquire is the other hidden ceiling -- a waiter whose budget runs out before
-    # the restore's tail commits raises ServerBusyError -- so lift it well past that
-    # guard. This test pins the ordering; the budget has its own test below.
+    # No wall-clock ceiling on the handoff: under host load a real advisory-lock round
+    # trip can take seconds, so the awaits below are unbounded and the suite-wide
+    # pytest-timeout is the hang guard. The start's bounded acquire is another ceiling
+    # (a waiter whose budget runs out before the restore's tail commits raises
+    # ServerBusyError), so lift it well past that guard. This test pins the ordering;
+    # the budget has its own test below.
     monkeypatch.setattr(lifecycle_lock_mod, "_ACQUIRE_BUDGET_SECONDS", 600.0)
     server = await _create_at_rest_server(engine)
     backup_id = await _seed_backup(engine, server.id)
@@ -255,7 +253,6 @@ async def test_start_blocks_until_restore_releases_the_lock(
             backup_id=backup_id,
         )
     )
-    # Wait until the restore is inside its body holding the lock.
     await blocking_store.entered.wait()
 
     start_task = asyncio.create_task(
@@ -271,7 +268,6 @@ async def test_start_blocks_until_restore_releases_the_lock(
     assert blocked is not None
     assert blocked.desired_state is DesiredState.STOPPED
 
-    # Release the restore: it commits and drops the lock, then the start proceeds.
     blocking_store.release.set()
     await restore_task
     started = await start_task
@@ -285,11 +281,10 @@ async def test_start_blocks_until_restore_releases_the_lock(
 async def test_held_lock_connection_is_not_idle_in_transaction(
     engine: AsyncEngine,
 ) -> None:
-    # Regression for issue #876: without AUTOCOMMIT the dedicated lock connection
-    # autobegins a transaction on the acquire SELECT and never commits, so it sits
-    # idle-in-transaction for the whole gated op -- a deployment with
-    # idle_in_transaction_session_timeout then kills it mid-op and the lock silently
-    # drops. Assert that while the lock is held, no backend is idle-in-transaction.
+    # Without AUTOCOMMIT the dedicated lock connection autobegins a transaction on the
+    # acquire SELECT and never commits, so it would sit idle-in-transaction for the
+    # whole gated op: a deployment with idle_in_transaction_session_timeout would kill
+    # it mid-op, and the lock would silently drop.
     server = await _create_at_rest_server(engine)
     lock = PgLifecycleLock(engine=engine)
 
@@ -303,8 +298,7 @@ async def test_held_lock_connection_is_not_idle_in_transaction(
                 )
             )
     # The probe connection itself runs in a transaction, but a plain SELECT leaves it
-    # 'active' while the query runs, not 'idle in transaction'; the lock connection
-    # must not be idle-in-transaction either.
+    # 'active' while the query runs, not 'idle in transaction'.
     assert idle_in_txn == 0
 
 
@@ -312,9 +306,9 @@ async def test_second_acquire_raises_server_busy_when_lock_is_held(
     engine: AsyncEngine,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Bounded acquire (issue #876): a waiter does not block indefinitely (pinning a
-    # pool slot) -- it gives up after the budget and raises ServerBusyError, a 409
-    # the caller retries. Shrink the budget so the test is fast.
+    # A waiter does not block indefinitely (pinning a pool slot): it gives up after the
+    # budget and raises ServerBusyError, a 409 the caller retries. Shrink the budget so
+    # the test is fast.
     monkeypatch.setattr(lifecycle_lock_mod, "_ACQUIRE_BUDGET_SECONDS", 0.3)
     monkeypatch.setattr(lifecycle_lock_mod, "_ACQUIRE_POLL_SECONDS", 0.05)
     server = await _create_at_rest_server(engine)
@@ -325,8 +319,7 @@ async def test_second_acquire_raises_server_busy_when_lock_is_held(
             async with lock.hold(server.id):
                 pass  # pragma: no cover - the acquire raises before the body
 
-    # After the holder releases, the lock is acquirable again (the failed waiter did
-    # not leave it stuck).
+    # The failed waiter did not leave the lock stuck.
     async with lock.hold(server.id):
         pass
 
@@ -335,11 +328,11 @@ async def test_a_plugin_install_holds_no_lock_and_no_connection_while_it_parses(
     engine: AsyncEngine,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The manifest parse waits for an archive-validation pool thread, which can
-    # take as long as the slowest validation ahead of it (issue #3912). It holds
-    # nothing meanwhile: another operation on the server takes the lock at once,
-    # and no pooled connection is checked out. A short acquire budget turns a
-    # held lock into a prompt ServerBusyError.
+    # The manifest parse waits for an archive-validation pool thread, which can take as
+    # long as the slowest validation ahead of it. It holds nothing meanwhile: another
+    # operation on the server takes the lock at once, and no pooled connection is
+    # checked out. A short acquire budget turns a held lock into a prompt
+    # ServerBusyError.
     monkeypatch.setattr(lifecycle_lock_mod, "_ACQUIRE_BUDGET_SECONDS", 0.3)
     monkeypatch.setattr(lifecycle_lock_mod, "_ACQUIRE_POLL_SECONDS", 0.05)
     checked_out = CheckedOutConnections(engine)
@@ -400,12 +393,11 @@ async def test_a_files_extract_holds_no_lock_and_no_connection_while_it_queues(
     monkeypatch: pytest.MonkeyPatch,
     queued_call: int,
 ) -> None:
-    # An extract reads the archive twice on the archive-validation pool before
-    # it writes, and either read can queue behind validations of other servers
-    # for minutes (issue #3917). It holds nothing meanwhile: another operation on
-    # the server takes the lock at once, and no pooled connection is checked
-    # out. A short acquire budget turns a held lock into a prompt
-    # ServerBusyError.
+    # An extract reads the archive twice on the archive-validation pool before it
+    # writes, and either read can queue behind validations of other servers for minutes.
+    # It holds nothing meanwhile: another operation on the server takes the lock at
+    # once, and no pooled connection is checked out. A short acquire budget turns a held
+    # lock into a prompt ServerBusyError.
     monkeypatch.setattr(lifecycle_lock_mod, "_ACQUIRE_BUDGET_SECONDS", 0.3)
     monkeypatch.setattr(lifecycle_lock_mod, "_ACQUIRE_POLL_SECONDS", 0.05)
     checked_out = CheckedOutConnections(engine)

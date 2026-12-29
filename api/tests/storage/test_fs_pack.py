@@ -1,10 +1,10 @@
-"""The fs pack walks a tree with an explicit stack (issue #3859).
+"""The fs pack walks a tree with an explicit stack.
 
-``_add_plain`` packs a working set for hydrate, backup create and prune. It used
-``tarfile.add``'s own walk, which recursed once a directory level and so raised
-``RecursionError`` for a tree about 1,000 levels deep. The walk that replaced it
-must write the same tar: these tests pack an ordinary tree both ways, through
-the pack's real entry points, and compare the bytes.
+``_add_plain`` packs a working set for hydrate, backup create and prune.
+``tarfile.add``'s own walk recurses once a directory level, so it raises
+``RecursionError`` for a tree about 1,000 levels deep. The stack walk must write
+the same tar: these tests pack an ordinary tree both ways, through the pack's
+real entry points, and compare the bytes.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from mc_server_dashboard_api.storage.adapters import fs
 
 
 def _recursive_add_plain(tar: tarfile.TarFile, directory: Path, child: Path) -> None:
-    """``_add_plain`` as it was before issue #3859, ``tarfile.add`` recursing."""
+    """``_add_plain`` with ``tarfile.add``'s own recursive walk."""
 
     def _plain(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
         if info.islnk():
@@ -91,7 +91,7 @@ def _ordinary_tree(root: Path) -> Path:
 
 def _hydrate_pack(tree: Path, out: Path) -> bytes:
     """What hydrate streams of ``tree``, ``server.jar`` excluded as the
-    injection of a resolved JAR excludes it (issue #1942)."""
+    injection of a resolved JAR excludes it."""
 
     holder: list[BaseException] = []
     fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)

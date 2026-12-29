@@ -1,5 +1,5 @@
-"""Endpoint tests for creating a server from a ``.mrpack`` (#4987), uploaded
-or picked from Modrinth.
+"""Endpoint tests for creating a server from a ``.mrpack``, uploaded or picked from
+Modrinth.
 
 Each request runs the real :class:`CreateServerFromModpack` over in-memory
 fakes: the catalog, the CDN, the plugin cache, the file store and the unit of
@@ -9,15 +9,19 @@ their requests with a mock transport. No test reaches Modrinth or its CDN.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
+import errno
 import hashlib
 import io
 import json
+import logging
+import tempfile
 import uuid
 import zipfile
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, BinaryIO
 
 import httpx2
 import pytest
@@ -49,7 +53,11 @@ from mc_server_dashboard_api.servers.application import modpack
 from mc_server_dashboard_api.servers.application.archive_validation import (
     ArchiveUploadAdmission,
 )
-from mc_server_dashboard_api.servers.application.files import MAX_EDIT_BYTES
+from mc_server_dashboard_api.servers.application.files import (
+    MAX_EDIT_BYTES,
+    ArchiveSpill,
+    SpilledMember,
+)
 from mc_server_dashboard_api.servers.application.manage_server import CreateServer
 from mc_server_dashboard_api.servers.application.modpack import (
     CreateServerFromModpack,
@@ -91,6 +99,8 @@ from tests.servers.fakes import (
     FakeUnitOfWork,
     FakeVersionValidator,
 )
+from tests.servers.test_backup_plugin_reconcile import _fabric_jar
+from tests.servers.test_export_import import _server
 
 _NOW = dt.datetime(2026, 12, 14, 12, 0, tzinfo=dt.UTC)
 _COMMUNITY = uuid.uuid4()
@@ -298,9 +308,6 @@ def _sha256(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
 
 
-# --- Done when 1, 15: the server and the answer ----------------------------
-
-
 def test_a_fabric_pack_creates_a_fabric_server_of_the_index_version() -> None:
     env = _env()
 
@@ -347,9 +354,6 @@ def test_the_answer_names_the_pack_and_counts_what_was_done() -> None:
         "files": 2,
         "skipped": 1,
     }
-
-
-# --- Done when 2, 14: what the working set holds ---------------------------
 
 
 def test_the_working_set_holds_the_overrides_at_their_stripped_paths() -> None:
@@ -405,7 +409,25 @@ def test_the_packs_properties_get_the_servers_keys_and_its_eula_is_left_out(
         assert "eula.txt" not in env.file_store.files
 
 
-# --- Done when 3 to 6: rows and files --------------------------------------
+@pytest.mark.parametrize(
+    ("properties", "value"),
+    [(b"motd=Pack\n", "false"), (b"motd=Pack\nsync-chunk-writes=true\n", "true")],
+    ids=["pack_leaves_it_out", "pack_sets_it"],
+)
+def test_the_packs_properties_get_the_sync_chunk_writes_default(
+    properties: bytes, value: str
+) -> None:
+    env = _env()
+    pack = _mrpack(_index(), {"overrides/server.properties": properties})
+
+    resp = _post(_client(env), pack)
+
+    assert resp.status_code == 201, resp.text
+    lines = env.file_store.files["server.properties"].decode().splitlines()
+    assert "motd=Pack" in lines
+    assert [line for line in lines if line.startswith("sync-chunk-writes")] == [
+        f"sync-chunk-writes={value}"
+    ]
 
 
 def test_a_known_jar_is_a_modrinth_row_with_its_bytes_at_its_path() -> None:
@@ -489,6 +511,46 @@ def test_a_client_only_jar_is_a_cached_client_row_not_deployed() -> None:
         assert path not in env.file_store.files
 
 
+async def test_a_creation_cut_off_before_its_plugin_rows_cannot_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    env = _env()
+    pack = _mrpack(_index([_served(env, "mods/a.jar", b"a")]))
+
+    async def cut_off(_: ServerPlugin) -> None:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(env.uow.plugins, "add", cut_off)
+    with pytest.raises(asyncio.CancelledError):
+        await env.use_case(
+            community_id=ServersCommunityId(_COMMUNITY),
+            name="pack-server",
+            content=io.BytesIO(pack),
+        )
+
+    [server] = env.uow.servers.by_id.values()
+    assert server.creation_incomplete is True
+
+
+def test_a_pack_with_geyser_and_no_free_bedrock_port_says_so() -> None:
+    env = _env()
+    env.use_case = replace(
+        env.use_case, bedrock_port_range=PortRange(start=19132, end=19132)
+    )
+    holder = _server(community_id=_COMMUNITY, server_id=uuid.uuid4())
+    holder.bedrock_port = 19132
+    env.uow.servers.seed(holder)
+    jar = _fabric_jar("geyser-fabric")
+
+    resp = _post(_client(env), _mrpack(_index([_served(env, "mods/geyser.jar", jar)])))
+
+    assert resp.status_code == 503, resp.text
+    assert resp.json()["reason"] == "bedrock_port_range_exhausted"
+    [server] = [s for s in env.uow.servers.by_id.values() if s.id != holder.id]
+    assert resp.json()["server_id"] == str(server.id.value)
+    assert server.creation_incomplete is True
+
+
 def test_a_file_outside_mods_is_a_plain_file_and_a_client_only_one_is_not_fetched() -> (
     None
 ):
@@ -508,9 +570,6 @@ def test_a_file_outside_mods_is_a_plain_file_and_a_client_only_one_is_not_fetche
     assert _rows(env) == {}
     assert "shaderpacks/s.zip" not in env.file_store.files
     assert _url("shaderpacks/s.zip", b"shader") not in env.catalog.downloads
-
-
-# --- Done when 7 to 13: refusals that leave no server ----------------------
 
 
 @pytest.mark.parametrize("path", ["mods/a.jar", "config/a.json"])
@@ -836,9 +895,6 @@ def test_a_path_the_working_set_cannot_hold_is_422_and_creates_nothing(
     assert env.uow.servers.by_id == {}
 
 
-# --- Done when 16 to 20: the door ------------------------------------------
-
-
 def test_with_no_plugin_cache_the_route_is_503(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -872,6 +928,48 @@ def test_with_every_archive_upload_slot_held_the_route_is_503() -> None:
     assert resp.status_code == 503
     assert resp.json()["reason"] == "upload_busy"
     assert env.uow.servers.by_id == {}
+
+
+class _SpillFullOnAdd(ArchiveSpill):
+    def add(self, path: str, data: bytes) -> SpilledMember:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+
+def _on_a_full_disk() -> BinaryIO:
+    # A real buffered file whose every write fails with ENOSPC, so its flush and
+    # its close meet the full disk too.
+    return open("/dev/full", "w+b")  # noqa: SIM115
+
+
+@pytest.mark.parametrize("step", ["unpack", "spill-a-download", "download-the-pack"])
+def test_a_full_temporary_directory_is_507_and_creates_nothing(
+    step: str, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = _env()
+    pack = _mrpack(_index([_served(env, "config/c.json", b"{}")]))
+    client = _client(env)
+    caplog.set_level(logging.WARNING)
+
+    if step == "download-the-pack":
+        _pack_version(env, pack)
+        monkeypatch.setattr(tempfile, "TemporaryFile", _on_a_full_disk)
+        resp = client.post(_CATALOG_URL, json=_CATALOG_BODY)
+    else:
+        spill = (
+            _SpillFullOnAdd
+            if step == "spill-a-download"
+            else lambda: ArchiveSpill(_file=_on_a_full_disk())
+        )
+        monkeypatch.setattr(modpack, "ArchiveSpill", spill)
+        resp = _post(client, pack)
+
+    assert resp.status_code == 507
+    assert resp.json()["reason"] == "insufficient_storage"
+    [record] = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert "ENOSPC" in record.getMessage()
+    assert tempfile.gettempdir() in record.getMessage()
+    assert env.uow.servers.by_id == {}
+    assert env.file_store.files == {}
 
 
 def test_a_member_without_server_create_is_403() -> None:
@@ -916,12 +1014,13 @@ def test_a_taken_name_is_409_before_any_download() -> None:
 def _properties_with_keys(size: int) -> bytes:
     """A ``server.properties`` of ``size`` bytes holding the port and RCON
     lines the creation gives the first server of ``_env``'s range, 109 bytes,
-    with a 43-character password of its own, which it keeps."""
+    with a 43-character password of its own, which it keeps, as it does the
+    ``sync-chunk-writes``."""
 
     keys = (
         b"server-port=25565\nenable-rcon=true\nrcon.port=25575\nrcon.password="
         + b"p" * 43
-        + b"\n"
+        + b"\nsync-chunk-writes=true\n"
     )
     return keys + b"#" * (size - len(keys) - 1) + b"\n"
 
@@ -945,11 +1044,11 @@ def _properties_with_keys(size: int) -> bytes:
 def test_a_root_server_properties_that_would_pass_4_mib_is_413_and_creates_nothing(
     source: str, properties: bytes, created: bool
 ) -> None:
-    # The Worker reads at most 4 MiB of server.properties at start. The pack's
-    # file is refused before the row when it is past that, or when the keys
-    # the creation writes would take it past, or the first start, which writes
-    # the port and RCON lines both before and after the file's other lines,
-    # so a file holding them grows by 109 bytes (issues #4769, #5050, #5125).
+    # The Worker reads at most 4 MiB of server.properties at start. The pack's file is
+    # refused before the row when it is past that, or when the keys the creation writes
+    # would take it past, or the first start, which writes the port and RCON lines both
+    # before and after the file's other lines, so a file holding them grows by 109
+    # bytes.
     env = _env()
     if source == "override":
         pack = _mrpack(_index(), {"overrides/server.properties": properties})
@@ -970,42 +1069,65 @@ def test_a_root_server_properties_that_would_pass_4_mib_is_413_and_creates_nothi
         assert env.file_store.files == {}
 
 
-# --- Done when 21: the plugin-cache GC's hour ------------------------------
+def _cached_row(env: _Env, *, claimed: bytes, content: bytes) -> None:
+    """A row of a server elsewhere: ``claimed``'s SHA-512, and ``content`` cached."""
+
+    env.cache.blobs[_sha256(content)] = content
+    env.uow.plugins.seed(
+        ServerPlugin(
+            id=PluginId.new(),
+            server_id=ServerId.new(),
+            rel_path="mods/cached.jar",
+            filename="cached.jar",
+            display_name="cached.jar",
+            description=None,
+            loader_type=LoaderType.MOD,
+            source=PluginSource.UNKNOWN,
+            source_project_id=None,
+            source_version_id=None,
+            version_number=None,
+            checksum_sha512=hashlib.sha512(claimed).hexdigest(),
+            sha256=_sha256(content),
+            size_bytes=len(content),
+            enabled=True,
+            installed_by=None,
+            created_at=_NOW,
+            updated_at=_NOW,
+        )
+    )
 
 
-@pytest.mark.parametrize("named_by_a_row", [False, True])
+def test_a_packs_hash_does_not_read_a_jar_uploaded_elsewhere() -> None:
+    # Modrinth does not list the jar, so it may be another community's own upload,
+    # whose SHA-512 the pack's author knows.
+    env = _env()
+    private = b"a jar uploaded by hand"
+    _cached_row(env, claimed=private, content=private)
+    entry = _entry("mods/x.jar", private)
+    env.catalog.seed_file(_url("mods/x.jar", private), b"what the author has")
+
+    resp = _post(_client(env), _mrpack(_index([entry])))
+
+    assert resp.status_code == 502
+    assert resp.json()["reason"] == "checksum_mismatch"
+    assert env.catalog.downloads == [_url("mods/x.jar", private)]
+    assert env.uow.servers.by_id == {}
+
+
+@pytest.mark.parametrize("named_by_a_row", [None, b"cached jar", b"other jar"])
 def test_a_jar_already_in_the_cache_is_written_to_it_again(
-    named_by_a_row: bool,
+    named_by_a_row: bytes | None,
 ) -> None:
     env = _env()
     jar = b"cached jar"
+    _known(env, jar, project_id="CACHED")
     sha256 = _sha256(jar)
     env.cache.blobs[sha256] = jar
     env.cache.modified_at[sha256] = _NOW - dt.timedelta(minutes=59)
-    if named_by_a_row:
-        # The download cache serves a jar another server's row names.
-        env.uow.plugins.seed(
-            ServerPlugin(
-                id=PluginId.new(),
-                server_id=ServerId.new(),
-                rel_path="mods/cached.jar",
-                filename="cached.jar",
-                display_name="cached.jar",
-                description=None,
-                loader_type=LoaderType.MOD,
-                source=PluginSource.UNKNOWN,
-                source_project_id=None,
-                source_version_id=None,
-                version_number=None,
-                checksum_sha512=hashlib.sha512(jar).hexdigest(),
-                sha256=sha256,
-                size_bytes=len(jar),
-                enabled=True,
-                installed_by=None,
-                created_at=_NOW,
-                updated_at=_NOW,
-            )
-        )
+    if named_by_a_row is not None:
+        # The download cache serves the jar another server's row names, if it is the
+        # file the pack asks for.
+        _cached_row(env, claimed=jar, content=named_by_a_row)
     pack = _mrpack(_index([_served(env, "mods/cached.jar", jar)]))
 
     resp = _post(_client(env), pack)
@@ -1013,11 +1135,9 @@ def test_a_jar_already_in_the_cache_is_written_to_it_again(
     assert resp.status_code == 201, resp.text
     assert env.cache.modified_at[sha256] == _NOW
     assert env.catalog.downloads == (
-        [] if named_by_a_row else [_url("mods/cached.jar", jar)]
+        [] if named_by_a_row == jar else [_url("mods/cached.jar", jar)]
     )
 
-
-# --- Picking a pack from Modrinth (PR 3): the three catalog routes ----------
 
 _CATALOG_URL = f"/api/communities/{_COMMUNITY}/servers/modpack/catalog"
 _SEARCH_URL = f"/api/communities/{_COMMUNITY}/modpacks/search"

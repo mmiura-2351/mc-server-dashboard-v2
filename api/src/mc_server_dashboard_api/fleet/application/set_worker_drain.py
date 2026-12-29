@@ -1,6 +1,6 @@
 """The ``SetWorkerDrain`` use case: toggle a Worker's drain flag (FR-WRK-5).
 
-Draining a Worker has two effects that ship together (FR-WRK-5): the Worker is
+Draining a Worker has two effects (FR-WRK-5): the Worker is
 excluded from placement (the registry flag), AND every server currently assigned
 to it is marked ``desired=stopped`` so the operator can take the host down with
 its servers gracefully stopped and their final snapshot captured. This use case
@@ -8,12 +8,10 @@ only records the *intent*: through the ``AssignedServerStopper`` Port it
 compare-and-sets each assigned, desired-running server to ``desired=stopped``
 (skipping any already stopped or moved off the Worker), then records the drain
 through the
-``WorkerDrainStore`` Port so it survives an API restart (issue #3535), then flips
-the registry flag. The actual stop is
-then driven by the reconciler's existing ``redispatch_stop`` convergence, which
-since #849 also takes the post-stop final snapshot (the stop scratch is held for
-it since #845) — the HTTP call does not block on the stops completing, and no new
-orchestration loop is introduced.
+``WorkerDrainStore`` Port so it survives an API restart, then flips
+the registry flag. The actual stop is then driven by the reconciler's
+``redispatch_stop`` convergence, which also takes the post-stop final snapshot; the HTTP
+call does not block on the stops completing.
 
 Convergence is ASYNCHRONOUS and needs the Worker connected: the actual stop +
 snapshot only happen after the reconciler's grace window (``grace_seconds``,
@@ -24,11 +22,11 @@ converge — if the host goes down first and the Worker stays gone, the reconcil
 releases each server ``grace_seconds`` after the disconnect with no final
 snapshot: the snapshot is skipped, not deferred (CONFIGURATION.md Section 5.6).
 If the API restarts meanwhile, the release comes no earlier than the API's start
-plus ``grace_seconds`` (issue #3916).
+plus ``grace_seconds``.
 The returned count is the number of servers this call *marked*, not the number
 already stopped. Confirm convergence PER SERVER, not by assigned load: the stop
-pass drops each marked server's placement load as its commit returns (issue
-#3849), so ``GET /workers`` assigned load reaches 0 synchronously, before any
+pass drops each marked server's placement load as its commit returns,
+so ``GET /workers`` assigned load reaches 0 synchronously, before any
 stop runs, and load is not a convergence signal. Instead watch each drain-marked
 server reach unassigned, at
 ``observed=stopped`` (``crashed`` for one that crashed, ``unknown`` when its
@@ -51,7 +49,7 @@ servers drain stopped. Drain's stops are explicit operator intents (a final
 snapshot was taken); restarting them is a deliberate per-server start, not a side
 effect of clearing the flag.
 Un-draining BEFORE the drained set has converged opens a transient
-oversubscription window: drain freed the placement load at flip time, so a
+oversubscription window: drain dropped the placement load as its stops committed, so a
 re-enabled Worker can take new placements while its drained instances are still
 winding down (until ``redispatch_stop`` converges, ~grace + a tick per server).
 This matches the normal stop path's "load = assigned with desired=running"

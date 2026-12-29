@@ -1,28 +1,18 @@
-"""Resource-grant use cases: list / create / revoke per-resource grants (6.4).
+"""Resource-grant use cases: list / create / revoke per-resource grants.
 
 These run *after* the route's two-layer authorization dependency has admitted the
-caller (non-member -> 404, member-without-permission -> 403; Section 6.4). A grant's
-creation confers permissions, so it checks ``grant:manage`` again under the
-ceiling's locks (#3245); the other use cases assume an authorized member and only
-do the data work.
+caller (REQUIREMENTS.md Section 6.4). A grant's creation confers permissions, so
+it checks ``grant:manage`` again under the ceiling's locks; the other use cases
+assume an authorized member and only do the data work.
 
-- :class:`ListGrants` returns the community's grants, optionally filtered to one
-  member (grant:read).
-- :class:`CreateGrant` grants a permission set to a member on a specific resource
-  (FR-AUTHZ-2). It validates that the target user is a *member* of the community,
-  that ``resource_type`` is a known M1 type (``server``; the CHECK-constrained enum,
-  DATABASE.md Section 6), that every permission is valid for that resource type
-  (server / file / backup families), and that the resource *exists* in the
-  community — a fabricated ``resource_id`` is rejected with
-  :class:`GrantResourceNotFoundError` rather than persisted as a ghost grant
-  (issue #361). Both checks hold their row until commit, in the permission
-  ceiling's lock order (#3241): a member removal or server deletion either
-  commits before them, failing the check, or waits and cascades to the grant.
-  The recipient's account is held the same way against its deletion, before
-  both (issue #3856).
-  The grant's foreign keys to the membership instance (by id) and the server
-  back this (issue #3216).
-  A duplicate ``(user, resource_type, resource_id)`` surfaces as
+- :class:`CreateGrant` validates that every permission is valid for the resource
+  type, that the target user is a *member* of the community, and that the resource
+  *exists* in it. The two checks hold their rows until commit, in the permission
+  ceiling's lock order: a member removal or server deletion either commits before
+  them, failing the check, or waits and cascades to the grant. The recipient's
+  account is held the same way against its deletion, before both. The grant's
+  foreign keys to the membership instance (by id) and the server back this. A
+  duplicate ``(user, resource_type, resource_id)`` surfaces as
   :class:`ResourceGrantAlreadyExistsError` (the unique constraint, translated by
   the UnitOfWork).
 - :class:`RevokeGrant` deletes a grant by id, scoped to this community so a caller
@@ -59,7 +49,7 @@ from mc_server_dashboard_api.community.domain.value_objects import (
     UserId,
 )
 
-# The route's gate, checked again in a grant creation's transaction (#3245).
+# The route's gate, checked again in a grant creation's transaction.
 _GRANT_MANAGE = Permission("grant:manage")
 
 
@@ -105,7 +95,7 @@ class CreateGrant:
         now = self.clock.now()
         async with self.uow:
             # First, the recipient's account is held against deletion (the
-            # ceiling's lock order, step 0; issue #3856): a deletion either
+            # ceiling's lock order, step 0): a deletion either
             # committed first, and the recipient is not found, or waits for this
             # commit and cascades the grant. Held after the membership instead,
             # the deletion's cascade would wait for that membership while the
@@ -114,8 +104,8 @@ class CreateGrant:
                 raise GrantTargetNotMemberError(str(user_id.value))
             # Then the community, then the recipient's membership (the grant's
             # parent) and the actor's (the ceiling's) before any other lock:
-            # the ceiling's lock order (#3241), so neither a member removal
-            # nor a community deletion can deadlock with this (#4021).
+            # the ceiling's lock order, so neither a member removal
+            # nor a community deletion can deadlock with this.
             await hold_community(self.uow, community_id)
             held = await self.uow.memberships.hold_for_users(
                 community_id, [user_id, actor_id]
@@ -162,7 +152,7 @@ class RevokeGrant:
     """Revoke a resource grant by id, scoped to this community (grant:manage).
 
     A grant a concurrent revocation or cascade removed while the DELETE waited
-    for it is reported as not-found (issue #4033).
+    for it is reported as not-found.
     """
 
     uow: UnitOfWork

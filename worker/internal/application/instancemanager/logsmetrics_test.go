@@ -74,7 +74,7 @@ func (i *richInstance) Terminal() (execution.StatusEvent, bool) {
 // ProbeAlive matches Status: this fake models a live instance.
 func (i *richInstance) ProbeAlive(context.Context) (bool, error) { return true, nil }
 
-// The fake's Terminal reports the `stopped` its Stop emits (issue #3616).
+// The fake's Terminal reports the `stopped` its Stop emits.
 func TestRichInstanceReportsTheStoppedItsStopEmits(t *testing.T) {
 	i := newRichInstance(s1)
 	if _, ok := i.Terminal(); ok {
@@ -165,7 +165,7 @@ func newRichManager(t *testing.T, d *richDriver, clk session.Clock) *Manager {
 	t.Helper()
 	m := New(map[string]execution.ExecutionDriver{"container": d}, t.TempDir(), regionfsck.Checker{},
 		// No RCON wired: surface a dial failure (the real openControl never yields a nil
-		// control without an error) so the #1007 stop-flush degrades gracefully instead
+		// control without an error) so the stop flush degrades gracefully instead
 		// of dereferencing a nil control.
 		func(context.Context, string, string, string) (execution.ServerControl, error) {
 			return nil, fmt.Errorf("test: no rcon control configured")
@@ -392,7 +392,7 @@ func TestMetricsSampleCancelledOnTeardown(t *testing.T) {
 	}
 
 	// Teardown must cancel the hung Sample: cancelled flips true only because the
-	// pump derived the sample context from its done signal. Without the fix the
+	// pump derived the sample context from its done signal. Otherwise the
 	// Sample would block forever and the pump goroutine would leak.
 	waitFor(t, func() bool {
 		d.inst.sampleMu.Lock()
@@ -543,8 +543,8 @@ func assertOneDropWarn(t *testing.T, h *syncSlogHandler, serverID string, count 
 
 // While the merged log sink is full, the manager-level log pump counts drops
 // silently, and when the instance's stream ends it emits exactly one aggregated
-// WARN carrying the count — not one WARN per dropped line, which flooded the
-// worker's own log during control-plane outages (issue #1716). With the sink
+// WARN carrying the count — not one WARN per dropped line, which would flood the
+// worker's own log during control-plane outages. With the sink
 // still full, no in-band marker is queued: the marker is best-effort and never
 // displaces a real line.
 func TestLogPumpAggregatesDropsIntoOneSummaryOnExit(t *testing.T) {
@@ -598,7 +598,7 @@ func TestLogPumpAggregatesDropsIntoOneSummaryOnExit(t *testing.T) {
 // When the sink drains and a line next gets through (the control-plane stream
 // recovered), the pump reports the accumulated drops exactly once: one WARN on
 // the worker's own logger and one in-band "[mcsd] dropped ..." marker on the
-// merged stream so downstream log viewers learn about the gap (issue #1716).
+// merged stream so downstream log viewers learn about the gap.
 func TestLogPumpReportsDropsOnceOnRecovery(t *testing.T) {
 	h := &syncSlogHandler{}
 	m := newDropTestManager(t, h)
@@ -711,8 +711,8 @@ func tickAndSettle(t *testing.T, clk *fakeClock) {
 
 // While the merged metrics sink is full, the metrics pump counts drops
 // silently, and when the instance terminates it emits exactly one aggregated
-// WARN carrying the count — not one WARN per dropped sample, the same per-drop
-// pattern issue #1716 removed from the log pump (issue #1783).
+// WARN carrying the count — not one WARN per dropped sample, as the log pump
+// does for its lines.
 func TestMetricsPumpAggregatesDropsIntoOneSummaryOnExit(t *testing.T) {
 	h := &syncSlogHandler{}
 	clk := &fakeClock{}
@@ -759,7 +759,7 @@ func TestMetricsPumpAggregatesDropsIntoOneSummaryOnExit(t *testing.T) {
 // When the sink drains and a sample next gets through (the control-plane
 // stream recovered), the pump reports the accumulated drops exactly once and
 // resets: later successful sends — and the eventual exit — report nothing
-// more (issue #1783).
+// more.
 func TestMetricsPumpReportsDropsOnceOnRecovery(t *testing.T) {
 	h := &syncSlogHandler{}
 	clk := &fakeClock{}

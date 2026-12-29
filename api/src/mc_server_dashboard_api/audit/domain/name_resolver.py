@@ -1,15 +1,10 @@
-"""The :class:`NameResolver` Port for audit read-time name enrichment (issue #682).
+"""The :class:`NameResolver` Port for audit read-time name enrichment.
 
-The audit trail stores only soft-referenced ids (DATABASE.md Section 9): the
-``actor_id``/``target_id`` columns are plain UUIDs with no foreign keys, so the
-row outlives the entities it describes. The query endpoints want to *display*
-human-readable names alongside those ids without persisting them, so they resolve
-the ids at read time against the live ``user``/``server``/``community`` tables.
-
-This Port batches the lookup: the edge collects the distinct ids on the current
-page and asks for them all at once (``WHERE id IN (...)``), avoiding per-row N+1.
-A referenced subject may have been deleted; it is simply absent from the returned
-mapping (the caller falls back to the raw id).
+The trail stores only soft-referenced ids (DATABASE.md Section 9), so the query
+endpoints resolve display names at read time against the live
+``user``/``server``/``community`` tables. The edge asks for a page's distinct ids
+all at once, avoiding a lookup per row. A deleted subject is absent from the
+returned mapping, and the caller falls back to the raw id.
 """
 
 from __future__ import annotations

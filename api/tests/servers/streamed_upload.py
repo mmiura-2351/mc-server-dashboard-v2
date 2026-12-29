@@ -1,4 +1,4 @@
-"""An upload streamed through the app from disk, and the memory it held (#3365).
+"""An upload streamed through the app from disk, and the memory it held.
 
 An upload route must not hold its payload in memory: it reads the part where
 the request spooled it. To show that, the request has to reach the app the way

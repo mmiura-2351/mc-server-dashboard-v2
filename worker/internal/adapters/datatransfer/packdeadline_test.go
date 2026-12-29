@@ -15,7 +15,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// A pack whose context ends mid-walk (issue #3511) stops at its next write: it
+// A pack whose context ends mid-walk stops at its next write: it
 // returns the context's error, leaves no archive behind, and walks no further.
 // The context is cancelled from inside the walk, at the open of b.dat, so the
 // test does not depend on timing.
@@ -66,8 +66,8 @@ func TestPackSnapshotStopsOnceItsContextIsDone(t *testing.T) {
 	}
 }
 
-// A pack also stops between entries that write nothing to the archive (issue
-// #3340): symlinks and special files are left out without a write, so a check on
+// A pack also stops between entries that write nothing to the archive:
+// symlinks and special files are left out without a write, so a check on
 // the writes alone would let the walk stat every one of them after its context
 // ended. Here the context ends at the first symlink's stat; no entry after it is
 // stat'd or opened.
@@ -144,8 +144,8 @@ func (w *cancellingWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Inside a file of many copy buffers the pack stops at the next buffer (issue
-// #3340): nothing more reaches the archive once its context has ended mid-copy.
+// Inside a file of many copy buffers the pack stops at the next buffer:
+// nothing more reaches the archive once its context has ended mid-copy.
 func TestPackStopsWithinOneCopyBufferOfALargeFile(t *testing.T) {
 	srcDir := filepath.Join(t.TempDir(), "server")
 	if err := os.MkdirAll(srcDir, 0o750); err != nil {
@@ -171,8 +171,8 @@ func TestPackStopsWithinOneCopyBufferOfALargeFile(t *testing.T) {
 	}
 }
 
-// A snapshot whose context ends during the upload leaves no spool behind (issue
-// #3340): the upload is aborted and the spool removed, as on any failed upload.
+// A snapshot whose context ends during the upload leaves no spool behind:
+// the upload is aborted and the spool removed, as on any failed upload.
 func TestSnapshotCancelledDuringTheUploadRemovesTheSpool(t *testing.T) {
 	scratch := t.TempDir()
 	srcDir := filepath.Join(scratch, "server")
@@ -216,7 +216,7 @@ func TestPackSnapshotRefusesAnExpiredContext(t *testing.T) {
 	}
 }
 
-// A spool whose close fails fails the pack (issue #3940): the close can be where
+// A spool whose close fails fails the pack: the close can be where
 // a write-back error such as ENOSPC is first reported, so the archive is not
 // known to be whole. The spool is removed, as on any failed pack.
 func TestPackSnapshotFailsWhenTheSpoolDoesNotClose(t *testing.T) {
@@ -244,9 +244,9 @@ func TestPackSnapshotFailsWhenTheSpoolDoesNotClose(t *testing.T) {
 	}
 }
 
-// The walk retries a stat the kernel interrupted, as the os calls the path-based
-// walk made did (issue #3940): on a scratch filesystem that interrupts it (FUSE,
-// NFS, CIFS), an EINTR fails no snapshot.
+// The walk retries a stat the kernel interrupted, as the os package does: on a
+// scratch filesystem that interrupts it (FUSE, NFS, CIFS), an EINTR at that stat
+// fails no snapshot.
 func TestPackRetriesAnInterruptedStat(t *testing.T) {
 	scratch := t.TempDir()
 	srcDir := filepath.Join(scratch, "server")

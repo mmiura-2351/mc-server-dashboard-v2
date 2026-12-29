@@ -1,12 +1,12 @@
 """A backup the platform writes at a limit of the upload gate round-trips.
 
 Restore, the health check and the upload gate count the same quantity toward
-the same cap: every byte of the archive's decompressed stream (#3859). The
+the same cap: every byte of the archive's decompressed stream. The
 backup writers count it too, as they write, and write no backup past it. So a
 backup written at the cap restores, is healthy and uploads again, and one byte
 less is refused by all four. The writers count their members toward the gate's
 entry cap the same way, the gate holds a backup to the character limits restore
-does, and its compressed cap holds what the writers write (#3932). Each test runs
+does, and its compressed cap holds what the writers write. Each test runs
 on both backends, under a cap taken from the archive the writer writes for a
 small working set.
 """

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Guard: no control-plane service sits on the MC-server network (#2619).
+"""Guard: no control-plane service sits on the MC-server network.
 
-The Minecraft server containers the worker creates run third-party plugin code,
-so ``compose.yaml`` gives them a network of their own, off the one api, db and
-seaweedfs share (#2590). That topology exists only in ``compose.yaml`` -- the
-worker takes its target network verbatim from its environment -- so this
-renders the file with ``docker compose config`` and fails unless:
+The Minecraft server containers the worker creates run third-party plugin code, so
+``compose.yaml`` gives them a network of their own, off the one api, db and seaweedfs
+share. That topology exists only in ``compose.yaml`` -- the worker takes its target
+network verbatim from its environment -- so this renders the file with ``docker compose
+config`` and fails unless:
 
 1. The services on the network the worker attaches MC containers to are
    exactly ``MEMBERS``. Membership is enumerated, so any addition fails, and it
@@ -13,8 +13,8 @@ renders the file with ``docker compose config`` and fails unless:
    network counts too. No service may set ``network_mode``: it joins a network
    without listing it (``service:worker`` shares the worker's).
 2. The network names derive from the project name, ``<project>`` and
-   ``<project>-servers``, and the worker's target is the latter (#2609): a
-   literal name puts every other stack on the live deployment's network.
+   ``<project>-servers``, and the worker's target is the latter: a literal name puts
+   every other stack on the live deployment's network.
 
 The render uses a throwaway project name (``-p``), ``.env.example`` as the env
 file (so a checkout's ``.env`` is never read), placeholders for the ``:?``
@@ -148,7 +148,7 @@ def _self_test() -> int:
             failures.append(f"{name}: expected {parts!r}, got {got!r}")
 
     expect("clean", lambda c: None)
-    # The #2590 regression: a control-plane service back on the servers network.
+    # A control-plane service on the servers network.
     expect(
         "api on servers",
         lambda c: c["services"]["api"]["networks"].update(servers=None),
@@ -175,8 +175,8 @@ def _self_test() -> int:
         "[]",
     )
 
-    # #2609: literals instead of the project-derived names, even when the worker
-    # and the network agree with each other.
+    # Literals instead of the project-derived names, even when the worker and the
+    # network agree with each other.
     def literal(c: dict[str, Any]) -> None:
         c["networks"]["servers"]["name"] = "mcsd-servers"
         c["services"]["worker"]["environment"][TARGET_ENV] = "mcsd-servers"

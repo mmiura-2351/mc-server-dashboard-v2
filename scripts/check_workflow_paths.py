@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """Each path-filtered workflow runs whenever a file its tests read changes.
 
-Some api, webui and worker tests read files outside their own module. A file
-can be another module's copy of a contract the test pins, a deployment file, or
-a script under test. These workflows are path-filtered, so a change to such a
-file alone would otherwise never run the test that reads it (issues #3929,
-#4795). This check fails until each workflow's ``pull_request`` and ``push``
-paths list every file its tests read.
+Some api, webui and worker tests read files outside their own module. A file can be
+another module's copy of a contract the test pins, a deployment file, or a script under
+test. These workflows are path-filtered, so a change to such a file alone would
+otherwise never run the test that reads it. This check fails until each workflow's
+``pull_request`` and ``push`` paths list every file its tests read.
 
 The scan treats every double-quoted string literal in a module's tests as a
 path. api tests spell it from the repo root, as literals joined by ``/``. webui

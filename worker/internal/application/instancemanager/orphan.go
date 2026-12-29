@@ -11,10 +11,11 @@ import (
 // defaultOrphanProbeInterval / defaultOrphanProbeMaxInterval are the per-orphan
 // converger's cadence: the first probe runs one interval after the orphan is
 // recorded, and every round that does not resolve it doubles the wait up to the
-// cap (issue #2475). The base is short enough that a transient wedge is cleared
+// cap. The base is short enough that a transient wedge is cleared
 // in well under a minute, the cap low enough that a long outage still gets a
-// dozen probes an hour without hammering a struggling daemon. They are Manager
-// fields (not consts) so tests can shrink them, mirroring fsckRetryDelay.
+// dozen probes an hour without hammering a struggling daemon. They default the
+// Manager fields orphanProbeInterval / orphanProbeMaxInterval, which tests
+// shrink, mirroring fsckRetryDelay.
 const (
 	defaultOrphanProbeInterval    = 30 * time.Second
 	defaultOrphanProbeMaxInterval = 5 * time.Minute
@@ -22,7 +23,7 @@ const (
 
 // orphanUnknownState is the status name the converger reports for an orphan
 // whose fate the Worker cannot determine. It is the wire `unknown`
-// (SERVER_STATE_UNKNOWN, issue #2474) — controlplane.mapServerState keys on this
+// (SERVER_STATE_UNKNOWN) — controlplane.mapServerState keys on this
 // exact spelling, and any other name falls through to UNSPECIFIED, which the API
 // ingest drops.
 const orphanUnknownState = "unknown"
@@ -33,7 +34,7 @@ const orphanUnknownState = "unknown"
 // converger itself issues (which land back here on failure) never spawn a
 // second one.
 //
-// A closed manager (issue #2493) still records the orphan — the record is what
+// A closed manager still records the orphan — the record is what
 // guards the id against every other command — but spawns nothing: Close has
 // already joined the convergers, so a fresh one would be a goroutine outliving
 // the manager again. The counter is incremented under the same lock that reads
@@ -53,44 +54,41 @@ func (m *Manager) recordOrphan(serverID string, inst execution.Instance, driverN
 }
 
 // convergeOrphan drives one server id's failed-stop orphan to a settled outcome
-// without any operator action (issue #2475). Before it, a stop whose driver
-// could not confirm termination recorded the orphan and stopped there: if the
-// daemon was wedged nobody ever looked again, and the id stayed guarded against
-// every other command indefinitely (issue #2468 item 1).
+// without any operator action, so the id is not left guarded against every
+// other command indefinitely.
 //
 // Each round asks the instance itself whether it is still alive — ProbeAlive, a
-// live observation rather than the cached state both driver Stop failure paths
-// restore (issue #2473) — and acts on the answer:
+// live observation rather than the cached state a failed driver Stop
+// restores — and acts on the answer:
 //
 //   - alive: re-run the stop through the SAME machinery an operator retry uses
 //     (takeOrphanReserve -> attemptStop with graceful=true), so each retry
 //     re-emits `stopping` and re-runs the flush-first escalation. This adds
 //     repetition of the existing sequence, never a stronger action: SIGKILL
 //     remains the ceiling and is reached only after the same save-off /
-//     save-all / settle flush the first attempt ran (#1007/#1008).
+//     save-all / settle flush the first attempt ran.
 //   - dead: normally `supervise` observes the same exit and the pump's
 //     forgetOrphanIf retires the record. When the record instead persists past a
-//     probe interval with the instance confirmed gone, it is the #2468 item-4
-//     stranded record — forgetOrphanIf ran BEFORE attemptStop wrote it, so
+//     probe interval with the instance confirmed gone, it is a stranded
+//     record — forgetOrphanIf ran BEFORE attemptStop wrote it, so
 //     nothing will ever clear it — and this retires it directly and reports the
 //     instance's terminal, or `stopped` when it has none.
 //   - unavailable: report `unknown` for the id (level-triggered: once per
-//     transition into the state) and keep probing. It NEVER gives up. A bounded
-//     give-up would recreate the "Worker gives up" root cause the #2467 owner
-//     decision overturned; the per-round WARN is what keeps the state
-//     operator-visible meanwhile.
+//     transition into the state) and keep probing. It NEVER gives up: a bounded
+//     give-up would leave the id guarded with nothing driving it. The per-round
+//     WARN is what keeps the state operator-visible meanwhile.
 //
 // It exits when the id has no orphan record left — the resolution above, an
 // operator retry that confirmed termination, or the instance exiting on its own —
-// or when the manager is closed (issue #2493): the converger belongs to the
+// or when the manager is closed: the converger belongs to the
 // manager that spawned it and must not outlive it, so it parks on the shutdown
 // alongside its probe interval and abandons the round the moment one lands.
 // Handing over rather than pinning one instance is deliberate: an id whose
 // orphan is retired, restarted, and orphaned again keeps exactly one converger,
 // and the per-instance flags below reset when the record changes hands.
 //
-// One benign race is noted rather than "fixed": the pump emits the terminal
-// `stopped` BEFORE its deferred forgetOrphanIf runs, so a SnapshotTrigger the
+// One benign race is noted rather than "fixed": the pump forwards the terminal
+// `stopped` BEFORE its forgetOrphanIf runs, so a SnapshotTrigger the
 // API dispatches immediately on that event can find the orphan still recorded
 // and be refused once. The reconciler re-drives it on the next tick. Weakening
 // reserve()'s orphan guard to close it would let a snapshot run over a world
@@ -123,7 +121,7 @@ func (m *Manager) convergeOrphan(serverID string) {
 
 		alive, err := probeAliveWithTimeout(m.shutdown, entry.inst, delay)
 		// Whatever this round learned belongs to a manager that is now closed, so act
-		// on none of it (issue #2493). The case that matters is the cancelled probe:
+		// on none of it. The case that matters is the cancelled probe:
 		// Close kills it through this same context, and reporting that as `unknown`
 		// would make the Worker's last word about the id a state it never observed —
 		// the shutdown misdescribed as a daemon that cannot answer. A probe that did
@@ -151,7 +149,7 @@ func (m *Manager) convergeOrphan(serverID string) {
 			m.retryOrphanStop(serverID, entry.inst)
 		case sawDead:
 			// Confirmed gone across two probes and the record is still here: the
-			// instance's own pump can no longer clear it (issue #2468 item 4).
+			// instance's own pump can no longer clear it.
 			if m.retireStrandedOrphan(serverID, entry.inst) {
 				m.logger.Warn("failed-stop orphan: instance confirmed gone but its record was stranded; retired it",
 					"server_id", serverID, "driver", entry.driver)
@@ -167,14 +165,14 @@ func (m *Manager) convergeOrphan(serverID string) {
 }
 
 // reportOrphanUnknown queues the converger's `unknown` for serverID's orphan inst,
-// unless a newer event has made it stale (issue #3596). The probe that led here
+// unless a newer event has made it stale. The probe that led here
 // ran outside every lock, and in that time the orphan can exit on its own: the
 // pump then forwards its terminal and retires the record, and a replacement
 // command can claim the id. An `unknown` queued after either would overwrite
 // them, because the API stamps a report on receipt.
 //
 // So the record is re-checked under mu and the report is queued under statusMu
-// in the same critical section, as ResyncStatus does (issue #3587). Under mu, no
+// in the same critical section, as ResyncStatus does. Under mu, no
 // command can retire the record or claim the id until the report is queued.
 // Under statusMu, the pump cannot forward the instance's terminal between the
 // read of its state and the report. The report is dropped when the record is
@@ -201,17 +199,17 @@ func (m *Manager) reportOrphanUnknown(serverID string, inst execution.Instance) 
 }
 
 // retireStrandedOrphan retires serverID's orphan record if it is still inst and
-// queues the terminal report in the same critical section (issue #3596). The
+// queues the terminal report in the same critical section. The
 // release of the record is what lets a replacement command claim the id, so a
 // report sent after unlocking could follow the replacement's own events and
 // overwrite them. The same holds for whatever inst's own pump still holds: two
 // dead probes do not prove the pump has forwarded the instance's terminal, so
-// inst is superseded here as well and the pump drops it (issue #3597). The
+// inst is superseded here as well and the pump drops it. The
 // report is inst's own terminal whenever it has one, a crash's Detail and
 // CrashReason included, and a synthesized `stopped` only when it has none. That
 // holds whether or not the pump still owed the terminal: one already forwarded
-// is reported again, the same payload, rather than overwritten by a `stopped`
-// (issue #3616). It reports whether it retired the record.
+// is reported again, the same payload, rather than overwritten by a `stopped`.
+// It reports whether it retired the record.
 func (m *Manager) retireStrandedOrphan(serverID string, inst execution.Instance) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -246,7 +244,7 @@ func (m *Manager) queueOrphanReportLocked(ev session.StatusEvent) {
 //
 // parent is the manager's shutdown context, so a probe in flight when the manager
 // closes is abandoned immediately instead of holding Close for up to a full probe
-// interval — five minutes at the backoff cap (issue #2493).
+// interval — five minutes at the backoff cap.
 func probeAliveWithTimeout(parent context.Context, inst execution.Instance, timeout time.Duration) (bool, error) {
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()

@@ -1,4 +1,4 @@
-"""The engine's connect and statement bounds (issue #4042).
+"""The engine's connect and statement bounds.
 
 A database that stops answering, rather than refusing, must fail a connect or a
 statement within its bound, with an error :func:`is_transient_database_error`

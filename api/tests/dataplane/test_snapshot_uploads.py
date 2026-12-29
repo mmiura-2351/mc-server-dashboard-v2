@@ -1,4 +1,4 @@
-"""The data plane's count of the snapshot uploads in flight (issue #3950).
+"""The data plane's count of the snapshot uploads in flight.
 
 A start that hydrates a Worker waits in it for that Worker's uploads of the server
 (``tests/dataplane/test_start_waits_for_worker_uploads.py``). These tests pin the
@@ -175,9 +175,6 @@ async def test_nothing_is_kept_once_the_uploads_have_left() -> None:
     assert (uploads._in_flight, uploads._left) == ({}, {})
 
 
-# --- the publish handler ----------------------------------------------------
-
-
 def _fs_storage(tmp_path: Path) -> Storage:
     return FsStorage(tmp_path)
 
@@ -234,7 +231,7 @@ async def _generation(storage: Storage) -> int:
     return await storage.current_generation(CommunityId(_COMMUNITY), ServerId(_SERVER))
 
 
-# 4 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 4 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(4 * 10 + 30)
 @_BACKENDS
 async def test_an_upload_counts_from_before_its_transfer_slot_wait(
@@ -325,7 +322,7 @@ async def _until(condition: Callable[[], bool]) -> None:
             await asyncio.sleep(0.01)
 
 
-# 4 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 4 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(4 * 10 + 30)
 @_BACKENDS
 async def test_an_upload_whose_worker_left_after_the_whole_body_still_commits(
@@ -366,7 +363,7 @@ async def test_an_upload_whose_worker_left_after_the_whole_body_still_commits(
     assert await _generation(storage) == 1
 
 
-# 4 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 4 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(4 * 10 + 30)
 @_BACKENDS
 async def test_an_upload_whose_worker_left_mid_body_aborts_and_leaves_the_count(

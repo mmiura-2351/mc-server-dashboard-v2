@@ -1,18 +1,14 @@
 """AuthenticateRequest use case: resolve the current user from an access token.
 
-Backs the FastAPI auth dependency that every protected endpoint relies on. It
-verifies the access token's signature/expiry via the :class:`TokenService` and
-loads the referenced user. A bad token, a token whose subject no longer exists,
-or a token for a *deactivated* account raises :class:`InvalidAccessTokenError` —
-the edge maps that to the uniform 401. The deactivation check here is what makes
-an outstanding access token unusable the moment an admin deactivates the account
-(issue #278): the user row is already loaded per request, so the flag check is
-free, and the response is the same 401 a token-gone race returns (no oracle that
-distinguishes a deactivated account from any other invalid token).
+Verifies the access token via the :class:`TokenService` and loads the referenced
+user. A bad token, a token whose subject no longer exists, or a token for a
+*deactivated* account raises :class:`InvalidAccessTokenError`, so all three answer
+the same 401 and a deactivation makes an outstanding access token unusable at
+once.
 
-The result carries the token's expiry alongside the user: a request is over long
-before its token lapses, but an events WebSocket is not, and it ends its session
-at that instant rather than outliving the credential it was opened with (#1862).
+The result carries the token's expiry alongside the user because an events
+WebSocket outlives a request: it ends its session at that instant rather than
+outliving the credential it was opened with.
 """
 
 from __future__ import annotations

@@ -1,15 +1,9 @@
-"""Reference-counted JAR-pool GC (D4, issue #293).
+"""Reference-counted JAR-pool GC.
 
-Unit tests over in-memory fakes for the JarPool (list/delete), the live
-reference set, and a fixed clock — no storage, no DB, no network. Cover the
-reference-set math (live kept, orphan deleted), the freed-bytes accounting, and
-the safety window (a too-young orphan is spared even when unreferenced).
-
-The pool double is the shared :class:`FakeJarPool` every other versions test
-uses, so this file cannot drift away from the adapter's behaviour on its own
-(issue #2528). A failing delete is driven through the real object-backed pool
-over the faulty S3 stub instead, so it raises what production raises
-(issue #3871).
+The reference set and the clock are fakes: no database, no network. The pool is the
+shared :class:`FakeJarPool` in the tests where no delete fails. A failing delete is
+driven through a real storage-backed pool instead (the object one over the faulty S3
+stub, or fs), so it raises what production raises.
 """
 
 from __future__ import annotations
@@ -85,8 +79,7 @@ class _FakeReferences(LiveJarReferences):
 
 def _resume_point() -> ResumePoint:
     """A resume point whose pass without a mark starts at the first key in key
-    order and walks up, so a pass meets the keys in the order a test seeds them
-    (issues #3934, #3965)."""
+    order and walks up, so a pass meets the keys in the order a test seeds them."""
 
     return ResumePoint(start=lambda count: 0, descending=lambda: False)
 
@@ -188,7 +181,7 @@ async def test_safety_window_boundary_is_inclusive_delete() -> None:
 
 async def test_recheck_before_delete_spares_newly_referenced_jar() -> None:
     """A JAR that becomes referenced between the initial snapshot and the delete
-    is spared by the pre-delete re-check (issue #2541).
+    is spared by the pre-delete re-check.
 
     On the object backend a re-put of an already-pooled JAR skips the upload, so
     ``ensure_jar`` re-pooling a JAR does not refresh its store time: the JAR stays
@@ -218,8 +211,7 @@ class _DatabaseDown(Exception):
 async def test_a_failed_re_check_ends_the_pass_and_is_not_a_failed_delete() -> None:
     # The re-check before each delete sits outside the per-JAR ``try``: a re-read
     # that fails says nothing about the JAR, and without it no JAR may be deleted.
-    # It leaves the pass rather than being counted as a failed delete
-    # (issue #3906).
+    # It leaves the pass rather than being counted as a failed delete.
     pool = FakeJarPool()
     _seed(pool, "a" * 64)
     _seed(pool, "b" * 64)
@@ -234,7 +226,7 @@ async def test_a_failed_re_check_ends_the_pass_and_is_not_a_failed_delete() -> N
 
 async def test_refuses_a_pool_whose_store_another_database_owns() -> None:
     # Every JAR in a store shared with another database looks unreferenced to
-    # this one; the pass must refuse before it deletes any (issue #3870).
+    # this one; the pass must refuse before it deletes any.
     pool = FakeJarPool()
     _seed(pool, "a" * 64)
     ownership = FakeStoreOwnership.foreign()
@@ -302,8 +294,8 @@ class _ObjectPool:
 async def test_a_failing_delete_skips_that_jar_and_the_pass_reclaims_the_rest(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # One JAR whose delete keeps failing must not starve the ones after it
-    # (issue #3871). It is the first the pass meets, so a pass that stopped at the
+    # One JAR whose delete keeps failing must not starve the ones after it.
+    # It is the first the pass meets, so a pass that stopped at the
     # failure would reclaim nothing.
     store = _ObjectPool()
     failing, *others = await store.seed(3)
@@ -325,7 +317,7 @@ async def test_logs_each_reclaimed_jar_and_the_pass_summary(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     # What a pass deleted must be traceable afterwards: the key, its size and its
-    # age per JAR, then one summary line (issue #3871).
+    # age per JAR, then one summary line.
     pool = FakeJarPool()
     _seed(pool, "a" * 64, size=100)
     _seed(pool, "b" * 64, size=20)  # live
@@ -377,7 +369,7 @@ async def test_a_pass_whose_every_delete_failed_logs_its_summary_at_info(
 
 async def test_a_cancelled_delete_ends_the_pass() -> None:
     # Shutdown cancels the loop's task mid-pass; the cancellation must reach the
-    # loop, not be counted as one failed JAR (issue #3871).
+    # loop, not be counted as one failed JAR.
     store = _ObjectPool()
     first, *_ = keys = await store.seed(2)
     store.fail_deletes_of(first)
@@ -392,7 +384,7 @@ async def test_a_cancelled_delete_ends_the_pass() -> None:
 async def test_a_store_that_gives_no_answer_ends_the_pass() -> None:
     # A delete the store never answered says nothing about this JAR: every later
     # delete would wait out the same timeouts. The pass ends instead of skipping
-    # each JAR in turn (issue #3871).
+    # each JAR in turn.
     store = _ObjectPool()
     first, *_ = keys = await store.seed(2)
     store.fail_deletes_of(first)
@@ -409,7 +401,7 @@ async def test_five_failed_deletes_in_a_row_end_the_pass(
 ) -> None:
     # A store that fails every delete costs each one its retries and a WARNING
     # with a traceback. Five in a row end the pass, which still logs its summary,
-    # at WARNING with the reason; the JAR after them is not tried (issue #3906).
+    # at WARNING with the reason; the JAR after them is not tried.
     store = _ObjectPool()
     keys = await store.seed(6)
     store.fail_deletes_of(*keys[:5])
@@ -429,7 +421,7 @@ async def test_a_reclaimed_jar_restarts_the_count_of_failed_deletes(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     # Four failures, one success, four more: never five in a row, so the pass
-    # reaches every JAR and ends as usual (issue #3906).
+    # reaches every JAR and ends as usual.
     store = _ObjectPool()
     keys = await store.seed(9)
     reclaimed = keys.pop(4)
@@ -450,8 +442,7 @@ async def test_a_skipped_jar_leaves_the_count_of_failed_deletes_alone() -> None:
     # A real pool mixes live and young JARs among the orphans. A JAR the pass
     # skips says nothing about the store, so it neither adds to the count nor
     # restarts it: five failures with a live, a young and a re-check-spared JAR
-    # between them still end the pass, and the JAR after them is not tried
-    # (issue #3906).
+    # between them still end the pass, and the JAR after them is not tried.
     store = _ObjectPool()
     keys = await store.seed(9, young=4)
     live, young, spared, last = keys[2], keys[4], keys[6], keys[8]
@@ -466,10 +457,10 @@ async def test_a_skipped_jar_leaves_the_count_of_failed_deletes_alone() -> None:
 
 
 async def test_a_jar_the_store_gives_no_answer_for_starves_no_other() -> None:
-    # A delete that gets no answer ends the pass (issue #3871). When that failure
+    # A delete that gets no answer ends the pass. When that failure
     # is in fact tied to one JAR, the next pass starts after it and comes round to
     # it last, so every other orphan is reclaimed within two passes, and the JAR
-    # is still tried (issue #3934).
+    # is still tried.
     store = _ObjectPool()
     keys = await store.seed(5)
     bad = keys[1]
@@ -488,7 +479,7 @@ async def test_a_jar_the_store_gives_no_answer_for_starves_no_other() -> None:
 async def test_a_store_that_answers_no_delete_ends_each_pass_at_its_first() -> None:
     # A store that is truly down still ends each pass at once. Each pass starts
     # after the JAR the last one ended at, so the passes take the JARs in turn,
-    # and the resume point is only ever that one JAR (issue #3934).
+    # and the resume point is only ever that one JAR.
     store = _ObjectPool()
     keys = await store.seed(3)
     attempted = store.answer_no_delete()
@@ -506,7 +497,7 @@ async def test_a_store_that_answers_no_delete_ends_each_pass_at_its_first() -> N
 
 async def test_a_pass_that_comes_round_clears_the_resume_point() -> None:
     # A pass that walks the whole listing without a store failure leaves no resume
-    # point, so the pass after it starts at the beginning (issue #3934).
+    # point, so the pass after it starts at the beginning.
     store = _ObjectPool()
     keys = await store.seed(3)
     store.fail_deletes_of(keys[1])
@@ -526,7 +517,7 @@ async def test_a_pass_that_comes_round_clears_the_resume_point() -> None:
 async def test_a_resumed_pass_logs_where_it_starts_at_debug(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # Where a pass starts is worth a line only when debugging (issue #3934).
+    # Where a pass starts is worth a line only when debugging.
     store = _ObjectPool()
     keys = await store.seed(3)
     store.fail_deletes_of(keys[1])
@@ -551,9 +542,9 @@ async def test_a_jar_whose_unlink_fails_with_eio_does_not_starve_the_others(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # fs reads EIO from unlink as a gone store, since a soft NFS mount reports a
-    # dead server that way (issue #3906). One JAR on a bad local disk that answers
-    # EIO therefore ends each pass at that JAR; the next pass starts after it
-    # (issue #3934). It is the lowest key, so on any filesystem the first pass
+    # dead server that way. One JAR on a bad local disk that answers
+    # EIO therefore ends each pass at that JAR; the next pass starts after it.
+    # It is the lowest key, so on any filesystem the first pass
     # ends at it before reclaiming anything, and only a pass that starts after it
     # reaches the others.
     pool = StorageJarPool(FsStorage(tmp_path))
@@ -581,7 +572,7 @@ async def test_a_jar_whose_unlink_fails_with_eio_does_not_starve_the_others(
 async def test_a_pass_five_failures_in_a_row_end_resumes_after_the_fifth() -> None:
     # A pass that stops after five failed deletes in a row ends early too, so the
     # next pass starts after the JAR whose failure ended it, wherever the last
-    # pass started (issue #3934).
+    # pass started.
     store = _ObjectPool()
     keys = await store.seed(6)
     store.fail_deletes_of(keys[0])
@@ -602,7 +593,7 @@ async def test_a_pass_five_failures_in_a_row_end_resumes_after_the_fifth() -> No
 async def test_ten_standing_failures_in_a_row_starve_no_jar_after_them() -> None:
     # Ten JARs whose deletes keep failing, next to each other in key order: each
     # pass stops after five of them. Each starts after the last, so the third pass
-    # reaches the JAR above them (issue #3934).
+    # reaches the JAR above them.
     store = _ObjectPool()
     keys = await store.seed(11)
     store.fail_deletes_of(*keys[:10])
@@ -618,10 +609,10 @@ async def test_a_gc_restarted_before_every_pass_soon_reclaims_past_a_bad_jar() -
     # A process that ends before its next pass (one that lives under a day at the
     # default interval) never resumes after the JAR its pass ended at. Its first
     # pass starts at a random place in key order instead, so across restarts the
-    # JARs after that one are still reached (issue #3934). It also walks up or
+    # JARs after that one are still reached. It also walks up or
     # down at random, so even the orphan right after the bad JAR, among forty
     # listed, is reached in each restart with a chance of one half, not one in
-    # forty (issue #3965).
+    # forty.
     store = _ObjectPool()
     keys = await store.seed(40)
     bad = keys[19]
@@ -648,7 +639,7 @@ async def test_a_gc_restarted_before_every_pass_soon_reclaims_past_a_bad_jar() -
 async def test_a_pass_after_one_that_walked_down_to_a_bad_jar_walks_up_after_it() -> (
     None
 ):
-    # A pass with no mark may walk down from its start (issue #3965). When it ends
+    # A pass with no mark may walk down from its start. When it ends
     # at a JAR that gets no answer, the next pass walks up from after that JAR as
     # any resumed pass does, whatever the direction picker says, and reaches the
     # JARs the first pass never did.
@@ -676,7 +667,7 @@ async def test_a_pass_after_a_downward_stop_walks_up_after_the_fifth() -> None:
     # after it, whatever the direction picker says: it meets the other four again
     # and the sixth failing JAR above them, and stops there. One that walked down
     # from the mark would reach the two orphans and come round instead. The pass
-    # after that reaches them (issue #3965).
+    # after that reaches them.
     store = _ObjectPool()
     keys = await store.seed(8)
     store.fail_deletes_of(*keys[1:7])

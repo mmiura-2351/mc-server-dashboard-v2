@@ -1,9 +1,8 @@
-"""Tests for the body-less HEAD response of the download routes (issue #2383).
+"""Tests for the body-less HEAD response of the download routes.
 
-The three download edges build a header dict and hand it to
-:func:`head_response`; what this module owes them is that the dict arrives on the
-wire unchanged, with no body and — the trap it exists for — no ``Content-Length``
-invented for the empty one.
+The download edges build a header dict and hand it to :func:`head_response`, which must
+put it on the wire unchanged, with no body and no ``Content-Length`` invented for the
+empty one.
 """
 
 from __future__ import annotations

@@ -1,40 +1,32 @@
-"""Garbage collection of the content-addressed plugin cache (issue #1332).
+"""Garbage collection of the content-addressed plugin cache.
 
-Reclaim cached plugin/mod jars no longer referenced by any ``server_plugin``
-row. Mirrors the JAR-pool GC (D4, issue #293) in structure and safety model.
+Reclaims cached plugin and mod jars that no ``server_plugin`` row references. The
+JAR-pool GC (``versions``) and the resource-pack GC have the same structure and
+safety model.
 
-**Reference model.** A cached blob (keyed by SHA-256) is LIVE iff some
-``server_plugin`` row records it as its ``sha256`` field. Multiple servers may
-share the same cached blob (content-addressed dedup), so a blob is only orphaned
-when *no* row references it.
+**Reference model.** A cached blob, keyed by its SHA-256, is live iff some
+``server_plugin`` row records it as its ``sha256``. Several rows may name one
+blob.
 
-**Safety window.** ``InstallFromCatalog`` caches the jar blob *before*
-committing the ``server_plugin`` row. There is a window where a freshly-cached
-blob is present but not yet referenced by any committed row -- exactly an orphan
-to this GC. Deleting it would race an in-flight install. We therefore never
-delete a blob younger than :data:`GC_SAFETY_WINDOW`; one hour is comfortably
-beyond the cache-to-commit gap of a normal install.
+**Safety window.** An install caches the jar before it commits the
+``server_plugin`` row, and in between the blob looks like an orphan. So a blob
+younger than :data:`GC_SAFETY_WINDOW` is never deleted; one hour is far more than
+a normal install needs.
 
 **Ownership.** The reference model holds only if the bucket belongs to this
 database: in a bucket another database also uses, that database's blobs are named
 by no row here. Each pass therefore asks the bucket's owner marker first and is
-refused, with an ERROR, unless it names this installation (STORAGE.md Section 4.3,
-issue #3870).
+refused, with an ERROR, unless it names this installation (STORAGE.md Section 4.3).
 
 **Record and failures.** Each reclaimed blob is logged at INFO with its key, size
 and age, and each pass ends with one summary line, at DEBUG when the pass neither
 reclaimed nor failed anything. A blob whose delete fails is logged at WARNING and
-skipped, and the pass goes on: one blob that keeps failing must not starve every
-blob after it (issue #3871). Five failed deletes in a row end the pass, and its
-summary is then at WARNING with the reason (``gc_pass``, issue #3906). A store that
-gives no answer at all (:class:`PluginCacheStorageUnreachableError`) ends the pass
-at once, as does a cancellation; neither logs a summary. A pass that ends early, on
-a delete that got no answer or at the fifth failed delete in a row, leaves the blob
-it ended at in the GC's :class:`ResumePoint`. The next pass walks the blobs in key
-order starting after it, so failures tied in fact to those blobs cannot starve the
-blobs after them (issue #3934). A pass that walks every blob without ending early
-clears it, and a pass without one starts at a random place in key order and walks
-up or down from it at random (issue #3965).
+skipped, and the pass goes on. Five failed deletes in a row end the pass, and its
+summary is then at WARNING with the reason. A store that gives no answer at all
+(:class:`PluginCacheStorageUnreachableError`) ends the pass at once, as does a
+cancellation; neither logs a summary. After a pass that ended early on a failed
+delete, the next one starts after the blob it ended at, so blobs that always fail
+cannot starve the ones after them (``gc_pass.py``).
 """
 
 from __future__ import annotations
@@ -70,7 +62,7 @@ class PluginCacheGcResult:
 
     ``scanned`` is the number of blobs listed, ``deleted`` the orphans reclaimed,
     ``freed_bytes`` their combined on-store size, and ``failed`` the orphans whose
-    delete failed and were skipped (issue #3871).
+    delete failed and were skipped.
     """
 
     scanned: int
@@ -122,16 +114,12 @@ class RunPluginCacheGc:
             if entry.sha256 in live:
                 continue
             if entry.modified_at > cutoff:
-                # Inside the safety window: may be an in-flight install's
-                # just-cached blob whose plugin row has not committed yet.
                 continue
-            # Re-check live references immediately before delete (issue #1404):
-            # a dedup install reuses an existing blob without refreshing its
-            # modified_at, so the safety window alone cannot protect it.
-            # Between the snapshot above and this point, a new plugin row may
-            # have committed — re-checking avoids reclaiming a live blob. It stays
-            # outside the ``try`` below: a re-read that fails is not a failed
-            # delete, and it ends the pass (issue #3906).
+            # Re-read the references immediately before the delete. An install may
+            # reuse an old blob without restarting its store time, so the safety
+            # window alone does not protect a row committed since the read above.
+            # This stays outside the ``try`` below: a re-read that fails is not a
+            # failed delete, and it ends the pass.
             fresh_live = await self.references.live()
             if entry.sha256 in fresh_live:
                 continue
@@ -140,7 +128,7 @@ class RunPluginCacheGc:
             except PluginCacheStorageUnreachableError:
                 # Not this blob but the store: every later delete would fail the
                 # same way, so the pass ends here. If it is this blob after all,
-                # the next pass starts after it (issue #3934).
+                # the next pass starts after it.
                 self.resume_point.key = entry.sha256
                 raise
             except Exception as exc:  # noqa: BLE001 - one blob must not end the pass
@@ -155,9 +143,9 @@ class RunPluginCacheGc:
                 )
                 if failed_in_a_row >= MAX_CONSECUTIVE_FAILED_DELETES:
                     # Likely the store rather than these blobs: stop paying each
-                    # later one its retries and a WARNING (issue #3906). The next
+                    # later one its retries and a WARNING. The next
                     # pass starts after this one, in case they are these blobs
-                    # after all (issue #3934).
+                    # after all.
                     self.resume_point.key = entry.sha256
                     stopped = True
                     break
@@ -173,7 +161,7 @@ class RunPluginCacheGc:
                 now - entry.modified_at,
             )
         if not stopped:
-            # The pass came round without ending early (issue #3934).
+            # The pass came round without ending early.
             self.resume_point.key = None
         level = logging.INFO if deleted or failed else logging.DEBUG
         _LOG.log(

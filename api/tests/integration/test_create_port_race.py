@@ -1,4 +1,4 @@
-"""Two creates that leave the game port blank race for the same free port (#4544).
+"""Two creates that leave the game port blank race for the same free port.
 
 Each create picks the lowest free port from its own read of the taken set, so
 two whose reads both come before either commit pick the same one, and
@@ -44,7 +44,7 @@ pytestmark = [
     pytest.mark.skipif(
         _DB_URL is None, reason="MCD_TEST_DATABASE_URL not set (no real database)"
     ),
-    # Every publish on the fs backend fsyncs (issue #3651).
+    # Every publish on the fs backend fsyncs.
     pytest.mark.timeout(300),
 ]
 

@@ -1,14 +1,12 @@
-"""A schedule deleted while the runner executes it (#3314).
+"""A schedule deleted while the runner executes it.
 
-The runner reads the due schedules, dispatches each one's action, and then
-records the run. A delete landing anywhere in that sequence used to make the
-run-record insert fail its foreign key, logged as a generic tick error with a
-traceback, and the action already dispatched went unaudited.
+The runner reads the due schedules, dispatches each one's action, and then records the
+run. A delete landing anywhere in that sequence must not make the run-record insert fail
+its foreign key, nor leave an action already dispatched unaudited.
 
-The runner now claims a schedule under its row lock before dispatching, and
-records the run under the row lock again; neither lock is held across the
-dispatch. These tests pin each order against a real delete on another
-connection:
+So the runner claims a schedule under its row lock before dispatching, and records the
+run under the row lock again; neither lock is held across the dispatch. These tests pin
+each order against a real delete on another connection:
 
 * the delete commits before the claim -- the action is never dispatched;
 * the delete commits during the dispatch -- the run is audited, not recorded;

@@ -1,19 +1,10 @@
 """The ``LoginAttemptStore`` Port: brute-force / lockout runtime state.
 
-SECURITY.md Section 3 decides this auth-hardening state lives in the relational
-database in two tables (``login_attempt``, one row per attempt, and
-``account_lockout``, one row per username) kept separate from the core entity
-model, reached only through this Port (NFR-PORT-1). The brute-force use case
-depends on the Port; the M1 adapter is the DB-backed implementation, bound at
-the edge.
-
-The Port exposes exactly what the Section 2 algorithm needs: fold a username into
-the key its state is kept under, record an attempt and later settle or withdraw
-it, count failures over the per-username and per-IP sliding windows, read and
-write the per-account lockout/back-off record, clear it on a successful login,
-and prune attempts older than the longest window (the Section 3 cleanup story).
+SECURITY.md Section 3 puts this state in two database tables
+(``login_attempt``, one row per attempt, and ``account_lockout``, one row per
+username), apart from the core entity model and reached only through this Port.
 :meth:`LoginAttemptStore.serialized` runs a check and the record it decides on
-as one step, so concurrent attempts cannot all pass a threshold (issue #4534).
+as one step, so concurrent attempts cannot all pass a threshold.
 """
 
 from __future__ import annotations
@@ -50,8 +41,8 @@ class LoginAttemptStore(abc.ABC):
         """The key this store keeps ``username``'s per-username state under.
 
         The name folded as the account lookup folds it, so every spelling that
-        reaches one account shares its counter and its lockout (issue #4759). It
-        depends on the name alone, never on whether an account has it.
+        reaches one account shares its counter and its lockout. It depends on the
+        name alone, never on whether an account has it.
         """
 
     @abc.abstractmethod
@@ -83,7 +74,7 @@ class LoginAttemptStore(abc.ABC):
 
         ``failure_reason`` records *why* a failed attempt was rejected (one of the
         :data:`~..application.login` reason constants); it is ``None`` for a
-        successful attempt. It is stored for audit/forensics only and never
+        successful attempt. It is stored for forensics only and never
         surfaced to the caller (the failure response stays uniform). An attempt
         recorded before its password is checked is recorded as a failure, and
         :meth:`settle_attempt` or :meth:`withdraw_attempt` gives it its outcome.
@@ -111,12 +102,10 @@ class LoginAttemptStore(abc.ABC):
 
     @abc.abstractmethod
     async def record_registration(self, *, ip: str, at: dt.datetime) -> None:
-        """Append one registration attempt from source ``ip`` (issue #362).
+        """Append one registration attempt from source ``ip``.
 
-        Registration rows reuse the ``login_attempt`` table but are stored as a
-        distinct kind so they never feed the per-username/per-IP *login* failure
-        counts; :meth:`count_ip_registrations` queries them back, and
-        :meth:`prune_attempts` ages them out like any other row.
+        Registration rows share the ``login_attempt`` table but never feed the
+        per-username/per-IP *login* failure counts.
         """
 
     @abc.abstractmethod
@@ -135,10 +124,7 @@ class LoginAttemptStore(abc.ABC):
 
     @abc.abstractmethod
     async def clear_lockout(self, username: str) -> None:
-        """Clear the active lockout and reset the back-off count for the account.
-
-        Called on a successful authentication (SECURITY.md Section 2 final note).
-        """
+        """Delete the account's lockout record, back-off count included."""
 
     @abc.abstractmethod
     async def prune_attempts(self, *, older_than: dt.datetime) -> None:

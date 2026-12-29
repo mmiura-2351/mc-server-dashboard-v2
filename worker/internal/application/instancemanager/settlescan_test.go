@@ -16,7 +16,7 @@ import (
 
 // These tests swap an entry between the moment the settle scan lists it and the
 // moment it opens or lstats it — the window a running server has, since the scan
-// runs as root over a tree that server writes (issue #3388).
+// runs as root over a tree that server writes.
 
 // settleWrite writes data at path, creating its parents.
 func settleWrite(t *testing.T, path, data string) {
@@ -127,7 +127,7 @@ func always(int) bool { return true }
 
 // A directory swapped after the scan listed it makes the scan uncertain: it did not
 // see what is there, so it cannot certify anything. Whatever replaced the directory
-// is not followed out of the working set (issue #3388).
+// is not followed out of the working set.
 func TestScanRegionStateIsUncertainAboutADirectorySwappedMidScan(t *testing.T) {
 	outside := t.TempDir()
 	settleWrite(t, filepath.Join(outside, "r.9.9.mca"), "outside")
@@ -162,8 +162,7 @@ func TestScanRegionStateIsUncertainAboutADirectorySwappedMidScan(t *testing.T) {
 }
 
 // A directory removed between its open and its listing makes the scan uncertain:
-// the listing then fails ENOENT, which is the tree changing, not a failed scan
-// (issue #3977).
+// the listing then fails ENOENT, which is the tree changing, not a failed scan.
 func TestScanRegionStateIsUncertainAboutADirectoryRemovedAfterItsOpen(t *testing.T) {
 	root := settleWorkingDir(t)
 	orig := settleOpenDirAt
@@ -204,7 +203,7 @@ func TestScanRegionStateIsUncertainAboutARegionFileGoneMidScan(t *testing.T) {
 // A listing split across getdents64 calls is not atomic against
 // renameat2(RENAME_EXCHANGE): world can list both region and the file it is
 // exchanged with as files, so the scan opens neither and finds no region file.
-// The scan is incomplete and must say so (issue #3390).
+// The scan is incomplete and must say so.
 func TestScanRegionStateIsUncertainAboutAnInconsistentListing(t *testing.T) {
 	root := t.TempDir()
 	world := filepath.Join(root, "world")
@@ -255,7 +254,7 @@ func TestScanRegionStateDoesNotFollowARegionNamedLink(t *testing.T) {
 }
 
 // Only a failure that says the entry changed makes the scan uncertain. Any other
-// failure is a failed scan, as before.
+// failure is a failed scan.
 func TestScanRegionStateStillFailsOnAnErrorThatIsNotASwap(t *testing.T) {
 	for _, errno := range []unix.Errno{unix.EACCES, unix.EIO} {
 		t.Run("open "+errno.Error(), func(t *testing.T) {
@@ -310,7 +309,7 @@ func TestScanRegionStateBoundsItsDepth(t *testing.T) {
 	})
 }
 
-// Round-1 review schedule: the region directory is exchanged with a regular file
+// The region directory is exchanged with a regular file
 // beside it after every listing of its parent, and its region file grows through
 // an open descriptor during every scan. No scan sees the region directory, so none
 // can certify the save; the budget-exhausted WARN counts the uncertain scans.
@@ -393,7 +392,7 @@ func uncertainScansLogged(t *testing.T, h *capturingSlogHandler) int64 {
 	return 0
 }
 
-// Round-2 review schedule: the region directory is swapped at its open on the
+// The region directory is swapped at its open on the
 // first scan, moved into zz between scans, and zz is then swapped at every open
 // while the region keeps growing. Every scan is incomplete, so none settles.
 func TestSettleWorkingSetStaysUnsettledWhenTheRegionDirectoryMovesIntoASwappedDirectory(t *testing.T) {
@@ -541,8 +540,7 @@ func settleTimeoutWarns(t *testing.T, run func(m *Manager)) []string {
 }
 
 // The settle-wait serves two callers, and its timeout WARN names the one that ran
-// it (issue #3445): a stop's flush used to log "snapshot quiesce: ... refusing",
-// which sent an operator reading a stop's log to the snapshot path.
+// it, so an operator reading a stop's log is not sent to the snapshot path.
 func TestSettleTimeoutWarnNamesItsCaller(t *testing.T) {
 	for _, tc := range []struct {
 		caller, other string

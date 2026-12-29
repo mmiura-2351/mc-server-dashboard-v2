@@ -10,7 +10,7 @@ import (
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/session"
 )
 
-// An edit refuses a path the snapshot walk would refuse (issue #3976): a file in a
+// An edit refuses a path the snapshot walk would refuse: a file in a
 // directory deeper than maxEditDepth (the root is level 0 and only directories
 // count), or a path longer than maxEditPath. It creates no directory for it. A path
 // at both bounds is written.

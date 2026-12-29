@@ -32,12 +32,30 @@ rebuild ships.
     done, or subsequent checkouts in the same shell are also permitted.
   - **In-progress `git rebase` / `bisect` / `cherry-pick` / `merge`** — the
     hook exits silently (these invoke `post-checkout` internally; restoring
-    mid-operation would corrupt them).
+    mid-operation would corrupt them). It knows a rebase's own first checkout
+    from the `pre-rebase` hook, which `--no-verify` skips: a
+    `git rebase --apply --no-verify` in the root then has `main` restored under
+    it. `--no-verify` is forbidden on this host anyway.
+- The `pre-rebase` hook refuses a rebase in the root that names a branch other
+  than `main` (`git rebase <upstream> <branch>`), because it would end on that
+  branch. `MCSD_ALLOW_PRIMARY_BRANCH=1` allows it. When git has already
+  autostashed uncommitted changes, a refusal would leave them where
+  `git rebase --abort` does not put them back, so the rebase goes ahead. Both
+  cases print a notice: run `git checkout main` once the rebase ends. For a
+  branch that is already up to date git runs no `pre-rebase`: `post-checkout`
+  restores `main` instead, as for a plain checkout.
+  `--no-verify` skips this hook.
 - A deploy of a release (`make update REF=vX.Y.Z`) moves the root's local
   `main` to the release's commit with `git checkout -B main <commit>`, so it
   can sit behind origin/main, and so does a branch started from it. The root
   stays on `main` and the hook does nothing. Start new work from
   `origin/main`.
+- A deploy of a hotfix tag, which origin/main does not contain, leaves the
+  root on a detached HEAD at the tag instead, with the hook's override set for
+  that one checkout ([`DEPLOYMENT.md`](DEPLOYMENT.md) Section 9). `main` is
+  then checked out nowhere. Do not check it out in a worktree: the next deploy
+  puts the root back on it with `git checkout -B main`, which then fails or,
+  as git 2.43 does, moves `main` under that worktree's files.
 - Do not run `docker compose`, stop containers, or rebuild images as a side
   effect of development work — that operates the live stack. Deployment is
   its own task ([`DEPLOYMENT.md`](DEPLOYMENT.md)).
@@ -295,9 +313,11 @@ Each one succeeds, or appears to; the damage surfaces later.
   for a one-shot — the shell that runs the `pgrep` carries the pattern in its
   own command line (the `pgrep` entry), and here a self-match costs more than a
   stuck poll: it reads as a survivor, and killing its process group kills the
-  session doing the diagnosing. Nothing below those carries the path
-  (sub-makes, pytest and vitest all run with a bare argv), so a stray child is
-  identified only by `readlink /proc/<pid>/cwd`. Kill by process group rather
+  session doing the diagnosing. It also names a stray pytest or vitest: `uv
+  run` and `npm run` start them by the path of the worktree's own `api/.venv`
+  or `webui/node_modules`. Sub-makes, `uv run`, `npm run` and `go test` do not
+  carry the path, so a stray one of those is identified only by
+  `readlink /proc/<pid>/cwd`. Kill by process group rather
   than by pid — `pgid=$(ps -o pgid= -p <pid> | tr -d ' '); kill -- -"$pgid"` —
   because the script's own TERM trap reaches its subshells but not their
   sub-makes.

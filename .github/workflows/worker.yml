@@ -84,9 +84,9 @@ jobs:
       - name: Lint (golangci-lint)
         run: ./.bin/golangci-lint run
 
-      # The -race flag is the gate from #323 (worker is concurrency-heavy);
+      # The -race flag is a gate because the worker is concurrency-heavy;
       # -coverprofile + the go tool cover summary make coverage visible in the
-      # CI log (#325). No coverage floor enforced.
+      # CI log. No coverage floor enforced.
       - name: Test (race detector + coverage)
         run: |
           go test -race -coverprofile=coverage.out ./...

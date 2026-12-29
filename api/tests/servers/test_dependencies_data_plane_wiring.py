@@ -1,12 +1,11 @@
-"""Wiring-level regression test for the data-plane base URL (issue #1549).
+"""Wiring-level test for the data-plane base URL.
 
-Pins a REAL construction site — ``get_servers_control_plane`` in
-``dependencies.py`` — to thread ``server.effective_data_plane_base_url``
-through to the rendered transfer URL. Before #1549 the wiring passed
-``server.public_base_url`` directly, so a deployment whose public URL routes
-through a body-size-capped edge proxy hairpinned every worker snapshot/hydrate
-upload through that edge and 413ed. The adapter-level tests cannot catch a
-regression here: they construct the adapter themselves.
+Pins a REAL construction site, ``get_servers_control_plane`` in ``dependencies.py``, to
+thread ``server.effective_data_plane_base_url`` through to the rendered transfer URL.
+With ``server.public_base_url`` there, a deployment whose public URL routes through a
+body-size-capped edge proxy would send every worker snapshot/hydrate upload through that
+edge and get 413. The adapter-level tests cannot catch that: they construct the adapter
+themselves.
 """
 
 from __future__ import annotations

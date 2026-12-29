@@ -1,12 +1,11 @@
 """A registration the database stalls is refused in time, and the next succeeds.
 
-Issue #4050: a Worker's registration rebuilds its assignments from the database
-before the API acks it, and that read was bounded only by the driver's statement
-bound, 60 s by default, past the 30 s the Worker waits for the ack. The servicer
-now ends the registration with ``UNAVAILABLE`` at its own deadline, which the
-Worker retries with backoff. Issue #4091: the teardown of a refused registration
-writes its mark-unknown under the same deadline, so the write does not hold a
-pool connection for the driver's bounds on every retry.
+A Worker's registration rebuilds its assignments from the database before the API acks
+it. The driver's statement bound, 60 s by default, is past the 30 s the Worker waits for
+the ack, so the servicer ends the registration with ``UNAVAILABLE`` at its own deadline,
+which the Worker retries with backoff. The teardown of a refused registration writes its
+mark-unknown under the same deadline, so the write does not hold a pool connection for
+the driver's bounds on every retry.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set; skipped otherwise (TESTING.md
 Section 5). The real sink reads through a proxy that holds back what the server
@@ -172,9 +171,9 @@ async def test_a_stalled_registration_is_refused_in_time_and_the_next_succeeds(
         refused_outbound = h.control_plane.outbound_for(worker)
 
         proxy.answering.set()
-        # The next registration rebuilds on a fresh connection under the
-        # production deadline: under the short one, a runner stall of half a
-        # second refused it too (issue #4397).
+        # The next registration rebuilds on a fresh connection under the production
+        # deadline: under the short one, a runner stall of half a second would refuse it
+        # too.
         monkeypatch.setattr(
             grpc_server, "_REGISTRATION_DATABASE_TIMEOUT_SECONDS", production_deadline
         )
@@ -250,10 +249,10 @@ async def test_a_refused_registrations_stalled_teardown_write_frees_its_connecti
     world: _World,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Issue #4091: the teardown of a refused registration held its pool
-    # connection for the driver's bounds while its mark-unknown waited on a
-    # silent connection. On a pool of one, a request behind that write is served
-    # only once the write lets its connection go.
+    # Without a bound of its own, the teardown of a refused registration would hold its
+    # pool connection for the driver's bounds while its mark-unknown waits on a silent
+    # connection. On a pool of one, a request behind that write is served only once the
+    # write lets its connection go.
     monkeypatch.setattr(
         grpc_server, "_REGISTRATION_DATABASE_TIMEOUT_SECONDS", _DEADLINE_SECONDS
     )

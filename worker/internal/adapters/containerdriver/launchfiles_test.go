@@ -20,7 +20,7 @@ import (
 // working set that server-controlled code and the Forge installer can write,
 // including while the planning runs. These tests plant what such code could plant
 // and pin that no launch decision — and no name on a command line — comes from
-// anything outside the working set (issue #3352).
+// anything outside the working set.
 
 const (
 	// outsideVersion names a directory that exists only outside the working set.
@@ -131,7 +131,7 @@ func TestLaunchPlanNeverFollowsASymlinkedComponent(t *testing.T) {
 }
 
 // A regular file where a directory component is expected has nothing beneath it,
-// and is passed over without a warning (issue #3354).
+// and is passed over without a warning.
 func TestLaunchPlanSkipsANonDirectoryComponent(t *testing.T) {
 	for _, rel := range []string{"libraries/net", forgeVersionsRel + "/1.20.1-47.2.0"} {
 		t.Run(rel, func(t *testing.T) {
@@ -178,7 +178,7 @@ func TestLaunchPlanCountsOnlyARegularArgsFile(t *testing.T) {
 }
 
 // A tampered version beside a real one is not a second candidate: the real args
-// file launches, where following the link made the launch ambiguous.
+// file launches, where following the link would make the launch ambiguous.
 func TestLaunchPlanLaunchesTheRealVersionBesideATamperedOne(t *testing.T) {
 	cases := map[string]func(t *testing.T, outside, version string){
 		"version linked outside": func(t *testing.T, outside, version string) {
@@ -424,13 +424,10 @@ func (f *forgeFakeDocker) created() []CreateSpec {
 }
 
 // The retry of a failed install runs the installer, whatever the first attempt
-// left in the working set. Planted during attempt 0, a link to an outside tree
-// holding an args file — or a directory called unix_args.txt, which the cleanup
-// leaves in place — used to make the retry's re-plan say "installed", so the
-// retry container was created with no installer command at all (`java
-// -Duser.home=/tmp`) and the start died on Java's usage text (issue #3352). The
-// retry now runs the start's installer step without planning again (issue
-// #3355); its cleanup still warns about what it passes over.
+// left in the working set: here, planted during attempt 0, a link to an outside
+// tree holding an args file, or a directory called unix_args.txt, which the
+// cleanup leaves in place. The retry runs the start's installer step without
+// planning again; its cleanup still warns about what it passes over.
 func TestForgeInstallRetryRunsTheInstallerOverAPlantedArgsFile(t *testing.T) {
 	cases := map[string]func(t *testing.T, dir, outside string){
 		"versions directory linked outside": func(t *testing.T, dir, outside string) {
@@ -491,7 +488,7 @@ func TestForgeInstallRetryRunsTheInstallerOverAPlantedArgsFile(t *testing.T) {
 }
 
 // The cleanup's warnings about what it left alone name the server, so a tampered
-// working set can be told apart on a Worker running several (issue #3352).
+// working set can be told apart on a Worker running several.
 func TestForgeStartCleanupWarningsNameTheServer(t *testing.T) {
 	dir, outside := t.TempDir(), t.TempDir()
 	symlink(t, outside, filepath.Join(dir, "libraries"))

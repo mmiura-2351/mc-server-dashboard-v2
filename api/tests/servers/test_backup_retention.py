@@ -1,14 +1,15 @@
-"""Domain tests for the backup retention policy (issue #1841).
+"""Domain tests for the backup retention policy.
 
 Pins the :class:`RetentionPolicy` value object (keep-N XOR tiered, validated on
 construction and on the JSON round-trip) and the pure selection function
 :func:`backups_to_prune`: only ``source=scheduled`` rows are ever candidates,
 keep-N keeps the newest N, and the tiered form keeps the newest backup per UTC
-calendar day / ISO week / calendar month over the configured windows. Healthy
-rows are chosen as keepers first (issue #1864): a quarantined row keeps only a
+calendar day / ISO week / calendar month that holds one, for the configured
+number of each. Healthy
+rows are chosen as keepers first: a quarantined row keeps only a
 slot or bucket no sized non-quarantined row is left to fill. A row with no
 recorded size, whose archive may be missing, ranks behind every sized row, a
-quarantined one included (issue #4105).
+quarantined one included.
 """
 
 from __future__ import annotations
@@ -55,9 +56,6 @@ def _backup(
         created_by=None,
         created_at=created_at,
     )
-
-
-# --- policy validation -------------------------------------------------------
 
 
 def test_keep_last_policy_is_valid() -> None:
@@ -107,9 +105,6 @@ def test_empty_policy_is_rejected() -> None:
         RetentionPolicy.from_fields()
 
 
-# --- JSON round-trip ---------------------------------------------------------
-
-
 def test_keep_last_json_round_trip() -> None:
     policy = RetentionPolicy.from_fields(keep_last=5)
     assert policy.to_json() == {"keep_last": 5}
@@ -145,29 +140,26 @@ def test_from_json_rejects_malformed_shapes(data: object) -> None:
         RetentionPolicy.from_json(data)
 
 
-# --- keep-N selection --------------------------------------------------------
-
-
 def test_keep_n_with_fewer_backups_prunes_nothing() -> None:
     policy = RetentionPolicy.from_fields(keep_last=3)
     backups = [
         _backup(_NOW - dt.timedelta(days=i)) for i in range(3)
     ]  # exactly 3 scheduled
-    assert backups_to_prune(policy, backups, _NOW) == []
+    assert backups_to_prune(policy, backups) == []
 
 
 def test_keep_n_prunes_the_oldest_scheduled() -> None:
     policy = RetentionPolicy.from_fields(keep_last=3)
     oldest = _backup(_NOW - dt.timedelta(days=3))
     newer = [_backup(_NOW - dt.timedelta(days=i)) for i in range(3)]
-    pruned = backups_to_prune(policy, [oldest, *newer], _NOW)
+    pruned = backups_to_prune(policy, [oldest, *newer])
     assert pruned == [oldest]
 
 
 def test_keep_n_returns_pruned_rows_newest_first() -> None:
     policy = RetentionPolicy.from_fields(keep_last=1)
     backups = [_backup(_NOW - dt.timedelta(days=i)) for i in range(4)]
-    pruned = backups_to_prune(policy, backups, _NOW)
+    pruned = backups_to_prune(policy, backups)
     # Everything but the newest, returned newest-first (the input listing order).
     assert pruned == backups[1:]
 
@@ -180,7 +172,7 @@ def test_keep_n_never_touches_manual_uploaded_or_event_rows() -> None:
     scheduled_old = _backup(_NOW - dt.timedelta(days=1))
     scheduled_new = _backup(_NOW)
     pruned = backups_to_prune(
-        policy, [manual, uploaded, event, scheduled_old, scheduled_new], _NOW
+        policy, [manual, uploaded, event, scheduled_old, scheduled_new]
     )
     assert pruned == [scheduled_old]
 
@@ -192,21 +184,18 @@ def test_keep_n_tie_on_created_at_is_deterministic() -> None:
     high = _backup(when, backup_id=BackupId(uuid.UUID(int=2)))
     # Same instant: the tie breaks on the id, so the same row survives regardless
     # of input order.
-    assert backups_to_prune(policy, [low, high], _NOW) == [low]
-    assert backups_to_prune(policy, [high, low], _NOW) == [low]
+    assert backups_to_prune(policy, [low, high]) == [low]
+    assert backups_to_prune(policy, [high, low]) == [low]
 
 
-# --- tiered selection --------------------------------------------------------
-
-
-def test_daily_keeps_newest_per_day_within_window() -> None:
+def test_daily_keeps_newest_per_day_up_to_its_count() -> None:
     policy = RetentionPolicy.from_fields(daily=2)
     today_morning = _backup(_NOW.replace(hour=6))
     today_noon = _backup(_NOW)  # newest today: kept
     yesterday = _backup(_NOW - dt.timedelta(days=1))  # newest yesterday: kept
-    two_days_ago = _backup(_NOW - dt.timedelta(days=2))  # outside the window
+    two_days_ago = _backup(_NOW - dt.timedelta(days=2))  # a third day
     pruned = backups_to_prune(
-        policy, [today_morning, today_noon, yesterday, two_days_ago], _NOW
+        policy, [today_morning, today_noon, yesterday, two_days_ago]
     )
     assert set(p.id.value for p in pruned) == {
         today_morning.id.value,
@@ -214,7 +203,7 @@ def test_daily_keeps_newest_per_day_within_window() -> None:
     }
 
 
-def test_daily_window_uses_utc_day_boundaries() -> None:
+def test_daily_uses_utc_day_boundaries() -> None:
     policy = RetentionPolicy.from_fields(daily=1)
     # 2026-07-09 23:30 UTC is yesterday in UTC even though it is 2026-07-10 in
     # UTC+9; only today's (UTC) backup is kept.
@@ -222,7 +211,7 @@ def test_daily_window_uses_utc_day_boundaries() -> None:
         dt.datetime(2026, 7, 9, 23, 30, tzinfo=dt.timezone.utc)
     )
     today = _backup(_NOW.replace(hour=1))
-    pruned = backups_to_prune(policy, [late_yesterday_utc, today], _NOW)
+    pruned = backups_to_prune(policy, [late_yesterday_utc, today])
     assert pruned == [late_yesterday_utc]
 
 
@@ -235,7 +224,7 @@ def test_weekly_keeps_newest_per_iso_week() -> None:
     last_week = _backup(dt.datetime(2026, 7, 5, 8, 0, tzinfo=dt.timezone.utc))
     two_weeks_ago = _backup(dt.datetime(2026, 6, 28, 8, 0, tzinfo=dt.timezone.utc))
     pruned = backups_to_prune(
-        policy, [this_week_late, this_week_early, last_week, two_weeks_ago], _NOW
+        policy, [this_week_late, this_week_early, last_week, two_weeks_ago]
     )
     assert set(p.id.value for p in pruned) == {
         this_week_early.id.value,
@@ -250,7 +239,7 @@ def test_monthly_keeps_newest_per_calendar_month() -> None:
     last_month = _backup(dt.datetime(2026, 6, 30, 23, 0, tzinfo=dt.timezone.utc))
     two_months_ago = _backup(dt.datetime(2026, 5, 31, 12, 0, tzinfo=dt.timezone.utc))
     pruned = backups_to_prune(
-        policy, [this_month_late, this_month_early, last_month, two_months_ago], _NOW
+        policy, [this_month_late, this_month_early, last_month, two_months_ago]
     )
     assert set(p.id.value for p in pruned) == {
         this_month_early.id.value,
@@ -258,44 +247,23 @@ def test_monthly_keeps_newest_per_calendar_month() -> None:
     }
 
 
-def test_monthly_window_wraps_the_year_boundary() -> None:
-    policy = RetentionPolicy.from_fields(monthly=8)
-    january = dt.datetime(2026, 1, 15, 12, 0, tzinfo=dt.timezone.utc)
-    december = dt.datetime(2025, 12, 15, 12, 0, tzinfo=dt.timezone.utc)
-    kept_jan = _backup(january)
-    kept_dec = _backup(december)  # 8-month window from July reaches December
-    pruned = backups_to_prune(policy, [kept_jan, kept_dec], _NOW)
-    assert pruned == []
+def test_monthly_orders_months_across_the_year_boundary() -> None:
+    policy = RetentionPolicy.from_fields(monthly=1)
+    january = _backup(dt.datetime(2026, 1, 15, 12, 0, tzinfo=dt.timezone.utc))
+    december = _backup(dt.datetime(2025, 12, 15, 12, 0, tzinfo=dt.timezone.utc))
+    assert backups_to_prune(policy, [january, december]) == [december]
 
 
-@pytest.mark.timeout(5)
-def test_a_stored_huge_monthly_window_is_computed_quickly() -> None:
-    # Issue #4519: a policy stored before the API bounded the counts can hold a
-    # monthly count no date reaches. The window stops at year 1 instead of
-    # counting months down for ever, and keeps what that count means: one
-    # backup per month back to the oldest.
-    policy = RetentionPolicy.from_json({"daily": 0, "weekly": 0, "monthly": 2**64})
-    this_month_late = _backup(_NOW)
-    this_month_early = _backup(dt.datetime(2026, 7, 1, 0, 0, tzinfo=dt.timezone.utc))
-    year_one = _backup(dt.datetime(1, 1, 1, 0, 0, tzinfo=dt.timezone.utc))
-    pruned = backups_to_prune(
-        policy, [this_month_late, this_month_early, year_one], _NOW
-    )
-    assert pruned == [this_month_early]
-
-
-@pytest.mark.parametrize("tier", ["daily", "weekly"])
-def test_a_stored_huge_daily_or_weekly_window_stops_at_year_one(tier: str) -> None:
-    # Issue #4524: a stored daily or weekly count no date reaches made the window
-    # step past year 1 and raise OverflowError. The window stops at year 1 and
-    # keeps one backup per day or week back to the oldest.
+@pytest.mark.parametrize("tier", ["daily", "weekly", "monthly"])
+def test_a_stored_huge_tier_count_keeps_one_backup_per_period(tier: str) -> None:
+    # A stored policy can hold a count over the bound the API sets.
     policy = RetentionPolicy.from_json(
         {"daily": 0, "weekly": 0, "monthly": 0, tier: 2**64}
     )
     today_late = _backup(_NOW)
     today_early = _backup(dt.datetime(2026, 7, 10, 0, 0, tzinfo=dt.timezone.utc))
     year_one = _backup(dt.datetime(1, 1, 1, 0, 0, tzinfo=dt.timezone.utc))
-    pruned = backups_to_prune(policy, [today_late, today_early, year_one], _NOW)
+    pruned = backups_to_prune(policy, [today_late, today_early, year_one])
     assert pruned == [today_early]
 
 
@@ -304,7 +272,7 @@ def test_backup_kept_by_any_tier_survives() -> None:
     # newest of the current ISO week (2026-07-09 and 2026-07-10 share week 28).
     policy = RetentionPolicy.from_fields(daily=1, weekly=1)
     yesterday = _backup(dt.datetime(2026, 7, 9, 23, 0, tzinfo=dt.timezone.utc))
-    pruned = backups_to_prune(policy, [yesterday], _NOW)
+    pruned = backups_to_prune(policy, [yesterday])
     assert pruned == []
 
 
@@ -312,8 +280,31 @@ def test_tiered_prunes_scheduled_outside_all_buckets() -> None:
     policy = RetentionPolicy.from_fields(daily=1, weekly=1, monthly=1)
     ancient = _backup(dt.datetime(2025, 1, 1, 0, 0, tzinfo=dt.timezone.utc))
     current = _backup(_NOW)
-    pruned = backups_to_prune(policy, [ancient, current], _NOW)
+    pruned = backups_to_prune(policy, [ancient, current])
     assert pruned == [ancient]
+
+
+def test_tiered_keeps_the_most_recent_periods_that_hold_a_backup_and_no_more() -> None:
+    # Two backups a day from 1 January to 15 March, then none. Each
+    # tier fills its count from the periods that hold a backup, and
+    # no older period is kept.
+    policy = RetentionPolicy.from_fields(daily=2, weekly=3, monthly=3)
+    backups = [
+        _backup(dt.datetime(2026, 1, 1, hour, 0, tzinfo=dt.timezone.utc) + day)
+        for day in (dt.timedelta(days=i) for i in range(74))
+        for hour in (6, 18)
+    ]
+    pruned = {b.id for b in backups_to_prune(policy, backups)}
+    kept = [b.created_at for b in backups if b.id not in pruned]
+    # 15 March is a Sunday, so it is the newest day, week and month at once.
+    assert [(at.month, at.day, at.hour) for at in kept] == [
+        (1, 31, 18),  # month
+        (2, 28, 18),  # month
+        (3, 1, 18),  # week
+        (3, 8, 18),  # week
+        (3, 14, 18),  # day
+        (3, 15, 18),  # day, week and month
+    ]
 
 
 def test_tiered_never_touches_manual_rows() -> None:
@@ -322,7 +313,7 @@ def test_tiered_never_touches_manual_rows() -> None:
         dt.datetime(2025, 1, 1, 0, 0, tzinfo=dt.timezone.utc),
         source=BackupSource.MANUAL,
     )
-    pruned = backups_to_prune(policy, [ancient_manual], _NOW)
+    pruned = backups_to_prune(policy, [ancient_manual])
     assert pruned == []
 
 
@@ -332,17 +323,14 @@ def test_tiered_same_backup_claims_multiple_buckets() -> None:
     policy = RetentionPolicy.from_fields(daily=1, weekly=1, monthly=1)
     newest = _backup(_NOW)
     older_same_day = _backup(_NOW - dt.timedelta(hours=2))
-    pruned = backups_to_prune(policy, [newest, older_same_day], _NOW)
+    pruned = backups_to_prune(policy, [newest, older_same_day])
     assert pruned == [older_same_day]
 
 
-# --- health-aware selection (issue #1864) ------------------------------------
-#
-# Healthy rows are chosen as keepers first: a QUARANTINED row keeps a keep-N
-# slot only when too few other rows are left to fill the N, and a tier bucket
-# only when the bucket holds no other row. UNKNOWN (a legacy row the sweep has
-# not read yet) and UNREADABLE (a revisable verdict) rank like HEALTHY. Every
-# row here has a recorded size; NULL-size rows have their own section below.
+# Healthy rows are chosen as keepers first: a QUARANTINED row keeps a keep-N slot only
+# when too few other rows are left to fill the N, and a tier bucket only when the bucket
+# holds no other row. UNKNOWN (a legacy row the sweep has not read yet) and UNREADABLE
+# (a revisable verdict) rank like HEALTHY. Every row here has a recorded size.
 
 # One slot or one bucket each, so a single sibling can hold it.
 _SINGLE_SLOT_POLICIES = {
@@ -354,7 +342,7 @@ _SINGLE_SLOT_POLICIES = {
 
 # Where the candidate sits when it is not the newest row: older than the
 # sibling for keep-N, which ranks rows rather than dating them, and a day / ISO
-# week / month outside the one-wide window for the tiers.
+# week / month before the sibling's for the tiers, which keep one.
 _OLDER = {
     "keep_last": _NOW - dt.timedelta(hours=4),
     "daily": dt.datetime(2026, 7, 9, 12, 0, tzinfo=dt.timezone.utc),  # yesterday
@@ -366,7 +354,7 @@ _OLDER = {
 # row under test; the sibling sits in the policy's one slot or bucket two hours
 # before _NOW. Keep-N and the tiers part only where an older candidate meets a
 # quarantined sibling: keep-N ranks a non-quarantined candidate ahead of it,
-# while a row outside a tier window is never kept.
+# while the tiers keep the most recent period whatever the health in it.
 _TRUTH_TABLE = [
     # candidate, sibling, candidate newest?, pruned under keep-N, under a tier
     ("healthy", "healthy", True, "sibling", "sibling"),
@@ -408,7 +396,7 @@ def test_health_age_tier_truth_table(
         "sibling": _backup(_NOW - dt.timedelta(hours=2), health=BackupHealth(sibling)),
     }
     pruned_row = pruned_keep_n if tier == "keep_last" else pruned_tiered
-    pruned = backups_to_prune(_SINGLE_SLOT_POLICIES[tier], list(rows.values()), _NOW)
+    pruned = backups_to_prune(_SINGLE_SLOT_POLICIES[tier], list(rows.values()))
     assert pruned == [rows[pruned_row]]
 
 
@@ -423,7 +411,7 @@ def test_unknown_or_unreadable_row_takes_the_slot_a_quarantined_row_yields(
     unverified = _backup(_NOW - dt.timedelta(hours=1), health=health)
     healthy = _backup(_NOW - dt.timedelta(hours=2))
     pruned = backups_to_prune(
-        _SINGLE_SLOT_POLICIES[tier], [quarantined, unverified, healthy], _NOW
+        _SINGLE_SLOT_POLICIES[tier], [quarantined, unverified, healthy]
     )
     assert pruned == [quarantined, healthy]
 
@@ -435,9 +423,7 @@ def test_mixed_health_pruned_rows_stay_newest_first(tier: str) -> None:
     healthy_older = _backup(_NOW - dt.timedelta(hours=2))
     unreadable = _backup(_NOW - dt.timedelta(hours=3), health=BackupHealth.UNREADABLE)
     pruned = backups_to_prune(
-        _SINGLE_SLOT_POLICIES[tier],
-        [unreadable, healthy_older, kept, quarantined],
-        _NOW,
+        _SINGLE_SLOT_POLICIES[tier], [unreadable, healthy_older, kept, quarantined]
     )
     assert pruned == [quarantined, healthy_older, unreadable]
 
@@ -458,9 +444,7 @@ def test_keep_n_fills_the_slots_healthy_rows_leave_with_the_newest_quarantined()
         _NOW - dt.timedelta(days=4), health=BackupHealth.QUARANTINED
     )
     pruned = backups_to_prune(
-        policy,
-        [quarantined_newest, healthy_1, quarantined_2, healthy_3, quarantined_4],
-        _NOW,
+        policy, [quarantined_newest, healthy_1, quarantined_2, healthy_3, quarantined_4]
     )
     assert pruned == [quarantined_2, quarantined_4]
 
@@ -477,9 +461,7 @@ def test_tiered_bucket_without_a_healthy_row_keeps_its_newest_quarantined() -> N
     )
     yesterday_healthy = _backup(dt.datetime(2026, 7, 9, 8, 0, tzinfo=dt.timezone.utc))
     pruned = backups_to_prune(
-        policy,
-        [today_newest, today_older, yesterday_quarantined, yesterday_healthy],
-        _NOW,
+        policy, [today_newest, today_older, yesterday_quarantined, yesterday_healthy]
     )
     assert pruned == [today_older, yesterday_quarantined]
 
@@ -490,7 +472,7 @@ def test_quarantined_newest_yields_the_week_and_still_keeps_its_day() -> None:
     policy = RetentionPolicy.from_fields(daily=1, weekly=1)
     quarantined_today = _backup(_NOW, health=BackupHealth.QUARANTINED)
     yesterday = _backup(dt.datetime(2026, 7, 9, 12, 0, tzinfo=dt.timezone.utc))
-    pruned = backups_to_prune(policy, [quarantined_today, yesterday], _NOW)
+    pruned = backups_to_prune(policy, [quarantined_today, yesterday])
     assert pruned == []
 
 
@@ -510,7 +492,7 @@ def test_one_healthy_row_takes_two_buckets_from_two_quarantined_rows() -> None:
         health=BackupHealth.QUARANTINED,
     )
     z = _backup(dt.datetime(2026, 6, 29, 12, 0, tzinfo=dt.timezone.utc))  # wk 27, June
-    pruned = backups_to_prune(policy, [w, y, x, z], _NOW)
+    pruned = backups_to_prune(policy, [w, y, x, z])
     assert pruned == [y, x]
 
 
@@ -538,7 +520,7 @@ def test_all_quarantined_rows_keep_what_health_blind_retention_keeps(
             health=BackupHealth.QUARANTINED,
         ),
     ]
-    pruned = backups_to_prune(policy, rows, _NOW)
+    pruned = backups_to_prune(policy, rows)
     assert pruned == [rows[i] for i in pruned_indexes]
 
 
@@ -558,19 +540,16 @@ def test_non_scheduled_rows_are_never_pruned_whatever_their_health(
     )
     healthy_scheduled = _backup(_NOW - dt.timedelta(hours=2))
     pruned = backups_to_prune(
-        policy, [other_source, quarantined_scheduled, healthy_scheduled], _NOW
+        policy, [other_source, quarantined_scheduled, healthy_scheduled]
     )
     assert pruned == [quarantined_scheduled]
 
 
-# --- rows with no recorded size (issue #4105) --------------------------------
-#
-# A row is recorded with its size once its archive exists (issue #4086), so a
-# NULL size marks a legacy row: one left dangling with no archive, or one whose
-# size was never recorded. Such a row ranks behind every row with a size, a
-# quarantined one included, whatever its own health: it keeps only a slot or
-# bucket no sized row is left to fill, and never displaces one. Among NULL-size
-# rows, age alone decides.
+# A row is recorded with its size once its archive exists, so a NULL size marks a legacy
+# row: one left dangling with no archive, or one whose size was never recorded. Such a
+# row ranks behind every row with a size, a quarantined one included, whatever its own
+# health: it keeps only a slot or bucket no sized row is left to fill, and never
+# displaces one. Among NULL-size rows, age alone decides.
 
 
 @pytest.mark.parametrize("tier", list(_SINGLE_SLOT_POLICIES))
@@ -582,7 +561,7 @@ def test_null_size_row_yields_its_slot_to_an_older_sized_row(
 ) -> None:
     dangling = _backup(_NOW, health=health, size_bytes=None)
     sized = _backup(_NOW - dt.timedelta(hours=2))
-    pruned = backups_to_prune(_SINGLE_SLOT_POLICIES[tier], [dangling, sized], _NOW)
+    pruned = backups_to_prune(_SINGLE_SLOT_POLICIES[tier], [dangling, sized])
     assert pruned == [dangling]
 
 
@@ -599,9 +578,9 @@ def test_null_size_row_yields_its_slot_to_an_older_sized_row(
 def test_keep_n_gives_null_size_rows_only_the_slots_sized_rows_leave(
     keep_last: int, pruned_names: list[str]
 ) -> None:
-    # The newest rows are dangling ones, stamped healthy as the #4086 leak left
-    # them and unreadable as the sweep marks a missing archive. By age alone
-    # they would hold the slots and the prune would delete the sized rows.
+    # The newest rows are dangling ones, one stamped healthy and one unreadable, as the
+    # sweep marks a missing archive. By age alone they would hold the slots and the
+    # prune would delete the sized rows.
     rows = {
         "dangling_newest": _backup(_NOW, size_bytes=None),
         "dangling": _backup(
@@ -613,7 +592,7 @@ def test_keep_n_gives_null_size_rows_only_the_slots_sized_rows_leave(
         "sized_older": _backup(_NOW - dt.timedelta(hours=3)),
     }
     pruned = backups_to_prune(
-        RetentionPolicy.from_fields(keep_last=keep_last), list(rows.values()), _NOW
+        RetentionPolicy.from_fields(keep_last=keep_last), list(rows.values())
     )
     assert pruned == [rows[name] for name in pruned_names]
 
@@ -621,20 +600,18 @@ def test_keep_n_gives_null_size_rows_only_the_slots_sized_rows_leave(
 def test_tiered_bucket_keeps_its_sized_row_and_a_null_size_row_fills_its_own() -> None:
     # Today's newer dangling row yields the day to the sized row beside it.
     # Yesterday holds only a dangling row, so it keeps that bucket, while a
-    # sized row outside every window is still pruned.
+    # sized row of a third day is still pruned.
     policy = RetentionPolicy.from_fields(daily=2)
     dangling_today = _backup(_NOW, size_bytes=None)
     sized_today = _backup(_NOW - dt.timedelta(hours=2))
     dangling_yesterday = _backup(
         dt.datetime(2026, 7, 9, 12, 0, tzinfo=dt.timezone.utc), size_bytes=None
     )
-    sized_outside = _backup(dt.datetime(2026, 7, 7, 12, 0, tzinfo=dt.timezone.utc))
+    sized_third_day = _backup(dt.datetime(2026, 7, 7, 12, 0, tzinfo=dt.timezone.utc))
     pruned = backups_to_prune(
-        policy,
-        [dangling_today, sized_today, dangling_yesterday, sized_outside],
-        _NOW,
+        policy, [dangling_today, sized_today, dangling_yesterday, sized_third_day]
     )
-    assert pruned == [dangling_today, sized_outside]
+    assert pruned == [dangling_today, sized_third_day]
 
 
 @pytest.mark.parametrize(
@@ -662,7 +639,7 @@ def test_all_null_size_rows_keep_what_health_blind_retention_keeps(
             size_bytes=None,
         ),
     ]
-    pruned = backups_to_prune(policy, rows, _NOW)
+    pruned = backups_to_prune(policy, rows)
     assert pruned == [rows[i] for i in pruned_indexes]
 
 
@@ -684,9 +661,7 @@ def test_sized_quarantined_row_keeps_its_slot_over_a_newer_null_size_row(
     # it yields the slot or bucket however new it is and whatever its health.
     null_size = _backup(_NOW, health=health, size_bytes=None)
     quarantined = _backup(_NOW - dt.timedelta(hours=2), health=BackupHealth.QUARANTINED)
-    pruned = backups_to_prune(
-        _SINGLE_SLOT_POLICIES[tier], [null_size, quarantined], _NOW
-    )
+    pruned = backups_to_prune(_SINGLE_SLOT_POLICIES[tier], [null_size, quarantined])
     assert pruned == [null_size]
 
 
@@ -711,6 +686,6 @@ def test_keep_n_fills_sized_rows_then_quarantined_rows_then_null_size_rows(
         "healthy": _backup(_NOW - dt.timedelta(hours=2)),
     }
     pruned = backups_to_prune(
-        RetentionPolicy.from_fields(keep_last=keep_last), list(rows.values()), _NOW
+        RetentionPolicy.from_fields(keep_last=keep_last), list(rows.values())
     )
     assert pruned == [rows[name] for name in pruned_names]

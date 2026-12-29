@@ -1,9 +1,8 @@
-"""Shared fixtures for ``tests/integration`` (issue #1563).
+"""Shared fixtures for ``tests/integration``.
 
-``assert_max_queries`` lets a DB-integration test pin a repository's or
-endpoint's SQL query budget directly, rather than only through call-shape
-assertions against a stubbed repository (which is all PR #1562 / issue #1555
-could do before this fixture existed).
+``assert_max_queries`` lets a DB-integration test pin a repository's or endpoint's SQL
+query budget directly, rather than only through call-shape assertions against a stubbed
+repository.
 """
 
 from __future__ import annotations

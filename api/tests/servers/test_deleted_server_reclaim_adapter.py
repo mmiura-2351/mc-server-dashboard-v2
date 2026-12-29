@@ -1,4 +1,4 @@
-"""The fleet-backed report of a committed server delete to the Workers (#3679)."""
+"""The fleet-backed report of a committed server delete to the Workers."""
 
 from __future__ import annotations
 
@@ -89,8 +89,8 @@ async def test_reports_the_delete_to_every_connected_worker(
 
 
 async def test_the_delete_use_case_reports_through_the_fleet() -> None:
-    # Pins the real construction site: an unwired report is a silent no-op that
-    # leaves every connected Worker waiting for its next registration again.
+    # Pins the real construction site: an unwired report is a silent no-op that leaves
+    # every connected Worker waiting for its next registration.
     state = ControlPlaneState()
     registry = InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT)
     worker = _CONNECTED[0]

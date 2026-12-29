@@ -1,8 +1,6 @@
-"""Decide whether a concrete version satisfies a dependency's range (issue #1307).
+"""Decide whether a concrete version satisfies a dependency's range.
 
-A pure, stdlib-only predicate the validator uses to turn a *present-but-wrong-
-version* dependency into a distinct finding, rather than treating any present id
-as satisfied. No I/O, no DB, no network.
+A pure, stdlib-only predicate: no I/O, no DB, no network.
 
 Three range dialects, selected by the depending plugin's **loader**:
 
@@ -23,8 +21,8 @@ Three range dialects, selected by the depending plugin's **loader**:
 * **Forge / NeoForge** -- Maven version-interval notation. ``[`` / ``]`` are
   inclusive bounds, ``(`` / ``)`` exclusive, an empty side is unbounded:
   ``[1.0,2.0)``, ``[1.0,)``, ``(,2.0]``, ``[1.5]`` (an exact pin). A bare version
-  with no brackets is treated as exact. Comma-separated intervals are ORed
-  (Maven's union semantics).
+  with no brackets is a recommendation, which any version meets. Comma-separated
+  intervals are ORed (Maven's union semantics).
 
 * **Paper** -- a Bukkit ``api-version`` minimum floor compared at
   major.minor granularity: ``1.21`` is satisfied by any ``1.21.x`` or newer
@@ -43,20 +41,19 @@ Versions are compared component-wise: each is split into dot/dash-separated
 parts, numeric parts compared as integers and the rest lexically, with a
 missing component treated as ``0`` so ``1.2`` == ``1.2.0``. The Fabric / Quilt
 dialect first splits off a semver pre-release and ranks it below its release,
-as Fabric Loader does: ``1.0.5-264`` < ``1.0.5`` (issue #4892). Its ``~`` and
+as Fabric Loader does: ``1.0.5-264`` < ``1.0.5``. Its ``~`` and
 ``^`` keep every pre-release of the next minor or major out, and read a bound
-written with a pre-release as that version (issue #4998). The Maven
+written with a pre-release as that version. The Maven
 dialect keeps the component-wise order, where ``1.0.5-264`` > ``1.0.5``.
 """
 
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
 # Loaders whose ranges use Maven interval notation; everything else (fabric,
-# quilt, unknown) uses the semver-predicate dialect. Paper plugins never carry a
-# real dependency range (the parser emits ``""``), so for dependencies they fall
-# straight through to the any-fallback regardless of which branch handles them.
+# quilt, unknown) uses the semver-predicate dialect.
 _MAVEN_LOADERS = frozenset({"forge", "neoforge"})
 
 # Loaders whose MC-version constraint is a Bukkit ``api-version`` floor; see
@@ -65,17 +62,16 @@ _PAPER_LOADERS = frozenset({"paper"})
 
 _COMPARATORS = ("<=", ">=", "<", ">")
 
-# A range longer than ``MAX_RANGE_CHARS`` is not parsed (issue #4902). Ranges
-# come from plugin manifests, a check parses the whole range, and a dependency
-# range is checked once for each version of its id, so the length bounds the
-# cost. The longest range in the ten real Fabric jars measured for #4745,
-# nested jars included, is 31 characters (Create's ``breaks`` on Sodium). The
-# cap holds a two-sided interval of two 128-character versions
-# (``catalog_deps.MAX_VERSION_CHARS``), or eight Maven intervals of real
-# versions.
+# A range longer than ``MAX_RANGE_CHARS`` is not parsed. Ranges come from plugin
+# manifests, a check parses the whole range, and a dependency range is checked
+# once for each version of its id, so the length bounds the cost. The longest
+# range measured on real jars is 94 characters. The cap holds a two-sided interval
+# of two 128-character versions (``catalog_deps.MAX_VERSION_CHARS``).
 MAX_RANGE_CHARS = 512
 
 
+# The checklist and Resolve ask the same pair more than once.
+@lru_cache(maxsize=16384)
 def version_satisfies(version: str, range_spec: str, loader: str) -> bool:
     """Return whether ``version`` satisfies ``range_spec`` under ``loader``.
 
@@ -102,13 +98,12 @@ def version_satisfies(version: str, range_spec: str, loader: str) -> bool:
         return True
 
 
-# --- version comparison ----------------------------------------------------
-
-
 _PART_SPLIT = re.compile(r"[.\-]")
 
 
-def _components(version: str) -> list[object]:
+# One check compares few distinct versions with many bounds.
+@lru_cache(maxsize=4096)
+def _components(version: str) -> tuple[object, ...]:
     """Split a version into comparable components (ints where numeric).
 
     Semver ``+build`` metadata is dropped first: per semver it MUST NOT affect
@@ -121,15 +116,13 @@ def _components(version: str) -> list[object]:
         if raw == "":
             continue
         parts.append(int(raw) if raw.isdigit() else raw)
-    return parts
+    return tuple(parts)
 
 
 def compare_versions(a: str, b: str) -> int:
     """Three-way compare two version strings (-1/0/1), for newest-wins selection.
 
-    A public wrapper over the same component-wise comparison the range dialects
-    use internally (issue #1309): the auto-resolver picks the newest compatible
-    Modrinth version, so it needs a total order over version numbers.
+    The auto-resolver picks the newest compatible Modrinth version with it.
     """
 
     return _compare(a, b)
@@ -166,7 +159,7 @@ _SEMVER_NUMERIC_ID = re.compile(r"0|[1-9][0-9]*")
 
 
 def _semver_compare(a: str, b: str) -> int:
-    """Three-way compare two versions by semver precedence (issue #4892).
+    """Three-way compare two versions by semver precedence.
 
     As Fabric Loader's ``SemanticVersionImpl`` does: ``+build`` metadata is
     dropped first, then the text after the first ``-`` is a pre-release. The
@@ -208,9 +201,6 @@ def _compare_prerelease(a: str, b: str) -> int:
             return -1 if x_num else 1
         return -1 if x < y else 1
     return (len(a_ids) > len(b_ids)) - (len(a_ids) < len(b_ids))
-
-
-# --- Fabric / Quilt semver predicates --------------------------------------
 
 
 def _semver_satisfies(version: str, spec: str) -> bool:
@@ -302,7 +292,7 @@ def _caret(version: str, target: str) -> bool:
     if not parts:
         raise ValueError("empty caret target")
     # Fabric Loader requires the same major whatever it is, so ``^0.2.3``
-    # accepts ``0.9.0`` (issue #4999).
+    # accepts ``0.9.0``.
     upper = str(parts[0] + 1)
     # The upper bound tests the release alone, so every pre-release of ``2``
     # is outside ``^1.2.3``, as in Fabric Loader, which requires the same
@@ -312,18 +302,11 @@ def _caret(version: str, target: str) -> bool:
     )
 
 
-# --- Paper api-version floor -------------------------------------------------
-
-
 def _paper_satisfies(version: str, spec: str) -> bool:
     """Evaluate a Bukkit ``api-version`` as a major.minor minimum floor.
 
-    A plugin's ``api-version: 1.21`` is the *oldest* server it runs on, compared
-    at major.minor granularity: a server at any ``1.21.x`` (or any newer
-    major.minor) satisfies it; ``1.20.4`` does not. This is distinct from the
-    fabric/forge range dialects, where the MC constraint is an exact version or
-    an interval. ``spec`` and ``version`` are truncated to (major, minor) and the
-    server's pair must be ``>=`` the floor's.
+    A plugin's ``api-version: 1.21`` is the *oldest* server it runs on: a server at
+    any ``1.21.x`` or any newer major.minor satisfies it; ``1.20.4`` does not.
     """
 
     return _major_minor(version) >= _major_minor(spec)
@@ -336,9 +319,6 @@ def _major_minor(version: str) -> tuple[int, int]:
     major = parts[0] if parts and isinstance(parts[0], int) else 0
     minor = parts[1] if len(parts) > 1 and isinstance(parts[1], int) else 0
     return (major, minor)
-
-
-# --- Forge / NeoForge Maven intervals --------------------------------------
 
 
 def _maven_satisfies(version: str, spec: str) -> bool:
@@ -387,8 +367,8 @@ def _maven_interval(version: str, token: str) -> bool:
             # An unbalanced bracket (``[broken``) is unparseable -> any.
             raise ValueError(f"unbalanced maven interval: {token!r}")
     else:
-        # A bare version with no brackets is an exact match.
-        return _compare(version, token) == 0
+        # A bare version is Maven's recommendation: any version is accepted.
+        return True
 
     lower_inclusive = token[0] == "["
     upper_inclusive = token[-1] == "]"

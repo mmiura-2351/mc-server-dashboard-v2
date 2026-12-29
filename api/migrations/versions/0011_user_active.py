@@ -1,14 +1,8 @@
 """identity: user.active
 
-Adds the account-lifecycle flag to ``user`` (issue #278). A deactivated account
-keeps its row -- so audit history and the username/email uniqueness survive --
-but cannot authenticate. The column is ``NOT NULL`` with a server default of the
-SQL literal ``true`` so every existing row backfills active (no account is
-silently locked out by the upgrade).
-
-The column name follows the metadata naming convention (issue #60), so the ORM
-model renders the same name and an Alembic autogenerate stays quiet (the
-name-sync test guards this).
+Adds the account-lifecycle flag to ``user``. A deactivated account keeps its row,
+so its audit history and the uniqueness of its username and email survive, but it
+cannot authenticate. The server default makes every existing account active.
 
 Revision ID: 0011_user_active
 Revises: 0010_server_type_fabric

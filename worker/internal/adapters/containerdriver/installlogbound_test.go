@@ -15,7 +15,7 @@ import (
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/execution"
 )
 
-// The install log is bounded (issue #3282): a start empties it, it keeps every
+// The install log is bounded: a start empties it, it keeps every
 // attempt of that start's install, and it stays under
 // execution.ForgeInstallLogMaxBytes by keeping the start of the install and its
 // latest output, with a line saying what was dropped between them.
@@ -123,7 +123,8 @@ func TestForgeInstallLogKeepsTheStartOfTheInstallAndTheLatestAttemptWhole(t *tes
 	shrinkInstallBackoff(t)
 	dir := t.TempDir()
 	docker := newForgeFakeDocker()
-	// 2 MiB each, the most one install prints.
+	// 2 MiB each: one attempt fits the room for the latest output, three pass
+	// the bound.
 	outputs := []string{
 		installOutput("attempt 1", 2<<20), installOutput("attempt 2", 2<<20), installOutput("attempt 3", 2<<20),
 	}

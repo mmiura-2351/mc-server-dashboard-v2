@@ -1,4 +1,4 @@
-"""SQLAlchemy adapter for the fleet ``WorkerDrainStore`` Port (issue #3535).
+"""SQLAlchemy adapter for the fleet ``WorkerDrainStore`` Port.
 
 Each call runs in its own session and commits before it returns. The fleet worker
 id is an opaque string, but registration admits only UUIDs (CONFIGURATION.md
@@ -52,5 +52,5 @@ class SqlAlchemyWorkerDrainStore(WorkerDrainStore):
     async def drained(self) -> frozenset[WorkerId]:
         async with self._session_factory() as session:
             rows = await session.scalars(select(WorkerDrainModel.worker_id))
-            # The canonical form, the one registration keys a Worker by (#3542).
+            # The canonical form, the one registration keys a Worker by.
             return frozenset(WorkerId.parse(str(worker_id)) for worker_id in rows)

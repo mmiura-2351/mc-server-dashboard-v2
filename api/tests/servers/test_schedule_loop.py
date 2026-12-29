@@ -1,4 +1,4 @@
-"""The schedule loop's shutdown drain (issue #4109).
+"""The schedule loop's shutdown drain.
 
 On shutdown the loop takes no further tick, the tick in flight gets up to the
 drain to finish, and only a tick still running after it is cancelled. Driven

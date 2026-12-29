@@ -1,8 +1,14 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import {
   type KeyboardEvent,
   memo,
   type ReactNode,
+  type RefObject,
   useEffect,
   useId,
   useLayoutEffect,
@@ -20,7 +26,9 @@ import {
 } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
+import { ActionButton } from "../components/ActionControl.tsx";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
+import { FieldError, fieldErrorProps } from "../components/FieldError.tsx";
 import { isComposing } from "../components/isComposing.ts";
 import { Modal, topmostDialog } from "../components/Modal.tsx";
 import { MotdEditor } from "../components/MotdEditor.tsx";
@@ -70,7 +78,9 @@ import {
 import { isModLoader } from "./serverType.ts";
 import { handleTabKeyDown, panelId, tabId, useTabHash } from "./urlState.ts";
 import { serversKey } from "./useCommunityEvents.ts";
+import { useGone } from "./useGone.ts";
 import { useLifecycleMutation } from "./useLifecycleMutation.ts";
+import { useMountedRef } from "./useMountedRef.ts";
 import {
   type LogEntry,
   type MetricsSample,
@@ -122,13 +132,11 @@ function pluginTabLabelKey(serverType: string): TranslationKey {
  * settings danger zone).
  *
  * An export zip carries the whole working set, so it must never be buffered
- * into a Blob just to attach the Bearer header (#2353): mint a short-lived
+ * into a Blob just to attach the Bearer header: mint a short-lived
  * self-authenticating URL and hand it to the browser, which streams it to disk.
- * The grant lives ~30 s, so minting and clicking are one step — never minted on
- * render or cached. The export response names itself via `Content-Disposition`
- * since #2357, so the anchor's `download` attribute is now redundant rather
- * than load-bearing; it is kept because it names the file without waiting for
- * the response headers, and same-origin it wins anyway.
+ * The grant lives 30 s by default, so minting and clicking are one step, never
+ * minted on render or cached. The `download` attribute names the file without
+ * waiting for the response's `Content-Disposition`, which gives the same name.
  */
 function exportViaGrant(communityId: string, server: ServerResponse) {
   return async () => {
@@ -143,18 +151,14 @@ function exportViaGrant(communityId: string, server: ServerResponse) {
 }
 
 /**
- * The shared wrapper for every server-detail tab panel (issue #1898).
+ * The shared wrapper for every server-detail tab panel.
  *
- * `tabIndex={0}` puts the panel itself in the tab sequence: several panels have
- * no focusable descendant at all in plausible states (a read-only user on an
- * empty backups/schedules/plugins list), so without it activating a tab strands
- * the keyboard user. Others merely open with non-focusable content (overview's
- * metrics strip, settings' heading), which is what triggers the WAI-ARIA APG
- * tabs pattern's set-wide rule — "it is recommended that all tabpanel elements
- * in a tab set are focusable if there are any panels in the set that contain
- * content where the first element in the panel is not focusable". So every
- * panel goes through this wrapper, console included, even though console does
- * open on a focusable element (the follow checkbox).
+ * `tabIndex={0}` puts the panel itself in the tab sequence: some panels have no
+ * focusable descendant in plausible states (a read-only user on an empty
+ * backups/schedules/plugins list), so without it activating a tab strands the
+ * keyboard user. The WAI-ARIA APG tabs pattern recommends it for every panel of
+ * a set once one panel opens on non-focusable content, so the console panel,
+ * which opens on a focusable element, has it too.
  */
 function TabPanel({ name, children }: { name: Tab; children: ReactNode }) {
   return (
@@ -170,14 +174,19 @@ function TabPanel({ name, children }: { name: Tab; children: ReactNode }) {
   );
 }
 
+/** The key of a server's delete, which the page watches while it is out. */
+function deleteKey(communityId: string, serverId: string) {
+  return ["servers", "delete", communityId, serverId];
+}
+
 export function ServerDetailPage() {
   const { cid, sid } = useParams();
   if (cid === undefined || sid === undefined) {
     return null;
   }
   // Keyed by the server, so every tab's state belongs to one server: a direct
-  // jump to another cached server (a history jump) starts from that server,
-  // and a save still in flight answers into the server it was sent for (#4302).
+  // jump to another cached server (a history jump) starts from that server, and
+  // a save still in flight answers into the server it was sent for.
   return <Loaded key={`${cid}/${sid}`} communityId={cid} serverId={sid} />;
 }
 
@@ -189,12 +198,13 @@ function Loaded({
   serverId: string;
 }) {
   const can = useCan();
-  // The header's incomplete-creation notice (#4068), which Start and both
-  // Exports name as their reason (#4069).
+  // The header's incomplete-creation notice, which Start and both Exports name
+  // as their reason.
   const creationNoticeId = useId();
-  // Active tab lives in the URL hash (#514) so Back walks the tab history;
-  // #overview is the default and keeps a clean URL.
+  // Active tab lives in the URL hash so Back walks the tab history; #overview
+  // is the default and keeps a clean URL.
   const [tab, setTab] = useTabHash(TABS);
+  const pageMounted = useMountedRef();
   // One WS per open detail page, shared by all tabs (WEBUI_SPEC.md 7.2).
   const events = useServerEvents(communityId, serverId);
   const query = useQuery({
@@ -211,15 +221,36 @@ function Loaded({
     ),
   });
 
+  const deleting =
+    useIsMutating({ mutationKey: deleteKey(communityId, serverId) }) > 0;
+  // A deleted server, or one of a community the user is no longer in. A read
+  // during a delete from this page may find the server gone first: the page then
+  // stays as it is until the delete leaves it.
+  const notFound = useGone(serverKey(communityId, serverId), {
+    unless: deleting,
+  });
+
   const queryState = classifyQueryResult(query);
 
+  if (notFound) {
+    return (
+      <div className="empty">
+        <div className="big">{t("serverDetail.notFound.title")}</div>
+        <p className="sub">{t("serverDetail.notFound.body")}</p>
+      </div>
+    );
+  }
   if (queryState.kind === "pending") {
     return <p className="sub">{t("serverDetail.loading")}</p>;
   }
-  // Full-page error only when there is nothing to show (the initial load
-  // failed). A failed background refetch retains `data`, so the cached page
-  // keeps rendering through transient API blips; the WS-driven degraded pill
-  // already signals that live updates are down (#1724).
+  // As on the dashboard: a refresh does not help a member without
+  // `server:read`.
+  if (query.error instanceof ApiError && query.error.status === 403) {
+    return <p className="sub">{t("serverDetail.noRead")}</p>;
+  }
+  // Any other error only when there is nothing to show: a failed refetch keeps
+  // `data`, so the cached page keeps rendering, and the degraded pill already
+  // says that live updates are down.
   if (queryState.kind === "error") {
     return <p className="field-error">{t("serverDetail.loadError")}</p>;
   }
@@ -331,6 +362,7 @@ function Loaded({
             communityId={communityId}
             can={can}
             creationNoticeId={creationNoticeId}
+            pageMounted={pageMounted}
           />
         </TabPanel>
       )}
@@ -338,12 +370,10 @@ function Loaded({
   );
 }
 
-// ── Overview header + lifecycle controls ────────────────────────────────────
-
 /**
  * The crash reasons the API reports for a crash of the supervised Forge install
- * (CONTROL_PLANE.md Section 6, issue #1093), whose output is in the install
- * log. No reason, or an unknown one, is an unclassified crash.
+ * (CONTROL_PLANE.md Section 6), whose output is in the install log. No reason,
+ * or an unknown one, is an unclassified crash.
  */
 const FORGE_INSTALL_CRASH_REASONS: ReadonlySet<string> = new Set([
   "forge_install_failed",
@@ -353,8 +383,8 @@ const FORGE_INSTALL_CRASH_REASONS: ReadonlySet<string> = new Set([
 
 /**
  * The loader an install crash's explanation and install log name. A NeoForge
- * install crashes under the same `forge_install_*` reasons as a Forge one
- * (#4986), so the reason alone does not say which installer ran.
+ * install crashes under the same `forge_install_*` reasons as a Forge one, so
+ * the reason alone does not say which installer ran.
  */
 function installLoader(serverType: string): string {
   return serverType === "neoforge" ? "NeoForge" : "Forge";
@@ -366,13 +396,13 @@ const CRASH_REASON_MESSAGE = {
     "serverDetail.crashReason.forgeInstallOutOfMemory",
   forge_install_java_incompatible:
     "serverDetail.crashReason.forgeInstallJavaIncompatible",
-  // Crashes of the server process itself (issue #3283).
+  // Crashes of the server process itself.
   java_incompatible: "serverDetail.crashReason.javaIncompatible",
   out_of_memory: "serverDetail.crashReason.outOfMemory",
 } as const satisfies Record<string, TranslationKey>;
 type SpecificCrashReason = keyof typeof CRASH_REASON_MESSAGE;
 
-/** The reasons of a failed final snapshot worded for the operator (#3977). */
+/** The reasons of a failed final snapshot worded for the operator. */
 const SNAPSHOT_FAILURE_REASON = {
   transfer_failed: "serverDetail.snapshotFailed.reason.transferFailed",
   not_connected: "serverDetail.snapshotFailed.reason.notConnected",
@@ -404,15 +434,15 @@ function Header({
   creationNoticeId: string;
 }) {
   const state = normalizeState(server.observed_state);
-  // The last crash is stored with the observed state and live frames patch
-  // it into the server (issue #3281), so a reload explains it too.
+  // The last crash is stored with the observed state and live frames patch it
+  // into the server, so a reload explains it too.
   const crashDetail = server.crash_detail ?? "";
   const crashReason = server.crash_reason ?? "";
   const loader = installLoader(server.server_type);
   // A crash under a running intent that the reconciler leaves crashed, as the
-  // next attempt fails the same way (issue #3281). The API decides it, by the
-  // reconciler's own rule: until an operator start, or any other write to the
-  // server, comes after the crash.
+  // next attempt fails the same way. The API decides it, by the reconciler's
+  // own rule: until an intent commit or an edit of the server comes after the
+  // crash.
   const notRestarted = crashNotRestarted(
     state,
     server.desired_state,
@@ -426,38 +456,38 @@ function Header({
     !notRestarted &&
     converging(state, server.desired_state, server.assigned_worker_id !== null);
   // The stop's Worker refused the final snapshot and holds the server until a
-  // retry succeeds (#4056): say why, to every reader, in place of the release
-  // wait Start would show (#4057).
+  // retry succeeds: say why, to every reader, in place of the release wait
+  // Start would show.
   const refusal = finalSnapshotRefusal(server.final_snapshot_refusal);
   const heldNoticeId = useId();
-  // The stop is still held, and its final snapshot keeps meeting the end of
-  // the host's session (#4007): the save-failed notice says so instead.
+  // The stop is still held, and its final snapshot keeps meeting the end of the
+  // host's session: the save-failed notice says so instead.
   const sessionEnded = server.final_snapshot_failure === "session_ended";
-  // A refusal recorded beside the session ends, before or after them, keeps
-  // the server held when another stop finds its host away (#4111), which the
-  // session-end notice gives as a way out. So the refusal's notice and its
-  // release stand alone (#4007).
+  // A refusal recorded beside the session ends, before or after them, keeps the
+  // server held when another stop finds its host away, which the session-end
+  // notice gives as a way out. So the refusal's notice and its release stand
+  // alone.
   const refusalAlone = sessionEnded && refusal !== null;
   // The data plane refused the last snapshot publish because the host's world
-  // lost region files the saved copy has (#900). A reason this client does
-  // not word shows nothing.
+  // lost region files the saved copy has. A reason this client does not word
+  // shows nothing.
   const incomplete =
     server.working_set_condition?.reason === "working_set_incomplete"
       ? server.working_set_condition
       : null;
-  // A host holds the server's world damaged (#3204): no start is sent until
-  // a platform administrator has recovered the world and cleared the hold.
-  // Its notice stands in for the corrupt one below, whose recovery it is.
+  // A host holds the server's world damaged: no start is sent until a platform
+  // administrator has recovered the world and cleared the hold. Its notice
+  // stands in for the corrupt one below, whose recovery it is.
   const tornWorker = server.working_set_torn_worker_id ?? null;
   // The last snapshot was refused because the host's world has damaged region
-  // files (#900).
+  // files.
   const corrupt =
     tornWorker === null &&
     server.working_set_condition?.reason === "working_set_corrupt";
 
   return (
-    <div className="page-head">
-      <div>
+    <div className="page-head detail-head">
+      <div className="detail-head-main">
         <div className="breadcrumbs">
           <Link to={dashboardPath(communityId)}>
             {t("serverDetail.breadcrumb")}
@@ -500,9 +530,9 @@ function Header({
               </div>
             )}
             <div>
-              {/* Under a running intent the API refuses start and restart and
-                  the reconciler restarts the server itself (issue #3419),
-                  unless the crash recurs on every attempt (issue #3281). */}
+              {/* Under a running intent the API refuses a start, a restart
+                  finds no live instance, and the reconciler restarts the server
+                  itself, unless the crash recurs on every attempt. */}
               {t(
                 server.desired_state !== "running"
                   ? "serverDetail.crashBanner.guidance"
@@ -520,6 +550,11 @@ function Header({
                   communityId={communityId}
                   serverId={server.id}
                   loader={loader}
+                  refusal={atRestWriteRefusal(
+                    state,
+                    normalizeState(server.desired_state),
+                    server.assigned_worker_id !== null,
+                  )}
                 />
               )}
           </div>
@@ -532,21 +567,21 @@ function Header({
             {statusDetail}
           </div>
         )}
-        {/* The refusal alone shows the notice: the API clears it only
-            together with the assignment, and every release frame, snapshot
-            and read carries both (#4054), so it never shows on a released
-            server. Not a live region, like Start's held note it stands in
-            for (#3818); the converging pill beside it is one. */}
+        {/* The refusal alone shows the notice: the API clears it only together
+            with the assignment, and every release frame, snapshot and read
+            carries both, so it never shows on a released server. Not a live
+            region, like Start's held note it stands in for; the converging pill
+            beside it is one. */}
         {refusal !== null && (
           <div className="held-notice" id={heldNoticeId}>
             {t(heldNoticeKey(refusal))}
           </div>
         )}
-        {/* The last stop was released without its final snapshot (#3977),
-            or, with session_ended, is still held because its final snapshot
-            keeps meeting the end of the host's session (#4007). The API
-            clears it on the next published snapshot or run, or with the
-            hold, so there is nothing to dismiss. */}
+        {/* The last stop was released without its final snapshot, or, with
+            session_ended, is still held because its final snapshot keeps
+            meeting the end of the host's session. The API clears it on the next
+            published snapshot or run, or with the hold, so there is nothing to
+            dismiss. */}
         {server.final_snapshot_failure && !refusalAlone && (
           <div
             className="snapshot-failed-notice"
@@ -572,10 +607,9 @@ function Header({
             </div>
           </div>
         )}
-        {/* Every snapshot is refused until the operator recovers (#900,
-            STORAGE.md Section 4.5), which needs the names the refusal gave.
-            The API clears it on the next publish that commits, so there is
-            nothing to dismiss. */}
+        {/* Every snapshot is refused until the operator recovers (STORAGE.md
+            Section 4.5), which needs the names the refusal gave. The next
+            publish that commits clears it, so there is nothing to dismiss. */}
         {incomplete !== null && (
           <div className="working-set-notice">
             <div className="working-set-notice-title">
@@ -603,7 +637,7 @@ function Header({
           </div>
         )}
         {/* Only a platform administrator's clear takes it down, which the
-            status frame carries (Section 2.6). */}
+            status frame carries (WEBUI_SPEC.md 2.6). */}
         {tornWorker !== null && (
           <div className="working-set-notice">
             <div className="working-set-notice-title">
@@ -616,9 +650,9 @@ function Header({
             </div>
           </div>
         )}
-        {/* Another client can read the flag while the creation still runs,
-            so the notice covers that, and the frame that ends the creation
-            takes it down (Section 2.6). */}
+        {/* Another client can read the flag while the creation still runs, so
+            the notice covers that, and the frame that ends the creation takes
+            it down (WEBUI_SPEC.md 2.6). */}
         {server.creation_incomplete && (
           <div className="creation-notice">
             <div className="creation-notice-title">
@@ -675,9 +709,9 @@ function Controls({
   server: ServerResponse;
   communityId: string;
   can: Can;
-  // The header's held notice, which Start names as its reason (#4057).
+  // The header's held notice, which Start names as its reason.
   heldNoticeId: string;
-  // The header's incomplete-creation notice, Start's reason too (#4068).
+  // The header's incomplete-creation notice, Start's reason too.
   creationNoticeId: string;
 }) {
   const { showToast } = useToast();
@@ -688,11 +722,11 @@ function Controls({
   const desired = normalizeState(server.desired_state);
   const assigned = server.assigned_worker_id !== null;
   const refusal = finalSnapshotRefusal(server.final_snapshot_refusal);
-  // Start follows the API's start guard, whatever the server reads (#3860).
-  // While the stop still holds its Worker, show it disabled, with the reason
-  // (#3818): the header's held notice when the Worker refused the final
-  // snapshot (#4057). While the creation has not finished, the header's
-  // incomplete-creation notice is the reason (#4068).
+  // Start follows the API's start guard, whatever the server reads. While the
+  // stop still holds its Worker, show it disabled, with the reason: the
+  // header's held notice when the Worker refused the final snapshot. While the
+  // creation has not finished, the header's incomplete-creation notice is the
+  // reason.
   const startRefused = startRefusal(
     desired,
     assigned,
@@ -708,12 +742,12 @@ function Controls({
           : startHeldId
         : undefined;
   // The export mint needs the server at rest and released, as the at-rest
-  // writes do (409 server_unsettled / server_assigned, #3998). While a stop
-  // still holds its Worker, Export gives the release reason as its tooltip,
-  // as a dashboard card's Start does: a second note beside Start's held one
-  // would repeat it (#4146). While the creation has not finished, the API
-  // refuses the export as it does the start (409 creation_incomplete, #4069),
-  // and the header's incomplete-creation notice is the reason.
+  // writes do (409 server_unsettled / server_assigned). While a stop still
+  // holds its Worker, Export gives the release reason as its tooltip, as a
+  // dashboard card's Start does: a second note beside Start's held one would
+  // repeat it. While the creation has not finished, the API refuses the export
+  // as it does the start (409 creation_incomplete), and the header's
+  // incomplete-creation notice is the reason.
   const exportRefused = atRestWriteRefusal(state, desired, assigned);
   const [eulaOpen, setEulaOpen] = useState(false);
 
@@ -724,9 +758,9 @@ function Controls({
     showToast(t(exportErrorMessage(error)), "error");
   };
 
-  // The optimistic pill, its #1727-safe rollback and the settle refetch live
-  // in useLifecycleMutation, shared with the dashboard rows (issue #3146). Its
-  // toasts name the server, as the dashboard's do (#3862).
+  // The optimistic pill, its rollback and the settle refetch live in
+  // useLifecycleMutation, shared with the dashboard rows. Its toasts name the
+  // server, as the dashboard's do.
   const lifecycle = useLifecycleMutation({
     communityId,
     serverId: server.id,
@@ -757,9 +791,9 @@ function Controls({
     onError,
   });
 
-  // The release of a held server without its final snapshot (#4055). Not a
-  // lifecycle verb: it changes no observed state, so there is no optimistic
-  // transition to show, and it is its own route.
+  // The release of a held server without its final snapshot. Not a lifecycle
+  // verb: it changes no observed state, so there is no optimistic transition to
+  // show.
   const release = useMutation({
     mutationFn: () =>
       api.post(
@@ -774,9 +808,9 @@ function Controls({
       }
       showServerToast(server, t(releaseErrorMessage(error)), "error");
     },
-    // Settled either way, the server's own answer replaces the cache. A
-    // success stays pending until it lands, as a lifecycle success does
-    // (#3860): until then the cache still shows the server held.
+    // Settled either way, the server's own answer replaces the cache. A success
+    // stays pending until it lands, as a lifecycle success does: until then the
+    // cache still shows the server held.
     onSettled: (_data, error) => {
       const refetched = Promise.all(
         [serverKey(communityId, server.id), serversKey(communityId)].map(
@@ -802,7 +836,7 @@ function Controls({
           )}
         {can("server:start", { serverId: server.id }) &&
           startRefused !== "invalid_transition" && (
-            <button
+            <ActionButton
               type="button"
               className="btn success"
               disabled={pending || startRefused !== null}
@@ -814,7 +848,7 @@ function Controls({
                   ? "serverDetail.startCrashed"
                   : "serverDetail.start",
               )}
-            </button>
+            </ActionButton>
           )}
         {can("server:stop", { serverId: server.id }) &&
           actionApplies("stop", state, desired, assigned) && (
@@ -843,17 +877,17 @@ function Controls({
           )}
         {can("server:restart", { serverId: server.id }) &&
           actionApplies("restart", state, desired, assigned) && (
-            <button
+            <ActionButton
               type="button"
               className="btn"
               disabled={pending}
               onClick={() => lifecycle.mutate({ action: "restart" })}
             >
               {t("serverDetail.restart")}
-            </button>
+            </ActionButton>
           )}
         {can("file:read", { serverId: server.id }) && (
-          <button
+          <ActionButton
             type="button"
             className="btn"
             disabled={
@@ -870,7 +904,7 @@ function Controls({
             onClick={() => exportMutation.mutate()}
           >
             {t("serverDetail.export")}
-          </button>
+          </ActionButton>
         )}
       </div>
       <Modal
@@ -917,11 +951,11 @@ function Controls({
   );
 }
 
-// Release a held server without its final snapshot (#4055, #4057). Its own
-// button and dialog, beside the Stop control and never in its menu: Stop's
-// force means "kill now" only (owner decision on #3701), while this gives up
-// the progression since the last snapshot, so its dialog says what it gives up
-// (WEBUI_SPEC.md 2.3) instead of the force-stop warning.
+// Release a held server without its final snapshot. Its own button and dialog,
+// beside the Stop control and never in its menu: Stop's force skips the save
+// before the stop, while this gives up the progression since the last snapshot,
+// so its dialog says what it gives up (WEBUI_SPEC.md 2.3) instead of the
+// force-stop warning.
 function ReleaseControl({
   disabled,
   onRelease,
@@ -942,14 +976,14 @@ function ReleaseControl({
 
   return (
     <>
-      <button
+      <ActionButton
         type="button"
         className="btn danger"
         disabled={disabled}
         onClick={() => setOpen(true)}
       >
         {t("serverDetail.release.button")}
-      </button>
+      </ActionButton>
       <Modal
         open={open}
         title={t("serverDetail.release.dialogTitle")}
@@ -986,11 +1020,10 @@ function ReleaseControl({
 // Stop with a graceful/force choice (WEBUI_SPEC.md 6.4). The bare button stops
 // gracefully; the caret toggles a small menu whose entries pick the mode.
 //
-// The menu follows the WAI-ARIA menu-button keyboard pattern (#496): a roving
-// tabindex (only the active item is tabbable), arrow keys / Home / End move
-// focus, type-ahead jumps to the next item by first letter, Enter/Space
-// activates, and Escape closes and returns focus to the trigger. Two items only,
-// so the logic is kept local rather than hoisted into a generic menu primitive.
+// The menu follows the WAI-ARIA menu-button keyboard pattern: a roving tabindex
+// (only the active item is tabbable), arrow keys / Home / End move focus,
+// type-ahead jumps to the next item by first letter, Enter/Space activates, and
+// Escape closes and returns focus to the trigger.
 function StopControl({
   disabled,
   onStop,
@@ -999,7 +1032,6 @@ function StopControl({
   onStop: (force: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
-  // When true the force-stop confirmation modal is shown.
   const [confirmForce, setConfirmForce] = useState(false);
   // Index of the focused menu item while open; drives the roving tabindex.
   const [active, setActive] = useState(0);
@@ -1049,15 +1081,15 @@ function StopControl({
       }
     };
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      // Escape under an open modal closes the modal, not this menu (#3920).
-      // One that cancels an IME conversion is the IME's (#3993).
+      // Escape under an open modal closes the modal, not this menu. One that
+      // cancels an IME conversion is the IME's.
       if (
         event.key === "Escape" &&
         topmostDialog() === null &&
         !isComposing(event)
       ) {
         // Handled, so the Files tab's listener leaves the Escape alone even
-        // when it runs once the menu has closed (#3971).
+        // when it runs once the menu has closed.
         event.preventDefault();
         setOpen(false);
         triggerRef.current?.focus();
@@ -1093,7 +1125,7 @@ function StopControl({
     event: KeyboardEvent<HTMLButtonElement>,
     i: number,
   ) => {
-    // A key the IME is composing with is the IME's (#3993).
+    // A key the IME is composing with is the IME's.
     if (isComposing(event.nativeEvent)) {
       return;
     }
@@ -1124,9 +1156,9 @@ function StopControl({
         activate(menu[i].force);
         break;
       default: {
-        // Type-ahead: jump to the next item whose label starts with the key.
-        // A letter with Ctrl, Meta or Alt is the browser's shortcut, as
-        // Ctrl+F's find (#3993).
+        // Type-ahead: jump to the next item whose label starts with the key. A
+        // letter with Ctrl, Meta or Alt is the browser's shortcut, as Ctrl+F's
+        // find.
         if (
           event.key.length !== 1 ||
           event.ctrlKey ||
@@ -1149,7 +1181,7 @@ function StopControl({
 
   return (
     <span className="stop-control" ref={ref}>
-      <button
+      <ActionButton
         ref={triggerRef}
         type="button"
         className="btn"
@@ -1163,7 +1195,7 @@ function StopControl({
         aria-expanded={open}
       >
         {t("serverDetail.stop")} ▾
-      </button>
+      </ActionButton>
       {open && (
         <span className="stop-menu" role="menu">
           {menu.map((item, i) => (
@@ -1233,8 +1265,8 @@ function Overview({
   events: ServerEventsState;
   onOpenConsole: () => void;
 }) {
-  // Last ~200 lines of the live stream; local RCON echoes are console-only, so
-  // the tail shows only real server output / gap markers (WEBUI_SPEC.md 6.4).
+  // Local RCON echoes are console-only, so the tail shows only real server
+  // output and gap markers (WEBUI_SPEC.md 6.4).
   const logs = useLogs(events.logStore);
   const tail = logs
     .filter((e) => e.kind === "line" || e.kind === "gap")
@@ -1265,8 +1297,6 @@ function Overview({
   );
 }
 
-// ── Metrics strip (WEBUI_SPEC.md 6.4) ───────────────────────────────────────
-
 function MetricsStrip({
   samples,
   running,
@@ -1275,10 +1305,9 @@ function MetricsStrip({
   running: boolean;
 }) {
   const latest = samples.at(-1);
-  // Until the first frame arrives, say so honestly: "collecting" while the
-  // server is live — running or still coming up (frames are sparse, ~10-15s) —
-  // else "no metrics while stopped" since SPEC 7.2 has no metrics stream when
-  // the server is at rest.
+  // Until the first frame arrives, say "collecting" while the server is live,
+  // running or still coming up (a frame comes every 15 s by default), else "no
+  // metrics while stopped": a server at rest sends no metrics.
   if (latest === undefined) {
     return (
       <div className="card metrics-strip metrics-strip-empty">
@@ -1317,13 +1346,12 @@ function MetricsStrip({
   );
 }
 
-// ── Online players (WEBUI_SPEC.md 6.4) ──────────────────────────────────────
-
-// Who is online in the latest metrics sample, so the card leaves with the
-// samples when the server goes to rest. The names are the game server's own
-// `list` text, so each one is a text node with its formatting codes removed,
-// inside a <bdi> so a bidi control in one name cannot reorder the others. The
-// number is always `playerCount`: the list holds at most 100 names.
+// Who is online in the latest metrics sample (WEBUI_SPEC.md 6.4), so the card
+// leaves with the samples when the server goes to rest. The names are the game
+// server's own `list` text, so each one is a text node with its formatting
+// codes removed, inside a <bdi> so a bidi control in one name cannot reorder
+// the others. The number is always `playerCount`: the list holds at most 100
+// names.
 function OnlinePlayers({ sample }: { sample: MetricsSample | undefined }) {
   const headingId = useId();
   if (
@@ -1440,15 +1468,14 @@ export function sparklinePoints(
     .join(" ");
 }
 
-// ── Shared log view + Console tab (WEBUI_SPEC.md 6.5) ────────────────────────
-
-// A single log row, memoized so that when a new entry is appended only the new
-// row renders — existing rows keep their referentially-stable entry objects and
-// skip reconciliation entirely (#1725).
-const LogRow = memo(function LogRow({ entry }: { entry: LogEntry }) {
-  if (entry.kind === "gap") {
-    return <div className="log-gap">{t("serverDetail.missedEvents")}</div>;
-  }
+// A single log row, memoized so that an appended entry renders only its own
+// row: existing rows keep the same entry objects. The text of a gap follows the
+// language, so LogView renders that one itself.
+const LogRow = memo(function LogRow({
+  entry,
+}: {
+  entry: Exclude<LogEntry, { kind: "gap" }>;
+}) {
   return (
     <div
       className={`log-line ${entry.kind === "line" ? entry.stream : entry.kind}`}
@@ -1480,9 +1507,15 @@ function LogView({
   }, [follow, entries]);
   return (
     <div className="log-view" ref={ref}>
-      {entries.map((entry) => (
-        <LogRow key={entry.id} entry={entry} />
-      ))}
+      {entries.map((entry) =>
+        entry.kind === "gap" ? (
+          <div key={entry.id} className="log-gap">
+            {t("serverDetail.missedEvents")}
+          </div>
+        ) : (
+          <LogRow key={entry.id} entry={entry} />
+        ),
+      )}
     </div>
   );
 }
@@ -1499,10 +1532,11 @@ function Console({
   events: ServerEventsState;
 }) {
   const onForbidden = useOnForbidden();
+  const showServerToast = useServerToast();
   const [follow, setFollow] = useState(true);
   const [filter, setFilter] = useState("");
   // Clear hides everything up to (and including) this entry id; -1 hides none.
-  // Keyed by stable id, not position, so the bounded-buffer trim cannot shift it.
+  // Keyed by id, not position, so the bounded buffer's trim cannot shift it.
   const [clearedThrough, setClearedThrough] = useState(-1);
   const [command, setCommand] = useState("");
   // Local command history for ↑/↓; -1 means "not browsing history".
@@ -1534,21 +1568,27 @@ function Console({
       if (onForbidden(error)) {
         return;
       }
+      const message = t(consoleCommandErrorPresentation(error));
       events.appendLocal([
         { kind: "command", line },
-        { kind: "output", line: t(consoleCommandErrorPresentation(error)) },
+        { kind: "output", line: message },
       ]);
+      // The log is no live region, so a screen reader hears the toast.
+      showServerToast(server, message, "error");
     },
   });
 
   // The API refuses a line past what one RCON command carries (422); say so
-  // here instead, and keep the line so it can be shortened (issue #3363).
+  // here instead, and keep the line so it can be shortened.
   const commandBytes = utf8ByteLength(command.trim());
   const commandTooLong = commandBytes > MAX_CONSOLE_LINE_BYTES;
+  const tooLongId = useId();
 
   const submit = () => {
     const line = command.trim();
-    if (line.length === 0 || commandTooLong) {
+    // One command at a time. The input stays enabled meanwhile, since a disabled
+    // one loses the focus, and keeps the next line for an Enter after the answer.
+    if (line.length === 0 || commandTooLong || send.isPending) {
       return;
     }
     history.current = [...history.current, line];
@@ -1560,7 +1600,7 @@ function Console({
   // ↑/↓ browse the local history; at the bottom (index -1) the input is blank.
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     // A key the IME is composing with is the IME's: Enter confirms a
-    // conversion, ↑/↓ pick a candidate (#4012).
+    // conversion, ↑/↓ pick a candidate.
     if (isComposing(event.nativeEvent)) {
       return;
     }
@@ -1636,8 +1676,9 @@ function Console({
         <div className="console-input">
           <input
             type="text"
+            {...fieldErrorProps(commandTooLong && tooLongId)}
             value={command}
-            disabled={!running || send.isPending}
+            disabled={!running}
             placeholder={
               running
                 ? t("serverDetail.console.commandPlaceholder")
@@ -1646,7 +1687,7 @@ function Console({
             onChange={(e) => setCommand(e.target.value)}
             onKeyDown={onKeyDown}
           />
-          <button
+          <ActionButton
             type="button"
             className="btn primary"
             disabled={
@@ -1658,16 +1699,16 @@ function Console({
             onClick={submit}
           >
             {t("serverDetail.console.send")}
-          </button>
+          </ActionButton>
         </div>
       )}
       {canCommand && commandTooLong && (
-        <p className="field-error" role="alert">
+        <FieldError id={tooLongId} as="p">
           {t("serverDetail.console.tooLong", {
             max: MAX_CONSOLE_LINE_BYTES,
             size: commandBytes,
           })}
-        </p>
+        </FieldError>
       )}
       {canCommand && !running && (
         <p className="field-hint">{t("serverDetail.console.notRunning")}</p>
@@ -1676,28 +1717,25 @@ function Console({
   );
 }
 
-// ── Settings tab ────────────────────────────────────────────────────────────
-
-// Config keys the system manages/derives, not the user: they are hidden from the
-// overrides editor (issue #645) so they can't be edited or deleted, but their
-// values are preserved across a save (see `Settings`) since the PATCH replaces
-// the whole `config` blob. `resolved_jar_sha256` is the resolved-JAR content
-// address, `resolved_jar_source` is the source fingerprint for auto-update
-// detection (issue #1676), and `delivered_jar_sha256` is the JAR last delivered
-// to the Worker (issue #3891), all written by the start path.
+// Config keys the start path writes, not the user: they are hidden from the
+// overrides editor so they can't be edited or deleted, but a save carries their
+// values back (see `Settings`) since the PATCH replaces the whole `config`
+// blob. `resolved_jar_sha256` is the resolved JAR's content address,
+// `resolved_jar_source` the source fingerprint that detects an update, and
+// `delivered_jar_sha256` the JAR last delivered to the Worker.
 const SYSTEM_MANAGED_CONFIG_KEYS = new Set([
   "resolved_jar_sha256",
   "resolved_jar_source",
   "delivered_jar_sha256",
 ]);
 
-// The per-server memory limit (issue #709) rides the `config` blob as a reserved
-// key (unit: MiB), but it has a dedicated field rather than a raw override row,
-// so it is hidden from the overrides editor and merged back explicitly on save.
+// The per-server memory limit rides the `config` blob as a reserved key (unit:
+// MiB), but it has a dedicated field rather than a raw override row, so it is
+// hidden from the overrides editor and merged back explicitly on save.
 const MEMORY_LIMIT_KEY = "memory_limit_mb";
-// Relay slug validation — mirror the API rule (RELAY.md Section 15):
-// a lowercase DNS label: starts/ends with [a-z0-9], up to 63 chars total,
-// internal chars may include hyphens.
+// The API's slug rule (servers/domain/slug.py): a DNS label of 1 to 63
+// lowercase letters, digits and hyphens, with no hyphen at either end. The API
+// refuses reserved names too.
 const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 // A slug input is valid when it matches the DNS-label regex; blank is also
@@ -1711,10 +1749,9 @@ function slugValid(value: string): boolean {
 const MEMORY_LIMIT_FLOOR_MIB = 512;
 const MEMORY_LIMIT_DEFAULT_CEILING_MIB = 1024 * 1024;
 
-// The per-server CPU allocation (issue #726) rides the `config` blob the same
-// way as the memory limit, but the value is a *soft, relative share* (millicores,
-// 1000 = one core), not a hard cap. It has a dedicated field rather than a raw
-// override row, so it is hidden from the overrides editor and merged back on save.
+// The per-server CPU allocation rides the `config` blob the same way as the
+// memory limit, but the value is a *soft, relative share* (millicores, 1000 =
+// one core), not a hard cap.
 const CPU_ALLOCATION_KEY = "cpu_millis";
 // Mirror the API validator (servers/domain/cpu_allocation.py): a whole number in
 // [100, 128000] millicores; the API rejects out-of-range values as
@@ -1732,8 +1769,7 @@ const HIDDEN_CONFIG_KEYS = new Set([
 
 // A non-blank memory-limit input is valid only as a whole number within range;
 // blank means "no limit of its own" (the operator max when one is set, else no
-// limit; #4772) and is always allowed. The ceiling can be overridden by the
-// operator-configurable max (#1069).
+// limit) and is always allowed. The operator's max, when set, is the ceiling.
 function memoryLimitValid(
   value: string,
   ceiling: number = MEMORY_LIMIT_DEFAULT_CEILING_MIB,
@@ -1766,15 +1802,6 @@ function cpuAllocationValid(value: string): boolean {
 interface ConfigRow {
   key: string;
   value: string;
-  // The original JSON value of this key as loaded from the server, preserved
-  // so an untouched row round-trips its exact type (e.g. an integer
-  // `snapshot_interval_seconds` stays a number) rather than being re-parsed
-  // from its display string. `undefined` for rows the user added.
-  original?: unknown;
-  // Set once the user edits this row's value (or key), so a save reparses the
-  // string (or, for the MOTD and the level seed, sends it as text) instead of
-  // reusing `original`.
-  edited?: boolean;
 }
 
 function toRows(config: Record<string, unknown>): ConfigRow[] {
@@ -1783,12 +1810,11 @@ function toRows(config: Record<string, unknown>): ConfigRow[] {
     .map(([key, value]) => ({
       key,
       value: typeof value === "string" ? value : JSON.stringify(value),
-      original: value,
     }));
 }
 
-// The system-managed entries (issue #645) the editor hides but a save must carry
-// back unchanged, since the PATCH replaces the whole `config` blob.
+// The system-managed entries the editor hides but a save must carry back
+// unchanged, since the PATCH replaces the whole `config` blob.
 function systemManagedConfig(
   config: Record<string, unknown>,
 ): Record<string, unknown> {
@@ -1799,20 +1825,17 @@ function systemManagedConfig(
   );
 }
 
-// The server.properties key of the world seed. The server reads it as text: a
-// whole 64-bit number is the seed, any other text is hashed into one. So it is
-// stored as text: parsed as a JavaScript number, a seed beyond 2^53 would be
-// rounded, and `1.0` would become `1`, each another world (#4918). Surrounding
-// spaces are trimmed, as `JSON.parse` dropped them: `Long.parseLong` refuses
-// them, so a server that does not trim the seed would hash a padded number.
-const LEVEL_SEED_KEY = "level-seed";
+// The config keys of the dashboard's own settings, which the API takes as
+// numbers. Every other key is a server.properties override, which is text.
+const NUMBER_CONFIG_KEYS = new Set([
+  "snapshot_interval_seconds",
+  MEMORY_LIMIT_KEY,
+  CPU_ALLOCATION_KEY,
+]);
 
-// Parse a value-input string with JSON-value semantics: a valid JSON literal
-// (number / boolean / null / object / array) keeps that type, anything else
-// (including a bare word like `hard`) stays a string. So `12` round-trips as a
-// number and the API's non-bool-int cadence key (snapshot_interval_seconds) is
-// not sent as a string → no spurious 422.
-function parseConfigValue(value: string): unknown {
+// The number a row of such a key holds. Text that is no JSON value is sent as
+// typed, and the API refuses it.
+function parseNumberValue(value: string): unknown {
   try {
     return JSON.parse(value);
   } catch {
@@ -1853,20 +1876,45 @@ function fromRows(rows: ConfigRow[]): Record<string, unknown> {
     if (trimmed.length === 0) {
       continue;
     }
-    // An untouched loaded row keeps its original typed value; an edited or new
-    // row is parsed from its display string, except the MOTD, whose editor's
-    // text is stored as written (#4782), and the level seed, stored as trimmed
-    // text (#4918).
-    out[trimmed] =
-      row.edited !== true && "original" in row
-        ? row.original
-        : trimmed === MOTD_KEY
-          ? row.value
-          : trimmed === LEVEL_SEED_KEY
-            ? row.value.trim()
-            : parseConfigValue(row.value);
+    out[trimmed] = NUMBER_CONFIG_KEYS.has(trimmed)
+      ? parseNumberValue(row.value)
+      : row.value;
   }
   return out;
+}
+
+// The Settings form's fields as `server` has them. The config keys that the form
+// does not show are left out.
+function settingsFields(server: ServerResponse) {
+  const text = (value: unknown) =>
+    typeof value === "number" ? String(value) : "";
+  return {
+    name: server.name,
+    slug: server.slug,
+    port: text(server.game_port),
+    rows: toRows(server.config as Record<string, unknown>),
+    // Empty string: no limit of its own. A number: the limit in MiB.
+    memoryLimit: text(server.memory_limit_mb),
+    // Empty string: unset (auto). A number: the allocation in millicores.
+    cpuAllocation: text(server.cpu_millis),
+  };
+}
+
+type SettingsFields = ReturnType<typeof settingsFields>;
+
+// Whether `key` is the same in both. The order of the config keys is left out: a
+// save's answer has the order it was sent in, and a later read the database's.
+function sameField(
+  key: keyof SettingsFields,
+  a: SettingsFields,
+  b: SettingsFields,
+): boolean {
+  if (key !== "rows") {
+    return a[key] === b[key];
+  }
+  const byKey = (rows: ConfigRow[]) =>
+    [...rows].sort((x, y) => (x.key < y.key ? -1 : x.key > y.key ? 1 : 0));
+  return sameJson(byKey(a.rows), byKey(b.rows));
 }
 
 function Settings({
@@ -1874,81 +1922,48 @@ function Settings({
   communityId,
   can,
   creationNoticeId,
+  pageMounted,
 }: {
   server: ServerResponse;
   communityId: string;
   can: Can;
-  // The header's incomplete-creation notice, Export's reason (#4069).
+  // The header's incomplete-creation notice, Export's reason.
   creationNoticeId: string;
+  // Whether this server's page is still open, on any of its tabs.
+  pageMounted: RefObject<boolean>;
 }) {
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
 
-  const [name, setName] = useState(server.name);
-  const [slug, setSlug] = useState(server.slug);
+  const [initial] = useState(() => settingsFields(server));
+  const [name, setName] = useState(initial.name);
+  const [slug, setSlug] = useState(initial.slug);
   const [slugError, setSlugError] = useState<string | null>(null);
-  const [port, setPort] = useState(
-    server.game_port !== null ? String(server.game_port) : "",
-  );
-  const [rows, setRows] = useState<ConfigRow[]>(() =>
-    toRows(server.config as Record<string, unknown>),
-  );
-  // Empty string ↔ unset (driver default); a number ↔ the limit in MiB.
-  const [memoryLimit, setMemoryLimit] = useState(
-    typeof server.memory_limit_mb === "number"
-      ? String(server.memory_limit_mb)
-      : "",
-  );
-  // Empty string ↔ unset (auto); a number ↔ the allocation in millicores.
-  const [cpuAllocation, setCpuAllocation] = useState(
-    typeof server.cpu_millis === "number" ? String(server.cpu_millis) : "",
-  );
+  const nameErrorId = useId();
+  const slugErrorId = useId();
+  const portHintId = useId();
+  const memoryLimitErrorId = useId();
+  const cpuAllocationErrorId = useId();
+  const [port, setPort] = useState(initial.port);
+  const [rows, setRows] = useState(initial.rows);
+  const [memoryLimit, setMemoryLimit] = useState(initial.memoryLimit);
+  const [cpuAllocation, setCpuAllocation] = useState(initial.cpuAllocation);
   const [portHint, setPortHint] = useState<TranslationKey | null>(null);
-  // Only the latest issued check may apply its result: blurs on different ports
-  // can resolve out of order and a stale response must not clobber the current
-  // hint (#1592).
+  // Only the latest issued check may apply its result: checks of different
+  // ports can resolve out of order, and a stale one must not clobber the
+  // current hint.
   const portCheckRequest = useRef(0);
   const [confirmOpen, setConfirmOpen] = useState(false);
 
-  // Re-sync form state when the server prop changes (e.g. after a save +
-  // cache invalidation or an external edit) so the form never submits stale
-  // values that silently overwrite concurrent changes (#1212).
-  useEffect(() => {
-    setName(server.name);
-    setSlug(server.slug);
-    setSlugError(null);
-    portCheckRequest.current += 1;
-    setPortHint(null);
-    setPort(server.game_port !== null ? String(server.game_port) : "");
-    setRows(toRows(server.config as Record<string, unknown>));
-    setMemoryLimit(
-      typeof server.memory_limit_mb === "number"
-        ? String(server.memory_limit_mb)
-        : "",
-    );
-    setCpuAllocation(
-      typeof server.cpu_millis === "number" ? String(server.cpu_millis) : "",
-    );
-  }, [
-    server.name,
-    server.slug,
-    server.game_port,
-    server.config,
-    server.memory_limit_mb,
-    server.cpu_millis,
-  ]);
-
-  // Operator-configurable memory-limit ceiling from /meta (issue #1069). The
-  // meta query is shared with the create page via react-query's cache.
+  // The operator's memory-limit ceiling, from /meta.
   const metaQuery = useQuery({
     queryKey: ["meta"],
     queryFn: ({ signal }) => api.get("/api/meta", { signal }),
   });
   // A blank field runs under this ceiling when the operator sets one, and with
-  // no limit otherwise (#4772), so the placeholder, hint and range error say
-  // which.
+  // no limit otherwise, so the placeholder, hint and range error say which.
   const operatorMaxMemoryLimitMb: number | null =
     typeof metaQuery.data?.max_memory_limit_mb === "number"
       ? metaQuery.data.max_memory_limit_mb
@@ -1956,27 +1971,26 @@ function Settings({
   const maxMemoryLimitMb: number =
     operatorMaxMemoryLimitMb ?? MEMORY_LIMIT_DEFAULT_CEILING_MIB;
 
-  // Relay mode is signalled by a non-null join_hostname (the API exposes it only
-  // when relay.enabled). In relay mode the game port is hidden and API-managed
-  // (#1002); in direct mode it stays editable.
+  // Relay mode is signalled by a non-null join_hostname (the API exposes it
+  // only when relay.enabled). In relay mode the game port is hidden and
+  // API-managed; in direct mode it stays editable.
   const relayEnabled = server.join_hostname !== null;
   const canUpdate = can("server:update", { serverId: server.id });
   const memoryLimitOk = memoryLimitValid(memoryLimit, maxMemoryLimitMb);
   const cpuAllocationOk = cpuAllocationValid(cpuAllocation);
   const slugOk = slugValid(slug);
-  // An unchanged name is not sent (#3988), so a server stored with a longer
-  // name before the limit (#3915) can still save its other settings.
+  // An unchanged name is not sent, so a server stored with a longer name can
+  // still save its other settings.
   const nameOk = name === server.name || nameFits(name);
   const canDelete = can("server:delete", { serverId: server.id });
   const deleteHeldId = useId();
   // A hold the Worker's refusal of the final snapshot keeps, with no bound,
-  // names that refusal (#4057).
+  // names that refusal.
   const refusal = finalSnapshotRefusal(server.final_snapshot_refusal);
   // A save that rewrites server.properties, and the export, are refused the
-  // same way while a stopped server's Worker is still assigned (#3998): hold
-  // Save and Export, with the reason (#4146). Save not while it runs: a
-  // safe-keys-only edit passes then (#115). The export needs the server at
-  // rest as well.
+  // same way while a stopped server's Worker is still assigned: hold Save and
+  // Export, with the reason. Save not while it runs: a safe-keys-only edit
+  // passes then. The export needs the server at rest as well.
   const writeRefusal = atRestWriteRefusal(
     normalizeState(server.observed_state),
     normalizeState(server.desired_state),
@@ -1987,14 +2001,26 @@ function Settings({
   const exportHeldId = useId();
   // The API deletes a server only at rest with no Worker assigned, so Delete is
   // held wherever it refuses, with the reason. A stop holds its Worker until
-  // the final snapshot and the release (409 server_assigned, #3852). Held with
-  // no Worker, the server is not at rest, as under a running intent no Worker
-  // has taken yet (409 server_not_stopped, #3876).
+  // the final snapshot and the release (409 server_assigned). Held with no
+  // Worker, the server is not at rest, as under a running intent no Worker has
+  // taken yet (409 server_not_stopped).
   const deleteHeld = writeRefusal !== null;
   const canExport = can("file:read", { serverId: server.id });
 
   const onError = (error: unknown) => {
     if (onForbidden(error)) {
+      return;
+    }
+    // The API refuses an override the platform manages with the reason of a file
+    // some Java would misread, whose remedy is another: it is this one when the
+    // form holds the key.
+    if (
+      error instanceof ApiError &&
+      error.reason === "platform_managed_key" &&
+      error.key !== undefined &&
+      rows.some((row) => row.key.trim() === error.key)
+    ) {
+      showToast(t("common.managedOverride", { key: error.key }), "error");
       return;
     }
     // Slug-specific errors land inline on the field rather than as toasts.
@@ -2010,13 +2036,19 @@ function Settings({
     showToast(t(key), "error");
   };
 
+  // The server's values that the form has taken over, and the form's last save
+  // until the page shows it: what it sent, and the server it answered with.
+  const synced = useRef(initial);
+  const ownSave = useRef<{
+    sent: SettingsFields;
+    saved: SettingsFields;
+  } | null>(null);
   const save = useMutation({
     mutationFn: async () => {
-      // Re-merge the hidden system-managed keys (issue #645) so the full
-      // config replace doesn't drop them, then layer the memory limit
-      // (issue #709) and CPU allocation (issue #726): a number when set,
-      // omitted when cleared so the server falls back to the driver
-      // default / auto share.
+      const sent = { name, slug, port, rows, memoryLimit, cpuAllocation };
+      // Re-merge the hidden system-managed keys so the full config replace
+      // doesn't drop them, then layer the memory limit and CPU allocation: a
+      // number when set, omitted when cleared.
       const config = {
         ...systemManagedConfig(server.config as Record<string, unknown>),
         ...fromRows(rows),
@@ -2035,15 +2067,15 @@ function Settings({
         }),
         {
           body: JSON.stringify({
-            // Send the name only when it changed (#3988): a server stored with
-            // a name the rule now refuses can then still save its other
-            // settings, and an unchanged name does not make the edit a rename.
+            // Send the name only when it changed: a server stored with a name
+            // the rule now refuses can then still save its other settings, and
+            // an unchanged name does not make the edit a rename.
             ...(name !== server.name ? { name } : {}),
             // In relay mode the port is hidden and API-managed, so omit it from
-            // the PATCH (#1002). In direct mode send it only when it changed, as
-            // the name (#4002): a port makes the edit one that needs the server
-            // at rest, so an unchanged one would refuse a safe-keys-only edit of
-            // a running server.
+            // the PATCH. In direct mode send it only when it changed, as the
+            // name: a port makes the edit one that needs the server at rest, so
+            // an unchanged one would refuse a safe-keys-only edit of a running
+            // server.
             ...(relayEnabled || port === "" || Number(port) === server.game_port
               ? {}
               : { game_port: Number(port) }),
@@ -2052,16 +2084,21 @@ function Settings({
             ...(slug.trim() !== "" && slug.trim() !== server.slug
               ? { slug: slug.trim() }
               : {}),
-            // Send the config only when it changed, as the port (#2825): the
-            // API writes the overrides of a config it is sent into
-            // server.properties, over a value the console wrote there.
-            ...(sameJson(config, server.config) ? {} : { config }),
+            // Send the config only when it changed, as the port: the API writes
+            // the overrides of a config it is sent into server.properties, over
+            // a value the console wrote there. The config it started from goes
+            // with it: the API refuses the save when someone else has changed
+            // it since.
+            ...(sameJson(config, server.config)
+              ? {}
+              : { config, expected_config: server.config }),
           }),
         },
       );
-      return { saved, startedAt };
+      return { sent, saved, startedAt };
     },
-    onSuccess: ({ saved, startedAt }) => {
+    onSuccess: ({ sent, saved, startedAt }) => {
+      ownSave.current = { sent, saved: settingsFields(saved) };
       setSlugError(null);
       showToast(t("serverDetail.settings.saved"), "success");
       writeMutationResponse(
@@ -2072,10 +2109,77 @@ function Settings({
       );
       queryClient.invalidateQueries({ queryKey: serversKey(communityId) });
     },
-    onError,
+    onError: (error) => {
+      if (error instanceof ApiError && error.reason === "config_changed") {
+        // The form then takes over what changed and keeps the rest as typed.
+        queryClient.invalidateQueries({
+          queryKey: serverKey(communityId, server.id),
+        });
+      }
+      onError(error);
+    },
   });
 
+  // Take over each field whose value on the server changed, so the form never
+  // submits a stale value over a concurrent change. A field that did not change
+  // there keeps what is typed, and so does one typed over since this form's own
+  // save sent it. While a save runs the form waits for its answer.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a change of the server, or a save that ends, syncs the form
+  useEffect(() => {
+    if (save.isPending) {
+      return;
+    }
+    const next = settingsFields(server);
+    const before = synced.current;
+    const own = ownSave.current;
+    const typed: SettingsFields = {
+      name,
+      slug,
+      port,
+      rows,
+      memoryLimit,
+      cpuAllocation,
+    };
+    const changed = (key: keyof SettingsFields) =>
+      !sameField(key, next, before);
+    // The change is the save's own, not one made elsewhere that its answer
+    // carries too, and the field was typed over since.
+    const typedSince = (key: keyof SettingsFields) =>
+      own !== null &&
+      !sameField(key, own.sent, before) &&
+      sameField(key, next, own.saved) &&
+      !sameField(key, typed, own.sent);
+    const takeOver = (key: keyof SettingsFields) =>
+      changed(key) && !typedSince(key);
+    if (takeOver("name")) {
+      setName(next.name);
+    }
+    if (takeOver("slug")) {
+      setSlug(next.slug);
+      setSlugError(null);
+    }
+    if (takeOver("port")) {
+      portCheckRequest.current += 1;
+      setPortHint(null);
+      setPort(next.port);
+    }
+    if (takeOver("rows")) {
+      setRows(next.rows);
+    }
+    if (takeOver("memoryLimit")) {
+      setMemoryLimit(next.memoryLimit);
+    }
+    if (takeOver("cpuAllocation")) {
+      setCpuAllocation(next.cpuAllocation);
+    }
+    if ((Object.keys(next) as (keyof SettingsFields)[]).some(changed)) {
+      synced.current = next;
+      ownSave.current = null;
+    }
+  }, [server, save.isPending]);
+
   const remove = useMutation({
+    mutationKey: deleteKey(communityId, server.id),
     mutationFn: () =>
       api.delete(
         apiPath("/api/communities/{community_id}/servers/{server_id}", {
@@ -2083,10 +2187,18 @@ function Settings({
           server_id: server.id,
         }),
       ),
-    onSuccess: () => {
+    onSuccess: async () => {
       showToast(t("serverDetail.deleted"), "success");
       queryClient.invalidateQueries({ queryKey: serversKey(communityId) });
-      navigate(dashboardPath(communityId));
+      if (pageMounted.current) {
+        // Leave at once, also while the dashboard's code still loads.
+        await navigate(dashboardPath(communityId), { flushSync: true });
+      }
+      // The page needed the cached copy until now. Without it, Back does not
+      // show the deleted server, and a page of it opened since reads again.
+      queryClient.resetQueries({
+        queryKey: serverKey(communityId, server.id),
+      });
     },
     onError: (error) => {
       setConfirmOpen(false);
@@ -2097,7 +2209,11 @@ function Settings({
   const exportMutation = useMutation({
     mutationFn: exportViaGrant(communityId, server),
     onSuccess: () => showToast(t("serverDetail.exportStarted"), "success"),
-    onError,
+    // The 503s of a save are worded for the save.
+    onError: (error) =>
+      error instanceof ApiError && error.status === 503
+        ? showToast(t(exportErrorMessage(error)), "error")
+        : onError(error),
   });
 
   const checkPort = async () => {
@@ -2141,16 +2257,19 @@ function Settings({
           {t("serverDetail.settings.name")}
           <input
             type="text"
+            aria-label={t("serverDetail.settings.name")}
+            aria-required
+            {...fieldErrorProps(!nameOk && nameErrorId)}
             value={name}
             disabled={!canUpdate}
             onChange={(e) => setName(e.target.value)}
           />
           {!nameOk && (
-            <span className="field-error">
+            <FieldError id={nameErrorId}>
               {t("serverDetail.settings.nameTooLong", {
                 max: MAX_NAME_LENGTH,
               })}
-            </span>
+            </FieldError>
           )}
         </label>
         {server.join_hostname !== null && (
@@ -2159,6 +2278,9 @@ function Settings({
             <input
               type="text"
               aria-label={t("serverDetail.settings.slug")}
+              {...fieldErrorProps(
+                (slugError !== null || !slugOk) && slugErrorId,
+              )}
               placeholder={server.slug}
               value={slug}
               disabled={!canUpdate}
@@ -2168,11 +2290,11 @@ function Settings({
               }}
             />
             {slugError !== null ? (
-              <span className="field-error">{slugError}</span>
+              <FieldError id={slugErrorId}>{slugError}</FieldError>
             ) : !slugOk ? (
-              <span className="field-error">
+              <FieldError id={slugErrorId}>
                 {t("serverDetail.settings.slugInvalid")}
-              </span>
+              </FieldError>
             ) : (
               <span className="field-hint">
                 {t("serverDetail.settings.slugHint")}
@@ -2181,30 +2303,41 @@ function Settings({
           </label>
         )}
         <div className="form-row">
-          {/* In relay mode players join via the slug hostname (port-less); the
-              game port is internal plumbing the API auto-allocates, so hide the
-              control. Direct mode still needs a port-forward, so keep it (#1002). */}
+          {/* In relay mode players join via the slug hostname (port-less) and
+              the API allocates the game port, so hide the control. Direct mode
+              still needs a port-forward, so keep it. */}
           {relayEnabled ? null : (
             <label className="field">
               {t("serverDetail.settings.gamePort")}
               <input
                 type="number"
+                aria-label={t("serverDetail.settings.gamePort")}
+                {...fieldErrorProps(
+                  // A check that failed says nothing about the port.
+                  (portHint === "serverDetail.port.taken" ||
+                    portHint === "serverDetail.port.outOfRange") &&
+                    portHintId,
+                )}
+                aria-describedby={
+                  portHint !== null &&
+                  portHint !== "serverDetail.port.checkError"
+                    ? portHintId
+                    : undefined
+                }
                 value={port}
                 disabled={!canUpdate}
                 onChange={(e) => setPort(e.target.value)}
                 onBlur={() => void checkPort()}
               />
-              {portHint !== null && (
-                <span
-                  className={
-                    portHint === "serverDetail.port.available" ||
-                    portHint === "serverDetail.port.current"
-                      ? "field-hint ok"
-                      : "field-error"
-                  }
-                >
+              {portHint === "serverDetail.port.available" ||
+              portHint === "serverDetail.port.current" ? (
+                <span id={portHintId} className="field-hint ok">
                   {t(portHint)}
                 </span>
+              ) : (
+                portHint !== null && (
+                  <FieldError id={portHintId}>{t(portHint)}</FieldError>
+                )
               )}
             </label>
           )}
@@ -2214,6 +2347,7 @@ function Settings({
           <input
             type="number"
             aria-label={t("serverDetail.settings.memoryLimit")}
+            {...fieldErrorProps(!memoryLimitOk && memoryLimitErrorId)}
             value={memoryLimit}
             disabled={!canUpdate}
             placeholder={
@@ -2234,13 +2368,13 @@ function Settings({
                   })}
             </span>
           ) : (
-            <span className="field-error">
+            <FieldError id={memoryLimitErrorId}>
               {operatorMaxMemoryLimitMb === null
                 ? t("serverDetail.settings.memoryLimitRangeNoLimit")
                 : t("serverDetail.settings.memoryLimitRangeMax", {
                     max: operatorMaxMemoryLimitMb,
                   })}
-            </span>
+            </FieldError>
           )}
         </label>
         <label className="field">
@@ -2248,6 +2382,7 @@ function Settings({
           <input
             type="number"
             aria-label={t("serverDetail.settings.cpuAllocation")}
+            {...fieldErrorProps(!cpuAllocationOk && cpuAllocationErrorId)}
             value={cpuAllocation}
             disabled={!canUpdate}
             placeholder={t("serverDetail.settings.cpuAllocationDefault")}
@@ -2258,9 +2393,9 @@ function Settings({
               {t("serverDetail.settings.cpuAllocationHint")}
             </span>
           ) : (
-            <span className="field-error">
+            <FieldError id={cpuAllocationErrorId}>
               {t("serverDetail.settings.cpuAllocationRange")}
-            </span>
+            </FieldError>
           )}
         </label>
         <ConfigEditor
@@ -2275,7 +2410,7 @@ function Settings({
             {t(serverAssignedKey(refusal))}
           </p>
         )}
-        <button
+        <ActionButton
           type="button"
           className="btn primary"
           disabled={
@@ -2291,7 +2426,7 @@ function Settings({
           onClick={() => save.mutate()}
         >
           {t("serverDetail.settings.save")}
-        </button>
+        </ActionButton>
       </div>
 
       <ServerResourcePackSection
@@ -2319,7 +2454,7 @@ function Settings({
                 </div>
               )}
             </div>
-            <button
+            <ActionButton
               type="button"
               className="btn"
               disabled={
@@ -2337,7 +2472,7 @@ function Settings({
               onClick={() => exportMutation.mutate()}
             >
               {t("serverDetail.danger.exportButton")}
-            </button>
+            </ActionButton>
           </div>
         )}
         {canDelete && (
@@ -2395,17 +2530,8 @@ function ConfigEditor({
   serverName: string;
   onChange: (rows: ConfigRow[]) => void;
 }) {
-  // Only mark a row edited when its VALUE changes; a key-only rename must not
-  // trigger re-parsing of the display string, so a stored "12" (string) stays
-  // a string and doesn't silently coerce to the number 12 on save (#791).
   const update = (i: number, patch: Partial<ConfigRow>) =>
-    onChange(
-      rows.map((r, j) =>
-        j === i
-          ? { ...r, ...patch, edited: r.edited === true || "value" in patch }
-          : r,
-      ),
-    );
+    onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   return (
     <div className="field config-editor">
       <span>{t("serverDetail.settings.config")}</span>
@@ -2413,7 +2539,6 @@ function ConfigEditor({
         {t("serverDetail.settings.configHint")}
       </span>
       {rows.map((row, i) => {
-        // The `motd` row edits its value in the MOTD editor (issue #1655).
         const motd = row.key.trim() === MOTD_KEY;
         return (
           // biome-ignore lint/suspicious/noArrayIndexKey: positional override rows freely reordered/removed; a key-derived id would collide on duplicate/blank keys.

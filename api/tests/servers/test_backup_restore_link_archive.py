@@ -1,11 +1,10 @@
-"""Restore of a backup archive that holds a link member, end to end (issue #3371).
+"""Restore of a backup archive that holds a link member, end to end.
 
-The fs store refuses a hard-link or symlink member at restore, and its own backup
-writer could put one in an archive before it stopped emitting them. These tests
-drive the backup restore ROUTE over the real restore use case, the real
-servers/storage seam and a real :class:`FsStorage`, so what is pinned is the
-answer an operator gets — the modelled 409 ``backup_unreadable``, not a 500 —
-with the live snapshot left as it was and the verdict recorded.
+The fs store refuses a hard-link or symlink member at restore. These tests drive the
+backup restore ROUTE over the real restore use case, the real servers/storage seam and a
+real :class:`FsStorage`, so what is pinned is the answer an operator gets, the modelled
+409 ``backup_unreadable`` rather than a 500, with the live snapshot left as it was and
+the verdict recorded.
 """
 
 from __future__ import annotations

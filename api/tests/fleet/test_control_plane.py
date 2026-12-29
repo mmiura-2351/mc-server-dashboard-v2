@@ -78,8 +78,8 @@ _T0 = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 _TIMEOUT = dt.timedelta(seconds=30)
 _TRANSFER_DEADLINE = dt.timedelta(seconds=660)
 _CREDENTIAL = "shared-worker-secret"
-# Registers through the real gRPC servicer, which requires a UUID worker id
-# (issue #99); the fleet WorkerId value object itself stays free-form.
+# Registers through the real gRPC servicer, which requires a UUID worker id;
+# the fleet WorkerId value object itself stays free-form.
 _WORKER = "22222222-2222-2222-2222-222222222222"
 
 
@@ -312,19 +312,19 @@ async def test_dispatch_list_files_carries_listing_back(harness: _Harness) -> No
     ("wire_code", "domain_code"),
     [
         (pb.COMMAND_ERROR_CODE_INVALID_STATE, CommandResultCode.INVALID_STATE),
-        # RCON dropped a console command without replying (issue #3366).
+        # RCON dropped a console command without replying.
         (pb.COMMAND_ERROR_CODE_COMMAND_DROPPED, CommandResultCode.COMMAND_DROPPED),
-        # server.properties is not a regular file or is too large (issue #3347).
+        # server.properties is not a regular file or is too large.
         (
             pb.COMMAND_ERROR_CODE_SERVER_PROPERTIES_UNREADABLE,
             CommandResultCode.SERVER_PROPERTIES_UNREADABLE,
         ),
-        # The command outwaited its budget before it started (issue #3305).
+        # The command outwaited its budget before it started.
         (pb.COMMAND_ERROR_CODE_EXPIRED, CommandResultCode.EXPIRED),
         # The Worker's backend did not answer, or a leftover container of the
-        # server could not be ended (issues #3673, #3678).
+        # server could not be ended.
         (pb.COMMAND_ERROR_CODE_UNAVAILABLE, CommandResultCode.UNAVAILABLE),
-        # The server's working set is torn (issue #3204).
+        # The server's working set is torn.
         (pb.COMMAND_ERROR_CODE_WORKING_SET_TORN, CommandResultCode.WORKING_SET_TORN),
     ],
 )
@@ -382,7 +382,7 @@ async def test_dispatch_failure_maps_typed_code(
 def test_to_result_carries_file_access_reason(
     wire_reason: "pb.FileAccessReason.ValueType", domain_reason: FileAccessReason
 ) -> None:
-    """The wire file_access_reason maps onto the domain reason (issue #548)."""
+    """The wire file_access_reason maps onto the domain reason."""
 
     message = pb.CommandResult(
         success=False,
@@ -398,7 +398,7 @@ def test_to_result_carries_file_access_reason(
 
 
 def test_to_result_carries_a_declared_held_generation() -> None:
-    """A Worker-declared retention reaches the domain result (issue #2481)."""
+    """A Worker-declared retention reaches the domain result."""
 
     result = _to_result(pb.CommandResult(success=True, held_generation=9))
 
@@ -406,7 +406,7 @@ def test_to_result_carries_a_declared_held_generation() -> None:
 
 
 def test_to_result_reports_no_held_generation_when_the_field_is_absent() -> None:
-    """Absence must not read back as 0 (issue #2481).
+    """Absence must not read back as 0.
 
     A snapshot that GC'd the scratch, and any Worker too old to set the field,
     leave it unset. Proto3 scalars default to 0 on read, so the mapping has to
@@ -427,7 +427,7 @@ def test_to_result_reports_no_held_generation_when_the_field_is_absent() -> None
 def test_to_result_reads_whether_a_failed_hydrates_swap_began(
     said: bool | None, read: bool | None
 ) -> None:
-    """A hydrate's word on its swap reaches the domain result as said (#4041).
+    """A hydrate's word on its swap reaches the domain result as said.
 
     The API puts back its ``awaiting_hydrate`` mark only on ``False``. An older
     Worker never sets the field, and a proto3 bool reads ``False`` when unset, so
@@ -447,12 +447,12 @@ def test_to_result_reads_whether_a_failed_hydrates_swap_began(
 @pytest.mark.parametrize(
     ("wire", "read"),
     [
-        # A hydrate's member-name refusal (issue #3976).
+        # A hydrate's member-name refusal.
         (
             pb.TRANSFER_FAILURE_REASON_MEMBER_NAME_REFUSED,
             TransferFailureReason.MEMBER_NAME_REFUSED,
         ),
-        # A snapshot refused over corrupt region files (issue #900).
+        # A snapshot refused over corrupt region files.
         (
             pb.TRANSFER_FAILURE_REASON_WORKING_SET_CORRUPT,
             TransferFailureReason.WORKING_SET_CORRUPT,
@@ -652,7 +652,7 @@ async def test_dispatch_to_unconnected_worker_raises(harness: _Harness) -> None:
             server_id=str(uuid.uuid4()),
             command=ServerCommandCommand(line="list"),
         )
-    # Nothing was queued, so the command definitely did not run (issue #3781).
+    # Nothing was queued, so the command definitely did not run.
     assert not isinstance(excinfo.value, SessionEndedError)
 
 
@@ -660,7 +660,7 @@ async def test_dispatch_fails_fast_on_worker_disconnect(harness: _Harness) -> No
     # A command in flight when the worker's session ends must fail immediately,
     # not ride out the (long) command timeout. It fails as SessionEndedError, a
     # WorkerNotConnectedError the caller can tell from a Worker that was never
-    # connected: this command may have reached the Worker and run (issue #3781).
+    # connected: this command may have reached the Worker and run.
     stub = await harness.start()
     call = await _registered_call(harness, stub)
 
@@ -700,7 +700,7 @@ async def test_dispatch_times_out_when_unanswered() -> None:
 
 
 async def test_timeout_override_extends_the_deadline_for_one_dispatch() -> None:
-    # A slow command (the start's hydrate phase, #822) that outlasts the tiny
+    # A slow command (the start's hydrate phase) that outlasts the tiny
     # default deadline still resolves when dispatched with a longer override,
     # rather than raising CommandTimedOutError.
     harness = _Harness(command_timeout=0.1)
@@ -775,7 +775,7 @@ async def test_resolve_ignores_result_from_non_owning_worker() -> None:
     # A command is dispatched to one worker, but a CommandResult arrives bearing
     # its command_id from a DIFFERENT worker (a forged report). The future must
     # NOT be resolved; the command stays in flight to time out normally
-    # (defense-in-depth, issue #789).
+    # (defense-in-depth).
     state = ControlPlaneState()
     owner = WorkerId(_WORKER)
     intruder = WorkerId("33333333-3333-3333-3333-333333333333")
@@ -790,7 +790,7 @@ async def test_resolve_ignores_result_from_non_owning_worker() -> None:
 
 async def test_resolve_accepts_result_from_owning_worker() -> None:
     # The owning worker's result for its own command resolves the future, even
-    # after a forged result from another worker was dropped first (issue #789).
+    # after a forged result from another worker was dropped first.
     state = ControlPlaneState()
     owner = WorkerId(_WORKER)
     intruder = WorkerId("33333333-3333-3333-3333-333333333333")
@@ -808,11 +808,11 @@ async def test_resolve_accepts_result_from_owning_worker() -> None:
 
 
 class _RecordingLateSnapshotSink(LateSnapshotResultSink):
-    """Records late-snapshot clear calls for assertions (issue #891)."""
+    """Records late-snapshot clear calls for assertions."""
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, CommandResultCode, str | None]] = []
-        # The instant each call says the result was read (issue #4117).
+        # The instant each call says the result was read.
         self.received: list[dt.datetime] = []
 
     async def clear_held_assignment_on_late_snapshot(
@@ -842,11 +842,10 @@ def _failed_transfer_result() -> pb.CommandResult:
 
 
 async def test_late_failed_snapshot_forwards_the_worker_message() -> None:
-    # Issue #2766: the Worker's error text is the only thing that names WHY the late
-    # snapshot failed — including the data-plane URL the Worker was handed, which is
-    # how a compose-internal default on a second host is read off the failure
-    # (#2595/#2765). It must reach the sink verbatim, not be dropped for the bare
-    # outcome, or the consumer can only guess at a cause.
+    # The Worker's error text is the only thing that names WHY the late snapshot failed
+    # — including the data-plane URL the Worker was handed, which is how a
+    # compose-internal default on a second host is read off the failure. It must reach
+    # the sink verbatim.
     sink = _RecordingLateSnapshotSink()
     state = ControlPlaneState(late_snapshot_sink=sink)
     owner = WorkerId(_WORKER)
@@ -879,7 +878,7 @@ async def test_late_failed_snapshot_without_a_message_falls_back_to_the_code() -
     # A failure the Worker reported with no text still names something: the error
     # code, the same fallback every other failed-command log takes
     # (``message or status.value`` — command_dispatch.py, _final_snapshot,
-    # snapshot_scheduler.py). Issue #2766.
+    # snapshot_scheduler.py).
     sink = _RecordingLateSnapshotSink()
     state = ControlPlaneState(late_snapshot_sink=sink)
     owner = WorkerId(_WORKER)
@@ -903,7 +902,7 @@ async def test_late_failed_snapshot_without_a_message_falls_back_to_the_code() -
 async def test_late_refused_snapshot_hands_the_sink_its_code(
     wire: pb.CommandErrorCode.ValueType, code: CommandResultCode
 ) -> None:
-    # Issue #3697: a late BUSY or UNAVAILABLE keeps the held assignment, so the
+    # A late BUSY or UNAVAILABLE keeps the held assignment, so the
     # sink must be told which refusal it was, not only that the snapshot failed.
     sink = _RecordingLateSnapshotSink()
     state = ControlPlaneState(late_snapshot_sink=sink)
@@ -926,7 +925,7 @@ async def test_late_refused_snapshot_hands_the_sink_its_code(
 
 async def test_late_snapshot_from_non_owning_worker_is_ignored() -> None:
     # The late snapshot result is forged by a DIFFERENT worker than the one the
-    # snapshot was dispatched to. The #789 ownership guard drops it: the sink is
+    # snapshot was dispatched to. The ownership guard drops it: the sink is
     # never called, and the record is left so the owning worker's report still wins.
     sink = _RecordingLateSnapshotSink()
     state = ControlPlaneState(late_snapshot_sink=sink)
@@ -965,8 +964,8 @@ async def test_a_late_snapshot_result_reaches_the_sink_with_the_instant_it_was_r
     abandoned: str,
 ) -> None:
     # The sink records a refusal, or a release it fails to write, for the
-    # reconciler with the instant the result was read, not handled (issue
-    # #4117). Both ways a final snapshot is abandoned hand it on.
+    # reconciler with the instant the result was read, not handled.
+    # Both ways a final snapshot is abandoned hand it on.
     sink = _RecordingLateSnapshotSink()
     state = ControlPlaneState(late_snapshot_sink=sink)
     owner = WorkerId(_WORKER)
@@ -986,8 +985,8 @@ async def test_a_late_snapshot_result_reaches_the_sink_with_the_instant_it_was_r
 
 async def test_unmatched_non_snapshot_result_is_dropped() -> None:
     # An unmatched result that is NOT a timed-out snapshot (a non-snapshot command,
-    # or a snapshot that resolved on time) leaves the sink untouched — still just a
-    # dropped late/duplicate result (issue #891 leaves the historical path intact).
+    # or a snapshot that resolved on time) leaves the sink untouched — just a dropped
+    # late/duplicate result.
     sink = _RecordingLateSnapshotSink()
     state = ControlPlaneState(late_snapshot_sink=sink)
     owner = WorkerId(_WORKER)
@@ -1006,7 +1005,7 @@ async def test_unmatched_non_snapshot_result_is_dropped() -> None:
 
 
 class _RecordingLateStopSink(LateStopResultSink):
-    """Records late EXPIRED stop answers for assertions (issue #3736)."""
+    """Records late EXPIRED stop answers for assertions."""
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, dt.datetime]] = []
@@ -1019,11 +1018,10 @@ class _RecordingLateStopSink(LateStopResultSink):
 
 @pytest.mark.parametrize("newer", ["stop", "final snapshot"])
 async def test_late_expired_for_an_older_stop_dispatch_is_dropped(newer: str) -> None:
-    # Issue #3736, the owner's first condition: only the server's latest stop
+    # Only the server's latest stop
     # dispatch is credited. Once a newer stop or final snapshot of the server is
     # sent, the older stop's late EXPIRED says nothing about it. Crediting the
-    # answer would let the reconciler re-send a stop over one that may be running
-    # (#930).
+    # answer would let the reconciler re-send a stop over one that may be running.
     sink = _RecordingLateStopSink()
     state = ControlPlaneState(late_stop_sink=sink)
     owner = WorkerId(_WORKER)
@@ -1065,7 +1063,7 @@ async def test_resolved_snapshot_leaves_no_late_record() -> None:
 
 async def test_disconnect_drops_in_flight_snapshot_record() -> None:
     # A worker disconnect fails its in-flight snapshot future; the in-flight record
-    # is dropped too (the upload died with the worker's ctx, #847 DISCONNECT), so a
+    # is dropped too, so a
     # spurious late result cannot later clear via the sink.
     sink = _RecordingLateSnapshotSink()
     state = ControlPlaneState(late_snapshot_sink=sink)
@@ -1084,7 +1082,7 @@ async def test_disconnect_drops_in_flight_snapshot_record() -> None:
 async def test_disconnect_drops_already_promoted_late_snapshot() -> None:
     # A snapshot dispatch TIMED OUT (its record was promoted to _late_snapshots),
     # then the worker disconnected before any late result arrived. The disconnect
-    # drops the promoted record so it never accretes (issue #891) — and a spurious
+    # drops the promoted record so it never accretes — and a spurious
     # later result for it routes nowhere.
     sink = _RecordingLateSnapshotSink()
     state = ControlPlaneState(late_snapshot_sink=sink)
@@ -1101,9 +1099,8 @@ async def test_disconnect_drops_already_promoted_late_snapshot() -> None:
 
 
 async def test_periodic_snapshot_timeout_does_not_clear_final_snapshot_hold() -> None:
-    # Regression for the cross-window clear (issue #891 review): a PERIODIC snapshot
-    # and a stop-flow FINAL snapshot share the SnapshotCommand type, but only the
-    # final one holds the stop at (stopped, stopped, assigned). The exact 3-step
+    # A PERIODIC snapshot and a stop-flow FINAL snapshot share the SnapshotCommand type,
+    # but only the final one holds the stopped server's assignment. This 3-step
     # interleaving must NOT let a timed-out periodic's late result clear the hold:
     #
     #   1. A periodic snapshot of running server S on worker W times out. Running-id
@@ -1114,7 +1111,7 @@ async def test_periodic_snapshot_timeout_does_not_clear_final_snapshot_hold() ->
     #      the final snapshot is tracked); the final's own late result clears.
     sink = _RecordingLateSnapshotSink()
     # Just past the expiry margin, so both snapshots are sent before they time
-    # out: a budget inside the margin is dropped unsent (issue #3305).
+    # out: a budget inside the margin is dropped unsent.
     timeout = EXPIRY_MARGIN_SECONDS + 0.2
     harness = _Harness(command_timeout=timeout)
     harness.state = ControlPlaneState(late_snapshot_sink=sink)
@@ -1174,13 +1171,12 @@ async def test_periodic_snapshot_timeout_does_not_clear_final_snapshot_hold() ->
 
 
 async def test_cancelled_final_snapshot_dispatch_clears_on_late_result() -> None:
-    # The CANCELLATION-held window (issue #901): a client disconnect cancels the
-    # HTTP-request task at the stop flow's final-snapshot await. The lifecycle
+    # The CANCELLATION-held window: an API shutdown cancels the reconciler at a stop's
+    # final-snapshot await. The lifecycle
     # holds the assignment exactly like the timeout case, so the cancelled
     # dispatch must discard its pending future the same way — promoting the
     # snapshot record — so the worker's late result is recognised as a held
-    # final-snapshot result and clears the assignment immediately, instead of
-    # being dropped on the matched path and waiting out the grace arm.
+    # final-snapshot result and clears the assignment immediately.
     sink = _RecordingLateSnapshotSink()
     state = ControlPlaneState(late_snapshot_sink=sink)
     control_plane = GrpcControlPlane(state, clock=FakeClock(_T0), timeout_seconds=5.0)
@@ -1209,8 +1205,7 @@ async def test_cancelled_final_snapshot_dispatch_clears_on_late_result() -> None
 
 
 async def test_cancelled_periodic_snapshot_dispatch_leaves_no_late_record() -> None:
-    # Round-2 scoping of #898 carried over to the cancellation window: only the
-    # stop-flow FINAL snapshot promotes a record. A cancelled PERIODIC snapshot
+    # Only the stop-flow FINAL snapshot promotes a record. A cancelled PERIODIC snapshot
     # dispatch is simply forgotten — its late result clears nothing.
     sink = _RecordingLateSnapshotSink()
     state = ControlPlaneState(late_snapshot_sink=sink)
@@ -1235,8 +1230,8 @@ async def test_cancelled_periodic_snapshot_dispatch_leaves_no_late_record() -> N
 
 
 async def test_cancelled_fire_and_forget_logger_discards_pending_entry() -> None:
-    # The fire-and-forget symmetry of the #901 cancellation arm (issue #1791):
-    # the detached logger task parked on the result future is cancelled (process
+    # As in dispatch's cancellation arm: the detached logger task parked on the result
+    # future is cancelled (process
     # shutdown). It must discard its correlation entry on the way out, like
     # dispatch does, so _pending stays bounded. White-box on _pending /
     # _background_tasks: a lingering non-snapshot entry has no behavioral
@@ -1278,7 +1273,7 @@ async def test_fire_and_forget_failure_log_caps_the_error_message(
 ) -> None:
     # The Worker's message can quote caller-controlled text and be as large as a
     # control-plane message; the WARN carries at most 1,024 characters of it, with
-    # the Worker's truncation marker (issue #3363).
+    # the Worker's truncation marker.
     state = ControlPlaneState()
     control_plane = GrpcControlPlane(state, clock=FakeClock(_T0), timeout_seconds=5.0)
     worker = WorkerId(_WORKER)
@@ -1309,8 +1304,8 @@ async def test_reconnect_sweeps_promoted_late_snapshot_from_prior_session() -> N
     # A snapshot dispatch TIMED OUT (promoted to _late_snapshots), then the worker
     # reconnected on a NEW session WITHOUT a clean teardown of the old one (so the
     # session-guarded fail_worker_pending never swept it). The superseding session's
-    # open_session must drop the stale promoted record (issue #891 nit): the old
-    # upload died with its ctx, so no late result will arrive to consume it.
+    # open_session must drop the stale promoted record: no late result will arrive to
+    # consume it.
     sink = _RecordingLateSnapshotSink()
     state = ControlPlaneState(late_snapshot_sink=sink)
     owner = WorkerId(_WORKER)
@@ -1357,7 +1352,7 @@ class _DownLateSnapshotSink(_RecordingLateSnapshotSink):
 
 async def test_reconnect_sweeps_a_late_snapshot_whose_release_is_held() -> None:
     # A late result's release failed with an outage, so its record is kept for
-    # the servicer's held retry (issue #4023). The hold ends with the session, so
+    # the servicer's held retry. The hold ends with the session, so
     # the superseding session's open_session drops the record too: a result for
     # the old command routes nowhere after it.
     sink = _DownLateSnapshotSink()
@@ -1416,7 +1411,7 @@ async def test_a_release_written_while_a_newer_session_opens_ends_as_written(
     error: type[Exception] | None,
 ) -> None:
     # A superseding session's open_session can sweep a late result's record
-    # while its release is being written (issue #4023). The write then ends as
+    # while its release is being written. The write then ends as
     # it would have without the sweep, a committed release returning and a
     # failed one raising its own error, and the record stays gone.
     state = ControlPlaneState()
@@ -1443,7 +1438,7 @@ async def test_register_ack_echoes_correlation_id_and_sets_sent_at(
     harness: _Harness,
 ) -> None:
     """RegisterAck echoes the Register's correlation_id and populates sent_at
-    (issue #2002, NFR-OBS-1)."""
+    (NFR-OBS-1)."""
 
     stub = await harness.start()
     call = stub.Session(metadata=_auth())
@@ -1467,8 +1462,7 @@ async def test_register_ack_echoes_correlation_id_and_sets_sent_at(
 
 
 async def test_dispatched_command_carries_sent_at(harness: _Harness) -> None:
-    """Every dispatched ApiMessage populates sent_at from the injected clock
-    (issue #2002, issue #2166)."""
+    """Every dispatched ApiMessage populates sent_at from the injected clock."""
 
     stub = await harness.start()
     call = await _registered_call(harness, stub)
@@ -1496,14 +1490,9 @@ async def test_dispatched_command_carries_sent_at(harness: _Harness) -> None:
     await call.done_writing()
 
 
-# ---------------------------------------------------------------------------
-# Reconnect-race defense-in-depth: StaleSessionError (issue #1694)
-# ---------------------------------------------------------------------------
-
-
 async def test_open_session_refuses_a_stale_token_after_a_newer_open() -> None:
     """open_session(W, 2) then open_session(W, 1) raises StaleSessionError;
-    outbound_for(W) still returns session-2's queue (issue #1694)."""
+    outbound_for(W) still returns session-2's queue."""
 
     state = ControlPlaneState()
     worker = WorkerId(_WORKER)
@@ -1533,14 +1522,9 @@ async def test_open_session_refuses_a_stale_token_after_close() -> None:
         state.open_session(worker, 1)
 
 
-# ---------------------------------------------------------------------------
-# Stale queued command skip (issue #1697)
-# ---------------------------------------------------------------------------
-
-
 async def test_timed_out_dispatch_message_is_stale() -> None:
     """A command whose dispatch timed out has no pending entry; discard_if_stale
-    returns True for it and False for a live pending command (issue #1697)."""
+    returns True for it and False for a live pending command."""
 
     state = ControlPlaneState()
     worker = WorkerId(_WORKER)
@@ -1560,7 +1544,7 @@ async def test_timed_out_dispatch_message_is_stale() -> None:
 async def test_stale_queued_commands_are_not_replayed_on_resume() -> None:
     """After timed-out commands accrue in the outbound queue, the worker's first
     received message must be the live command — stale ones are skipped at send
-    time by the Session generator (issue #1697).
+    time by the Session generator.
 
     The scenario: a stalled worker reader causes messages to pile up in the
     outbound asyncio.Queue. When the Session generator resumes dequeuing, it must
@@ -1619,13 +1603,8 @@ async def test_stale_queued_commands_are_not_replayed_on_resume() -> None:
         await harness.stop()
 
 
-# ---------------------------------------------------------------------------
-# Cancel-to-discard window: resolve consumes final-snapshot result (issue #1996)
-# ---------------------------------------------------------------------------
-
-
 async def test_resolve_on_cancelled_future_fires_late_snapshot_sink() -> None:
-    """Core regression (issue #1996): future.cancel() then resolve() must still
+    """future.cancel() then resolve() must still
     route the result through the late-snapshot sink so the held assignment clears."""
 
     sink = _RecordingLateSnapshotSink()
@@ -1643,7 +1622,7 @@ async def test_resolve_on_cancelled_future_fires_late_snapshot_sink() -> None:
 
 async def test_resolve_on_cancelled_future_with_success_result() -> None:
     """Same cancel-to-discard window with a SUCCESS result: the sink sees
-    code=OK (issue #1996)."""
+    code=OK."""
 
     sink = _RecordingLateSnapshotSink()
     state = ControlPlaneState(late_snapshot_sink=sink)
@@ -1658,7 +1637,7 @@ async def test_resolve_on_cancelled_future_with_success_result() -> None:
 
 async def test_dispatch_cancel_resolve_before_discard_fires_sink() -> None:
     """Integration-shaped: dispatch, cancel task, resolve before the cancelled
-    task's discard_pending runs (issue #1996)."""
+    task's discard_pending runs."""
 
     sink = _RecordingLateSnapshotSink()
     state = ControlPlaneState(late_snapshot_sink=sink)
@@ -1687,7 +1666,7 @@ async def test_dispatch_cancel_resolve_before_discard_fires_sink() -> None:
 
 async def test_resolve_cancelled_periodic_snapshot_does_not_fire_sink() -> None:
     """Scoping guard: a cancelled PERIODIC snapshot (no snapshot_server_id) must
-    NOT route through the sink (issue #1996)."""
+    NOT route through the sink."""
 
     sink = _RecordingLateSnapshotSink()
     state = ControlPlaneState(late_snapshot_sink=sink)
@@ -1703,7 +1682,7 @@ async def test_resolve_cancelled_periodic_snapshot_does_not_fire_sink() -> None:
 
 async def test_discard_pending_after_cancelled_resolve_finds_nothing() -> None:
     """No double-fire: after resolve consumed the cancelled future's snapshot
-    record, a subsequent discard_pending is a no-op (issue #1996)."""
+    record, a subsequent discard_pending is a no-op."""
 
     sink = _RecordingLateSnapshotSink()
     state = ControlPlaneState(late_snapshot_sink=sink)
@@ -1725,7 +1704,7 @@ async def test_discard_pending_after_cancelled_resolve_finds_nothing() -> None:
 
 async def test_skipped_stale_final_snapshot_drops_late_record() -> None:
     """discard_if_stale for a timed-out final snapshot also cleans up the
-    promoted _late_snapshots record (issue #1697)."""
+    promoted _late_snapshots record."""
 
     sink = _RecordingLateSnapshotSink()
     state = ControlPlaneState(late_snapshot_sink=sink)
@@ -1745,7 +1724,7 @@ async def test_skipped_stale_final_snapshot_drops_late_record() -> None:
 
 
 async def test_final_snapshot_outstanding_until_no_result_can_follow() -> None:
-    # Issue #3491: a server's stop convergence stays in flight while a final
+    # A server's stop convergence stays in flight while a final
     # snapshot of it awaits a result, whether its caller still waits or abandoned
     # it. The record ends exactly when no result can follow any more.
     state = ControlPlaneState()
@@ -1786,7 +1765,7 @@ async def test_final_snapshot_outstanding_ends_when_its_result_is_consumed() -> 
 
 
 async def test_reconnect_retires_the_superseded_sessions_commands() -> None:
-    # Issue #3491: a final snapshot still in flight when a reconnect replaces its
+    # A final snapshot still in flight when a reconnect replaces its
     # session can never be answered. It must fail now, like a disconnect, and its
     # record must not survive to be promoted when its caller later gives up, or it
     # would count as outstanding for as long as the new session lives.
@@ -1807,7 +1786,7 @@ async def test_reconnect_retires_the_superseded_sessions_commands() -> None:
 
 
 async def test_dispatch_superseded_by_a_reconnect_raises_session_ended() -> None:
-    # The other retire path (issue #3781): a reconnect retires the commands the
+    # The other retire path: a reconnect retires the commands the
     # prior session still awaited. They may have reached the Worker and run, so
     # the dispatch fails as SessionEndedError, not as never-connected.
     state = ControlPlaneState()
@@ -1827,11 +1806,6 @@ async def test_dispatch_superseded_by_a_reconnect_raises_session_ended() -> None
 
     with pytest.raises(SessionEndedError):
         await asyncio.wait_for(task, timeout=2.0)
-
-
-# ---------------------------------------------------------------------------
-# Command expiry (issue #3305)
-# ---------------------------------------------------------------------------
 
 
 def _queued_command(command_id: str) -> pb.ApiMessage:
@@ -1877,7 +1851,7 @@ async def test_a_sent_command_carries_its_dispatch_budget_minus_the_margin(
 
 
 async def test_the_stamp_is_the_budget_left_when_the_command_is_sent() -> None:
-    # A command can sit in the outbound queue (a stalled Worker reader, #1697), and
+    # A command can sit in the outbound queue (a stalled Worker reader), and
     # that wait comes out of its budget: the Worker gets what is LEFT of it.
     state = ControlPlaneState()
     owner = WorkerId(_WORKER)
@@ -1913,7 +1887,7 @@ def _stamp_at_frozen_loop_time(
 async def test_a_sub_microsecond_remainder_is_stamped_not_the_no_expiry_zero() -> None:
     # A Duration of zero means "never expires" to the Worker, so a remainder that
     # is positive must reach it as a positive Duration. Rounded to microseconds,
-    # this one (about 400 ns) encoded as that zero (issue #3305).
+    # this one (about 400 ns) would encode as that zero.
     state = ControlPlaneState()
     state.open_session(WorkerId(_WORKER), 1)
     msg = _queued_command("cmd-1")
@@ -1978,8 +1952,8 @@ async def test_a_final_snapshot_is_never_stamped_and_runs_late() -> None:
     # retries it once it settles (lifecycle.py ``_final_snapshot``): an EXPIRED one
     # would release the hold with the progression since the last periodic snapshot
     # lost. So it carries no expiry and still runs after its caller gave up (a
-    # long wait for a slot of the Worker-wide cap), and its late result releases
-    # the hold as before. A periodic snapshot keeps its stamp.
+    # long wait for a slot of the Worker-wide cap), and its late result releases the
+    # hold. A periodic snapshot keeps its stamp.
     sink = _RecordingLateSnapshotSink()
     # Past the margin, so the stamp a non-exempt snapshot would get is non-zero.
     timeout = EXPIRY_MARGIN_SECONDS + 0.2
@@ -2039,7 +2013,7 @@ async def test_a_fire_and_forget_command_carries_no_expiry(
 ) -> None:
     # Nothing waits for a fire-and-forget result, so there is no budget to stamp: a
     # TunnelDial, an OpenBedrockTunnel, a CloseBedrockTunnel or a
-    # ReclaimDeletedServer (issue #3679) never expires.
+    # ReclaimDeletedServer never expires.
     stub = await harness.start()
     call = await _registered_call(harness, stub)
     commands: list[Command] = [

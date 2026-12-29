@@ -1,10 +1,4 @@
-"""Unit tests for the JWT TokenService adapter against a faked Clock.
-
-Exercises access-token round-trip, expiry, tamper/wrong-key rejection, the
-opaque-refresh-token contract (the secret is not its hash, the hash is stable),
-and the download-grant kind (issue #2313) including the separation guard that
-keeps grants and access tokens non-interchangeable in both directions.
-"""
+"""Unit tests for the JWT TokenService adapter against a faked Clock."""
 
 from __future__ import annotations
 
@@ -68,8 +62,8 @@ def test_access_token_round_trips_subject() -> None:
 
 
 def test_verified_access_token_reports_the_instant_it_stops_verifying() -> None:
-    # The expiry is reported so a long-lived consumer (an events WebSocket,
-    # #1862) can end its session exactly when the token would stop verifying.
+    # The expiry is reported so a long-lived consumer (an events WebSocket)
+    # can end its session exactly when the token would stop verifying.
     # Mid-second issue: ``exp`` is whole seconds, so the reported instant is the
     # truncated one, not ``now + ttl``.
     clock = _FakeClock(dt.datetime(2026, 6, 4, 0, 0, 0, 700000, tzinfo=dt.timezone.utc))
@@ -114,8 +108,7 @@ def test_garbage_token_is_rejected() -> None:
 def test_token_with_a_deeply_nested_header_is_rejected() -> None:
     # The header segment is parsed before the signature is checked, so this
     # input needs no key. PyJWT below 2.14.0 let json's RecursionError escape
-    # jwt.decode (PYSEC-2026-4142, #3319) — past the adapter's handler, which
-    # turns only PyJWT's own errors into the domain error.
+    # jwt.decode (PYSEC-2026-4142), past the adapter's handler.
     clock = _FakeClock(dt.datetime(2026, 6, 4, tzinfo=dt.timezone.utc))
     depth = 70_000
     header = base64.urlsafe_b64encode(b"[" * depth + b"]" * depth).decode()
@@ -123,10 +116,9 @@ def test_token_with_a_deeply_nested_header_is_rejected() -> None:
         _service(clock).verify_access_token(f"{header}.e30.eA")
 
 
-# A validly signed ``exp`` that is not an int: only self-issued tokens can carry
-# one, but the decode contract still rejects it as invalid rather than letting
-# ``int()`` raise a TypeError (a 500) or coerce it (issue #3327). ``True`` is an
-# int subclass and ``1.5`` a numeric date PyJWT itself would accept; both are
+# A validly signed ``exp`` that is not an int must be an invalid token: ``int()``
+# would raise a TypeError (a 500) on some and coerce the others. ``True`` is an
+# int subclass and a float a numeric date PyJWT itself would accept; both are
 # rejected because the service only ever issues a whole-second int.
 _NON_INT_EXPS = [
     pytest.param(None, id="null"),
@@ -188,8 +180,6 @@ def test_refresh_secrets_are_unique() -> None:
     assert svc.issue_refresh_token().secret != svc.issue_refresh_token().secret
 
 
-# --- download grants (issue #2313) -----------------------------------------
-
 _RESOURCE = "backup-download:c:s:b"
 
 
@@ -211,7 +201,7 @@ def test_download_grant_expiry_matches_the_enforced_exp_claim() -> None:
     """Sub-second issue time must not push the advertised deadline past ``exp``.
 
     ``exp`` is a whole-second claim, so a grant minted mid-second stops verifying
-    before an advertised deadline carrying the fraction (issue #2324).
+    before an advertised deadline carrying the fraction.
     """
     now = dt.datetime(2026, 6, 4, 0, 0, 0, 750_000, tzinfo=dt.timezone.utc)
     clock = _FakeClock(now)
@@ -280,8 +270,7 @@ def test_download_grant_with_non_int_exp_is_rejected(exp: object) -> None:
 
 
 def test_download_grant_is_not_an_access_token() -> None:
-    # The separation guard (issue #2313): a grant leaked into an access log must
-    # not be usable as a session credential.
+    # A grant leaked into an access log must not be usable as a session credential.
     clock = _FakeClock(dt.datetime(2026, 6, 4, tzinfo=dt.timezone.utc))
     svc = _service(clock)
     issued = svc.issue_download_grant(_USER, _RESOURCE)
@@ -290,15 +279,12 @@ def test_download_grant_is_not_an_access_token() -> None:
 
 
 def test_access_token_is_not_a_download_grant() -> None:
-    # The other direction: a 15-minute session token must not open a download URL.
+    # The other direction: a session token must not open a download URL.
     clock = _FakeClock(dt.datetime(2026, 6, 4, tzinfo=dt.timezone.utc))
     svc = _service(clock)
     token = svc.issue_access_token(_USER)
     with pytest.raises(InvalidDownloadGrantError):
         svc.verify_download_grant(token, _RESOURCE)
-
-
-# --- download cookies (issue #2373) ----------------------------------------
 
 
 def test_download_cookie_round_trips_subject_for_its_resource() -> None:
@@ -317,8 +303,8 @@ def test_download_cookie_rejected_for_another_resource() -> None:
 
 
 def test_download_cookie_lives_on_its_own_ttl_not_the_grant_ttl() -> None:
-    # The point of the exchange: the cookie outlives the 30 s query-string window
-    # so an interrupted transfer can be retried (issue #2373).
+    # The cookie outlives the 30 s query-string window so an interrupted transfer
+    # can be retried.
     clock = _FakeClock(dt.datetime(2026, 6, 4, tzinfo=dt.timezone.utc))
     svc = _service(clock, grant_seconds=30, cookie_seconds=900)
     cookie = svc.issue_download_cookie(_USER, _RESOURCE)

@@ -4,19 +4,17 @@ A narrow Port the catalog adapters depend on so the external HTTP layer is a
 single replaceable boundary: the real adapter is httpx2-backed; tests inject a
 fake that serves recorded fixture documents with no network. Keeping the
 transport behind this Port is what lets the retry + cache-fallback wrapper
-compose over it uniformly and lets the adapter tests run offline (the issue's
-NO-live-network rule).
+compose over it uniformly and lets the adapter tests run offline.
 
 Most catalogs fetch JSON manifests; the Forge catalog also needs the raw text of
-``maven-metadata.xml`` (issue #307), so the Port carries a sibling
+``maven-metadata.xml``, so the Port carries a sibling
 :meth:`get_text` for non-JSON documents that flows through the same retry/cache
-wrapper. The name is kept as ``JsonFetcher`` to avoid churning the many call
-sites; treat it as a document fetcher.
+wrapper. Despite its name, treat it as a document fetcher.
 
 Every read takes an optional ``validate``: the reader's own parse of the
 document. It raises :class:`~.errors.UnknownVersionError` for a payload the
 reader cannot use, and a fetcher that keeps copies keeps none that it raised on,
-so such an answer does not replace a good copy (issue #4315).
+so such an answer does not replace a good copy.
 """
 
 from __future__ import annotations
@@ -71,9 +69,9 @@ class JsonFetcher(abc.ABC):
     ) -> object:
         """:meth:`get_json`, for a read that a recent copy of the document answers.
 
-        For the version listings (issue #4097): a fetcher that holds a fresh copy
+        For the version listings: a fetcher that holds a fresh copy
         may return it without asking the source. A lookup that picks a build or a
-        digest uses :meth:`get_json`, so a start sees the source's latest (#1676).
+        digest uses :meth:`get_json`, so a start sees the source's latest.
         A fetcher that holds no copies fetches.
         """
 

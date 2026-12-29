@@ -27,8 +27,8 @@ def test_app_factory_builds_fs_storage() -> None:
 
 
 def test_app_factory_fails_fast_on_object_without_keys(tmp_path: Path) -> None:
-    # The object backend is implemented (#105) but requires its endpoint/bucket/
-    # credentials; a missing one fails fast at boot (CONFIGURATION.md Section 3).
+    # The object backend requires its endpoint/bucket/credentials; a missing one
+    # fails fast at boot (CONFIGURATION.md Section 3).
     cfg = _write_toml(tmp_path, '[storage]\nbackend = "object"\n')
     settings = load_settings(config_file=cfg)
     with pytest.raises(ValueError, match="storage.object"):
@@ -41,7 +41,7 @@ def test_app_factory_fails_fast_on_object_with_blank_keys(
     # compose interpolates an unset ``${MCD_API_STORAGE__OBJECT__ACCESS_KEY}`` to an
     # EMPTY string, not None; an `is None`-only guard would boot a silently
     # unauthenticated deployment against SeaweedFS. Empty/whitespace values must fail
-    # fast with the same error as a missing one (#702).
+    # fast with the same error as a missing one.
     monkeypatch.setenv("MCD_API_STORAGE__OBJECT__ENDPOINT", "https://s3.example:9000")
     monkeypatch.setenv("MCD_API_STORAGE__OBJECT__BUCKET", "mcsd")
     monkeypatch.setenv("MCD_API_STORAGE__OBJECT__ACCESS_KEY", "")

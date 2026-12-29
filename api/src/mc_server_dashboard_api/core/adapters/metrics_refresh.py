@@ -1,18 +1,13 @@
-"""Scrape-time refresh of the servers / workers gauges (issue #282).
+"""Scrape-time refresh of the servers / workers gauges.
 
 The ``/metrics`` route calls :func:`refresh_scrape_gauges` on each scrape so the
-``servers`` and ``workers`` gauges reflect the current fleet. Kept out of the
-metrics-primitives module so that module stays a pure declaration of the metric
-objects; this is the adapter that fills them from the database and the in-memory
-worker registry.
+``servers`` and ``workers`` gauges reflect the current fleet.
 
-Servers are counted by a single bounded ``GROUP BY observed_state`` query through
-a short-lived session opened from the app's session factory — there is no cheaper
-existing collection seam, and a per-scrape count is the smallest honest source.
-If the database is unreachable the query failure is swallowed: the ``servers``
-gauge is left untouched and ``servers_by_state_scrape_failures_total`` is bumped,
-so /metrics never fails because the DB is down (issue #282). The workers gauge is
-filled from the in-memory registry, which never touches the database.
+Servers are counted by a single bounded ``GROUP BY observed_state`` query through a
+short-lived session. If that query fails, the ``servers`` gauge is left untouched
+and ``servers_by_state_scrape_failures_total`` is bumped, so /metrics never fails
+because the DB is down. The workers gauge is filled from the in-memory registry,
+which never touches the database.
 """
 
 from __future__ import annotations
@@ -52,8 +47,7 @@ async def _refresh_servers(
             )
             counts = {state: count for state, count in rows.all()}
     except Exception:
-        # Never break /metrics when the DB is down: leave the gauge as-is and
-        # record the scrape failure (issue #282).
+        # Never break /metrics when the DB is down.
         metrics.servers_by_state_scrape_failures_total.inc()
         _LOG.warning("servers-by-state scrape query failed", exc_info=True)
         return

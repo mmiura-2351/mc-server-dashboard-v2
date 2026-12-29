@@ -1,11 +1,8 @@
-"""Contract for the endpoint-test client helper (issue #1980).
+"""Contract for the endpoint-test client helper.
 
 ``enter_client(TestClient(app))`` must keep the app's lifespan OPEN while the
-test body runs its requests. The pattern it replaces -- calling ``next()`` on a
-``with TestClient(app): yield`` generator helper -- finalized the generator the
-instant ``next()`` returned, running lifespan *shutdown* before the first
-request. An instrumented lifespan therefore records ``["startup"]`` (not
-``["startup", "shutdown"]``) at request time under the new helper.
+test body runs its requests: an instrumented lifespan records ``["startup"]``, not
+``["startup", "shutdown"]``, at request time.
 """
 
 from __future__ import annotations
@@ -42,6 +39,5 @@ def test_enter_client_keeps_lifespan_open_during_request() -> None:
     client = enter_client(TestClient(_instrumented_app(events)))
     resp = client.get("/lifespan-events")
     assert resp.status_code == 200
-    # The lifespan started and has NOT yet shut down while the request runs.
     assert resp.json() == ["startup"]
     assert events == ["startup"]

@@ -1,7 +1,8 @@
-"""The ``SessionSink`` Port: the relay's game-session write-back (RELAY.md 6, 8).
+"""The ``SessionSink`` Port: the relay's game-session write-back (RELAY.md Sections 6,
+8).
 
-The relay reports session lifecycle events (``ReportSessions``) and its active
-set on (re)connect (``Register``); both must land in the ``game_session`` records.
+The relay reports session lifecycle events (``ReportSessions``) and its active set (with
+each ``Register``); both must land in the ``game_session`` records.
 The RelayService servicer is a fleet adapter and must not reach into the servers
 domain, so it depends on this fleet-domain Port; the wiring binds it to a
 servers-backed adapter that does the DB writes.
@@ -39,7 +40,7 @@ class SessionStart:
     started_at: dt.datetime
     # The relay ingress path (``"java"`` / ``"bedrock"``), or ``None`` when the
     # relay did not report one — an older relay predating the field, stored as
-    # the legacy/unspecified source (issue #1912).
+    # the legacy/unspecified source.
     source: str | None = None
 
 

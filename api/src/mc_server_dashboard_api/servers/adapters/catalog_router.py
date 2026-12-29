@@ -1,4 +1,4 @@
-"""Routing :class:`CatalogProvider` over the default + GeyserMC catalogs (#1905).
+"""Routing :class:`CatalogProvider` over the default + GeyserMC catalogs.
 
 The system has a single catalog seam, but Floodgate-Spigot lives only on
 GeyserMC's download API while everything else lives on Modrinth. This composite
@@ -6,9 +6,7 @@ keeps that split invisible to the use cases: it forwards each call to whichever
 backing catalog owns the project (by project id for metadata, by URL host for a
 download) and merges search results so Floodgate appears alongside Modrinth hits.
 
-It is intentionally a fixed two-way router, not a general provider registry --
-the pluggable-catalog direction (#1269) is future work; this wires exactly the
-one extra source.
+It is intentionally a fixed two-way router, not a general provider registry.
 """
 
 from __future__ import annotations
@@ -65,10 +63,10 @@ class RoutingCatalog(CatalogProvider):
         # every page. On the first page Floodgate takes one slot; later pages
         # are all Modrinth, read from one offset earlier.
         if offset == 0:
-            # Fetch a full page and drop the last Modrinth hit rather than
-            # requesting ``limit - 1``: a zero limit (``limit == 1``) is clamped
-            # up to 1 by Modrinth, which would re-inflate page 0 to ``limit + 1``
-            # and duplicate that hit onto page 1 (issue #1919).
+            # Fetch a full page and drop the last Modrinth hit rather than requesting
+            # ``limit - 1``: a zero limit (``limit == 1``) is clamped up to 1 by
+            # Modrinth, which would re-inflate page 0 to ``limit + 1`` and duplicate
+            # that hit onto page 1.
             default_resp = await self._default.search(
                 query=query,
                 loader=loader,

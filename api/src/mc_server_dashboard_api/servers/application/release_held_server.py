@@ -1,38 +1,35 @@
-"""Release a held server without its final snapshot (issue #4055, #3697).
+"""Release a held server without its final snapshot.
 
-A stop keeps its Worker assigned until the final snapshot settles (#847). When
-that Worker refuses the snapshot ``BUSY`` or ``UNAVAILABLE``, the row records
-the refusal in ``final_snapshot_refusal`` and stays held, with no bound, so no
-start elsewhere and no at-rest write can lose the progression the snapshot still
-owes (owner decision on #3701). This is the operator's explicit way out, a
-holder of ``server:stop`` only: it releases the row as the stop would have, but
-without the snapshot.
+A stop keeps its Worker assigned until the final snapshot settles. When that
+Worker refuses the snapshot ``BUSY`` or ``UNAVAILABLE``, the row records the
+refusal in ``final_snapshot_refusal`` and stays held, with no bound, so no start
+elsewhere and no at-rest write can lose the progression the snapshot still owes.
+This is the operator's explicit way out, a holder of ``server:stop`` only: it
+releases the row as the stop would have, but without the snapshot.
 
 A row whose final snapshot keeps meeting the end of the Worker's session is
 held with no bound too, and records that instead of a refusal
-(``final_snapshot_failure`` = ``session_ended``, issue #4007), so it is released
-the same way (owner decision on #4007). A refused row may hold that record as
-well, from session ends before or after the refusal, and the release clears it
-with the hold.
+(``final_snapshot_failure`` = ``session_ended``), so it is released the same way.
+A refused row may hold that record as well, from session ends before or after the
+refusal, and the release clears it with the hold.
 
 A row awaiting its hydrate whose stop the Worker refused ``UNAVAILABLE`` is held
-by that refusal too (issue #4621). When a database outage failed the refusal's
-write, the row records none, and the stops' record of the failed write holds it
-instead (``unannounced_refusals.py``, issue #4627). The release tests that hold
-as the stop does (``UnannouncedRefusals.held_awaiting_hydrate``), so it releases
-such a row as well (issue #4635).
+by that refusal too. When a database outage failed the refusal's write, the row
+records none, and the stops' record of the failed write holds it instead
+(``unannounced_refusals.py``). The release tests that hold as the stop does
+(``UnannouncedRefusals.held_awaiting_hydrate``), so it releases such a row as well.
 
 It releases nothing else. A row held for another reason (a snapshot not
 answered yet, a session end not yet recorded, a disconnected Worker's grace)
 may still get its snapshot, so it is refused. So is a row whose stop
 convergence or final snapshot is in flight, or whose Worker's upload of it the
-data plane still commits (issue #4478): releasing under an upload that may
-still publish is the #847 race. A refused row whose retry was then left
-unanswered keeps its refusal, and stays releasable once nothing is in flight
-(issue #4111): that retry did not settle the snapshot it is held for.
+data plane still commits: a start elsewhere could hydrate before that upload
+publishes. A refused row whose retry was then left unanswered keeps its refusal,
+and stays releasable once nothing is in flight: that retry did not settle the
+snapshot it is held for.
 
-It touches only the database (PM ruling 3(a) on #3697) and sends the Worker no
-command. What it leaves behind:
+It touches only the database and sends the Worker no command. What it leaves
+behind:
 
 - The Worker keeps its scratch, so the progression since the last snapshot is
   lost once the server starts on another Worker, or once a write to its files
@@ -75,9 +72,7 @@ _LOG = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class ReleaseHeldServer:
-    """Release a server held by a refused final snapshot, or by one that keeps
-    meeting a session end, without it (#4055, #4007), or one awaiting its
-    hydrate that a refused stop holds (#4621, #4635).
+    """Release a held server without its final snapshot (see the module docstring).
 
     ``stop_convergence`` is the process-wide exclusion every stop convergence
     holds (``stop_convergence.py``), so the release refuses while one of them,
@@ -87,7 +82,7 @@ class ReleaseHeldServer:
     row awaiting its hydrate and forgets.
     ``store_generation`` reads the data plane's count of the uploads in flight,
     so the release refuses while one of the server from its Worker is still
-    being received or committed (issue #4478).
+    being received or committed.
     """
 
     uow: UnitOfWork
@@ -109,8 +104,8 @@ class ReleaseHeldServer:
         read and the release.
         """
 
-        # A server of another community is not found before the claim (issue
-        # #4077): the claim's 409 would say that it exists and is converging.
+        # A server of another community is not found before the claim: the claim's
+        # 409 would say that it exists and is converging.
         async with self.uow:
             found = await self.uow.servers.get_by_id(server_id)
         if found is None or found.community_id != community_id:
@@ -129,7 +124,7 @@ class ReleaseHeldServer:
                 # At rest under the stop intent, and held by a refusal or by
                 # session ends: the release reads the row that record was
                 # written on. A row awaiting its hydrate is held by a refused
-                # stop whose write failed too, as the stop holds it (#4635).
+                # stop whose write failed too, as the stop holds it.
                 refused = (
                     refusal is not None
                     or self.unannounced_refusals.held_awaiting_hydrate(server)
@@ -141,8 +136,8 @@ class ReleaseHeldServer:
                 ):
                     raise InvalidLifecycleTransitionError(str(server_id.value))
                 # A final snapshot that failed may still be committing its
-                # upload (issue #4004). Released under it, the server is open to
-                # a write the commit then loses to (issue #4478).
+                # upload. Released under it, the server is open to a write the
+                # commit then loses to.
                 if not await self.store_generation.uploads_settled(
                     community_id=community_id,
                     server_id=server_id,
@@ -150,23 +145,23 @@ class ReleaseHeldServer:
                     timeout=0,
                 ):
                     raise LifecycleTransitionConflictError(str(server_id.value))
-                # Guarded on the Worker and on the observed_at read above
-                # (issue #3766): a report since then leaves the row as it is.
+                # Guarded on the Worker and on the observed_at read above: a
+                # report since then leaves the row as it is.
                 released = await self.uow.servers.clear_stale_assignment(
                     server_id, worker_id, observed_at=server.observed_at
                 )
                 if not released:
                     raise LifecycleTransitionConflictError(str(server_id.value))
-                # The record of the hold ends with it (issue #4007).
+                # The record of the hold ends with it.
                 if held is not None and session_ended:
                     await self.uow.servers.clear_final_snapshot_failure(server_id, held)
                     server.final_snapshot_failure = None
                 await self.uow.commit()
         # Its frame clears the refusal, so no later refusal is owed one for a
-        # write whose COMMIT failed (issue #4152).
+        # write whose COMMIT failed.
         self.unannounced_refusals.forget(server_id)
         # The release wrote these, and nothing else but the record of the hold
-        # above (issues #4056, #4007).
+        # above.
         server.assigned_worker_id = None
         server.awaiting_hydrate = False
         server.final_snapshot_refusal = None

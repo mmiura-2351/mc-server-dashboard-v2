@@ -1,4 +1,4 @@
-"""The api suite's tmp root sits on a tmpfs when one has room (issue #3722).
+"""The api suite's tmp root sits on a tmpfs when one has room.
 
 The fs-backed storage tests fsync for real, and under host I/O load a single
 fsync on disk has blocked for over 120 s. ``pytest_configure`` therefore points

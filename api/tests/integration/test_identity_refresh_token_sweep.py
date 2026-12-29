@@ -1,4 +1,4 @@
-"""The ``refresh_token`` expiry sweep against PostgreSQL (issue #4829).
+"""The ``refresh_token`` expiry sweep against PostgreSQL.
 
 A token past its ``expires_at`` names no session on any endpoint, so the sweep
 deletes it and no answer changes. These pin its batches, a session whose listed
@@ -145,9 +145,9 @@ async def test_one_tick_deletes_every_expired_token_in_batches(
 async def test_a_session_keeps_its_listed_id_after_its_listed_token_is_swept(
     engine: AsyncEngine,
 ) -> None:
-    # Probes C1 and C2 of the plan: with a token row's id as the session id,
-    # sweeping the listed token made keep_session_id keep nothing and
-    # revoke-one miss. The id is the chain's, which the sweep leaves alone.
+    # The session id is the chain's, which the sweep leaves alone. Were it a token
+    # row's id, sweeping the listed token would make keep_session_id keep nothing and
+    # revoke-one miss.
     factory = create_session_factory(engine)
     user_id = await _seed_user(factory)
     tokens = FakeTokenService()

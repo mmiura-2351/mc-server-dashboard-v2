@@ -1,4 +1,4 @@
-"""Fleet-backed adapter for the servers :class:`DeletedServerReclaim` Port (#3679)."""
+"""Fleet-backed adapter for the servers :class:`DeletedServerReclaim` Port."""
 
 from __future__ import annotations
 

@@ -1,10 +1,9 @@
-"""Tests for hardening HTTP response headers (issue #635).
+"""Tests for hardening HTTP response headers.
 
-Verifies that the security-headers middleware stamps the expected headers on
-every response and emits HSTS only when the request arrives over HTTPS.
-``Cache-Control: no-store`` is not the middleware's to stamp (issue #2587): the
-routes that need it declare it themselves, and those pins live beside each
-route's own tests.
+The security-headers middleware stamps the expected headers on every response and
+emits HSTS only when the request arrives over HTTPS. ``Cache-Control: no-store`` is
+not the middleware's to stamp: the routes that need it declare it themselves, and
+those pins live beside each route's own tests.
 """
 
 from collections.abc import Iterator
@@ -24,9 +23,6 @@ def client(shared_app: FastAPI) -> Iterator[TestClient]:
     app.dependency_overrides.clear()
     with TestClient(app) as c:
         yield c
-
-
-# -- (a) Headers present on a normal API response --
 
 
 def test_csp_header_present(client: TestClient) -> None:
@@ -60,20 +56,16 @@ def test_permissions_policy_present(client: TestClient) -> None:
     assert "geolocation=()" in policy
 
 
-# -- (b) The middleware stamps no Cache-Control of its own --
-
-
 def test_cache_control_absent_on_generic_endpoint(client: TestClient) -> None:
-    # No route on this path declares a caching policy, and the middleware adds
-    # none: a blanket Cache-Control here would decide the policy for every route
-    # that has not stated one (issue #2587).
+    # No route on this path declares a caching policy, and a blanket Cache-Control from
+    # the middleware would decide the policy for every route that has not stated one.
     resp = client.get("/api/healthz")
     assert "cache-control" not in resp.headers
 
 
 @pytest.mark.parametrize("path", sorted(_DOCS_PATHS))
 def test_docs_path_names_a_live_route(shared_app: FastAPI, path: str) -> None:
-    """Every entry in the docs set is a path the app still routes (issue #2587).
+    """Every entry in the docs set is a path the app still routes.
 
     ``_DOCS_PATHS`` selects the relaxed CSP that allows the swagger init script
     by hash, and it is matched by exact path, so nothing in the routers signals
@@ -92,9 +84,6 @@ def test_docs_path_names_a_live_route(shared_app: FastAPI, path: str) -> None:
         f"{path} is in _DOCS_PATHS but no route declares it -- a renamed docs "
         "page is back under the strict CSP, which blocks its init script"
     )
-
-
-# -- (c) HSTS appears only when forwarded proto is HTTPS --
 
 
 def test_hsts_present_when_forwarded_proto_https(client: TestClient) -> None:

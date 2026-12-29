@@ -1,23 +1,18 @@
 """Async-SQLAlchemy adapter for the :class:`LoginAttemptStore` Port.
 
-Persists brute-force / lockout state in the ``login_attempt`` and
-``account_lockout`` tables (SECURITY.md Section 3). Each operation runs in its own
-short transaction from the session factory: attempt recording and lockout writes
-must survive a *failed* login, which deliberately does not commit the identity
-:class:`UnitOfWork`, so this store cannot share that transaction. The operations
-called inside :meth:`~SqlAlchemyLoginAttemptStore.serialized` share that block's
-transaction instead.
-
-``record_attempt`` and ``lock`` upsert/insert and commit; the counts are bounded
-``COUNT`` queries over the windowed indexes; ``prune_attempts`` is the bounded
-periodic delete that keeps the table from growing without bound.
+Persists the ``login_attempt`` and ``account_lockout`` tables (SECURITY.md
+Section 3). Each operation commits its own short transaction from the session
+factory: attempt records and lockouts must survive a *failed* login, which does
+not commit the identity :class:`UnitOfWork`. The operations called inside
+:meth:`~SqlAlchemyLoginAttemptStore.serialized` share that block's transaction
+instead.
 
 **Serialized blocks.** A block takes transaction-scoped advisory locks keyed on
-the IP, then on the username, before its first statement (issue #4534). No row
-can serve: an IP has none, and a username's lockout row may not exist yet.
-Every block takes the IP's lock before the username's and no other lock, so two
-blocks never wait for each other in a cycle; a key that collides with another
-advisory lock's only makes the two wait for each other.
+the IP, then on the username, before its first statement. No row can serve: an IP
+has none, and a username's lockout row may not exist yet. Every block takes the
+IP's lock before the username's and no other lock, so two blocks never wait for
+each other in a cycle; a key that collides with another advisory lock's only
+makes one wait for the other.
 """
 
 from __future__ import annotations
@@ -41,12 +36,9 @@ from mc_server_dashboard_api.identity.domain.login_attempt_store import (
 )
 from mc_server_dashboard_api.identity.domain.value_objects import Username
 
-# Marker stored in ``login_attempt.failure_reason`` on a registration row so its
-# per-IP count is isolated from the login per-username/per-IP *failure* counts
-# (issue #362). Registration rows carry ``success=True`` so they are invisible to
-# ``count_*_failures`` (which filter ``success=False``); this marker is the extra
-# discriminator ``count_ip_registrations`` selects on. An adapter-private storage
-# detail of how the shared table is reused.
+# Stored in ``login_attempt.failure_reason`` to mark a registration row.
+# ``count_ip_registrations`` selects on it; the login failure counts skip the row
+# because it carries ``success=True``.
 _REGISTRATION_REASON = "registration"
 _LOCK_NAMESPACE = "mcsd:login-attempts"
 
@@ -74,7 +66,7 @@ class SqlAlchemyLoginAttemptStore(LoginAttemptStore):
 
     async def username_key(self, username: Username) -> str:
         # PostgreSQL's lower(), the fold of the account lookup and of the
-        # uq_user_username_lower index: Python has no copy of its table (#4759).
+        # uq_user_username_lower index: Python has no copy of its table.
         async with self._transaction() as session:
             key = await session.scalar(select(func.lower(username.value)))
         return str(key)
@@ -160,10 +152,8 @@ class SqlAlchemyLoginAttemptStore(LoginAttemptStore):
             return (await session.execute(stmt)).scalar_one()
 
     async def record_registration(self, *, ip: str, at: dt.datetime) -> None:
-        # Stored with ``success=True`` (not a login failure) and the registration
-        # marker so it never feeds the login failure counts (issue #362). The
-        # ``username`` column is non-nullable, so the empty string stands in -- a
-        # registration row keys on ``ip`` alone.
+        # ``username`` is not nullable, so the empty string stands in: a
+        # registration row is counted by ``ip`` alone.
         async with self._transaction() as session:
             session.add(
                 LoginAttemptModel(

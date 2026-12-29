@@ -1,10 +1,11 @@
-"""Endpoint tests for the real-time events WebSocket (Section 6.13, FR-MON-1..4).
+"""Endpoint tests for the real-time events WebSocket (REQUIREMENTS.md Section 6.13,
+FR-MON-1..4).
 
 Exercised in-process via FastAPI's TestClient with the auth/authorization Ports,
 the server-ownership lookup, and the real-time bus faked (NFR-TEST-1, no DB / no
 gRPC). Verifies the WebSocket handshake honours the two-layer gate *before* the
-upgrade (Layer-1 no-existence-signal posture preserved), that frames flow for all
-three streams, that ``?streams=`` filters, that a slow consumer gets a gap frame,
+upgrade (Layer-1 no-existence-signal posture preserved), that frames flow, that
+``?streams=`` filters, that a slow consumer gets a gap frame,
 and that a client disconnect cleans up its subscription (no leak).
 """
 
@@ -132,8 +133,7 @@ class _FakeReadServer:
     its working-set condition, ``retention`` as its backup retention policy
     ``creation_incomplete`` as whether its creation has yet to finish and
     ``torn`` as the Worker that holds its working set torn, which the
-    on-subscribe snapshot frame carries (#1795, #3428, #3818, #3281, #4054,
-    #900, #4169, #4068, #3204).
+    on-subscribe snapshot frame carries.
     """
 
     def __init__(
@@ -182,7 +182,7 @@ class _FakeReadServer:
 
 
 class _Account:
-    """The account behind a socket, as each re-authentication finds it (#3227).
+    """The account behind a socket, as each re-authentication finds it.
 
     Stands in for the per-request user load REST performs: ``None`` once the
     account is deactivated, else the account's current row.
@@ -253,16 +253,13 @@ def _url(
 
 
 def _skip_snapshot(ws: object) -> None:
-    """Consume the status snapshot every STATUS subscription opens with (#1795).
+    """Consume the status snapshot every STATUS subscription opens with.
 
     The snapshot is sent only after the subscription is registered, so receiving
     it is also the barrier after which a publish is guaranteed to be delivered.
     """
 
     assert ws.receive_json()["stream"] == "snapshot"  # type: ignore[attr-defined]
-
-
-# --- auth / authorization before the upgrade -------------------------------
 
 
 def _assert_rejected(app: object, code: int) -> None:
@@ -289,9 +286,6 @@ def test_member_without_permission_is_closed() -> None:
 
 def test_cross_community_server_gets_same_404_as_unknown() -> None:
     _assert_rejected(_app(member=True, allow=True, found=False), 4404)
-
-
-# --- end-to-end frame flow -------------------------------------------------
 
 
 def test_status_event_is_delivered_as_a_frame() -> None:
@@ -398,7 +392,7 @@ def test_notification_stream_is_subscribable_and_delivered() -> None:
 
 def test_slow_consumer_receives_a_gap_frame_then_a_fresh_snapshot() -> None:
     # The dropped status frames are never replayed, so the gap is followed by a
-    # fresh snapshot (#1795), which supersedes the retained status frames.
+    # fresh snapshot, which supersedes the retained status frames.
     bus = InProcessRealTimeEvents(max_queue=1)
     community, server = uuid.uuid4(), uuid.uuid4()
     read_server = _FakeReadServer(found=True, state=ObservedState.STARTING)
@@ -512,7 +506,7 @@ def test_buffered_metrics_older_than_the_post_gap_snapshot_are_discarded() -> No
     The burst overflows, so its ``stopping`` is dropped and the post-gap
     snapshot reads ``stopped``. The sample, taken while the server still ran,
     was buffered before that read: delivered after the snapshot, it would
-    show the stopped server's last running numbers (#4808). The log line is
+    show the stopped server's last running numbers. The log line is
     no state the snapshot sets, so it is still delivered.
     """
 
@@ -611,9 +605,6 @@ def test_gap_on_a_stream_without_status_sends_no_snapshot() -> None:
     assert second["payload"] == {"line": "2"}
 
 
-# --- status snapshot on subscribe (#1795) ----------------------------------
-
-
 def _await_subscribers(bus: InProcessRealTimeEvents, server: str, count: int) -> None:
     for _ in range(100):
         if bus.subscriber_count(server) == count:
@@ -623,10 +614,10 @@ def _await_subscribers(bus: InProcessRealTimeEvents, server: str, count: int) ->
 
 
 def test_status_subscription_opens_with_a_snapshot_of_the_states_and_worker() -> None:
-    # The desired state (#3428), the assigned Worker (#3818), the last crash
-    # (#3281), the final-snapshot refusal (#4054), the working-set condition
-    # (#900), the backup retention policy (#4169) and whether the creation has
-    # yet to finish (#4068) ride the snapshot beside the observed state, so a
+    # The desired state, the assigned Worker, the last crash,
+    # the final-snapshot refusal, the working-set condition,
+    # the backup retention policy and whether the creation has
+    # yet to finish ride the snapshot beside the observed state, so a
     # client that missed an intent change, a release, the crash's own frame,
     # the refusal's, the condition's, the policy's or the creation's end
     # converges on it too.
@@ -779,9 +770,6 @@ def test_server_deleted_before_the_snapshot_read_closes_4404() -> None:
     _await_subscribers(bus, str(server), 0)
 
 
-# --- frame ts carries the worker's emitted_at -----------------------------
-
-
 def test_frame_ts_uses_worker_emitted_at() -> None:
     bus = InProcessRealTimeEvents()
     community, server = uuid.uuid4(), uuid.uuid4()
@@ -801,7 +789,7 @@ def test_frame_ts_uses_worker_emitted_at() -> None:
             ),
         )
         frame = ws.receive_json()
-    # The wire frame ``ts`` is the canonical RFC 3339 ``Z`` form (#674), not the
+    # The wire frame ``ts`` is the canonical RFC 3339 ``Z`` form, not the
     # ``+00:00`` offset that ``datetime.isoformat()`` would emit for UTC.
     assert frame["ts"] == "2026-06-03T12:00:00Z"
 
@@ -829,15 +817,11 @@ def test_frame_ts_falls_back_to_receive_time_when_unset() -> None:
     assert before <= ts <= after
 
 
-# --- frame encoding: exact wire bytes, shared across subscribers (#1701) ---
-
-
 def test_frame_wire_text_is_the_exact_compact_json() -> None:
     """Pins the wire bytes: key order, compact separators, unescaped non-ASCII.
 
-    The frame used to be serialized by Starlette's ``send_json``
-    (``json.dumps(..., separators=(",", ":"), ensure_ascii=False)``); encoding
-    once per event must keep the bytes identical for existing clients.
+    The bytes are those of Starlette's ``send_json`` (``json.dumps(..., separators=(",",
+    ":"), ensure_ascii=False)``).
     """
 
     bus = InProcessRealTimeEvents()
@@ -867,7 +851,7 @@ def test_frame_wire_text_is_the_exact_compact_json() -> None:
 def test_frame_is_encoded_once_for_many_subscribers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """One event fanned out to N subscribers builds its frame once (#1701)."""
+    """One event fanned out to N subscribers builds its frame once."""
 
     from mc_server_dashboard_api.fleet.api import events as events_module
 
@@ -927,9 +911,6 @@ def test_gap_marker_frame_is_never_cached() -> None:
     assert calls == 2
 
 
-# --- streams parameter: omitted=all, present-but-invalid=rejected ----------
-
-
 def test_unknown_stream_token_is_rejected_before_accept() -> None:
     bus = InProcessRealTimeEvents()
     app = _app(bus=bus)
@@ -966,9 +947,6 @@ def test_omitted_streams_subscribes_to_all() -> None:
             )
         delivered = {ws.receive_json()["stream"] for _ in range(4)}
     assert delivered == {"status", "log", "metrics", "notification"}
-
-
-# --- mid-stream revocation -------------------------------------------------
 
 
 class _FlippableChecker(PermissionChecker):
@@ -1035,10 +1013,8 @@ def test_mid_stream_revocation_closes_despite_busy_stream(
 ) -> None:
     """A revoked member on a busy stream is disconnected within the re-authz interval.
 
-    Pre-fix: the fresh timeout resets on every delivered frame, so reauthorize()
-    never runs and the revoked member keeps receiving indefinitely.
-    Post-fix: the wall-clock deadline elapses regardless of frame traffic and the
-    gate re-runs, closing the socket with 4403.
+    The wall-clock deadline elapses regardless of frame traffic, so the gate re-runs and
+    closes the socket with 4403.
     """
 
     from mc_server_dashboard_api.fleet.api import events as events_module
@@ -1066,8 +1042,8 @@ def test_mid_stream_revocation_closes_despite_busy_stream(
             _skip_snapshot(ws)
             # Revoke immediately — the stream will stay busy the whole time.
             checker.revoke()
-            # Pump frames faster than the re-authz interval so the old code's
-            # timeout would reset on every iteration. The client reads each frame
+            # Pump frames faster than the re-authz interval, so a timeout that restarts
+            # on each frame would never fire. The client reads each frame
             # so the server loop progresses without send-buffer back-pressure.
             for i in range(30):
                 publish_on_app_loop(
@@ -1088,7 +1064,7 @@ def test_mid_stream_revocation_closes_despite_busy_stream(
 def test_deactivated_user_is_closed_4401_at_the_next_reauthorization(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A deactivated account loses its open socket like its next REST call (#3227)."""
+    """A deactivated account loses its open socket like its next REST call."""
 
     from mc_server_dashboard_api.fleet.api import events as events_module
 
@@ -1149,9 +1125,6 @@ def test_reauthorization_gates_on_the_users_current_admin_flag(
             account.user = dataclasses.replace(admin, is_platform_admin=False)
             ws.receive_json()
     assert exc.value.code == 4403
-
-
-# --- session lifetime tied to the access token (#1862) ---------------------
 
 
 def test_socket_closes_4419_when_the_access_token_expires(
@@ -1262,8 +1235,8 @@ def test_disconnect_cleans_up_subscription() -> None:
 def test_disconnect_on_quiet_topic_releases_subscription() -> None:
     """A client that vanishes from a topic with NO traffic is still cleaned up.
 
-    The TestClient context exit *cancels* the handler task outright, which would
-    run the cleanup regardless of the bug (#1695). So the disconnect is sent
+    The TestClient context exit *cancels* the handler task outright, which would run the
+    cleanup whether or not the relay reads the socket. So the disconnect is sent
     while the session is still alive: exactly as under uvicorn, the handler can
     only notice it by reading the socket — nothing else ever wakes it on a topic
     that never publishes.
@@ -1286,7 +1259,7 @@ def test_disconnect_on_quiet_topic_releases_subscription() -> None:
 def test_no_reauthz_queries_after_disconnect_on_quiet_topic(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A disconnected client's handler stops re-running the authz gate (#1695)."""
+    """A disconnected client's handler stops re-running the authz gate."""
 
     from mc_server_dashboard_api.fleet.api import events as events_module
 
@@ -1334,7 +1307,7 @@ def test_no_reauthz_queries_after_disconnect_on_quiet_topic(
 
 
 def test_client_sent_data_is_ignored_and_delivery_continues() -> None:
-    """The socket is send-only: client frames are read and discarded (#1695)."""
+    """The socket is send-only: client frames are read and discarded."""
 
     bus = InProcessRealTimeEvents()
     community, server = uuid.uuid4(), uuid.uuid4()
@@ -1410,7 +1383,7 @@ async def test_client_gone_during_the_snapshot_read_ends_the_relay_quietly(
 
 
 async def test_client_gone_during_work_cancelled_by_expiry_ends_quietly() -> None:
-    """Expiry cancels work after the client left: no close is sent (#1862).
+    """Expiry cancels work after the client left: no close is sent.
 
     The 4419 close is skipped once the disconnect has been consumed, so the
     expiry's cancellation adds no send-after-disconnect path.
@@ -1511,7 +1484,7 @@ async def _relay_with_slow_close(
 async def test_expiry_during_a_pending_4404_close_neither_cancels_nor_repeats_it() -> (
     None
 ):
-    """A 4404 close already under way completes; no 4419 follows it (#1862)."""
+    """A 4404 close already under way completes; no 4419 follows it."""
 
     async def _gone() -> str | None:
         return None  # the server was deleted: the relay closes 4404
@@ -1593,9 +1566,6 @@ async def test_cancellation_while_parked_leaves_no_orphan_tasks() -> None:
     assert {t for t in asyncio.all_tasks() if t is not current} == set()
 
 
-# --- transient database failures (#3313) -----------------------------------
-
-
 def _assert_one_line(caplog: pytest.LogCaptureFixture) -> None:
     """The failure was logged once, as a WARNING without a traceback."""
 
@@ -1660,7 +1630,7 @@ class _FullDatabaseVisibility(MembershipVisibility):
 def test_handshake_against_a_full_database_refuses_1013(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A full server refuses the connect: an outage too, not a bug (#3995)."""
+    """A full server refuses the connect: an outage too, not a bug."""
 
     app = _app()
     app.dependency_overrides[get_membership_visibility] = _FullDatabaseVisibility  # type: ignore[attr-defined]
@@ -1765,9 +1735,6 @@ async def test_a_reauthorization_bug_is_not_masked_as_transient(
         await _relay_reauthorizing(_bug)
 
 
-# --- bounded handshake, snapshot and stuck reads (#3426) -------------------
-
-
 async def _no_answer(*_args: object, **_kwargs: object) -> NoReturn:
     """A read waiting on a frozen database: no answer within the bound under test."""
 
@@ -1820,9 +1787,6 @@ def test_handshake_authorization_with_no_answer_refuses_1013(
     with caplog.at_level(logging.WARNING):
         _assert_rejected(app, 1013)
     _assert_one_line(caplog)
-
-
-# --- one deadline for the whole handshake (#3440) ---------------------------
 
 
 class _SlowVisibility(MembershipVisibility):

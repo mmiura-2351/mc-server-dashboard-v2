@@ -1,11 +1,10 @@
-"""Periodic deletion of expired ``refresh_token`` rows (issue #4829).
+"""Periodic deletion of expired ``refresh_token`` rows.
 
 Every refresh inserts a row and only revokes the one it replaces, so without a
 sweep the table grows by a row per refresh for as long as the deployment runs.
 A token past its ``expires_at`` names no session on any endpoint (see
 :meth:`RefreshTokenRepository.delete_expired`), so deleting it changes no
-answer. The edge runs :meth:`SweepRefreshTokens.tick` on a fixed cadence as a
-lifespan task (the established loop pattern).
+answer.
 """
 
 from __future__ import annotations

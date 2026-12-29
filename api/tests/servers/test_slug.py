@@ -1,13 +1,4 @@
-"""Tests for server slug: generation, validation, create, rename (#955, #981).
-
-Covers:
-- Charset and length rules (:func:`validate_slug`).
-- Reserved-word rejection.
-- Generation: correct format (6-char [a-z0-9]), collision retry, reserved-word retry.
-- :class:`SlugExhaustedError` when all retries taken.
-- :class:`CreateServer` auto-assigns a 6-char slug; explicit slug at create.
-- :class:`UpdateServer` slug rename: happy path, 422 invalid, 409 taken, permission.
-"""
+"""Tests for server slug: generation, validation, create, rename."""
 
 from __future__ import annotations
 
@@ -57,13 +48,7 @@ _COMMUNITY = CommunityId(uuid.uuid4())
 _PORTS = PortRange(start=25565, end=25664)
 _NOW = dt.datetime(2026, 6, 12, 12, 0, tzinfo=dt.timezone.utc)
 
-# 6-char lowercase-alphanumeric pattern (issue #981).
 _SLUG_PATTERN = re.compile(r"^[a-z0-9]{6}$")
-
-
-# ---------------------------------------------------------------------------
-# validate_slug
-# ---------------------------------------------------------------------------
 
 
 def test_validate_slug_accepts_valid_dns_label() -> None:
@@ -122,11 +107,6 @@ def test_validate_slug_reserved_list_is_not_empty() -> None:
     assert "www" in _RESERVED
 
 
-# ---------------------------------------------------------------------------
-# generate_slug (issue #981: 6-char [a-z0-9])
-# ---------------------------------------------------------------------------
-
-
 def test_generate_slug_has_correct_length() -> None:
     slug = generate_slug(taken=set())
     assert len(slug) == _SLUG_LENGTH
@@ -138,7 +118,6 @@ def test_generate_slug_matches_6char_alphanumeric_pattern() -> None:
 
 
 def test_generate_slug_uses_only_allowed_charset() -> None:
-    """Every character must be from [a-z0-9]."""
     for _ in range(50):
         slug = generate_slug(taken=set())
         for ch in slug:
@@ -162,8 +141,8 @@ def test_generate_slug_retries_on_collision() -> None:
 
     def _fixed_choice(seq: str) -> str:
         call_num = len(calls)
-        # First 6 calls (first candidate): return 'a'
-        # Next 6 calls (second candidate): return 'a' except the last which returns 'b'
+        # The first six calls (first candidate) return 'a'; the second candidate ends in
+        # 'b'.
         if call_num < _SLUG_LENGTH:
             ch = "a"
         elif call_num < _SLUG_LENGTH * 2 - 1:
@@ -182,21 +161,15 @@ def test_generate_slug_retries_on_collision() -> None:
 
 
 def test_generate_slug_retries_on_reserved_word() -> None:
-    """A generated candidate that is a reserved word is retried."""
-    # Pick a reserved word that is exactly 6 chars (e.g. "admin" is 5, "ftp" is 3,
-    # "relay" is 5, "smtp" is 4, "imap" is 4, "vpn" is 3, "pop" is 3, "ssh" is 3,
-    # "ns1"/"ns2" are 3, "mc" is 2, "ftp" is 3, "api" is 3, "www" is 3,
-    # "mail" is 4, "gateway" is 7, "admin" is 5).
-    # None of the reserved words are exactly 6 chars, so any 6-char generated
-    # candidate will pass validate_slug. But we can verify the invariant by
-    # testing that generate_slug calls validate_slug on generated values.
-    # Instead, test by confirming a pre-validated slug is not a reserved word.
+    """A generated slug is not a reserved word.
+
+    No reserved word has a generated slug's length, so this does not reach the retry.
+    """
     slug = generate_slug(taken=set())
     assert slug not in _RESERVED
 
 
 def test_generate_slug_raises_when_all_attempts_taken() -> None:
-    """SlugExhaustedError when every generated candidate is taken."""
     fixed = "aaaaaa"
 
     def _always_a(seq: str) -> str:
@@ -208,15 +181,9 @@ def test_generate_slug_raises_when_all_attempts_taken() -> None:
 
 
 def test_generate_slug_result_passes_validation() -> None:
-    """Any generated slug must be valid per validate_slug."""
     for _ in range(50):
         slug = generate_slug(taken=set())
         validate_slug(slug)
-
-
-# ---------------------------------------------------------------------------
-# CreateServer auto-assigns a 6-char slug; user-settable at creation (#981)
-# ---------------------------------------------------------------------------
 
 
 def _make_create_use_case() -> CreateServer:
@@ -243,7 +210,7 @@ async def test_create_server_assigns_slug() -> None:
     assert _SLUG_PATTERN.match(server.slug), (
         f"expected 6-char slug, got {server.slug!r}"
     )
-    validate_slug(server.slug)  # must be a valid DNS label
+    validate_slug(server.slug)
 
 
 async def test_create_server_auto_slug_is_6_chars() -> None:
@@ -260,7 +227,6 @@ async def test_create_server_auto_slug_is_6_chars() -> None:
 
 
 async def test_create_server_slug_is_unique_across_creates() -> None:
-    """Two creates in the same UoW (shared repo) get different slugs."""
     uow = FakeUnitOfWork()
     use_case = CreateServer(
         uow=uow,
@@ -289,7 +255,6 @@ async def test_create_server_slug_is_unique_across_creates() -> None:
 
 
 async def test_create_server_explicit_valid_slug_is_used() -> None:
-    """An explicit valid slug at create time is used as-is."""
     use_case = _make_create_use_case()
     server = await use_case(
         community_id=_COMMUNITY,
@@ -304,7 +269,6 @@ async def test_create_server_explicit_valid_slug_is_used() -> None:
 
 
 async def test_create_server_explicit_slug_invalid_raises_invalid_slug_error() -> None:
-    """An invalid explicit slug at create time raises InvalidSlugError (-> 422)."""
     use_case = _make_create_use_case()
     with pytest.raises(InvalidSlugError):
         await use_case(
@@ -319,7 +283,6 @@ async def test_create_server_explicit_slug_invalid_raises_invalid_slug_error() -
 
 
 async def test_create_server_explicit_slug_reserved_raises_invalid_slug_error() -> None:
-    """A reserved slug at create time raises InvalidSlugError (-> 422)."""
     use_case = _make_create_use_case()
     with pytest.raises(InvalidSlugError):
         await use_case(
@@ -334,9 +297,7 @@ async def test_create_server_explicit_slug_reserved_raises_invalid_slug_error() 
 
 
 async def test_create_server_explicit_slug_taken_raises_slug_already_taken() -> None:
-    """A slug already taken by another server raises SlugAlreadyTakenError (-> 409)."""
     uow = FakeUnitOfWork()
-    # First server occupies the slug.
     use_case = CreateServer(
         uow=uow,
         clock=FakeClock(_NOW),
@@ -353,7 +314,6 @@ async def test_create_server_explicit_slug_taken_raises_slug_already_taken() -> 
         config={},
         slug="taken1",
     )
-    # Second create requests the same slug.
     with pytest.raises(SlugAlreadyTakenError):
         await use_case(
             community_id=_COMMUNITY,
@@ -367,7 +327,7 @@ async def test_create_server_explicit_slug_taken_raises_slug_already_taken() -> 
 
 
 async def test_create_server_blank_slug_generates_random() -> None:
-    """A blank string slug at create time is treated as omitted (generate random)."""
+    """A blank slug at create time is treated as omitted."""
     use_case = _make_create_use_case()
     server = await use_case(
         community_id=_COMMUNITY,
@@ -378,13 +338,11 @@ async def test_create_server_blank_slug_generates_random() -> None:
         config={},
         slug="",
     )
-    # Should be auto-generated (not blank)
     assert server.slug
     assert len(server.slug) > 0
 
 
 async def test_create_server_none_slug_generates_random() -> None:
-    """No slug at create time generates a random one."""
     use_case = _make_create_use_case()
     server = await use_case(
         community_id=_COMMUNITY,
@@ -397,11 +355,6 @@ async def test_create_server_none_slug_generates_random() -> None:
     )
     assert server.slug
     assert _SLUG_PATTERN.match(server.slug)
-
-
-# ---------------------------------------------------------------------------
-# UpdateServer slug rename
-# ---------------------------------------------------------------------------
 
 
 def _server(
@@ -463,7 +416,6 @@ async def test_rename_slug_happy_path() -> None:
 
 
 async def test_rename_slug_same_slug_is_noop() -> None:
-    """Renaming a slug to its current value is not a conflict."""
     server = _server(slug="amber-falcon-42")
     repo = FakeServerRepository()
     repo.seed(server)
@@ -542,8 +494,8 @@ async def test_rename_slug_requires_server_update_permission() -> None:
 
 
 async def test_rename_slug_allowed_while_running() -> None:
-    """Slug rename does not require the server to be at rest (routing is consulted
-    only at join time; renaming while running is safe — RELAY.md Section 3)."""
+    """The slug routes joins, and is looked up at join time, so a rename does not
+    require the server to be at rest (docs/app/RELAY.md Section 3)."""
     server = _server(
         desired=DesiredState.RUNNING,
         observed=ObservedState.RUNNING,

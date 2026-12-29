@@ -1,11 +1,9 @@
-"""Port: report a committed server delete to the Workers (issue #3679).
+"""Port: report a committed server delete to the Workers.
 
-A Worker learned that a server it holds scratch for was deleted only when it next
-registered (``RegisterAck.unknown_held_server_ids``), so one that stayed connected
-kept the deleted server's leftover container and scratch indefinitely. The delete
-now reports itself through this Port, and the Workers reclaim at once. The
-registration-time reclaim stays the backstop for a Worker the report does not
-reach.
+A connected Worker that holds the deleted server's leftover container or scratch
+reclaims it at once. The registration-time reclaim
+(``RegisterAck.unknown_held_server_ids``) is the backstop for a Worker the report does
+not reach.
 """
 
 from __future__ import annotations

@@ -1,10 +1,9 @@
 """No API-side write to a server's working set gates on ``is_at_rest()`` alone.
 
 A stop keeps its Worker assigned until the final snapshot settles, and that
-snapshot publishes over the store (the #1703 exemption lets the assigned Worker
+snapshot publishes over the store (the publish guard lets the assigned Worker
 through). So a server at rest is not yet safe to write: an at-rest write made
-while the row is still assigned is overwritten (issue #3998, after #1704 and
-#3272 fixed the same invariant door by door). Every at-rest write door gates on
+while the row is still assigned would be overwritten. Every at-rest write door gates on
 ``Server.is_quiescent()``, at rest AND unassigned, instead.
 
 This scan keeps the next door from regressing: any reference to ``is_at_rest``
@@ -18,8 +17,8 @@ its reason.
 The scan sees references, by attribute or by name as a string (``getattr``,
 ``operator.methodcaller``). A door that compares ``desired_state`` and
 ``observed_state`` itself, or that has no state gate at all, is outside it, and
-so is a write added to a read it allows. The write-site scan below covers those
-(issue #4047): it starts from the writes rather than from the predicate.
+so is a write added to a read it allows. The write-site scan below covers those:
+it starts from the writes rather than from the predicate.
 
 The write-site scan is syntactic too, and these pass it:
 
@@ -194,8 +193,6 @@ def test_is_at_rest_is_referenced_only_where_it_is_allowed() -> None:
     assert not stale, "Allowed uses no longer found:\n" + "\n".join(sorted(stale))
 
 
-# --- Write sites (issue #4047) ----------------------------------------------
-#
 # Every reference in ``src`` to a method that changes a server's working set
 # sits in a function that calls ``is_quiescent()`` or ``not_quiescent_error()``,
 # or is on the allowlist below. A write is any attribute named for one of the

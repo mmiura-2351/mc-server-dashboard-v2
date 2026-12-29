@@ -16,10 +16,10 @@ import (
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/scratchformat"
 )
 
-// referencePackTar is the path-based snapshot walk as it stood before issue #3334
-// (lstat, then ReadDir / Open by path), retained here — in the test only — as the
-// definition of the archive format. The descriptor-relative walk that replaced it
-// must produce the same bytes for a working set nobody is changing.
+// referencePackTar is a path-based snapshot walk (lstat, then ReadDir / Open by
+// path), kept in the test only as the definition of the archive format. The
+// descriptor-relative walk must produce the same bytes for a working set nobody
+// is changing.
 func referencePackTar(srcDir string, w io.Writer) error {
 	root, err := filepath.Abs(srcDir)
 	if err != nil {
@@ -190,7 +190,7 @@ func representativeWorkingSet(t *testing.T) string {
 }
 
 // The archive of a working set nobody is changing is byte-for-byte what the
-// path-based walk produced: same members in the same order, same headers.
+// path-based walk produces: same members in the same order, same headers.
 func TestPackOfAQuiescentWorkingSetIsByteIdenticalToThePathBasedWalk(t *testing.T) {
 	root := representativeWorkingSet(t)
 

@@ -1,4 +1,4 @@
-"""HTTP edge for Modrinth catalog integration (issue #1151).
+"""HTTP edge for Modrinth catalog integration.
 
 Routes live under ``/communities/{community_id}/servers/{server_id}/catalog``
 and are per-resource gated (``resource_type='server'``,
@@ -68,6 +68,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerNotFoundError,
     ServerPartlyDeletedError,
     UnsupportedPluginServerTypeError,
+    WorkingSetSeedFailedError,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, ServerId
 
@@ -75,14 +76,11 @@ router = APIRouter(route_class=RequestBodyLimitRoute)
 
 _SERVER_RESOURCE_TYPE = "server"
 
-# The modpack routes cap their query with this too (issue #5089).
+# The modpack routes cap their query with this too.
 # Longer than any search a person types. Even with every character
 # percent-encoded to 12, the search URL stays near 3 KiB, far below the 64 KiB
 # past which the HTTP client refuses a URL.
 MAX_QUERY_CHARS = 256
-
-
-# -- Pydantic response models --
 
 
 class CatalogSearchResultResponse(BaseModel):
@@ -211,13 +209,10 @@ class CatalogProjectDetailResponse(BaseModel):
 
 
 class CatalogInstallRequest(BaseModel):
-    # The project id goes into Modrinth's URL (issue #5089). The version id is
+    # The project id goes into Modrinth's URL. The version id is
     # only matched against the project's versions, so it needs no cap.
     project_id: str = Field(min_length=1, max_length=MAX_PROJECT_ID_CHARS)
     version_id: str
-
-
-# -- Routes --
 
 
 @router.get(
@@ -338,6 +333,10 @@ async def install_from_catalog(
     """Install a plugin/mod from the Modrinth catalog (plugin:manage).
 
     A ``project_id`` over 64 characters is a 422 before Modrinth is asked.
+
+    The steps an interrupted backup restore or plugin change left are finished first.
+    When they cannot be, the answer is 503 ``seed_failed``, or 503
+    ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
     """
 
     try:
@@ -360,25 +359,25 @@ async def install_from_catalog(
         raise _bad_gateway("checksum_mismatch") from exc
     except InvalidFilePathError as exc:
         # A catalog file name the upload rule refuses even sanitized keeps its
-        # own reason (issue #3957), and a path the store refuses keeps the
-        # store's, the install taken back by then (issue #4001).
+        # own reason, and a path the store refuses keeps the
+        # store's, the install taken back by then.
         raise _unprocessable(exc.reason) from exc
     except FileTooLargeError as exc:
         raise _too_large() from exc
     except PluginAlreadyExistsError as exc:
         raise _conflict("plugin_already_exists") from exc
     except FileAlreadyExistsError as exc:
-        # The server's content directory is a regular file (issue #4233), or
-        # something that is not the jar has its name (issue #4684): the files
+        # The server's content directory is a regular file, or
+        # something that is not the jar has its name: the files
         # routes' answer to the same conflict.
         raise _conflict("destination_exists") from exc
     except PortRangeExhaustedError as exc:
-        # A Geyser install found no free port in the Bedrock UDP window (issue
-        # #1541): transient capacity, like game-port exhaustion at create.
+        # A Geyser install found no free port in the Bedrock UDP window:
+        # transient capacity, like game-port exhaustion at create.
         raise _service_unavailable("bedrock_port_range_exhausted") from exc
     except PortAlreadyTakenError as exc:
         # The UNIQUE(bedrock_port) backstop fired on a concurrent allocation
-        # racer (issue #1541), translated by the adapter; a retry re-picks a
+        # racer, translated by the adapter; a retry re-picks a
         # free port.
         raise _conflict("bedrock_port_taken") from exc
     except ServerFilesUnsettledError as exc:
@@ -391,7 +390,7 @@ async def install_from_catalog(
         raise _conflict("server_unsettled") from exc
     except ServerAssignedError as exc:
         # At rest, but a stop still holds its Worker for the final snapshot,
-        # which would publish over the install (issue #3998).
+        # which would publish over the install.
         await _record_failure(
             recorder,
             authorized,
@@ -407,6 +406,9 @@ async def install_from_catalog(
             server_id,
         )
         raise _conflict("deletion_incomplete") from exc
+    except WorkingSetSeedFailedError as exc:
+        # The steps an interrupted restore or plugin change left could not be run.
+        raise _service_unavailable("seed_failed") from exc
     except ServerBusyError as exc:
         await _record_failure(
             recorder,
@@ -429,10 +431,10 @@ async def install_from_catalog(
         ServerFileStorageUnavailableError,
     ) as exc:
         # Resolving the jar reaches the cache before the plugin row is committed,
-        # and the cache is content-addressed, so a retry starts clean (issue
-        # #3233). An outage on the working-set write after the commit reaches
-        # here only once the use case has taken the row back out (issues #4001,
-        # #4231), so a retry installs anew (#3317).
+        # and the cache is content-addressed, so a retry starts clean.
+        # An outage on the working-set write after the commit reaches
+        # here only once the use case has taken the row back out,
+        # so a retry installs anew.
         raise _service_unavailable("storage_unavailable") from exc
     await recorder.record(
         AuditEvent(
@@ -447,9 +449,6 @@ async def install_from_catalog(
     return PluginResponse.from_plugin(plugin)
 
 
-# -- helpers --
-
-
 async def _record_failure(
     recorder: AuditRecorder,
     authorized: AuthUser,
@@ -459,7 +458,7 @@ async def _record_failure(
     outcome: Outcome = Outcome.DENIED,
 ) -> None:
     # A refusal (server unsettled or busy) is DENIED; a lifecycle lock lost
-    # before the write it guards (issue #3927) is an ERROR.
+    # before the write it guards is an ERROR.
     await recorder.record(
         AuditEvent(
             operation=ops.PLUGIN_INSTALL,

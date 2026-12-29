@@ -1,4 +1,4 @@
-"""The OpenAPI declaration of a response whose body is raw bytes (issue #4757).
+"""The OpenAPI declaration of a response whose body is raw bytes.
 
 A download route returns its own streaming response, so FastAPI does not learn
 the media type from it. It documents the route's default class instead,

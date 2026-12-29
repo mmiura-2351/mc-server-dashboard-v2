@@ -4,7 +4,7 @@
 and one whose ``player_ip`` the driver refuses, both pinned on a real database in
 ``tests/integration/test_game_session_repositories.py``, so the relay keeps
 advancing past them. A database error that is neither, such as a lost
-connection, propagates, so the relay's at-least-once retry runs (issue #957).
+connection, propagates, so the relay's at-least-once retry runs.
 Here the session raises the error SQLAlchemy over asyncpg raises
 (``tests/core/fakes.py``), no database needed.
 """

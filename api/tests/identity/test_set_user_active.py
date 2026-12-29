@@ -1,9 +1,4 @@
-"""Unit tests for the SetUserActive use case (admin deactivate / reactivate, #278).
-
-Drives the use case against in-memory fakes (TESTING.md Section 4). Verifies the
-deactivate refusals (self, last active admin), token revocation on deactivate,
-and the reactivate happy path.
-"""
+"""Unit tests for the SetUserActive use case (admin deactivate / reactivate)."""
 
 from __future__ import annotations
 
@@ -110,8 +105,8 @@ async def test_deactivate_admin_allowed_when_other_active_admin_remains() -> Non
 
 
 async def test_deactivate_admin_locks_active_admins() -> None:
-    # Deactivating an active admin reduces the set, so the FOR UPDATE lock is
-    # taken to serialize concurrent last-two-admin deactivations (#260).
+    # Deactivating an active admin reduces the set, so the lock is
+    # taken to serialize concurrent last-two-admin deactivations.
     actor = make_user(username="actor", is_platform_admin=True)
     target = make_user(username="t", email="t@example.com", is_platform_admin=True)
     keep = make_user(username="keep", email="keep@example.com", is_platform_admin=True)
@@ -126,7 +121,7 @@ async def test_deactivate_admin_locks_active_admins() -> None:
 
 
 async def test_deactivate_non_admin_locks_active_admins() -> None:
-    # The guard decides from the target as locked with the admin set (#3239):
+    # The guard decides from the target as locked with the admin set:
     # an unlocked read of "not an admin" may be stale by the time it writes.
     admin = make_user(username="admin", is_platform_admin=True)
     target = make_user(username="bob", email="bob@example.com")
@@ -140,7 +135,7 @@ async def test_deactivate_non_admin_locks_active_admins() -> None:
 
 
 async def test_reactivate_does_not_lock_active_admins() -> None:
-    # Reactivation never reduces the active-admin set, so it stays lock-free (#260).
+    # Reactivation never reduces the active-admin set, so it does not lock it.
     admin = make_user(username="admin", is_platform_admin=True)
     target = make_user(username="bob", email="bob@example.com", active=False)
     uow = FakeUnitOfWork()
@@ -175,7 +170,7 @@ async def test_unknown_target_raises() -> None:
 
 
 class _DeletedAfterRead(FakeUserRepository):
-    """Deletes the row once the unlocked read returns it (#3247).
+    """Deletes the row once the unlocked read returns it.
 
     Stands in for an account deletion committed between the reactivation's read
     and its write.

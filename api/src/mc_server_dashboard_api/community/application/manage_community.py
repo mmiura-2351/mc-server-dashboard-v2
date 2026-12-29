@@ -1,12 +1,9 @@
 """Read / rename / delete use cases for an existing community (FR-COMM-1/3).
 
-These run *after* the route's two-layer authorization dependency has admitted the
-caller (non-member -> 404, member-without-permission -> 403; Section 6.4), so they
-assume an authorized member and only do the data work. ``RenameCommunity`` is the
-M1 "update" — only the name is mutable; the quota fields stay unwritten (decision
-#9). ``DeleteCommunity`` removes the row and the database cascades to its
-memberships, roles, grants and player groups (DATABASE.md Section 10) -- but not
-to its servers, which have to be deleted first (issue #3218).
+These run *after* the route's authorization dependency has admitted the caller,
+so they do only the data work. The caller is an authorized member, or, for the
+deletion only, any platform admin. The name is the only mutable field; the quota
+fields are reserved (REQUIREMENTS.md Section 9, decision 9).
 """
 
 from __future__ import annotations
@@ -43,7 +40,7 @@ class ReadCommunity:
 
 @dataclass(frozen=True)
 class RenameCommunity:
-    """Rename an existing community (the only mutable field in M1)."""
+    """Rename an existing community (its only mutable field)."""
 
     uow: UnitOfWork
     clock: Clock
@@ -66,19 +63,19 @@ class RenameCommunity:
 
 @dataclass(frozen=True)
 class DeleteCommunity:
-    """Delete an existing community, cascading to its dependents (Section 10).
+    """Delete an existing community, cascading to its dependents (DATABASE.md 10).
 
     Refused with :class:`CommunityHasServersError` while the community holds a
-    server, in any state (issue #3218). Deleting a row cannot stop a server or
-    retain its storage, so each server goes through ``DeleteServer`` first.
+    server, in any state. Deleting a row cannot stop a server or retain its
+    storage, so each server goes through ``DeleteServer`` first.
 
-    The refusal comes before the DELETE (issue #4033). The ``server`` ->
-    ``community`` foreign key (``ON DELETE RESTRICT``) refuses a DELETE only
-    after it has cascaded to every other table, and a server deletion locks its
-    server and then cascades to that server's grants, which such a DELETE took
-    first: the two deadlocked. So the deletion locks the community row, the lock
-    its DELETE takes, then checks for servers, and a refused deletion holds the
-    community row alone. The foreign key stays as the backstop.
+    The refusal comes before the DELETE. The ``server`` -> ``community`` foreign
+    key (``ON DELETE RESTRICT``) refuses a DELETE only after it has cascaded to
+    every other table, and a server deletion locks its server and then cascades
+    to that server's grants, which such a DELETE would hold: a deadlock. So the
+    deletion locks the community row, the lock its DELETE takes, then checks for
+    servers, and a refused deletion holds the community row alone. The foreign key
+    is the backstop.
 
     The lock orders the check against a server creation. The creation's INSERT
     holds the community row ``FOR KEY SHARE`` for its foreign key, which
@@ -86,9 +83,9 @@ class DeleteCommunity:
     and is then found by the check; one that comes later waits for the deletion
     and then fails as "community not found". The community row first, then the
     rows the DELETE cascades to, is the lock order in ``permission_ceiling``:
-    every write of this context that locks one of those rows and then another
-    holds the community row first, so the two wait for each other there instead
-    of deadlocking (issue #4021).
+    every write of this context that locks one of those rows and can then wait for
+    another holds the community row first, so the two wait for each other there
+    instead of deadlocking.
     """
 
     uow: UnitOfWork

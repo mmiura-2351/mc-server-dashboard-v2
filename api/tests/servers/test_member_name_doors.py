@@ -1,4 +1,4 @@
-"""The member-name rule at every door that creates a name (issues #3969, #3973).
+"""The member-name rule at every door that creates a name.
 
 Each files-API door that creates a name refuses one the platform may not create,
 with a named 422 reason, before anything is written:
@@ -220,9 +220,6 @@ async def _refusal(call: Awaitable[object]) -> str:
     return caught.value.reason
 
 
-# --- depth ------------------------------------------------------------------
-
-
 async def test_a_write_129_components_deep_is_admitted(doors: _Doors) -> None:
     path = _nested(128, "f")
 
@@ -357,12 +354,9 @@ async def test_an_extract_judges_each_member_joined_to_its_directory(
     assert await doors.read("x/y/" + _nested(126, "f")) == b"2"
 
 
-# --- component length ---------------------------------------------------------
-
-
 async def test_a_255_byte_name_is_written_and_rewritten(doors: _Doors) -> None:
-    # The second write retains the first as a version. On fs both go through a
-    # staged file, whose name must not be built from the target's (issue #3973).
+    # The second write retains the first as a version. On fs both go through a staged
+    # file, whose name must not be built from the target's.
     name = "n" * 255
 
     await doors.write(name, b"one")
@@ -408,9 +402,6 @@ async def test_a_multibyte_name_is_measured_in_utf8_bytes(doors: _Doors) -> None
     assert await _refusal(doors.write("\u3042" * 86)) == "name_too_long"
 
 
-# --- path length --------------------------------------------------------------
-
-
 async def test_a_path_over_847_bytes_is_too_long_at_every_door(doors: _Doors) -> None:
     path = _long_path(848)
 
@@ -420,18 +411,16 @@ async def test_a_path_over_847_bytes_is_too_long_at_every_door(doors: _Doors) ->
     assert await doors.names() == ["seed.txt"]
 
 
-# --- characters ---------------------------------------------------------------
-
-# One of each class the upload rule refuses (issue #3922), and characters it
-# admits. Each is expected refused exactly when the upload rule refuses it, so
-# the doors and the upload agree on every one.
+# One of each class the upload rule refuses, and characters it admits. Each is expected
+# refused exactly when the upload rule refuses it, so the doors and the upload agree on
+# every one.
 _CHARACTERS = [
     "\\",  # a backslash
     "\x85",  # C1
     "\ufdd0",  # a noncharacter in U+FDD0..U+FDEF
     "\ufffe",  # the BMP's last two code points
     "\U0001ffff",  # the last two of another plane
-    "\u2028",  # a line separator, refused once the upload rule refuses Zl
+    "\u2028",  # a line separator
     # A lone surrogate is refused before the rule, as a path with no bytes (the
     # test below).
     " ",
@@ -468,8 +457,8 @@ async def test_the_doors_refuse_the_characters_the_upload_rule_refuses(
         ("a\\b", "invalid_name_character"),
         ("a\x85b", "invalid_name_character"),
         ("a\ufffeb", "invalid_name_character"),
-        # Refused by the path's own check, as at every other door, but now
-        # before the first member is written.
+        # Refused by the path's own check, as at every other door, before the first
+        # member is written.
         ("a\x01b", "invalid_path"),
     ],
 )
@@ -485,8 +474,7 @@ async def test_an_extract_refuses_a_member_name_no_file_may_carry(
 
 
 async def test_a_control_character_stays_an_invalid_path(doors: _Doors) -> None:
-    # C0 and DEL were refused before the rule, by the path's own check; the
-    # doors keep that answer.
+    # The path's own check refuses C0 and DEL before the rule sees them.
     assert await _refusal(doors.write("a\x01b")) == "invalid_path"
     assert await _refusal(doors.mkdir("a\x7fb")) == "invalid_path"
 
@@ -495,10 +483,9 @@ async def test_a_control_character_stays_an_invalid_path(doors: _Doors) -> None:
 async def test_a_path_with_no_utf8_encoding_is_an_invalid_path_at_every_door(
     doors: _Doors, path: str
 ) -> None:
-    # A lone surrogate that is no surrogate escape has no bytes, so no backend
-    # holds such a name: fs raised a raw UnicodeEncodeError where a door looked
-    # it up, and botocore cannot send the key (issue #3989). The doors that only
-    # name an entry refuse it as the doors that create one do.
+    # A lone surrogate that is no surrogate escape has no bytes, so no backend holds
+    # such a name: fs could not encode it and botocore cannot send the key. The doors
+    # that only name an entry refuse it as the doors that create one do.
     assert await _refusal(doors.write(path)) == "invalid_path"
     assert await _refusal(doors.mkdir(path)) == "invalid_path"
     assert await _refusal(doors.rename("seed.txt", path)) == "invalid_path"
@@ -511,8 +498,6 @@ async def test_a_path_with_no_utf8_encoding_is_an_invalid_path_at_every_door(
     with pytest.raises(ServerFileNotFoundError):
         await doors.read("a\udcffb")
 
-
-# --- the directory-marker name (issue #4538) --------------------------------------
 
 # The object store keeps a directory make-dir creates as a zero-byte
 # ``<dir>/.dir`` marker: its listing hides that name and every make-dir of the
@@ -584,9 +569,6 @@ async def test_an_extract_makes_the_folder_an_empty_marker_member_stands_for(
     assert await doors.read("a/b.txt") == b"b"
 
 
-# --- the running write ----------------------------------------------------------
-
-
 async def test_a_running_write_is_refused_before_it_reaches_the_worker() -> None:
     community, server = uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
@@ -609,8 +591,6 @@ async def test_a_running_write_is_refused_before_it_reaches_the_worker() -> None
         assert caught.value.reason == reason
     assert control_plane.dispatched == []
 
-
-# --- the working-set root (issue #4260) -------------------------------------------
 
 # Every one normalises to the root, as the store acts on it.
 _ROOT_SPELLINGS = ["", ".", "./", ".//", "./.", "././"]
@@ -658,9 +638,6 @@ async def test_a_rename_refuses_every_spelling_of_the_root(
     await _assert_refuses_the_root(doors, lambda: doors.rename(root, "moved"))
 
 
-# --- a directory renamed below itself (issue #4320) -------------------------------
-
-
 @pytest.mark.parametrize("to_path", ["world/x", "./world/x", "world/sub/x"])
 async def test_a_directory_renamed_below_itself_is_refused(
     doors: _Doors, to_path: str
@@ -675,15 +652,12 @@ async def test_a_directory_renamed_below_itself_is_refused(
     assert await _working_set(doors) == before
 
 
-# --- an extract member the store would refuse (issue #4317) -----------------------
-
-
 @pytest.mark.parametrize("member", [".", "", "world"])
 async def test_an_extract_member_onto_a_directory_writes_nothing(
     doors: _Doors, member: str
 ) -> None:
-    # The store refuses a file write onto the root or a directory only when it
-    # reaches that member, which left the members before it written.
+    # The store refuses a file write onto the root or a directory only when it reaches
+    # that member, which would leave the members before it written.
     await doors.write("world/level.dat", b"l")
     before = await _working_set(doors)
     content = _tar_gz({"first.txt": b"1", member: b"x"})
@@ -715,14 +689,11 @@ async def test_an_extract_whose_members_collide_writes_nothing(
     assert await _working_set(doors) == before
 
 
-# --- names that already exist stay reachable --------------------------------------
-
-
 @pytest.fixture(params=["fs", "object"])
 async def odd(request: pytest.FixtureRequest, tmp_path: Path) -> _Doors:
-    """A working set already holding names the doors refuse, as a snapshot can,
-    and a tree past the depth bound, as a store written before the snapshot
-    ingest refused one can (issue #4607)."""
+    """A working set already holding names the doors refuse, as a snapshot can, and a
+    tree past the depth bound, as a store written before the snapshot ingest refused one
+    can."""
 
     harness = build_harness(request.param, tmp_path)
     community, server = uuid.uuid4(), uuid.uuid4()
@@ -787,8 +758,8 @@ async def test_an_existing_odd_name_is_deleted(odd: _Doors) -> None:
 async def test_a_rollback_creating_a_deleted_name_the_rule_refuses_is_refused(
     odd: _Doors,
 ) -> None:
-    # The delete kept a version, and a rollback to it creates the name again, so
-    # it is judged as any other door's new name is (issue #4008).
+    # The delete kept a version, and a rollback to it creates the name again, so it is
+    # judged as any other door's new name is.
     path = _nested(129, "f")
     await odd.delete(path)
     [version] = await odd.store.list_versions(
@@ -969,7 +940,7 @@ async def test_a_tree_already_too_long_moves_one_level_deeper_at_its_own_length(
     # judged and its length is not.
     harness = build_harness("object", tmp_path)
     community, server = uuid.uuid4(), uuid.uuid4()
-    # As a store written before the ingest held the rule (issue #3975).
+    # As a store written before the ingest held the rule.
     with ingest_member_name_rule_lifted():
         await harness.publish(
             StorageCommunityId(community),
@@ -991,9 +962,8 @@ async def test_a_tree_already_too_long_moves_one_level_deeper_at_its_own_length(
 
 
 async def test_a_directory_is_made_up_to_842_bytes(doors: _Doors) -> None:
-    # The object store keeps it as a marker ``<dir>/.dir`` (issue #1125), 5 bytes
-    # longer, which every later hydrate, snapshot and restore carries as a file
-    # (issue #3979). Both backends answer alike.
+    # The object store keeps it as a marker ``<dir>/.dir``, 5 bytes longer, which every
+    # later hydrate, snapshot and restore carries as a file. Both backends answer alike.
     assert await _refusal(doors.mkdir(_long_path(843))) == "path_too_long"
     assert await doors.names() == ["seed.txt"]
 
@@ -1010,8 +980,7 @@ async def test_an_empty_directory_moves_as_far_as_its_marker_lets_it(
     doors: _Doors, longest: int
 ) -> None:
     # Nothing below adds a separator. On object the move carries the directory's
-    # ``.dir`` marker, which must stay within the cap (issue #3979); fs holds
-    # none.
+    # ``.dir`` marker, which must stay within the cap; fs holds none.
     await doors.mkdir("e")
 
     assert await _refusal(doors.rename("e", _long_path(longest + 1))) == (
@@ -1099,10 +1068,9 @@ def _create_below(root: Path, rel: str, data: bytes) -> None:
 async def test_a_growing_move_past_path_max_is_answered_by_the_rule(
     fs_doors: _FsDoors,
 ) -> None:
-    # The reviewer's reproduction (r2), as a tree a rename could leave under the
-    # earlier 4,095-byte limit (issue #3979): a file past PATH_MAX (4,096) in
-    # absolute terms, which a walk joining absolute paths cannot open. A walk by
-    # descriptor measures it, and the rule answers a move that grows it.
+    # A file past PATH_MAX (4,096) in absolute terms, which a walk joining absolute
+    # paths cannot open. A walk by descriptor measures it, and the rule answers a move
+    # that grows it.
     doors = fs_doors.doors
     prefix = len(os.fsencode(fs_doors.root)) + 1
     inner = _long_path(4100 - prefix - len("a/") - len("/f")) + "/f"
@@ -1133,7 +1101,7 @@ async def test_a_subtree_the_walk_cannot_open_fails_as_its_other_doors_do(
 async def test_a_transient_fault_under_the_walk_is_the_store_unavailable(
     fs_doors: _FsDoors, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The adapter's errno posture (issue #2555): EIO is the retryable type.
+    # The adapter's errno posture: EIO is the retryable type.
     doors = fs_doors.doors
     await doors.write("a/b/f")
     real_scandir = os.scandir
@@ -1156,7 +1124,7 @@ async def test_a_file_already_too_long_is_renamed_at_its_own_length(
     # renamed to another of 4,097 bytes adds no byte, so its length is not judged.
     harness = build_harness("object", tmp_path)
     community, server = uuid.uuid4(), uuid.uuid4()
-    # As a store written before the ingest held the rule (issue #3975).
+    # As a store written before the ingest held the rule.
     with ingest_member_name_rule_lifted():
         await harness.publish(
             StorageCommunityId(community),
@@ -1180,8 +1148,8 @@ async def test_a_file_already_too_long_is_renamed_at_its_own_length(
 async def test_a_too_deep_file_moves_to_a_new_chain_of_the_same_shape(
     odd: _Doors,
 ) -> None:
-    # The accepted exception (review r3): a move that grows no name may keep a
-    # chain already past the bound, under new directories too.
+    # A move that grows no name may keep a chain already past the bound, under new
+    # directories too.
     await odd.rename(_nested(129, "f"), "e/" * 129 + "f")
 
     assert await odd.read("e/" * 129 + "f") == b"deep"
@@ -1189,8 +1157,8 @@ async def test_a_too_deep_file_moves_to_a_new_chain_of_the_same_shape(
 
 @pytest.fixture(params=["fs", "object"])
 async def deep300(request: pytest.FixtureRequest, tmp_path: Path) -> _Doors:
-    """A working set holding a file 300 directory levels deep, as a store written
-    before the snapshot ingest refused one can (issue #4607)."""
+    """A working set holding a file 300 directory levels deep, as a store written before
+    the snapshot ingest refused one can."""
 
     harness = build_harness(request.param, tmp_path)
     community, server = uuid.uuid4(), uuid.uuid4()
@@ -1213,7 +1181,7 @@ async def deep300(request: pytest.FixtureRequest, tmp_path: Path) -> _Doors:
 async def test_a_300_level_tree_moves_to_a_longer_name_at_its_own_level(
     deep300: _Doors,
 ) -> None:
-    # As on the base: the move adds a byte but no level.
+    # The move adds a byte but no level.
     await deep300.rename("d", "dd")
 
     assert await deep300.read("dd/" + _nested(299, "f")) == b"deep"
@@ -1253,9 +1221,9 @@ async def test_the_walk_of_a_300_level_tree_holds_at_most_130_descriptors(
 
 
 async def _object_doors(tmp_path: Path, files: dict[str, bytes]) -> _Doors:
-    """Doors over the object backend, its working set published as ``files``,
-    which may be past the depth bound, as a store written before the snapshot
-    ingest refused that can hold (issue #4607)."""
+    """Doors over the object backend, its working set published as ``files``, which may
+    be past the depth bound, as a store written before the snapshot ingest refused that
+    can hold."""
 
     harness = build_harness("object", tmp_path)
     community, server = uuid.uuid4(), uuid.uuid4()
@@ -1276,11 +1244,10 @@ async def _object_doors(tmp_path: Path, files: dict[str, bytes]) -> _Doors:
 async def test_a_name_below_the_depth_cut_is_not_measured_for_its_length(
     tmp_path: Path,
 ) -> None:
-    # An 842-byte file 130 components deep: below ``d``, it is past the level
-    # (128) at which the measure stops, so ``d`` moved 9 bytes longer is admitted
-    # although the file is moved to 851 bytes (review r4). The directory holding
-    # it is already past the depth bound, which a move that does not deepen it
-    # may keep.
+    # An 842-byte file 130 components deep: below ``d``, it is past the level (128) at
+    # which the measure stops, so ``d`` moved 9 bytes longer is admitted although the
+    # file is moved to 851 bytes. The directory holding it is already past the depth
+    # bound, which a move that does not deepen it may keep.
     deep = "d/" + ("L" * 200 + "/") * 2 + "x/" * 126 + "f" * 186
     assert len(deep.encode()) == 842 and len(deep.split("/")) == 130
     doors = await _object_doors(tmp_path, {deep: b"deep"})
@@ -1293,10 +1260,9 @@ async def test_a_name_below_the_depth_cut_is_not_measured_for_its_length(
 async def test_the_names_directly_below_a_moved_directory_are_measured(
     tmp_path: Path,
 ) -> None:
-    # A level-129 directory of 655 bytes holding a 185-byte file, moved 9 bytes
-    # longer beside itself: however deep the directory, the measure takes in at
-    # least the names directly in it, so the file moved to 850 bytes is refused
-    # (review r4).
+    # A level-129 directory of 655 bytes holding a 185-byte file, moved 9 bytes longer
+    # beside itself: however deep the directory, the measure takes in at least the names
+    # directly in it, so the file moved to 850 bytes is refused.
     source = "/".join(["L" * 200] * 2 + ["x"] * 127)
     assert len(source.encode()) == 655 and len(source.split("/")) == 129
     doors = await _object_doors(tmp_path, {source + "/" + "f" * 185: b"x"})

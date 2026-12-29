@@ -1,12 +1,12 @@
-"""A write to a server's row inside its start's launch keeps the launch's clear (#4800).
+"""A write to a server's row inside its start's launch keeps the launch's clear.
 
 Just before it sends the start, the launch re-reads the row, then clears
-``awaiting_hydrate`` and records the JAR its hydrate delivered, both guarded on
-the ``updated_at`` that re-read saw. A settings edit or a restart that
-committed in between moved that stamp, so both writes matched no row: the start
-answered with the mark still set, and its own instance's ``running`` report was
-then recorded as an adoption. The launch now holds the row's lock from its
-re-read to its commit, so such a writer waits for that commit.
+``awaiting_hydrate`` and records the JAR its hydrate delivered, both guarded on the
+``updated_at`` that re-read saw. A settings edit or a restart that committed in between
+would move that stamp, so both writes would match no row: the start would answer with
+the mark still set, and its own instance's ``running`` report would then be recorded as
+an adoption. So the launch holds the row's lock from its re-read to its commit, and such
+a writer waits for that commit.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (a real PostgreSQL); skipped
 otherwise (TESTING.md Section 5).

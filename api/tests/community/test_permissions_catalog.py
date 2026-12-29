@@ -1,9 +1,7 @@
 """Unit tests for the authoritative operation-permission catalog (Appendix A).
 
-The catalog is the single source of truth the role/grant validation and the
-``PermissionChecker`` reference (FR-AUTHZ-3). These tests pin its contents to
-REQUIREMENTS.md Appendix A and the community-scoped versus platform-admin axis
-split (FR-AUTHZ-5).
+Pins the catalog's contents to REQUIREMENTS.md Appendix A and the
+community-scoped versus platform-admin axis split (FR-AUTHZ-3/5).
 """
 
 from __future__ import annotations
@@ -82,7 +80,6 @@ def test_is_known_permission_accepts_catalog_codes() -> None:
 
 
 def test_is_known_permission_rejects_well_formed_but_unlisted_code() -> None:
-    # Shape-valid but absent from the catalog.
     assert is_known_permission(Permission("server:teleport")) is False
 
 
@@ -118,8 +115,6 @@ def test_require_community_permission_rejects_unknown_code() -> None:
 
 
 def test_grant_permissions_for_server_are_resource_scoped_families() -> None:
-    # A server grant may carry only server / file / backup / plugin / schedule
-    # operation codes.
     assert {p.value for p in GRANT_PERMISSIONS_BY_RESOURCE_TYPE["server"]} == {
         p.value
         for p in COMMUNITY_PERMISSIONS
@@ -129,8 +124,8 @@ def test_grant_permissions_for_server_are_resource_scoped_families() -> None:
 
 
 def test_grant_permissions_for_server_include_schedule_family() -> None:
-    # The schedule read/manage codes are per-server grantable (epic #649, #1837),
-    # so a resource grant on one server can carry them.
+    # The schedule read/manage codes are per-server, so a resource grant on one
+    # server can carry them.
     server_grants = {p.value for p in GRANT_PERMISSIONS_BY_RESOURCE_TYPE["server"]}
     assert {"schedule:read", "schedule:manage"} <= server_grants
 

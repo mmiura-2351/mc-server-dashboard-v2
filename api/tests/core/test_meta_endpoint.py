@@ -1,9 +1,7 @@
-"""Endpoint tests for the /api/meta router (issue #1002).
+"""Endpoint tests for the /api/meta router.
 
-The meta endpoint reports deployment-wide UI facts before any server exists --
-currently whether the game-ingress relay is enabled, which the create form uses
-to decide whether to surface the game-port control. Exercised in-process via
-FastAPI's TestClient with settings overridden (no real config load).
+Exercised in-process via FastAPI's TestClient with settings overridden (no real
+config load).
 """
 
 from __future__ import annotations
@@ -83,9 +81,6 @@ def test_meta_reports_relay_disabled() -> None:
     assert body["relay_enabled"] is False
 
 
-# --- Memory-limit config in /meta (issue #1069) ---
-
-
 def test_meta_reports_memory_limit_defaults_as_null() -> None:
     app = _app()
     client = _client(app)
@@ -112,9 +107,6 @@ def test_meta_reports_configured_memory_limits() -> None:
     body = resp.json()
     assert body["default_memory_limit_mb"] == 2048
     assert body["max_memory_limit_mb"] == 8192
-
-
-# --- Bedrock capability in /meta (issue #1541) ---
 
 
 def test_meta_reports_bedrock_enabled_with_relay_and_capability() -> None:

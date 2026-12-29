@@ -1,7 +1,7 @@
 """Verify the SQL shape of ``lock_owner_role_holders``.
 
 The query locks ``membership_role`` rows FOR UPDATE to serialize concurrent
-last-Owner guards (#1959).  Two properties matter for correctness:
+last-Owner guards.  Two properties matter for correctness:
 
 1. **ORDER BY membership_id** — all transactions acquire row locks in the same
    deterministic order, preventing deadlocks when Postgres chooses different

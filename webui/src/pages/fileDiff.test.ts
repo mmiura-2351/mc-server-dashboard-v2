@@ -1,5 +1,5 @@
 // @vitest-environment node
-// DOM-free logic test; runs under Node to skip per-file jsdom setup (issue #1734).
+// No DOM here, so the test skips the per-file DOM setup.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { diffFileContents, MAX_DIFF_MILLISECONDS } from "./fileDiff.ts";
 import { encodeUtf8Base64 } from "./fileText.ts";
@@ -12,7 +12,7 @@ afterEach(() => {
 
 describe("diffFileContents", () => {
   // The edit bound does not bound the work: short repeating lines can cost a
-  // pass over the file per edit, so the search also stops on time (#4989).
+  // pass over the file per edit, so the search also stops on time.
   it("gives up as too different once the time bound passes", () => {
     // A clock that has moved past the bound each time it is read.
     let now = 0;

@@ -1,6 +1,6 @@
-"""The password KDF never runs while a unit of work is open (#3861).
+"""The password KDF never runs while a unit of work is open.
 
-An argon2 hash or verify takes about a second and 64 MiB. A unit of work holds a
+An argon2 hash or verify is slow and takes 64 MiB. A unit of work holds a
 pooled database connection from its first statement until it ends, and any row
 or advisory lock it took, so a KDF call inside one ties both up for the whole
 computation. Every identity use case that hashes or verifies a password is
@@ -107,7 +107,12 @@ async def test_change_password_verifies_and_hashes_outside_the_unit_of_work() ->
     hasher = _WatchingHasher(uow)
 
     await ChangePassword(
-        uow=uow, hasher=hasher, clock=FakeClock(_NOW), policy=_policy()
+        uow=uow,
+        hasher=hasher,
+        clock=FakeClock(_NOW),
+        policy=_policy(),
+        tokens=FakeTokenService(),
+        refresh_ttl=dt.timedelta(days=14),
     )(user_id=user.id, current_password=_PASSWORD, new_password=_NEW)
 
     assert hasher.calls == [("verify", "outside"), ("hash", "outside")]
@@ -123,7 +128,12 @@ async def test_change_password_rejects_a_policy_violation_before_hashing() -> No
 
     with pytest.raises(PasswordPolicyError):
         await ChangePassword(
-            uow=uow, hasher=hasher, clock=FakeClock(_NOW), policy=_policy()
+            uow=uow,
+            hasher=hasher,
+            clock=FakeClock(_NOW),
+            policy=_policy(),
+            tokens=FakeTokenService(),
+            refresh_ttl=dt.timedelta(days=14),
         )(user_id=user.id, current_password=_PASSWORD, new_password="short")
 
     assert hasher.calls == [("verify", "outside")]

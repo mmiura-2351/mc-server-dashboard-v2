@@ -1,4 +1,4 @@
-"""Unit tests for the grant-only-what-you-hold ceiling (issue #1595).
+"""Unit tests for the grant-only-what-you-hold ceiling.
 
 Against the in-memory fakes (TESTING.md Section 4). Verifies:
 
@@ -15,8 +15,7 @@ Against the in-memory fakes (TESTING.md Section 4). Verifies:
 - UpdateRole delta semantics: removing permissions succeeds even when the actor
   lacks the removed codes.
 - An actor with no membership: every conferral raises ``CommunityNotFoundError``
-  when the community is gone too (issue #2967), and is refused its gate when it
-  is not (issue #3245).
+  when the community is gone too, and is refused its gate when it is not.
 """
 
 from __future__ import annotations
@@ -69,14 +68,11 @@ class _FakeClock(Clock):
         return _NOW
 
 
-# --- CreateRole ceiling -----------------------------------------------------
-
-
 async def test_create_role_outside_actor_ceiling_raises() -> None:
     uow = FakeAuthzUnitOfWork()
     community = CommunityId.new()
     actor = UserId(uuid.uuid4())
-    # Actor holds only server:read.
+    # Actor holds server:read, but not the permission the role would confer.
     uow.add_role(
         actor, community, {Permission("role:manage"), Permission("server:read")}
     )
@@ -136,9 +132,6 @@ async def test_create_role_actor_resource_grant_does_not_count() -> None:
     assert "server:start" in exc_info.value.exceeded
 
 
-# --- UpdateRole ceiling / delta ---------------------------------------------
-
-
 async def test_update_role_adding_code_outside_ceiling_raises() -> None:
     uow = FakeAuthzUnitOfWork()
     community = CommunityId.new()
@@ -146,7 +139,6 @@ async def test_update_role_adding_code_outside_ceiling_raises() -> None:
     uow.add_role(
         actor, community, {Permission("role:manage"), Permission("server:read")}
     )
-    # Seed a custom role with server:read.
     role = Role(
         id=RoleId.new(),
         community_id=community,
@@ -163,6 +155,7 @@ async def test_update_role_adding_code_outside_ceiling_raises() -> None:
             role_id=role.id,
             actor_id=actor,
             permissions={Permission("server:read"), Permission("community:delete")},
+            expected_permissions=role.permissions,
         )
     assert "community:delete" in exc_info.value.exceeded
 
@@ -173,11 +166,10 @@ async def test_update_role_removing_codes_succeeds_even_if_actor_lacks_them() ->
     uow = FakeAuthzUnitOfWork()
     community = CommunityId.new()
     actor = UserId(uuid.uuid4())
-    # Actor holds only server:read.
+    # Actor holds server:read, but not community:delete.
     uow.add_role(
         actor, community, {Permission("role:manage"), Permission("server:read")}
     )
-    # Role currently has server:read + community:delete.
     role = Role(
         id=RoleId.new(),
         community_id=community,
@@ -188,12 +180,12 @@ async def test_update_role_removing_codes_succeeds_even_if_actor_lacks_them() ->
         is_preset=False,
     )
     uow.roles.seed(role)
-    # Remove community:delete (actor does not hold it, but that is OK).
     updated = await UpdateRole(uow=uow, clock=_FakeClock())(
         community_id=community,
         role_id=role.id,
         actor_id=actor,
         permissions={Permission("server:read")},
+        expected_permissions=role.permissions,
     )
     assert updated.permissions == {Permission("server:read")}
     assert uow.commits == 1
@@ -227,11 +219,9 @@ async def test_update_role_within_ceiling_succeeds() -> None:
         role_id=role.id,
         actor_id=actor,
         permissions={Permission("server:read"), Permission("server:stop")},
+        expected_permissions=role.permissions,
     )
     assert Permission("server:stop") in updated.permissions
-
-
-# --- CreateGrant ceiling ----------------------------------------------------
 
 
 async def test_create_grant_outside_actor_ceiling_raises() -> None:
@@ -311,19 +301,15 @@ async def test_create_grant_actor_grant_on_different_resource_does_not_count() -
     assert "server:start" in exc_info.value.exceeded
 
 
-# --- SetMemberRoles ceiling -----------------------------------------------------
-
-
 async def test_assign_role_with_permissions_outside_actor_ceiling_raises() -> None:
     """A role:manage-only actor cannot assign a role carrying community:delete."""
     uow = FakeAuthzUnitOfWork()
     community = CommunityId.new()
     actor = UserId(uuid.uuid4())
     target = UserId(uuid.uuid4())
-    # Actor holds only role:manage.
     uow.add_role(actor, community, {Permission("role:manage")})
     uow._membership_for(target, community)
-    # The target role carries community:delete — which actor lacks.
+    # The target role carries community:delete, which the actor lacks.
     role = Role(
         id=RoleId.new(),
         community_id=community,
@@ -351,7 +337,6 @@ async def test_assign_owner_role_by_role_manage_only_actor_is_rejected() -> None
     community = CommunityId.new()
     actor = UserId(uuid.uuid4())
     held = uow.add_role(actor, community, {Permission("role:manage")})
-    # Seed the preset Owner role with the full community-scoped catalog.
     owner_role = Role(
         id=RoleId.new(),
         community_id=community,
@@ -412,12 +397,9 @@ async def test_assign_role_within_ceiling_succeeds() -> None:
     }
 
 
-# --- an actor whose membership is gone (issue #2967) ------------------------
-#
-# The ceiling is empty either way. When the community is gone too -- its
-# deletion took the actor's membership with it -- the conferral answers
-# not-found, as the community's foreign key would have; otherwise the actor
-# simply holds nothing here.
+# An actor whose membership is gone: the ceiling is empty either way. When the
+# community is gone too -- its deletion took the actor's membership with it -- the
+# conferral answers not-found; otherwise the actor simply holds nothing here.
 
 _START = Permission("server:start")
 
@@ -452,6 +434,7 @@ async def _update_role_by(
         role_id=role.id,
         actor_id=actor,
         permissions={Permission("server:read"), _START},
+        expected_permissions=role.permissions,
     )
 
 
@@ -536,4 +519,35 @@ async def test_conferral_by_a_non_member_of_a_live_community_is_refused_its_gate
 
     with pytest.raises(GatePermissionMissingError):
         await conferral(uow, community, UserId(uuid.uuid4()))
+    assert uow.commits == 0
+
+
+async def test_a_stale_expected_set_does_not_hide_a_lost_gate() -> None:
+    uow = FakeAuthzUnitOfWork()
+    community = CommunityId.new()
+    uow.communities.seed(
+        Community(
+            id=community, name=CommunityName("guild"), created_at=_NOW, updated_at=_NOW
+        )
+    )
+    actor = UserId(uuid.uuid4())
+    role = _custom_role(community, {Permission("server:read")})
+    uow.roles.seed(role)
+
+    with pytest.raises(GatePermissionMissingError):
+        await UpdateRole(uow=uow, clock=_FakeClock())(
+            community_id=community,
+            role_id=role.id,
+            actor_id=actor,
+            permissions={_START},
+            expected_permissions=set(),
+        )
+    with pytest.raises(GatePermissionMissingError):
+        await SetMemberRoles(uow=uow)(
+            community_id=community,
+            user_id=_seed_recipient(uow, community),
+            role_ids={role.id},
+            expected_role_ids={RoleId.new()},
+            actor_id=actor,
+        )
     assert uow.commits == 0

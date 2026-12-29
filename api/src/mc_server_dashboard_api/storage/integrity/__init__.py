@@ -1,7 +1,7 @@
-"""Structural integrity checks for stored world data (issue #738, parent #703).
+"""Structural integrity checks for stored world data.
 
-A pure, standard-library-only library that structurally validates Minecraft
-``.mca`` region containers and walks a working set to aggregate the result. It
-performs no DB access, no policy, and no wiring into the snapshot/backup paths
-(that is the dependent issue #739); it only reads the files it is handed.
+Structurally validates Minecraft ``.mca`` region containers and walks a working
+set to aggregate the result (:mod:`.region`), and probes a backup archive's
+readability (:mod:`.archive`). It performs no DB access and no policy; it only
+reads what it is handed.
 """

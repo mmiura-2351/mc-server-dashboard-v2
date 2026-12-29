@@ -17,7 +17,7 @@ import (
 )
 
 // A Forge working set reads as installed only once an install completed, not
-// because an install output is present (issue #3355). These tests drive the
+// because an install output is present. These tests drive the
 // starts that follow an install, finished or not.
 
 const legacyForgeJar = "forge-1.12.2-14.23.5.2860.jar"
@@ -80,7 +80,7 @@ func TestForgeSecondStartRunsNoInstaller(t *testing.T) {
 	}
 }
 
-// A Forge version update reinstalls (issue #4058). A start whose installer is the
+// A Forge version update reinstalls. A start whose installer is the
 // one that made the recorded install launches what it left; a start whose
 // installer is another one, as the hydrate after an update delivers it over the
 // old install, runs the installer.
@@ -128,11 +128,9 @@ func TestForgeStartWithAnotherInstallerReinstalls(t *testing.T) {
 }
 
 // An install whose failed attempt left an args file the cleanup cannot remove
-// does not read as installed, during its retries or at the next start (issue
-// #3355). PR #3353's retry refused to go on over such a file; the final snapshot
-// then saved it, and the next start launched it. Now each retry runs the
-// installer again, its cleanup failure logged against the server as Start's is
-// (issue #3354), and the next start runs it too.
+// does not read as installed, during its retries or at the next start: each
+// retry runs the installer again, its cleanup failure logged against the server
+// as Start's is, and the next start runs it too.
 func TestForgeStartAfterAFailedInstallLeftAnArgsFileReinstalls(t *testing.T) {
 	shrinkInstallBackoff(t)
 	orig := forgeCleanUnlinkAt
@@ -206,10 +204,10 @@ func hasCleanupFailure(logged string) bool {
 
 // A start after one whose installer the daemon did not answer, while that
 // installer still runs and has already written its args file, reads the working
-// set only once the leftover/quiescence gate has ended the installer (issue
-// #3355). It then runs the installer: the one the gate stopped never completed.
-// Planned before the gate, the start took the launch path, the create's gate
-// stopped the installer mid-install, and the server launched on that tree.
+// set only once the leftover/quiescence gate has ended the installer. It then
+// runs the installer: the one the gate stopped never completed. Planned before
+// the gate, the start would take the launch path, the create's gate would stop
+// the installer mid-install, and the server would launch on that tree.
 func TestForgeStartPlansAfterTheGateEndsAnInstallerThatWroteItsArgsFile(t *testing.T) {
 	dir := t.TempDir()
 	writeArgsfile(t, dir)
@@ -246,10 +244,10 @@ func TestForgeStartPlansAfterTheGateEndsAnInstallerThatWroteItsArgsFile(t *testi
 	awaitStreamClosed(t, inst.Events())
 }
 
-// A stop's final snapshot ends a recorded installer before it packs (issue
-// #4053), and so publishes the tree that installer left: here its args file and
+// A stop's final snapshot ends a recorded installer before it packs, and so
+// publishes the tree that installer left: here its args file and
 // nothing of a completed install. The server's next start, on whichever Worker
-// hydrates that tree, runs the installer rather than launching it (issue #3355).
+// hydrates that tree, runs the installer rather than launching it.
 func TestForgeStartOnATreeAFinalSnapshotTookMidInstallReinstalls(t *testing.T) {
 	dir := t.TempDir()
 	writeArgsfile(t, dir)
@@ -277,7 +275,7 @@ func TestForgeStartOnATreeAFinalSnapshotTookMidInstallReinstalls(t *testing.T) {
 }
 
 // recordedRunningInstaller is a daemon still running the installer of a start it
-// did not answer, which the driver recorded (issue #3645).
+// did not answer, which the driver recorded.
 func recordedRunningInstaller() *forgeFakeDocker {
 	docker := newForgeFakeDocker()
 	docker.reportsState = true

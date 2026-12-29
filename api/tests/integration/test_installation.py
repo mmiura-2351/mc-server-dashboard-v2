@@ -1,4 +1,4 @@
-"""The database's installation id (issue #3870).
+"""The database's installation id.
 
 The 0045 migration creates the one-row ``installation`` table and mints the id the
 store owner marker records, so a bucket can tell which database it belongs to.

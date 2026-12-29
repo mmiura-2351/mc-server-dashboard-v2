@@ -14,14 +14,10 @@ import (
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/execution"
 )
 
-// referencePathResolver answers for a working set by path, exactly as the launch
-// planning did before issue #3352: filepath.Glob for the args file and the legacy
-// jar (then in the domain's resolveForgeArgsfile / ResolveLegacyForgeJar) and
-// os.Stat for user_jvm_args.txt (then containerPathResolver.Exists). It reads the
-// install record and the installer by path too (issue #4058). It is retained
-// here — in the test only — as the definition of the plan for a working set
-// nobody has tampered with: the descriptor-relative lookup that replaced it must
-// produce the same plan for every such layout.
+// referencePathResolver answers for a working set by path (filepath.Glob,
+// os.Stat, os.ReadFile), following any link. It defines the plan for a working
+// set nobody has tampered with: the descriptor-relative lookup
+// (containerPathResolver) must produce the same plan for every such layout.
 func referencePathResolver(workingDir string) execution.PathResolver {
 	return execution.PathResolver{
 		Resolve: func(rel string) string { return containerWorkDir + "/" + rel },
@@ -61,7 +57,7 @@ func referencePathResolver(workingDir string) execution.PathResolver {
 
 // For every layout a legitimate server can have, the plan — the full command
 // line, the installer step, the ambiguity error — and the legacy-jar answer are
-// what the path-based planning produced.
+// what the path-based reference gives.
 func TestLaunchPlanMatchesThePathBasedReference(t *testing.T) {
 	const (
 		otherArgsRel = forgeVersionsRel + "/1.20.1-47.3.0/unix_args.txt"
@@ -187,7 +183,7 @@ func TestLaunchPlanMatchesThePathBasedReference(t *testing.T) {
 				t.Fatalf("legacy jar = %q, found = %v; want %q", rel, found, l.wantLegacy)
 			}
 			// A legitimate layout is nothing to warn about — a plain file where a
-			// version directory would be included (issue #3354).
+			// version directory would be included.
 			if logged.String() != "" {
 				t.Fatalf("worker log = %q, want nothing logged for a legitimate layout", logged.String())
 			}

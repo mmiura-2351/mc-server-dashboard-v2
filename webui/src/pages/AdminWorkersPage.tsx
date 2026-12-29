@@ -16,20 +16,40 @@ import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
 
 // Platform admin Workers page (WEBUI_SPEC.md 6.12): the full fleet table with a
-// per-worker drain/undrain toggle. Drain is `PUT /workers/{id}/drain` (200 with
-// a `DrainResponse` body) and undrain is `DELETE /workers/{id}/drain` (204, the
-// worker:manage axis). The toggle follows the `drained` flag, not `status`:
-// liveness wins in `status`, so a drained Worker that went offline reads
-// `offline` and still needs Undrain (#4804).
-// The status pill and heartbeat-age helpers are shared with the Overview page
-// rather than duplicated (#477).
+// per-worker drain/undrain toggle. The toggle follows the `drained` flag, not
+// `status`: liveness wins in `status`, so a drained Worker that went offline
+// reads `offline` and still needs Undrain. Above the table, the API's own
+// version (`GET /version`); a Worker on another release is marked beside its
+// version (see `onAnotherRelease`).
 
 type WorkerResponse = components["schemas"]["WorkerResponse"];
 type DrainResponse = components["schemas"]["DrainResponse"];
 
-// A modest poll keeps the fleet view fresh without a WS: heartbeats and drain
-// state change on the order of seconds, so 12s is a reasonable middle ground.
+// Heartbeats and drain state change on the order of seconds, and the fleet has
+// no live stream.
 const REFRESH_INTERVAL_MS = 12_000;
+
+// A release tag as scripts/deploy_ref.sh accepts one: vX.Y.Z or vX.Y.Z-rc.N.
+const RELEASE_TAG =
+  /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.(0|[1-9][0-9]*))?$/;
+
+// Only a release deploy stamps a bare tag, and it rebuilds every component. A
+// build of main reads <tag>-N-g<sha>, and a selective rebuild leaves the
+// components of one deployment on different commits, so a pair is compared only
+// when both sides are release tags (RELEASING.md Section 4.1). With no API
+// version, while it loads or when its first load failed, nothing is marked; a
+// failed refresh keeps the last one.
+function onAnotherRelease(
+  workerVersion: string,
+  apiVersion: string | undefined,
+): boolean {
+  return (
+    apiVersion !== undefined &&
+    RELEASE_TAG.test(apiVersion) &&
+    RELEASE_TAG.test(workerVersion) &&
+    workerVersion !== apiVersion
+  );
+}
 
 export function AdminWorkersPage() {
   const workersQuery = useQuery({
@@ -38,6 +58,13 @@ export function AdminWorkersPage() {
     refetchInterval: REFRESH_INTERVAL_MS,
   });
   const workersState = classifyQueryResult(workersQuery);
+  // Polled with the fleet, so a redeployed API is not compared as the old one.
+  const versionQuery = useQuery({
+    queryKey: ["version"],
+    queryFn: ({ signal }) => api.get("/api/version", { signal }),
+    refetchInterval: REFRESH_INTERVAL_MS,
+  });
+  const apiVersion = versionQuery.data?.version;
 
   return (
     <div className="admin-workers">
@@ -48,31 +75,45 @@ export function AdminWorkersPage() {
         </div>
       </div>
 
+      {apiVersion !== undefined && (
+        <p className="sub">
+          {t("admin.workers.apiVersion", { version: apiVersion })}
+        </p>
+      )}
+
       {workersState.kind === "pending" ? (
         <p className="sub" role="status">
           {t("admin.workers.loading")}
         </p>
-      ) : /* Error only when there is nothing to show (initial load failed).
-           A failed background refetch retains `data`, so the cached page
-           keeps rendering through transient API blips (#1805). */
+      ) : /* Error only when there is nothing to show: a failed background
+           refetch keeps `data`, so the cached page keeps rendering. */
       workersState.kind === "error" ? (
         <p className="field-error" role="alert">
           {t("admin.workers.loadError")}
         </p>
       ) : (
-        <Loaded workers={workersState.data.workers} />
+        <Loaded workers={workersState.data.workers} apiVersion={apiVersion} />
       )}
     </div>
   );
 }
 
-function Loaded({ workers }: { workers: WorkerResponse[] }) {
+function Loaded({
+  workers,
+  apiVersion,
+}: {
+  workers: WorkerResponse[];
+  apiVersion: string | undefined;
+}) {
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
   const queryClient = useQueryClient();
-  // The worker pending confirmation; `drained` distinguishes the action so the
-  // one dialog serves both directions of the toggle.
+  // The worker pending confirmation; its `drained` picks the action.
   const [confirming, setConfirming] = useState<WorkerResponse | null>(null);
+  // An answer closes the dialog that sent it, and no other opened since: each
+  // opening sets a copy of its own.
+  const closeConfirm = (worker: WorkerResponse) =>
+    setConfirming((open) => (open === worker ? null : open));
 
   const drain = useMutation({
     mutationFn: (worker: WorkerResponse) =>
@@ -95,7 +136,7 @@ function Loaded({ workers }: { workers: WorkerResponse[] }) {
       }
       showToast(t("admin.workers.drainError"), "error");
     },
-    onSettled: () => setConfirming(null),
+    onSettled: (_data, _error, worker) => closeConfirm(worker),
   });
 
   const undrain = useMutation({
@@ -113,7 +154,7 @@ function Loaded({ workers }: { workers: WorkerResponse[] }) {
       }
       showToast(t("admin.workers.undrainError"), "error");
     },
-    onSettled: () => setConfirming(null),
+    onSettled: (_data, _error, worker) => closeConfirm(worker),
   });
 
   const isDraining = confirming?.drained === true;
@@ -156,7 +197,17 @@ function Loaded({ workers }: { workers: WorkerResponse[] }) {
                       </>
                     )}
                   </td>
-                  <td className="num">{w.version}</td>
+                  <td className="num">
+                    {w.version}
+                    {onAnotherRelease(w.version, apiVersion) && (
+                      <>
+                        {" "}
+                        <span className="badge">
+                          {t("admin.workers.otherRelease")}
+                        </span>
+                      </>
+                    )}
+                  </td>
                   <td>
                     {w.capabilities.drivers.map((d) => (
                       <span key={d} className="badge">
@@ -177,7 +228,7 @@ function Loaded({ workers }: { workers: WorkerResponse[] }) {
                     <button
                       type="button"
                       className="btn sm"
-                      onClick={() => setConfirming(w)}
+                      onClick={() => setConfirming({ ...w })}
                     >
                       {w.drained
                         ? t("admin.workers.undrain")

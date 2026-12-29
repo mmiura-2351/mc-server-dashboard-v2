@@ -1,14 +1,13 @@
-"""Startup WARN for legacy NULL-game_port servers (issue #310).
+"""Startup WARN for servers with no tracked game port.
 
-A server row created before port tracking (#243) carries ``game_port IS NULL``.
-Such rows are excluded from the deployment-wide taken-port set, so
-auto-assignment can hand a new server the host port a legacy server already binds
-(via its ``server.properties``) — a guaranteed host-port collision at launch.
+A server row created before port tracking existed can have a NULL ``game_port``.
+Such a row is not in the deployment-wide taken-port set, so auto-assignment can
+hand a new server the host port that server already binds through its
+``server.properties``, and the two collide at launch.
 
-:class:`WarnLegacyMissingPorts` makes that gap discoverable: run once on API
-startup, it WARN-logs the count and ids of every server with no tracked port, so
-an operator can backfill them (the manual SQL in DEPLOYMENT.md Section 7, or the
-update-port API). It is read-only and informational — it never mutates a row.
+:class:`WarnLegacyMissingPorts` runs on API startup and logs the count and ids of
+those servers, so an operator can backfill them (DEPLOYMENT.md Section 7). It
+changes no row.
 """
 
 from __future__ import annotations

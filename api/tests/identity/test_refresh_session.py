@@ -1,10 +1,4 @@
-"""Unit tests for the RefreshSession use case (rotation + reuse policy).
-
-Covers a valid rotation (old revoked, new pair issued in one commit), rejection
-of expired/unknown tokens, and the reuse-after-rotation policy: within the grace
-window a re-presented rotated token is a legitimate concurrent refresh (fresh
-pair, family kept); outside the window it revokes the whole family.
-"""
+"""Unit tests for the RefreshSession use case (rotation + reuse policy)."""
 
 from __future__ import annotations
 
@@ -14,10 +8,13 @@ import pytest
 
 from mc_server_dashboard_api.identity.application.refresh_session import RefreshSession
 from mc_server_dashboard_api.identity.domain.entities import (
+    REVOKED_DEACTIVATED,
     REVOKED_FAMILY,
     REVOKED_LOGOUT,
+    REVOKED_PASSWORD_CHANGE,
     REVOKED_ROTATED,
     REVOKED_SUPERSEDED,
+    REVOKED_USER,
     RefreshToken,
 )
 from mc_server_dashboard_api.identity.domain.errors import (
@@ -86,7 +83,7 @@ async def test_rotation_revokes_old_and_issues_new_pair() -> None:
     assert pair.access_token == f"access::{_USER.value}"
     assert pair.refresh_token == "refresh-secret-1"
     # Old token now revoked, stamped as a *rotation* so a re-presentation within
-    # the grace window is graceable (issue #369).
+    # the grace window is graceable.
     assert uow.refresh_tokens.by_hash[old_hash].revoked_at == _NOW
     assert uow.refresh_tokens.by_hash[old_hash].revoked_reason == REVOKED_ROTATED
     new = uow.refresh_tokens.by_hash["hash::refresh-secret-1"]
@@ -102,7 +99,7 @@ async def test_successor_joins_the_presented_tokens_rotation_chain(
     revoked_at: dt.datetime | None,
 ) -> None:
     # The successor stays in the presented token's sign-in session, so logout can
-    # reach it (issue #3249) -- for a grace-window reuse too.
+    # reach it -- for a grace-window reuse too.
     uow = FakeUnitOfWork()
     old_hash = _seed_token(uow, secret="old-secret", revoked_at=revoked_at)
 
@@ -128,9 +125,9 @@ async def test_expired_token_is_rejected() -> None:
 
 
 async def test_reuse_within_grace_window_rotates_without_revoking_family() -> None:
-    # The predecessor was rotated 30 s ago (inside the 60 s grace window): a
-    # concurrent refresh / lost-response retry, not theft. Issue a fresh pair and
-    # leave the sibling session active (issue #369).
+    # The predecessor was rotated 30 s ago (inside the 60 s grace window): taken
+    # for a concurrent refresh / lost-response retry. Issue a fresh pair and
+    # leave the sibling session active.
     uow = FakeUnitOfWork()
     reused_hash = _seed_token(
         uow, secret="old-secret", revoked_at=_NOW - dt.timedelta(seconds=30)
@@ -183,8 +180,8 @@ async def test_expired_token_within_grace_window_is_rejected() -> None:
 
 
 async def test_reuse_after_rotation_revokes_the_family() -> None:
-    # Two live tokens for the user; the first was rotated well outside the grace
-    # window (2 min ago), so the reuse is treated as theft.
+    # The first token was rotated well outside the grace window (2 min ago), so the
+    # reuse is treated as theft.
     uow = FakeUnitOfWork()
     reused_hash = _seed_token(
         uow, secret="old-secret", revoked_at=_NOW - dt.timedelta(minutes=2)
@@ -209,88 +206,43 @@ async def test_reuse_after_rotation_revokes_the_family() -> None:
     assert uow.commits == 1
 
 
-async def test_family_revoked_token_within_grace_is_rejected() -> None:
-    # The security fix (issue #369): a token revoked by a *family* revoke (theft
-    # response) must NOT be graced even if the revoke happened a moment ago.
-    # Otherwise an attacker who re-presents a just-family-revoked successor within
-    # the window would get a fresh pair and escape the theft response. Reason is
-    # ``family``, revoked 5 s ago (well inside the 60 s window).
-    uow = FakeUnitOfWork()
-    reused_hash = _seed_token(
-        uow,
-        secret="stolen-successor",
-        revoked_at=_NOW - dt.timedelta(seconds=5),
-        revoked_reason=REVOKED_FAMILY,
-    )
-    clock = FakeClock(_NOW)
-
-    with pytest.raises(RefreshTokenReuseError) as exc_info:
-        await _refresh(uow, clock)(refresh_token="stolen-successor")
-
-    # Stays on the theft path: a DENIED security event attributed to the user, no
-    # fresh pair issued. Re-revoking the already-dead family is a no-op, so the
-    # token keeps its original revocation time.
-    assert exc_info.value.user_id == _USER.value
-    assert isinstance(exc_info.value, InvalidRefreshTokenError)
-    assert "hash::refresh-secret-1" not in uow.refresh_tokens.by_hash
-    assert uow.refresh_tokens.by_hash[reused_hash].revoked_at == _NOW - dt.timedelta(
-        seconds=5
-    )
-    assert uow.commits == 1
-
-
-async def test_logout_revoked_token_within_grace_is_rejected() -> None:
-    # A logout-revoked token is likewise not a rotation, so re-presenting it
-    # within the window does not grace it: logout ended that session deliberately.
-    uow = FakeUnitOfWork()
-    _seed_token(
-        uow,
-        secret="logged-out",
-        revoked_at=_NOW - dt.timedelta(seconds=5),
-        revoked_reason=REVOKED_LOGOUT,
-    )
-    clock = FakeClock(_NOW)
-
-    with pytest.raises(RefreshTokenReuseError):
-        await _refresh(uow, clock)(refresh_token="logged-out")
-
-    assert "hash::refresh-secret-1" not in uow.refresh_tokens.by_hash
-    assert uow.commits == 1
-
-
-async def test_superseded_revoked_token_re_presented_is_plainly_invalid() -> None:
-    # Issue #384: a *superseded* token was retired because the body token won
-    # precedence on a both-transports request -- no client holds it and it is NOT
-    # evidence of theft. Re-presenting it must be a plain InvalidRefreshTokenError,
-    # NOT the reuse/family path: tripping family-wide revocation here would log out
-    # the benign device that owned it. Unlike ``family`` / ``logout`` (which stay on
-    # the theft path), ``superseded`` is exempted. Revoked 5 s ago, well inside the
-    # grace window, to show recency does not pull it onto the theft path either.
+@pytest.mark.parametrize(
+    "reason",
+    [
+        REVOKED_FAMILY,
+        REVOKED_PASSWORD_CHANGE,
+        REVOKED_DEACTIVATED,
+        REVOKED_LOGOUT,
+        REVOKED_USER,
+        REVOKED_SUPERSEDED,
+    ],
+)
+@pytest.mark.parametrize(
+    "ago", [dt.timedelta(seconds=5), dt.timedelta(hours=1)], ids=["in_grace", "past_it"]
+)
+async def test_a_token_revoked_for_another_cause_is_plainly_invalid(
+    reason: str, ago: dt.timedelta
+) -> None:
+    # Its session was ended on purpose, so it is no sign of theft: the user's other
+    # session goes on. It is not graced either, or an attacker could re-present a
+    # just-revoked successor and escape the revocation.
     uow = FakeUnitOfWork()
     sibling_hash = _seed_token(uow, secret="sibling")
-    _seed_token(
-        uow,
-        secret="superseded-cookie",
-        revoked_at=_NOW - dt.timedelta(seconds=5),
-        revoked_reason=REVOKED_SUPERSEDED,
-    )
-    clock = FakeClock(_NOW)
+    _seed_token(uow, secret="ended", revoked_at=_NOW - ago, revoked_reason=reason)
 
     with pytest.raises(InvalidRefreshTokenError) as exc_info:
-        await _refresh(uow, clock)(refresh_token="superseded-cookie")
+        await _refresh(uow, FakeClock(_NOW))(refresh_token="ended")
 
-    # Plain invalid: not a RefreshTokenReuseError, so the family is not nuked --
-    # the user's other active session survives -- and nothing is committed.
     assert not isinstance(exc_info.value, RefreshTokenReuseError)
     assert uow.refresh_tokens.by_hash[sibling_hash].revoked_at is None
+    assert "hash::refresh-secret-1" not in uow.refresh_tokens.by_hash
     assert uow.commits == 0
 
 
 async def test_superseded_cookie_token_is_revoked_and_successor_stays_active() -> None:
-    # Both-transports refresh: the body token rotates as today, and the
-    # cookie-carried token (same family, lost precedence) is revoked as a benign
-    # *superseded* token -- a single-token revoke, never the family path -- so the
-    # just-issued successor stays active (issue #384).
+    # Both-transports refresh: the body token rotates, and the cookie's token is
+    # revoked as a benign *superseded* one, never through the family path, so the
+    # just-issued successor stays active.
     uow = FakeUnitOfWork()
     body_hash = _seed_token(uow, secret="body-token")
     cookie_hash = _seed_token(uow, secret="cookie-token")
@@ -305,7 +257,7 @@ async def test_superseded_cookie_token_is_revoked_and_successor_stays_active() -
     # The superseded cookie token is now revoked, with the non-grace reason.
     assert uow.refresh_tokens.by_hash[cookie_hash].revoked_at == _NOW
     assert uow.refresh_tokens.by_hash[cookie_hash].revoked_reason == REVOKED_SUPERSEDED
-    # The successor the client now holds is untouched (family not nuked).
+    # The successor the client now holds is untouched.
     successor = uow.refresh_tokens.by_hash[f"hash::{pair.refresh_token}"]
     assert successor.revoked_at is None
     assert uow.commits == 1
@@ -330,7 +282,7 @@ async def test_superseded_revoke_is_single_token_not_family() -> None:
 async def test_superseded_cookies_whole_session_is_revoked() -> None:
     # The cookie token was rotated already -- its successor's response perhaps
     # still in flight -- so its session lives on in that successor, which must
-    # end with it, as on logout (issue #3254).
+    # end with it, as on logout.
     uow = FakeUnitOfWork()
     _seed_token(uow, secret="body-token")
     cookie_chain = RotationChainId.new()
@@ -423,7 +375,7 @@ async def test_already_revoked_superseded_token_is_ignored() -> None:
 
 
 async def test_unknown_superseded_token_is_ignored() -> None:
-    # A malformed / never-issued cookie token alongside a valid body token must not
+    # A never-issued cookie token alongside a valid body token must not
     # fail the refresh.
     uow = FakeUnitOfWork()
     _seed_token(uow, secret="body-token")
@@ -438,11 +390,11 @@ async def test_unknown_superseded_token_is_ignored() -> None:
 
 
 async def test_rotated_predecessor_after_family_revoke_is_rejected() -> None:
-    # Issue #1960 regression: a token rotated *before* a family revoke (password
-    # change) must not be graced after the family revoke re-stamps it to 'family'.
-    # Attack scenario: attacker holds stolen token A; legitimate client rotates
-    # A->B at T0; user changes password at T0+10s (revokes B, re-stamps A to
-    # 'family'); attacker presents A at T0+20s -- must be rejected.
+    # A token rotated *before* a family revoke (password change) must not be graced
+    # after it, though its rotation is still inside the window.
+    # The attacker holds stolen token A; the legitimate client rotates
+    # A->B at T0; the user changes the password at T0+10s (revokes B, re-stamps A to
+    # 'password_change'); the attacker presents A at T0+20s -- must be rejected.
     uow = FakeUnitOfWork()
     t0 = _NOW - dt.timedelta(seconds=20)
 
@@ -451,14 +403,15 @@ async def test_rotated_predecessor_after_family_revoke_is_rejected() -> None:
     # Token B: the successor, still active until the family revoke.
     _seed_token(uow, secret="successor-B")
 
-    # Simulate the password change at T0+10s: revoke_all_for_user re-stamps
-    # rotated tokens to 'family' (the fix) and revokes active ones.
+    # The password change at T0+10s.
     family_revoke_time = t0 + dt.timedelta(seconds=10)
-    await uow.refresh_tokens.revoke_all_for_user(_USER, revoked_at=family_revoke_time)
+    await uow.refresh_tokens.revoke_all_for_user(
+        _USER, revoked_at=family_revoke_time, reason=REVOKED_PASSWORD_CHANGE
+    )
 
     # Attacker presents A at T0+20s (== _NOW), within original grace of T0.
     clock = FakeClock(_NOW)
-    with pytest.raises(RefreshTokenReuseError):
+    with pytest.raises(InvalidRefreshTokenError):
         await _refresh(uow, clock)(refresh_token="stolen-A")
 
     # No fresh pair issued.
@@ -480,7 +433,9 @@ async def test_revoke_all_restamps_rotated_to_family_preserving_revoked_at() -> 
     _seed_token(uow, secret="active-tok")
 
     sweep_at = _NOW
-    await uow.refresh_tokens.revoke_all_for_user(_USER, revoked_at=sweep_at)
+    await uow.refresh_tokens.revoke_all_for_user(
+        _USER, revoked_at=sweep_at, reason=REVOKED_FAMILY
+    )
 
     rotated = uow.refresh_tokens.by_hash["hash::rotated-tok"]
     superseded = uow.refresh_tokens.by_hash["hash::superseded-tok"]
@@ -490,7 +445,7 @@ async def test_revoke_all_restamps_rotated_to_family_preserving_revoked_at() -> 
     assert rotated.revoked_reason == REVOKED_FAMILY
     assert rotated.revoked_at == t0
 
-    # Superseded: untouched (not in the new WHERE clause).
+    # Superseded: untouched.
     assert superseded.revoked_reason == REVOKED_SUPERSEDED
     assert superseded.revoked_at == t0
 

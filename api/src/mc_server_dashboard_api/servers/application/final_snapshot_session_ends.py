@@ -1,11 +1,10 @@
-"""Per-server count of a hold's final snapshots that met a session end (issue #4007).
+"""Per-server count of a hold's final snapshots that met a session end.
 
 A stop keeps its Worker assigned while the final snapshot is owed. A snapshot
 that fails because the Worker's session ended keeps the row held, so a Worker
-back on a new session still takes it (issue #3981). The hold has no bound (owner
-decision on #3701), so a Worker that comes back but loses its session at every
-final snapshot keeps the row held, and the server can be neither started nor
-deleted.
+back on a new session still takes it. The hold has no bound, so a Worker that
+comes back but loses its session at every final snapshot keeps the row held, and
+the server can be neither started nor deleted.
 
 So ``StopServer._final_snapshot`` counts the session ends in a row of one hold
 here, and once they reach a few it records the hold on the row
@@ -18,21 +17,19 @@ of the server that the hold allows (a slug or safe-keys-only ``UpdateServer``),
 so such an edit restarts the count too.
 
 A COMMIT of the record that fails, or whose caller is cancelled at its await,
-may have landed with its answer lost (issue #4507). The row then holds the
-record and no frame was published, and every later session end of the hold
-reads the record and writes nothing. So that write is noted here, apart from
-the count, which other answers forget, and the next session end that reaches
-the record writes it again, which publishes the frame, as
-``unannounced_refusals.py`` does for a refusal. The note is dropped once a
-COMMIT of the record returns. A release keeps it: the release clears or
-replaces the record, so the next one is written anyway, and drops it.
+may have landed with its answer lost. The row then holds the record and no frame
+was published, and every later session end of the hold reads the record and
+writes nothing. So that write is noted here, apart from the count, which other
+answers forget, and the next session end that reaches the record writes it again,
+which publishes the frame, as ``unannounced_refusals.py`` does for a refusal. The
+note is dropped once a COMMIT of the record returns. A release keeps it: the
+release clears or replaces the record, so the next one is written anyway, and
+drops it.
 
-In memory, like ``unannounced_refusals.py``: the API is a single instance
-(REQUIREMENTS.md NFR-SCALE-1). An API restart loses the count, so the record
-comes later. A record already written stays on the row. A restart loses the
-note too, and the frame is then not published: a reload shows the record.
-
-Size: one count and one note per server at most.
+In memory: the API is a single instance (REQUIREMENTS.md NFR-SCALE-1). An API
+restart loses the count, so the record comes later. A record already written stays
+on the row. A restart loses the note too, and the frame is then not published: a
+reload shows the record.
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""CheckReadiness use case: probe the critical components (issue #282)."""
+"""CheckReadiness use case: probe the critical components."""
 
 from __future__ import annotations
 
@@ -18,9 +18,8 @@ class CheckReadiness:
 
     The process is ready iff every critical component is ready: the database is
     reachable (reusing the ``/healthz`` ping seam) and the control plane is ready
-    (started when enabled, trivially ready when disabled). Storage is intentionally
-    not a component here: the ``Storage`` Port exposes no cheap stat operation and
-    issue #282 forbids inventing one for this check, so it is omitted.
+    (started when enabled, trivially ready when disabled). Storage is not a
+    component: the ``Storage`` Port exposes no cheap probe operation.
     """
 
     database: DatabasePing

@@ -12,10 +12,9 @@ import (
 )
 
 // openParentBeneath opens the parent directory of target as a dirfd that is
-// guaranteed to stay beneath root, closing the residual TOCTOU left by the
-// resolve-then-reopen-by-lexical-path approach (issue #122): the final open /
-// rename happens *relative to this fd*, so a concurrently swapped intermediate
-// symlink between the check and the act can no longer redirect the access.
+// guaranteed to stay beneath root: the final open / rename happens *relative to
+// this fd*, so a concurrently swapped intermediate symlink between the check and
+// the act cannot redirect the access.
 //
 // safeJoin has already rejected lexical escapes (absolute / ".."); this resolves
 // each component of the path *under root* refusing to follow symlinks, so an
@@ -23,7 +22,7 @@ import (
 // than followed (FR-FILE-4).
 //
 // When mkdir is true (the edit path), missing intermediate components are created
-// beneath root as part of the same race-free walk, so MkdirAll can no longer
+// beneath root as part of the same race-free walk, so the creation cannot
 // traverse a link and create dirs outside the root.
 //
 // It returns the parent dirfd (the caller must close it), the leaf base name to
@@ -47,9 +46,9 @@ func openParentBeneath(root, target string, mkdir bool) (parentFd int, leaf stri
 	// it) cannot replace. It is opened like every directory below it all the same
 	// (nofollow.OpenDir: no link followed at it, EINTR retried); the per-component
 	// walk below is what enforces containment. For an edit, materialize the root
-	// first (a fresh server hydrated to nothing has no working dir yet) — the root
-	// alone, in the scratch root that already exists; for a read, a missing root
-	// surfaces as ENOENT so the caller maps it to a not-found result.
+	// first — the root alone, in the scratch root that already exists; for a
+	// read, a missing root surfaces as ENOENT so the caller maps it to a not-found
+	// result.
 	if mkdir {
 		if err := unix.Mkdir(root, 0o750); err != nil && !errors.Is(err, unix.EEXIST) {
 			return -1, "", fmt.Errorf("creating root %q: %w", root, err)
@@ -94,7 +93,7 @@ func openParentBeneath(root, target string, mkdir bool) (parentFd int, leaf stri
 					unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 				if oerr == nil {
 					// The directory is the Worker's creation; give it its parent's
-					// owner so the server can traverse it (issue #2600).
+					// owner so the server can traverse it.
 					if ownErr := inheritOwner(cur, next); ownErr != nil {
 						_ = unix.Close(next)
 						_ = unix.Close(cur)
@@ -132,7 +131,7 @@ var (
 // directory it was created in (parentFd).
 //
 // A server's working set belongs to the user its container runs as, which is not
-// the Worker's own under a root Worker (issue #2600). An entry the Worker creates
+// the Worker's own under a root Worker. An entry the Worker creates
 // while the server is up — an edited file's replacement, a missing parent
 // directory — would otherwise be the Worker's, mode 0640 / 0750, and the server
 // could no longer read, overwrite or traverse it. The directory's owner is the

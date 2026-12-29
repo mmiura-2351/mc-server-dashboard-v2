@@ -1,11 +1,4 @@
-"""Unit tests for the AdminCreateUser use case against faked Ports (#368).
-
-A platform admin provisions an account regardless of the open-registration flag
-and without consuming the per-IP cap. The creation path reuses the same
-validation, hashing, uniqueness pre-check, and atomic persist as open
-registration; this verifies that shared behaviour plus the actor-attributed
-result an admin route audits.
-"""
+"""Unit tests for the AdminCreateUser use case against faked Ports."""
 
 from __future__ import annotations
 
@@ -73,11 +66,8 @@ async def test_creates_user_persists_hash_not_plaintext() -> None:
     assert user.password_hash == f"hashed::{_VALID_PASSWORD}"
     assert user.created_at == _NOW
     assert uow.commits == 1
-    # The persisted row, asserted by VALUE and re-read after the returned entity
-    # is mutated (issue #2516). The old ``is user`` assertion said only that the
-    # fake had aliased -- a property the real adapter never grants, since the
-    # INSERT has already serialized the values -- so it survived any change to
-    # what was actually stored.
+    # Asserted by VALUE and re-read after the returned entity is mutated: the
+    # stored row must not alias it.
     stored = uow.users.by_id[user.id]
     assert stored == user
     user.password_hash = "hashed::rotated-after-the-insert"
@@ -107,7 +97,7 @@ async def test_rejects_duplicate_username() -> None:
 
 
 async def test_created_account_is_not_platform_admin() -> None:
-    # A user already exists, so the first-user bootstrap (#909) does not apply: an
+    # A user already exists, so the first-user bootstrap does not apply: an
     # ordinary admin-created account is not auto-granted platform admin.
     repo = FakeUserRepository()
     repo.seed(make_user(username="existing", email="existing@example.com"))
@@ -123,15 +113,12 @@ async def test_created_account_is_not_platform_admin() -> None:
 
 async def test_first_user_via_admin_path_becomes_platform_admin() -> None:
     # On a fresh database the first account created -- even through the admin
-    # surface -- is the bootstrap platform admin (#909).
+    # use case -- is the bootstrap platform admin.
     uow = FakeUnitOfWork()
     user = await _use_case(uow)(
         username="alice", email="alice@example.com", password=_VALID_PASSWORD
     )
     assert user.is_platform_admin is True
-
-
-# --- Write caps (issue #3689) ------------------------------------------------
 
 
 def _email(length: int) -> str:

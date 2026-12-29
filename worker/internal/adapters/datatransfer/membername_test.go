@@ -17,7 +17,7 @@ import (
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/scratchformat"
 )
 
-// A hydrate refuses a stored working set its own pack would refuse (issue #3976):
+// A hydrate refuses a stored working set its own pack would refuse:
 // a directory deeper than maxPackDepth, counted as the walk counts it (the root is
 // level 0 and only directories count), or a member path longer than maxMemberPath,
 // a file under a directory at that bound included. Such a tree would start and then
@@ -38,7 +38,6 @@ func TestHydrateRefusesAWorkingSetThePackWouldRefuse(t *testing.T) {
 		{name: "a file in a directory past the depth bound", member: deepest + "d/f", refused: true},
 		{name: "a directory at the path bound", member: longest + "/", dir: true},
 		{name: "a directory past the path bound", member: pathOfLength(maxMemberPath+1) + "/", dir: true, refused: true},
-		// 4,216 bytes, the length the issue reproduced.
 		{name: "a file under a directory at the path bound", member: longest + "/" + strings.Repeat("f", 120), refused: true},
 	}
 	for _, tc := range cases {
@@ -82,7 +81,7 @@ func TestHydrateRefusesAWorkingSetThePackWouldRefuse(t *testing.T) {
 }
 
 // The pack refuses a member whose name is longer than 255 bytes, Linux NAME_MAX,
-// with the member-name rule's error (issue #3976), and does not leave that bound
+// with the member-name rule's error, and does not leave that bound
 // to the scratch filesystem. A name of 255 bytes packs.
 func TestPackRefusesANameLongerThan255Bytes(t *testing.T) {
 	work := filepath.Join(t.TempDir(), "work")

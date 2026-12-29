@@ -1,9 +1,9 @@
-"""Reader leases taken by a caller that is cancelled mid-acquisition (#3571).
+"""Reader leases taken by a caller that is cancelled mid-acquisition.
 
 Several fs reads take the active-reader lease on an executor worker. Cancelling
-the caller does not stop that worker: it goes on to take the lease, and the
-release it returns reaches no one, so the snapshot stays pinned against publish
-GC and the sweep until the process restarts. The object working-set view has
+the caller does not stop that worker: it goes on to take the lease, and unless
+the adapter releases it, the snapshot stays pinned against publish GC and the
+sweep until the process restarts. The object working-set view has
 the same window on the loop: the lease is taken before the client's exit, which
 a cancel can still interrupt, and no ``__aexit__`` follows a failed
 ``__aenter__``.
@@ -108,7 +108,7 @@ def _pause_after_lease(storage: FsStorage, monkeypatch: pytest.MonkeyPatch) -> _
         leased = lease_current(community, server)
         pause.leased.set()
         # No timeout: a hold that let go by itself would let the thread finish
-        # before the cancel it is held for (issue #3600). The caller's
+        # before the cancel it is held for. The caller's
         # ``finally`` and the pytest timeout end a hold it never releases.
         pause.release.wait()
         return leased
@@ -118,15 +118,15 @@ def _pause_after_lease(storage: FsStorage, monkeypatch: pytest.MonkeyPatch) -> _
 
 
 async def _until(predicate: Callable[[], bool]) -> None:
-    # A bound, not a delay: the released thread's I/O can stall on a loaded host
-    # (issue #3624). Each caller asserts the predicate right after.
+    # A bound, not a delay: the released thread's I/O can stall on a loaded host.
+    # Each caller asserts the predicate right after.
     loop = asyncio.get_running_loop()
     deadline = loop.time() + 120
     while not predicate() and loop.time() < deadline:
         await asyncio.sleep(0.01)
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 @pytest.mark.parametrize(
     "read", [r for _, r in _FS_READS], ids=[n for n, _ in _FS_READS]

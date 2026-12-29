@@ -1,12 +1,12 @@
 """Unit tests for the parse-failure paths of :class:`ServersServerStateSink`.
 
-The last test pins the crash-reason vocabulary the sink translates (#3281).
+The last test pins the crash-reason vocabulary the sink translates.
 
-A worker id is enforced to be a UUID at registration (issue #99), and server
-ids are DB-issued UUIDs. A non-UUID reaching the sink is therefore an invariant
-violation; the sink must surface it loudly (an error log) instead of silently
-no-opping. These tests never touch a database: the parse check runs before the
-session factory is opened, so the factory raises if it is ever called.
+A worker id is enforced to be a UUID at registration, and server ids are DB-issued
+UUIDs. A non-UUID reaching the sink is therefore an invariant violation; the sink must
+surface it loudly (an error log) instead of silently no-opping. These tests never touch
+a database: the parse check runs before the session factory is opened, so the factory
+raises if it is ever called.
 """
 
 from __future__ import annotations
@@ -68,7 +68,7 @@ async def test_running_assignment_ids_logs_on_non_uuid_worker_id(
 
 
 def test_every_relayed_crash_reason_is_one_the_row_stores() -> None:
-    # Issue #3281: the sink stores the reason the servicer relays. A name in
+    # The sink stores the reason the servicer relays. A name in
     # one vocabulary and not the other would fail the write, and the crashed
     # state with it, so the wire enum, the relayed names, the domain enum and
     # the column's CHECK must name the same reasons.

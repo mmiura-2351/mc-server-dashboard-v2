@@ -1,17 +1,18 @@
 /**
- * Server detail — Schedules tab (WEBUI_SPEC.md 6.13, epic #649 / issue #1842).
+ * Server detail — Schedules tab (WEBUI_SPEC.md 6.13).
  *
- * The Web UI for the general scheduler (#1837): a per-server table of schedules
- * (name / action / cadence / timezone / enabled / last-run / next-run), a
- * create-edit dialog, an enable/disable toggle, delete, and a run-history view.
+ * A per-server table of schedules (name / action / cadence / timezone / enabled
+ * / last-run / next-run), a create-edit dialog, an enable/disable toggle,
+ * delete, and a run-history view.
  *
- * Authorization is two-layer and write-time only: reads need `schedule:read`;
- * writes need `schedule:manage` **and** the action's own permission
- * (`command`→`server:command`, `start/stop/restart`→`server:{start,stop,restart}`,
- * `backup`→`backup:schedule`). The create dialog offers only the actions the
- * caller may run; edit/toggle/delete of an existing row require the same gate on
- * that row's action. The action is immutable — to change it, delete and recreate
- * (so the action select is disabled when editing). Warning steps (stop/restart
+ * Reads need `schedule:read`; writes need `schedule:manage` **and** the
+ * action's own permission (`command`→`server:command`,
+ * `start/stop/restart`→`server:{start,stop,restart}`,
+ * `backup`→`backup:schedule`). The API checks these when a schedule is written,
+ * not when it runs. The create dialog offers only the actions the caller may
+ * run; edit/toggle/delete of an existing row require the same gate on that
+ * row's action. The action is immutable — to change it, delete and recreate (so
+ * the action select is disabled when editing). Warning steps (stop/restart
  * only) broadcast a fixed `say`, so they need no extra permission.
  */
 
@@ -34,6 +35,12 @@ import { apiPath } from "../api/path.ts";
 import { schedulesKey } from "../api/scheduleQueryKeys.ts";
 import type { components } from "../api/schema";
 import { fieldErrorsFromValidation } from "../api/validationErrors.ts";
+import { ActionCheckbox } from "../components/ActionControl.tsx";
+import {
+  FieldError,
+  type FormError,
+  fieldErrorProps,
+} from "../components/FieldError.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { ResizableTable } from "../components/ResizableColumns.tsx";
 import { useToast } from "../components/Toast.tsx";
@@ -65,7 +72,7 @@ const ACTIONS: readonly ScheduleAction[] = [
   "backup",
 ];
 
-/** The action's own permission, the Layer-2 half of the write gate (#1837). */
+/** The action's own permission, the Layer-2 half of the write gate. */
 const ACTION_PERMISSION: Record<ScheduleAction, PermissionCode> = {
   command: "server:command",
   start: "server:start",
@@ -74,7 +81,7 @@ const ACTION_PERMISSION: Record<ScheduleAction, PermissionCode> = {
   backup: "backup:schedule",
 };
 
-/** Actions whose pre-action player warnings are editable (#1839). */
+/** Actions whose pre-action player warnings are editable. */
 const WARNING_ACTIONS: ReadonlySet<ScheduleAction> = new Set([
   "stop",
   "restart",
@@ -275,8 +282,8 @@ export function ServerSchedulesTab({
   // needs both (WEBUI_SPEC.md 6.7); without them it shows the text alone.
   const canSetRetention =
     canReadBackups && can("backup:schedule", { serverId });
-  // The warning reads the server, not the schedule list (#4167), so a member
-  // who cannot read schedules but can read backups gets it too.
+  // The warning reads the server, not the schedule list, so a member who cannot
+  // read schedules but can read backups gets it too.
   const unboundedWarning = (canRead || canReadBackups) &&
     backupsGrowUnbounded(server) && (
       <UnboundedBackupsWarning>
@@ -303,16 +310,16 @@ export function ServerSchedulesTab({
     queryClient.invalidateQueries({
       queryKey: schedulesKey(communityId, serverId),
     });
-    // The server read says whether a backup schedule is enabled (#4167), so
-    // the keep-all warning follows this tab's own writes without waiting on
-    // their status frame.
+    // The server read says whether a backup schedule is enabled, so the
+    // keep-all warning follows this tab's own writes without waiting on their
+    // status frame.
     queryClient.invalidateQueries({
       queryKey: serverKey(communityId, serverId),
     });
   };
 
-  // Show the schedule a write answered with, and refetch in the background
-  // (#4097). The refetch cancels a read already in flight, which may be older.
+  // Show the schedule a write answered with, and refetch in the background. The
+  // refetch cancels a read already in flight, which may be older.
   const onSaved = (saved: ScheduleResponse) => {
     queryClient.setQueryData<ScheduleResponse[]>(
       schedulesKey(communityId, serverId),
@@ -325,8 +332,8 @@ export function ServerSchedulesTab({
     if (onForbidden(error)) {
       return;
     }
-    // A schedule another member deleted: no retry can change it, so the list
-    // is read again (#4530).
+    // A schedule another member deleted: no retry can change it, so the list is
+    // read again.
     if (error instanceof ApiError && error.reason === "not_found") {
       showToast(t("schedules.error.gone"), "error");
       refresh();
@@ -393,7 +400,7 @@ export function ServerSchedulesTab({
     return <p className="sub">{t("schedules.loading")}</p>;
   }
   // Error only when there is nothing to show (an initial load failed); a failed
-  // background refetch retains `data` so the cached page keeps rendering (#1805).
+  // background refetch retains `data` so the cached page keeps rendering.
   if (listQuery.data === undefined) {
     return <p className="field-error">{t("schedules.loadError")}</p>;
   }
@@ -456,8 +463,7 @@ export function ServerSchedulesTab({
                     <td>{humanizeCadence(schedule)}</td>
                     <td>{schedule.timezone}</td>
                     <td>
-                      <input
-                        type="checkbox"
+                      <ActionCheckbox
                         checked={schedule.enabled}
                         disabled={!canWrite || toggle.isPending}
                         aria-label={t("schedules.enabledLabel", {
@@ -574,6 +580,31 @@ export function ServerSchedulesTab({
 interface WarningStepForm {
   offset: string;
   message: string;
+  /** The fields the last refusal was about. */
+  refused?: { offset: boolean; message: boolean };
+}
+
+function warningOffsetFits(step: WarningStepForm): boolean {
+  const offset = Number(step.offset);
+  return (
+    Number.isInteger(offset) &&
+    offset >= MIN_OFFSET_MINUTES &&
+    offset <= MAX_OFFSET_MINUTES
+  );
+}
+
+// The fields the API refuses in steps the form let through: a message that is
+// only spaces, else the offsets that are equal, else all of them, since one is
+// not shorter than the interval.
+function apiRefusedWarnings(steps: WarningStepForm[]) {
+  const blank = (step: WarningStepForm) => step.message.trim() === "";
+  const repeated = (step: WarningStepForm) =>
+    steps.filter((other) => Number(other.offset) === Number(step.offset))
+      .length > 1;
+  return (step: WarningStepForm) => ({
+    message: blank(step),
+    offset: !steps.some(blank) && (repeated(step) || !steps.some(repeated)),
+  });
 }
 
 /**
@@ -614,8 +645,8 @@ function ScheduleDialog({
     : (permittedActions[0] ?? "backup");
   const [action, setAction] = useState<ScheduleAction>(initialAction);
   const [name, setName] = useState(existing?.name ?? "");
-  // An edit sends the name only when it changed, so a schedule stored with a
-  // name longer than the limit (#4521) can still have its other fields edited.
+  // An unchanged name is not sent, nor checked, so a schedule stored with a
+  // name longer than the limit can still have its other fields edited.
   const sendName = existing === null || name !== existing.name;
   // Detect the initial cadence mode: if the existing cron matches the
   // Daily/Weekly pattern, open in that mode; otherwise raw cron or interval.
@@ -651,7 +682,7 @@ function ScheduleDialog({
   const [timezone, setTimezone] = useState(existing?.timezone ?? "UTC");
   const [enabled, setEnabled] = useState(existing?.enabled ?? true);
   const [command, setCommand] = useState(existing?.command ?? "");
-  // Backup only (issue #2236): a new backup schedule defaults to on.
+  // Backup only: a new backup schedule defaults to on.
   const [onlyWhenRunning, setOnlyWhenRunning] = useState(
     existing?.only_when_running ?? true,
   );
@@ -662,17 +693,16 @@ function ScheduleDialog({
     })),
   );
   // A backup schedule on a server with no retention policy keeps every backup
-  // it takes (#4084). Creating one offers keep-last 7, with keep all as the
-  // opt-out; the policy is set through the retention endpoint once the
-  // schedule exists. Creating a backup schedule needs backup:schedule, the
-  // same permission the retention endpoint does.
+  // it takes. Creating one offers keep-last 7, with keep all as the opt-out;
+  // the policy is set through the retention endpoint once the schedule exists.
+  // Creating a backup schedule needs backup:schedule, the same permission the
+  // retention endpoint does.
   const showRetention = !editing && action === "backup" && retentionUnset;
   const [retentionMode, setRetentionMode] = useState<"keepLast" | "none">(
     "keepLast",
   );
   const [keepLast, setKeepLast] = useState("7");
-  // A whole number from 1 to MAX_RETENTION_COUNT (#4519), or null for any
-  // other input.
+  // A whole number from 1 to MAX_RETENTION_COUNT, or null for any other input.
   const keepLastN =
     keepLast.trim() !== "" &&
     Number.isInteger(Number(keepLast)) &&
@@ -699,10 +729,10 @@ function ScheduleDialog({
         { signal },
       ),
   });
-  // A scheduled backup of unknown size is not counted. The listing has tried
-  // to size it, so the store reports its archive missing: it ranks behind
-  // every sized one and the prune does not delete it (#4162). The backups
-  // beyond N are then the sized ones beyond N.
+  // A scheduled backup of unknown size is not counted. The listing has tried to
+  // size it, so the store reports its archive missing: it ranks behind every
+  // sized one and the prune does not delete it. The backups beyond N are then
+  // the sized ones beyond N.
   const scheduledBackups =
     canReadBackups && backupsQuery.isSuccess && backupsQuery.isFetchedAfterMount
       ? backupsQuery.data.backups.filter(
@@ -739,16 +769,49 @@ function ScheduleDialog({
   const [warningError, setWarningError] = useState<string | null>(null);
   const [retentionError, setRetentionError] = useState<string | null>(null);
 
+  const nameErrorId = useId();
+  const cadenceErrorId = useId();
+  const noDaysErrorId = useId();
+  const timezoneErrorId = useId();
+  const commandErrorId = useId();
+  const warningErrorId = useId();
+  const retentionErrorId = useId();
+  const [previewError, setPreviewError] = useState<PreviewError | null>(null);
+  const previewErrorId = useId();
+
   const showWarnings = WARNING_ACTIONS.has(action);
   const noDaysSelected =
     cadenceMode === "dailyWeekly" &&
     dwRepeat === "specificDays" &&
     dwDays.size === 0;
-  // On create an unusual existing timezone can never occur; on edit surface the
-  // stored value even if the runtime zone list omits it.
+  // Until a day has been picked, having none is not the user's mistake.
+  const [daysTouched, setDaysTouched] = useState(false);
+  // The preview's refusal can be of a value the user is still typing, so it only
+  // describes its field. The submit's error speaks for a field that has both.
+  // With no day picked, the preview refuses the missing days, not the time.
+  const cadenceErrorProps =
+    cadenceError !== null
+      ? fieldErrorProps(cadenceErrorId)
+      : previewError?.fields.includes("cadence") && !noDaysSelected
+        ? { "aria-describedby": previewErrorId }
+        : {};
+  // An edited schedule's zone may be missing from TIMEZONES, a curated short
+  // list: offer the stored value too.
   const tzOptions = TIMEZONES.includes(timezone)
     ? TIMEZONES
     : [timezone, ...TIMEZONES];
+
+  // The marks are kept with the steps, so an edit or a removal of one leaves
+  // them on the fields the error is about.
+  const refuseWarnings = (
+    message: string,
+    refused: (step: WarningStepForm) => WarningStepForm["refused"],
+  ) => {
+    setWarnings((prev) =>
+      prev.map((step) => ({ ...step, refused: refused(step) })),
+    );
+    setWarningError(message);
+  };
 
   const clearErrors = () => {
     setNameError(null);
@@ -789,6 +852,28 @@ function ScheduleDialog({
       message: step.message,
     }));
 
+  const fields = () => ({
+    name,
+    timezone,
+    enabled,
+    ...buildCadence(),
+    command: action === "command" ? command : null,
+    warning_steps: showWarnings ? warningSteps() : null,
+    only_when_running: action === "backup" ? onlyWhenRunning : null,
+  });
+  // What the form held when it opened. An edit sends only what differs from it,
+  // so it does not write an old value back over a change made since.
+  const [opened] = useState(fields);
+  const changedFields = (): UpdateScheduleRequest => {
+    const before = new Map<string, unknown>(Object.entries(opened));
+    return Object.fromEntries(
+      Object.entries(fields()).filter(
+        ([key, value]) =>
+          JSON.stringify(value) !== JSON.stringify(before.get(key)),
+      ),
+    );
+  };
+
   const onMutationError = (error: unknown) => {
     if (onForbidden(error)) {
       onClose();
@@ -800,8 +885,8 @@ function ScheduleDialog({
     }
     switch (error.reason) {
       case "not_found":
-        // The schedule being edited is gone, so no Save can succeed (#4530).
-        // A create's 404 is the server's, which the generic toast covers.
+        // The schedule being edited is gone, so no Save can succeed. A create's
+        // 404 is the server's, which the generic toast covers.
         if (editing) {
           showToast(t("schedules.error.gone"), "error");
           queryClient.invalidateQueries({
@@ -828,7 +913,10 @@ function ScheduleDialog({
         return;
       case "invalid_payload":
         if (showWarnings) {
-          setWarningError(t("schedules.error.invalidWarnings"));
+          refuseWarnings(
+            t("schedules.error.invalidWarnings"),
+            apiRefusedWarnings(warnings),
+          );
           return;
         }
         if (action === "command") {
@@ -839,16 +927,16 @@ function ScheduleDialog({
         // fall through to the generic toast rather than an invisible error.
         break;
       case "validation_error": {
-        const fields = fieldErrorsFromValidation(error.body, [
+        const fieldErrors = fieldErrorsFromValidation(error.body, [
           "name",
           "command",
         ]);
-        if (fields?.name !== undefined) {
-          setNameError(fields.name);
+        if (fieldErrors?.name !== undefined) {
+          setNameError(fieldErrors.name);
           return;
         }
-        if (fields?.command !== undefined) {
-          setCommandError(fields.command);
+        if (fieldErrors?.command !== undefined) {
+          setCommandError(fieldErrors.command);
           return;
         }
         break;
@@ -862,18 +950,7 @@ function ScheduleDialog({
       saved: ScheduleResponse;
       retention: "none" | "set" | "kept" | "failed";
     }> => {
-      const cadence = buildCadence();
       if (editing) {
-        const body: UpdateScheduleRequest = {
-          name: sendName ? name : null,
-          timezone,
-          enabled,
-          cron: cadence.cron,
-          interval_seconds: cadence.interval_seconds,
-          command: action === "command" ? command : null,
-          warning_steps: showWarnings ? warningSteps() : null,
-          only_when_running: action === "backup" ? onlyWhenRunning : null,
-        };
         const saved = await api.patch(
           apiPath(
             "/api/communities/{community_id}/servers/{server_id}/schedules/{schedule_id}",
@@ -883,21 +960,11 @@ function ScheduleDialog({
               schedule_id: existing.id,
             },
           ),
-          { body: JSON.stringify(body) },
+          { body: JSON.stringify(changedFields()) },
         );
         return { saved, retention: "none" };
       }
-      const body: CreateScheduleRequest = {
-        name,
-        action,
-        timezone,
-        enabled,
-        cron: cadence.cron,
-        interval_seconds: cadence.interval_seconds,
-        command: action === "command" ? command : null,
-        warning_steps: showWarnings ? warningSteps() : null,
-        only_when_running: action === "backup" ? onlyWhenRunning : null,
-      };
+      const body: CreateScheduleRequest = { action, ...fields() };
       const saved = await api.post(
         apiPath(
           "/api/communities/{community_id}/servers/{server_id}/schedules",
@@ -912,10 +979,10 @@ function ScheduleDialog({
       // create: the dialog would stay open and a retry would refuse its own
       // name (409). It is reported on its own and the schedule is kept.
       try {
-        // The policy shown came from the cached server, which the status
-        // frame of one set from another session may not have reached yet
-        // (#4169): the PUT sets the policy only while none is set, and a
-        // policy that now exists is left in place (#4168).
+        // The policy shown came from the cached server, which the status frame
+        // of one set from another session may not have reached yet: the PUT
+        // sets the policy only while none is set, and a policy that now exists
+        // is left in place.
         await api.put(
           apiPath(
             "/api/communities/{community_id}/servers/{server_id}/backups/retention",
@@ -959,8 +1026,8 @@ function ScheduleDialog({
         });
         queryClient.invalidateQueries({ queryKey: serversKey(communityId) });
         // The PUT starts a prune of the scheduled backups, which runs on after
-        // it responds (#4168), so the backups table and stats strip refetch
-        // too, as after the Backups tab's editor.
+        // it responds, so the backups table and stats strip refetch too, as
+        // after the Backups tab's editor.
         queryClient.invalidateQueries({
           queryKey: backupsKey(communityId, serverId),
         });
@@ -1024,27 +1091,27 @@ function ScheduleDialog({
         (step) => utf8ByteLength(step.message) > MAX_WARNING_MESSAGE_BYTES,
       )
     ) {
-      setWarningError(
+      refuseWarnings(
         t("schedules.error.warningTooLong", { max: MAX_WARNING_MESSAGE_BYTES }),
+        (step) => ({
+          offset: false,
+          message: utf8ByteLength(step.message) > MAX_WARNING_MESSAGE_BYTES,
+        }),
       );
       return;
     }
     // The API refuses an empty message, a fractional offset and one past its
-    // int (1e21) with a structural 422 that names no field the dialog shows
-    // (#4781, #4853), so the offset is held to the range the API accepts.
+    // int (1e21) with a structural 422 that names no field the dialog shows, so
+    // the message must not be empty and the offset is held to the range the API
+    // accepts.
     if (
       showWarnings &&
-      warnings.some((step) => {
-        const offset = Number(step.offset);
-        return (
-          step.message === "" ||
-          !Number.isInteger(offset) ||
-          offset < MIN_OFFSET_MINUTES ||
-          offset > MAX_OFFSET_MINUTES
-        );
-      })
+      warnings.some((step) => step.message === "" || !warningOffsetFits(step))
     ) {
-      setWarningError(t("schedules.error.invalidWarnings"));
+      refuseWarnings(t("schedules.error.invalidWarnings"), (step) => ({
+        offset: !warningOffsetFits(step),
+        message: step.message === "",
+      }));
       return;
     }
     if (showRetention && retentionMode === "keepLast" && keepLastN === null) {
@@ -1100,10 +1167,15 @@ function ScheduleDialog({
         {t("schedules.dialog.nameLabel")}
         <input
           type="text"
+          aria-label={t("schedules.dialog.nameLabel")}
+          aria-required
+          {...fieldErrorProps(nameError !== null && nameErrorId)}
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
-        {nameError !== null && <span className="field-error">{nameError}</span>}
+        {nameError !== null && (
+          <FieldError id={nameErrorId}>{nameError}</FieldError>
+        )}
       </label>
 
       <label className="field">
@@ -1142,6 +1214,9 @@ function ScheduleDialog({
             }
             onChange={(e) => {
               const v = e.target.value;
+              // The error is about the fields this choice replaces.
+              setCadenceError(null);
+              setDaysTouched(false);
               if (v === "interval") {
                 setCadenceMode("interval");
               } else if (v === "daily") {
@@ -1173,6 +1248,8 @@ function ScheduleDialog({
               type="number"
               min={1}
               aria-label={t("schedules.dialog.intervalLabel")}
+              aria-required
+              {...cadenceErrorProps}
               value={intervalValue}
               onChange={(e) => setIntervalValue(e.target.value)}
             />
@@ -1198,8 +1275,14 @@ function ScheduleDialog({
                 <label key={d} className="checkbox">
                   <input
                     type="checkbox"
+                    {...(daysTouched
+                      ? fieldErrorProps(noDaysSelected && noDaysErrorId)
+                      : noDaysSelected && {
+                          "aria-describedby": noDaysErrorId,
+                        })}
                     checked={dwDays.has(d)}
                     onChange={() => {
+                      setDaysTouched(true);
                       setDwDays((prev) => {
                         const next = new Set(prev);
                         if (next.has(d)) next.delete(d);
@@ -1213,9 +1296,9 @@ function ScheduleDialog({
               ))}
             </div>
             {noDaysSelected && (
-              <span className="field-error">
+              <FieldError id={noDaysErrorId} announce={daysTouched}>
                 {t("schedules.dialog.noDaysSelected")}
-              </span>
+              </FieldError>
             )}
           </>
         )}
@@ -1229,6 +1312,7 @@ function ScheduleDialog({
                 min={0}
                 max={23}
                 aria-label={t("schedules.dialog.hourLabel")}
+                {...cadenceErrorProps}
                 value={dwHour}
                 onChange={(e) => setDwHour(e.target.value)}
               />
@@ -1241,6 +1325,7 @@ function ScheduleDialog({
                 min={0}
                 max={59}
                 aria-label={t("schedules.dialog.minuteLabel")}
+                {...cadenceErrorProps}
                 value={dwMinute}
                 onChange={(e) => setDwMinute(e.target.value)}
               />
@@ -1253,6 +1338,8 @@ function ScheduleDialog({
             <input
               type="text"
               aria-label={t("schedules.dialog.cronLabel")}
+              aria-required
+              {...cadenceErrorProps}
               placeholder={t("schedules.dialog.cronPlaceholder")}
               value={cron}
               onChange={(e) => setCron(e.target.value)}
@@ -1264,7 +1351,7 @@ function ScheduleDialog({
         )}
 
         {cadenceError !== null && (
-          <span className="field-error">{cadenceError}</span>
+          <FieldError id={cadenceErrorId}>{cadenceError}</FieldError>
         )}
       </div>
 
@@ -1275,11 +1362,14 @@ function ScheduleDialog({
           ...buildCadence(),
           timezone,
           // An edit's interval preview is the schedule's own grid, jitter
-          // included (#4796). A create has no id yet; undefined is omitted.
+          // included. A create has no id yet; undefined is omitted.
           schedule_id: existing?.id,
         })}
         timezone={timezone}
         approximate={cadenceMode === "interval" && !editing}
+        error={previewError}
+        errorId={previewErrorId}
+        onError={setPreviewError}
       />
 
       <label className="field">
@@ -1289,6 +1379,11 @@ function ScheduleDialog({
         <select
           value={timezone}
           aria-label={t("schedules.dialog.timezoneLabel")}
+          {...(timezoneError !== null
+            ? fieldErrorProps(timezoneErrorId)
+            : previewError?.fields.includes("timezone") && {
+                "aria-describedby": previewErrorId,
+              })}
           onChange={(e) => setTimezone(e.target.value)}
         >
           {tzOptions.map((zone) => (
@@ -1298,7 +1393,7 @@ function ScheduleDialog({
           ))}
         </select>
         {timezoneError !== null && (
-          <span className="field-error">{timezoneError}</span>
+          <FieldError id={timezoneErrorId}>{timezoneError}</FieldError>
         )}
       </label>
 
@@ -1307,12 +1402,15 @@ function ScheduleDialog({
           {t("schedules.dialog.commandLabel")}
           <input
             type="text"
+            aria-label={t("schedules.dialog.commandLabel")}
+            aria-required
+            {...fieldErrorProps(commandError !== null && commandErrorId)}
             placeholder={t("schedules.dialog.commandPlaceholder")}
             value={command}
             onChange={(e) => setCommand(e.target.value)}
           />
           {commandError !== null && (
-            <span className="field-error">{commandError}</span>
+            <FieldError id={commandErrorId}>{commandError}</FieldError>
           )}
         </label>
       )}
@@ -1329,6 +1427,12 @@ function ScheduleDialog({
                 min={MIN_OFFSET_MINUTES}
                 max={MAX_OFFSET_MINUTES}
                 aria-label={t("schedules.dialog.warning.offset")}
+                aria-required
+                {...fieldErrorProps(
+                  warningError !== null &&
+                    step.refused?.offset &&
+                    warningErrorId,
+                )}
                 value={step.offset}
                 onChange={(e) =>
                   updateWarning(index, { offset: e.target.value })
@@ -1337,6 +1441,12 @@ function ScheduleDialog({
               <input
                 type="text"
                 aria-label={t("schedules.dialog.warning.message")}
+                aria-required
+                {...fieldErrorProps(
+                  warningError !== null &&
+                    step.refused?.message &&
+                    warningErrorId,
+                )}
                 value={step.message}
                 onChange={(e) =>
                   updateWarning(index, { message: e.target.value })
@@ -1357,7 +1467,7 @@ function ScheduleDialog({
             </button>
           )}
           {warningError !== null && (
-            <span className="field-error">{warningError}</span>
+            <FieldError id={warningErrorId}>{warningError}</FieldError>
           )}
         </fieldset>
       )}
@@ -1402,6 +1512,11 @@ function ScheduleDialog({
                 type="number"
                 min={1}
                 max={MAX_RETENTION_COUNT}
+                aria-label={t("backups.retention.keepLastLabel")}
+                aria-required
+                {...fieldErrorProps(
+                  retentionError !== null && retentionErrorId,
+                )}
                 value={keepLast}
                 onChange={(e) => {
                   setKeepLast(e.target.value);
@@ -1409,7 +1524,7 @@ function ScheduleDialog({
                 }}
               />
               {retentionError !== null && (
-                <span className="field-error">{retentionError}</span>
+                <FieldError id={retentionErrorId}>{retentionError}</FieldError>
               )}
             </label>
           )}
@@ -1472,7 +1587,7 @@ function ScheduleDialog({
   );
 }
 
-/** Read-only run-history view: outcome + sanitized detail + timestamps (#1837). */
+/** Read-only run-history view: outcome + sanitized detail + timestamps. */
 function RunHistoryDialog({
   communityId,
   serverId,
@@ -1563,8 +1678,8 @@ function RunHistoryBody({
                 </span>
               </td>
               <td>
-                {/* The host did not confirm the result (issues #3660, #3781):
-                    say what that means rather than echo the bare category. */}
+                {/* The host did not confirm the result: say what that means
+                    rather than echo the bare category. */}
                 {run.outcome === "unknown"
                   ? t("schedules.runs.unknownDetail")
                   : (run.detail ?? t("schedules.none"))}
@@ -1590,14 +1705,6 @@ function intervalToForm(seconds: number): {
   return { value: String(seconds / 60), unit: "minutes" };
 }
 
-/**
- * Debounced preview of the next 5 schedule occurrences (issue #1867).
- *
- * Fetches from the preview API endpoint on cadence/timezone changes with a
- * 500ms debounce. Shows validation errors inline (reuses the cadenceError
- * pattern). The cadenceDeps array is used as the useEffect dependency to
- * trigger re-fetches.
- */
 /** Format an ISO datetime in the given IANA timezone (the schedule's zone). */
 function formatInTimezone(iso: string, tz: string): string {
   try {
@@ -1608,12 +1715,23 @@ function formatInTimezone(iso: string, tz: string): string {
   }
 }
 
+type PreviewError = FormError<"cadence" | "timezone">;
+
+/**
+ * Preview of a cadence's next occurrences (5 of them) from the preview endpoint.
+ *
+ * Fetches at once on mount, then on each cadence/timezone change with a 500ms
+ * debounce. Shows validation errors inline.
+ */
 function NextRunsPreview({
   communityId,
   serverId,
   cadenceBody,
   timezone,
   approximate,
+  error,
+  errorId,
+  onError,
 }: {
   communityId: string;
   serverId: string;
@@ -1625,9 +1743,12 @@ function NextRunsPreview({
   /** Whether the list is approximate (shows the caption): an interval
    *  cadence with no schedule id to seed its jitter, as on create. */
   approximate: boolean;
+  /** The preview's refusal, held by the dialog, whose fields it is about. */
+  error: PreviewError | null;
+  errorId: string;
+  onError: (error: PreviewError | null) => void;
 }) {
   const [runs, setRuns] = useState<string[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountRef = useRef(true);
@@ -1640,7 +1761,7 @@ function NextRunsPreview({
 
     const doFetch = () => {
       setLoading(true);
-      setError(null);
+      onError(null);
       api
         .post(
           apiPath(
@@ -1662,13 +1783,22 @@ function NextRunsPreview({
           if (err instanceof ApiError) {
             switch (err.reason) {
               case "invalid_cron":
-                setError(t("schedules.error.invalidCron"));
+                onError({
+                  message: t("schedules.error.invalidCron"),
+                  fields: ["cadence"],
+                });
                 return;
               case "invalid_cadence":
-                setError(t("schedules.error.invalidCadence"));
+                onError({
+                  message: t("schedules.error.invalidCadence"),
+                  fields: ["cadence"],
+                });
                 return;
               case "invalid_timezone":
-                setError(t("schedules.error.invalidTimezone"));
+                onError({
+                  message: t("schedules.error.invalidTimezone"),
+                  fields: ["timezone"],
+                });
                 return;
             }
           }
@@ -1689,7 +1819,7 @@ function NextRunsPreview({
       }
       controller.abort();
     };
-  }, [communityId, serverId, cadenceBody]);
+  }, [communityId, serverId, cadenceBody, onError]);
 
   return (
     <div className="schedule-preview" data-testid="next-runs-preview">
@@ -1697,7 +1827,11 @@ function NextRunsPreview({
       {loading && (
         <p className="sub">{t("schedules.dialog.nextRunsLoading")}</p>
       )}
-      {error !== null && <span className="field-error">{error}</span>}
+      {error !== null && (
+        <FieldError id={errorId} announce={false}>
+          {error.message}
+        </FieldError>
+      )}
       {runs !== null && !loading && error === null && (
         <>
           <ul className="schedule-preview-list">

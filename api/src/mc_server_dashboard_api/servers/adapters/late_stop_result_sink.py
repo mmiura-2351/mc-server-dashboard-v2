@@ -1,10 +1,10 @@
 """Servers-backed adapter for the fleet :class:`LateStopResultSink` Port.
 
-The control-plane result path recognises an ``EXPIRED`` answer that arrives after
-a server's latest stop dispatch timed out (issue #3736) and hands it here. This
-adapter records it in the process-wide refusal journal the reconciler reads, so
-the stop is replayed after the short refused-stop grace. The servers application
-never reaches into fleet (import-linter); only this edge module bridges the two.
+The control-plane result path recognises an ``EXPIRED`` answer that arrives after a
+server's latest stop dispatch timed out and hands it here. This adapter records it in
+the process-wide refusal journal the reconciler reads, so the stop is replayed after the
+short refused-stop grace. The servers application never reaches into fleet
+(import-linter); only this edge module bridges the two.
 """
 
 from __future__ import annotations

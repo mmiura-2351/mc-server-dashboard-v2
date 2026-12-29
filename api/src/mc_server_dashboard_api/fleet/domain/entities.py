@@ -94,7 +94,7 @@ class Worker:
 
         The earlier of the end of the stream and the lapse of the heartbeats:
         a Worker whose heartbeats lapse reads offline before its teardown marks
-        it disconnected (issue #3963). ``None`` while the Worker is live.
+        it disconnected. ``None`` while the Worker is live.
         """
 
         lapsed_at = self.last_heartbeat_at + timeout

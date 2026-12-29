@@ -1,11 +1,11 @@
-"""A reader lease outlives the thread reading its snapshot (#3577).
+"""A reader lease outlives the thread reading its snapshot.
 
 Several fs reads run lease-protected work on a thread. Cancelling the caller does
 not stop that thread, so a caller that releases the lease as it unwinds lets a
 publish or sweep reclaim the snapshot while the thread is still reading it.
 
 Each case pauses the thread inside its read, or inside the file close that ends
-it (#3618), cancels the caller, then attempts a reclaim: the snapshot must
+it, cancels the caller, then attempts a reclaim: the snapshot must
 survive while the thread is paused. Once the thread is
 let go, the lease is released and the reclaim proceeds.
 """
@@ -43,7 +43,7 @@ class _Pause:
 
         The hold has no timeout: one that let go by itself would let the thread
         finish and release its lease while the test still relies on it, faking a
-        lifetime bug (issue #3600). The fixture's teardown and the pytest timeout
+        lifetime bug. The fixture's teardown and the pytest timeout
         end a hold the test never resumes.
         """
 
@@ -109,7 +109,7 @@ def _in_open(storage: FsStorage, pause: _Pause, mp: pytest.MonkeyPatch) -> None:
 
 
 class _CloseHeld:
-    """A real file whose close is held by ``pause`` (issue #3618)."""
+    """A real file whose close is held by ``pause``."""
 
     def __init__(self, handle: Any, pause: _Pause) -> None:
         self.name = handle.name
@@ -207,7 +207,7 @@ async def _assert_reclaim_waits_for_the_thread(
     assert not snapshot.exists()
 
 
-# 14 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 14 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(14 * 10 + 30)
 @pytest.mark.parametrize(
     ("read", "arm"),
@@ -239,7 +239,7 @@ async def test_a_cancelled_reader_keeps_its_lease_until_its_thread_finishes(
     )
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 async def test_a_hydrate_stream_keeps_its_lease_until_its_tar_writer_finishes(
     pause: _Pause, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -338,7 +338,7 @@ async def test_a_finished_file_stream_releases_its_lease_once(
 
 
 class _OpHeld:
-    """A file whose ``op``, a read or a seek, is held by ``pause`` (issue #3654).
+    """A file whose ``op``, a read or a seek, is held by ``pause``.
 
     The held op then returns, or raises if ``fails``. Like a buffered reader, its
     close waits for an op in flight. Each finished op and close is appended to
@@ -384,7 +384,7 @@ async def test_a_file_stream_cancelled_mid_read_returns_before_the_read_finishes
     """The cancel takes effect at once; the read's completion closes and releases.
 
     The lease covers the read still in flight and the close after it, and is
-    released once, even when that read raises (issue #3654).
+    released once, even when that read raises.
     """
 
     handle = _OpHeld(pause, fails=fails)
@@ -415,7 +415,7 @@ async def test_a_file_stream_cancelled_mid_read_returns_before_the_read_finishes
 async def test_an_unleased_file_stream_cancelled_mid_op_returns_before_the_op_finishes(
     op: str, pause: _Pause, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The unleased stream's twin of the test above (issue #3654).
+    """The unleased stream's twin of the test above.
 
     A JAR or backup stream cancelled during a seek or read returns at once, and
     the op's completion closes the file, once.
@@ -487,13 +487,13 @@ def _lease_ledger(
     return ledger
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 @pytest.mark.parametrize("opens", [True, False], ids=["late-handle", "open-fault"])
 async def test_a_view_stream_cancelled_in_its_open_holds_its_lease_through_the_cleanup(
     opens: bool, pause: _Pause, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The stream's lease passes to the cleanup of its cancelled open (PR #3646 B2).
+    """The stream's lease passes to the cleanup of its cancelled open.
 
     A late handle is closed under it, and each lease is released once either way.
     """

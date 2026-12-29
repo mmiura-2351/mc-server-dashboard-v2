@@ -1,8 +1,6 @@
 """ListMyCommunities use case: the requesting user's communities (FR-MEM-4).
 
-A user's view is always scoped to the communities they are a member of. This
-walks the user's memberships and returns the corresponding communities; it needs
-no authorization gate beyond authentication, because it only ever exposes
+It needs no authorization gate beyond authentication, because it only ever exposes
 communities the user already belongs to (Layer-1 visibility is satisfied by
 construction).
 """

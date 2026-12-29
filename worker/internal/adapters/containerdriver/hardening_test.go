@@ -146,7 +146,7 @@ func assertHardened(t *testing.T, got CreateSpec) {
 		t.Errorf("%s: Tmpfs = %v, want %v", got.Name, got.Tmpfs, want)
 	}
 	// A json-file log bounded at the defaults, so server code that floods its
-	// console cannot fill the host's disk (issue #4150).
+	// console cannot fill the host's disk.
 	if want := (&LogConfig{Type: "json-file", Config: map[string]string{"max-size": "50m", "max-file": "5"}}); !reflect.DeepEqual(got.LogConfig, want) {
 		t.Errorf("%s: LogConfig = %+v, want %+v", got.Name, got.LogConfig, want)
 	}
@@ -156,8 +156,8 @@ func assertHardened(t *testing.T, got CreateSpec) {
 	}
 }
 
-// The launch container runs as the configured unprivileged user (issue #2600),
-// with no capability left to regain and no way to gain privileges (issue #3343).
+// The launch container runs as the configured unprivileged user,
+// with no capability left to regain and no way to gain privileges.
 func TestLaunchContainerRunsNonRootWithoutCapabilities(t *testing.T) {
 	docker := newFakeDocker()
 	d, _ := hardenedDriver(docker)
@@ -170,7 +170,7 @@ func TestLaunchContainerRunsNonRootWithoutCapabilities(t *testing.T) {
 }
 
 // The container's log is bounded at the size and file count the Worker
-// configures, when it configures them (issue #4150).
+// configures, when it configures them.
 func TestContainerLogBoundIsTheConfiguredOne(t *testing.T) {
 	docker := newFakeDocker()
 	d := New(docker, images(), func(context.Context, execution.InstanceSpec, string) (execution.ServerControl, error) {
@@ -189,7 +189,7 @@ func TestContainerLogBoundIsTheConfiguredOne(t *testing.T) {
 
 // Every container the driver creates goes through createServerContainer, which is
 // what hardens it, with the run-as user, the empty capability set and
-// no-new-privileges (issue #3343). The test reads the package source and pins
+// no-new-privileges. The test reads the package source and pins
 // where each link of that chain is referred to, called or passed as a value.
 //
 // It is a regression guard, not proof that every future Engine create is
@@ -260,8 +260,7 @@ func TestEveryContainerCreateGoesThroughCreateServerContainer(t *testing.T) {
 	// Outside the package, the one way to an Engine create is EngineClient.Create.
 	// No file in the worker module that imports this package — the Worker's
 	// wiring and the e2e harnesses, test files included — refers to a Create:
-	// they start containers through Driver.Start like the Worker does (issue
-	// #3369).
+	// they start containers through Driver.Start like the Worker does.
 	const self = "github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/adapters/containerdriver"
 	here, err := filepath.Abs(".")
 	if err != nil {
@@ -306,7 +305,7 @@ func TestEveryContainerCreateGoesThroughCreateServerContainer(t *testing.T) {
 
 // The driver never resolves its run-as user to root, whatever its caller left
 // unset: a configured user wins, an unset one is the Worker's own, and a root
-// Worker gets the fixed unprivileged default (issue #2600).
+// Worker gets the fixed unprivileged default.
 func TestResolveRunAsNeverYieldsRoot(t *testing.T) {
 	tests := []struct {
 		name                string
@@ -331,7 +330,7 @@ func TestResolveRunAsNeverYieldsRoot(t *testing.T) {
 }
 
 // A driver built with no run-as user still sets a non-root User on the container
-// rather than leaving the image's default (issue #2600).
+// rather than leaving the image's default.
 func TestRunAsUnsetStillRunsNonRoot(t *testing.T) {
 	docker := newFakeDocker()
 	d := newTestDriver(docker, nil, errors.New("no rcon"))
@@ -347,8 +346,7 @@ func TestRunAsUnsetStillRunsNonRoot(t *testing.T) {
 }
 
 // Every container of a Forge start — the install container, its retry, and the
-// launch container the supervisor creates afterwards — is hardened the same way
-// (issues #2600, #3343).
+// launch container the supervisor creates afterwards — is hardened the same way.
 func TestForgeInstallRetryAndLaunchContainersAreHardened(t *testing.T) {
 	prev := installRetryBackoff
 	installRetryBackoff = []time.Duration{time.Millisecond, time.Millisecond}
@@ -390,10 +388,8 @@ func TestForgeInstallRetryAndLaunchContainersAreHardened(t *testing.T) {
 }
 
 // A working set whose entries the run-as user does not own is handed to it before
-// the container is created — the first start after an upgrade, where the tree
-// still holds files the old root server wrote, and every start after a hydrate,
-// which writes the tree as the Worker's own user. A symlink is re-owned itself and
-// never followed (issue #2600).
+// the container is created, as on every start after a hydrate, which writes the
+// tree as the Worker's own user. A symlink is re-owned itself and never followed.
 func TestStartHandsWorkingSetToRunAsUserBeforeCreate(t *testing.T) {
 	dir, outside := workingSet(t)
 	docker := newForgeFakeDocker()
@@ -421,8 +417,7 @@ func TestStartHandsWorkingSetToRunAsUserBeforeCreate(t *testing.T) {
 }
 
 // Entries the run-as user already owns are left alone: a Worker that runs as the
-// run-as user itself (an unprivileged host process) makes no chown call (issue
-// #2600).
+// run-as user itself (an unprivileged host process) makes no chown call.
 func TestStartLeavesAnAlreadyOwnedWorkingSetAlone(t *testing.T) {
 	dir, _ := workingSet(t)
 	docker := newFakeDocker()
@@ -439,7 +434,7 @@ func TestStartLeavesAnAlreadyOwnedWorkingSetAlone(t *testing.T) {
 }
 
 // A working set that cannot be handed over fails the start before any container
-// is created: a server that cannot write its world must not boot (issue #2600).
+// is created: a server that cannot write its world must not boot.
 func TestStartFailsWhenWorkingSetCannotBeHandedOver(t *testing.T) {
 	dir, _ := workingSet(t)
 	docker := newFakeDocker()
@@ -458,8 +453,7 @@ func TestStartFailsWhenWorkingSetCannotBeHandedOver(t *testing.T) {
 
 // The launch container created after a Forge install gets its own hand-over, so
 // entries that appeared during the install — the install log the Worker itself
-// writes, as its own user — reach the run-as user before the server starts
-// (issue #2600).
+// writes, as its own user — reach the run-as user before the server starts.
 func TestForgeLaunchHandsOverEntriesCreatedDuringInstall(t *testing.T) {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -487,8 +481,7 @@ func TestForgeLaunchHandsOverEntriesCreatedDuringInstall(t *testing.T) {
 // A container of the server that is, or may be, alive holds the working set: once
 // it has outlasted the wait, the start is refused with no ownership change and no
 // create. That covers an orphan the startup sweep failed to stop, which the
-// Manager has no record of, and every state the driver cannot vouch for (issue
-// #2600).
+// Manager has no record of, and every state the driver cannot vouch for.
 func TestStartRefusesHandOverWhileAContainerOfTheServerMayBeAlive(t *testing.T) {
 	for _, state := range []string{"running", "paused", "restarting", "removing", "something-new", ""} {
 		t.Run("state "+state, func(t *testing.T) {
@@ -516,7 +509,7 @@ func TestStartRefusesHandOverWhileAContainerOfTheServerMayBeAlive(t *testing.T) 
 }
 
 // When the daemon cannot say which containers exist, liveness is unknown and the
-// start is refused the same way (issue #2600).
+// start is refused the same way.
 func TestStartRefusesHandOverWhenLivenessIsUnknown(t *testing.T) {
 	dir, _ := workingSet(t)
 	docker := newFakeDocker()
@@ -543,7 +536,7 @@ type listScript struct {
 	onList func(answersLeft int)
 	// thenStall, when set, makes every List after the scripted answers block until
 	// its context is cancelled instead of repeating the last answer: a daemon that
-	// stalls mid-wait (issue #3643).
+	// stalls mid-wait.
 	thenStall bool
 }
 
@@ -567,8 +560,7 @@ func (l *listScript) List(ctx context.Context, _, _ string) ([]Container, error)
 
 // The previous container of a restart is waited out rather than refused: the
 // daemon still lists it as running for a moment after its exit, then as removing
-// while the exit-watcher reaps it. Nothing is handed over until it is gone
-// (issue #2600).
+// while the exit-watcher reaps it. Nothing is handed over until it is gone.
 func TestStartWaitsOutThePreviousContainerOfARestart(t *testing.T) {
 	dir, _ := workingSet(t)
 	docker := &listScript{fakeDocker: newFakeDocker(), answers: [][]Container{
@@ -599,8 +591,7 @@ func TestStartWaitsOutThePreviousContainerOfARestart(t *testing.T) {
 // A daemon whose container list stalls cannot hold a start past the quiescence
 // wait: each List runs under the wait's window, and the start is refused with
 // nothing handed over and nothing created. A List that stalls once a live
-// container was seen reports that container, as the wait's own timeout does
-// (issue #3643).
+// container was seen reports that container, as the wait's own timeout does.
 func TestStartRefusesHandOverWhenTheContainerListStalls(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -644,7 +635,7 @@ func TestStartRefusesHandOverWhenTheContainerListStalls(t *testing.T) {
 }
 
 // The caller's own cancellation during a stalled container list still reports
-// the list failing on the caller's cancellation (issue #3643).
+// the list failing on the caller's cancellation.
 func TestQuiescenceWaitStalledListHonorsCallerCancel(t *testing.T) {
 	docker := newFakeDocker()
 	docker.listBlocksUntilCtxDone = true
@@ -669,7 +660,7 @@ func TestQuiescenceWaitStalledListHonorsCallerCancel(t *testing.T) {
 // A directory swapped for a symlink in the middle of the walk cannot lead it out
 // of the working set: the walk descends by descriptor and refuses the link. The
 // swap happens at the worst moment — right after the directory itself was
-// re-owned, before the walk enters it (issue #2600).
+// re-owned, before the walk enters it.
 func TestHandOverCannotBeRedirectedBySwappingADirectoryForASymlink(t *testing.T) {
 	dir, outside := workingSet(t)
 	world := filepath.Join(dir, "world")
@@ -700,8 +691,7 @@ func TestHandOverCannotBeRedirectedBySwappingADirectoryForASymlink(t *testing.T)
 
 // Once the walk is inside a directory, moving that directory aside and putting a
 // symlink in its place changes nothing: its entries are still re-owned where they
-// are, relative to the open descriptor, and nothing behind the link is touched
-// (issue #2600).
+// are, relative to the open descriptor, and nothing behind the link is touched.
 func TestHandOverStaysInAnOpenedDirectoryThatIsSwappedBehindIt(t *testing.T) {
 	dir, outside := workingSet(t)
 	world := filepath.Join(dir, "world")
@@ -733,7 +723,7 @@ func TestHandOverStaysInAnOpenedDirectoryThatIsSwappedBehindIt(t *testing.T) {
 
 // Only a working dir that is absent from the start is tolerated. An entry that
 // vanishes once the walk has begun leaves the tree partly handed over, and that
-// is reported, not swallowed (issue #2600).
+// is reported, not swallowed.
 func TestHandOverReportsAnIncompleteWalk(t *testing.T) {
 	t.Run("absent working dir", func(t *testing.T) {
 		d, _ := hardenedDriver(newFakeDocker())
@@ -765,7 +755,7 @@ func TestHandOverReportsAnIncompleteWalk(t *testing.T) {
 	})
 }
 
-// The walk stops when the start is cancelled (issue #2600).
+// The walk stops when the start is cancelled.
 func TestHandOverStopsWhenCancelled(t *testing.T) {
 	dir, _ := workingSet(t)
 	d, rec := hardenedDriver(newFakeDocker())
@@ -783,7 +773,7 @@ func TestHandOverStopsWhenCancelled(t *testing.T) {
 }
 
 // The hand-over reports how much it visited and changed, which the driver logs
-// with its duration (issue #2600).
+// with its duration.
 func TestHandOverCountsEntries(t *testing.T) {
 	dir, _ := workingSet(t)
 	d, _ := hardenedDriver(newFakeDocker())
@@ -799,7 +789,7 @@ func TestHandOverCountsEntries(t *testing.T) {
 // The walk holds one descriptor per directory level, so it refuses a working set
 // nested deeper than 128 directories, the bound of the Worker's other walks of
 // the tree, instead of spending descriptors without limit; a tree at the bound
-// is handed over in full (issue #3978).
+// is handed over in full.
 func TestHandOverBoundsItsDepth(t *testing.T) {
 	nested := func(t *testing.T, levels int) string {
 		t.Helper()

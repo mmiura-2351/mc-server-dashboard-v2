@@ -1,4 +1,4 @@
-"""Unit tests for the SetPlatformAdmin use case (grant / revoke admin, #278)."""
+"""Unit tests for the SetPlatformAdmin use case (grant / revoke admin)."""
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ async def test_grant_sets_flag() -> None:
 
 
 async def test_grant_does_not_lock_active_admins() -> None:
-    # A grant never reduces the active-admin set, so it must stay lock-free (#260).
+    # A grant never reduces the active-admin set, so it must not lock it.
     target = make_user(username="bob", email="bob@example.com")
     uow = FakeUnitOfWork()
     uow.users.seed(target)
@@ -52,8 +52,8 @@ async def test_grant_does_not_lock_active_admins() -> None:
 
 
 async def test_revoke_locks_active_admins() -> None:
-    # Revoking an active admin reduces the set, so the FOR UPDATE lock is taken
-    # to serialize concurrent last-two-admin revokes (#260).
+    # Revoking an active admin reduces the set, so the lock is taken
+    # to serialize concurrent last-two-admin revokes.
     target = make_user(username="t", email="t@example.com", is_platform_admin=True)
     keep = make_user(username="keep", email="keep@example.com", is_platform_admin=True)
     uow = FakeUnitOfWork()
@@ -66,7 +66,7 @@ async def test_revoke_locks_active_admins() -> None:
 
 
 async def test_revoke_from_non_admin_locks_active_admins() -> None:
-    # The guard decides from the target as locked with the admin set (#3239):
+    # The guard decides from the target as locked with the admin set:
     # an unlocked read of "not an admin" may be stale by the time it writes.
     admin = make_user(username="admin", is_platform_admin=True)
     target = make_user(username="bob", email="bob@example.com")
@@ -117,7 +117,7 @@ async def test_unknown_target_raises() -> None:
 
 
 class _DeletedAfterRead(FakeUserRepository):
-    """Deletes the row once the unlocked read returns it (#3247).
+    """Deletes the row once the unlocked read returns it.
 
     Stands in for an account deletion committed between the grant's read and
     its write.

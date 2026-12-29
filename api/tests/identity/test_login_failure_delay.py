@@ -1,9 +1,7 @@
-"""Tests for the real artificial-delay adapter (SECURITY.md Section 2 step 5).
+"""Tests for the fixed artificial-delay adapter (SECURITY.md Section 2 step 5).
 
-Proves the :class:`FixedLoginFailureDelay` awaits the configured duration through
-the :class:`Sleeper` Port — and that the failure paths of the Login use case
-invoke it — without ever really sleeping (a recording fake stands in for the
-sleeper, TESTING.md Section 4).
+The adapter must await the configured duration through the :class:`Sleeper` Port, and
+the Login use case's failure paths must invoke it.
 """
 
 from __future__ import annotations

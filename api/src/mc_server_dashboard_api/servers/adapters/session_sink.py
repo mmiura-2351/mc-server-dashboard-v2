@@ -1,4 +1,4 @@
-"""Servers-backed adapter for the fleet :class:`SessionSink` Port (issue #957).
+"""Servers-backed adapter for the fleet :class:`SessionSink` Port.
 
 The relay's ``ReportSessions`` / ``Register`` (fleet adapters, RELAY.md Section 6)
 write game-session records but must not reach into the servers domain
@@ -60,13 +60,13 @@ def _is_poison_value(exc: DBAPIError) -> bool:
     """Whether ``exc`` is a per-event data defect to drop, not a transient fault.
 
     A malformed ``player_ip`` fails asyncpg's client-side INET coercion, which
-    SQLAlchemy surfaces as ``sqlalchemy.exc.DataError``, a :class:`DBAPIError`,
-    wrapping an asyncpg ``DataError``. We check both, reading the asyncpg error
-    through SQLAlchemy's documented ``driver_exception``, so connection/operational
-    ``DBAPIError``s still propagate (the relay's at-least-once retry is correct
-    for those). Only a ``DataError`` is read: ``driver_exception`` raises when no
-    driver error is behind an error, and the dialect drops it only from a
-    ``NotSupportedError`` (#5150).
+    SQLAlchemy surfaces as ``sqlalchemy.exc.DataError``, a :class:`DBAPIError`, wrapping
+    an asyncpg ``DataError``. We check both, reading the asyncpg error through
+    SQLAlchemy's documented ``driver_exception``, so connection/operational
+    ``DBAPIError``s still propagate (the relay's at-least-once retry is correct for
+    those). Only a ``DataError`` is read: ``driver_exception`` raises when no driver
+    error is behind an error, and the dialect drops it only from a
+    ``NotSupportedError``.
     """
 
     return isinstance(exc, DataError) and isinstance(
@@ -110,8 +110,8 @@ class ServersSessionSink(SessionSink):
             "player_uuid": _parse_uuid(start.player_uuid),
             "started_at": start.started_at,
             "ended_at": None,
-            # The relay ingress path ('java'/'bedrock'), or None -> NULL for a
-            # legacy/unspecified source (issue #1912).
+            # The relay ingress path ('java'/'bedrock'), or None -> NULL when the relay
+            # named none.
             "source": start.source,
         }
         stmt = pg_insert(GameSessionModel).values(**values)
@@ -131,12 +131,12 @@ class ServersSessionSink(SessionSink):
             },
             where=GameSessionModel.started_at.is_(None),
         )
-        # Poison-event isolation (issue #957): a start for a deleted server (FK
-        # violation -> IntegrityError) or a malformed player_ip (INET cast ->
-        # DataError) must not wedge the whole ReportSessions batch. Each event has
-        # its own transaction (own session here), so we drop the bad event with a
-        # WARN and let the relay keep advancing; connection/operational errors
-        # still propagate so the relay's at-least-once retry kicks in.
+        # Poison-event isolation: a start for a deleted server (FK violation ->
+        # IntegrityError) or a malformed player_ip (INET cast -> DataError) must not
+        # wedge the whole ReportSessions batch. Each event has its own transaction (own
+        # session here), so we drop the bad event with a WARN and let the relay keep
+        # advancing; connection/operational errors still propagate so the relay's
+        # at-least-once retry kicks in.
         async with self._session_factory() as session:
             try:
                 await session.execute(stmt)

@@ -1,4 +1,4 @@
-"""Unit tests for the ListUsers use case (admin paginated listing, #278)."""
+"""Unit tests for the ListUsers use case."""
 
 from __future__ import annotations
 

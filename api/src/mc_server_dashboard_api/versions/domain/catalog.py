@@ -1,8 +1,8 @@
 """The ``VersionCatalog`` Port (ARCHITECTURE.md Section 5.1, FR-VER-1/2).
 
-The API-side seam that lists supported MC versions/types and resolves a
+The API-side seam that lists the MC versions offered for a server type and resolves a
 downloadable JAR descriptor for a ``(server_type, version)`` pair. It is global —
-the catalog carries no community/server scope (STORAGE.md Section 8.1: JARs are
+the catalog carries no community/server scope (STORAGE.md Section 9.1: JARs are
 shared platform-wide). Concrete adapters talk to external manifests (the Mojang
 version manifest, the PaperMC API) behind retry + cache fallback (FR-VER-2); the
 wiring binds them in the composition root.
@@ -24,13 +24,13 @@ from mc_server_dashboard_api.versions.domain.value_objects import (
 
 
 class VersionCatalog(abc.ABC):
-    """Port: list MC versions/types and resolve a JAR source (FR-VER-1)."""
+    """Port: list MC versions and resolve a JAR source (FR-VER-1)."""
 
     @abc.abstractmethod
     async def list_versions(self, server_type: ServerType) -> list[VersionRef]:
         """List the versions offered for ``server_type``, newest-first.
 
-        May answer from a recent copy of the source's listing (issue #4097).
+        May answer from a recent copy of the source's listing.
         Raises :class:`~.errors.CatalogUnavailableError` if the source is down and
         no cached payload can serve the listing (FR-VER-2).
         """
@@ -39,7 +39,7 @@ class VersionCatalog(abc.ABC):
     async def resolve(self, server_type: ServerType, version: str) -> JarSource:
         """Resolve the downloadable JAR for ``(server_type, version)``.
 
-        Asks the source, so a start sees its latest build (issue #1676).
+        Asks the source, so a start sees its latest build.
         Raises :class:`~.errors.UnknownVersionError` for a version the source does
         not offer, and :class:`~.errors.CatalogUnavailableError` if the source is
         unreachable with no cache to fall back on (FR-VER-2).

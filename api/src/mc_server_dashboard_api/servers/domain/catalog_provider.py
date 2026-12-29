@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import BinaryIO
 
 # The longest project id or slug a catalog request carries, the catalog and
-# modpack routes' (issue #5089) and an import's (issue #5108). Modrinth's ids
+# modpack routes' and an import's. Modrinth's ids
 # are 8 characters and its slugs at most 64.
 MAX_PROJECT_ID_CHARS = 64
 
@@ -38,7 +38,7 @@ class CatalogProject:
 
     ``client_side`` / ``server_side`` are the catalog's per-environment support
     declarations (Modrinth: ``required`` / ``optional`` / ``unsupported`` /
-    ``unknown``), the most accurate source for a content's side (issue #1308).
+    ``unknown``), the most accurate source for a content's side.
     They default to ``"unknown"`` for catalogs that do not declare them.
     """
 
@@ -55,7 +55,7 @@ class CatalogProject:
     loaders: list[str]
     client_side: str = "unknown"
     server_side: str = "unknown"
-    # Which catalog served this project (issue #1905). ``"modrinth"`` for the
+    # Which catalog served this project. ``"modrinth"`` for the
     # default catalog, ``"geyser"`` for GeyserMC's download API; maps to the
     # persisted :class:`PluginSource` at install so provenance is not lost.
     source: str = "modrinth"
@@ -66,11 +66,11 @@ class CatalogFile:
     """A downloadable file within a catalog version.
 
     ``sha512`` is the integrity hash Modrinth publishes; ``sha256`` is the hash
-    GeyserMC's download API publishes per build (issue #1905). A catalog file
+    GeyserMC's download API publishes per build. A catalog file
     carries whichever of the two its source serves -- exactly one is populated
     -- and the install path verifies the downloaded bytes against the one
     present. A Modrinth file also carries ``sha1``, which a ``.mrpack`` index
-    lists beside the SHA-512 (issue #4990).
+    lists beside the SHA-512.
     """
 
     url: str

@@ -1,4 +1,4 @@
-"""HTTP edge for the resource pack library (issues #1176, #1177).
+"""HTTP edge for the resource pack library.
 
 Resource packs are global (not community-scoped). The authenticated routes live
 under ``/resource-packs``; the unauthenticated public download endpoint lives
@@ -9,7 +9,7 @@ Upload requires ``server:update`` in at least one community. Delete requires
 the caller to be the uploader or a platform admin. List and download require
 only authentication. The public endpoint requires no authentication.
 
-Assignment routes (issue #1177) live under
+Assignment routes live under
 ``/communities/{community_id}/servers/{server_id}/resource-pack`` and are
 permission-gated per server (``server:update`` for assign/unassign,
 ``server:read`` for get).
@@ -57,7 +57,11 @@ from mc_server_dashboard_api.http_body_limit import (
 from mc_server_dashboard_api.http_content_disposition import content_disposition
 from mc_server_dashboard_api.http_datetime import UtcDatetime
 from mc_server_dashboard_api.http_head import head_response
-from mc_server_dashboard_api.http_problem import ProblemException, problem
+from mc_server_dashboard_api.http_problem import (
+    INSUFFICIENT_STORAGE_REASON,
+    ProblemException,
+    problem,
+)
 from mc_server_dashboard_api.http_streaming import (
     ClosingStreamingResponse,
     aclose_stream,
@@ -89,6 +93,7 @@ from mc_server_dashboard_api.servers.domain.display_name import (
 )
 from mc_server_dashboard_api.servers.domain.errors import (
     FileTooLargeError,
+    InsufficientStorageError,
     InvalidResourcePackError,
     PermissionDeniedError,
     PlatformManagedKeyError,
@@ -169,7 +174,7 @@ def _public_base_url(request: Request) -> str:
     return get_settings(request).server.public_base_url or ""
 
 
-# The upload's multipart form (issue #5056), under the component name FastAPI
+# The upload's multipart form, under the component name FastAPI
 # gave it.
 class _ResourcePackUploadForm(BaseModel):
     model_config = ConfigDict(title="Body_upload_resource_pack_api_resource_packs_post")
@@ -196,25 +201,29 @@ async def upload_resource_pack(
         ArchiveUploadAdmission, Depends(get_plugin_and_pack_upload_admission)
     ],
 ) -> ResourcePackResponse:
-    """Upload a resource pack (server:update in any community, issue #1176).
+    """Upload a resource pack (server:update in any community).
 
     The display name is stored stripped. Stripped, one that is empty or shows as
-    empty (no character outside Unicode ``Cf``, ``Zs``, ``Zl`` and ``Zp``, issue
-    #4002), over 200 characters, or carries a control character, a line or
-    paragraph separator or a lone surrogate is 422 ``invalid_display_name``
-    (issues #3922, #3988).
+    empty (no character outside Unicode ``Cf``, ``Zs``, ``Zl`` and ``Zp``), over 200
+    characters, or carries a control character, a line or paragraph separator or a lone
+    surrogate is 422 ``invalid_display_name``.
 
-    **Only a few at a time (issue #3917).** The pack is validated on the small
-    pool the archive uploads validate on. This route and the plugin upload admit
-    at most four uploads at a time between them, apart from the archive uploads'
-    four. One past that is 503 ``upload_busy``, refused after the filename and
-    the display name are checked and before the upload is read, with nothing
-    stored; sending it again shortly is the remedy.
+    **Only a few at a time.** The pack is validated on the small pool the archive
+    uploads validate on. This route and the plugin upload admit at most four uploads at
+    a time between them, apart from the archive uploads' four. One past that is 503
+    ``upload_busy``, refused after the filename and the display name are checked and
+    before the upload is read, with nothing stored; sending it again shortly is the
+    remedy.
+
+    **A full temporary directory.** A pack nested in the uploaded zip, or one whose
+    ``pack.mcmeta`` is not at the root, is written to the API's temporary directory.
+    When that directory fills (``ENOSPC``, or ``EDQUOT`` for a quota), the upload is 507
+    ``insufficient_storage``, with nothing stored, and the API logs a WARNING.
     """
 
     # The name goes into the object key, the public download URL and the GC's
     # log lines, so one none of them can carry is refused before the upload is
-    # read (issues #3907, #3922). A part with no ``filename=``
+    # read. A part with no ``filename=``
     # parameter never gets here: the form's validation answers it 422
     # ``validation_error``.
     form = uploaded_form(request, _ResourcePackUploadForm)
@@ -241,12 +250,18 @@ async def upload_resource_pack(
         raise _unprocessable("invalid_resource_pack") from exc
     except FileTooLargeError as exc:
         raise _too_large() from exc
+    except InsufficientStorageError as exc:
+        # The temporary directory filled before anything was stored; the use case
+        # logged it.
+        raise problem(
+            status.HTTP_507_INSUFFICIENT_STORAGE, INSUFFICIENT_STORAGE_REASON
+        ) from exc
     except ResourcePackStorageUnavailableError as exc:
         # The store failed the blob, which is written before the row: no pack was
         # created, and a retry uploads under a fresh id, so sending the upload
-        # again is safe and 503 says so, where a generic 500 would not (issue
-        # #2458). The failed attempt may leave an unreferenced blob, which the
-        # resource-pack GC reclaims (issue #3277).
+        # again is safe and 503 says so, where a generic 500 would not.
+        # The failed attempt may leave an unreferenced blob, which the
+        # resource-pack GC reclaims.
         raise _service_unavailable("storage_unavailable") from exc
 
     await recorder.record(
@@ -267,7 +282,7 @@ async def list_resource_packs(
     use_case: Annotated[ListResourcePacks, Depends(get_list_resource_packs)],
     base_url: Annotated[str, Depends(_public_base_url)],
 ) -> ResourcePackListResponse:
-    """List all resource packs (authenticated, issue #1176)."""
+    """List all resource packs (authenticated)."""
 
     packs = await use_case()
     return ResourcePackListResponse(
@@ -287,12 +302,11 @@ async def delete_resource_pack(
     use_case: Annotated[DeleteResourcePack, Depends(get_delete_resource_pack)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> None:
-    """Delete a resource pack (uploader or platform admin, issue #1176).
+    """Delete a resource pack (uploader or platform admin).
 
-    A store outage does not fail this route (issue #2458): the pack row is deleted
-    and committed before the blob is touched, so the pack is gone either way and
-    the blob cleanup is best-effort. A 503 here would ask for a retry that could
-    only be answered 404.
+    A store outage does not fail this route: the pack row is deleted and committed
+    before the blob is touched, so the pack is gone either way and the blob cleanup is
+    best-effort. A 503 here would ask for a retry that could only be answered 404.
     """
 
     try:
@@ -320,7 +334,7 @@ async def delete_resource_pack(
 
 
 # Named once because two decorators register it: Starlette does not synthesize
-# HEAD from a GET route, so the probe has to be declared (issue #2560). Both
+# HEAD from a GET route, so the probe has to be declared. Both
 # registrations point at the same endpoint function, so the gate, the headers and
 # the error mapping cannot drift apart between the two methods.
 _DOWNLOAD_PATH = "/resource-packs/{resource_pack_id}/download"
@@ -343,15 +357,14 @@ async def download_resource_pack(
     use_case: Annotated[DownloadResourcePack, Depends(get_download_resource_pack)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> StreamingResponse:
-    """Download a resource pack (authenticated, issue #1176).
+    """Download a resource pack (authenticated).
 
     The response declares the pack's exact size as ``Content-Length``, so a client
     can show download progress and refuse an over-cap pack up front.
 
-    **Probe** (issue #2560): a ``HEAD`` answers with the ``GET``'s status and
-    headers and no body, so a client learns the size — from the store's size probe
-    below — without starting a transfer. The route offers no ``Accept-Ranges``, so
-    the probe reports the size but not resumption.
+    **Probe**: a ``HEAD`` answers with the ``GET``'s status and headers and no body, so
+    a client learns the size without starting a transfer. The route offers no
+    ``Accept-Ranges``, so the probe reports the size but not resumption.
     """
 
     try:
@@ -360,8 +373,8 @@ async def download_resource_pack(
         )
         if request.method == "HEAD":
             # The size is already answered by the store's size probe inside the use
-            # case; the probe returns before ``started()`` performs the body GET
-            # (issue #2560), so a caller that asked for no bytes never opens the
+            # case; the probe returns before ``started()`` performs the body GET,
+            # so a caller that asked for no bytes never opens the
             # blob. No download is recorded either: a metadata probe is not a
             # download, and auditing one would inflate the resource_pack:download
             # count.
@@ -370,20 +383,19 @@ async def download_resource_pack(
                 headers=_download_headers(pack, size_bytes=size_bytes),
             )
         # Begin the stream here, so the blob is located while the status can still
-        # be chosen (issue #2455). The size probe and the stream resolve the blob
+        # be chosen. The size probe and the stream resolve the blob
         # independently, and the stream resolves it on its FIRST iteration — the
         # store's ``open`` does no I/O itself, so a stream that is never consumed
         # costs no request — while Starlette writes the status and Content-Length
-        # before it touches the body iterator. A delete landing after the probe was
-        # therefore answered as a 200 declaring a length the body could never
-        # deliver. Beginning the stream makes it the plain 404 it is.
+        # before it touches the body iterator. So a delete landing after the probe is a
+        # plain 404, not a 200 declaring a length the body cannot deliver.
         stream = await started(stream)
     except ResourcePackNotFoundError as exc:
         raise _not_found() from exc
     except ResourcePackStorageUnavailableError as exc:
-        # Both the probe and the open reach the store, and both now run before any
-        # byte is on the wire, so an outage on either can still choose a status:
-        # 503 the client retries rather than a generic 500 (issue #2455).
+        # Both the probe and the open reach the store, and both run before any byte is
+        # on the wire, so an outage on either can still choose a status: 503 the client
+        # retries rather than a generic 500.
         raise _service_unavailable("storage_unavailable") from exc
 
     try:
@@ -399,18 +411,17 @@ async def download_resource_pack(
     except BaseException:
         # No response will consume the stream now, and a begun stream holds the
         # store client it opened. Close it here rather than leave it to be
-        # collected (issue #4263).
+        # collected.
         await aclose_stream(stream)
         raise
-    # Fail the response if the body ends below the declared length (issue #2337).
+    # Fail the response if the body ends below the declared length.
     # The blob store is object storage only: the length comes from a HEAD and the
     # bytes from a separate GET, so a store serving fewer bytes than it reported
     # ends the body cleanly short, with no exception to notice it by. Counting the
     # streamed bytes names that with both numbers, rather than leaving it to
-    # whichever HTTP layer is underneath. The delete #2337 named no longer reaches
-    # here: started() above resolved the GET while a status was still choosable.
-    # The closing response closes the stream, and the client it holds, on every
-    # way out, a client that goes away mid-download included (issue #3318).
+    # whichever HTTP layer is underneath. The closing response closes the stream, and
+    # the client it holds, on every way out, a client that goes away mid-download
+    # included.
     return ClosingStreamingResponse(
         counted(stream, size_bytes),
         media_type=_PACK_MEDIA_TYPE,
@@ -422,10 +433,10 @@ def _download_headers(pack: ResourcePack, *, size_bytes: int) -> dict[str, str]:
     """The authenticated download's headers, shared by the GET and its HEAD probe.
 
     One source for both, so a probe cannot answer with a different header set than
-    the download it is probing (issue #2560).
+    the download it is probing.
 
     Starlette populates no ``Content-Length`` for a streaming body, so without the
-    explicit header the response is chunked (issue #2317). The declared value comes
+    explicit header the response is chunked. The declared value comes
     from the pack store, so it equals the streamed byte count — a length that
     disagrees corrupts or hangs the response over HTTP/2.
     """
@@ -433,25 +444,22 @@ def _download_headers(pack: ResourcePack, *, size_bytes: int) -> dict[str, str]:
     return {
         "Content-Disposition": content_disposition(pack.filename),
         "Content-Length": str(size_bytes),
-        # Every authenticated download declares no-store (issue #2491). Here that
-        # is a consistency call rather than a leak fix, and the distinction is
-        # worth recording: the body is the same global library object for every
-        # caller, and the public route below serves those same bytes to the world
-        # unauthenticated (issue #2519).
+        # Every authenticated download declares no-store. Here that is for consistency,
+        # not a leak: the body is the same global library object for every caller, and
+        # the public route below serves those same bytes to the world unauthenticated.
         "Cache-Control": "no-store",
     }
 
 
 # The route below declares its own caching policy, and the 200 and the 404
-# declare different ones (issue #2562). Undeclared, neither was the origin's
-# choice: this URL ends in the stored filename and so usually in ``.zip``, which
-# hands the response to Cloudflare's extension heuristic — measured against the
-# dev deployment, that cached even the 404 and injected a ``max-age=14400`` the
-# origin never sent. Every other download URL here lacks an extension and is left
-# alone, which is why this is the only route where the accident was observable.
+# declare different ones. Undeclared, neither is the origin's choice: this URL ends in
+# the stored filename and so usually in ``.zip``, which hands the response to
+# Cloudflare's extension heuristic, which caches even the 404 and injects a
+# ``max-age=14400`` the origin never sent. Every other download URL here lacks an
+# extension and is left alone.
 #
-# ``no-store`` is not the answer here, unlike on the authenticated route above
-# (issue #2519): this one is unauthenticated by design (issue #1176) and serves
+# ``no-store`` is not the answer here, unlike on the authenticated route above:
+# this one is unauthenticated by design and serves
 # immutable content — a pack has create and delete, no update — to the Minecraft
 # game client, which caches it locally and verifies it against the
 # ``resource-pack-sha1`` written beside the URL in ``server.properties``.
@@ -459,11 +467,11 @@ def _download_headers(pack: ResourcePack, *, size_bytes: int) -> dict[str, str]:
 # player join.
 #
 # Named once because two decorators register it: Starlette does not synthesize
-# HEAD from a GET route, so the probe has to be declared (issue #2632). Both
+# HEAD from a GET route, so the probe has to be declared. Both
 # registrations point at the same endpoint function, so the gate, the headers and
 # the error mapping cannot drift apart between the two methods.
 #
-# ``filename`` takes the rest of the path, slashes included (issue #3922): a pack
+# ``filename`` takes the rest of the path, slashes included: a pack
 # stored before the upload refused ``/`` in a name keeps it, and its URL, written
 # to server.properties, ends in that name. The segment is only ever compared with
 # the stored name, and the blob is located from the row, so a path shaped like a
@@ -477,8 +485,8 @@ class _RestOfPathConvertor(Convertor[str]):
     """The rest of the path, newlines included, and at least one character.
 
     Starlette's own ``path`` matches ``.*``, which stops at a newline, and a pack
-    stored before the upload refused control characters may have one in its name
-    (issue #3907). This matches every name the plain segment did, and a ``/`` too.
+    stored before the upload refused control characters may have one in its name.
+    This matches every name the plain segment did, and a ``/`` too.
     """
 
     regex = "(?s:.+)"
@@ -509,40 +517,36 @@ async def public_download_resource_pack(
     filename: str,
     use_case: Annotated[DownloadResourcePack, Depends(get_download_resource_pack)],
 ) -> StreamingResponse:
-    """Public download endpoint for Minecraft clients (no auth, issue #1176).
+    """Public download endpoint for Minecraft clients (no auth).
 
-    Validates that ``filename`` matches the stored filename (404 otherwise). It is
-    the rest of the path, so a stored name with a ``/`` matches too, escaped or not
-    (issue #3922). The response declares the pack's exact size as
-    ``Content-Length``, which the game client shows as download progress.
+    Validates that ``filename`` matches the stored filename (404 otherwise). It is the
+    rest of the path, so a stored name with a ``/`` matches too, escaped or not. The
+    response declares the pack's exact size as ``Content-Length``, which the game client
+    shows as download progress.
 
-    **Probe** (issue #2632): a ``HEAD`` answers with the ``GET``'s status and
-    headers and no body, so a resumable-download client — this is the
-    unauthenticated URL a Minecraft client fetches at join time, and it declares a
-    ``Content-Length``, so it has a real reason to probe first — learns the size,
-    from the store's size probe below, without starting a transfer. The route
-    offers no ``Accept-Ranges``, so the probe reports the size but not resumption.
+    **Probe**: a ``HEAD`` answers with the ``GET``'s status and headers and no body, so
+    a client learns the size without starting a transfer. The route offers no
+    ``Accept-Ranges``, so the probe reports the size but not resumption.
     The ``200`` carries the same ``public, max-age=3600, immutable`` the ``GET``
-    declares, and the size-probe ``404`` its ``no-store``, so an edge (the one URL
-    a shared cache demonstrably stores, issues #2588 / #2589) does not cache a
-    probe differently from the download.
+    declares, and the size-probe ``404`` its ``no-store``, so a shared cache does not
+    cache a probe differently from the download.
     """
 
     # Starlette populates no Content-Length for a streaming body, so the header is
-    # explicit (issue #2317). The declared value comes from the pack store, so it
+    # explicit. The declared value comes from the pack store, so it
     # equals the streamed byte count.
     #
     # The filename goes into the use case rather than being compared afterwards:
     # the mismatch is then decided off the pack row alone, so a wrong filename on
-    # this unauthenticated route costs no storage request (issue #2322).
+    # this unauthenticated route costs no storage request.
     try:
         stream, pack, size_bytes = await use_case(
             resource_pack_id=ResourcePackId(resource_pack_id),
             expected_filename=filename,
         )
         if request.method == "HEAD":
-            # The probe returns before ``started()`` performs the body GET (issue
-            # #2632), so a caller that asked for no bytes never opens the blob. The
+            # The probe returns before ``started()`` performs the body GET,
+            # so a caller that asked for no bytes never opens the blob. The
             # size is already answered by the store's size probe inside the use
             # case. This route records no audit event on the GET either, so the
             # probe has none to skip.
@@ -550,19 +554,18 @@ async def public_download_resource_pack(
                 media_type=_PACK_MEDIA_TYPE,
                 headers=_public_download_headers(pack, size_bytes=size_bytes),
             )
-        # Same window as on the authenticated route (issue #2455): begin the stream
+        # Same window as on the authenticated route: begin the stream
         # while a status can still be chosen, so a blob deleted after the size probe
         # is the 404 it is rather than a 200 declaring a length nothing will
         # deliver. A game client shown that 200 records a truncated pack.
         stream = await started(stream)
     except ResourcePackNotFoundError as exc:
-        # This 404 is never stored, unlike the 200 below (issue #2562): a pack's id
+        # This 404 is never stored, unlike the 200 below: a pack's id
         # is minted at creation and its filename is fixed at the same moment, so a
-        # URL that 404s can never later become a 200. There is no staleness for a
-        # cache to protect against and nothing to gain by storing it — and the
-        # absence of a directive here is exactly how the four-hour negative cache
-        # appeared. Declared at the raise rather than in ``_not_found``, which the
-        # authenticated routes share.
+        # URL that 404s can never later become a 200. There is nothing to gain by
+        # storing it, and without a directive Cloudflare caches it for four hours.
+        # Declared at the raise rather than in ``_not_found``, which the authenticated
+        # routes share.
         raise problem(
             status.HTTP_404_NOT_FOUND,
             "not_found",
@@ -570,25 +573,24 @@ async def public_download_resource_pack(
         ) from exc
     except ResourcePackStorageUnavailableError as exc:
         # 503, not 404: the pack is there and the fetch is worth retrying, which is
-        # not what a client told "not found" would do (issue #2455).
+        # not what a client told "not found" would do.
         #
-        # A 503 is a transient storage outage and must never be edge-cached (issues
-        # #2562 / #2588 / #2589): this URL ends in the stored filename and so
-        # usually in ``.zip``, the one URL a shared cache demonstrably stores, so a
-        # cached 503 would amplify a brief outage into a multi-hour one for every
-        # joining player. ``no-store``, mirroring the 404's raise above; declared
-        # here rather than in ``_service_unavailable``, which the authenticated
-        # route shares (its URL carries no cacheable extension).
+        # A 503 is a transient storage outage and must never be edge-cached: this URL
+        # ends in the stored filename and so usually in ``.zip``, the one URL a shared
+        # cache demonstrably stores, so a cached 503 would amplify a brief outage into a
+        # multi-hour one for every joining player. ``no-store``, mirroring the 404's
+        # raise above; declared here rather than in ``_service_unavailable``, which the
+        # authenticated route shares (its URL carries no cacheable extension).
         raise problem(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "storage_unavailable",
             headers={"Cache-Control": "no-store"},
         ) from exc
 
-    # Same short-body guard as on the authenticated route (issue #2337), on the
+    # Same short-body guard as on the authenticated route, on the
     # route every joining Minecraft client hits: a body ending below the HEAD's
     # length fails here rather than passing for a complete pack. Closed on every
-    # way out, as on the authenticated route (issue #3318).
+    # way out, as on the authenticated route.
     return ClosingStreamingResponse(
         counted(stream, size_bytes),
         media_type=_PACK_MEDIA_TYPE,
@@ -600,14 +602,14 @@ def _public_download_headers(pack: ResourcePack, *, size_bytes: int) -> dict[str
     """The public download's headers, shared by the GET and its HEAD probe.
 
     One source for both, so a probe cannot answer with a different header set than
-    the download it is probing (issue #2632).
+    the download it is probing.
     """
 
     return {
         "Content-Disposition": content_disposition(pack.filename),
         "Content-Length": str(size_bytes),
         # Public and long-lived, because the body is immutable and the client
-        # verifies it by SHA-1 anyway (issue #2562): the max-age bounds only
+        # verifies it by SHA-1 anyway: the max-age bounds only
         # how long a deleted pack stays fetchable from an edge. An hour is 4x
         # tighter than the value Cloudflare injects unasked, and still covers
         # the join storm that makes edge caching worth having.
@@ -628,7 +630,7 @@ def _too_large() -> ProblemException:
 
 
 def _properties_too_large() -> ProblemException:
-    # A server.properties the change would leave past 4 MiB (issue #5125): the
+    # A server.properties the change would leave past 4 MiB: the
     # reason the file editor and the server import answer for that file, not
     # the pack upload's ``too_large``.
     return problem(status.HTTP_413_CONTENT_TOO_LARGE, "file_too_large")
@@ -640,7 +642,7 @@ def _unprocessable(reason: str) -> ProblemException:
 
 def _platform_managed_key(exc: PlatformManagedKeyError) -> ProblemException:
     # A server.properties a Java the server may run on would read with another
-    # pack, or with another platform key than before (issues #5120, #5128): the
+    # pack, or with another platform key than before: the
     # reason and ``key`` member the files API answers for that file.
     return problem(
         status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -664,7 +666,7 @@ async def _record_denied(
     community_id: uuid.UUID,
     server_id: uuid.UUID,
 ) -> None:
-    """Record an assignment change refused for the server's state (issue #5031)."""
+    """Record an assignment change refused for the server's state."""
 
     await recorder.record(
         AuditEvent(
@@ -677,10 +679,6 @@ async def _record_denied(
         )
     )
 
-
-# ---------------------------------------------------------------------------
-# Assignment routes (issue #1177)
-# ---------------------------------------------------------------------------
 
 _ASSIGNMENT_PATH = "/communities/{community_id}/servers/{server_id}/resource-pack"
 _SERVER_RESOURCE_TYPE = "server"
@@ -719,20 +717,19 @@ async def assign_resource_pack(
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
     base_url: Annotated[str, Depends(_public_base_url)],
 ) -> ResourcePackAssignmentResponse:
-    """Assign a resource pack to a server (server:update, issue #1177).
+    """Assign a resource pack to a server (server:update).
 
     A ``server.properties`` the pack keys would take past 4 MiB, the most the
     Worker reads at start, as written or once the server's next start writes
     its port and RCON settings over it, is 413 ``file_too_large``, before the
-    assignment changes (issue #5125).
+    assignment changes.
 
-    A ``server.properties`` that a Java the server may run on would read, once
-    its next start writes its port and RCON settings over it, with a pack key
-    other than the one the assign writes, or with another platform-managed key
-    otherwise than before, is 422 ``platform_managed_key`` naming the key,
-    before the assignment changes (issues #5120, #5128). Java 7 and 8 read some
-    crafted lines otherwise than later Javas do; the files API repairs such a
-    file.
+    A ``server.properties`` that a Java the server may run on would read, once its next
+    start writes its port and RCON settings over it, with a pack key other than the one
+    the assign writes, or with another platform-managed key otherwise than before, is
+    422 ``platform_managed_key`` naming the key, before the assignment changes. Java 7
+    and 8 read some crafted lines otherwise than later Javas do; the files API repairs
+    such a file.
     """
 
     from mc_server_dashboard_api.servers.domain.value_objects import (
@@ -761,7 +758,7 @@ async def assign_resource_pack(
         raise _conflict("server_unsettled") from exc
     except ServerAssignedError as exc:
         # At rest, but a stop still holds its Worker for the final snapshot,
-        # which would publish over the server.properties rewrite (issue #3998).
+        # which would publish over the server.properties rewrite.
         await _record_denied(
             recorder, ops.RESOURCE_PACK_ASSIGN, auth_user, community_id, server_id
         )
@@ -778,11 +775,11 @@ async def assign_resource_pack(
     except PlatformManagedKeyError as exc:
         raise _platform_managed_key(exc) from exc
     except WorkingSetSeedFailedError as exc:
-        # Writing server.properties failed after the assignment committed (issue
-        # #4496): a mapped 503, as for the other working-set writes, not an
-        # unmapped 500 (issue #2458). The file may not carry the pack yet, and
+        # Writing server.properties failed after the assignment committed:
+        # a mapped 503, as for the other working-set writes, not an
+        # unmapped 500. The file may not carry the pack yet, and
         # assigning again writes it. The assignment stands, so it is audited as
-        # the success path does, as a server update's seed_failed is (#3483).
+        # the success path does, as a server update's seed_failed is.
         await recorder.record(
             AuditEvent(
                 operation=ops.RESOURCE_PACK_ASSIGN,
@@ -795,7 +792,7 @@ async def assign_resource_pack(
         )
         raise _service_unavailable("seed_failed") from exc
     except ServerFileStorageUnavailableError as exc:
-        # The server.properties READ hit a store outage (issue #3233). It runs
+        # The server.properties READ hit a store outage. It runs
         # before the assignment is upserted, so nothing changed.
         raise _service_unavailable("storage_unavailable") from exc
 
@@ -839,20 +836,19 @@ async def unassign_resource_pack(
     use_case: Annotated[UnassignResourcePack, Depends(get_unassign_resource_pack)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> None:
-    """Unassign the resource pack from a server (server:update, issue #1177).
+    """Unassign the resource pack from a server (server:update).
 
-    A ``server.properties`` past 4 MiB once its pack keys are cleared, as written
-    or once the server's next start writes its port and RCON settings over it,
-    is 413 ``file_too_large``, before the file or the assignment changes (issue
-    #5125). A file the server reads the same once cleared is not written, so
-    the assignment is removed whatever the file's size.
+    A ``server.properties`` past 4 MiB once its pack keys are cleared, as written or
+    once the server's next start writes its port and RCON settings over it, is 413
+    ``file_too_large``, before the file or the assignment changes. A file the server
+    reads the same once cleared is not written, so the assignment is removed whatever
+    the file's size.
 
     A ``server.properties`` that a Java the server may run on would still read
     a pack key from, once its next start writes its port and RCON settings over
     it, or would read another platform-managed key from otherwise than before,
     is 422 ``platform_managed_key`` naming the key, before the file or the
-    assignment changes, whether or not the clear writes the file (issues
-    #5120, #5128).
+    assignment changes, whether or not the clear writes the file.
     """
 
     from mc_server_dashboard_api.servers.domain.value_objects import (
@@ -876,7 +872,7 @@ async def unassign_resource_pack(
         raise _conflict("server_unsettled") from exc
     except ServerAssignedError as exc:
         # At rest, but a stop still holds its Worker for the final snapshot,
-        # which would publish over the server.properties rewrite (issue #3998).
+        # which would publish over the server.properties rewrite.
         await _record_denied(
             recorder, ops.RESOURCE_PACK_UNASSIGN, auth_user, community_id, server_id
         )
@@ -893,8 +889,8 @@ async def unassign_resource_pack(
     except PlatformManagedKeyError as exc:
         raise _platform_managed_key(exc) from exc
     except ServerFileStorageUnavailableError as exc:
-        # Reading or rewriting server.properties hit a store outage (issue
-        # #3233). Both precede the row's delete, so the assignment still stands
+        # Reading or rewriting server.properties hit a store outage.
+        # Both precede the row's delete, so the assignment still stands
         # and unassigning again clears the same keys; the interrupted write may
         # already have replaced the file.
         raise _service_unavailable("storage_unavailable") from exc
@@ -930,11 +926,10 @@ async def get_resource_pack_assignment(
     ],
     base_url: Annotated[str, Depends(_public_base_url)],
 ) -> ResourcePackAssignmentResponse | None:
-    """Get the resource pack assignment for a server (server:read, issue #1177).
+    """Get the resource pack assignment for a server (server:read).
 
-    "No pack assigned" is a normal state of a valid server, so it returns 200
-    with a null body rather than 404; 404 is reserved for an unknown or
-    forbidden server (issue #2238).
+    "No pack assigned" is a normal state of a valid server, so it returns 200 with a
+    null body rather than 404; 404 is reserved for an unknown or forbidden server.
     """
 
     from mc_server_dashboard_api.servers.domain.value_objects import (

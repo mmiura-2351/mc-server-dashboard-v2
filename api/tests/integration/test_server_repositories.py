@@ -1,11 +1,11 @@
 """Integration tests for the servers repository + UnitOfWork on PostgreSQL.
 
-Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
-skipped otherwise (TESTING.md Section 5). The schema is created and torn down per
-test via the real migrations so the adapters run against the documented shape
-(DATABASE.md Section 7, 10). A community (and, for the cascade test, a user +
-membership + resource grant) are seeded through the community adapters; the
-server-delete grant cascade is exercised end to end via :class:`DeleteServer`.
+Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service); skipped
+otherwise (TESTING.md Section 5). The schema is created and torn down per test via the
+real migrations so the adapters run against the documented shape (DATABASE.md Section 7,
+10). A community (and, for the cascade test, a membership + resource grant) are seeded
+through the community adapters; the server-delete grant cascade is exercised end to end
+via :class:`DeleteServer`.
 """
 
 from __future__ import annotations
@@ -158,7 +158,7 @@ async def test_create_then_read_back(engine: AsyncEngine) -> None:
         mc_edition="java",
         mc_version="1.21.1",
         server_type="paper",
-        config={"motd": "hi", "max-players": 20},
+        config={"motd": "hi", "max-players": "20"},
     )
 
     async with ServersUnitOfWork(factory) as uow:
@@ -166,10 +166,49 @@ async def test_create_then_read_back(engine: AsyncEngine) -> None:
         listed = await uow.servers.list_for_community(CommunityId(community_id))
 
     assert loaded is not None
-    assert loaded.config == {"motd": "hi", "max-players": 20}
+    assert loaded.config == {"motd": "hi", "max-players": "20"}
     assert loaded.observed_at is None
     assert loaded.assigned_worker_id is None
     assert [s.id for s in listed] == [created.id]
+
+
+async def test_an_update_moves_no_server_in_its_communitys_list(
+    engine: AsyncEngine,
+) -> None:
+    community_id = CommunityId(await _seed_community(engine))
+    factory = create_session_factory(engine)
+    create = CreateServer(
+        uow=ServersUnitOfWork(factory, InProcessRealTimeEvents()),
+        clock=FakeClock(_NOW),
+        version_validator=FakeVersionValidator(),
+        file_store=FakeFileStore(),
+        port_range=PortRange(start=25565, end=25664),
+    )
+    for name in ("charlie", "alpha", "bravo"):
+        await create(
+            community_id=community_id,
+            name=name,
+            mc_edition="java",
+            mc_version="1.21.1",
+            server_type="vanilla",
+            config={},
+        )
+    # With statistics, PostgreSQL reads a small table in the order its rows lie in,
+    # and an update moves its row. Without them it reads this one by an index on the
+    # name.
+    async with engine.begin() as conn:
+        await conn.execute(text("ANALYZE server"))
+
+    async def listed() -> list[Server]:
+        async with ServersUnitOfWork(factory) as uow:
+            return await uow.servers.list_for_community(community_id)
+
+    for server in await listed():
+        async with ServersUnitOfWork(factory, InProcessRealTimeEvents()) as uow:
+            await uow.servers.update(server)
+            await uow.commit()
+        names = [row.name.value for row in await listed()]
+        assert names == ["alpha", "bravo", "charlie"]
 
 
 async def test_duplicate_name_in_community_conflicts(engine: AsyncEngine) -> None:
@@ -290,7 +329,7 @@ async def test_server_id_isolation_across_communities(engine: AsyncEngine) -> No
 async def _insert_legacy_server(
     engine: AsyncEngine, community_id: uuid.UUID, name: str
 ) -> uuid.UUID:
-    """Insert a row with ``game_port = NULL`` (a pre-#243 legacy/imported row)."""
+    """Insert a row with ``game_port = NULL``, as one that predates the column has."""
 
     server_id = uuid.uuid4()
     async with engine.begin() as conn:
@@ -325,8 +364,7 @@ async def test_list_ids_missing_game_port_finds_only_legacy_rows(
         file_store=FakeFileStore(),
         port_range=PortRange(start=25565, end=25664),
     )
-    # A normally-created server carries an auto-assigned port; a legacy row does
-    # not (issue #310).
+    # A normally-created server carries an auto-assigned port; a legacy row does not.
     tracked = await create(
         community_id=CommunityId(community_id),
         name="tracked",
@@ -350,10 +388,9 @@ async def test_list_ids_missing_game_port_finds_only_legacy_rows(
 async def test_existing_ids_answers_past_the_bind_parameter_limit(
     engine: AsyncEngine,
 ) -> None:
-    # A Worker's registration lists every held server and every unheld scratch dir
-    # (#3794), and asyncpg caps one statement at 32767 bind parameters, so the
-    # lookup must not bind one parameter per id (issue #3807). The existing ids sit
-    # past the limit.
+    # A Worker's registration lists every held server and every unheld scratch dir, and
+    # asyncpg caps one statement at 32767 bind parameters, so the lookup must not bind
+    # one parameter per id. The existing ids sit past the limit.
     community_id = await _seed_community(engine)
     known = {
         await _insert_legacy_server(engine, community_id, f"known-{n}")
@@ -387,6 +424,39 @@ def _updater(
     )
 
 
+@pytest.mark.parametrize(
+    ("stored", "read"),
+    [
+        (
+            '{"level-seed": 1234567890123456789}',
+            {"level-seed": "1234567890123456789"},
+        ),
+        # A key the platform manages, which no save takes.
+        ('{"motd": "hi", "server-port": "26000"}', {"motd": "hi"}),
+    ],
+)
+async def test_a_stored_override_is_read_as_a_save_takes_it(
+    engine: AsyncEngine, stored: str, read: dict[str, object]
+) -> None:
+    community_id = await _seed_community(engine)
+    server = _server_entity(community_id)
+    factory = create_session_factory(engine)
+    async with ServersUnitOfWork(factory, InProcessRealTimeEvents()) as uow:
+        await uow.servers.add(server)
+        await uow.commit()
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE server SET config = CAST(:stored AS jsonb)"),
+            {"stored": stored},
+        )
+
+    async with ServersUnitOfWork(factory) as uow:
+        loaded = await uow.servers.get_by_id(server.id)
+
+    assert loaded is not None
+    assert loaded.config == read
+
+
 async def test_update_game_port_persists_to_row(engine: AsyncEngine) -> None:
     community_id = await _seed_community(engine)
     factory = create_session_factory(engine)
@@ -406,9 +476,9 @@ async def test_update_game_port_persists_to_row(engine: AsyncEngine) -> None:
         config={},
     )
 
-    # The port rewrite preserves the file's other keys, so an absent
-    # server.properties is refused before the commit (#2623). The subject here
-    # is the row, so seed the file the update rewrites.
+    # The port rewrite preserves the file's other keys, so an absent server.properties
+    # is refused before the commit. The subject here is the row, so seed the file the
+    # update rewrites.
     file_store = FakeFileStore()
     file_store.files["server.properties"] = f"server-port={server.game_port}\n".encode()
 
@@ -432,9 +502,9 @@ async def test_update_game_port_rejects_taken_against_real_db(
     engine: AsyncEngine,
 ) -> None:
     # An at-rest re-port to a port another server already holds in the DB is a
-    # PortAlreadyTakenError: the taken-set pre-read (against the real DB) catches
-    # the conflict. The deployment-wide UNIQUE(game_port) is the ultimate backstop
-    # for a genuine race that slips past the pre-read (#261).
+    # PortAlreadyTakenError: the taken-set pre-read (against the real DB) catches the
+    # conflict. The deployment-wide UNIQUE(game_port) is the ultimate backstop for a
+    # genuine race that slips past the pre-read.
     community_id = await _seed_community(engine)
     factory = create_session_factory(engine)
     create = CreateServer(
@@ -484,9 +554,6 @@ async def test_update_game_port_rejects_taken_against_real_db(
         loaded = await uow.servers.get_by_id(server.id)
     assert loaded is not None
     assert loaded.game_port == server.game_port
-
-
-# --- bedrock_port (issue #1541) ----------------------------------------------
 
 
 def _creator(factory: object) -> CreateServer:
@@ -541,11 +608,10 @@ async def test_bedrock_port_unique_backstop_and_delete_release(
     engine: AsyncEngine,
 ) -> None:
     # UNIQUE(bedrock_port) rejects a duplicate allocation (the concurrent-racer
-    # backstop). The violating write is the repository UPDATE executed inside
-    # the transaction, where the adapter translates the driver IntegrityError
-    # into the typed PortAlreadyTakenError (issue #1541) so the install
-    # endpoints return a retryable 409, not a raw 500. Deleting the holder's
-    # row releases the port for reuse.
+    # backstop). The violating write is the repository UPDATE executed inside the
+    # transaction, where the adapter translates the driver IntegrityError into the typed
+    # PortAlreadyTakenError so the install endpoints return a retryable 409, not a raw
+    # 500. Deleting the holder's row releases the port for reuse.
     community_id = await _seed_community(engine)
     factory = create_session_factory(engine)
     creator = _creator(factory)
@@ -589,9 +655,9 @@ async def test_bedrock_port_unique_backstop_and_delete_release(
 
 
 async def test_backup_retention_round_trip_and_clear(engine: AsyncEngine) -> None:
-    # The nullable backup_retention jsonb column (issue #1841, migration 0032):
-    # NULL by default, set via the narrow update_backup_retention write, read
-    # back on the entity, and clearable back to NULL.
+    # The nullable backup_retention jsonb column: NULL by default, set via the narrow
+    # update_backup_retention write, read back on the entity, and clearable back to
+    # NULL.
     community_id = await _seed_community(engine)
     factory = create_session_factory(engine)
     create = CreateServer(
@@ -638,9 +704,6 @@ async def test_backup_retention_round_trip_and_clear(engine: AsyncEngine) -> Non
     assert loaded.backup_retention is None
 
 
-# --- the create INSERT's parent community, deleted mid-create (issue #2940) ---
-
-
 def _server_entity(community_id: uuid.UUID) -> Server:
     return Server(
         id=ServerId.new(),
@@ -662,13 +725,13 @@ def _server_entity(community_id: uuid.UUID) -> Server:
 async def test_commit_after_concurrent_community_delete_reports_not_found(
     engine: AsyncEngine,
 ) -> None:
-    # On the INSERT side fk_server_community_id_community is violable only by a
-    # racer deleting the (server-less) community between the request's read of it
-    # and this INSERT. The row is staged with ``session.add``, so -- unlike the group
-    # create's explicit flush (#2924) -- the statement that emits it is the unit
-    # of work's ``commit``, and that is the wrap the translation has to be reached
-    # through. Live FK, so this pins the real constraint name and the real site
-    # rather than a fake's opinion of either.
+    # On the INSERT side fk_server_community_id_community is violable only by a racer
+    # deleting the (server-less) community between the request's read of it and this
+    # INSERT. The row is staged with ``session.add``, so -- unlike the group create's
+    # explicit flush -- the statement that emits it is the unit of work's ``commit``,
+    # and that is the wrap the translation has to be reached through. Live FK, so this
+    # pins the real constraint name and the real site rather than a fake's opinion of
+    # either.
     community_id = await _seed_community(engine)
     factory = create_session_factory(engine)
 
@@ -718,18 +781,16 @@ async def test_create_server_reports_a_concurrent_community_delete_as_not_found(
         )
 
 
-# --- the import's auto-assigned port / slug, taken mid-create (issue #3022) ---
-#
-# ImportServer composes CreateServer with NEITHER an explicit game port nor an
-# explicit slug, so both are auto-assigned: chosen from a deployment-wide
-# taken-set read inside the transaction and committed later. A racer that commits
-# the same value in that window slips past the pre-read, so uq_server_game_port /
-# uq_server_slug fire at the unit of work's commit -- the same site the community
-# FK of #2940 fires at, for the same reason (nothing between the ``add`` and the
-# commit flushes). Auto-assignment is what makes the window exist, not what closes
-# it. These pin that the race is real *through import* and that the seam hands the
-# route a typed error rather than a raw IntegrityError; the route arms that turn
-# each into its status are pinned in tests/servers/test_export_import_endpoints.py.
+# ImportServer composes CreateServer with NEITHER an explicit game port nor an explicit
+# slug, so both are auto-assigned: chosen from a deployment-wide taken-set read inside
+# the transaction and committed later. A racer that commits the same value in that
+# window slips past the pre-read, so uq_server_game_port / uq_server_slug fire at the
+# unit of work's commit -- the same site the community FK fires at, for the same reason
+# (nothing between the ``add`` and the commit flushes). Auto-assignment is what makes
+# the window exist, not what closes it. These pin that the race is real *through import*
+# and that the seam hands the route a typed error rather than a raw IntegrityError; the
+# route arms that turn each into its status are pinned in
+# tests/servers/test_export_import_endpoints.py.
 
 
 async def _insert_racer(
@@ -795,14 +856,14 @@ def _importer(factory: object) -> ImportServer:
 async def test_import_racing_a_taken_game_port_reports_port_taken(
     engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The racer commits between CreateServer's ``list_game_ports()`` pre-read and
-    # the commit that emits our INSERT, which is exactly the window the constraint
-    # exists for; hooking the repository's ``add`` is how a single-threaded test
-    # lands inside it, and it also gives the racer the very port this create just
-    # picked. The racer's slug carries a hyphen, which generate_slug's
-    # ``[a-z0-9]{6}`` alphabet cannot produce, so only the port can collide. A
-    # create that chose no port picks again once (issue #4544), so the racer
-    # takes the second pick too, and the typed error reaches the route only then.
+    # The racer commits between CreateServer's ``list_game_ports()`` pre-read and the
+    # commit that emits our INSERT, which is exactly the window the constraint exists
+    # for; hooking the repository's ``add`` is how a single-threaded test lands inside
+    # it, and it also gives the racer the very port this create just picked. The racer's
+    # slug carries a hyphen, which generate_slug's ``[a-z0-9]{6}`` alphabet cannot
+    # produce, so only the port can collide. A create that chose no port picks again
+    # once, so the racer takes the second pick too, and the typed error reaches the
+    # route only then.
     community_id = await _seed_community(engine)
     factory = create_session_factory(engine)
     original_add = SqlAlchemyServerRepository.add
@@ -856,9 +917,9 @@ async def test_import_racing_a_taken_slug_reports_slug_taken(
         )
 
 
-# A plugin entry's value that its column, or the column's index, cannot hold would
-# fail the plugin insert after the server row had committed, so it refuses the
-# import before that row is created (issue #4262). The fakes hold any value.
+# A plugin entry's value that its column, or the column's index, cannot hold would fail
+# the plugin insert after the server row had committed, so it refuses the import before
+# that row is created. The fakes hold any value.
 @pytest.mark.parametrize(
     ("key", "value"),
     [

@@ -2,7 +2,7 @@
 // a test takes a Snapshot of the process's open descriptors, runs the code, and
 // calls RequireNoneOpenedSince.
 //
-// It compares the sets of fd numbers, not their counts (issue #3974). The test
+// It compares the sets of fd numbers, not their counts. The test
 // binary's descriptor table is shared with everything else running in it, and a
 // descriptor an earlier test left behind can close while the code under test
 // runs, as a connection net/http's transport closes from its own goroutine does.

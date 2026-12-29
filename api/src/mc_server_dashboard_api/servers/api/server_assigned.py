@@ -1,13 +1,12 @@
-"""The 409 ``server_assigned`` every route answers a held server with (#3852).
+"""The 409 ``server_assigned`` every route answers a held server with.
 
 A stop keeps its Worker assigned until the final snapshot settles and the server
 is released. Until then a delete, every at-rest write to the working set, a manual
-backup and an export refuse the server (:class:`ServerAssignedError`, issue
-#3998). The hold can last until the reconciler's release, and while the Worker
-refuses the snapshot it has no bound (issue #3697): the server stays assigned
-until a retry succeeds or a holder of ``server:stop`` releases it without the
-snapshot. So this is not the retry-soon ``server_busy``, and the detail says what
-to do. One builder, so every route says it the same way.
+backup and an export refuse the server (:class:`ServerAssignedError`). The hold can last
+until the reconciler's release, and while the Worker refuses the snapshot it has no
+bound: the server stays assigned until a retry succeeds or a holder of ``server:stop``
+releases it without the snapshot. So this is not the retry-soon ``server_busy``, and the
+detail says what to do. One builder, so every route says it the same way.
 """
 
 from __future__ import annotations

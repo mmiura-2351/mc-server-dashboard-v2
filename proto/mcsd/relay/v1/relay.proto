@@ -15,21 +15,22 @@ package mcsd.relay.v1;
 
 import "google/protobuf/timestamp.proto";
 
-// RelayService is the gRPC service the relay calls on the API. All three RPCs
-// are unary (RELAY.md Section 6): the relay has no persistent stream and no
-// command inbox; every call is relay-initiated.
+// RelayService is the gRPC service the relay calls on the API. Every RPC is
+// unary (RELAY.md Section 6): the relay has no persistent stream and no command
+// inbox; every call is relay-initiated.
 service RelayService {
-  // Register is called at relay startup and on reconnect. The API stores the
-  // relay's tunnel endpoint and CA for use in TunnelDial commands, and closes
-  // any game_session rows open but absent from the relay's active set
-  // (orphan healing after a relay crash). RELAY.md Section 6.
+  // Register is called at relay startup, periodically after that, and when the
+  // API connection recovers. The API stores the relay's tunnel endpoint and CA
+  // for use in TunnelDial commands, and closes any game_session rows open but
+  // absent from the relay's active set (orphan healing after a relay crash).
+  // RELAY.md Section 6.
   rpc Register(RegisterRequest) returns (RegisterResponse);
 
   // ResolveJoin is the per-connection routing decision. The relay calls it
-  // once per incoming player connection after parsing the Minecraft handshake.
-  // The API returns a routing decision and, on a TUNNEL decision, dispatches
-  // a TunnelDial command to the assigned Worker as a side effect (Section 4).
-  // RELAY.md Sections 4 and 6.
+  // after parsing the Minecraft handshake, for a login and for a status ping
+  // its status cache cannot answer. The API returns a routing decision and, on
+  // a TUNNEL decision, dispatches a TunnelDial command to the assigned Worker
+  // as a side effect. RELAY.md Sections 4, 6 and 7.
   rpc ResolveJoin(ResolveJoinRequest) returns (ResolveJoinResponse);
 
   // ReportSessions delivers batched session lifecycle events (SessionStart and
@@ -38,23 +39,19 @@ service RelayService {
   rpc ReportSessions(ReportSessionsRequest) returns (ReportSessionsResponse);
 
   // ValidateBedrockTunnel is called by the relay when it accepts a Worker's
-  // QUIC dial-out for a Bedrock tunnel (epic #1540, issue #1544). Unlike the
-  // per-player join token -- which the relay matches locally because it
-  // minted the waiter itself via its own ResolveJoin call -- the Bedrock
-  // tunnel is opened API-initiated at server-running time, so the relay has
-  // no prior waiter to match against and asks the API to confirm the token
-  // instead. This keeps the relay itself free of a persistent server list;
-  // its own state stays limited to in-flight tunnel connections.
+  // QUIC dial-out for a Bedrock tunnel. Unlike the per-player join token --
+  // which the relay matches locally because it minted the waiter itself via its
+  // own ResolveJoin call -- the Bedrock tunnel is opened API-initiated at
+  // server-running time, so the relay has no prior waiter to match against and
+  // asks the API to confirm the token instead. This keeps the relay itself free
+  // of a persistent server list; its own state stays limited to in-flight
+  // tunnel connections.
   rpc ValidateBedrockTunnel(ValidateBedrockTunnelRequest)
       returns (ValidateBedrockTunnelResponse);
 }
 
-// ---------------------------------------------------------------------------
-// Register (RELAY.md Section 6)
-// ---------------------------------------------------------------------------
-
-// RegisterRequest carries the relay's tunnel endpoint and active session set
-// to the API on startup or reconnect.
+// RegisterRequest carries the relay's tunnel endpoint and active session set to
+// the API.
 message RegisterRequest {
   // tunnel_endpoint is the host:port the API delivers to Workers in TunnelDial
   // commands so they know where to dial back. Required. RELAY.md Section 5.
@@ -80,10 +77,6 @@ message RegisterResponse {
   string base_domain = 1;
 }
 
-// ---------------------------------------------------------------------------
-// ResolveJoin (RELAY.md Sections 4 and 6)
-// ---------------------------------------------------------------------------
-
 // JoinIntent distinguishes a status ping from a login attempt. Both intents
 // dispatch a TunnelDial for running servers — the relay needs the tunnel even
 // for STATUS pings (cache miss) to fetch the real Minecraft status data
@@ -95,8 +88,8 @@ enum JoinIntent {
   // STATUS is a server-list status ping (next_state = 1 in the Minecraft
   // handshake). RELAY.md Section 7.
   JOIN_INTENT_STATUS = 1;
-  // LOGIN is a full login attempt (next_state = 2 in the Minecraft
-  // handshake). RELAY.md Section 4.
+  // LOGIN is a full login attempt (next_state = 2, or 3 for a transfer, in the
+  // Minecraft handshake). RELAY.md Section 4.
   JOIN_INTENT_LOGIN = 2;
 }
 
@@ -107,8 +100,8 @@ message ResolveJoinRequest {
   // stripping the base_domain suffix. RELAY.md Section 3.
   string slug = 1;
 
-  // player_ip is the player's source address as seen by the relay (PII;
-  // recorded in game_session). RELAY.md Section 8.
+  // player_ip is the player's source address as seen by the relay (PII). The
+  // API does not read it here: the session record takes SessionStart.player_ip.
   string player_ip = 2;
 
   // intent distinguishes a status ping from a login attempt. RELAY.md
@@ -123,9 +116,10 @@ enum JoinDecision {
   // TunnelDial command. The relay waits for the Worker's dial-back and then
   // splices. RELAY.md Section 4.
   JOIN_DECISION_TUNNEL = 1;
-  // STOPPED means the slug resolves to a known server that is not currently
-  // running. The relay responds in-protocol (disconnect reason / status MOTD).
-  // RELAY.md Section 7.
+  // STOPPED means the slug resolves to a known server the API cannot tunnel to
+  // now: it is not running, its Worker is offline, or no relay is registered.
+  // The relay responds in-protocol (disconnect reason / status MOTD). RELAY.md
+  // Section 7.
   JOIN_DECISION_STOPPED = 2;
   // NOT_FOUND means the slug does not resolve to any known server. The relay
   // drops the connection silently. RELAY.md Section 7.
@@ -161,10 +155,6 @@ message ResolveJoinResponse {
   string motd = 5;
 }
 
-// ---------------------------------------------------------------------------
-// ReportSessions (RELAY.md Sections 6 and 8)
-// ---------------------------------------------------------------------------
-
 // ReportSessionsRequest delivers a batch of session lifecycle events to the
 // API. Batches are flushed every ~5 s or 100 events. RELAY.md Section 6.
 message ReportSessionsRequest {
@@ -188,17 +178,16 @@ message SessionEvent {
 }
 
 // SessionSource is the relay ingress path a session was accepted on, so the
-// session history can label Java and Bedrock rows honestly (issue #1912). A
-// Bedrock flow-session carries no claimed identity (the relay never sees
-// Floodgate username/UUID), which without this discriminator is
-// indistinguishable from a Java login-session whose identity was unparseable.
+// session history can label Java and Bedrock rows honestly. A Bedrock
+// flow-session carries no claimed identity (the relay never sees Floodgate
+// username/UUID), which without this discriminator is indistinguishable from a
+// Java login-session whose identity was unparseable.
 enum SessionSource {
   SESSION_SOURCE_UNSPECIFIED = 0;
   // JAVA is a Minecraft Java Edition login-session from the game listener
   // (RELAY.md Section 8).
   SESSION_SOURCE_JAVA = 1;
-  // BEDROCK is a Bedrock (Geyser) flow-session from the Bedrock tunnel path
-  // (epic #1540, issue #1904).
+  // BEDROCK is a Bedrock (Geyser) flow-session from the Bedrock tunnel path.
   SESSION_SOURCE_BEDROCK = 2;
 }
 
@@ -236,9 +225,9 @@ message SessionStart {
   google.protobuf.Timestamp started_at = 7;
 
   // source is the relay ingress path (Java game listener vs Bedrock tunnel) the
-  // session was accepted on, so the history can label the row honestly
-  // (issue #1912). Unset means an older relay that predates the field; the API
-  // stores it as the legacy/unspecified source.
+  // session was accepted on, so the history can label the row honestly. Unset
+  // means an older relay that predates the field; the API stores it as the
+  // legacy/unspecified source.
   SessionSource source = 8;
 }
 
@@ -251,10 +240,6 @@ message SessionEnd {
   // ended_at is when the relay observed the session close (relay clock).
   google.protobuf.Timestamp ended_at = 2;
 }
-
-// ---------------------------------------------------------------------------
-// ValidateBedrockTunnel (epic #1540, issue #1544)
-// ---------------------------------------------------------------------------
 
 // ValidateBedrockTunnelRequest carries the credential a Worker presented on
 // its Bedrock QUIC dial-out, for the relay to confirm against the API

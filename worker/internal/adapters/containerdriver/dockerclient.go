@@ -42,25 +42,25 @@ const apiVersion = "v1.43"
 // gameServerCPUShares is the default CPU weight a container gets when the server
 // has no per-server CPU allocation (InstanceSpec.CPUMillis == 0): double the
 // Docker default of 1024, so a game server wins CPU contention against batch
-// workloads (CI builds, test suites) sharing the host: under heavy host load the
-// unprioritised MC server thread starved and stalled tens of seconds, dropping
-// players (issue #518). CPUShares is a relative weight, not a cap — the Engine
+// workloads (CI builds, test suites) sharing the host: under heavy host load an
+// unprioritised MC server thread starves and stalls, dropping players.
+// CPUShares is a relative weight, not a cap — the Engine
 // translates it to cpu.weight on cgroup v2 — so it only arbitrates contention and
 // does not change absolute capacity. A set allocation overrides this with a
-// proportional weight (issue #724); the constant remains the unset fallback.
+// proportional weight (cpuShares).
 const gameServerCPUShares = 2048
 
 // EngineClient speaks the Docker Engine API over a unix socket using net/http.
-// It is hand-rolled (no Docker SDK) to keep the dependency tree empty, matching
-// the RCON client's posture (docs/dev/DEPENDENCIES.md); only the handful of
-// endpoints the driver needs are implemented.
+// It is hand-rolled (no Docker SDK) to keep the SDK's dependency tree out of the
+// module, matching the RCON client's posture (docs/dev/DEPENDENCIES.md); only the
+// handful of endpoints the driver needs are implemented.
 type EngineClient struct {
 	http *http.Client
 }
 
 // NewEngineClient builds an EngineClient for the given Docker host. An empty host
 // uses the default unix socket. Only unix:// hosts are supported; a tcp:// host
-// is rejected (TLS/remote daemons are out of scope for M1).
+// is rejected.
 func NewEngineClient(host string) (*EngineClient, error) {
 	if host == "" {
 		host = defaultDockerHost
@@ -104,33 +104,30 @@ type hostConfig struct {
 	Binds        []string                 `json:"Binds,omitempty"`
 	PortBindings map[string][]portBinding `json:"PortBindings,omitempty"`
 	// CPUShares is the container's relative CPU weight, per-server and
-	// proportional to the CPU allocation (issues #518/#724). The Engine translates
+	// proportional to the CPU allocation. The Engine translates
 	// it to cpu.weight on cgroup v2. It is a soft share, not a hard quota — no
 	// NanoCpus is ever set, so MC tick latency is not throttled.
 	CPUShares int64 `json:"CpuShares,omitempty"`
-	// Memory is the hard container memory limit in bytes (issue #707). The Engine
+	// Memory is the hard container memory limit in bytes. The Engine
 	// translates it to memory.max on cgroup v2; the kernel OOM-kills the container
 	// when it exceeds this. Zero (omitted) leaves the container unconstrained.
 	// MemorySwap is memory plus swap, set equal to Memory so the container gets
 	// no swap: left unset, the Engine allows as much swap again as Memory, and a
-	// server over its limit swaps instead of being killed (issue #4819). It is
+	// server over its limit swaps instead of being killed. It is
 	// omitted with Memory, since the Engine refuses a swap limit without a memory
 	// limit.
 	Memory     int64 `json:"Memory,omitempty"`
 	MemorySwap int64 `json:"MemorySwap,omitempty"`
-	// CapDrop lists the capabilities removed from the container's default set
-	// (issue #2600).
+	// CapDrop lists the capabilities removed from the container's default set.
 	CapDrop []string `json:"CapDrop,omitempty"`
-	// SecurityOpt lists the Engine security options, e.g. "no-new-privileges"
-	// (issue #3343).
+	// SecurityOpt lists the Engine security options, e.g. "no-new-privileges".
 	SecurityOpt []string `json:"SecurityOpt,omitempty"`
 	// PidsLimit, ReadonlyRootfs and Tmpfs bound the container's tasks and make its
-	// root filesystem read-only with tmpfs mounts as the writable exceptions
-	// (issue #3369).
+	// root filesystem read-only with tmpfs mounts as the writable exceptions.
 	PidsLimit      int64             `json:"PidsLimit,omitempty"`
 	ReadonlyRootfs bool              `json:"ReadonlyRootfs,omitempty"`
 	Tmpfs          map[string]string `json:"Tmpfs,omitempty"`
-	// LogConfig bounds the container's log (issue #4150); nil (omitted) leaves
+	// LogConfig bounds the container's log; nil (omitted) leaves
 	// the daemon's default.
 	LogConfig *LogConfig `json:"LogConfig,omitempty"`
 }
@@ -143,7 +140,7 @@ type portBinding struct {
 // networkingConfig attaches the container to a user-defined network at create
 // time. The Engine keys EndpointsConfig by network name; an empty endpoint object
 // is enough to join, and a user-defined network then resolves the container's
-// name via its embedded DNS (issue #218).
+// name via its embedded DNS.
 type networkingConfig struct {
 	EndpointsConfig map[string]struct{} `json:"EndpointsConfig"`
 }
@@ -187,7 +184,7 @@ func (c *EngineClient) Create(ctx context.Context, spec CreateSpec) (string, err
 		var status statusError
 		if errors.As(err, &status) && status.code == http.StatusConflict {
 			// Surface a typed conflict so the driver can run its remove-on-conflict
-			// retry (issue #226); keep the daemon message for diagnostics.
+			// retry; keep the daemon message for diagnostics.
 			return "", fmt.Errorf("%w: %v", errNameConflict, err)
 		}
 		return "", err
@@ -196,7 +193,7 @@ func (c *EngineClient) Create(ctx context.Context, spec CreateSpec) (string, err
 }
 
 // ImagePull pulls the image ref from its registry via POST /images/create,
-// draining the progress stream to completion (issue #904). The Engine returns a
+// draining the progress stream to completion. The Engine returns a
 // 200 immediately and then streams newline-delimited JSON progress objects; the
 // pull is only complete when the stream ends, and a failure (offline host, denied
 // or unknown image) surfaces as an "error"/"errorDetail" object in the stream
@@ -227,7 +224,7 @@ func (c *EngineClient) ImagePull(ctx context.Context, image string) error {
 }
 
 // drainPullStream reads the /images/create progress stream to completion,
-// returning the in-stream error if the pull failed mid-stream (issue #904). The
+// returning the in-stream error if the pull failed mid-stream. The
 // stream is a sequence of JSON objects; an object carrying an "error" (or the
 // "errorDetail.message") field is the daemon reporting the pull failed. Draining
 // to EOF is what makes the pull synchronous: the image is on the host only once
@@ -267,8 +264,7 @@ func drainPullStream(r io.Reader) error {
 // empty tag: the Engine's /images/create contract pulls by digest from fromImage
 // alone, with no tag param (ImagePull omits it for an empty tag). Splitting on the
 // digest's own colon would send fromImage="name@sha256" and tag="<hex>", which the
-// Engine rejects, so lazy pull would never succeed for a digest-pinned image
-// (issue #915).
+// Engine rejects, so lazy pull would never succeed for a digest-pinned image.
 func splitImageTag(image string) (name, tag string) {
 	if strings.Contains(image, "@") {
 		return image, ""
@@ -281,7 +277,7 @@ func splitImageTag(image string) (name, tag string) {
 }
 
 // Inspect returns the labels and running state of the named container, used to
-// resolve a create name conflict (issue #226).
+// resolve a create name conflict.
 func (c *EngineClient) Inspect(ctx context.Context, name string) (ContainerInfo, error) {
 	var resp struct {
 		ID    string `json:"Id"`
@@ -298,7 +294,7 @@ func (c *EngineClient) Inspect(ctx context.Context, name string) (ContainerInfo,
 		var status statusError
 		if errors.As(err, &status) && status.code == http.StatusNotFound {
 			// Surface a typed not-found so the driver treats the conflict as already
-			// resolved and retries the create (issue #229); keep the daemon message.
+			// resolved and retries the create; keep the daemon message.
 			return ContainerInfo{}, fmt.Errorf("%w: %v", errNotFound, err)
 		}
 		return ContainerInfo{}, err
@@ -316,19 +312,21 @@ func (c *EngineClient) Start(ctx context.Context, id string) error {
 
 // Stop sends SIGTERM and, after timeout, SIGKILL.
 //
-// A real daemon answers 304 Not Modified when the container is already stopped,
-// which do() reports as an error; the driver then escalates to Kill. That path is
-// reachable only via a self-exit race (the container exits between our Wait
-// observing it and this Stop firing) and is benign: supervise has already
-// recorded the terminal state, and Kill on a dead container is a harmless no-op.
-// We accept the spurious escalation rather than special-casing 304.
+// The daemon answers 304 Not Modified when the container is already stopped,
+// such as one that exited after the caller listed it. The container is stopped
+// either way, so Stop returns nil for it.
 func (c *EngineClient) Stop(ctx context.Context, id string, timeout time.Duration) error {
 	q := url.Values{"t": {fmt.Sprintf("%d", int(timeout.Seconds()))}}
-	return c.do(ctx, http.MethodPost, "/containers/"+id+"/stop", q, nil, nil)
+	err := c.do(ctx, http.MethodPost, "/containers/"+id+"/stop", q, nil, nil)
+	var status statusError
+	if errors.As(err, &status) && status.code == http.StatusNotModified {
+		return nil
+	}
+	return err
 }
 
 // Terminate sends SIGTERM through the kill endpoint and returns without waiting
-// for the container to exit (issue #3436).
+// for the container to exit.
 func (c *EngineClient) Terminate(ctx context.Context, id string) error {
 	q := url.Values{"signal": {"SIGTERM"}}
 	return c.do(ctx, http.MethodPost, "/containers/"+id+"/kill", q, nil, nil)
@@ -339,7 +337,7 @@ func (c *EngineClient) Terminate(ctx context.Context, id string) error {
 // until the daemon answers or the process exits. Docker Engine finishes a stop
 // whose client disconnects — verified on 29.5.3: a stop?t=6 whose client hung up
 // after 1 s still SIGKILLed its container at 6 s — so once the daemon has the
-// request, the SIGKILL is the daemon's to send (issue #3436).
+// request, the SIGKILL is the daemon's to send.
 func (c *EngineClient) HandOff(ctx context.Context, id string, grace time.Duration) error {
 	written := make(chan struct{})
 	var once sync.Once
@@ -390,8 +388,8 @@ func (c *EngineClient) Remove(ctx context.Context, id string) error {
 			// would silently misclassify — so keep force=true if this ever changes.
 			//
 			// Surface a typed conflict so the wait-for-name-free loop treats an
-			// in-flight removal as progress and keeps polling (issue #233); keep the
-			// daemon message for diagnostics.
+			// in-flight removal as progress; keep the daemon message for
+			// diagnostics.
 			return fmt.Errorf("%w: %v", errRemovalInProgress, err)
 		}
 		return err
@@ -435,8 +433,7 @@ func (c *EngineClient) List(ctx context.Context, labelKey, labelValue string) ([
 		if len(r.Names) > 0 {
 			name = r.Names[0]
 		}
-		// The working set is the bind the driver mounts at containerWorkDir
-		// (issue #3445).
+		// The working set is the bind the driver mounts at containerWorkDir.
 		workingDir := ""
 		for _, m := range r.Mounts {
 			if m.Type == "bind" && m.Destination == containerWorkDir {
@@ -458,9 +455,8 @@ func (c *EngineClient) List(ctx context.Context, labelKey, labelValue string) ([
 }
 
 // PublishedPorts returns the host bindings of the container's published TCP
-// ports, as the daemon reports them once the container has started (issue
-// #4746), and whether it is running: the daemon reports no bindings for one that
-// has exited.
+// ports, as the daemon reports them once the container has started, and whether
+// it is running: the daemon reports no bindings for one that has exited.
 func (c *EngineClient) PublishedPorts(ctx context.Context, id string) ([]PortMapping, bool, error) {
 	var resp struct {
 		State struct {
@@ -488,10 +484,10 @@ func (c *EngineClient) PublishedPorts(ctx context.Context, id string) ([]PortMap
 
 // Logs opens a following stdout+stderr log stream for a running container
 // (FR-MON-2). The container has no TTY, so the body carries Docker's multiplexed
-// stream frames; demuxReader (logdemux.go) splits them back into stdout/stderr.
+// stream frames; demuxLogs (logdemux.go) splits them back into stdout/stderr.
 // Closing the returned reader ends the follow. The request is bound to ctx for its
 // whole life, so cancelling ctx releases a stalled open or read (the dockerAPI.Logs
-// contract, issue #3667).
+// contract).
 func (c *EngineClient) Logs(ctx context.Context, id string) (io.ReadCloser, error) {
 	q := url.Values{
 		"follow":     {"true"},
@@ -523,7 +519,7 @@ func (c *EngineClient) Logs(ctx context.Context, id string) (io.ReadCloser, erro
 // immediately with precpu_stats zeroed (the handler reinitialises its cached
 // preCPUStats to zero on each request), making the delta cover the entire
 // container lifetime; on a long-running host uint32 truncation rounds that average
-// to zero (issue #1068).
+// to zero.
 func (c *EngineClient) Stats(ctx context.Context, id string) (ContainerStats, error) {
 	var raw statsResponse
 	q := url.Values{"stream": {"false"}}
@@ -557,7 +553,7 @@ type statsResponse struct {
 // toStats converts the raw stats document to ContainerStats, computing CPU in
 // thousandths of a core from the cpu/precpu deltas (the formula `docker stats`
 // uses). A zero or negative system delta yields cpu_millis=0. Memory is also the
-// figure `docker stats` shows (issue #4818): the memory the container holds, not
+// figure `docker stats` shows: the memory the container holds, not
 // counting its inactive file cache. That is usage minus total_inactive_file on
 // cgroup v1 or inactive_file on cgroup v2, each only when below usage; else usage.
 func (r statsResponse) toStats() ContainerStats {

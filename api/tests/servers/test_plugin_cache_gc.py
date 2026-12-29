@@ -1,15 +1,12 @@
-"""Plugin-cache GC (issue #1332).
+"""Plugin-cache GC.
 
 Unit tests over in-memory fakes for the PluginCacheStore (list/delete), the
 live reference set, and a fixed clock -- no storage, no DB, no network. Cover
 the reference-set math (live kept, orphan deleted), the freed-bytes accounting,
 and the safety window (a too-young orphan is spared even when unreferenced).
 
-The cache double is the shared :class:`FakePluginCacheStore` every other
-plugin-cache test uses, so this file cannot drift away from the adapter's
-behaviour on its own (issue #2347). A failing delete is driven through the real
-:class:`ObjectPluginCacheStore` over the faulty S3 stub instead, so it raises
-what production raises (issue #3871).
+A failing delete is driven through the real :class:`ObjectPluginCacheStore` over the
+faulty S3 stub instead, so it raises what production raises.
 """
 
 from __future__ import annotations
@@ -85,9 +82,8 @@ class _FakeReferences(LivePluginCacheReferences):
 
 
 def _resume_point() -> ResumePoint:
-    """A resume point whose pass without a mark starts at the first key in key
-    order and walks up, so a pass meets the keys in the order a test seeds them
-    (issues #3934, #3965)."""
+    """A resume point whose pass without a mark starts at the first key in key order and
+    walks up, so a pass meets the keys in the order a test seeds them."""
 
     return ResumePoint(start=lambda count: 0, descending=lambda: False)
 
@@ -198,8 +194,8 @@ async def test_empty_cache_is_a_noop() -> None:
 
 
 async def test_recheck_before_delete_spares_newly_referenced_blob() -> None:
-    """A blob that becomes referenced between the initial snapshot and the delete
-    is spared by the pre-delete re-check (issue #1404).
+    """A blob that becomes referenced between the initial snapshot and the delete is
+    spared by the pre-delete re-check.
 
     When a dedup install reuses a cached blob, the old reference may be deleted
     before the new plugin row commits. The blob appears orphaned in the initial
@@ -226,10 +222,9 @@ class _DatabaseDown(Exception):
 
 
 async def test_a_failed_re_check_ends_the_pass_and_is_not_a_failed_delete() -> None:
-    # The re-check before each delete sits outside the per-blob ``try``: a re-read
-    # that fails says nothing about the blob, and without it no blob may be
-    # deleted. It leaves the pass rather than being counted as a failed delete
-    # (issue #3906).
+    # The re-check before each delete sits outside the per-blob ``try``: a re-read that
+    # fails says nothing about the blob, and without it no blob may be deleted. It
+    # leaves the pass rather than being counted as a failed delete.
     cache = FakePluginCacheStore()
     _seed(cache, "a" * 64)
     _seed(cache, "b" * 64)
@@ -245,8 +240,8 @@ async def test_a_failed_re_check_ends_the_pass_and_is_not_a_failed_delete() -> N
 async def test_refuses_a_cache_whose_store_another_database_owns(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # Every blob in a bucket shared with another database looks unreferenced to
-    # this one; the pass must refuse before it deletes any (issue #3870).
+    # Every blob in a bucket shared with another database looks unreferenced to this
+    # one; the pass must refuse before it deletes any.
     cache = FakePluginCacheStore()
     _seed(cache, "a" * 64)
     ownership = FakeStoreOwnership.foreign()
@@ -322,9 +317,8 @@ class _ObjectCache:
 async def test_a_failing_delete_skips_that_blob_and_the_pass_reclaims_the_rest(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # One blob whose delete keeps failing must not starve the ones after it
-    # (issue #3871). It is the first the pass meets, so a pass that stopped at the
-    # failure would reclaim nothing.
+    # One blob whose delete keeps failing must not starve the ones after it. It is the
+    # first the pass meets, so a pass that stopped at the failure would reclaim nothing.
     store = _ObjectCache()
     failing, *others = await store.seed(3)
     store.fail_deletes_of(failing)
@@ -344,8 +338,8 @@ async def test_a_failing_delete_skips_that_blob_and_the_pass_reclaims_the_rest(
 async def test_logs_each_reclaimed_blob_and_the_pass_summary(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # What a pass deleted must be traceable afterwards: the key, its size and its
-    # age per blob, then one summary line (issue #3871).
+    # What a pass deleted must be traceable afterwards: the key, its size and its age
+    # per blob, then one summary line.
     cache = FakePluginCacheStore()
     _seed(cache, "a" * 64, size=100)
     _seed(cache, "b" * 64, size=20)  # live
@@ -396,8 +390,8 @@ async def test_a_pass_whose_every_delete_failed_logs_its_summary_at_info(
 
 
 async def test_a_cancelled_delete_ends_the_pass() -> None:
-    # Shutdown cancels the loop's task mid-pass; the cancellation must reach the
-    # loop, not be counted as one failed blob (issue #3871).
+    # Shutdown cancels the loop's task mid-pass; the cancellation must reach the loop,
+    # not be counted as one failed blob.
     store = _ObjectCache()
     first, *_ = keys = await store.seed(2)
     store.fail_deletes_of(first)
@@ -410,9 +404,9 @@ async def test_a_cancelled_delete_ends_the_pass() -> None:
 
 
 async def test_a_store_that_gives_no_answer_ends_the_pass() -> None:
-    # A delete the store never answered says nothing about this blob: every later
-    # delete would wait out the same timeouts. The pass ends instead of skipping
-    # each blob in turn (issue #3871).
+    # A delete the store never answered says nothing about this blob: every later delete
+    # would wait out the same timeouts. The pass ends instead of skipping each blob in
+    # turn.
     store = _ObjectCache()
     first, *_ = keys = await store.seed(2)
     store.fail_deletes_of(first)
@@ -427,9 +421,9 @@ async def test_a_store_that_gives_no_answer_ends_the_pass() -> None:
 async def test_five_failed_deletes_in_a_row_end_the_pass(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # A store that fails every delete costs each one its retries and a WARNING
-    # with a traceback. Five in a row end the pass, which still logs its summary,
-    # at WARNING with the reason; the blob after them is not tried (issue #3906).
+    # A store that fails every delete costs each one its retries and a WARNING with a
+    # traceback. Five in a row end the pass, which still logs its summary, at WARNING
+    # with the reason; the blob after them is not tried.
     store = _ObjectCache()
     keys = await store.seed(6)
     store.fail_deletes_of(*keys[:5])
@@ -448,8 +442,8 @@ async def test_five_failed_deletes_in_a_row_end_the_pass(
 async def test_a_reclaimed_blob_restarts_the_count_of_failed_deletes(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # Four failures, one success, four more: never five in a row, so the pass
-    # reaches every blob and ends as usual (issue #3906).
+    # Four failures, one success, four more: never five in a row, so the pass reaches
+    # every blob and ends as usual.
     store = _ObjectCache()
     keys = await store.seed(9)
     reclaimed = keys.pop(4)
@@ -467,11 +461,10 @@ async def test_a_reclaimed_blob_restarts_the_count_of_failed_deletes(
 
 
 async def test_a_skipped_blob_leaves_the_count_of_failed_deletes_alone() -> None:
-    # A real cache mixes live and young blobs among the orphans. A blob the pass
-    # skips says nothing about the store, so it neither adds to the count nor
-    # restarts it: five failures with a live, a young and a re-check-spared blob
-    # between them still end the pass, and the blob after them is not tried
-    # (issue #3906).
+    # A real cache mixes live and young blobs among the orphans. A blob the pass skips
+    # says nothing about the store, so it neither adds to the count nor restarts it:
+    # five failures with a live, a young and a re-check-spared blob between them still
+    # end the pass, and the blob after them is not tried.
     store = _ObjectCache()
     keys = await store.seed(9, young=4)
     live, young, spared, last = keys[2], keys[4], keys[6], keys[8]
@@ -486,10 +479,9 @@ async def test_a_skipped_blob_leaves_the_count_of_failed_deletes_alone() -> None
 
 
 async def test_a_blob_the_store_gives_no_answer_for_starves_no_other() -> None:
-    # A delete that gets no answer ends the pass (issue #3871). When that failure
-    # is in fact tied to one blob, the next pass starts after it and comes round to
-    # it last, so every other orphan is reclaimed within two passes, and the blob
-    # is still tried (issue #3934).
+    # A delete that gets no answer ends the pass. When that failure is in fact tied to
+    # one blob, the next pass starts after it and comes round to it last, so every other
+    # orphan is reclaimed within two passes, and the blob is still tried.
     store = _ObjectCache()
     keys = await store.seed(5)
     bad = keys[1]
@@ -506,9 +498,9 @@ async def test_a_blob_the_store_gives_no_answer_for_starves_no_other() -> None:
 
 
 async def test_a_store_that_answers_no_delete_ends_each_pass_at_its_first() -> None:
-    # A store that is truly down still ends each pass at once. Each pass starts
-    # after the blob the last one ended at, so the passes take the blobs in turn,
-    # and the resume point is only ever that one blob (issue #3934).
+    # A store that is truly down still ends each pass at once. Each pass starts after
+    # the blob the last one ended at, so the passes take the blobs in turn, and the
+    # resume point is only ever that one blob.
     store = _ObjectCache()
     keys = await store.seed(3)
     attempted = store.answer_no_delete()
@@ -526,7 +518,7 @@ async def test_a_store_that_answers_no_delete_ends_each_pass_at_its_first() -> N
 
 async def test_a_pass_that_comes_round_clears_the_resume_point() -> None:
     # A pass that walks the whole listing without a store failure leaves no resume
-    # point, so the pass after it starts at the beginning (issue #3934).
+    # point, so the pass after it starts at the beginning.
     store = _ObjectCache()
     keys = await store.seed(3)
     store.fail_deletes_of(keys[1])
@@ -546,7 +538,7 @@ async def test_a_pass_that_comes_round_clears_the_resume_point() -> None:
 async def test_a_resumed_pass_logs_where_it_starts_at_debug(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # Where a pass starts is worth a line only when debugging (issue #3934).
+    # Where a pass starts is worth a line only when debugging.
     store = _ObjectCache()
     keys = await store.seed(3)
     store.fail_deletes_of(keys[1])
@@ -568,9 +560,8 @@ async def test_a_resumed_pass_logs_where_it_starts_at_debug(
 
 
 async def test_a_pass_five_failures_in_a_row_end_resumes_after_the_fifth() -> None:
-    # A pass that stops after five failed deletes in a row ends early too, so the
-    # next pass starts after the blob whose failure ended it, wherever the last
-    # pass started (issue #3934).
+    # A pass that stops after five failed deletes in a row ends early too, so the next
+    # pass starts after the blob whose failure ended it, wherever the last pass started.
     store = _ObjectCache()
     keys = await store.seed(6)
     store.fail_deletes_of(keys[0])
@@ -589,9 +580,9 @@ async def test_a_pass_five_failures_in_a_row_end_resumes_after_the_fifth() -> No
 
 
 async def test_ten_standing_failures_in_a_row_starve_no_blob_after_them() -> None:
-    # Ten blobs whose deletes keep failing, next to each other in key order: each
-    # pass stops after five of them. Each starts after the last, so the third pass
-    # reaches the blob above them (issue #3934).
+    # Ten blobs whose deletes keep failing, next to each other in key order: each pass
+    # stops after five of them. Each starts after the last, so the third pass reaches
+    # the blob above them.
     store = _ObjectCache()
     keys = await store.seed(11)
     store.fail_deletes_of(*keys[:10])

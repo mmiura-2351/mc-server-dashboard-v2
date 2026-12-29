@@ -1,8 +1,8 @@
-"""Use-case tests for the general-scheduler runner (epic #649, issue #1838).
+"""Use-case tests for the general-scheduler runner.
 
 Drives :class:`RunScheduleTick` (wrapping the real :class:`ExecuteScheduleAction`
-over the existing lifecycle/command/backup use cases) against in-memory fakes and
-a faked clock, covering the outcome taxonomy (success / skipped / failure), the
+over the lifecycle/command/backup use cases) against in-memory fakes and a faked clock,
+covering the outcome taxonomy (success / skipped / failure / unknown), the
 missed-run semantics (overdue backup coalesces to one catch-up; overdue non-backup
 does not fire late), the bounded backup retry, the run-history cap, audit +
 notification emission, and per-schedule tick isolation.
@@ -17,7 +17,7 @@ import logging
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field, fields, replace
-from typing import cast
+from typing import Any, cast
 
 import pytest
 
@@ -262,13 +262,12 @@ def _env(
         history_cap=history_cap,
         backup_retry_delay=backup_retry_delay,
         warning_grace=warning_grace,
-        # The retention prune hook (issue #1841): fires after any successful
-        # backup-action execution, isolated so its failure never fails the run.
+        # Fires after any successful backup action, isolated so its failure never
+        # fails the run.
         prune_backups=PruneScheduledBackups(
             uow=uow,
             backup_store=store,
             audit=audit,
-            clock=the_clock,
         ),
     )
     return _Env(uow, runner, notifier, audit, cp, the_clock)
@@ -280,9 +279,6 @@ def _runs(env: _Env, schedule: Schedule) -> list[ScheduleRunOutcome]:
         for run in env.uow.schedule_runs.rows
         if run.schedule_id == schedule.id
     ]
-
-
-# --- success path ----------------------------------------------------------
 
 
 async def test_due_schedule_executes_once_records_success_and_advances() -> None:
@@ -299,7 +295,6 @@ async def test_due_schedule_executes_once_records_success_and_advances() -> None
 
     await env.runner.tick()
 
-    # Exactly one command dispatch, one success run row, audited, no notification.
     assert [k for k, *_ in env.control_plane.dispatched] == ["command"]
     assert _runs(env, schedule) == [ScheduleRunOutcome.SUCCESS]
     assert env.notifier.notifications == []
@@ -311,7 +306,6 @@ async def test_due_schedule_executes_once_records_success_and_advances() -> None
     assert event.target_type == TARGET_SCHEDULE
     assert event.target_id == schedule.id.value
     assert event.community_id == server.community_id.value
-    # last/next run persisted; next_run advanced strictly past now.
     stored = env.uow.schedules.by_id[schedule.id]
     assert stored.last_run_at == _NOW
     assert stored.next_run_at is not None and stored.next_run_at > _NOW
@@ -337,9 +331,6 @@ async def test_cron_schedule_advances_via_calculator() -> None:
     assert stored.next_run_at == _NOW.replace(hour=13, minute=0, second=0)
 
 
-# --- skip path (precondition unmet) ---------------------------------------
-
-
 async def test_command_on_stopped_server_records_skipped_no_notification() -> None:
     env = _env()
     server = _stopped_server()
@@ -354,7 +345,6 @@ async def test_command_on_stopped_server_records_skipped_no_notification() -> No
 
     await env.runner.tick()
 
-    # Nothing dispatched; recorded as skipped; not notified; not audited.
     assert env.control_plane.dispatched == []
     assert _runs(env, schedule) == [ScheduleRunOutcome.SKIPPED]
     assert env.notifier.notifications == []
@@ -388,13 +378,10 @@ async def test_start_when_already_running_is_skipped() -> None:
 async def test_backup_on_transitional_server_is_skipped(
     observed: ObservedState,
 ) -> None:
-    # ``stopping`` and ``unknown`` under a running intent are the shapes a row
-    # takes during the failed-stop-orphan window (issues #2471/#2475): the Worker
-    # emitted ``stopping`` on entry to the Stop that failed, then reports the
-    # orphan as ``unknown`` while its converger works it. The row is honestly
-    # diverged for as long as that takes, so a scheduled backup must record a
-    # per-run SKIP each tick rather than dispatch into the Worker's refusal and
-    # bank a failure — and a skip fires no notification.
+    # ``stopping`` and ``unknown`` under a running intent are shapes a row takes after a
+    # failed stop, while the Worker settles the orphan. A scheduled backup records a
+    # SKIP each run rather than dispatch into the Worker's refusal and bank a failure,
+    # and a skip fires no notification.
     env = _env()
     server = _server(desired=DesiredState.RUNNING, observed=observed, worker=_WORKER)
     schedule = _schedule(
@@ -414,9 +401,8 @@ async def test_backup_on_transitional_server_is_skipped(
 
 
 async def test_only_when_running_backup_on_stopped_server_is_skipped() -> None:
-    # Issue #2236: with the option on (the default), an occurrence that finds
-    # the server stopped records a SKIP — no archive, no notification — and
-    # next_run_at advances normally.
+    # With the option on (the default), an occurrence that finds the server stopped
+    # records a SKIP (no archive, no notification) and next_run_at advances normally.
     env = _env()
     server = _stopped_server()
     schedule = _schedule(
@@ -474,8 +460,6 @@ async def test_backup_with_option_off_still_backs_up_a_stopped_server() -> None:
     assert len(await env.uow.backups.list_for_server(server.id)) == 1
 
 
-# --- a scheduled backup of an unchanged server (issue #4083) ---------------
-#
 # The store generation moves only when a publish or an at-rest write changes the
 # store. A stopped server at the generation of its previous scheduled backup
 # would be archived to the same bytes again, every run, until the disk fills.
@@ -536,8 +520,6 @@ async def test_a_publish_between_two_runs_archives_again() -> None:
     assert _archive_attempts(store) == 2
 
 
-# --- a scheduled backup while the store is low (issue #4151) ----------------
-#
 # Below 10% free a scheduled backup writes nothing, so the store keeps headroom
 # for snapshots and compaction. Manual backups still run. The reading goes
 # through the real watch, so the threshold is the one the API applies.
@@ -648,8 +630,6 @@ async def test_storage_low_notifies_once_per_schedule_until_another_outcome() ->
     assert env.notifier.notifications == [skipped, skipped]
 
 
-# --- a backup of a server a Worker still holds (issue #3998) ---------------
-#
 # A stop holds its Worker until the final snapshot settles. An archive taken then
 # would lack that snapshot, so CreateBackup refuses the row ``server_assigned``.
 # The occurrence is not a skip and not a failure: it is not recorded, its
@@ -787,7 +767,7 @@ async def test_only_a_backup_is_deferred_on_server_assigned(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     # Any other action refused ``server_assigned`` is an ordinary failure: it is
-    # recorded and advances rather than being owed at every tick (issue #3998).
+    # recorded and advances rather than being owed at every tick.
     caplog.set_level(logging.INFO)
     env = _env()
     server = _stopped_server()
@@ -862,8 +842,98 @@ async def test_a_backup_retry_of_a_server_a_worker_still_holds_waits_too(
     assert env.runner._deferred == {}
 
 
+def _started_at_now(env: _Env, *, seen_running: bool = False) -> None:
+    """The API started at ``_NOW``: the startup reset ran then."""
+
+    base_factory = env.runner.make_execute
+    env.runner.make_execute = lambda: replace(
+        base_factory(),
+        startup_reset_at=lambda: _NOW,
+        seen_running=lambda _server_id: seen_running,
+    )
+
+
+@pytest.mark.parametrize("action", [ScheduleAction.BACKUP, ScheduleAction.COMMAND])
+@pytest.mark.parametrize(
+    "reports",
+    [
+        [],
+        [ObservedState.STOPPED],
+        [ObservedState.STOPPED, ObservedState.STARTING],
+    ],
+    ids=["api-restarted", "worker-restarted", "worker-restarted-and-boots"],
+)
+async def test_an_action_waits_for_a_server_that_has_not_run_since_the_api_started(
+    action: ScheduleAction, reports: list[ObservedState]
+) -> None:
+    # The Worker is back 25 s after the API, past the runner's first tick. One that
+    # restarted too first reports the server stopped, and the reconciler starts it.
+    env = _env()
+    _started_at_now(env)
+    server = _server(
+        desired=DesiredState.RUNNING, observed=ObservedState.UNKNOWN, worker=_WORKER
+    )
+    server.observed_at = _NOW
+    due = _NOW - dt.timedelta(seconds=10)
+    schedule = _schedule(
+        server,
+        action=action,
+        command="say hi" if action is ScheduleAction.COMMAND else None,
+        next_run_at=due,
+    )
+    env.uow.servers.seed(server)
+    env.uow.schedules.seed(schedule)
+
+    at = _NOW + dt.timedelta(seconds=20)
+    env.clock.set(at)
+    await env.runner.tick()
+    for observed in [*reports, ObservedState.RUNNING]:
+        assert _runs(env, schedule) == []
+        assert env.uow.schedules.by_id[schedule.id].next_run_at == due
+        at += dt.timedelta(seconds=20)
+        env.uow.servers.by_id[server.id].observe(observed, at)
+        env.clock.set(at)
+        await env.runner.tick()
+
+    assert _runs(env, schedule) == [ScheduleRunOutcome.SUCCESS]
+    assert env.runner._deferred == {}
+
+
+async def test_a_server_that_ran_since_the_api_started_is_not_waited_for() -> None:
+    env = _env()
+    _started_at_now(env, seen_running=True)
+    server = _server(
+        desired=DesiredState.RUNNING, observed=ObservedState.CRASHED, worker=_WORKER
+    )
+    schedule = _schedule(server, action=ScheduleAction.BACKUP, next_run_at=_NOW)
+    env.uow.servers.seed(server)
+    env.uow.schedules.seed(schedule)
+    env.clock.set(_NOW + dt.timedelta(seconds=20))
+
+    await env.runner.tick()
+
+    assert _runs(env, schedule) == [ScheduleRunOutcome.SKIPPED]
+
+
+async def test_a_server_its_worker_reports_unknown_is_not_waited_for() -> None:
+    env = _env()
+    _started_at_now(env)
+    server = _server(
+        desired=DesiredState.RUNNING, observed=ObservedState.UNKNOWN, worker=_WORKER
+    )
+    server.observed_at = _NOW + dt.timedelta(seconds=5)
+    schedule = _schedule(server, action=ScheduleAction.BACKUP, next_run_at=_NOW)
+    env.uow.servers.seed(server)
+    env.uow.schedules.seed(schedule)
+    env.clock.set(_NOW + dt.timedelta(seconds=20))
+
+    await env.runner.tick()
+
+    assert _runs(env, schedule) == [ScheduleRunOutcome.SKIPPED]
+
+
 # The row can stay held for as long as the Worker refuses the snapshot. So the
-# deferral is bounded (issue #4047): logged once when it begins, and past the
+# deferral is bounded: logged once when it begins, and past the
 # bound the backup is recorded as skipped ``server_assigned``. Hourly cron
 # cadences keep the next occurrence clear of the ticks below.
 _HOURLY = Cadence.from_cron("0 * * * *")
@@ -1357,9 +1427,6 @@ async def test_a_deferral_outlives_neither_its_schedule_nor_a_failed_record(
     assert env.runner._deferred == {}
 
 
-# --- failure path ----------------------------------------------------------
-
-
 async def test_dispatch_failure_records_failure_notifies_and_advances() -> None:
     refuse = FakeControlPlane(
         outcomes={"command": CommandOutcome(status=CommandStatus.INTERNAL)}
@@ -1378,22 +1445,22 @@ async def test_dispatch_failure_records_failure_notifies_and_advances() -> None:
     await env.runner.tick()
 
     assert _runs(env, schedule) == [ScheduleRunOutcome.FAILURE]
-    # One NOTIFICATION frame, scoped to the server, with the failure discriminator.
+    # One notification, scoped to the server.
     assert len(env.notifier.notifications) == 1
     server_id, kind, action, outcome, _detail = env.notifier.notifications[0]
     assert server_id == server.id
     assert kind == "schedule_failed"
     assert (action, outcome) == (ScheduleAction.COMMAND, ScheduleRunOutcome.FAILURE)
-    # Audited as an error; next-run still advances (no tick-level retry).
+    # next-run still advances (no tick-level retry).
     assert [e.outcome for e in env.audit.events] == [Outcome.ERROR]
     stored = env.uow.schedules.by_id[schedule.id]
     assert stored.next_run_at is not None and stored.next_run_at > _NOW
 
 
 async def test_sustained_failures_notify_once_then_recover() -> None:
-    # State-transition suppression (#2269): a schedule stuck failing every
-    # occurrence emits exactly one failure toast for the whole incident, then one
-    # recovery toast when it clears. The run rows are still recorded every time.
+    # A schedule failing every occurrence emits one failure toast for the whole
+    # incident, then one recovery toast when it clears. The run rows are recorded every
+    # time.
     refuse = FakeControlPlane(
         outcomes={"command": CommandOutcome(status=CommandStatus.INTERNAL)}
     )
@@ -1413,7 +1480,7 @@ async def test_sustained_failures_notify_once_then_recover() -> None:
     env.clock.set(_NOW + dt.timedelta(minutes=1))
     await env.runner.tick()  # occurrence 2: fails again
 
-    # Both occurrences recorded, but only the first notifies (no dedup today: 2).
+    # Both occurrences recorded, but only the first notifies.
     assert _runs(env, schedule) == [
         ScheduleRunOutcome.FAILURE,
         ScheduleRunOutcome.FAILURE,
@@ -1467,8 +1534,8 @@ async def test_unexpected_exception_is_classified_as_failure() -> None:
 
     await env.runner.tick()
 
-    # A non-ServerError still lands in the taxonomy: run row + audit +
-    # notification, and next_run advances — no every-tick re-execution.
+    # A non-ServerError still lands in the taxonomy, and next_run advances, so it does
+    # not run again every tick.
     assert _runs(env, schedule) == [ScheduleRunOutcome.FAILURE]
     assert [e.outcome for e in env.audit.events] == [Outcome.ERROR]
     assert len(env.notifier.notifications) == 1
@@ -1496,7 +1563,7 @@ class _StorageTimeoutBackupStore(FakeBackupArchiveStore):
 
 
 class _StorageInternalErrorBackupStore(FakeBackupArchiveStore):
-    """Raises a botocore ClientError 500 mid-archive (the SeaweedFS disk-full case)."""
+    """Raises a botocore ClientError 500 mid-archive (SeaweedFS with a full disk)."""
 
     async def create_from_current(
         self, *, community_id: CommunityId, server_id: ServerId, storage_ref: str
@@ -1565,9 +1632,9 @@ class _FailsAndTakesTheDatabaseDown(FakeBackupArchiveStore):
 
 
 async def test_backups_failing_in_a_database_outage_leave_no_rows() -> None:
-    # Production, 2026-10-15 (issue #4086): the store refused every archive and
-    # the database went down with it. No run could be recorded, so the occurrence
-    # ran again every tick, and each run left a row with no archive behind.
+    # The store refuses every archive and the database goes down with it, so no run can
+    # be recorded. The occurrence must neither run again every tick nor leave a row with
+    # no archive behind.
     uow = OutageUnitOfWork()
     store = _FailsAndTakesTheDatabaseDown(uow)
     env = _env(backup_store=store, uow=uow)
@@ -1589,17 +1656,15 @@ async def test_backups_failing_in_a_database_outage_leave_no_rows() -> None:
         with contextlib.suppress(DatabaseOutageError):
             await _tick_at(env, _NOW + tick * _TICK)
 
-    # It runs once now: a later tick records the run it owes (issue #4108).
+    # It ran once: a later tick records the run it owes.
     assert store.attempts == 1
     assert env.uow.backups.by_id == {}
 
 
-# --- an occurrence whose record fails (issue #4108) --------------------------
-#
-# A backup has no staleness cut-off, so an occurrence whose record and advance
-# kept failing ran again every tick, a new archive each time: 21 of them in the
-# 2026-10-15 outage. It now runs once, and each later tick retries only its
-# record, with the outcome and times of the run that took place.
+# A backup has no staleness cut-off, so an occurrence whose record and advance keep
+# failing would run again every tick, a new archive each time. It runs once, and each
+# later tick retries only its record, with the outcome and times of the run that took
+# place.
 
 
 class _RecordsFail:
@@ -1734,7 +1799,7 @@ async def test_a_restart_runs_an_occurrence_whose_record_failed_once_more() -> N
     # The restart loses the owed record, so the occurrence, still due, runs once
     # more: and only once, however long the record keeps failing. The store has
     # not changed since the archive the first run wrote, so the second run writes
-    # none (issue #4083).
+    # none.
     _restart(env)
     restarted_at = _NOW + 3 * _TICK
     for tick in range(3):
@@ -2036,9 +2101,9 @@ async def test_a_command_due_while_its_record_was_owed_is_skipped_as_too_stale()
 
 
 class _RecordAnswerLost:
-    """The first COMMIT of a run record applies, then raises (issue #4141).
+    """The first COMMIT of a run record applies, then raises.
 
-    As a COMMIT whose answer is lost with its connection does (the #4062 shape).
+    As a COMMIT whose answer is lost with its connection does.
     The fake applies each write at once, so raising after the commit leaves them.
     """
 
@@ -2084,8 +2149,6 @@ async def test_an_owed_record_whose_commit_applied_is_written_and_audited_once()
     assert env.runner._owed == {}
 
 
-# --- a backup retry whose record fails (issue #4140) -------------------------
-#
 # The retry ran, so it is spent before its record. A record that raises is owed
 # like an occurrence's, without the advance: later ticks record it with the
 # retry's own outcome and times, and the retry never runs again.
@@ -2094,7 +2157,7 @@ async def test_an_owed_record_whose_commit_applied_is_written_and_audited_once()
 async def test_a_retry_whose_record_fails_runs_once_and_is_recorded_later() -> None:
     store = FakeBackupArchiveStore(missing=True)  # the occurrence fails
     env = _env(backup_store=store)
-    spy = _SpyPrune(uow=env.uow, backup_store=store, audit=env.audit, clock=env.clock)
+    spy = _SpyPrune(uow=env.uow, backup_store=store, audit=env.audit)
     env.runner.prune_backups = spy
     schedule = _backup_schedule(env)
     await _tick_at(env, _NOW)  # arms the retry 30 minutes on
@@ -2154,7 +2217,7 @@ async def test_a_retry_record_whose_commit_applied_is_written_and_audited_once()
 ):
     store = FakeBackupArchiveStore(missing=True)  # the occurrence fails
     env = _env(backup_store=store)
-    spy = _SpyPrune(uow=env.uow, backup_store=store, audit=env.audit, clock=env.clock)
+    spy = _SpyPrune(uow=env.uow, backup_store=store, audit=env.audit)
     env.runner.prune_backups = spy
     schedule = _backup_schedule(env)
     await _tick_at(env, _NOW)  # arms the retry 30 minutes on
@@ -2457,8 +2520,8 @@ async def test_backup_storage_internal_error_records_sanitized_detail() -> None:
 
     assert _runs(env, schedule) == [ScheduleRunOutcome.FAILURE]
     detail = _run_details(env, schedule)[0]
-    # A distinguishable storage-backend category, not the generic fallback, and
-    # never the raw endpoint/key that the botocore message carries.
+    # A storage category, not the generic fallback, and never the raw endpoint/key that
+    # the botocore message carries.
     assert detail == "storage error"
     assert "bucket" not in (detail or "")
     assert "secret-key" not in (detail or "")
@@ -2483,9 +2546,9 @@ async def test_corrupt_backup_records_backup_corrupt_detail() -> None:
 
 
 async def test_too_large_backup_records_its_detail_and_is_not_retried() -> None:
-    # A working set too large to archive (issue #3859) is as deterministic as a
-    # corrupt one: re-archiving it can never succeed, so no retry is armed and no
-    # second run row follows the retry delay.
+    # A working set too large to archive is as deterministic as a corrupt one:
+    # re-archiving it fails the same way, so no retry is armed and no second run row
+    # follows the retry delay.
     env = _env(backup_store=_TooLargeBackupStore())
     server = _stopped_server()
     schedule = _schedule(
@@ -2510,9 +2573,8 @@ async def test_too_large_backup_records_its_detail_and_is_not_retried() -> None:
 
 
 async def test_storage_unavailable_records_distinct_detail() -> None:
-    # A typed BackupStorageUnavailableError (#2270) is a distinct failure class,
-    # not the generic "action failed" fallback: the run row names the storage
-    # outage so the operator toast/audit surfaces *what* failed (#2248/#2274).
+    # The run row names the storage outage rather than the generic "action failed", so
+    # the toast and the audit say *what* failed.
     env = _env(backup_store=_StorageUnavailableBackupStore())
     server = _stopped_server()
     schedule = _schedule(
@@ -2590,9 +2652,6 @@ async def test_advance_does_not_resurrect_a_concurrently_disabled_schedule() -> 
     assert stored.next_run_at is None
 
 
-# --- missed-run semantics --------------------------------------------------
-
-
 async def test_overdue_backup_fires_exactly_one_catchup() -> None:
     env = _env()
     server = _stopped_server()
@@ -2607,7 +2666,6 @@ async def test_overdue_backup_fires_exactly_one_catchup() -> None:
 
     await env.runner.tick()
 
-    # Coalesced: exactly one catch-up backup despite multiple missed occurrences.
     assert _runs(env, schedule) == [ScheduleRunOutcome.SUCCESS]
     assert len(await env.uow.backups.list_for_server(server.id)) == 1
     stored = env.uow.schedules.by_id[schedule.id]
@@ -2629,8 +2687,7 @@ async def test_overdue_lifecycle_schedule_does_not_fire_late(
 
     await env.runner.tick()
 
-    # No execution; SKIPPED run row recorded; next_run advanced past now;
-    # last_run untouched; warning logged.
+    # Not executed, and last_run is untouched.
     assert env.control_plane.dispatched == []
     assert _runs(env, schedule) == [ScheduleRunOutcome.SKIPPED]
     stored = env.uow.schedules.by_id[schedule.id]
@@ -2680,9 +2737,6 @@ async def test_lifecycle_schedule_just_past_the_grace_does_not_fire() -> None:
     assert stored.next_run_at is not None and stored.next_run_at > _NOW
 
 
-# --- concurrent dispatch (issue #1947) --------------------------------------
-
-
 async def test_two_due_schedules_on_different_servers_run_concurrently() -> None:
     """Schedules on distinct servers are dispatched concurrently."""
     env = _env()
@@ -2705,8 +2759,6 @@ async def test_two_due_schedules_on_different_servers_run_concurrently() -> None
     env.uow.schedules.seed(sched_a)
     env.uow.schedules.seed(sched_b)
 
-    # Track concurrency via an event: each execution sets a flag before
-    # yielding and checks whether the other is also in flight.
     in_flight: set[ServerId] = set()
     max_concurrent = 0
     original_factory = env.runner.make_execute
@@ -2726,7 +2778,7 @@ async def test_two_due_schedules_on_different_servers_run_concurrently() -> None
                 nonlocal max_concurrent
                 in_flight.add(server_id)
                 max_concurrent = max(max_concurrent, len(in_flight))
-                await asyncio.sleep(0)  # yield to allow true concurrency
+                await asyncio.sleep(0)  # let the other server's run enter
                 result = await ExecuteScheduleAction.__call__(
                     self,
                     server_id=server_id,
@@ -2791,8 +2843,6 @@ async def test_same_server_schedules_run_serially() -> None:
                 command: str | None,
                 only_when_running: bool | None,
             ) -> ActionResult | Deferred:
-                # Use command line as schedule identifier since we can't get
-                # schedule id here.
                 key = ScheduleId(uuid.uuid4())  # unique per call
                 in_flight.add(key)
                 in_flight_count.append(len(in_flight))
@@ -2820,7 +2870,6 @@ async def test_same_server_schedules_run_serially() -> None:
 
     await env.runner.tick()
 
-    # Both ran, but never more than 1 in flight at a time for the same server.
     assert len(in_flight_count) == 2
     assert max(in_flight_count) == 1
     assert _runs(env, sched_a) == [ScheduleRunOutcome.SUCCESS]
@@ -2896,7 +2945,7 @@ async def test_concurrent_cap_limits_parallel_executions() -> None:
 
 
 async def test_exception_in_one_server_group_does_not_stop_others() -> None:
-    """Under concurrent gather, one server's exception is isolated."""
+    """One server's exception does not stop another server's schedule."""
     env = _env()
     server_a = _running_server()
     server_b = _running_server()
@@ -2938,8 +2987,6 @@ async def test_exception_in_one_server_group_does_not_stop_others() -> None:
     assert advanced is not None and advanced > _NOW
 
 
-# --- order within one server's due set (issue #4806) ------------------------
-#
 # The poll lists a tie in id order, and an id is random. Fixed here so that the
 # start, stop or restart sorts first in the poll, as half of such pairs do.
 _POLLED_FIRST = ScheduleId(uuid.UUID(int=1))
@@ -3033,15 +3080,12 @@ async def test_a_command_or_backup_runs_before_a_lifecycle_action_due_in_its_tic
     assert _rows(env, then) == [(ScheduleRunOutcome.SUCCESS, None)]
 
 
-# --- listing-time staleness (issue #1947) -----------------------------------
-
-
 async def test_listing_time_stale_schedule_still_fires() -> None:
-    """A schedule that became due after prev tick is not dropped (#1947).
+    """A schedule that became due after the previous tick is not dropped.
 
-    Tick at T0, schedule due at T0+1min, next tick at T0+10min: the schedule
-    is >LATE_RUN_GRACE late relative to now, but it became due after the
-    previous tick started, so it fires.
+    Tick at T0, schedule due at T0+1min, next tick at T0+10min: the schedule is more
+    than LATE_RUN_GRACE late, but it became due after the previous tick started, so it
+    fires.
     """
     env = _env()
     server = _running_server()
@@ -3058,16 +3102,11 @@ async def test_listing_time_stale_schedule_still_fires() -> None:
     )
     env.uow.schedules.seed(schedule)
 
-    # First tick at T0: schedule is not yet due.
     env.clock.set(t0)
     await env.runner.tick()
     assert _runs(env, schedule) == []
 
-    # Make it due by setting clock 10 minutes later — well past LATE_RUN_GRACE
-    # relative to due_at, but due_at > prev_tick_at (T0), so not stale.
     env.clock.set(t0 + dt.timedelta(minutes=10))
-    # The schedule is already stored with next_run_at = due_at which is in the
-    # past relative to clock, so list_due will return it.
     await env.runner.tick()
 
     assert _runs(env, schedule) == [ScheduleRunOutcome.SUCCESS]
@@ -3088,14 +3127,10 @@ async def test_first_tick_with_stale_schedule_is_skipped() -> None:
 
     await env.runner.tick()
 
-    # First tick, no prev_tick_at: the standard staleness applies.
     assert env.control_plane.dispatched == []
     assert _runs(env, schedule) == [ScheduleRunOutcome.SKIPPED]
     stored = env.uow.schedules.by_id[schedule.id]
     assert stored.next_run_at is not None and stored.next_run_at > _NOW
-
-
-# --- backup bounded retry --------------------------------------------------
 
 
 async def test_failed_backup_retries_once_then_waits_for_next_occurrence() -> None:
@@ -3114,31 +3149,27 @@ async def test_failed_backup_retries_once_then_waits_for_next_occurrence() -> No
     await env.runner.tick()  # scheduled occurrence fails -> arms a retry
     assert _runs(env, schedule) == [ScheduleRunOutcome.FAILURE]
     assert len(env.notifier.notifications) == 1
-    # Push the next scheduled occurrence out of the way so this test isolates the
-    # retry mechanism from the interval grid (the epoch-anchored next occurrence
-    # could otherwise land inside the retry window).
+    # Push the next occurrence out of the way, so only the retry can come due below.
     far = _NOW + dt.timedelta(days=1)
     env.uow.schedules.by_id[schedule.id] = _replace_next_run(
         env.uow.schedules.by_id[schedule.id], far
     )
     next_run_after_failure = far
 
-    # ~29 minutes later the retry has not yet come due.
     env.clock.set(_NOW + dt.timedelta(minutes=29))
     await env.runner.tick()
     assert _runs(env, schedule) == [ScheduleRunOutcome.FAILURE]
 
-    # At ~30 minutes the retry fires once, fails, is recorded + notified, and does
-    # NOT advance next_run_at (it is a catch-up, not a scheduled occurrence).
+    # The retry fires once, fails, is recorded, and does NOT advance next_run_at (it is
+    # a catch-up, not a scheduled occurrence).
     env.clock.set(_NOW + dt.timedelta(minutes=30))
     await env.runner.tick()
     assert _runs(env, schedule) == [
         ScheduleRunOutcome.FAILURE,
         ScheduleRunOutcome.FAILURE,
     ]
-    # State-transition suppression (#2269): the retry's FAILURE is on the same
-    # failing edge as the original occurrence, so it does not re-notify — one toast
-    # for the whole incident. The run row is still recorded (above).
+    # The retry's FAILURE belongs to the same incident as the occurrence's, so it does
+    # not notify again.
     assert len(env.notifier.notifications) == 1
     assert env.uow.schedules.by_id[schedule.id].next_run_at == next_run_after_failure
 
@@ -3178,8 +3209,8 @@ async def test_successful_retry_clears_retry_and_is_not_notified() -> None:
         ScheduleRunOutcome.FAILURE,
         ScheduleRunOutcome.SUCCESS,
     ]
-    # The original failure notified once; the successful retry is not notified as a
-    # failure but, ending the failing run, fires one recovery notification (#2269).
+    # The original failure notified once; the retry's success ends the incident, with
+    # one recovery notification.
     assert len(env.notifier.notifications) == 2
     assert env.notifier.notifications[0][1] == "schedule_failed"
     assert env.notifier.notifications[1][1] == "schedule_recovered"
@@ -3410,14 +3441,10 @@ async def test_an_unclaimed_retry_goes_with_a_held_occurrence_skip() -> None:
 
 
 async def test_corrupt_backup_failure_is_not_retried() -> None:
-    # A BackupCorruptError is provably deterministic (issue #2250): re-archiving
-    # the identical corrupt working set can never succeed, so the one-shot retry
-    # must NOT be armed. The authoritative signal is the absence of a second run
-    # row after the retry delay elapses — a retryable failure would fire the retry
-    # and add one. The notification count is only a secondary check here: #2269's
-    # state-transition dedup suppresses the sustained-failure toast, so even the
-    # buggy (retry-armed) path would emit just one notification; the run-row count
-    # is what distinguishes armed from not-armed.
+    # A BackupCorruptError is deterministic: re-archiving the same corrupt working set
+    # fails the same way, so the one-shot retry must NOT be armed. The absence of a
+    # second run row after the retry delay is the signal. The notification count is not:
+    # a second failure of the same incident would not notify either.
     env = _env(backup_store=_CorruptBackupStore())
     server = _stopped_server()
     schedule = _schedule(
@@ -3432,24 +3459,18 @@ async def test_corrupt_backup_failure_is_not_retried() -> None:
     await env.runner.tick()  # corrupt-triggered FAILURE; deterministic -> no retry
     assert _runs(env, schedule) == [ScheduleRunOutcome.FAILURE]
     assert len(env.notifier.notifications) == 1
-    # Push the next scheduled occurrence out of the way so only a retry could add a
-    # second run row (isolate from the interval grid, as the retry tests above do).
+    # Push the next occurrence out of the way, so only a retry could add a second run
+    # row.
     env.uow.schedules.by_id[schedule.id] = _replace_next_run(
         env.uow.schedules.by_id[schedule.id], _NOW + dt.timedelta(days=1)
     )
 
-    # Past the retry delay: a retryable failure would fire its one-shot retry here.
+    # Past the retry delay.
     env.clock.set(_NOW + dt.timedelta(minutes=30))
     await env.runner.tick()
 
-    # Primary proof: no second run row — the deterministic failure was never armed
-    # for retry.
     assert _runs(env, schedule) == [ScheduleRunOutcome.FAILURE]
-    # Secondary (weaker under #2269 dedup): still exactly one notification.
     assert len(env.notifier.notifications) == 1
-
-
-# --- a dispatch that timed out: outcome unknown (issue #3660) ---------------
 
 
 class _TimesOut(FakeControlPlane):
@@ -3516,9 +3537,8 @@ async def test_a_timed_out_dispatch_records_an_unknown_outcome(
 async def test_a_worker_not_connected_at_dispatch_records_a_failure(
     action: ScheduleAction, command: str | None
 ) -> None:
-    # Nothing was queued: the adapter leaves both flags unset for a Worker with no
-    # live session, so the command definitely did not run and the failure stays
-    # what it was (issue #3781).
+    # Nothing was queued: the adapter leaves both flags unset for a Worker with no live
+    # session, so the command definitely did not run: a failure, not unknown.
     env = _env(control_plane=FakeControlPlane(unavailable_kinds={action.value}))
     server = _running_server()
     schedule = _schedule(
@@ -3581,7 +3601,7 @@ async def test_a_start_whose_start_command_timed_out_is_unknown() -> None:
 async def test_a_scheduled_start_of_a_server_whose_creation_did_not_finish_failed() -> (
     None
 ):
-    # Issue #4065: the refusal is the server's own state, not a state change
+    # The refusal is the server's own state, not a state change
     # that raced the runner, so the occurrence is a failure, not a skip.
     env = _env(control_plane=FakeControlPlane(place_to=_WORKER))
     server = _stopped_server()
@@ -3603,7 +3623,7 @@ async def test_a_scheduled_start_of_a_server_whose_creation_did_not_finish_faile
 async def test_a_start_whose_hydrate_timed_out_is_unknown() -> None:
     # The hydrate runs before the start command, so the start was never sent, but
     # its lost answer may have said an instance runs on the Worker. StartServer
-    # keeps the intent and the assignment (issue #3923), so the start may happen.
+    # keeps the intent and the assignment, so the start may happen.
     env = _env(control_plane=_TimesOut("hydrate", place_to=_WORKER))
     server = _stopped_server()
     schedule = _schedule(
@@ -3658,7 +3678,7 @@ async def test_a_backup_whose_snapshot_timed_out_failed_and_retries_once() -> No
 
 
 async def test_a_backup_whose_worker_disconnected_still_fails_and_retries() -> None:
-    # A disconnect is not a timeout: it stays the failure it always was.
+    # The snapshot reached no Worker, so there is no backup: a failure.
     env = _env(control_plane=FakeControlPlane(unavailable_kinds={"snapshot"}))
     server = _running_server()
     schedule = _schedule(
@@ -3688,7 +3708,7 @@ async def test_a_backup_whose_worker_disconnected_still_fails_and_retries() -> N
 
 
 async def test_an_expired_backup_snapshot_fails_and_retries() -> None:
-    # EXPIRED means the Worker definitely did not take the snapshot (issue #3305):
+    # EXPIRED means the Worker definitely did not take the snapshot:
     # a failure, and the one-shot retry still follows.
     env = _env(
         control_plane=FakeControlPlane(
@@ -3720,9 +3740,6 @@ async def test_an_expired_backup_snapshot_fails_and_retries() -> None:
         ScheduleRunOutcome.FAILURE,
         ScheduleRunOutcome.FAILURE,
     ]
-
-
-# --- outcome unknown beyond a timeout (issue #3781) --------------------------
 
 
 class _SessionEnds(FakeControlPlane):
@@ -3838,8 +3855,8 @@ class _UploadsStayInFlight(FakeStoreGenerationReader):
 
 async def test_a_start_whose_wait_for_the_workers_uploads_ran_out_is_unknown() -> None:
     # No hydrate was sent, but StartServer keeps the intent and the Worker, and
-    # the reconciler retries the start there once the upload has landed (issue
-    # #3950). The run names why.
+    # the reconciler retries the start there once the upload has landed.
+    # The run names why.
     env = _env(
         control_plane=FakeControlPlane(place_to=_WORKER),
         store_generation=_UploadsStayInFlight(),
@@ -3900,7 +3917,7 @@ async def test_a_start_whose_worker_dropped_at_the_start_command_is_unknown(
 
 
 async def test_a_start_its_pinned_worker_refuses_failed_and_names_why() -> None:
-    # Issue #4096: a pinned server is placed only on its Worker. The start wrote
+    # A pinned server is placed only on its Worker. The start wrote
     # nothing, so the occurrence definitely did not run.
     pinned = WorkerId(uuid.uuid4())
     env = _env(
@@ -3944,9 +3961,9 @@ def _hold_creation_incomplete(server: Server) -> None:
 async def test_a_start_of_a_held_server_failed_and_names_why(
     hold: Callable[[Server], None], detail: str
 ) -> None:
-    # Issue #4811: a Worker holds the server's working set torn (#3204), or its
-    # creation did not finish (#4065), so the start is refused before anything
-    # is written. The run names the refusal as the HTTP start does.
+    # A Worker holds the server's working set torn, or its creation did not finish, so
+    # the start is refused before anything is written. The run names the refusal as the
+    # HTTP start does.
     env = _env(control_plane=FakeControlPlane(place_to=_WORKER))
     server = _stopped_server()
     hold(server)
@@ -3963,6 +3980,42 @@ async def test_a_start_of_a_held_server_failed_and_names_why(
     assert env.uow.servers.by_id[server.id].desired_state is DesiredState.STOPPED
     assert _runs(env, schedule) == [ScheduleRunOutcome.FAILURE]
     assert _run_details(env, schedule) == [detail]
+
+
+@pytest.mark.parametrize(
+    ("missing", "detail"),
+    [
+        ({"file_store": FakeFileStore()}, "eula_not_accepted"),
+        ({"jar_provisioner": FakeJarProvisioner(fail=True)}, "jar_unavailable"),
+    ],
+    ids=["eula", "jar"],
+)
+async def test_a_start_refused_for_something_missing_names_it_in_run_and_notice(
+    missing: dict[str, Any], detail: str
+) -> None:
+    # The run and the notice carry the reason the HTTP start answers.
+    env = _env(control_plane=FakeControlPlane(place_to=_WORKER))
+    make_execute = env.runner.make_execute
+
+    def refused() -> ExecuteScheduleAction:
+        execute = make_execute()
+        return replace(execute, start_server=replace(execute.start_server, **missing))
+
+    env.runner.make_execute = refused
+    server = _stopped_server()
+    schedule = _schedule(
+        server,
+        action=ScheduleAction.START,
+        next_run_at=_NOW - dt.timedelta(seconds=10),
+    )
+    env.uow.servers.seed(server)
+    env.uow.schedules.seed(schedule)
+
+    await env.runner.tick()
+
+    assert _rows(env, schedule) == [(ScheduleRunOutcome.FAILURE, detail)]
+    [notice] = env.notifier.notifications
+    assert detail in notice
 
 
 async def test_a_start_the_worker_refused_failed() -> None:
@@ -4021,8 +4074,7 @@ class _BusyStartThenReadsFail(FakeControlPlane):
 
 async def test_a_start_whose_outcome_check_raised_fails_and_advances() -> None:
     # The start's row re-read decides unknown from failure. When it raises, the
-    # occurrence is still recorded and advanced, or it would re-execute every tick
-    # (issue #3799).
+    # occurrence is still recorded and advanced, or it would re-execute every tick.
     servers = _ReadsFail()
     env = _env(control_plane=_BusyStartThenReadsFail(servers))
     env.uow.servers = servers
@@ -4072,9 +4124,8 @@ class _StartsThenNextReadFails(FakeControlPlane):
 
 
 async def test_a_start_the_worker_ran_succeeds_though_a_read_after_it_fails() -> None:
-    # Issue #3740 (PR #4731 review). The Worker ran the start, so the occurrence
-    # succeeded: a read after the launch, which only a response body needs, must
-    # not turn it into a failure.
+    # The Worker ran the start, so the occurrence succeeded: a read after the launch,
+    # which only a response body needs, must not turn it into a failure.
     servers = _NextReadFails()
     env = _env(control_plane=_StartsThenNextReadFails(servers))
     env.uow.servers = servers
@@ -4095,7 +4146,7 @@ async def test_a_start_the_worker_ran_succeeds_though_a_read_after_it_fails() ->
 
 async def test_a_stop_the_worker_answered_busy_is_unknown() -> None:
     # BUSY refuses this stop command, but StopServer never reverts its intent:
-    # desired=stopped stands, which the reconciler converges (issue #3799).
+    # desired=stopped stands, which the reconciler converges.
     env = _env(
         control_plane=FakeControlPlane(
             outcomes={"stop": CommandOutcome(status=CommandStatus.BUSY)}
@@ -4132,7 +4183,7 @@ async def test_a_refusal_other_than_a_busy_stop_still_fails(
 ) -> None:
     # Only a busy stop leaves a refused action owed: nothing re-sends a refused
     # restart or command, and a stop the Worker refused otherwise is a settled
-    # failure the run history names (issue #3799).
+    # failure the run history names.
     env = _env(
         control_plane=FakeControlPlane(
             outcomes={action.value: CommandOutcome(status=status)}
@@ -4167,9 +4218,8 @@ _RECOVERED = ("schedule_recovered", None)
 
 
 async def test_a_failure_after_an_unknown_outcome_notifies_once_more() -> None:
-    # The incident escalates from "may have run" to "failed", which the operator
-    # must hear about. Within each level #2269's suppression still holds: a
-    # repeated unknown or failure is silent, and one success recovers, ending the
+    # The incident escalates from "may have run" to "failed", which the operator must
+    # hear about. Within each level a repeat is silent, and one success ends the
     # incident: the next failure is a new one and notifies again.
     control_plane = _TimesOut("command")
     env = _env(control_plane=control_plane)
@@ -4213,7 +4263,7 @@ async def test_a_failure_after_an_unknown_outcome_notifies_once_more() -> None:
 
 async def test_an_unknown_outcome_after_a_failure_stays_silent() -> None:
     # "May have run" after "failed" is no escalation, and the failure that follows
-    # is the same incident's: one toast until the schedule recovers (#2269).
+    # is the same incident's: one toast until the schedule recovers.
     control_plane = _TimesOut()
     control_plane._outcomes["command"] = CommandOutcome(status=CommandStatus.INTERNAL)
     env = _env(control_plane=control_plane)
@@ -4245,10 +4295,9 @@ async def test_an_unknown_outcome_after_a_failure_stays_silent() -> None:
 
 
 async def test_the_notification_frames_carry_the_action_and_the_outcome() -> None:
-    # The frame says what ran and how it ended, not an English title, so the
-    # WebUI words it in the viewer's language (issue #3909). Through the real
-    # adapter onto the bus: an unknown then a failure notify twice (#3781), and
-    # the success recovers (#2269).
+    # The frame says what ran and how it ended, not an English title, so the WebUI words
+    # it in the viewer's language. Through the real adapter onto the bus: an unknown
+    # then a failure notify twice, and the success recovers.
     bus = InProcessRealTimeEvents()
     firehose = bus.subscribe_all(streams=frozenset({EventStream.NOTIFICATION}))
     control_plane = _TimesOut("command")
@@ -4303,7 +4352,7 @@ async def test_the_notification_frames_carry_the_action_and_the_outcome() -> Non
 async def test_a_failing_schedule_stays_silent_across_ticks_it_is_not_due() -> None:
     # The incident lasts until a success, not until the next tick: a failing
     # schedule that is not due on a tick is still failing, and its next failure
-    # is the same incident's (#2269).
+    # is the same incident's.
     refuse = FakeControlPlane(
         outcomes={"command": CommandOutcome(status=CommandStatus.INTERNAL)}
     )
@@ -4338,7 +4387,7 @@ async def test_a_failing_schedule_stays_silent_across_ticks_it_is_not_due() -> N
 async def test_a_schedule_deleted_between_ticks_leaves_no_toast_state() -> None:
     # A schedule deleted while it was failing never reaches the claim or the
     # record that would forget it; the next tick drops its toast state, or the
-    # entry would stay until the API restarts (issue #3799).
+    # entry would stay until the API restarts.
     refuse = FakeControlPlane(
         outcomes={"command": CommandOutcome(status=CommandStatus.INTERNAL)}
     )
@@ -4365,9 +4414,9 @@ async def test_a_schedule_deleted_between_ticks_leaves_no_toast_state() -> None:
 async def test_a_deleted_schedules_pending_retry_still_logs_the_delete(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # The toast-state prune leaves a pending backup retry alone: the retry still
-    # reaches its claim, which logs the delete once and dispatches nothing
-    # (issue #3799, as test_schedule_runner_delete_races pins against Postgres).
+    # Pruning the toast state leaves a pending backup retry alone: the retry still
+    # reaches its claim, which logs the delete once and dispatches nothing, as
+    # ``tests/integration/test_schedule_runner_delete_races.py`` pins against Postgres.
     caplog.set_level(logging.INFO)
     env = _env(control_plane=FakeControlPlane(unavailable_kinds={"snapshot"}))
     server = _running_server()
@@ -4452,9 +4501,6 @@ async def test_an_unknown_backup_outcome_arms_no_retry() -> None:
     assert _runs(env, schedule) == [ScheduleRunOutcome.UNKNOWN]
 
 
-# --- history cap + tick isolation -----------------------------------------
-
-
 async def test_run_history_is_capped() -> None:
     env = _env(history_cap=2)
     server = _running_server()
@@ -4469,7 +4515,6 @@ async def test_run_history_is_capped() -> None:
 
     for i in range(1, 4):  # three due occurrences, spaced past the interval
         env.clock.set(_NOW + dt.timedelta(seconds=i * (_HOUR + 100)))
-        # Make the schedule due again at the advanced clock.
         stored = env.uow.schedules.by_id[schedule.id]
         env.uow.schedules.by_id[schedule.id] = _replace_next_run(
             stored, env.clock.now() - dt.timedelta(seconds=10)
@@ -4502,7 +4547,6 @@ class _BoomExecute(ExecuteScheduleAction):
 
 async def test_one_schedule_exception_does_not_stop_the_tick() -> None:
     env = _env()
-    # Swap in an executor factory that raises for the stop schedule.
     base_factory = env.runner.make_execute
 
     def _make_boom() -> ExecuteScheduleAction:
@@ -4535,13 +4579,9 @@ async def test_one_schedule_exception_does_not_stop_the_tick() -> None:
 
     await env.runner.tick()  # must not raise
 
-    # The healthy schedule still ran and advanced despite the other one crashing.
     assert _runs(env, ok) == [ScheduleRunOutcome.SUCCESS]
     advanced = env.uow.schedules.by_id[ok.id].next_run_at
     assert advanced is not None and advanced > _NOW
-
-
-# --- player warnings (issue #1839) ----------------------------------------
 
 
 def _warned_lines(env: _Env) -> list[str]:
@@ -4550,7 +4590,7 @@ def _warned_lines(env: _Env) -> list[str]:
 
 async def _cadence(env: _Env) -> None:
     """One cadence of the schedule loop: the tick, and the warning pass that runs
-    beside it (issue #4531)."""
+    beside it."""
 
     await env.runner.tick()
     await env.runner.send_warnings()
@@ -4571,8 +4611,8 @@ async def test_due_warning_broadcasts_say_message_without_a_run_row() -> None:
 
     await _cadence(env)  # now == occurrence - 5min: the 5-minute warn is due
 
-    # Fixed ``say <message>`` broadcast; a warning is best-effort chatter, so no
-    # run row, no audit, no notification, and the occurrence itself has not fired.
+    # A warning is best-effort: no run row, no audit, no notification, and the
+    # occurrence itself has not fired.
     assert _warned_lines(env) == ["say stopping in 5"]
     assert _runs(env, schedule) == []
     assert env.audit.events == []
@@ -4628,9 +4668,8 @@ async def test_warning_not_rebroadcast_on_a_later_tick() -> None:
 
 
 async def test_a_stored_command_past_the_console_limit_fails_its_run() -> None:
-    # A command written before the console-line bound existed is not migrated; its
-    # occurrence fails with a reason that names the cause, and nothing is sent
-    # (issue #3363).
+    # A stored command over the console-line bound is not migrated: its occurrence fails
+    # with a reason that names the cause, and nothing is sent.
     env = _env()
     server = _running_server()
     schedule = _schedule(
@@ -4651,7 +4690,7 @@ async def test_a_stored_command_past_the_console_limit_fails_its_run() -> None:
 
 async def test_a_stored_warning_past_the_console_limit_is_skipped() -> None:
     # The same for a warning step's message: its broadcast is skipped, the step
-    # beside it and the occurrence it heralds are unaffected (issue #3363).
+    # beside it and the occurrence it heralds are unaffected.
     env = _env()
     server = _running_server()
     occurrence = _NOW + dt.timedelta(minutes=5)
@@ -4700,7 +4739,6 @@ async def test_warnings_broadcast_then_the_occurrence_stops_the_server() -> None
     await _cadence(env)  # T: the stop occurrence fires
 
     assert _warned_lines(env) == ["say 5", "say 1"]
-    # The occurrence executed exactly once as a stop and recorded success.
     assert [k for k, *_ in env.control_plane.dispatched].count("stop") == 1
     assert _runs(env, schedule) == [ScheduleRunOutcome.SUCCESS]
 
@@ -4720,8 +4758,6 @@ async def test_warning_skipped_when_server_offline_does_not_affect_the_run() -> 
 
     await _cadence(env)  # server offline at warn time
 
-    # Nothing broadcast, and no run row / audit / notification; the occurrence
-    # is untouched (its next_run_at unchanged).
     assert _warned_lines(env) == []
     assert env.control_plane.dispatched == []
     assert _runs(env, schedule) == []
@@ -4733,7 +4769,7 @@ async def test_a_warning_due_mid_restart_goes_out_once_the_server_runs_again() -
     # Another schedule's restart of the same server is in flight when the warn
     # instant arrives: the step stays pending through each state the Worker
     # reports for the restart, and goes out once the server runs again, within
-    # the grace (issue #4551).
+    # the grace.
     env = _env()
     server = _running_server()
     occurrence = _NOW + dt.timedelta(minutes=5)
@@ -4782,8 +4818,7 @@ async def test_warning_dispatch_failure_is_swallowed() -> None:
 
     await _cadence(env)  # the warn dispatch is refused by the worker
 
-    # A send failure is logged and skipped: no run row, no notification, and the
-    # occurrence is untouched. The failed step is consumed (not retried forever).
+    # A send failure is logged and skipped, and the occurrence is untouched.
     assert _runs(env, schedule) == []
     assert env.notifier.notifications == []
     assert env.uow.schedules.by_id[schedule.id].next_run_at == occurrence
@@ -4841,10 +4876,9 @@ def _missed_logs(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
 async def test_warning_window_between_coarse_ticks_is_logged_not_silent(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # The review repro: a 120 s tick (effective grace 120 s) and a 1-minute
-    # warning whose whole send window [T-60, T) falls between two ticks. The
-    # step cannot broadcast, but it must be observable — logged once at warning
-    # level — and the stop at T must be unaffected.
+    # A 120 s tick (effective grace 120 s) and a 1-minute warning whose whole send
+    # window [T-60, T) falls between two ticks. The step cannot broadcast, but it must
+    # be logged once at warning level, and the stop at T must be unaffected.
     env = _env(warning_grace=dt.timedelta(seconds=120))
     server = _running_server()
     occurrence = _NOW + dt.timedelta(seconds=120)
@@ -4940,16 +4974,12 @@ async def test_sent_state_prunes_entries_for_past_occurrences() -> None:
 
     await env.runner.tick()
 
-    # Entries for past occurrences are dropped each tick so the in-memory
-    # sent-state stays bounded; still-future ones survive.
+    # Dropped each tick so the in-memory sent-state stays bounded.
     assert env.runner._warned == {future}
 
 
 def _replace_next_run(schedule: Schedule, next_run_at: dt.datetime) -> Schedule:
     return replace(schedule, next_run_at=next_run_at)
-
-
-# --- retention prune after a successful backup run (issue #1841) ------------
 
 
 def _scheduled_backup(env: _Env, server: Server, created_at: dt.datetime) -> Backup:
@@ -4976,9 +5006,8 @@ def _scheduled_rows(env: _Env, server: Server) -> list[Backup]:
 
 
 async def test_successful_backup_run_prunes_per_retention_policy() -> None:
-    # With keep-1 configured, the backup the due occurrence just created is
-    # kept and the pre-existing scheduled backup is pruned — while a manual
-    # backup survives untouched.
+    # With keep-1 configured, the backup the due occurrence just created is kept and the
+    # older scheduled backup is pruned, while a manual backup survives.
     env = _env()
     server = _stopped_server()
     server.backup_retention = {"keep_last": 1}
@@ -5010,7 +5039,7 @@ async def test_successful_backup_run_prunes_per_retention_policy() -> None:
     assert len(remaining) == 1
     assert remaining[0].id != old.id  # the fresh backup survived, the old went
     assert manual.id in env.uow.backups.by_id
-    # No notification for the prune (owner spec: run failures only).
+    # No notification for the prune: only run failures notify.
     assert env.notifier.notifications == []
 
 
@@ -5040,8 +5069,8 @@ async def test_prune_failure_does_not_fail_the_successful_backup_run() -> None:
 
     await env.runner.tick()
 
-    # The run stays a recorded SUCCESS and nothing is notified: the prune
-    # failure is isolated (owner spec).
+    # The run stays a recorded SUCCESS and nothing is notified: the prune failure is
+    # isolated.
     assert _runs(env, schedule) == [ScheduleRunOutcome.SUCCESS]
     assert env.notifier.notifications == []
     # Nothing was pruned (the archive delete failed before the row delete).
@@ -5072,10 +5101,8 @@ async def test_skipped_backup_run_does_not_prune() -> None:
 
 
 async def test_failed_backup_run_does_not_prune() -> None:
-    # Queue semantics (#2258, reverting #2254): a scheduled backup rolls off
-    # ONLY when a new backup succeeds. A failed BACKUP run must never invoke
-    # retention — deleting recovery points while backups are failing is exactly
-    # the data-loss the owner directive forbids.
+    # A scheduled backup rolls off only when a new backup succeeds. A failed run must
+    # not invoke retention: it would delete recovery points while backups are failing.
     env = _env(backup_store=_DiskFullBackupStore())
     server = _stopped_server()
     server.backup_retention = {"keep_last": 1}
@@ -5086,7 +5113,6 @@ async def test_failed_backup_run_does_not_prune() -> None:
         uow=env.uow,
         backup_store=FakeBackupArchiveStore(),
         audit=env.audit,
-        clock=env.clock,
     )
     env.runner.prune_backups = spy
     schedule = _schedule(
@@ -5099,7 +5125,6 @@ async def test_failed_backup_run_does_not_prune() -> None:
 
     await env.runner.tick()
 
-    # The run failed (disk full) and prune was never called: no backup deleted.
     assert _runs(env, schedule) == [ScheduleRunOutcome.FAILURE]
     assert spy.calls == []
     assert {old.id, extra.id} <= set(env.uow.backups.by_id)
@@ -5135,13 +5160,9 @@ async def test_successful_backup_retry_also_prunes() -> None:
         ScheduleRunOutcome.FAILURE,
         ScheduleRunOutcome.SUCCESS,
     ]
-    # The retry's successful backup triggered the prune of the older one.
     remaining = _scheduled_rows(env, server)
     assert len(remaining) == 1
     assert remaining[0].id != old.id
-
-
-# --- hydration isolation (issue #1856) ------------------------------------
 
 
 def test_safe_hydrate_skips_unloadable_rows_and_logs(
@@ -5149,9 +5170,8 @@ def test_safe_hydrate_skips_unloadable_rows_and_logs(
 ) -> None:
     """A ScheduleModel with invalid cadence data is skipped, not propagated.
 
-    Defense-in-depth (issue #1856): a corrupted row (e.g. interval_seconds
-    below the domain floor from a past migration bug or a manual DB edit) must
-    not prevent the remaining valid rows from loading.
+    A corrupted row (e.g. interval_seconds below the domain floor from a manual DB edit)
+    must not prevent the remaining valid rows from loading.
     """
 
     from mc_server_dashboard_api.servers.adapters.schedule_models import ScheduleModel
@@ -5199,19 +5219,18 @@ def test_safe_hydrate_skips_unloadable_rows_and_logs(
     with caplog.at_level(logging.WARNING):
         result, failed_ids = _safe_hydrate([bad_row, good_row])
 
-    # The valid row survived; the bad one was dropped and reported for quarantine.
+    # The bad row is reported for quarantine.
     assert len(result) == 1
     assert result[0].id.value == good_id
     assert failed_ids == [bad_id]
 
-    # A warning was logged for the bad row, identifying it by id.
     hydration_warnings = [r for r in caplog.records if "failed to hydrate" in r.message]
     assert len(hydration_warnings) == 1
     assert str(bad_id) in hydration_warnings[0].getMessage()
 
 
 async def test_tick_commits_its_poll_transactions() -> None:
-    """The due poll and the warning poll each commit their transaction (#2150).
+    """The due poll and the warning poll each commit their transaction.
 
     A corrupt row is quarantined (``enabled = false``) by a staged UPDATE inside
     ``list_due`` / ``list_warning_candidates``; the runner must commit the poll's
@@ -5225,17 +5244,11 @@ async def test_tick_commits_its_poll_transactions() -> None:
     assert env.uow.commits == 2
 
 
-# --- advance CAS guard (issue #1963) ----------------------------------------
-
-
 async def test_advance_does_not_clobber_a_concurrently_edited_cadence() -> None:
-    """A concurrent PATCH that recomputed next_run_at wins (#1963)."""
-    # A schedule that was due when the runner's list_due read it.
+    """A concurrent PATCH that recomputed next_run_at wins."""
     original_next = _NOW - dt.timedelta(seconds=10)
     patched_next = _NOW + dt.timedelta(hours=5)
 
-    # Use a FakeControlPlane subclass that mutates the schedule store mid-dispatch,
-    # simulating a concurrent PATCH that recomputes next_run_at.
     class _RacingControlPlane(FakeControlPlane):
         def __init__(self, uow: FakeUnitOfWork, schedule_id: ScheduleId) -> None:
             super().__init__()
@@ -5245,7 +5258,7 @@ async def test_advance_does_not_clobber_a_concurrently_edited_cadence() -> None:
         async def command(
             self, *, worker_id: WorkerId, server_id: ServerId, line: str
         ) -> CommandOutcome:
-            # Simulate the concurrent PATCH arriving between list_due and _advance.
+            # The PATCH lands between list_due and _advance.
             stored = self._uow.schedules.by_id[self._schedule_id]
             self._uow.schedules.by_id[self._schedule_id] = replace(
                 stored, next_run_at=patched_next
@@ -5265,22 +5278,16 @@ async def test_advance_does_not_clobber_a_concurrently_edited_cadence() -> None:
 
     cp = _RacingControlPlane(FakeUnitOfWork(), schedule.id)
     env = _env(control_plane=cp)
-    # Re-attach the control plane's uow reference after _env builds the real one.
     cp._uow = env.uow
     env.uow.servers.seed(server)
     env.uow.schedules.seed(schedule)
 
     await env.runner.tick()
 
-    # The command still executed (that happened before the advance).
     assert [k for k, *_ in env.control_plane.dispatched] == ["command"]
-    # But the advance was a no-op because the CAS on fired_occurrence failed:
-    # next_run_at is still the patched value, not a stale hourly advance.
+    # The advance was a no-op: its CAS on fired_occurrence failed.
     final = env.uow.schedules.by_id[schedule.id]
     assert final.next_run_at == patched_next
-
-
-# --- claim before dispatch (issue #3314) ------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -5307,7 +5314,6 @@ async def test_schedule_edited_after_the_poll_is_not_dispatched(
 
     async def list_then_edit(now: dt.datetime) -> list[Schedule]:
         due = await poll(now)
-        # A PATCH committing between the poll and the claim.
         stored = env.uow.schedules.by_id[schedule.id]
         env.uow.schedules.by_id[schedule.id] = replace(stored, **edit)  # type: ignore[arg-type]
         return due
@@ -5325,12 +5331,37 @@ async def test_schedule_edited_after_the_poll_is_not_dispatched(
     ]
 
 
-# --- an API shutdown during a scheduled backup (issue #4109) -----------------
-#
+async def test_a_command_edited_after_the_poll_runs_as_edited() -> None:
+    env = _env()
+    server = _running_server()
+    schedule = _schedule(
+        server,
+        action=ScheduleAction.COMMAND,
+        command="say old",
+        next_run_at=_NOW - dt.timedelta(seconds=10),
+    )
+    env.uow.servers.seed(server)
+    env.uow.schedules.seed(schedule)
+    poll = env.uow.schedules.list_due
+
+    async def list_then_edit(now: dt.datetime) -> list[Schedule]:
+        due = await poll(now)
+        stored = env.uow.schedules.by_id[schedule.id]
+        env.uow.schedules.by_id[schedule.id] = replace(stored, command="say new")
+        return due
+
+    env.uow.schedules.list_due = list_then_edit  # type: ignore[method-assign]
+
+    await env.runner.tick()
+
+    assert [line for _server_id, line in env.control_plane.commands] == ["say new"]
+    assert _runs(env, schedule) == [ScheduleRunOutcome.SUCCESS]
+
+
 # The lifespan shutdown stops the schedule loop taking ticks and gives the tick
 # in flight up to the drain to finish. A backup that finishes in time is
 # recorded as usual. One the drain cancels leaves no row at any point, since its
-# archive is written before its row (issue #4086), and CreateBackup deletes an
+# archive is written before its row, and CreateBackup deletes an
 # archive it wrote while its row's COMMIT is unsent.
 
 # Far longer than any test here takes, so a drain of it never runs out.
@@ -5479,8 +5510,6 @@ async def test_a_shutdown_whose_drain_runs_out_mid_backup_leaves_no_row_or_archi
     assert _runs(backup.env, backup.schedule) == []
 
 
-# --- player warnings beside a long tick (issue #4531) ------------------------
-#
 # A tick awaits its actions, and a backup can take minutes. Server A's backup
 # hangs in its archive write while server B's restart warns 5 minutes ahead:
 # the warning pass runs beside the tick, so the warning neither waits for the

@@ -1,12 +1,11 @@
-"""Use-case tests for reclaiming backup archives no row names (issue #4106).
+"""Use-case tests for reclaiming backup archives no row names.
 
-A backup writes its archive before it records its row (#4086), so a crash, or a
-failed discard, between the two leaves an archive with no row. No listing shows
-it and nothing else removes it while the server lives.
+A backup writes its archive before it records its row, so a crash, or a failed discard,
+between the two leaves an archive with no row. No listing shows it and nothing else
+removes it while the server lives.
 :class:`ReclaimRowlessBackupArchives` lists each server's archives, subtracts the
 refs its backup rows name, and deletes each leftover past the grace period, under
-the server's lifecycle lock with the rows re-read there. Exercised against fakes,
-per TESTING.md Section 4.
+the server's lifecycle lock with the rows re-read there.
 """
 
 from __future__ import annotations
@@ -120,7 +119,7 @@ class _Env:
 
     def archive(self, server: Server, ref: str, *, age: dt.timedelta) -> None:
         """Store ``ref``, which an earlier pass first saw with no row ``age``
-        ago (issue #4171)."""
+        ago."""
 
         self.store.archive_times.setdefault(server.id, {})[ref] = _NOW - age
         self.uow.rowless_archives.first_seen[ref] = (server.id, _NOW - age)
@@ -148,7 +147,6 @@ async def test_reclaims_a_rowless_archive_past_the_grace_and_keeps_a_younger_one
         await env.reclaim()
 
     assert env.deleted() == {"leftover"}
-    # Each reclaimed archive is logged with what went.
     assert any(
         "leftover" in r.getMessage() and str(server.id.value) in r.getMessage()
         for r in caplog.records
@@ -184,7 +182,7 @@ async def test_deletes_under_the_lifecycle_lock_confirmed_before_the_delete() ->
     server = _server()
     lock = FakeLifecycleLock()
     env = _Env([server], lifecycle_lock=lock)
-    # One timeline for the lock and the store (issue #2515).
+    # One timeline for the lock and the store.
     env.store.events = lock.events
     env.archive(server, "leftover", age=_OLD)
 
@@ -235,7 +233,7 @@ async def test_a_busy_server_is_skipped_and_the_pass_goes_on(
 
 class _LostFor(LifecycleLock):
     """Lost for the servers in ``lost``: their held lock fails its first check,
-    as the real one does once its session is gone (issue #3927). A
+    as the real one does once its session is gone. A
     :class:`FakeLifecycleLock` for the rest."""
 
     def __init__(self, lost: set[ServerId]) -> None:
@@ -378,7 +376,6 @@ async def test_a_database_error_rereading_under_the_lock_ends_the_pass_with_a_wa
 
     assert env.deleted() == set()
     assert lock.events == [(first.id, "acquire"), (first.id, "release")]
-    # The WARNING names the read that failed.
     assert _ended_with_a_warning(caplog, what=f"{what} {first.id.value}")
 
 
@@ -415,8 +412,8 @@ async def test_rereads_the_rows_under_the_lock_before_deleting() -> None:
 class _DeletedDuringListing(FakeBackupArchiveStore):
     """Deletes ``server``'s row, its backup rows cascading, while its archives
     are listed: a ``DeleteServer`` that commits after the pass listed the
-    servers. ``DeleteServer`` keeps the newest archive with no row (STORAGE.md
-    Section 2.1)."""
+    servers. ``DeleteServer`` keeps the newest archive with no row
+    (docs/app/STORAGE.md Section 2.1)."""
 
     def __init__(self, server: Server) -> None:
         super().__init__()

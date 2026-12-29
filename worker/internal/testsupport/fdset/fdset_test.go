@@ -47,7 +47,7 @@ func TestADescriptorOpenedSinceTheSnapshotIsReported(t *testing.T) {
 }
 
 // A descriptor that was open at the snapshot and closed since, by something
-// other than the code under test, is not a leak (issue #3974).
+// other than the code under test, is not a leak.
 func TestADescriptorClosedSinceTheSnapshotIsNotReported(t *testing.T) {
 	f := openFile(t)
 	before := Take(t)

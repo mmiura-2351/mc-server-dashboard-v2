@@ -3,8 +3,7 @@
 A Port so use cases never read the wall clock directly, keeping them
 deterministic and testable (TESTING.md Section 4). The servers context owns its
 own ``Clock`` rather than importing another context's, to keep the domain free of
-cross-context imports (ARCHITECTURE.md Section 2.1); a later refactor may promote
-a single shared ``Clock`` without changing its shape.
+cross-context imports (DEVELOPMENT.md Section 5).
 """
 
 from __future__ import annotations
@@ -25,6 +24,6 @@ class Clock(abc.ABC):
         """Return seconds on a clock that never steps, to measure a duration with.
 
         Only the difference between two readings means anything. A start measures
-        what its wait for the Worker's uploads left of the hydrate budget on it
-        (issue #3950), so a wall-clock step cannot shorten or lengthen the hydrate.
+        what its wait for the Worker's uploads left of the hydrate budget on it,
+        so a wall-clock step cannot shorten or lengthen the hydrate.
         """

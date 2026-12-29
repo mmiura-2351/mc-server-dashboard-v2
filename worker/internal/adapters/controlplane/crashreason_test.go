@@ -10,8 +10,8 @@ import (
 )
 
 // Every crash reason the execution domain can emit maps onto its own wire value,
-// and an empty or unrecognized name is UNSPECIFIED — an unclassified crash (issue
-// #1093). The names come from execution.CrashReason.String, so the table is keyed
+// and an empty or unrecognized name is UNSPECIFIED — an unclassified crash. The
+// names come from execution.CrashReason.String, so the table is keyed
 // by the domain values and cannot drift from them.
 func TestMapCrashReason(t *testing.T) {
 	cases := map[string]controlplanev1.CrashReason{

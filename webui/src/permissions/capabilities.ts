@@ -1,10 +1,10 @@
 /**
  * Capability fetching (WEBUI_SPEC.md 7.3).
  *
- * `GET /communities/{cid}/me/permissions` is fetched when the active community
- * changes and cached for the session via the TanStack Query cache, keyed by
- * community id so each community keeps its own set. A 403 re-fetch is driven by
- * invalidating this key (see {@link refetchCapabilities}).
+ * `GET /api/communities/{community_id}/me/permissions` is cached by TanStack
+ * Query under a key per community, so each community keeps its own set. A 403
+ * re-fetch is driven by invalidating this key (see
+ * {@link refetchCapabilities}).
  */
 
 import type { QueryClient } from "@tanstack/react-query";

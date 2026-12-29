@@ -1,20 +1,17 @@
-"""RevokeOtherSessions use case: everywhere-else logout (issue #387, #606).
+"""RevokeOtherSessions use case: everywhere-else logout.
 
 Revokes all the caller's active refresh-token sessions except their current one,
-stamping ``revoked_reason = 'user_revoked'``. The current session can be
-identified two ways:
+which can be identified two ways:
 
 - **By refresh token** (``current_refresh_token``): hashed and matched against
-  the stored rows. Original mechanism.
+  the stored rows; only that token is kept.
 - **By session id** (``keep_session_id``): the id returned by ``GET
-  /users/me/sessions``, the session's rotation chain id (issue #4829). Added in
-  issue #606 so the SPA (whose refresh cookie is ``/api/auth``-confined) can keep
-  its current session without echoing the token. The whole session is kept,
-  tokens a refresh minted since the listing included (issue #4534).
+  /users/me/sessions``, the session's rotation chain id, for the SPA, whose
+  refresh cookie is confined to ``/api/auth``. The whole session is kept, tokens a
+  refresh minted since the listing included.
 
-If neither is provided, there is no row to spare: every active session is
-revoked, including the current one. This is the safe choice -- it never revokes
-*another* user's sessions.
+If neither is provided, every active session is revoked, including the current
+one.
 """
 
 from __future__ import annotations

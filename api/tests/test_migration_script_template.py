@@ -4,9 +4,8 @@
 create (CONTRIBUTING.md Section 5), and it assigns a **tuple** of parent ids to
 ``down_revision``. ``make check`` type-checks the version files (``cd api && uv
 run mypy .`` collects ``migrations/versions/*.py``), so a template annotation
-that admits only ``str | None`` turns a correctly generated merge migration into
-a red gate -- with a message about type compatibility rather than about
-migrations (#2535).
+that admits only ``str | None`` would turn a correctly generated merge migration into
+a red gate, with a message about type compatibility rather than about migrations.
 
 The check **generates** rather than reads the template: it renders the real
 ``migrations/script.py.mako`` through alembic into a throwaway version tree and
@@ -84,10 +83,9 @@ def test_generated_migrations_pass_mypy(tmp_path: Path) -> None:
 
     # mypy deliberately shares api/.mypy_cache (cwd is the api root and no
     # --cache-dir is passed): warm that is ~0.3s, while an isolated cache pays a
-    # ~5s cold analysis of alembic and sqlalchemy on every run. It is safe only
-    # because this is the only test that invokes mypy and check_parallel.sh runs
-    # chain A as `api-lint -> api-test` serially, so nothing else writes the
-    # cache concurrently. A second mypy-invoking test has to re-check that.
+    # ~5s cold analysis of alembic and sqlalchemy on every run. It is safe because
+    # check_parallel.sh runs chain A as `api-lint -> api-test` serially and no other
+    # test runs mypy over that cache. A second mypy-invoking test has to re-check that.
     result = subprocess.run(
         [
             sys.executable,

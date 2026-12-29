@@ -1,4 +1,4 @@
-"""Tests for the canonical UTC-datetime type (issue #632)."""
+"""Tests for the canonical UTC-datetime type."""
 
 from __future__ import annotations
 

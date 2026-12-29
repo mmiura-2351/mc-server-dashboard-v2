@@ -1,10 +1,9 @@
-"""Outbound HTTP clients ignore proxy environment variables (issue #3329).
+"""Outbound HTTP clients ignore proxy environment variables.
 
 The platform does not support an outbound proxy. The catalog fetchers connect
-directly to the SSRF-validated IP, the path the guard and its tests verify. The
-path through a proxy is untested, and httpcore2 2.13.1 changed how
-``sni_hostname`` is handled over an HTTP proxy. Every outbound client is
-therefore built with ``trust_env=False`` (CONFIGURATION.md Section 2).
+directly to the SSRF-validated IP, the path the guard and its tests verify; the
+path through a proxy is untested. Every outbound client is therefore built with
+``trust_env=False`` (CONFIGURATION.md Section 2).
 
 Each case sets ``HTTPS_PROXY`` and records which transport serves the request:
 it must be the direct one (no proxy), never a proxy transport. No socket is

@@ -1,10 +1,9 @@
 """The reconciler marks a gone Worker's servers ``unknown`` when its teardown did not.
 
-Issue #4130: only a session's teardown marks a disconnected Worker's servers
-``unknown``. A teardown whose write fails, or one skipped under the refused
-registration's bound (issue #4091), left them reading their last report, for
-example ``running``, for as long as the Worker stayed away. The reconciler tick
-now marks them once the Worker has had no session for the grace.
+Only a session's teardown marks a disconnected Worker's servers ``unknown`` when its
+session ends. A teardown whose write fails, or one skipped under the refused
+registration's bound, leaves them reading their last report, for example ``running``.
+The reconciler tick marks them once the Worker has had no session for the grace.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set; skipped otherwise (TESTING.md
 Section 5). The Worker registers and reports over the real control-plane
@@ -107,8 +106,8 @@ class _FailingTeardownSink(FakeServerStateSink):
     """Reports through the real sink; every teardown's mark-unknown fails or stalls.
 
     With ``refuse_second``, the second registration's rebuild fails, so that
-    registration is refused. Its teardown's mark-unknown then stalls, and the
-    bound on a refused registration's write (issue #4091) skips it.
+    registration is refused. Its teardown's mark-unknown then stalls, and the bound on a
+    refused registration's write skips it.
     """
 
     def __init__(self, real: ServersServerStateSink, *, refuse_second: bool) -> None:
@@ -257,11 +256,10 @@ async def test_the_mark_keeps_a_report_newer_than_the_sessions_end(
     world: _World,  # noqa: F811
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # The write's guard on PostgreSQL: a server observed after the session's
-    # end is kept, and one observed before it is marked and announced. The
-    # kept one leaves the Worker selected, and the write it repeats on the
-    # next tick changes nothing, announces nothing and logs no mark (issue
-    # #4144).
+    # The write's guard on PostgreSQL: a server observed after the session's end is
+    # kept, and one observed before it is marked and announced. The kept one leaves the
+    # Worker selected, and the write it repeats on the next tick changes nothing,
+    # announces nothing and logs no mark.
     caplog.set_level(logging.INFO, logger="mc_server_dashboard_api")
     worker = uuid.uuid4()
     before = await world.server("before", worker=worker, reported="running")
@@ -327,11 +325,10 @@ async def test_a_repeated_mark_writes_no_row_again(
     state: ObservedState,
     desired: DesiredState,
 ) -> None:
-    # Issue #4144: a server the write leaves in its state, already at the
-    # write's stamp, holds what the write would set. The reconciler repeats
-    # the write on every tick while a kept server leaves the Worker selected,
-    # and the repeat must change nothing: the row is not updated again, so
-    # its stamps stay and so does its row version.
+    # A server the write leaves in its state, already at the write's stamp, holds what
+    # the write would set. The reconciler repeats the write on every tick while a kept
+    # server leaves the Worker selected, and the repeat must change nothing: the row is
+    # not updated again, so its stamps stay and so does its row version.
     item = contract_server(world.community)
     assert item.assigned_worker_id is not None
     item.observed_state = state

@@ -22,7 +22,7 @@ from tests.versions.fakes import (
 _URL = "https://example.test/manifest.json"
 _PAYLOAD = {"ok": True}
 
-# A cached read with no usable entry behaves as the plain read (issue #4097).
+# A cached read with no usable entry behaves as the plain read.
 _both_reads = pytest.mark.parametrize("read", ["get_json", "get_json_cached"])
 
 
@@ -48,8 +48,8 @@ async def test_retries_then_succeeds(read: str) -> None:
 async def test_exhausted_retries_with_no_cache_raise(read: str) -> None:
     inner = FakeJsonFetcher({_URL: _PAYLOAD}, fail=True)
     fetcher = RetryCachingFetcher(inner=inner, attempts=2, sleep=_no_sleep)
-    # The bare FetchError is translated to the typed domain error at this choke
-    # point so consumers never see a bare Exception leak out as a 500.
+    # The bare FetchError is translated to the typed domain error, so consumers never
+    # leak it out as a 500.
     with pytest.raises(CatalogUnavailableError):
         await getattr(fetcher, read)(_URL)
 
@@ -126,7 +126,7 @@ async def test_expired_cache_does_not_serve(read: str) -> None:
 @_both_reads
 @pytest.mark.asyncio
 async def test_not_found_is_not_retried(read: str) -> None:
-    """A 404 is definitive — retrying won't help (#1539)."""
+    """A 404 is definitive — retrying won't help."""
 
     inner = FakeJsonFetcher({}, not_found_urls={_URL})
     fetcher = RetryCachingFetcher(inner=inner, attempts=3, sleep=_no_sleep)
@@ -171,7 +171,7 @@ def _reject_bad(payload: object) -> object:
 @_both_reads
 @pytest.mark.asyncio
 async def test_a_payload_validate_rejects_is_not_cached(read: str) -> None:
-    """A 200 the reader cannot parse never replaces a good entry (issue #4315)."""
+    """A 200 the reader cannot parse never replaces a good entry."""
 
     payloads: dict[str, object] = {_URL: "good"}
     inner = FakeJsonFetcher(payloads)

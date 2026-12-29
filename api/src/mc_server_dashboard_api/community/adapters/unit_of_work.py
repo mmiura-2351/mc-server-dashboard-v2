@@ -1,22 +1,13 @@
 """Async-SQLAlchemy implementation of the community ``UnitOfWork`` Port.
 
 Opens a session from the factory on ``__aenter__`` and binds the repositories to
-it; ``commit`` flushes and commits the transaction, while leaving the block
-without committing rolls back (the session is closed either way). This gives use
-cases the all-or-nothing transaction the Port promises (DATABASE.md Section 1).
+it; leaving the block without committing rolls back (DATABASE.md Section 1).
 
-The :class:`ResourceExistenceChecker` Port is bound to a server-table query on the
-*same* session, so grant creation's existence check (issue #361) runs inside the
-create transaction. Reaching the servers ORM model from the community *adapter*
-layer is the same cross-context composition the servers UnitOfWork uses to reach
-the community resource-grant adapter, and keeps the community *domain* free of any
-other context (ARCHITECTURE.md Section 2.1).
-
-The :class:`UserExistenceChecker` Port is bound the same way, to a query of the
-identity ``user`` table on the same session, so a community write on a user -- a
-conferral of community ownership, an insert referencing the user -- validates it
-inside its own transaction, under the account write lock an account deletion
-waits for (issues #3217, #3856).
+The :class:`ResourceExistenceChecker` and :class:`UserExistenceChecker` Ports are
+bound to queries of the ``server`` and ``user`` tables on the *same* session, so a
+write checks them inside its own transaction, and what they lock stays held until
+it ends. Reaching the servers and identity ORM models from this *adapter* layer
+keeps the community *domain* free of any other context (DEVELOPMENT.md Section 5).
 """
 
 from __future__ import annotations
@@ -56,11 +47,10 @@ from mc_server_dashboard_api.servers.adapters.models import ServerModel
 class SqlAlchemyResourceExistenceChecker(ResourceExistenceChecker):
     """Check resource existence within a community by querying the owning table.
 
-    M1 grants only ``server`` resources, so this queries the ``server`` table for a
-    row matching the id *and* community (a server from another community is treated
-    as absent, FR-AUTHZ-4). An unknown ``resource_type`` returns ``False`` rather
-    than raising: the create use case already rejects unknown types before this is
-    reached, so this is a defensive default, not a path the edge can hit.
+    ``server`` is the only grantable type, so this queries the ``server`` table for
+    a row matching the id *and* community (a server from another community is
+    treated as absent, FR-AUTHZ-4). An unknown ``resource_type`` returns ``False``;
+    the create use case rejects unknown types before this is reached.
     """
 
     def __init__(self, session: AsyncSession) -> None:
@@ -85,7 +75,7 @@ class SqlAlchemyResourceExistenceChecker(ResourceExistenceChecker):
 
 
 class SqlAlchemyUserExistenceChecker(UserExistenceChecker):
-    """Check a user exists, under its account write lock (#3217, #3856)."""
+    """Check a user exists, under its account write lock."""
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session

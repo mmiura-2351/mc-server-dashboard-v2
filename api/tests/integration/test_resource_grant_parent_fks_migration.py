@@ -1,4 +1,4 @@
-"""Round-trip for the 0039 ``resource_grant`` parent-FK migration (issue #3216).
+"""Round-trip for the 0039 ``resource_grant`` parent-FK migration.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
 skipped otherwise (TESTING.md Section 5). Verifies that:

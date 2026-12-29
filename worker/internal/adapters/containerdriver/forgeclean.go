@@ -18,7 +18,7 @@ import (
 // operator does not control — and under the shipped topology the Worker is root.
 // Globbing and removing by path would follow a symlink planted at any component
 // of libraries/net/minecraftforge/forge/<version>/ and delete a unix_args.txt
-// outside the working set (issue #3333). Like the install-log open
+// outside the working set. Like the install-log open
 // (installlog.go), the cleanup therefore never resolves a path below the
 // working-set root: it descends by descriptor, each directory opened relative to
 // its parent with O_NOFOLLOW, and unlinks a match by name in the directory it
@@ -35,7 +35,7 @@ var (
 // cleanForgeInstallArtifacts removes every entry of workingDir matching one of
 // execution.ForgeInstallArtifactGlobs for the launch mode, so a subsequent
 // install starts from a clean slate and the re-plan never sees a stale or
-// ambiguous match (issues #1127, #4986).
+// ambiguous match.
 //
 // A component that is absent, a plain file, a symlink or anything else that is
 // not a directory has nothing to clean beneath it; the latter two are logged. A

@@ -1,11 +1,11 @@
 name: relay-e2e
 
-# Protocol-level relay E2E (epic #659, issue #962): a minimal Java-edition
-# Minecraft client driven against the REAL relay running in the compose stack
-# with the `relay` profile, end to end through the real API's RelayService and a
-# real Postgres. Separate from relay.yml (the fast Go unit/lint gate) and from
-# e2e.yml (the Go data-plane / container-driver harness): this is the slow,
-# whole-stack, Docker-compose path with its own path filters.
+# Protocol-level relay E2E: a minimal Java-edition Minecraft client driven
+# against the REAL relay running in the compose stack with the `relay` profile,
+# end to end through the real API's RelayService and a real Postgres. Separate
+# from relay.yml (the fast Go unit/lint gate) and from e2e.yml (the Go
+# data-plane / container-driver harness): this is the slow, whole-stack,
+# Docker-compose path with its own path filters.
 #
 # Orchestration is delegated to scripts/run_relay_e2e.sh (one source of truth,
 # shared with local `make relay-e2e`): it builds the images, brings the stack up

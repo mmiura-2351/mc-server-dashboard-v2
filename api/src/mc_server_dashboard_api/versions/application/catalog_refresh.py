@@ -1,17 +1,15 @@
-"""Manual catalog refresh: invalidate the in-process manifest cache (issue #286).
+"""Manual catalog refresh: invalidate the in-process manifest cache.
 
-The platform-admin operational window over the versions context. The shared
-:class:`RetryCachingFetcher` keys its manifest cache by URL; this use
-case owns the per-type URL-prefix map and drops the cached last-good payloads that
-belong to a type (or every type) through the :class:`CacheInvalidator` seam.
-A listing answers from a fresh entry (issue #4097), so the practical effect is that
-the next listing asks the source, and fails fast if the source is down rather than
-serving data the admin knows is stale.
+The shared :class:`RetryCachingFetcher` keys its manifest cache by URL. The app wiring
+supplies one URL prefix per server type, and this use case drops the cached last-good
+payloads under the prefix of a type (or of every type) through the
+:class:`CacheInvalidator` seam. A listing answers from a fresh entry, so the practical
+effect is that the next listing asks the source, and fails if the source is down rather
+than serving data the admin knows is stale.
 
-All-or-one-type: ``server_type=None`` invalidates every catalogued type;
-``server_type=X`` invalidates only X. A type absent from the prefix map (i.e. not
-catalogued at M1) is :class:`UnknownServerTypeError`. The return value lists which
-types were invalidated, for the endpoint's response.
+``server_type=None`` invalidates every catalogued type; ``server_type=X`` only X. A type
+absent from the prefix map is :class:`UnknownServerTypeError`. The return value lists
+which types were invalidated, for the endpoint's response.
 """
 
 from __future__ import annotations

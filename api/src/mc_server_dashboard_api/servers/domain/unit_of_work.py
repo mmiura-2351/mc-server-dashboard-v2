@@ -72,8 +72,8 @@ class UnitOfWork(abc.ABC):
 
         A refused write deactivates the whole transaction, so a loop that
         catches the refusal and moves to the next item poisons every statement
-        after it: the failure resurfaces later, attributed to innocent work
-        (issue #2612). Running the write inside this context keeps the refusal
+        after it: the failure resurfaces later, attributed to innocent work.
+        Running the write inside this context keeps the refusal
         local -- the surrounding work stands and the caller may go on.
 
         Leaving the block sends what the body staged, so a write the database
@@ -85,6 +85,6 @@ class UnitOfWork(abc.ABC):
         """Whether ``exc`` means what this unit of work writes to is unavailable.
 
         ``exc`` is one this unit of work raised. The outage is for now, so the
-        same work in a new unit of work may succeed (issue #4088). Any other
+        same work in a new unit of work may succeed. Any other
         failure is not one.
         """

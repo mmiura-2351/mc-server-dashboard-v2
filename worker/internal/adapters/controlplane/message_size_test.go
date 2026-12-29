@@ -28,8 +28,8 @@ import (
 )
 
 // One Worker's Session stream carries every server on that Worker, so a message
-// gRPC refuses for its size must cost one command, never the stream (issue
-// #3360). These tests run the real Runner and adapter over a real gRPC stack
+// gRPC refuses for its size must cost one command, never the stream. These
+// tests run the real Runner and adapter over a real gRPC stack
 // (bufconn) against an in-process API holding the same limit the real one sets.
 
 // limits is the cross-language contract both sides' constants are pinned to.
@@ -194,9 +194,9 @@ func (b *lockedBuffer) String() string {
 	return b.buf.String()
 }
 
-// runWorker runs the real Runner and adapter against api, dialed exactly as
-// cmd/worker dials (controlplane.MessageSizeDialOption), and returns the
-// Worker's log.
+// runWorker runs the real Runner and adapter against api, dialed with the size
+// limits cmd/worker dials with (controlplane.MessageSizeDialOption), and returns
+// the Worker's log.
 func runWorker(t *testing.T, api *apiServer, handler session.CommandHandler) *lockedBuffer {
 	t.Helper()
 	conn := api.start(t, limitedAPI(), controlplane.MessageSizeDialOption())
@@ -476,11 +476,9 @@ func TestAnOverLimitEventDoesNotEndTheSession(t *testing.T) {
 	api.assertSessionSurvived(t)
 }
 
-// --- What gRPC itself does to an over-limit message -------------------------
-//
-// Either direction ends the WHOLE stream with RESOURCE_EXHAUSTED: there is no
-// per-message refusal to recover from. That is why each side checks the encoded
-// size before it sends.
+// gRPC itself ends the WHOLE stream with RESOURCE_EXHAUSTED on an over-limit
+// message in either direction: there is no per-message refusal to recover from.
+// That is why each side checks the encoded size before it sends.
 
 // rawSession opens a Session directly on conn and registers, bypassing the
 // adapter's own size check.

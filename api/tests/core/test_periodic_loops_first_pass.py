@@ -1,4 +1,4 @@
-"""First-pass timing of the periodic lifespan loops (#3868).
+"""First-pass timing of the periodic lifespan loops.
 
 Each early loop runs its first pass after a random delay below
 ``min(interval, 10 min)`` and later passes every interval, so an API restarted

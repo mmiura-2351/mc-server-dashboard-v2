@@ -1,20 +1,18 @@
-"""The api service's stop grace stays above the scheduler's shutdown bound (#4109).
+"""The api service's stop grace stays above the scheduler's shutdown bound.
 
 An API shutdown waits up to ``schedule.shutdown_drain_seconds`` for a scheduled
 run in flight, and a backup it then cancels spends up to
 ``_DISCARD_TIMEOUT_SECONDS`` deleting its archive. Docker kills the process
 when the api service's grace runs out: ``compose.yaml``'s ``stop_grace_period``
-when one is set, and Docker's 10 s default otherwise (the api has none, by the
-owner decision on #2934). A grace below those two would kill the API mid-drain,
-and no cleanup would run.
+when one is set, and Docker's 10 s default otherwise (the api has none). A grace below
+those two would kill the API mid-drain, and no cleanup would run.
 
-This pins a necessary condition only, not that the whole teardown fits: the
-teardown also waits for the Worker sessions' teardowns, bounded at 1 s plus
-2 s (#3555, #4185), which
+This pins a necessary condition only, not that the whole teardown fits: the teardown
+also waits for the Worker sessions' teardowns, bounded at 1 s plus 2 s, which
 ``test_drain_gives_up_on_a_teardown_that_ignores_its_cancel``
-(``tests/fleet/test_grpc_session.py``) checks against the same grace, and a
-cancel during a backup's archive write is outside the 5 s (#4186). The worker's
-own guard is ``TestComposeWorkerStopGraceCoversClose``.
+(``tests/fleet/test_grpc_session.py``) checks against the same grace, and a cancel
+during a backup's archive write is outside the 5 s. The worker's own guard is
+``TestComposeWorkerStopGraceCoversClose``.
 """
 
 from __future__ import annotations

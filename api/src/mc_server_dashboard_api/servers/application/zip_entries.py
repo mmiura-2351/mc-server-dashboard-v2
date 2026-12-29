@@ -1,27 +1,27 @@
-"""Count a zip's entries before ``zipfile`` builds them (issue #3936).
+"""Count a zip's entries before ``zipfile`` builds them.
 
 Opening an archive with :class:`zipfile.ZipFile` builds a ``ZipInfo`` for every
-record in its central directory, about 2.7 µs each, roughly 15 s for a crafted
-512 MiB archive. An entry cap checked on ``infolist()`` fires
-only after all of that, so the jar and resource-pack readers check theirs with
-:func:`has_more_entries_than` before they open the archive. So does the server
-import, whose archive may hold 8 GiB, after it has held the directory's size,
-which :func:`directory_bytes` reads from the end record, to what its members
-may take (issue #4988).
+record in its central directory, seconds of work for a crafted archive of hundreds
+of MiB. An entry cap checked on ``infolist()`` fires only after all of that, so
+the jar and resource-pack readers check theirs with :func:`has_more_entries_than`
+before they open the archive. So do the server import, whose archive may hold
+8 GiB, the creation from a modpack and the files upload's extract, with
+:func:`has_a_costly_directory`, which first holds the directory's size, as the end
+record gives it, to what its members may take.
 
 ``ZipFile`` takes the directory's size and location from the end-of-central-
 directory record and parses every record in those bytes. It never reads the
 entry count the record declares, so a crafted archive can declare one entry and
 hold millions. So the declared count is checked first, and then the records are
-walked as ``ZipFile`` walks them, reading only each one's three lengths, about
-an eighth of the cost, and the walk stops one record past the cap.
+walked as ``ZipFile`` walks them, reading only each one's three lengths, and the
+walk stops one record past the cap.
 
 :func:`file_faults_kept_apart` keeps a fault reading the file an archive is in,
 or writing the file its members are decompressed into, apart from the archive's
-own faults (issue #3365).
+own faults.
 
 :func:`open_member` opens a member so that a read inflates no more than it asks
-for, whatever the member's compression method (issue #4993).
+for, whatever the member's compression method.
 """
 
 from __future__ import annotations
@@ -51,14 +51,20 @@ _RECORD_LOCATION = 9
 
 # The methods ``zipfile`` inflates with no limit on a read: it hands their
 # decompressors each block of compressed bytes it reads, and keeps all they
-# inflate to. One read of a bzip2 member of a few hundred bytes so held twice the
-# 64 MiB it inflates to (issue #4993). A deflate read it limits to the size asked
-# for. :func:`open_member` inflates these itself.
+# inflate to. A deflate read it limits to the size asked for.
+# :func:`open_member` inflates these itself.
 _UNLIMITED_METHODS = frozenset({zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA})
 
 # A local file header: the lengths of the name and the extra field that follow
 # its 30 fixed bytes. The member's compressed data follows them.
 _LOCAL_HEADER = struct.Struct("<26xHH")
+
+# What one member adds to the archive the export writes, at most, beyond its own bytes:
+# its name twice, in its local header and in its directory record, each at most 847
+# bytes (the member-name rule), the fixed fields and zip64 extras of both, its data
+# descriptor, and the 5 bytes of the deflate block its last bytes start: 1,847 bytes.
+# The end records add 98 bytes once, which the rest of the 2 KiB covers.
+MEMBER_ZIP_BYTES = 2 * 1024
 
 # How many compressed bytes an inflating read takes from the archive at a time.
 _COMPRESSED_CHUNK = 64 * 1024
@@ -123,7 +129,7 @@ def file_faults_kept_apart(archive: IO[bytes]) -> Iterator[BinaryIO]:
     bzip2 member or a seek before the start, and :func:`zipfile.is_zipfile`
     answers "no archive" for any ``OSError``. So a reader that takes those for a
     bad archive would take a fault reading the file for one too: an upload's
-    spool, the API's own temporary file, is read where it lies (issue #3365).
+    spool, the API's own temporary file, is read where it lies.
     Inside the block such a fault is a type nothing there catches, and it leaves
     the block as the ``OSError`` it was, the answer a fault reading the spool
     gets everywhere else. So is a fault writing ``archive``, when it is the file
@@ -131,7 +137,7 @@ def file_faults_kept_apart(archive: IO[bytes]) -> Iterator[BinaryIO]:
     I/O, and fails only for an offset the archive gave. A read past the end of the
     file reads nothing, as on any file, and never reaches the OS: on tmpfs one
     from near 2**63 fails with ``EINVAL`` for its offset, as if the file were at
-    fault (issue #4342).
+    fault.
     """
 
     try:
@@ -190,10 +196,27 @@ def has_more_entries_than(archive: BinaryIO, cap: int) -> bool:
     return False
 
 
+def has_a_costly_directory(archive: BinaryIO, max_entries: int) -> bool:
+    """Whether ``archive``'s directory is larger than ``max_entries`` members'.
+
+    Opening a zip reads its central directory whole and builds an entry for each record
+    in it, before any cap on the members can be checked: a crafted directory of
+    2,000,000 records in 90 MiB measured 7.3 s and 692 MiB, and the cost grows with its
+    size. So a reader asks this before it opens an archive that may be large: a
+    directory is costly when it takes more than :data:`MEMBER_ZIP_BYTES` for each member
+    the cap admits, or holds more records than the cap. ``archive`` is an archive
+    :func:`zipfile.is_zipfile` accepts.
+    """
+
+    return directory_bytes(
+        archive
+    ) > max_entries * MEMBER_ZIP_BYTES or has_more_entries_than(archive, max_entries)
+
+
 def open_member(
     zf: zipfile.ZipFile, archive: BinaryIO, info: zipfile.ZipInfo
 ) -> IO[bytes]:
-    """``info``'s bytes, each read inflating no more than it asks for (#4993).
+    """``info``'s bytes, each read inflating no more than it asks for.
 
     ``archive`` is the file ``zf`` reads. A member in any method but bzip2 and
     LZMA is ``zf.open(info)``. A bzip2 or LZMA member is opened with

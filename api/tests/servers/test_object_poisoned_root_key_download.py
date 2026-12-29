@@ -1,11 +1,11 @@
-"""The directory download over a snapshot holding a legacy key (issue #3574).
+"""The directory download over a snapshot holding a legacy key.
 
-A prior root ``make_dir`` bug left a ``//.dir`` key in some object snapshots
-(#1944), and ingest once stored non-canonical keys such as ``world//extra.dat``.
-The listing reported either as a directory with an empty name; the download
-walk's child path for that name is its parent again, so the walk listed the same
-level forever and the zip never ended. These tests drive the real
-:class:`ObjectStorage` over the in-memory S3 stub through the servers file seam.
+Some object snapshots hold a ``//.dir`` key or a non-canonical one such as
+``world//extra.dat``. A listing that reported either as a directory with an empty name
+would trap the download walk: the child path for that name is its parent again, so the
+walk would list the same level forever and the zip would never end. These tests drive
+the real :class:`ObjectStorage` over the in-memory S3 stub through the servers file
+seam.
 """
 
 from __future__ import annotations
@@ -39,14 +39,14 @@ from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
 from tests.storage.helpers import tar_stream
 
 
-# The unfixed walk never ends; fail fast instead of at the suite-wide cap.
+# A walk that never ends fails here instead of at the suite-wide cap.
 @pytest.mark.timeout(10)
 @pytest.mark.parametrize(
     "legacy_suffix",
     [
-        # The #1944 root marker, hidden as hydrate hides it.
+        # The root marker, hidden as hydrate hides it.
         "/" + _DIR_MARKER,
-        # A non-canonical key ingest accepted before #3574, skipped with a warning.
+        # A non-canonical key, skipped with a warning.
         "world//extra.dat",
     ],
 )

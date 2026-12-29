@@ -1,8 +1,7 @@
-"""Composition root: the single place adapters are bound to Ports.
+"""The request-scoped wiring: providers that bind adapters to Ports.
 
-This is the edge wiring (ARCHITECTURE.md Section 2.1). It is the only module
-allowed to import ``adapters`` alongside ``application``/``domain`` and to read
-configuration. Routers depend on the Port-returning provider functions here via
+Edge wiring (ARCHITECTURE.md Section 2.1); ``app.py`` builds the process-wide
+adapters these read off app state. Routers depend on the provider functions here via
 FastAPI's ``Depends``; tests override the providers to inject fakes.
 """
 
@@ -138,7 +137,6 @@ from mc_server_dashboard_api.fleet.domain.real_time_events import RealTimeEvents
 from mc_server_dashboard_api.fleet.domain.registry import WorkerRegistry
 from mc_server_dashboard_api.http_problem import ProblemException, problem
 from mc_server_dashboard_api.identity.adapters.client_ip import (
-    forwarded_for_header,
     resolve_client_ip,
 )
 from mc_server_dashboard_api.identity.adapters.clock import SystemClock
@@ -447,7 +445,7 @@ def get_engine(connection: HTTPConnection) -> AsyncEngine:
     Typed as :class:`HTTPConnection` (the shared base of ``Request`` and
     ``WebSocket``) so the same dependency injects on both HTTP and WebSocket
     routes: the engine lives on ``app.state``, which is connection-scoped and
-    reachable identically over either transport (issue #509).
+    reachable identically over either transport.
     """
 
     engine: AsyncEngine = connection.app.state.engine
@@ -455,11 +453,11 @@ def get_engine(connection: HTTPConnection) -> AsyncEngine:
 
 
 def get_lifecycle_lock(request: Request) -> PgLifecycleLock:
-    """Assemble the per-server :class:`LifecycleLock` (issue #827).
+    """Assemble the per-server :class:`LifecycleLock`.
 
     Backed by a PostgreSQL session-level advisory lock on a dedicated connection
     from the shared engine, so it serializes a start against an at-rest-gated
-    operation across every API worker process.
+    operation in any process on the same database.
     """
 
     return PgLifecycleLock(engine=get_engine(request))
@@ -478,7 +476,7 @@ def get_worker_credential(request: Request) -> str | None:
     The secret from ``control.worker_credential`` (CONFIGURATION.md Section 5.1),
     resolved from app state so ``require_worker_credential`` can inject it via
     ``Depends`` rather than reading settings itself — a test can then substitute it
-    through ``dependency_overrides`` like any other provider (issue #1753). ``None``
+    through ``dependency_overrides`` like any other provider. ``None``
     when no credential is configured (the control plane is disabled).
     """
 
@@ -489,7 +487,7 @@ def get_storage(request: Request) -> Storage:
     """Return the process-wide :class:`Storage` Port adapter from app state.
 
     Bound to the config-selected backend by the app factory; the data-plane
-    endpoints stream hydrate/snapshot bytes through it (issue #106).
+    endpoints stream hydrate/snapshot bytes through it.
     """
 
     storage: Storage = request.app.state.storage
@@ -500,7 +498,7 @@ _MAX_CONCURRENT_TRANSFERS = 4
 
 
 def get_transfer_semaphore(request: Request) -> asyncio.Semaphore:
-    """Return the per-process transfer admission semaphore (issue #1696).
+    """Return the per-process transfer admission semaphore.
 
     Caps the number of concurrent data-plane transfers (hydrate downloads +
     snapshot uploads) so a transfer storm cannot saturate the event loop and
@@ -516,7 +514,7 @@ def get_transfer_semaphore(request: Request) -> asyncio.Semaphore:
 
 
 def get_snapshot_uploads(request: Request) -> SnapshotUploads:
-    """Return the per-process count of snapshot uploads in flight (issue #3950).
+    """Return the per-process count of snapshot uploads in flight.
 
     The data plane counts each upload in it, and every start that hydrates a
     Worker waits in it for that Worker's uploads, so both must get this one
@@ -533,7 +531,7 @@ def get_snapshot_uploads(request: Request) -> SnapshotUploads:
 
 
 def get_condition_write_order(request: Request) -> ConditionWriteOrder:
-    """Return the per-process order of the working-set condition writes (#4639).
+    """Return the per-process order of the working-set condition writes.
 
     Every snapshot publish of a server must get this one instance, or it orders
     nothing. The app factory creates it; this falls back to creating it only for
@@ -549,11 +547,11 @@ def get_condition_write_order(request: Request) -> ConditionWriteOrder:
 
 
 def get_archive_upload_admission(request: Request) -> ArchiveUploadAdmission:
-    """Return the per-process archive-upload admission (issue #3843).
+    """Return the per-process archive-upload admission.
 
     One instance for the four archive upload doors -- the backup upload, the
-    files upload with ``extract``, the server import (issue #3912) and the
-    creation from a modpack (issue #4987) -- so the limit counts their archive
+    files upload with ``extract``, the server import and the
+    creation from a modpack -- so the limit counts their archive
     uploads together, as one pool validates them all.
     """
 
@@ -568,7 +566,7 @@ def get_archive_upload_admission(request: Request) -> ArchiveUploadAdmission:
 
 
 def get_plugin_and_pack_upload_admission(request: Request) -> ArchiveUploadAdmission:
-    """Return the per-process plugin and resource-pack upload admission (#3917).
+    """Return the per-process plugin and resource-pack upload admission.
 
     One instance for the plugin upload and the resource-pack upload, so the limit
     counts their uploads together, as the archive-validation pool reads them all.
@@ -629,7 +627,7 @@ def get_ensure_jar(
 
 
 def get_catalog_refresh(request: Request) -> CatalogRefresh:
-    """Assemble the :class:`CatalogRefresh` use case (manual refresh, issue #286).
+    """Assemble the :class:`CatalogRefresh` use case (manual refresh).
 
     Binds the catalog's manifest-cache invalidator and the per-type source-prefix
     map the app factory stored on app state; the route is platform-admin gated.
@@ -641,19 +639,19 @@ def get_catalog_refresh(request: Request) -> CatalogRefresh:
 
 
 def get_jar_pool_stats(request: Request) -> GetJarPoolStats:
-    """Assemble the :class:`GetJarPoolStats` use case (JAR-pool stats, issue #286)."""
+    """Assemble the :class:`GetJarPoolStats` use case (JAR-pool stats)."""
 
     return GetJarPoolStats(pool=StorageJarPool(jars=get_storage(request)))
 
 
 def get_jar_pool_gc(request: Request) -> RunJarPoolGc:
-    """Assemble the :class:`RunJarPoolGc` use case (JAR-pool GC, issue #293).
+    """Assemble the :class:`RunJarPoolGc` use case (JAR-pool GC).
 
     The pool seam over storage's ``JarStore`` (list + delete) plus the live
     reference set read from server rows (the ``ServerJarReferences`` adapter over
     the servers repository). The same use case the periodic loop drives, gated on
-    the same store owner marker the lifespan claimed (issue #3870), and starting
-    where the last pass of either ended (issue #3934).
+    the same store owner marker the lifespan claimed, and starting
+    where the last pass of either ended.
     """
 
     session_factory = create_session_factory(get_engine(request))
@@ -668,12 +666,12 @@ def get_jar_pool_gc(request: Request) -> RunJarPoolGc:
 
 # An async lookup of a server's recorded resolved-JAR content key (SHA-256), or
 # None if unset. The data-plane hydrate endpoint uses it to inject ``server.jar``
-# into the working-set tar (issue #118).
+# into the working-set tar.
 ResolvedJarLookup = Callable[[uuid.UUID, uuid.UUID], Awaitable[str | None]]
 
 
 def get_resolved_jar_lookup(request: Request) -> ResolvedJarLookup:
-    """Provide a lookup of a server's recorded resolved-JAR content key (#118).
+    """Provide a lookup of a server's recorded resolved-JAR content key.
 
     Reads the server row's ``config`` blob for the JAR reference StartServer
     recorded (``JAR_KEY_CONFIG_FIELD``). Returns ``None`` when the server is unknown
@@ -702,12 +700,12 @@ def get_resolved_jar_lookup(request: Request) -> ResolvedJarLookup:
 
 @dataclass(frozen=True)
 class WorkerAssignment:
-    """A server's assigned Worker, as the data plane reads it (issue #1703).
+    """A server's assigned Worker, as the data plane reads it.
 
     ``awaiting_hydrate`` is the row's mark that this Worker is not known to hold
     the store's working set: it has not hydrated the server under the assignment
-    yet (issue #3890), or a re-sent start marked it for a new hydrate that has
-    not cleared the mark (issue #4024). Its scratch may be older than the store.
+    yet, or a re-sent start marked it for a new hydrate that has
+    not cleared the mark. Its scratch may be older than the store.
     """
 
     worker_id: str
@@ -715,17 +713,17 @@ class WorkerAssignment:
 
 
 # An async lookup of a server's current assignment, or None if unassigned. The
-# data-plane snapshot endpoint uses it to fence late publishes from a worker that
-# is no longer assigned (issue #1703), and to refuse every publish from the
-# assigned worker while it is not known to hold the server's working set
-# (``awaiting_hydrate``, issues #3890 and #4024).
+# data-plane snapshot endpoint uses it to refuse a publish from a worker other than
+# the assigned one, to let the assigned one publish on a stale base, and to refuse
+# every publish that names the assigned worker, or no worker, while that worker is
+# not known to hold the server's working set (``awaiting_hydrate``).
 AssignedWorkerLookup = Callable[
     [uuid.UUID, uuid.UUID], Awaitable[WorkerAssignment | None]
 ]
 
 
 def get_assigned_worker_lookup(request: Request) -> AssignedWorkerLookup:
-    """Provide a lookup of a server's current assignment (#1703, #3890).
+    """Provide a lookup of a server's current assignment.
 
     Returns the ``assigned_worker_id`` value (as a string) and the row's
     ``awaiting_hydrate`` mark when the server exists and belongs to the given
@@ -733,7 +731,7 @@ def get_assigned_worker_lookup(request: Request) -> AssignedWorkerLookup:
     community, or has no assignment. One read, so the two agree.
 
     Reads through the app's dedicated assignment-fence engine, not the shared
-    pool (issue #3544): the snapshot commit runs this lookup while it holds the
+    pool: the snapshot commit runs this lookup while it holds the
     storage per-server publish lock, and a lifecycle operation can hold the
     shared pool's connections while it waits on that lock (a start holds its
     lifecycle-lock and unit-of-work connections across a storage write).
@@ -763,7 +761,7 @@ def get_assigned_worker_lookup(request: Request) -> AssignedWorkerLookup:
     return _lookup
 
 
-# An async write of a server's working-set condition (issue #900): what the
+# An async write of a server's working-set condition: what the
 # data plane's refusal of a snapshot publish said, or ``None`` once a publish
 # committed.
 WorkingSetConditionWriter = Callable[
@@ -772,14 +770,13 @@ WorkingSetConditionWriter = Callable[
 
 
 def get_working_set_condition_writer(request: Request) -> WorkingSetConditionWriter:
-    """Provide the write of a server's working-set condition (issue #900).
+    """Provide the write of a server's working-set condition.
 
     One transaction per write, on the shared engine, built with the real-time
     event bus so a row it changes is announced once it commits. The snapshot
     publish calls it once ``commit_snapshot`` has returned or raised, so it
     holds no storage lock, and the uploads a start or a stop waits for hold no
-    unit of work (``uploads.py``): the reason for the fence's own engine (issue
-    #3544) does not apply.
+    unit of work (``uploads.py``): the reason for the fence's own engine does not apply.
     """
 
     from mc_server_dashboard_api.servers.domain.value_objects import (
@@ -833,7 +830,7 @@ ServerCommunityLookup = Callable[..., Awaitable[uuid.UUID | None]]
 
 
 def get_server_community_lookup(websocket: WebSocket) -> ServerCommunityLookup:
-    """Provide a lookup of which community a server belongs to, by id (#288).
+    """Provide a lookup of which community a server belongs to, by id.
 
     The community-scoped events stream reads a firehose of every server's status
     events and routes each by community; this resolves a worker-reported server
@@ -907,7 +904,7 @@ def get_control_plane_readiness(request: Request) -> ControlPlaneReadiness:
     """Bind the :class:`ControlPlaneReadiness` Port from the enabled+started flags.
 
     Enabled is config; started is the ``grpc_started`` flag the app factory sets
-    on app state once the control-plane gRPC server has started (issue #282). When
+    on app state once the control-plane gRPC server has started. When
     the control plane is disabled the component is trivially ready.
     """
 
@@ -919,7 +916,7 @@ def get_control_plane_readiness(request: Request) -> ControlPlaneReadiness:
 def get_metrics_session_factory(
     request: Request,
 ) -> async_sessionmaker[AsyncSession]:
-    """Provide a short-lived session factory for the /metrics scrape query (#282)."""
+    """Provide a short-lived session factory for the /metrics scrape query."""
 
     return create_session_factory(get_engine(request))
 
@@ -947,7 +944,7 @@ def get_list_audit_log(request: Request) -> ListAuditLog:
 
 
 def get_audit_name_resolver(request: Request) -> NameResolver:
-    """Assemble the audit read-time :class:`NameResolver` (issue #682).
+    """Assemble the audit read-time :class:`NameResolver`.
 
     Resolves the audit page's actor/target/community ids to display names against
     the live user/server/community tables.
@@ -972,7 +969,7 @@ _DUMMY_VERIFY_PLAINTEXT = "dummy-password-for-timing-equalization"
 
 # One dummy hash per algorithm, shared by every login of the process. Created
 # here rather than on first use so concurrent first logins cannot each get their
-# own; the KDF work waits for the first login (#3832).
+# own; the KDF work waits for the first login.
 _DUMMY_PASSWORD_HASHES = {
     "argon2": DummyPasswordHash(Argon2PasswordHasher(), _DUMMY_VERIFY_PLAINTEXT),
     "bcrypt": DummyPasswordHash(BcryptPasswordHasher(), _DUMMY_VERIFY_PLAINTEXT),
@@ -1024,7 +1021,7 @@ def get_register_user(request: Request) -> RegisterUser:
     """Assemble the :class:`RegisterUser` use case from config-selected adapters.
 
     Binds the per-IP registration cap to the same ``login_attempt``-backed store
-    FR-AUTH-4's login throttle uses (issue #362).
+    FR-AUTH-4's login throttle uses.
     """
 
     settings = get_settings(request)
@@ -1044,11 +1041,14 @@ def get_change_password(request: Request) -> ChangePassword:
 
     settings = get_settings(request)
     session_factory = create_session_factory(get_engine(request))
+    clock = SystemClock()
     return ChangePassword(
         uow=SqlAlchemyUnitOfWork(session_factory),
         hasher=_build_password_hasher(settings.auth.password),
-        clock=SystemClock(),
+        clock=clock,
         policy=_build_password_policy(settings.auth.password),
+        tokens=_build_token_service(settings.auth.token, clock),
+        refresh_ttl=dt.timedelta(seconds=settings.auth.token.refresh_ttl_seconds),
     )
 
 
@@ -1067,7 +1067,7 @@ def get_delete_account(request: Request) -> DeleteAccount:
 
     The unit of work binds the community-ownership seam on its own session, so
     the self-delete guard can refuse a community owner without identity
-    importing community (#3217).
+    importing community.
     """
 
     session_factory = create_session_factory(get_engine(request))
@@ -1080,14 +1080,14 @@ def get_delete_account(request: Request) -> DeleteAccount:
 
 
 def get_list_users(request: Request) -> ListUsers:
-    """Assemble the :class:`ListUsers` use case (platform-admin only, #278)."""
+    """Assemble the :class:`ListUsers` use case (platform-admin only)."""
 
     session_factory = create_session_factory(get_engine(request))
     return ListUsers(uow=SqlAlchemyUnitOfWork(session_factory))
 
 
 def get_set_user_active(request: Request) -> SetUserActive:
-    """Assemble the :class:`SetUserActive` use case (platform-admin only, #278)."""
+    """Assemble the :class:`SetUserActive` use case (platform-admin only)."""
 
     session_factory = create_session_factory(get_engine(request))
     return SetUserActive(
@@ -1097,11 +1097,11 @@ def get_set_user_active(request: Request) -> SetUserActive:
 
 
 def get_admin_delete_user(request: Request) -> AdminDeleteUser:
-    """Assemble the :class:`AdminDeleteUser` use case (platform-admin only, #278).
+    """Assemble the :class:`AdminDeleteUser` use case (platform-admin only).
 
     The unit of work binds the community-ownership seam on its own session, so
     the admin delete refuses a community owner, the same as the self-delete
-    guard (#3217).
+    guard.
     """
 
     session_factory = create_session_factory(get_engine(request))
@@ -1112,7 +1112,7 @@ def get_admin_delete_user(request: Request) -> AdminDeleteUser:
 
 
 def get_set_platform_admin(request: Request) -> SetPlatformAdmin:
-    """Assemble the :class:`SetPlatformAdmin` use case (platform-admin only, #278)."""
+    """Assemble the :class:`SetPlatformAdmin` use case (platform-admin only)."""
 
     session_factory = create_session_factory(get_engine(request))
     return SetPlatformAdmin(
@@ -1122,7 +1122,7 @@ def get_set_platform_admin(request: Request) -> SetPlatformAdmin:
 
 
 def get_admin_create_user(request: Request) -> AdminCreateUser:
-    """Assemble the :class:`AdminCreateUser` use case (platform-admin only, #368).
+    """Assemble the :class:`AdminCreateUser` use case (platform-admin only).
 
     Reuses the same password policy and hasher as open registration, but carries
     none of its abuse controls: the admin path is exempt from the open flag and
@@ -1206,7 +1206,8 @@ def get_client_ip(request: Request) -> str | None:
     peer_ip = request.client.host if request.client is not None else None
     return resolve_client_ip(
         peer_ip=peer_ip,
-        forwarded_for=forwarded_for_header(request.headers),
+        # Every header line, in order: the right-most untrusted hop counts.
+        forwarded_for=",".join(request.headers.getlist("x-forwarded-for")),
         trust_forwarded_headers=proxy.trust_forwarded_headers,
         trusted_proxies=proxy.trusted_proxies,
     )
@@ -1230,7 +1231,7 @@ def get_refresh_session(request: Request) -> RefreshSession:
 
 
 def get_restore_session(request: Request) -> RestoreSession:
-    """Assemble the :class:`RestoreSession` use case (non-rotating bootstrap, #512)."""
+    """Assemble the :class:`RestoreSession` use case (non-rotating bootstrap)."""
 
     settings = get_settings(request)
     clock = SystemClock()
@@ -1256,7 +1257,7 @@ def get_logout(request: Request) -> Logout:
 
 
 def get_list_sessions(request: Request) -> ListSessions:
-    """Assemble the :class:`ListSessions` use case (session listing, issue #387)."""
+    """Assemble the :class:`ListSessions` use case (session listing)."""
 
     session_factory = create_session_factory(get_engine(request))
     return ListSessions(
@@ -1266,7 +1267,7 @@ def get_list_sessions(request: Request) -> ListSessions:
 
 
 def get_revoke_session(request: Request) -> RevokeSession:
-    """Assemble the :class:`RevokeSession` use case (revoke one, issue #387)."""
+    """Assemble the :class:`RevokeSession` use case (revoke one)."""
 
     session_factory = create_session_factory(get_engine(request))
     return RevokeSession(
@@ -1276,7 +1277,7 @@ def get_revoke_session(request: Request) -> RevokeSession:
 
 
 def get_revoke_other_sessions(request: Request) -> RevokeOtherSessions:
-    """Assemble the :class:`RevokeOtherSessions` use case (everywhere-else, #387)."""
+    """Assemble the :class:`RevokeOtherSessions` use case (everywhere-else)."""
 
     settings = get_settings(request)
     clock = SystemClock()
@@ -1306,7 +1307,7 @@ def get_token_service(request: Request) -> TokenService:
 
 
 def get_authenticate_download_grant(request: Request) -> AuthenticateDownloadGrant:
-    """Assemble the :class:`AuthenticateDownloadGrant` use case (issue #2313)."""
+    """Assemble the :class:`AuthenticateDownloadGrant` use case."""
 
     settings = get_settings(request)
     session_factory = create_session_factory(get_engine(request))
@@ -1316,8 +1317,8 @@ def get_authenticate_download_grant(request: Request) -> AuthenticateDownloadGra
     )
 
 
-# Extracts the ``Authorization: Bearer <token>`` header; a missing/blank header
-# yields 403 by default. ``auto_error=False`` lets us return a uniform 401.
+# Extracts the ``Authorization: Bearer <token>`` header. ``auto_error=False`` hands
+# a missing/blank header to this module, so every refusal is the same 401.
 _bearer_scheme = HTTPBearer(auto_error=False)
 
 
@@ -1332,7 +1333,7 @@ _AUTHENTICATED_USER_STATE = "mcsd_authenticated_user"
 async def has_body_credential(request: Request) -> bool:
     """Whether ``request`` carries a valid credential, from its headers alone.
 
-    The body-limit middleware's check (``http_body_limit``, issue #3561): a
+    The body-limit middleware's check (``http_body_limit``): a
     request that does keeps its route's body limit, one that does not is held to
     the anonymous limit. It decides nothing else -- the route's own dependencies
     still answer the request -- and it never raises.
@@ -1344,7 +1345,7 @@ async def has_body_credential(request: Request) -> bool:
     :func:`get_current_user`. A token it rejects, of any kind, is no credential.
 
     A token whose user could not be looked up because the database is
-    unavailable (a transient error, as #3313 tells one apart) counts as a
+    unavailable (``is_transient_database_error``) counts as a
     credential: the use case verifies the token's signature and expiry before it
     looks the user up, so only the holder of a token this API signed gets there,
     and holding that caller to the anonymous limit would answer a legitimate
@@ -1384,7 +1385,8 @@ async def has_body_credential(request: Request) -> bool:
 async def _authenticate_body_token(request: Request, token: str) -> Authentication:
     """Verify ``token`` as :func:`get_current_user` does, outside injection.
 
-    :func:`has_body_credential` runs before any dependency is solved, so it
+    :func:`has_body_credential` runs in the body-limit middleware, at the request's
+    first body read and outside dependency injection, so it
     builds the use case itself, and the ``dependency_overrides`` a test gives
     the route do not reach it; such a test substitutes this instead, as the
     events socket's tests do ``_authenticate_ws``.
@@ -1471,7 +1473,7 @@ def ws_accept_subprotocol(websocket: WebSocket) -> str | None:
 
 
 # How long one database read of an open events socket may take before the
-# socket is closed ``1013`` (#3313, #3426): the relay's re-checks, snapshots and
+# socket is closed ``1013``: the relay's re-checks, snapshots and
 # membership lookups. Each is a few indexed queries that answer in
 # milliseconds; one still waiting after this long is waiting on a frozen
 # database. Unbounded, an open socket would deliver nothing for as long as the
@@ -1481,20 +1483,20 @@ def ws_accept_subprotocol(websocket: WebSocket) -> str | None:
 WS_DATABASE_TIMEOUT_SECONDS = 10.0
 
 # How long an events socket's handshake may take, from its start to accept,
-# before it is refused ``1013`` (#3440). Every database read before accept —
+# before it is refused ``1013``. Every database read before accept —
 # the authentication, then the gate — shares this one budget, and the accept
 # re-checks it. It is the app's own bound on the handshake before accept, kept
 # below the 10 s ``open_timeout`` of uvicorn's legacy ``websockets`` backend
 # (``ws="websockets"``), so the refusal reaches the client before that backend
 # drops the connection, and the app never accepts a connection it has already
-# given up on. The backend ``serve.py``'s ``ws="auto"`` selects today,
+# given up on. The backend ``serve.py``'s ``ws="auto"`` selects,
 # websockets-sansio, has no such server-side open timeout.
 WS_HANDSHAKE_DEADLINE_SECONDS = 8.0
 
 
 @dataclass(frozen=True)
 class WsHandshakeDeadline:
-    """The instant an events socket's handshake runs out of time (#3440).
+    """The instant an events socket's handshake runs out of time.
 
     ``expires_at`` is on ``clock``, a monotonic clock in seconds.
     """
@@ -1514,7 +1516,7 @@ class WsHandshakeDeadline:
 
 
 def get_ws_handshake_deadline() -> WsHandshakeDeadline:
-    """Start the deadline of an events socket's handshake (#3440).
+    """Start the deadline of an events socket's handshake.
 
     Resolved once per connection — FastAPI caches a dependency for the
     connection — and first by :func:`get_current_user_ws`, so the deadline
@@ -1541,17 +1543,17 @@ async def ws_database_read[T](
 
     A transient database failure, or no answer within
     :data:`WS_DATABASE_TIMEOUT_SECONDS` — or, for a read before accept, before
-    the handshake's ``deadline`` (#3440) — raises
+    the handshake's ``deadline`` — raises
     :class:`WsDatabaseUnavailableError` after one WARNING line with no
-    traceback: an outage says nothing about the user's access and is not a bug
-    (#3313). Any other error propagates. ``outcome`` names what the ``1013``
+    traceback: an outage says nothing about the user's access and is not a bug. Any
+    other error propagates. ``outcome`` names what the ``1013``
     does.
 
     The read runs as its own task, abandoned at the bound — cancelled, not
     awaited — and so is it when the caller is cancelled. Against a frozen
     database a cancelled query does not end: the driver's cleanup (a cancel
     request, a rollback) waits on the same database, so awaiting it would last
-    as long as the freeze does (#3426). Only the caller's wait is bounded, not
+    as long as the freeze does. Only the caller's wait is bounded, not
     the cleanup: the abandoned task, and the pooled connection it holds, live
     on until the database answers or the connection's transport fails, which
     for a database that stays unreachable can be indefinitely.
@@ -1615,7 +1617,7 @@ def _forget_abandoned(task: asyncio.Future[Any]) -> None:
 
 
 def log_handshake_deadline_passed(outcome: str) -> None:
-    """Log the one WARNING line of a handshake out of time (#3440)."""
+    """Log the one WARNING line of a handshake out of time."""
 
     _logger.warning(
         "events socket %s (1013): the %g s handshake deadline passed",
@@ -1633,12 +1635,12 @@ async def get_current_user_ws(
     Returns ``None`` for a missing/malformed/expired token rather than raising:
     a WebSocket route must reject by closing the connection with a policy code
     (it cannot return an HTTP status once the upgrade is in flight), so the route
-    decides the close, not an exception (Section 6.13). The result carries the
-    token's expiry, at which the route ends the session (#1862).
+    decides the close, not an exception (REQUIREMENTS.md Section 6.13). The result
+    carries the token's expiry, at which the route ends the session.
 
     The one exception is a database that cannot answer while loading the user
-    — a transient failure (#3313) or no answer before the handshake's
-    ``deadline`` (#3426, #3440): it says nothing about the
+    — a transient failure or no answer before the handshake's
+    ``deadline``: it says nothing about the
     token, so it is not ``None`` (``4401``) but a refusal with ``1013`` (Try
     Again Later), logged as one line rather than surfacing as an
     unhandled-exception traceback. It is raised as ``WebSocketException``,
@@ -1683,21 +1685,18 @@ def get_ws_reauthentication(websocket: WebSocket) -> WsReauthentication:
     REST authenticates every request, so a deactivated or deleted account is
     rejected on its next call; an events WebSocket outlives its handshake, so
     it calls this on every re-authorization to apply the very same check to
-    the token it was opened with (#3227). ``None`` is REST's 401. A database
+    the token it was opened with. ``None`` is REST's 401. A database
     failure propagates as raised: the relay decides what it means mid-stream.
     """
 
     return partial(_authenticate_ws, websocket)
 
 
-# --- authorization (community context, Section 6.4) ------------------------
-
-
 def get_membership_visibility(connection: HTTPConnection) -> MembershipVisibility:
     """Bind the Layer-1 :class:`MembershipVisibility` Port to its evaluator.
 
     Typed as :class:`HTTPConnection` so it injects on both HTTP and WebSocket
-    routes; the WebSocket events endpoints gate on this Port (issue #509).
+    routes; the WebSocket events endpoints gate on this Port.
     """
 
     session_factory = create_session_factory(get_engine(connection))
@@ -1708,7 +1707,7 @@ def get_permission_checker(connection: HTTPConnection) -> PermissionChecker:
     """Bind the Layer-2 :class:`PermissionChecker` Port to the role+grant evaluator.
 
     Typed as :class:`HTTPConnection` so it injects on both HTTP and WebSocket
-    routes; the WebSocket events endpoints gate on this Port (issue #509).
+    routes; the WebSocket events endpoints gate on this Port.
     """
 
     session_factory = create_session_factory(get_engine(connection))
@@ -1757,14 +1756,14 @@ def get_list_my_communities(request: Request) -> ListMyCommunities:
 
 
 def get_list_all_communities(request: Request) -> ListAllCommunities:
-    """Assemble the :class:`ListAllCommunities` use case (platform-admin, #489)."""
+    """Assemble the :class:`ListAllCommunities` use case (platform-admin)."""
 
     session_factory = create_session_factory(get_engine(request))
     return ListAllCommunities(uow=CommunityUnitOfWork(session_factory))
 
 
 def get_read_my_effective_permissions(request: Request) -> ReadMyEffectivePermissions:
-    """Assemble the :class:`ReadMyEffectivePermissions` use case (issue #354)."""
+    """Assemble the :class:`ReadMyEffectivePermissions` use case."""
 
     session_factory = create_session_factory(get_engine(request))
     return ReadMyEffectivePermissions(uow=CommunityUnitOfWork(session_factory))
@@ -1792,7 +1791,7 @@ def get_list_members(request: Request) -> ListMembers:
     """Assemble the :class:`ListMembers` use case (member:read).
 
     Binds the user-directory seam so the listing is enriched with usernames in one
-    batch lookup against the identity store (issue #78).
+    batch lookup against the identity store.
     """
 
     session_factory = create_session_factory(get_engine(request))
@@ -1884,11 +1883,11 @@ def get_create_server(
     Binds the version-validation seam to the global catalog so create rejects an
     unsupported type / unoffered version before staging the row (FR-VER-1), the
     file seam to Storage so create can seed the initial working set (server.properties
-    + eula.txt, issues #243/#198), and the configured port range for game-port
-    auto-assignment (issue #243). The shared lifecycle lock is held from before
+    + eula.txt), and the configured port range for game-port
+    auto-assignment. The shared lifecycle lock is held from before
     the row commits until the last create-time write, so a start racing the
-    creation cannot hydrate it half-written (issue #4045). The unit of work
-    publishes the new server on the community stream (issue #3308).
+    creation cannot hydrate it half-written. The unit of work
+    publishes the new server on the community stream.
     """
 
     session_factory = create_session_factory(get_engine(request))
@@ -1902,7 +1901,7 @@ def get_create_server(
         default_memory_limit_mb=mem_cfg.default_mb,
         max_memory_limit_mb=mem_cfg.max_mb,
         # A snapshot-interval override on config is validated against the
-        # configured floor, as on update (issue #4940).
+        # configured floor, as on update.
         min_interval_seconds=get_settings(request).snapshot.min_interval_seconds,
         lifecycle_lock=get_lifecycle_lock(request),
     )
@@ -1913,7 +1912,7 @@ def get_read_server(connection: HTTPConnection) -> ReadServer:
 
     Typed as :class:`HTTPConnection` so it injects on both HTTP and WebSocket
     routes; the per-server WebSocket events endpoint uses it to enforce the
-    no-cross-community-existence-signal posture (issue #509).
+    no-cross-community-existence-signal posture.
     """
 
     session_factory = create_session_factory(get_engine(connection))
@@ -1921,14 +1920,14 @@ def get_read_server(connection: HTTPConnection) -> ReadServer:
 
 
 def get_read_server_worker(request: Request) -> ReadServerWorker:
-    """Assemble the :class:`ReadServerWorker` use case (issue #4096)."""
+    """Assemble the :class:`ReadServerWorker` use case."""
 
     session_factory = create_session_factory(get_engine(request))
     return ReadServerWorker(uow=ServersUnitOfWork(session_factory))
 
 
 def get_set_server_worker(request: Request) -> SetServerWorker:
-    """Assemble the :class:`SetServerWorker` use case (issue #4096).
+    """Assemble the :class:`SetServerWorker` use case.
 
     It holds the per-server lifecycle lock a start takes, so no start places the
     server between its quiescence check and its write.
@@ -1942,7 +1941,7 @@ def get_set_server_worker(request: Request) -> SetServerWorker:
 
 
 def get_clear_torn_working_set(request: Request) -> ClearTornWorkingSet:
-    """Assemble the :class:`ClearTornWorkingSet` use case (issue #3204).
+    """Assemble the :class:`ClearTornWorkingSet` use case.
 
     Its unit of work carries the bus: the clear publishes a status frame.
     """
@@ -1958,7 +1957,7 @@ def get_list_servers(connection: HTTPConnection) -> ListServers:
 
     Typed as :class:`HTTPConnection` so it injects on both HTTP and WebSocket
     routes; the community WebSocket events endpoint reads its on-subscribe status
-    snapshot through it (issue #1795).
+    snapshot through it.
     """
 
     session_factory = create_session_factory(get_engine(connection))
@@ -1966,18 +1965,18 @@ def get_list_servers(connection: HTTPConnection) -> ListServers:
 
 
 def get_count_running_servers(request: Request) -> CountRunningServers:
-    """Assemble the :class:`CountRunningServers` use case (issue #4805)."""
+    """Assemble the :class:`CountRunningServers` use case."""
 
     session_factory = create_session_factory(get_engine(request))
     return CountRunningServers(uow=ServersUnitOfWork(session_factory))
 
 
 def get_bedrock_joinability(request: Request) -> BedrockJoinability:
-    """Assemble the :class:`BedrockJoinability` gate (issue #1555).
+    """Assemble the :class:`BedrockJoinability` gate.
 
     Used by the servers response builders to decide whether
     ``bedrock_address``/``bedrock_port`` should be surfaced: only when the server
-    also carries an enabled Geyser copy, not merely an allocated port.
+    also loads a Geyser copy, not merely an allocated port.
     """
 
     session_factory = create_session_factory(get_engine(request))
@@ -1985,7 +1984,7 @@ def get_bedrock_joinability(request: Request) -> BedrockJoinability:
 
 
 def get_enabled_backup_schedules(connection: HTTPConnection) -> EnabledBackupSchedules:
-    """Assemble the :class:`EnabledBackupSchedules` read (issue #4167).
+    """Assemble the :class:`EnabledBackupSchedules` read.
 
     Typed as :class:`HTTPConnection` so it injects on both HTTP and WebSocket
     routes: the server responses carry ``has_enabled_backup_schedule``, and so
@@ -1999,16 +1998,17 @@ def get_enabled_backup_schedules(connection: HTTPConnection) -> EnabledBackupSch
 def get_update_server(
     request: Request,
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
+    restore_backup: Annotated[RestoreBackup, Depends(get_restore_backup)],
 ) -> UpdateServer:
     """Assemble the :class:`UpdateServer` use case (server:update).
 
     Binds the file seam to Storage and the configured port range so an at-rest
     game-port change can validate the new port and rewrite ``server-port`` in
-    ``server.properties`` (issue #311), keeping the DB and bind port in sync.
+    ``server.properties``, keeping the DB and bind port in sync.
 
     ``public_base_url`` is what the ``resource-pack`` line points at when a config
-    overrides edit seeds the platform half of an absent ``server.properties``
-    (issue #2810) — the same value :func:`get_restore_backup` hands the restore.
+    overrides edit seeds the platform half of an absent ``server.properties`` — the same
+    value :func:`get_restore_backup` hands the restore.
     """
 
     session_factory = create_session_factory(get_engine(request))
@@ -2024,11 +2024,12 @@ def get_update_server(
         lifecycle_lock=get_lifecycle_lock(request),
         max_memory_limit_mb=settings.memory_limit.max_mb,
         public_base_url=settings.server.public_base_url or "",
+        finish=restore_backup.finish,
     )
 
 
 def get_create_group(request: Request) -> CreateGroup:
-    """Assemble the :class:`CreateGroup` use case (group:manage, issue #276)."""
+    """Assemble the :class:`CreateGroup` use case (group:manage)."""
 
     session_factory = create_session_factory(get_engine(request))
     return CreateGroup(uow=ServersUnitOfWork(session_factory))
@@ -2144,7 +2145,7 @@ def get_list_server_groups(request: Request) -> ListServerGroups:
 
 
 def get_look_up_player() -> LookUpPlayer:
-    """Assemble the :class:`LookUpPlayer` use case (group:manage, issue #4984).
+    """Assemble the :class:`LookUpPlayer` use case (group:manage).
 
     Binds Mojang's profile lookup. No unit of work: the lookup is a read that
     holds no transaction.
@@ -2154,12 +2155,11 @@ def get_look_up_player() -> LookUpPlayer:
 
 
 def get_create_schedule(request: Request) -> CreateSchedule:
-    """Assemble the :class:`CreateSchedule` use case (schedule:manage, #1837).
+    """Assemble the :class:`CreateSchedule` use case (schedule:manage).
 
     Binds the clock (``next_run_at`` anchor) and the cronsim next-run calculator
     (cron syntax validation + next-occurrence math). The unit of work publishes
-    whether the server has an enabled backup schedule in its status frame
-    (issue #4167).
+    whether the server has an enabled backup schedule in its status frame.
     """
 
     session_factory = create_session_factory(get_engine(request))
@@ -2188,7 +2188,7 @@ def get_update_schedule(request: Request) -> UpdateSchedule:
     """Assemble the :class:`UpdateSchedule` use case (schedule:manage).
 
     The unit of work publishes whether the server has an enabled backup
-    schedule in its status frame (issue #4167).
+    schedule in its status frame.
     """
 
     session_factory = create_session_factory(get_engine(request))
@@ -2203,7 +2203,7 @@ def get_delete_schedule(request: Request) -> DeleteSchedule:
     """Assemble the :class:`DeleteSchedule` use case (schedule:manage).
 
     The unit of work publishes whether the server has an enabled backup
-    schedule in its status frame (issue #4167).
+    schedule in its status frame.
     """
 
     session_factory = create_session_factory(get_engine(request))
@@ -2220,7 +2220,7 @@ def get_list_schedule_runs(request: Request) -> ListScheduleRuns:
 
 
 def get_preview_schedule() -> PreviewSchedule:
-    """Assemble the :class:`PreviewSchedule` use case (schedule:read, #1867)."""
+    """Assemble the :class:`PreviewSchedule` use case (schedule:read)."""
 
     return PreviewSchedule(
         clock=ServersSystemClock(), calculator=CronsimNextRunCalculator()
@@ -2233,10 +2233,10 @@ def _port_range(request: Request) -> PortRange:
     relay = settings.relay
     # When relay is enabled, exclude its published host binds (game/tunnel) from
     # the assignable range so a server is never assigned a port the relay already
-    # holds on the host (issue #1002). ``PortRange`` ignores out-of-range entries,
+    # holds on the host. ``PortRange`` ignores out-of-range entries,
     # so the tunnel port is inert unless it falls inside [range_start, range_end].
     # The in-container RCON port every server's server.properties carries is
-    # always excluded, so no server's game port equals its RCON port (#4543).
+    # always excluded, so no server's game port equals its RCON port.
     reserved = frozenset({RCON_PORT}) | (
         frozenset({relay.game_port, relay.tunnel_port})
         if relay.enabled
@@ -2246,13 +2246,13 @@ def _port_range(request: Request) -> PortRange:
 
 
 def _bedrock_port_range(request: Request) -> PortRange | None:
-    """The assignable Bedrock UDP window, or ``None`` when the gate is off (#1541).
+    """The assignable Bedrock UDP window, or ``None`` when the gate is off.
 
     The deployment gate is ``relay.enabled`` AND ``relay.bedrock_enabled``: a
     public Bedrock UDP port only exists on the relay's ingress, so without that
     path a Geyser install must not allocate one. When on, the relay's Bedrock
     tunnel UDP listener port is excluded from the window like the relay's TCP
-    binds in :func:`_port_range` (issue #1002 pattern); ``PortRange`` ignores it
+    binds in :func:`_port_range`; ``PortRange`` ignores it
     when it falls outside the window.
     """
 
@@ -2269,7 +2269,7 @@ def _bedrock_port_range(request: Request) -> PortRange | None:
 
 
 def get_check_port(request: Request) -> CheckPort:
-    """Assemble the :class:`CheckPort` read use case (issue #243)."""
+    """Assemble the :class:`CheckPort` read use case."""
 
     session_factory = create_session_factory(get_engine(request))
     return CheckPort(
@@ -2278,7 +2278,7 @@ def get_check_port(request: Request) -> CheckPort:
 
 
 def get_list_available_ports(request: Request) -> ListAvailablePorts:
-    """Assemble the :class:`ListAvailablePorts` read use case (issue #243)."""
+    """Assemble the :class:`ListAvailablePorts` read use case."""
 
     session_factory = create_session_factory(get_engine(request))
     return ListAvailablePorts(
@@ -2305,7 +2305,7 @@ def get_servers_control_plane(
     """Bind the servers control-plane seam to the registry + fleet control plane.
 
     The data-plane base URL and the shared Worker credential (the transfer token)
-    are passed so the seam can build hydrate/snapshot transfer URLs (issue #106).
+    are passed so the seam can build hydrate/snapshot transfer URLs.
     """
 
     settings = get_settings(request)
@@ -2327,13 +2327,13 @@ def get_start_server(
     ensure_jar: Annotated[EnsureJar, Depends(get_ensure_jar)],
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
+    restore_backup: Annotated[RestoreBackup, Depends(get_restore_backup)],
 ) -> StartServer:
     """Assemble the :class:`StartServer` use case (server:start).
 
     Binds the JAR-provisioning seam to the versions ``EnsureJar`` use case so start
     ensures the resolved JAR is pooled before placement (FR-VER-3), and the
-    route's audit recorder so a start that adopts a live instance records it
-    (issue #4004).
+    route's audit recorder so a start that adopts a live instance records it.
     """
 
     session_factory = create_session_factory(get_engine(request))
@@ -2354,6 +2354,7 @@ def get_start_server(
         nothing_held=request.app.state.nothing_held,
         audit=recorder,
         max_memory_limit_mb=get_settings(request).memory_limit.max_mb,
+        finish_restore=restore_backup.finish,
     )
 
 
@@ -2363,7 +2364,7 @@ def get_stop_server(
 ) -> StopServer:
     """Assemble the :class:`StopServer` use case (server:stop).
 
-    The process-wide stop-refusal journal comes from app state (issue #2478) so a
+    The process-wide stop-refusal journal comes from app state so a
     stop the Worker refuses on THIS request is visible to the reconciler's replay,
     which is what lets it converge on the short grace instead of the full one.
     """
@@ -2391,14 +2392,14 @@ def get_stop_server(
 
 
 def get_release_held_server(request: Request) -> ReleaseHeldServer:
-    """Assemble the :class:`ReleaseHeldServer` use case (server:stop, #4055).
+    """Assemble the :class:`ReleaseHeldServer` use case (server:stop).
 
     It shares the process-wide stop-convergence exclusion with every stop, so it
     refuses while one of them or a final snapshot is in flight, and publishes
     its release on the app's event bus. It forgets the release's server in the
-    stops' record of a refusal written unannounced (issue #4152). It reads the
+    stops' record of a refusal written unannounced. It reads the
     app's one count of snapshot uploads, so it refuses while the data plane
-    still commits an upload of the server from its Worker (issue #4478).
+    still commits an upload of the server from its Worker.
     """
 
     session_factory = create_session_factory(get_engine(request))
@@ -2449,10 +2450,10 @@ def get_servers_file_store(
 
 
 def get_plugin_cache_store(request: Request) -> PluginCacheStore:
-    """Return the content-addressed plugin cache store from app state (issue #1306).
+    """Return the content-addressed plugin cache store from app state.
 
-    Built by the app factory from the storage config; ``None`` when the storage
-    backend is ``fs`` (no fs adapter yet). A missing store is a 503.
+    Built by the app factory from the storage config; ``None`` unless the storage
+    backend is ``object``. A missing store is a 503.
     """
 
     store: PluginCacheStore | None = getattr(
@@ -2583,37 +2584,49 @@ def get_download_file(
 def get_export_server(
     request: Request,
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
+    restore_backup: Annotated[RestoreBackup, Depends(get_restore_backup)],
 ) -> ExportServer:
-    """Assemble the :class:`ExportServer` use case (file:read, issue #274).
+    """Assemble the :class:`ExportServer` use case (file:read).
 
     Binds the file seam to Storage (the export source is the authoritative working
     set) and the clock seam so ``export_metadata.json``'s ``exported_at`` comes
-    from the time Port, never a direct wall-clock read.
+    from the time Port, never a direct wall-clock read. The plugin cache, ``None``
+    unless the storage backend is ``object``, holds the client-only mods' jars.
     """
 
     session_factory = create_session_factory(get_engine(request))
+    cache: PluginCacheStore | None = getattr(
+        request.app.state, "plugin_cache_store", None
+    )
     return ExportServer(
         uow=ServersUnitOfWork(session_factory),
         clock=ServersSystemClock(),
         file_store=file_store,
+        cache=cache,
+        finish=restore_backup.finish,
     )
 
 
 def get_resolve_server_export(
     request: Request,
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
+    restore_backup: Annotated[RestoreBackup, Depends(get_restore_backup)],
 ) -> ResolveServerExport:
-    """Assemble the :class:`ResolveServerExport` use case (grant mint, issue #2352).
+    """Assemble the :class:`ResolveServerExport` use case (grant mint).
 
-    The clock is the export's, for the descriptor the pre-flight builds (issue
-    #5025).
+    The clock is the export's, for the descriptor the pre-flight builds.
     """
 
     session_factory = create_session_factory(get_engine(request))
+    cache: PluginCacheStore | None = getattr(
+        request.app.state, "plugin_cache_store", None
+    )
     return ResolveServerExport(
         uow=ServersUnitOfWork(session_factory),
         clock=ServersSystemClock(),
         file_store=file_store,
+        cache=cache,
+        finish=restore_backup.finish,
     )
 
 
@@ -2622,18 +2635,18 @@ def get_import_server(
     create_server: Annotated[CreateServer, Depends(get_create_server)],
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
 ) -> ImportServer:
-    """Assemble the :class:`ImportServer` use case (server:create, issue #274).
+    """Assemble the :class:`ImportServer` use case (server:create).
 
     Composes :class:`CreateServer` so import reuses the SAME validation (version
-    validator, edition, name uniqueness) and the #243 port auto-assign, and binds
+    validator, edition, name uniqueness) and the port auto-assign, and binds
     the file seam so the archive contents publish as the new working set through
     the hardened extraction. ``bedrock_port_range`` wires the same Bedrock
-    deployment gate as the two install paths (issue #1551), so a re-created
+    deployment gate as the two install paths, so a re-created
     Geyser plugin allocates the imported server's ``bedrock_port``. The cronsim
     calculator checks each imported schedule's cron expression, as a schedule
-    create checks one (issue #4988). The plugin cache, ``None`` on the ``fs``
-    backend, takes the jars of an archive with no descriptor, as a restore's
-    reconcile takes them (issue #4988).
+    create checks one. The plugin cache, ``None`` unless the storage backend is
+    ``object``, takes the jars of an archive with no descriptor, as a restore's
+    reconcile takes them.
     """
 
     cache: PluginCacheStore | None = getattr(
@@ -2645,6 +2658,7 @@ def get_import_server(
         calculator=CronsimNextRunCalculator(),
         bedrock_port_range=_bedrock_port_range(request),
         cache=cache,
+        facts=request.app.state.plugin_facts,
     )
 
 
@@ -2655,7 +2669,7 @@ def get_create_server_from_modpack(
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
     catalog: Annotated[CatalogProvider, Depends(get_catalog_provider)],
 ) -> CreateServerFromModpack:
-    """Assemble :class:`CreateServerFromModpack` (server:create, issue #4987).
+    """Assemble :class:`CreateServerFromModpack` (server:create).
 
     Composes :class:`CreateServer`, as the import does, with the catalog the
     pack's files are looked up on and fetched from, and the plugin cache its
@@ -2675,7 +2689,7 @@ def get_create_server_from_modpack(
 def get_search_modpacks(
     catalog: Annotated[CatalogProvider, Depends(get_catalog_provider)],
 ) -> SearchModpacks:
-    """Assemble :class:`SearchModpacks` (server:create, issue #4987)."""
+    """Assemble :class:`SearchModpacks` (server:create)."""
 
     return SearchModpacks(catalog=catalog)
 
@@ -2683,7 +2697,7 @@ def get_search_modpacks(
 def get_get_modpack_project(
     catalog: Annotated[CatalogProvider, Depends(get_catalog_provider)],
 ) -> GetModpackProject:
-    """Assemble :class:`GetModpackProject` (server:create, issue #4987)."""
+    """Assemble :class:`GetModpackProject` (server:create)."""
 
     return GetModpackProject(catalog=catalog)
 
@@ -2692,7 +2706,7 @@ def get_delete_file(
     request: Request,
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
 ) -> DeleteFile:
-    """Assemble the :class:`DeleteFile` use case (file:edit, issue #259)."""
+    """Assemble the :class:`DeleteFile` use case (file:edit)."""
 
     session_factory = create_session_factory(get_engine(request))
     return DeleteFile(
@@ -2706,7 +2720,7 @@ def get_make_dir(
     request: Request,
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
 ) -> MakeDir:
-    """Assemble the :class:`MakeDir` use case (file:edit, issue #259)."""
+    """Assemble the :class:`MakeDir` use case (file:edit)."""
 
     session_factory = create_session_factory(get_engine(request))
     return MakeDir(
@@ -2720,7 +2734,7 @@ def get_rename_file(
     request: Request,
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
 ) -> RenameFile:
-    """Assemble the :class:`RenameFile` use case (file:edit, issue #259)."""
+    """Assemble the :class:`RenameFile` use case (file:edit)."""
 
     session_factory = create_session_factory(get_engine(request))
     return RenameFile(
@@ -2734,7 +2748,7 @@ def get_search_files(
     request: Request,
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
 ) -> SearchFiles:
-    """Assemble the :class:`SearchFiles` use case (file:read, issue #259)."""
+    """Assemble the :class:`SearchFiles` use case (file:read)."""
 
     session_factory = create_session_factory(get_engine(request))
     return SearchFiles(
@@ -2752,7 +2766,7 @@ def get_servers_backup_store(
 
 
 def get_bedrock_tunnel_credentials(request: Request) -> BedrockTunnelCredentials:
-    """Bind the delete-time tunnel-credential eviction to the fleet table (#1544).
+    """Bind the delete-time tunnel-credential eviction to the fleet table.
 
     Reads the process-local ``BedrockTunnelTable`` the app factory stored on app
     state. Falls back to a no-op if it is absent (a minimal test app that never
@@ -2766,7 +2780,7 @@ def get_bedrock_tunnel_credentials(request: Request) -> BedrockTunnelCredentials
 
 
 def get_bedrock_tunnel_sync(request: Request) -> BedrockTunnelSync:
-    """Bind the lifecycle tunnel sync to the fleet-backed syncer (#1602).
+    """Bind the lifecycle tunnel sync to the fleet-backed syncer.
 
     Reads the ``BedrockTunnelSyncer`` the app factory stored on app state.
     Falls back to a no-op if absent (tests/minimal apps without relay state).
@@ -2787,12 +2801,12 @@ def get_delete_server(
     """Assemble the :class:`DeleteServer` use case (server:delete).
 
     Binds the Storage backup seam so the delete can prune the server's archives and
-    pack its working set into the retained final tar.gz (issue #777), the
+    pack its working set into the retained final tar.gz, the
     fleet tunnel-credential table so the delete forgets the server's Bedrock
-    tunnel credential (issue #1544), and the fleet control plane so the delete is
-    reported to the connected Workers, which reclaim what they hold for the server
-    (issue #3679). The unit of work publishes the deletion on the community
-    stream (issue #3308).
+    tunnel credential, and the fleet control plane so the delete is
+    reported to the connected Workers, which reclaim what they hold for the server. The
+    unit of work publishes the deletion on the community
+    stream.
     """
 
     session_factory = create_session_factory(get_engine(request))
@@ -2816,7 +2830,7 @@ def get_create_backup(
     """Assemble the :class:`CreateBackup` use case (backup:create).
 
     Binds the snapshot seam (running path) and the Storage backup seam; the
-    on-demand snapshot hook is the :class:`SnapshotServer` use case (PR #114).
+    on-demand snapshot hook is the :class:`SnapshotServer` use case.
     """
 
     session_factory = create_session_factory(get_engine(request))
@@ -2862,9 +2876,9 @@ def get_restore_backup(
     """Assemble the :class:`RestoreBackup` use case (backup:restore).
 
     ``public_base_url`` is what the re-applied ``resource-pack`` line points at
-    after a restore (issue #2621) — the same value the assign route hands
+    after a restore — the same value the assign route hands
     :class:`AssignResourcePack`. ``bedrock_port_range`` wires the same Bedrock
-    deployment gate as the install paths and import (issue #4823), so a Geyser
+    deployment gate as the install paths and import, so a Geyser
     the restore brings back allocates the server's ``bedrock_port``.
     """
 
@@ -2881,6 +2895,7 @@ def get_restore_backup(
         clock=ServersSystemClock(),
         bedrock_port_range=_bedrock_port_range(request),
         public_base_url=get_settings(request).server.public_base_url or "",
+        facts=request.app.state.plugin_facts,
     )
 
 
@@ -2901,7 +2916,7 @@ def get_delete_backup(
 def _prune_scheduled_backups(
     request: Request, backup_store: BackupArchiveStore
 ) -> PruneScheduledBackups:
-    """Assemble the :class:`PruneScheduledBackups` use case (issue #1841).
+    """Assemble the :class:`PruneScheduledBackups` use case.
 
     Not a route dependency itself: the policy-write trigger
     (:func:`get_set_backup_retention`) embeds it, and the runner trigger is
@@ -2915,7 +2930,6 @@ def _prune_scheduled_backups(
         uow=ServersUnitOfWork(session_factory),
         backup_store=backup_store,
         audit=get_audit_recorder(request),
-        clock=ServersSystemClock(),
         lifecycle_lock=get_lifecycle_lock(request),
     )
 
@@ -2924,11 +2938,11 @@ def get_set_backup_retention(
     request: Request,
     backup_store: Annotated[BackupArchiveStore, Depends(get_servers_backup_store)],
 ) -> SetBackupRetention:
-    """Assemble the :class:`SetBackupRetention` use case (backup:schedule, #1841).
+    """Assemble the :class:`SetBackupRetention` use case (backup:schedule).
 
-    The unit of work publishes the policy in the server's status frame (issue
-    #4169). The prune runs in the app's background set, which the lifespan
-    cancels at shutdown (issue #4168).
+    The unit of work publishes the policy in the server's status frame. The prune runs
+    in the app's background set, which the lifespan
+    cancels at shutdown.
     """
 
     session_factory = create_session_factory(get_engine(request))
@@ -2940,10 +2954,9 @@ def get_set_backup_retention(
 
 
 def get_clear_backup_retention(request: Request) -> ClearBackupRetention:
-    """Assemble the :class:`ClearBackupRetention` use case (backup:schedule, #1841).
+    """Assemble the :class:`ClearBackupRetention` use case (backup:schedule).
 
-    The unit of work publishes the cleared policy in the server's status frame
-    (issue #4169).
+    The unit of work publishes the cleared policy in the server's status frame.
     """
 
     session_factory = create_session_factory(get_engine(request))
@@ -2956,7 +2969,7 @@ def get_download_backup(
     request: Request,
     backup_store: Annotated[BackupArchiveStore, Depends(get_servers_backup_store)],
 ) -> DownloadBackup:
-    """Assemble the :class:`DownloadBackup` use case (backup:read, issue #281)."""
+    """Assemble the :class:`DownloadBackup` use case (backup:read)."""
 
     session_factory = create_session_factory(get_engine(request))
     return DownloadBackup(
@@ -2969,7 +2982,7 @@ def get_upload_backup(
     request: Request,
     backup_store: Annotated[BackupArchiveStore, Depends(get_servers_backup_store)],
 ) -> UploadBackup:
-    """Assemble the :class:`UploadBackup` use case (backup:create, issue #281)."""
+    """Assemble the :class:`UploadBackup` use case (backup:create)."""
 
     session_factory = create_session_factory(get_engine(request))
     return UploadBackup(
@@ -2993,35 +3006,35 @@ def get_server_backup_statistics(
 
 
 def get_global_backup_statistics(request: Request) -> GlobalBackupStatistics:
-    """Assemble the platform-wide :class:`GlobalBackupStatistics` use case (#281)."""
+    """Assemble the platform-wide :class:`GlobalBackupStatistics` use case."""
 
     session_factory = create_session_factory(get_engine(request))
     return GlobalBackupStatistics(uow=ServersUnitOfWork(session_factory))
 
 
 def get_store_capacity(request: Request) -> StoreCapacity:
-    """The store's capacity as the lifespan's watch last read it (issue #4151)."""
+    """The store's capacity as the lifespan's watch last read it."""
 
     capacity: StoreCapacity = request.app.state.store_capacity
     return capacity
 
 
 def get_list_plugins(request: Request) -> ListPlugins:
-    """Assemble the :class:`ListPlugins` use case (plugin:read, issue #1150)."""
+    """Assemble the :class:`ListPlugins` use case (plugin:read)."""
 
     session_factory = create_session_factory(get_engine(request))
     return ListPlugins(uow=ServersUnitOfWork(session_factory))
 
 
 def get_get_plugin(request: Request) -> GetPlugin:
-    """Assemble the :class:`GetPlugin` use case (plugin:read, issue #1161)."""
+    """Assemble the :class:`GetPlugin` use case (plugin:read)."""
 
     session_factory = create_session_factory(get_engine(request))
     return GetPlugin(uow=ServersUnitOfWork(session_factory))
 
 
 def get_validate_plugin_set(request: Request) -> ValidatePluginSet:
-    """Assemble the :class:`ValidatePluginSet` use case (plugin:read, issue #1307)."""
+    """Assemble the :class:`ValidatePluginSet` use case (plugin:read)."""
 
     session_factory = create_session_factory(get_engine(request))
     return ValidatePluginSet(uow=ServersUnitOfWork(session_factory))
@@ -3031,8 +3044,9 @@ def get_install_plugin(
     request: Request,
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
     cache: Annotated[PluginCacheStore, Depends(get_plugin_cache_store)],
+    restore_backup: Annotated[RestoreBackup, Depends(get_restore_backup)],
 ) -> InstallPlugin:
-    """Assemble the :class:`InstallPlugin` use case (plugin:manage, issue #1150)."""
+    """Assemble the :class:`InstallPlugin` use case (plugin:manage)."""
 
     session_factory = create_session_factory(get_engine(request))
     return InstallPlugin(
@@ -3041,6 +3055,7 @@ def get_install_plugin(
         cache=cache,
         clock=ServersSystemClock(),
         lifecycle_lock=get_lifecycle_lock(request),
+        finish=restore_backup.finish,
         bedrock_port_range=_bedrock_port_range(request),
     )
 
@@ -3048,8 +3063,9 @@ def get_install_plugin(
 def get_remove_plugin(
     request: Request,
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
+    restore_backup: Annotated[RestoreBackup, Depends(get_restore_backup)],
 ) -> RemovePlugin:
-    """Assemble the :class:`RemovePlugin` use case (plugin:manage, issue #1150)."""
+    """Assemble the :class:`RemovePlugin` use case (plugin:manage)."""
 
     session_factory = create_session_factory(get_engine(request))
     return RemovePlugin(
@@ -3057,6 +3073,7 @@ def get_remove_plugin(
         file_store=file_store,
         clock=ServersSystemClock(),
         lifecycle_lock=get_lifecycle_lock(request),
+        finish=restore_backup.finish,
     )
 
 
@@ -3064,8 +3081,9 @@ def get_toggle_plugin(
     request: Request,
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
     cache: Annotated[PluginCacheStore, Depends(get_plugin_cache_store)],
+    restore_backup: Annotated[RestoreBackup, Depends(get_restore_backup)],
 ) -> TogglePlugin:
-    """Assemble the :class:`TogglePlugin` use case (plugin:manage, issue #1150)."""
+    """Assemble the :class:`TogglePlugin` use case (plugin:manage)."""
 
     session_factory = create_session_factory(get_engine(request))
     return TogglePlugin(
@@ -3074,6 +3092,8 @@ def get_toggle_plugin(
         cache=cache,
         clock=ServersSystemClock(),
         lifecycle_lock=get_lifecycle_lock(request),
+        finish=restore_backup.finish,
+        bedrock_port_range=_bedrock_port_range(request),
     )
 
 
@@ -3081,8 +3101,9 @@ def get_set_plugin_side(
     request: Request,
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
     cache: Annotated[PluginCacheStore, Depends(get_plugin_cache_store)],
+    restore_backup: Annotated[RestoreBackup, Depends(get_restore_backup)],
 ) -> SetPluginSide:
-    """Assemble the :class:`SetPluginSide` use case (plugin:manage, issue #1308)."""
+    """Assemble the :class:`SetPluginSide` use case (plugin:manage)."""
 
     session_factory = create_session_factory(get_engine(request))
     return SetPluginSide(
@@ -3091,11 +3112,13 @@ def get_set_plugin_side(
         cache=cache,
         clock=ServersSystemClock(),
         lifecycle_lock=get_lifecycle_lock(request),
+        finish=restore_backup.finish,
+        bedrock_port_range=_bedrock_port_range(request),
     )
 
 
 def get_list_client_mods(request: Request) -> ListClientMods:
-    """Assemble the :class:`ListClientMods` use case (plugin:read, issue #1308)."""
+    """Assemble the :class:`ListClientMods` use case (plugin:read)."""
 
     session_factory = create_session_factory(get_engine(request))
     return ListClientMods(uow=ServersUnitOfWork(session_factory))
@@ -3105,7 +3128,7 @@ def get_download_client_modpack(
     request: Request,
     cache: Annotated[PluginCacheStore, Depends(get_plugin_cache_store)],
 ) -> DownloadClientModpack:
-    """Assemble the :class:`DownloadClientModpack` use case (plugin:read, #1308)."""
+    """Assemble the :class:`DownloadClientModpack` use case (plugin:read)."""
 
     session_factory = create_session_factory(get_engine(request))
     return DownloadClientModpack(
@@ -3115,14 +3138,12 @@ def get_download_client_modpack(
 
 
 def get_catalog_provider() -> CatalogProvider:
-    """Provide a per-request :class:`CatalogProvider` (issue #1151).
+    """Provide a per-request :class:`CatalogProvider`.
 
     A router over Modrinth (the default catalog) and GeyserMC's download API,
-    which serves the Floodgate-Spigot build Modrinth lacks (issue #1905). Every
-    project except ``floodgate`` still resolves from Modrinth. Stateless
-    adapters; each request creates a fresh httpx2 client per call. The imports
-    are local to avoid pulling the adapters at module level (they are bound at
-    the edge, not importable from domain/application).
+    which serves the Floodgate-Spigot build Modrinth lacks. Every
+    project except ``geysermc-floodgate`` resolves from Modrinth. Stateless
+    adapters; each request creates a fresh httpx2 client per call.
     """
 
     from mc_server_dashboard_api.servers.adapters.catalog_router import RoutingCatalog
@@ -3142,7 +3163,7 @@ def get_download_client_mrpack(
     catalog: Annotated[CatalogProvider, Depends(get_catalog_provider)],
     versions: Annotated[VersionCatalog, Depends(get_version_catalog)],
 ) -> DownloadClientMrpack:
-    """Assemble the :class:`DownloadClientMrpack` use case (plugin:read, #4990).
+    """Assemble the :class:`DownloadClientMrpack` use case (plugin:read).
 
     Binds the loader-version seam to the global version catalog, so the pack
     names the loader build a start resolves.
@@ -3162,7 +3183,7 @@ def get_search_catalog(
     request: Request,
     catalog: Annotated[CatalogProvider, Depends(get_catalog_provider)],
 ) -> SearchCatalog:
-    """Assemble the :class:`SearchCatalog` use case (plugin:read, issue #1151)."""
+    """Assemble the :class:`SearchCatalog` use case (plugin:read)."""
 
     session_factory = create_session_factory(get_engine(request))
     return SearchCatalog(
@@ -3175,7 +3196,7 @@ def get_get_catalog_project(
     request: Request,
     catalog: Annotated[CatalogProvider, Depends(get_catalog_provider)],
 ) -> GetCatalogProject:
-    """Assemble the :class:`GetCatalogProject` use case (plugin:read, issue #1151)."""
+    """Assemble the :class:`GetCatalogProject` use case (plugin:read)."""
 
     session_factory = create_session_factory(get_engine(request))
     return GetCatalogProject(
@@ -3189,8 +3210,9 @@ def get_install_from_catalog(
     catalog: Annotated[CatalogProvider, Depends(get_catalog_provider)],
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
     cache: Annotated[PluginCacheStore, Depends(get_plugin_cache_store)],
+    restore_backup: Annotated[RestoreBackup, Depends(get_restore_backup)],
 ) -> InstallFromCatalog:
-    """Assemble :class:`InstallFromCatalog` (plugin:manage, issue #1151)."""
+    """Assemble :class:`InstallFromCatalog` (plugin:manage)."""
 
     session_factory = create_session_factory(get_engine(request))
     return InstallFromCatalog(
@@ -3200,6 +3222,7 @@ def get_install_from_catalog(
         cache=cache,
         clock=ServersSystemClock(),
         lifecycle_lock=get_lifecycle_lock(request),
+        finish=restore_backup.finish,
         bedrock_port_range=_bedrock_port_range(request),
     )
 
@@ -3208,7 +3231,7 @@ def get_resolve_plugin_dependencies(
     request: Request,
     catalog: Annotated[CatalogProvider, Depends(get_catalog_provider)],
 ) -> ResolvePluginDependencies:
-    """Assemble :class:`ResolvePluginDependencies` (plugin:read, issue #1309)."""
+    """Assemble :class:`ResolvePluginDependencies` (plugin:read)."""
 
     session_factory = create_session_factory(get_engine(request))
     return ResolvePluginDependencies(
@@ -3224,21 +3247,22 @@ def get_apply_plugin_resolution(
         InstallFromCatalog, Depends(get_install_from_catalog)
     ],
 ) -> ApplyPluginResolution:
-    """Assemble :class:`ApplyPluginResolution` (plugin:manage, issue #1309)."""
+    """Assemble :class:`ApplyPluginResolution` (plugin:manage)."""
 
     session_factory = create_session_factory(get_engine(request))
     return ApplyPluginResolution(
         uow=ServersUnitOfWork(session_factory),
         catalog=catalog,
         install_from_catalog=install_from_catalog,
+        finish=install_from_catalog.finish,
     )
 
 
 def get_resource_pack_store(request: Request) -> ResourcePackStore:
-    """Return the :class:`ResourcePackStore` adapter from app state (issue #1176).
+    """Return the :class:`ResourcePackStore` adapter from app state.
 
-    Built by the app factory from the storage config; ``None`` when the storage
-    backend is ``fs`` (no fs adapter exists yet). A missing store is a 503.
+    Built by the app factory from the storage config; ``None`` unless the storage
+    backend is ``object``. A missing store is a 503.
     """
 
     store: ResourcePackStore | None = getattr(
@@ -3256,7 +3280,7 @@ def get_upload_resource_pack(
     request: Request,
     store: Annotated[ResourcePackStore, Depends(get_resource_pack_store)],
 ) -> UploadResourcePack:
-    """Assemble the :class:`UploadResourcePack` use case (issue #1176)."""
+    """Assemble the :class:`UploadResourcePack` use case."""
 
     session_factory = create_session_factory(get_engine(request))
     return UploadResourcePack(
@@ -3267,7 +3291,7 @@ def get_upload_resource_pack(
 
 
 def get_list_resource_packs(request: Request) -> ListResourcePacks:
-    """Assemble the :class:`ListResourcePacks` use case (issue #1176)."""
+    """Assemble the :class:`ListResourcePacks` use case."""
 
     session_factory = create_session_factory(get_engine(request))
     return ListResourcePacks(uow=ServersUnitOfWork(session_factory))
@@ -3277,7 +3301,7 @@ def get_delete_resource_pack(
     request: Request,
     store: Annotated[ResourcePackStore, Depends(get_resource_pack_store)],
 ) -> DeleteResourcePack:
-    """Assemble the :class:`DeleteResourcePack` use case (issue #1176)."""
+    """Assemble the :class:`DeleteResourcePack` use case."""
 
     session_factory = create_session_factory(get_engine(request))
     return DeleteResourcePack(
@@ -3290,7 +3314,7 @@ def get_download_resource_pack(
     request: Request,
     store: Annotated[ResourcePackStore, Depends(get_resource_pack_store)],
 ) -> DownloadResourcePack:
-    """Assemble the :class:`DownloadResourcePack` use case (issue #1176)."""
+    """Assemble the :class:`DownloadResourcePack` use case."""
 
     session_factory = create_session_factory(get_engine(request))
     return DownloadResourcePack(
@@ -3303,7 +3327,7 @@ def get_assign_resource_pack(
     request: Request,
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
 ) -> AssignResourcePack:
-    """Assemble the :class:`AssignResourcePack` use case (issue #1177)."""
+    """Assemble the :class:`AssignResourcePack` use case."""
 
     session_factory = create_session_factory(get_engine(request))
     return AssignResourcePack(
@@ -3318,7 +3342,7 @@ def get_check_updates(
     request: Request,
     catalog: Annotated[CatalogProvider, Depends(get_catalog_provider)],
 ) -> CheckUpdates:
-    """Assemble :class:`CheckUpdates` (plugin:read, issue #1152)."""
+    """Assemble :class:`CheckUpdates` (plugin:read)."""
 
     session_factory = create_session_factory(get_engine(request))
     return CheckUpdates(
@@ -3331,7 +3355,7 @@ def get_check_plugin_update(
     request: Request,
     catalog: Annotated[CatalogProvider, Depends(get_catalog_provider)],
 ) -> CheckPluginUpdate:
-    """Assemble :class:`CheckPluginUpdate` (plugin:read, issue #1152)."""
+    """Assemble :class:`CheckPluginUpdate` (plugin:read)."""
 
     session_factory = create_session_factory(get_engine(request))
     return CheckPluginUpdate(
@@ -3345,8 +3369,9 @@ def get_update_plugin(
     catalog: Annotated[CatalogProvider, Depends(get_catalog_provider)],
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
     cache: Annotated[PluginCacheStore, Depends(get_plugin_cache_store)],
+    restore_backup: Annotated[RestoreBackup, Depends(get_restore_backup)],
 ) -> UpdatePlugin:
-    """Assemble :class:`UpdatePlugin` (plugin:manage, issue #1152)."""
+    """Assemble :class:`UpdatePlugin` (plugin:manage)."""
 
     session_factory = create_session_factory(get_engine(request))
     return UpdatePlugin(
@@ -3356,6 +3381,7 @@ def get_update_plugin(
         cache=cache,
         clock=ServersSystemClock(),
         lifecycle_lock=get_lifecycle_lock(request),
+        finish=restore_backup.finish,
     )
 
 
@@ -3363,7 +3389,7 @@ def get_unassign_resource_pack(
     request: Request,
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
 ) -> UnassignResourcePack:
-    """Assemble the :class:`UnassignResourcePack` use case (issue #1177)."""
+    """Assemble the :class:`UnassignResourcePack` use case."""
 
     session_factory = create_session_factory(get_engine(request))
     return UnassignResourcePack(
@@ -3377,7 +3403,7 @@ def get_list_plugin_dependencies(
     request: Request,
     catalog: Annotated[CatalogProvider, Depends(get_catalog_provider)],
 ) -> ListPluginDependencies:
-    """Assemble :class:`ListPluginDependencies` (plugin:read, issue #1152)."""
+    """Assemble :class:`ListPluginDependencies` (plugin:read)."""
 
     session_factory = create_session_factory(get_engine(request))
     return ListPluginDependencies(
@@ -3387,7 +3413,7 @@ def get_list_plugin_dependencies(
 
 
 def get_get_resource_pack_assignment(request: Request) -> GetResourcePackAssignment:
-    """Assemble the :class:`GetResourcePackAssignment` use case (issue #1177)."""
+    """Assemble the :class:`GetResourcePackAssignment` use case."""
 
     session_factory = create_session_factory(get_engine(request))
     return GetResourcePackAssignment(uow=ServersUnitOfWork(session_factory))
@@ -3399,7 +3425,7 @@ async def require_server_update_in_any_community(
 ) -> User:
     """Dependency: the caller must hold ``server:update`` in at least one community.
 
-    This is the non-standard upload gate for resource packs (issue #1176): not
+    This is the non-standard upload gate for resource packs: not
     community-scoped (resource packs are global) and not per-resource, but
     "exists any community where user has server:update". Platform admins pass
     unconditionally.
@@ -3461,18 +3487,18 @@ def require_permission(
     passes the gate for *any* community — member or not — instead of getting the
     non-member 404. The admin axis does not pierce community isolation in general
     (read/rename stay membership-scoped); the one operation that opts in is
-    community *deletion* (issue #489), so an admin can clean up an orphaned
+    community *deletion*, so an admin can clean up an orphaned
     community no one is left to administer (WEBUI_SPEC.md Section 3). The second
     exception does not use this flag: a community deletion is refused while the
-    community holds a server (issue #3218), so a platform admin lists, stops and
+    community holds a server, so a platform admin lists, stops and
     deletes those servers through the admin routes under
-    ``/admin/communities/{community_id}/servers`` (issue #3275), gated by
+    ``/admin/communities/{community_id}/servers``, gated by
     ``require_platform_admin``. The member server routes keep this flag off, as
     their answers carry the server's configuration; the admin routes answer only
     the id, name and states a stop and a delete need.
 
     Route convention: the community path segment must be named ``community_id``
-    (see ``_dependency`` below); #69+ routes are expected to follow this.
+    (see ``_dependency`` below).
     """
 
     if (resource_type is None) != (resource_id_param is None):
@@ -3551,7 +3577,7 @@ def require_download_access(
 
     A browser cannot put an ``Authorization`` header on a plain navigation, so a
     multi-GB body is fetched from a URL carrying a short-lived ``?grant=``
-    instead (issue #2313). ``resource_from_request`` builds the opaque resource
+    instead. ``resource_from_request`` builds the opaque resource
     string the grant must be bound to, straight off the request, so the *same*
     callable can build it at issuance and at redemption — a binding that cannot
     drift.
@@ -3563,7 +3589,7 @@ def require_download_access(
        a 401 rather than a fall-through: the other two are the browser's fallback
        transports, never an escalation path around a rejected session token.
     2. **``?grant=``** — valid for its short ``download_grant_ttl_seconds`` window.
-    3. **The download cookie** (issue #2373) — tried when the grant is absent or no
+    3. **The download cookie** — tried when the grant is absent or no
        longer verifies, which is exactly the browser's retry of an interrupted
        transfer: it re-requests the original URL, whose grant has expired. A
        successful grant redemption mints that cookie
@@ -3691,8 +3717,8 @@ def path_uuid(request: Request, param: str) -> uuid.UUID:
 
     Lets a ``resource_from_request`` callable bind a grant to canonical id text
     without re-declaring the segments as typed parameters — a second typed
-    declaration makes FastAPI validate and report a malformed id twice (#631).
-    A malformed id still raises the framework's own path 422 (#630).
+    declaration makes FastAPI validate and report a malformed id twice.
+    A malformed id still raises the framework's own path 422.
     """
 
     value = _resource_id_from_path(request, param)
@@ -3701,18 +3727,17 @@ def path_uuid(request: Request, param: str) -> uuid.UUID:
 
 
 class DeferredAuthz(NamedTuple):
-    """A deferred per-resource authorization bundle (issue #1837).
+    """A deferred per-resource authorization bundle.
 
     Some write gates cannot be a fixed-operation :func:`require_permission`
     because the required code depends on the request: the schedule write gate
-    requires ``schedule:manage`` *plus* the permission for the schedule's action
-    (issue #1837) — known only to the use case. So the dependency runs Layer-1
+    requires ``schedule:manage`` *plus* the permission for the schedule's action — known
+    only to the use case. So the dependency runs Layer-1
     membership at the edge and hands the route the authorized :class:`AuthUser`
     plus an ``authorize(code)`` callable bound to the target resource; the use
     case calls it per required code and raises on the first the caller lacks.
-    (The pattern originated with the server PATCH's changed-key branch, issue
-    #458, retired at #1840; the server PATCH still uses the bundle to check the
-    single ``server:update`` code inside the use case.)
+    The server PATCH uses the bundle to check the single ``server:update`` code
+    inside the use case.
     """
 
     auth_user: AuthUser
@@ -3722,7 +3747,7 @@ class DeferredAuthz(NamedTuple):
 def require_deferred_authz(
     *, resource_type: str, resource_id_param: str
 ) -> Callable[..., Awaitable[DeferredAuthz]]:
-    """Build a deferred per-resource authorization dependency (#1837).
+    """Build a deferred per-resource authorization dependency.
 
     Runs the same Layer-1 membership check as :func:`require_permission`
     (non-member -> 404, no existence signal), then returns the
@@ -3778,7 +3803,7 @@ async def require_platform_admin(
 
 # Parses a raw path id the same way FastAPI coerces a ``uuid.UUID`` route param,
 # so a malformed id raises pydantic's ``uuid_parsing`` error rather than a bare
-# ``ValueError`` (issue #630).
+# ``ValueError``.
 _UUID_PATH_ADAPTER: TypeAdapter[uuid.UUID] = TypeAdapter(uuid.UUID)
 
 
@@ -3803,7 +3828,7 @@ def _resource_id_from_path(request: Request, param: str | None) -> uuid.UUID | N
         # A malformed (non-UUID) path id must yield the same 422 FastAPI emits
         # when a ``server_id: uuid.UUID`` route param fails to coerce -- this
         # auth dependency runs first, so without re-raising as a validation
-        # error the bare ValueError would surface as a 500 (issue #630). Stamp
+        # error the bare ValueError would surface as a 500. Stamp
         # the parse error with the ``("path", param)`` loc so the body matches
         # the framework's native path-validation 422.
         errors = [
@@ -3816,8 +3841,8 @@ def _community_id_from_path(request: Request) -> uuid.UUID:
     # Read ``community_id`` from the request path rather than declaring it as a
     # typed parameter on the auth dependency: the route handler already declares
     # it, and a second typed declaration here makes FastAPI validate + report a
-    # malformed id twice in the 422 errors array (issue #631). Reusing the shared
-    # helper keeps the malformed-id -> 422 (reported once) behavior from #630; the
+    # malformed id twice in the 422 errors array. Reusing the shared
+    # helper keeps the malformed-id -> 422 (reported once) behavior; the
     # ``community_id`` segment is always present by route convention, so the
     # ``None`` case (no param) cannot occur here.
     community_id = _resource_id_from_path(request, "community_id")
@@ -3826,14 +3851,14 @@ def _community_id_from_path(request: Request) -> uuid.UUID:
 
 
 def _not_found() -> ProblemException:
-    # Layer-1: non-members get no existence signal (FR-COMM-3, Section 6.4).
+    # Layer-1: non-members get no existence signal (FR-COMM-3, REQUIREMENTS.md 6.4).
     return problem(status.HTTP_404_NOT_FOUND, "not_found")
 
 
 def _forbidden(operation: Permission | None = None) -> ProblemException:
     # ``reason`` stays the stable ``"forbidden"`` code; when the denial is gated
     # on a specific operation, carry its code as the ``permission`` extension
-    # member so the Web UI can name the missing permission in its toast (#425).
+    # member so the Web UI can name the missing permission in its toast.
     # This leaks only which permission a known endpoint requires — static,
     # documented catalog data (WEBUI_SPEC.md 2.2) — not resource existence.
     extensions = {"permission": operation.value} if operation is not None else None

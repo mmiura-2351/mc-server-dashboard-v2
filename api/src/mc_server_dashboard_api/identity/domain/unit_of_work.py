@@ -3,8 +3,6 @@
 A use case opens a unit of work as an async context manager, performs its writes
 through the repositories it exposes, and calls :meth:`commit` to make them
 durable; leaving the block without committing rolls back (DATABASE.md Section 1).
-This is what lets multi-row invariants (e.g. the FR-MEM-3 cascades) be applied
-atomically.
 """
 
 from __future__ import annotations
@@ -27,7 +25,7 @@ class UnitOfWork(abc.ABC):
     users: UserRepository
     refresh_tokens: RefreshTokenRepository
     # Bound on the same transaction, so an account deletion decides ownership
-    # under the lock it holds until its delete commits (#3217).
+    # under the lock it holds until its delete commits.
     ownership: CommunityOwnership
 
     @abc.abstractmethod

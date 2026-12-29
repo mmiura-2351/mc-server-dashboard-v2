@@ -1,16 +1,13 @@
-"""Restore re-applies the platform-managed ``server.properties`` keys (#2621).
+"""Restore re-applies the platform-managed ``server.properties`` keys.
 
-A backup archive carries the working set as it was WHEN THE BACKUP WAS TAKEN, so
-restoring it republishes that file verbatim — including a ``server-port`` the
-server has since been re-ported away from, an ``rcon.port`` the platform no longer
-uses, and a resource-pack pointer the assignment row no longer holds. Nothing
-downstream re-applies the DB's values, so the file and the DB disagree from the
-restore onward and hydrate copies the disagreement forever.
+A backup archive carries the working set as it was WHEN THE BACKUP WAS TAKEN: its
+``server.properties`` may name a ``server-port`` the server has since been re-ported
+away from, an ``rcon.port`` the platform does not use, and a resource-pack pointer the
+assignment row does not hold. A restore that republished the file verbatim would leave
+it disagreeing with the DB.
 
-These run :class:`RestoreBackup` over a REAL archive round trip — a real
-``FsStorage``, the real backup-archive and file-store adapters — rather than a
-synthetic properties file, so the pin covers the publish path the bug actually
-travels.
+Most of these run :class:`RestoreBackup` over a REAL archive round trip: a real
+``FsStorage`` and the real backup-archive and file-store adapters.
 """
 
 from __future__ import annotations
@@ -208,10 +205,10 @@ async def _restored_properties(
     )
 
 
-# The publish -> backup -> restore round trip is a real-filesystem path whose every
-# step fsyncs, which makes it legitimately slow under disk contention (issue
-# #1373). Override the suite-wide cap so disk pressure does not turn a
-# slow-but-correct run into a false failure, while still bounding a genuine hang.
+# The publish -> backup -> restore round trip fsyncs at every step, which makes it
+# legitimately slow under disk contention. Override the suite-wide cap so disk pressure
+# does not turn a slow-but-correct run into a false failure, while still bounding a
+# genuine hang.
 pytestmark = pytest.mark.timeout(300)
 
 
@@ -221,7 +218,7 @@ async def test_restore_republishes_the_db_game_port(tmp_path: Path) -> None:
     )
 
     assert props["server-port"] == "26590"
-    # Everything the platform does NOT own comes back exactly as backed up.
+    # A key the platform does not own comes back as backed up.
     assert props["motd"] == "hi"
 
 
@@ -232,8 +229,8 @@ async def test_restore_re_enforces_the_rcon_keys(tmp_path: Path) -> None:
 
     assert props["enable-rcon"] == "true"
     assert props["rcon.port"] == str(RCON_PORT)
-    # The file is rcon.password's only source of truth (#335), so a restored file
-    # carrying a working credential keeps it.
+    # The file is rcon.password's only source of truth, so a restored file carrying a
+    # working credential keeps it.
     assert props["rcon.password"] == "known-secret"
 
 
@@ -270,9 +267,9 @@ async def test_restore_rewrites_the_pack_keys_from_the_assignment(
 
 
 async def test_restore_preserves_a_non_utf8_line(tmp_path: Path) -> None:
-    # A latin-1 motd is an ordinary server.properties (#2623). Re-applying the
-    # platform keys must round-trip those bytes: a strict decode would turn every
-    # restore of such a backup into a permanent 503, and retrying would not heal it.
+    # A latin-1 motd is an ordinary server.properties. Re-applying the platform keys
+    # must round-trip those bytes: a strict decode would fail every restore of such a
+    # backup, and retrying would not heal it.
     storage = FsStorage(tmp_path, version_retention=10)
     backup_store = StorageBackupStoreAdapter(storage=storage)
     file_store = StorageFileStoreAdapter(storage=storage)
@@ -313,9 +310,8 @@ async def test_restore_preserves_a_non_utf8_line(tmp_path: Path) -> None:
 
 async def test_restore_reports_seed_failure_when_the_rewrite_fails() -> None:
     # The archive published but the properties rewrite did not: the world data is
-    # restored while the DB's port / RCON / pack values are not, so the use case
-    # raises the seed-failure the edge maps to 503 rather than reporting success
-    # over a file that binds a stale port.
+    # restored while the DB's port / RCON / pack values are not in the file, so the use
+    # case raises the seed failure the edge maps to 503 rather than reporting success.
     community_id, server_id = CommunityId(uuid.uuid4()), ServerId(uuid.uuid4())
     servers = FakeServerRepository()
     servers.seed(_server(server_id, community_id))
@@ -339,7 +335,7 @@ async def test_restore_reports_seed_failure_when_the_rewrite_fails() -> None:
 async def test_a_seed_failure_names_the_forced_corrupt_publish() -> None:
     # A forced corrupt backup was already published when the rewrite failed, so
     # the seed failure carries its corrupt count for the edge to audit the
-    # force-restore under its own operation (issue #3269).
+    # force-restore under its own operation.
     community_id, server_id = CommunityId(uuid.uuid4()), ServerId(uuid.uuid4())
     servers = FakeServerRepository()
     servers.seed(_server(server_id, community_id))
@@ -372,10 +368,8 @@ async def test_a_seed_failure_names_the_forced_corrupt_publish() -> None:
 async def test_restore_seeds_properties_when_the_backup_has_none(
     tmp_path: Path,
 ) -> None:
-    # A backup of a working set with no server.properties restores none, and the
-    # worker would then fall back to 25565 -- the very collision this issue is
-    # about, reached with a correct DB row. Seed the platform keys instead, which
-    # is exactly what a create does.
+    # A backup of a working set with no server.properties restores none, so the platform
+    # keys are seeded, as a create does.
     props = await _restored_properties(tmp_path, archive_files={"motd.txt": b"only"})
 
     assert props["server-port"] == "26590"

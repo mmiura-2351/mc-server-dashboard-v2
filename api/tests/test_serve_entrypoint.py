@@ -1,15 +1,13 @@
-"""The server entry point binds from configuration (issue #2585).
+"""The server entry point binds from configuration.
 
-``api/Dockerfile`` used to run ``uvicorn ... --host 0.0.0.0 --port 8000``, which
-made ``server.host`` and ``server.http_port`` — declared, typed and documented
-settings (CONFIGURATION.md Section 5.1) — dead config in the container image, the
-only way this project is deployed. Setting ``MCD_API_SERVER__HTTP_PORT`` produced
-no error, no warning and no effect.
+``server.host`` and ``server.http_port`` are declared, typed and documented settings
+(CONFIGURATION.md Section 5.1). A bind given on the image's command line would make them
+dead config in the container image, the only way this project is deployed: setting
+``MCD_API_SERVER__HTTP_PORT`` would produce no error, no warning and no effect.
 
-These pin the three halves of the fixed shape: the entry point takes the bind
-from the settings, the image's ``CMD`` carries no bind arguments of its own, and
-``compose.yaml`` derives everything container-side from the same key instead of
-restating ``8000``.
+These pin three things: the entry point takes the bind from the settings, the image's
+``CMD`` carries no bind arguments of its own, and ``compose.yaml`` derives everything
+container-side from the same key instead of restating ``8000``.
 """
 
 from __future__ import annotations
@@ -67,12 +65,11 @@ def test_main_hands_uvicorn_a_working_app_factory(
 ) -> None:
     """The bind values and the app must come from ONE settings load.
 
-    ``serve.main`` closes over the settings it took the bind from, so uvicorn
-    builds the app from exactly those values. It is passed as a *factory* on
-    purpose: uvicorn configures logging in ``Config.__init__`` and calls the
-    factory later (``Config.load``), so ``create_app``'s own
-    ``configure_logging`` still lands last — the ordering the ``uvicorn`` CLI
-    form gave. Building the app here and passing the instance would invert it.
+    ``serve.main`` closes over the settings it took the bind from, so uvicorn builds the
+    app from exactly those values. It is passed as a *factory* on purpose: uvicorn
+    configures logging in ``Config.__init__`` and calls the factory later
+    (``Config.load``), so ``create_app``'s own ``configure_logging`` lands last.
+    Building the app here and passing the instance would invert that.
     """
 
     captured = _capture_uvicorn_run(monkeypatch)
@@ -101,12 +98,12 @@ def test_main_defaults_to_the_image_bind(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_a_loopback_peer_cannot_name_its_client_ip_in_x_forwarded_for(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """``auth.proxy.*`` is the only list of trusted proxies (issue #4767).
+    """``auth.proxy.*`` is the only list of trusted proxies.
 
     uvicorn keeps a trust list of its own: unless told otherwise, it replaces
     the peer address with the ``X-Forwarded-For`` hop when the peer is
     ``127.0.0.1`` or ``::1``, before the app sees the request. Under the default
-    ``auth.proxy`` the per-IP login throttle then counted whatever address a
+    ``auth.proxy`` the per-IP login throttle would then count whatever address a
     loopback caller wrote in the header (SECURITY.md Section 4). Served by a
     real uvicorn with the options ``serve.main`` passes.
     """
@@ -151,11 +148,11 @@ def test_a_loopback_peer_cannot_name_its_client_ip_in_x_forwarded_for(
 
 
 def test_a_settings_error_at_startup_prints_no_part_of_a_secret() -> None:
-    """A section-level check names the key and the rule, not the input (#4763).
+    """A section-level check names the key and the rule, not the input.
 
     pydantic prints a failed section check with ``input_value=`` set to the whole
     section, cut to its first 25 and last 24 characters, so the tail of a
-    database password at the end of ``database`` reached the container log. The
+    database password at the end of ``database`` would reach the container log. The
     entry point runs as its own process, as the image runs it, with the URL set
     last: the order of the variables is the order of the section.
     """
@@ -189,7 +186,7 @@ def test_a_settings_error_at_startup_prints_no_part_of_a_secret() -> None:
 
 
 def test_image_entry_command_carries_no_bind_arguments() -> None:
-    """The image's ``CMD`` must not restate the bind (the #2585 defect itself)."""
+    """The image's ``CMD`` must not restate the bind."""
 
     cmd = next(
         line for line in _DOCKERFILE.read_text().splitlines() if line.startswith("CMD ")
@@ -203,8 +200,8 @@ def test_image_entry_command_carries_no_bind_arguments() -> None:
 def _compose_api_service() -> str:
     """The ``api`` service block of the shipped ``compose.yaml``.
 
-    Scoped to that service so a same-named key under another service can never
-    be picked up by a whole-file search (the reason given in issue #2596).
+    Scoped to that service so a same-named key under another service cannot be
+    picked up.
     """
 
     lines = _COMPOSE_FILE.read_text().splitlines(keepends=True)
@@ -223,9 +220,8 @@ def _compose_api_service() -> str:
 def test_compose_forwards_the_server_bind_settings() -> None:
     """Both keys reach the container, defaulted to the image bind.
 
-    Unforwarded is the same failure as hardcoded: the operator sets the
-    documented variable in ``.env`` and nothing happens. Mirrors the metrics
-    listener's own forwarding (issue #2565).
+    Unforwarded is the same failure as hardcoded: the operator sets the documented
+    variable in ``.env`` and nothing happens.
     """
 
     api = _compose_api_service()

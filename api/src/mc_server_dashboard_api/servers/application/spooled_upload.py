@@ -1,4 +1,4 @@
-"""Reading an upload where the request spooled it (issue #3365).
+"""Reading an upload where the request spooled it.
 
 An upload route hands its use case the multipart part as the request spooled it:
 a binary file, which the request owns. The use case reads it from its start a

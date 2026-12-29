@@ -1,4 +1,4 @@
-"""The argon2 canary the gate runs beside the api chain (issue #3748).
+"""The argon2 canary the gate runs beside the api chain.
 
 scripts/argon2_canary.py runs here as the gate runs it, with this venv's
 interpreter and ``-I``, so a check that disagrees, a stop and a lost parent are
@@ -166,9 +166,9 @@ def test_a_parent_gone_before_the_canary_starts_still_stops_it(
 def test_a_process_reaped_while_its_stat_is_read_is_gone(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Reaped between the open and the read of /proc/<pid>/stat, a process
-    # fails the read with ESRCH rather than ENOENT (issue #3955). The pid is
-    # this live process, so only the stubbed read can make it gone.
+    # Reaped between the open and the read of /proc/<pid>/stat, a process fails the read
+    # with ESRCH rather than ENOENT. The pid is this live process, so only the stubbed
+    # read can make it gone.
     def read_text(self: Path) -> str:
         raise ProcessLookupError(3, "No such process")
 

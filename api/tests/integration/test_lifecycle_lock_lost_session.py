@@ -1,4 +1,4 @@
-"""The lifecycle lock notices that its session ended (issue #3927).
+"""The lifecycle lock notices that its session ended.
 
 :class:`PgLifecycleLock` holds a session-level advisory lock on a dedicated
 connection. When that session ends, PostgreSQL releases the lock and another
@@ -268,9 +268,9 @@ async def test_a_release_that_gets_no_answer_in_time_closes_its_connection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # A connection that went silent never answers the unlock, and the end of the
-    # operation must not wait for TCP to give up (issue #3948). The release gives
-    # up and closes the connection, which ends the session and the lock with it,
-    # and is logged like any other failed release.
+    # operation must not wait for TCP to give up. The release gives up and closes the
+    # connection, which ends the session and the lock with it, and is logged like any
+    # other failed release.
     monkeypatch.setattr(lifecycle_lock_mod, "_RELEASE_TIMEOUT_SECONDS", 0.2)
     server_id = ServerId(uuid.uuid4())
     lock = PgLifecycleLock(engine=engine)
@@ -384,9 +384,8 @@ async def test_a_check_that_gets_no_answer_in_time_reports_the_lock_lost(
 async def test_a_check_cancelled_mid_query_stays_a_cancellation_and_frees_the_lock(
     engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # A request whose client goes away is cancelled wherever it waits, the
-    # check's query included. The cancellation must reach the caller as itself,
-    # and the connection the query was cut off on must not keep the lock.
+    # A cancellation can land while the check's query waits. It must reach the caller as
+    # itself, and the connection the query was cut off on must not keep the lock.
     monkeypatch.setattr(
         lifecycle_lock_mod,
         "_HELD_SQL",

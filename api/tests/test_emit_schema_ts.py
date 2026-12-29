@@ -1,4 +1,4 @@
-"""Tests for the emitter that writes the Web UI's ``schema.ts`` (issue #4090)."""
+"""Tests for the emitter that writes the Web UI's ``schema.ts``."""
 
 import json
 from pathlib import Path

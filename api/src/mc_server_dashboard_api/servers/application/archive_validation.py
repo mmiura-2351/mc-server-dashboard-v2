@@ -1,38 +1,29 @@
-"""The pool the upload doors validate archives on, and its admission (issue #3843).
+"""The pool the upload doors validate archives on, and its admission.
 
-Four doors take an uploaded archive, of up to 512 MiB, a server import's 8 GiB
-plus 28 MiB or a backup's 8 GiB plus 8 MiB, and decompress it to judge it before
-anything is stored, written or created: the backup upload
+Four doors take an archive of up to several GiB and decompress it to judge it
+before anything is stored, written or created: the backup upload
 (:class:`~.backups.UploadBackup`), the files upload with ``extract``
 (:class:`~.files.UploadFile`), the server import
-(:class:`~.export_import.ImportServer`, issue #3912) and the creation from a
-modpack (:class:`~.modpack.CreateServerFromModpack`, issue #4987). That work
-is CPU-bound, and the caps do not bound all of it: a crafted archive costs
-minutes near the body cap (issue #3835). On asyncio's shared default
-executor, a few such uploads took every worker, and so starved everything else
-that runs there, every fs Storage call and the storage sweep among them.
+(:class:`~.export_import.ImportServer`) and the creation from a modpack
+(``modpack.py``). That work is CPU-bound and can take minutes for a crafted
+archive near the body cap. On asyncio's shared default executor, a few such
+uploads would take every worker and starve everything else that runs there, every
+fs Storage call and the storage sweep among them.
 
-So the four doors validate on :data:`ARCHIVE_VALIDATION_WORKERS` threads of
-their own, as the password KDF does on its own pool (issue #1696). They admit at
-most :data:`ADMITTED_ARCHIVE_UPLOADS` archive uploads at a time between them
-through one :class:`ArchiveUploadAdmission`: as many as the pool validates at
-once, and as many again waiting for it. Each door reads an upload where the
-request spooled it (issue #3365). The files upload's extract, the server
-import and the modpack decompress an admitted upload's members into a temporary
-file, so that
-also bounds how many of those files there are at once. Both sizes are
-constants, as the KDF pool's and the data-plane transfer limit's are.
+So the doors validate on :data:`ARCHIVE_VALIDATION_WORKERS` threads of their own.
+They admit at most :data:`ADMITTED_ARCHIVE_UPLOADS` archives at a time between
+them through one :class:`ArchiveUploadAdmission`: as many as the pool validates at
+once, and as many again waiting for it. Some of them decompress an archive's
+members into a temporary file, so that also bounds how many of those files there
+are at once.
 
-More zip reads run on this pool. Every read of a plugin jar's manifest parses
-the jar's whole zip directory: the plugin upload's (issue #3912), the catalog
-install's and update's, and the restore's plugin reconcile's (issue #3936). And
-the resource-pack upload validates the pack there (issue #3912). The plugin
-upload and the resource-pack upload admit at most
+Every read of a plugin jar's manifest runs on this pool too, because it parses the
+jar's whole zip directory, and so does the resource-pack upload's validation. The
+plugin upload and the resource-pack upload admit at most
 :data:`ADMITTED_PLUGIN_AND_PACK_UPLOADS` uploads at a time between them, through
-an :class:`ArchiveUploadAdmission` of their own (issue #3917), sized as the
-archive uploads' is. The catalog's and the reconcile's reads take no slot, and
-nothing bounds how many of those queue for a thread, so an admitted upload can
-wait behind them.
+an :class:`ArchiveUploadAdmission` of their own. The catalog's jar reads and the
+backup restore's take no slot, and nothing bounds how many of those queue for a
+thread, so an admitted upload can wait behind them.
 """
 
 from __future__ import annotations
@@ -77,10 +68,10 @@ class ArchiveUploadAdmission:
     """The uploads a set of doors have admitted, at most ``limit`` at once.
 
     An upload past the limit is refused at once with :class:`UploadBusyError`
-    rather than queued, so it holds no memory while it waits. The process has two:
-    one for the four archive doors (``dependencies.get_archive_upload_admission``)
-    and one for the plugin and resource-pack uploads
-    (``dependencies.get_plugin_and_pack_upload_admission``, issue #3917).
+    rather than queued. The process has two: one for the four archive doors
+    (``dependencies.get_archive_upload_admission``) and one for the plugin and
+    resource-pack uploads
+    (``dependencies.get_plugin_and_pack_upload_admission``).
     """
 
     def __init__(self, limit: int = ADMITTED_ARCHIVE_UPLOADS) -> None:

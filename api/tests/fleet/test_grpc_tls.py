@@ -156,7 +156,7 @@ def _ipv6_any_available() -> bool:
 @pytest.mark.skipif(not _ipv6_any_available(), reason="host has no IPv6 to bind")
 async def test_listener_binds_an_ipv6_host() -> None:
     # ``server.host`` accepts an IPv6 literal for the gRPC listener as well as
-    # the HTTP one (CONFIGURATION.md Section 5.1, issue #4764). Unbracketed,
+    # the HTTP one (CONFIGURATION.md Section 5.1). Unbracketed,
     # ``::`` became ``:::0``, which grpc refuses to bind.
     server = _make_server(host="::", insecure=True)
     await server.start()

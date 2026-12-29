@@ -53,7 +53,6 @@ describe("downloadFile", () => {
   beforeEach(() => {
     clicks.length = 0;
     setAccessToken("tok-1");
-    // jsdom has no object-URL plumbing; stub it.
     URL.createObjectURL = vi.fn(() => "blob:fake");
     URL.revokeObjectURL = vi.fn();
     // Capture the synthesised anchor click instead of navigating.
@@ -199,8 +198,8 @@ describe("downloadFile", () => {
       expect(clicks).toHaveLength(0);
     });
 
-    // A 401 belongs to the session the download was sent under; the refresh
-    // and the retry must not act for a session that replaced it (#3224).
+    // A 401 belongs to the session the download was sent under; the refresh and
+    // the retry must not act for a session that replaced it.
     it("hands the refresher the epoch the download was sent in", async () => {
       let respond: (r: Response) => void = () => {};
       vi.stubGlobal(

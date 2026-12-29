@@ -1,9 +1,10 @@
 """Integration tests for RegisterUser uniqueness against real PostgreSQL.
 
-Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
-skipped otherwise so the unit suite stays fast and hermetic (TESTING.md
-Section 5). This is the one place the DB unique constraints — and their
-translation to domain errors on the race path — are exercised end-to-end.
+Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service); skipped
+otherwise so the unit suite stays fast and hermetic (TESTING.md Section 5). These tests
+exercise the DB unique constraints and their translation to domain errors on the race
+path, the bootstrap admin grant and the per-IP registration cap under concurrent
+registrations, and a login against the stored hash.
 """
 
 from __future__ import annotations
@@ -177,8 +178,8 @@ async def test_registers_and_persists(engine: AsyncEngine) -> None:
 async def test_first_user_becomes_platform_admin_then_subsequent_does_not(
     engine: AsyncEngine,
 ) -> None:
-    # On a fresh database the first registered user is the bootstrap platform
-    # admin (#909); every later registration defaults to a non-admin account.
+    # On a fresh database the first registered user is the bootstrap platform admin;
+    # every later registration defaults to a non-admin account.
     register = _register(engine)
     first = await register(
         username="alice", email="alice@example.com", password=_VALID_PASSWORD
@@ -193,10 +194,9 @@ async def test_first_user_becomes_platform_admin_then_subsequent_does_not(
 async def test_concurrent_first_registrations_produce_exactly_one_admin(
     engine: AsyncEngine,
 ) -> None:
-    # The heart of #909: two simultaneous first registrations against the fresh DB
-    # must serialize on the bootstrap advisory lock so EXACTLY ONE wins the
-    # auto-grant. Without the lock both would read a user count of 0 and both
-    # self-grant platform admin.
+    # Two simultaneous first registrations against the fresh DB must serialize on the
+    # bootstrap advisory lock so EXACTLY ONE wins the auto-grant. Without the lock both
+    # would read a user count of 0 and both self-grant platform admin.
     async def make(username: str) -> User:
         # A fresh RegisterUser == a fresh UnitOfWork/session/transaction per racer,
         # matching how two concurrent requests run (each gets its own session from
@@ -222,9 +222,8 @@ async def test_concurrent_first_registrations_produce_exactly_one_admin(
 async def test_concurrent_registrations_from_one_ip_stop_at_the_cap(
     engine: AsyncEngine,
 ) -> None:
-    # Issue #4534: registrations from one IP that all arrive before any is
-    # recorded. The per-IP cap bounds how many go through; the rest are
-    # throttled.
+    # Registrations from one IP that all arrive before any is recorded. The per-IP cap
+    # bounds how many go through; the rest are throttled.
     factory = create_session_factory(engine)
     registration = RegistrationConfig(
         open=True,
@@ -258,8 +257,8 @@ async def test_concurrent_registrations_from_one_ip_stop_at_the_cap(
 
 
 async def test_admin_created_account_can_log_in(engine: AsyncEngine) -> None:
-    # The whole point of the admin creation surface (issue #368): an account it
-    # provisions is a real account the holder can authenticate with.
+    # The whole point of the admin creation surface: an account it provisions is a real
+    # account the holder can authenticate with.
     created = await _admin_create(engine)(
         username="bob", email="bob@example.com", password=_VALID_PASSWORD
     )
@@ -271,11 +270,10 @@ async def test_admin_created_account_can_log_in(engine: AsyncEngine) -> None:
 async def test_a_refused_login_reports_the_hash_read_back_from_the_database(
     engine: AsyncEngine,
 ) -> None:
-    # The report an intermittent correct-password refusal fails with (#3748)
-    # probes the stored hash read back from the database, and says whether it
-    # still equals the one the test produced. The test's copy differs here, so
-    # only the read-back can put the stored one in the report; a wrong password
-    # stands in for the refusal.
+    # The report an intermittent correct-password refusal fails with probes the stored
+    # hash read back from the database, and says whether it still equals the one the
+    # test produced. The test's copy differs here, so only the read-back can put the
+    # stored one in the report; a wrong password stands in for the refusal.
     created = await _admin_create(engine)(
         username="bob", email="bob@example.com", password=_VALID_PASSWORD
     )

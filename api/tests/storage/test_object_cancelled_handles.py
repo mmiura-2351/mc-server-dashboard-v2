@@ -1,4 +1,4 @@
-"""What a cancelled object-store archive or spool read/write leaves behind (#3602).
+"""What a cancelled object-store archive or spool read/write leaves behind.
 
 Cancelling a caller does not stop the executor thread running its open, read or
 write. So a handle a cancelled open goes on to return must be closed explicitly
@@ -38,7 +38,7 @@ from mc_server_dashboard_api.storage.adapters.object_store import (
 from mc_server_dashboard_api.storage.domain.errors import ArchiveTooLargeError
 from tests.storage.helpers import tar_bytes
 
-# The walks open their tar with ``tarfile.TarFile`` itself (issue #3931).
+# The walks open their tar with ``tarfile.TarFile`` itself.
 _REAL_TARFILE = tarfile.TarFile
 
 
@@ -82,7 +82,7 @@ class _Held:
 @pytest.fixture
 async def held() -> AsyncIterator[_Held]:
     # Async, so the hold is released before the loop's executor shutdown waits on
-    # the parked thread (issue #3600).
+    # the parked thread.
     holding = _Held()
     yield holding
     holding.resume.set()
@@ -137,7 +137,7 @@ def _patch_backup_writer(
     """Track the gzip stream the backup writer's spool is open through.
 
     The writer's handle is a ``_CappedTarGz``, whose close closes that stream
-    and, after a failure, leaves its tar unfinished (issue #3859). ``pause`` is
+    and, after a failure, leaves its tar unfinished. ``pause`` is
     ``"open"`` or a method of its tar the writer runs as a job.
     """
 
@@ -264,7 +264,7 @@ _JOBS: list[tuple[str, str]] = [
     ("archive_file_member_streams", "member_read"),
     ("file_parts", "read"),
     ("write_backup_targz", "addheader"),
-    # The end-of-archive marker, written once every member is in (issue #3859).
+    # The end-of-archive marker, written once every member is in.
     ("write_backup_targz", "close"),
 ]
 
@@ -321,7 +321,7 @@ async def test_a_member_whose_header_fails_leaves_no_object_response_open(
     failure: str, held: _Held, spool: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Closing a body generator that never started skips its ``finally``, so a
-    # response opened before its member's header failed was left open (#4816).
+    # response opened before its member's header failed would be left open.
     client = _BodiesClient()
     now = dt.datetime.now(dt.UTC)
     objs = [

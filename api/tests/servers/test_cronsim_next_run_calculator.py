@@ -1,4 +1,4 @@
-"""Unit tests for the cronsim-backed ``NextRunCalculator`` adapter (issue #1835).
+"""Unit tests for the cronsim-backed ``NextRunCalculator`` adapter.
 
 Pure computation (no I/O), so it unit-tests directly: 5-field validation, the
 strictly-after contract, timezone-local evaluation, and the DST transitions the
@@ -61,7 +61,7 @@ def test_validate_rejects_expression_with_no_occurrence(
     calculator: NextRunCalculator,
 ) -> None:
     # Day 1 or 31 of February that is also its fifth Monday: the expression
-    # parses, but cronsim finds no occurrence (issue #4807).
+    # parses, but cronsim finds no occurrence.
     with pytest.raises(InvalidCronExpressionError):
         calculator.validate("0 0 */30 2 1#5", "UTC", _NOW)
 
@@ -80,7 +80,7 @@ def test_validate_rejects_expression_that_only_matches_a_skipped_hour(
     calculator: NextRunCalculator, expr: str, tz: str
 ) -> None:
     # A minute field starting with ``*`` matches local times as they occur,
-    # so the expression never fires in that zone (issue #4807).
+    # so the expression never fires in that zone.
     with pytest.raises(InvalidCronExpressionError):
         calculator.validate(expr, tz, _NOW)
 
@@ -148,12 +148,11 @@ def test_fall_back_repeated_hour_fires_once(calculator: NextRunCalculator) -> No
 def test_fall_back_after_inside_repeated_hour_stays_strictly_after(
     calculator: NextRunCalculator,
 ) -> None:
-    # ``after`` = 01:00 UTC = 02:00 CET — the *second* (fold=1) pass of the
-    # repeated hour. cronsim's Debian fixup computes the day's occurrence on
-    # the first (fold=0) pass, 02:30 CEST = 00:30 UTC, which lies BEFORE
-    # ``after``; returning it would hand the runner (#1838) a past next_run_at
-    # and cause repeated immediate re-fires. The adapter must skip past it to
-    # the next day's occurrence.
+    # ``after`` = 01:00 UTC = 02:00 CET -- the *second* (fold=1) pass of the repeated
+    # hour. cronsim's Debian fixup computes the day's occurrence on the first (fold=0)
+    # pass, 02:30 CEST = 00:30 UTC, which lies BEFORE ``after``; returning it would hand
+    # the runner a past next_run_at. The adapter must skip past it to the next day's
+    # occurrence.
     after = dt.datetime(2026, 10, 25, 1, 0, tzinfo=_UTC)
     occurrence = calculator.next_after("30 2 * * *", "Europe/Berlin", after)
     assert occurrence > after

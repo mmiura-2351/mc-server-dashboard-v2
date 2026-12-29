@@ -14,7 +14,13 @@ import { ApiError, api } from "../api/client.ts";
 import { MAX_NAME_LENGTH, nameFits } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
+import { ActionButton } from "../components/ActionControl.tsx";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
+import {
+  FieldError,
+  type FormError,
+  fieldErrorProps,
+} from "../components/FieldError.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { ResizableTable } from "../components/ResizableColumns.tsx";
 import { useToast } from "../components/Toast.tsx";
@@ -31,22 +37,17 @@ import {
   normalizeState,
   statePill,
 } from "./serverState.ts";
-import { useOffsetParam } from "./urlState.ts";
+import { useLastPageWithRows, useOffsetParam } from "./urlState.ts";
 import { transitionalState } from "./useLifecycleMutation.ts";
 
-// Platform admin Communities page (WEBUI_SPEC.md 6.12): list ALL communities and
-// provision new ones (name + initial owner). The listing reads the platform-axis
-// endpoint GET /admin/communities (#489) — admin sees every community with its
-// member/server counts, regardless of membership — paginated like
-// GET /admin/users.
-// Provision (and delete) invalidate both this admin list and the membership-
-// scoped ["communities"] query the community switcher reuses.
+// Platform admin Communities page (WEBUI_SPEC.md 6.12): list ALL communities,
+// member or not, and provision and delete them.
 //
 // A community that still has servers cannot be deleted (409
-// community_has_servers, #3218), so its Delete is held and it offers its
-// servers instead (#3275): the admin routes under
-// /admin/communities/{cid}/servers list them with their name and state only,
-// and stop or delete one, member or not (SECURITY.md Section 7).
+// community_has_servers), so its Delete is held and it offers its servers
+// instead: the admin routes under /admin/communities/{cid}/servers list them,
+// with none of a server's content, and stop or delete one, member or not
+// (SECURITY.md Section 7).
 
 type AdminCommunityResponse = components["schemas"]["AdminCommunityResponse"];
 type AdminServerResponse = components["schemas"]["AdminServerResponse"];
@@ -67,7 +68,7 @@ export function AdminCommunitiesPage() {
   const queryClient = useQueryClient();
   const { showToast } = useToast();
   const [provisionOpen, setProvisionOpen] = useState(false);
-  // Page offset lives in `?offset=N` (#514) so Back restores the prior page.
+  // Page offset lives in `?offset=N` so Back restores the prior page.
   const [offset, setOffset] = useOffsetParam();
   const [deleteTarget, setDeleteTarget] =
     useState<AdminCommunityResponse | null>(null);
@@ -79,6 +80,7 @@ export function AdminCommunitiesPage() {
     queryFn: ({ signal }) => api.get(communitiesUrl(offset), { signal }),
     placeholderData: keepPreviousData,
   });
+  useLastPageWithRows(communities, PAGE_SIZE, [offset, setOffset]);
   const communitiesState = classifyQueryResult(communities);
 
   const invalidate = () => {
@@ -103,10 +105,9 @@ export function AdminCommunitiesPage() {
         invalidate();
         return;
       }
-      // 409 community_has_servers: the API never deletes a community that still
-      // holds servers (#3218), so say what has to happen first. Delete is held
-      // while the listed count is above zero; this is a count read before a
-      // server was created.
+      // The API never deletes a community that still holds servers. Delete is
+      // held while the listed count is above zero, so this is a count read
+      // before a server was created.
       showToast(
         t(
           reason === "community_has_servers"
@@ -155,9 +156,8 @@ export function AdminCommunitiesPage() {
         <p className="sub" role="status">
           {t("admin.communities.loading")}
         </p>
-      ) : /* Error only when there is nothing to show (initial load failed).
-           A failed background refetch retains `data`, so the cached page
-           keeps rendering through transient API blips (#1805). */
+      ) : /* Error only when there is nothing to show: a failed background
+           refetch keeps `data`, so the cached page keeps rendering. */
       communitiesState.kind === "error" ? (
         <p className="field-error" role="alert">
           {t("admin.communities.loadError")}
@@ -172,14 +172,14 @@ export function AdminCommunitiesPage() {
       )}
 
       <div className="users-paging">
-        <button
+        <ActionButton
           type="button"
           className="btn sm ghost"
           disabled={offset === 0 || communities.isFetching}
           onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
         >
           {t("admin.communities.prev")}
-        </button>
+        </ActionButton>
         <span className="sub">
           {t("admin.communities.range", {
             from: rangeFrom,
@@ -187,25 +187,25 @@ export function AdminCommunitiesPage() {
             total,
           })}
         </span>
-        <button
+        <ActionButton
           type="button"
           className="btn sm ghost"
           disabled={!hasNext || communities.isFetching}
           onClick={() => setOffset(offset + PAGE_SIZE)}
         >
           {t("admin.communities.next")}
-        </button>
+        </ActionButton>
       </div>
 
-      <ProvisionDialog
-        open={provisionOpen}
-        onClose={() => setProvisionOpen(false)}
-        onProvisioned={() => {
-          setProvisionOpen(false);
-          showToast(t("admin.communities.provisioned"), "success");
-          invalidate();
-        }}
-      />
+      {provisionOpen && (
+        <ProvisionDialog
+          onClose={() => setProvisionOpen(false)}
+          onProvisioned={() => {
+            showToast(t("admin.communities.provisioned"), "success");
+            invalidate();
+          }}
+        />
+      )}
 
       <ConfirmDialog
         open={deleteTarget !== null}
@@ -273,7 +273,7 @@ function CommunityTable({
                     {t("admin.communities.servers")}
                   </button>
                 )}
-                <button
+                <ActionButton
                   type="button"
                   className="btn sm danger"
                   disabled={pending || c.server_count > 0}
@@ -283,7 +283,7 @@ function CommunityTable({
                   onClick={() => onDelete(c)}
                 >
                   {t("admin.communities.delete")}
-                </button>
+                </ActionButton>
                 {c.server_count > 0 && (
                   <div className="field-hint" id={deleteHeldId(c.id)}>
                     {t("admin.communities.deleteNeedsEmpty")}
@@ -302,10 +302,10 @@ function deleteHeldId(communityId: string): string {
   return `admin-community-delete-held-${communityId}`;
 }
 
-// The servers of one community, for a platform admin who need not be a member
-// (#3275): name and state only, with Stop and Delete offered where the member
-// controls offer them. No live stream: the community stream is
-// membership-scoped, so each stop and delete refetches instead.
+// The servers of one community, for a platform admin who need not be a member:
+// Stop and Delete are offered where the member controls offer them. No live
+// stream: the community stream is membership-scoped, so each action refetches
+// instead.
 function CommunityServersDialog({
   community,
   onClose,
@@ -429,8 +429,8 @@ function CommunityServersDialog({
 }
 
 // The members' stop messages, except the one that sends the reader to the
-// server's page, which a non-member admin cannot open (#4282). The refusal
-// words a held server's stop apart, as on the member pages (#4344).
+// server's page, which a non-member admin cannot open. The refusal words a held
+// server's stop apart, as on the member pages.
 function adminStopErrorMessage(
   error: unknown,
   refusal: FinalSnapshotRefusal | null,
@@ -484,8 +484,8 @@ function AdminServerRow({
       }),
   });
 
-  // The hold of a server whose world a host found damaged (#3204), cleared
-  // once the world is recovered (STORAGE.md Section 4.7).
+  // The hold of a server whose world a host found damaged, cleared once the
+  // world is recovered (STORAGE.md Section 4.7).
   const clearTorn = useMutation({
     mutationFn: () =>
       api.post(
@@ -515,7 +515,7 @@ function AdminServerRow({
   // held wherever it refuses, with the reason, as on the server's own danger
   // zone: a stop holds its Worker until the final snapshot settles (409
   // server_assigned), and a running intent no Worker has taken is not at rest
-  // (409 server_not_stopped, #4428).
+  // (409 server_not_stopped).
   const deleteHeld =
     atRestWriteRefusal(state, server.desired_state, server.worker_assigned) !==
     null;
@@ -536,15 +536,15 @@ function AdminServerRow({
         )}
       </td>
       <td className="row-actions">
-        <button
+        <ActionButton
           type="button"
           className="btn sm"
           disabled={stop.isPending || !stopApplies}
           onClick={() => stop.mutate()}
         >
           {t("dashboard.stop")}
-        </button>
-        <button
+        </ActionButton>
+        <ActionButton
           type="button"
           className="btn sm danger"
           disabled={deletePending || stop.isPending || deleteHeld}
@@ -552,16 +552,16 @@ function AdminServerRow({
           onClick={() => onDelete(server)}
         >
           {t("serverDetail.delete")}
-        </button>
+        </ActionButton>
         {tornWorker !== null && (
-          <button
+          <ActionButton
             type="button"
             className="btn sm"
             disabled={clearTorn.isPending}
             onClick={() => clearTorn.mutate()}
           >
             {t("admin.communities.tornClear")}
-          </button>
+          </ActionButton>
         )}
         {deleteHeld && (
           <div className="field-hint" id={deleteHeldReasonId}>
@@ -577,106 +577,108 @@ function AdminServerRow({
   );
 }
 
-// Map a provision rejection to a specific inline message. The provision
-// endpoint returns 409 name_taken, 422 invalid_name, 422 owner_not_found and
-// 422 invalid_owner_user_id (communities.py). The owner picker only ever sends a
-// known id, so invalid_owner_user_id falls through to the generic message.
-function provisionErrorMessage(error: unknown): string {
+// Map a provision rejection to its inline message (communities.py). The owner
+// picker only ever sends a known id, so invalid_owner_user_id falls through to
+// the generic message.
+function provisionError(error: unknown): FormError<"name" | "owner"> {
   if (error instanceof ApiError) {
     if (error.reason === "name_taken") {
-      return t("admin.communities.errNameTaken");
+      return { message: t("admin.communities.errNameTaken"), fields: ["name"] };
     }
     if (error.reason === "invalid_name") {
-      return t("admin.communities.errInvalidName");
+      return {
+        message: t("admin.communities.errInvalidName"),
+        fields: ["name"],
+      };
     }
     if (error.reason === "owner_not_found") {
-      return t("admin.communities.errOwnerNotFound");
+      return {
+        message: t("admin.communities.errOwnerNotFound"),
+        fields: ["owner"],
+      };
     }
   }
-  return t("admin.communities.errGeneric");
+  return { message: t("admin.communities.errGeneric"), fields: [] };
 }
 
+// Mounted for one opening: its state starts empty, and an answer that comes after
+// it is closed leaves the dialog opened next alone.
 function ProvisionDialog({
-  open,
   onClose,
   onProvisioned,
 }: {
-  open: boolean;
   onClose: () => void;
+  /** The community was created, whether or not this dialog is still open. */
   onProvisioned: () => void;
 }) {
   const [name, setName] = useState("");
   const [ownerId, setOwnerId] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<FormError<"name" | "owner"> | null>(null);
+  const errorId = useId();
 
-  // Owner picker source: GET /admin/users is the only listing endpoint
-  // (admin-only, paginated; max limit=100, default 50 — admin_users.py). The
-  // provision API takes a user UUID, so the picker shows username/email and
-  // submits the selected user's id. Request the max page so deployments with
-  // >50 accounts are not silently truncated; when total exceeds it we surface a
-  // hint below. Only fetched while open.
+  // The provision API takes a user UUID, so the picker shows username/email and
+  // submits the id. It requests one page of the most the API serves at once
+  // (admin_users.py); when more accounts exist, a hint below says so.
   const users = useQuery({
     queryKey: ["users"],
     queryFn: ({ signal }) =>
       api.get("/api/admin/users?limit=100&offset=0" as "/api/admin/users", {
         signal,
       }),
-    enabled: open,
   });
-
-  const close = () => {
-    setName("");
-    setOwnerId("");
-    setError(null);
-    onClose();
-  };
 
   const provision = useMutation({
     mutationFn: (body: { name: string; owner_user_id: string }) =>
       api.post("/api/communities", { body: JSON.stringify(body) }),
-    onSuccess: () => {
-      setName("");
-      setOwnerId("");
-      setError(null);
-      onProvisioned();
-    },
+    onSuccess: onProvisioned,
     onError: (err) => {
-      setError(provisionErrorMessage(err));
+      setError(provisionError(err));
     },
   });
 
   const submit = () => {
     const trimmed = name.trim();
     if (trimmed.length === 0) {
-      setError(t("admin.communities.errNameRequired"));
+      setError({
+        message: t("admin.communities.errNameRequired"),
+        fields: ["name"],
+      });
       return;
     }
     if (!nameFits(trimmed)) {
-      setError(t("common.nameTooLong", { max: MAX_NAME_LENGTH }));
+      setError({
+        message: t("common.nameTooLong", { max: MAX_NAME_LENGTH }),
+        fields: ["name"],
+      });
       return;
     }
     if (ownerId.length === 0) {
-      setError(t("admin.communities.errOwnerRequired"));
+      setError({
+        message: t("admin.communities.errOwnerRequired"),
+        fields: ["owner"],
+      });
       return;
     }
     setError(null);
-    provision.mutate({ name: trimmed, owner_user_id: ownerId });
+    provision.mutate(
+      { name: trimmed, owner_user_id: ownerId },
+      // Called only while this dialog is open.
+      { onSuccess: onClose },
+    );
   };
 
   const userList: AdminUserResponse[] = users.data?.users ?? [];
-  // The API caps the page at 100; if more accounts exist, the owner picker is
-  // incomplete — say so rather than silently omitting the later users (#476).
   const userTotal = users.data?.total ?? 0;
   const usersTruncated = userTotal > userList.length;
 
   return (
     <Modal
-      open={open}
+      open
       title={t("admin.communities.dialogTitle")}
-      onClose={close}
+      onClose={onClose}
       footer={
         <>
-          <button type="button" className="btn ghost" onClick={close}>
+          <button type="button" className="btn ghost" onClick={onClose}>
             {t("common.cancel")}
           </button>
           <button
@@ -694,6 +696,8 @@ function ProvisionDialog({
         {t("admin.communities.nameLabel")}
         <input
           type="text"
+          aria-required
+          {...fieldErrorProps(error?.fields.includes("name") && errorId)}
           value={name}
           placeholder={t("admin.communities.namePlaceholder")}
           onChange={(e) => setName(e.target.value)}
@@ -702,6 +706,8 @@ function ProvisionDialog({
       <label className="field">
         {t("admin.communities.ownerLabel")}
         <select
+          aria-required
+          {...fieldErrorProps(error?.fields.includes("owner") && errorId)}
           value={ownerId}
           disabled={users.isPending || users.isError}
           onChange={(e) => setOwnerId(e.target.value)}
@@ -728,7 +734,7 @@ function ProvisionDialog({
           {t("admin.communities.usersLoadError")}
         </span>
       )}
-      {error !== null && <span className="field-error">{error}</span>}
+      {error !== null && <FieldError id={errorId}>{error.message}</FieldError>}
     </Modal>
   );
 }

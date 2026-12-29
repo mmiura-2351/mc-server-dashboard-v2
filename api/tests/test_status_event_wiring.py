@@ -1,22 +1,18 @@
 """Early warning: the composition root wires observed-state writers to the bus.
 
-Every ``observed_state`` write stages its status event in the servers
-repository, and the unit of work publishes it after the commit -- on the bus it
-was built with (issue #3212); so does every ``desired_state`` change (issue
-#3428), and every server's creation and deletion its server-set event (issue
-#3308). The guarantee is enforced at runtime: a unit of
-work built without the bus refuses to commit such a write
-(``StatusEventsNotWiredError``, pinned in
+Every ``observed_state`` write stages its status event in the servers repository, and
+the unit of work publishes it after the commit, on the bus it was built with; so does
+every ``desired_state`` change, and every server's creation and deletion its server-set
+event. The guarantee is enforced at runtime: a unit of work built without the bus
+refuses to commit such a write (``StatusEventsNotWiredError``, pinned in
 ``tests/integration/test_observed_state_status_events.py``).
 
-This scan adds only what that check cannot give: the composition root's
-constructions (``app.py``'s lifespan closures above all) are never committed
-through by a test, so an unwired one there would first fail in a running API,
-on the first convergence write. The scan reports it at test time instead. It is
-syntactic and deliberately modest -- the ``uow=`` argument of the known writers
+This scan adds only what that check cannot give: an unwired construction in the
+composition root (``app.py``'s lifespan closures above all) would first fail in a
+running API, on its first such write. The scan reports it at test time instead. It is
+syntactic and deliberately modest: the ``uow=`` argument of the known writers
 must be a unit-of-work construction with a second argument that is not a
-literal ``None`` -- so it is a convenience over the runtime check, not a
-substitute for it: an alias, or a writer missing from ``_WRITERS``, escapes it
+literal ``None``. An alias, or a writer missing from ``_WRITERS``, escapes it
 and is caught at runtime.
 """
 
@@ -28,10 +24,8 @@ from pathlib import Path
 _SRC = Path(__file__).resolve().parent.parent / "src" / "mc_server_dashboard_api"
 
 # The use cases that write ``observed_state`` or ``desired_state`` through their
-# unit of work (the latter since issue #3428; the reconciler's own since #4130),
-# add or delete a server (issue #3308), write its backup retention policy
-# (issue #4169), write a backup schedule (issue #4167), or mark a working set
-# torn or clear that mark (issue #3204).
+# unit of work, add or delete a server, write its backup retention policy, write a
+# backup schedule, or mark a working set torn or clear that mark.
 _WRITERS = {
     "StartServer",
     "StopServer",
@@ -92,7 +86,7 @@ def test_observed_state_writers_get_a_unit_of_work_wired_to_the_bus() -> None:
 
 
 def test_the_scan_sees_the_constructions_it_guards() -> None:
-    """The guard is not vacuous: the composition root's constructions are found."""
+    """The guard is not vacuous."""
 
     found = {
         node.func.id

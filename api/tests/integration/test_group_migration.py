@@ -1,11 +1,10 @@
-"""Owner permission backfill for the 0012 player-group migration (issue #276).
+"""Owner permission backfill for the 0012 player-group migration.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
 skipped otherwise (TESTING.md Section 5). Asserts that the upgrade backfills the
-two new permission codes onto an existing preset Owner role (seeded at
+two group permission codes onto an existing preset Owner role (seeded at
 0011_user_active, missing the codes) while leaving a non-preset and a non-Owner
-preset role untouched; downgrade strips them again (mirrors 0008's audit:read
-backfill test).
+preset role untouched; downgrade strips them again.
 """
 
 from __future__ import annotations
@@ -28,7 +27,7 @@ pytestmark = pytest.mark.skipif(
 
 _NOW = dt.datetime(2026, 6, 5, 12, 0, tzinfo=dt.timezone.utc)
 _NEW_PERMISSIONS = ("group:read", "group:manage")
-# An old-style Owner permission set without the new group codes.
+# An old-style Owner permission set without the group codes.
 _OLD_OWNER_PERMS = ["server:create", "server:read", "community:read"]
 
 
@@ -107,7 +106,6 @@ async def test_backfill_adds_group_codes_to_preset_owner_only() -> None:
         for permission in _NEW_PERMISSIONS:
             assert owner_perms.count(permission) == 1
 
-        # Downgrade strips the codes from the preset Owner role again.
         await downgrade_to("0011_user_active", _DB_URL)
         async with engine.connect() as conn:
             owner_perms = await _perms(conn, ids["owner"])

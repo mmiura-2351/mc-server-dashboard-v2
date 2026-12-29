@@ -1,11 +1,11 @@
-"""An S3 stub whose calls can be answered with a store outage (issue #3233).
+"""An S3 stub whose calls can be answered with a store outage.
 
 Wraps :func:`fake_s3_factory` so a test can pick, per call, where the store stops
 answering — by operation name and by the key the call addresses — and so drive
 the production adapters through an outage at an exact step of a multi-call
 operation. The injected failure is, by default, the type the real object client
 raises for a backend 5xx; a test that sets ``Faults.error`` to
-``ObjectStoreUnreachableError`` gets its transport failure instead (issue #3871).
+``ObjectStoreUnreachableError`` gets its transport failure instead.
 """
 
 from __future__ import annotations
@@ -26,6 +26,13 @@ from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
 Fault = Callable[[str, str], bool]
 
 
+def deletes_a_file(op: str, key: str) -> bool:
+    """The delete of a stored object, and not of the empty folder the adapter puts at a
+    new file's path and removes again before it stores the file."""
+
+    return op == "delete_object" and not key.endswith("/")
+
+
 class Faults:
     """The outage switch: a predicate over each S3 call the adapter makes."""
 
@@ -33,10 +40,10 @@ class Faults:
         self.when: Fault = lambda op, key: False
         # What a failed call raises: by default the object client's type for a
         # store that answered with a fault of its own. A test sets another to
-        # model a store that gave no answer, or a cancelled call (issue #3871).
+        # model a store that gave no answer, or a cancelled call.
         self.error: type[BaseException] = ObjectStoreUnavailableError
         # The calls the store APPLIES and then answers with an outage: a write
-        # whose response was lost after it landed (issue #3564).
+        # whose response was lost after it landed.
         self.lose_response: Fault = lambda op, key: False
         # Clients currently inside their ``async with``: what a stream that was
         # opened and not yet closed is still holding. Counted down only once the
@@ -48,7 +55,7 @@ class Faults:
         self.stall_body: Callable[[str], bool] = lambda key: False
         self.stalled = asyncio.Event()
         # Set: every client exit from then on waits for ``exits_released``, a
-        # release that does not complete on its own (issue #3318). A waiting exit
+        # release that does not complete on its own. A waiting exit
         # that is abandoned is never counted down.
         self.exits_hang = False
         self.exits_released = asyncio.Event()
@@ -91,7 +98,7 @@ async def _stalling(
 ) -> AsyncIterator[bytes]:
     """Deliver ``body``'s first chunk, then leave the next read pending forever.
 
-    Closing this stream closes ``body``, as closing a real body does (#3671).
+    Closing this stream closes ``body``, as closing a real body does.
     """
 
     async with aclosing(body):
@@ -106,7 +113,7 @@ class _FaultyContext(AbstractAsyncContextManager[S3Client]):
     Releasing a real S3 client is asynchronous. The exit here yields to the event
     loop once before it counts the client as released, so cleanup that is
     cancelled partway — an exit running inside an already-cancelled scope — is
-    visible as a client that never got counted down (issue #3234).
+    visible as a client that never got counted down.
     """
 
     def __init__(

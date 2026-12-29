@@ -422,8 +422,8 @@ func TestListenerPreAuthCapEnforcedAndReleased(t *testing.T) {
 		t.Fatal("validator was never entered")
 	}
 
-	// Second dial-out from the same IP: over the cap, closed silently before
-	// any handshake processing.
+	// Second dial-out from the same IP: over the cap, closed silently after
+	// its QUIC/TLS handshake and before any TunnelHello processing.
 	conn2 := dialQUIC(ctx, t, ln.Addr().String())
 	select {
 	case <-conn2.Context().Done():

@@ -1,4 +1,4 @@
-"""Use-case tests for :class:`ListAllCommunities` (issue #489).
+"""Use-case tests for :class:`ListAllCommunities`.
 
 The platform-admin listing is membership-independent: it returns *every*
 community with its member/server counts, paginated and ordered newest-first.
@@ -54,7 +54,6 @@ async def test_lists_every_community_with_counts() -> None:
     page = await ListAllCommunities(uow=uow)(limit=50, offset=0)
 
     assert page.total == 2
-    # Newest first.
     assert [c.name.value for c in page.communities] == ["newer", "older"]
     assert page.communities[0].member_count == 4
     assert page.communities[0].server_count == 2

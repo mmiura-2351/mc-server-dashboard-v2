@@ -13,8 +13,7 @@ import (
 
 // This file is the working-set hand-over: before the driver creates a container
 // it makes the run-as user the owner of the server's bind-mounted working set,
-// so a server that no longer runs as root can write its world, logs and config
-// (issue #2600).
+// so a server that does not run as root can write its world, logs and config.
 //
 // The tree is written by code the operator does not control, and under the
 // shipped topology the Worker walking it is root. Two things keep that from
@@ -33,7 +32,7 @@ import (
 // name, because re-owning acts on the inode and another name of it may be
 // outside the tree. Such a file is handed over only once every one of its names
 // has been found inside, while the Worker's own writers are kept from moving a
-// name (handOverLinked, issues #3338 and #3371).
+// name (handOverLinked).
 
 // quiescentStates are the Engine container states in which no process of the
 // container exists. Every other state — running, paused, restarting, removing,
@@ -46,17 +45,17 @@ var quiescentStates = map[string]bool{"created": true, "exited": true, "dead": t
 // say refuses outright.
 //
 // A live-looking container is waited for, up to the same window the create's own
-// name-conflict loop allows (issue #233), before the start is refused. A restart
+// name-conflict loop allows, before the start is refused. A restart
 // needs that: the daemon's container list still reports the previous container
 // as running for a moment after its exit was observed, and then as removing
-// while the exit-watcher reaps it (issue #226). An orphan that really is alive
+// while the exit-watcher reaps it. An orphan that really is alive
 // simply outlasts the window.
 //
 // Each List runs under the window too, so a stalled daemon cannot hold the start
-// past it (issue #3643): a List it cuts short ends the wait as the window's
+// past it: a List it cuts short ends the wait as the window's
 // timeout, naming the live container an earlier poll saw, or failing closed when
 // no List has answered yet. The caller's cancellation keeps its own error. Every
-// other refusal is the backend's unavailability (unavailable, issue #3673).
+// other refusal is the backend's unavailability (unavailable).
 func (d *Driver) awaitQuiescent(ctx context.Context, serverID string) error {
 	waitCtx, cancel := context.WithTimeout(ctx, d.conflictDeadline)
 	defer cancel()
@@ -142,7 +141,7 @@ type handOverWalk struct {
 // Entries already owned are left untouched, so a Worker that runs as the run-as
 // user itself (an unprivileged host process) makes no chown call. Such a Worker
 // cannot give away a file it does not own; one it meets — left by a container
-// that ran as root before this change — fails the start with the path, rather
+// that ran as root — fails the start with the path, rather
 // than booting a server that cannot save its world.
 //
 // Only an absent workingDir is tolerated (nothing to hand over; the Manager's
@@ -256,7 +255,7 @@ func (d *Driver) handOverNamed(dirFd int, name, path string, w *handOverWalk) (i
 //
 // Re-owning acts on the inode, whichever name it is reached by, so a file that
 // is also named outside the working set must not be handed over: that would
-// re-own the outside file (issue #3338). Where a file's other names are cannot
+// re-own the outside file. Where a file's other names are cannot
 // be looked up, but they can be counted: every name the walk meets is inside the
 // tree, so when it has met as many as the link count there is none anywhere
 // else. Until then the file keeps its owner, and one whose count never completes
@@ -277,7 +276,7 @@ func (d *Driver) handOverNamed(dirFd int, name, path string, w *handOverWalk) (i
 //     by renaming a temporary name into place, and a server can have put a file
 //     that is also named outside under that temporary name before it stopped.
 //     Each holds the spec's WorkingSetLock for as long as its temporary name
-//     exists, and createServerContainer holds it across the walk (issue #3371).
+//     exists, and createServerContainer holds it across the walk.
 //
 // What the count cannot account for is a host that mounts part of a working set
 // a second time inside it: the same directory entries are then met twice with no

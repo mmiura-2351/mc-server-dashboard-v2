@@ -12,7 +12,7 @@ import (
 )
 
 // This file keeps the record of a completed Forge install,
-// execution.ForgeInstalledMarker at the working-set root (issue #3355). The
+// execution.ForgeInstalledMarker at the working-set root. The
 // driver writes it once an installer exited 0 and left something to launch, and
 // removes it before any installer runs. Both happen while no container of the
 // server runs: the removal after the leftover/quiescence gate, the write after
@@ -40,7 +40,7 @@ func removeForgeInstalledMarker(workingDir string) error {
 }
 
 // markForgeInstalled writes the record into workingDir as a new regular file
-// holding the fingerprint of the installer that made the install (issue #4058).
+// holding the fingerprint of the installer that made the install.
 // Anything already at its name, a link included, fails the write rather than
 // being followed or replaced.
 func markForgeInstalled(workingDir, installerFingerprint string) error {

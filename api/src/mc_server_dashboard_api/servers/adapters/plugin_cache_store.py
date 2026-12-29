@@ -1,18 +1,18 @@
-"""Object-store implementation of the ``PluginCacheStore`` Port (issue #1306).
+"""Object-store implementation of the ``PluginCacheStore`` Port.
 
 Stores cached jar blobs under the ``plugin-cache/<sha256>`` key namespace
 (top-level, outside ``communities/``), keyed by the SHA-256 content address.
 Uses the same :class:`~...storage.adapters.object_store.S3ClientFactory` as the
 main ``ObjectStorage`` and ``ObjectResourcePackStore`` adapters.
 
-Dedup-on-ingest: :meth:`put` ``head_object``-checks the content key first and
-skips the upload when the blob already exists, so identical bytes land once.
+Dedup-on-ingest: :meth:`put` ``head_object``-checks the content key first and skips the
+upload when the blob already exists, so identical bytes land once, unless the caller
+asks for a rewrite.
 
-The seam translates the storage error so no storage type crosses back into the
-servers layer (mirroring ``backup_store.py`` and ``resource_pack_store.py``): a
-missing blob surfaces as :class:`PluginCacheBlobNotFoundError` (issue #2338), and
-a store outage on any of the four calls as
-:class:`PluginCacheStorageUnavailableError` (issue #3233).
+The seam translates the storage error so no storage type crosses back into the servers
+layer (mirroring ``backup_store.py`` and ``resource_pack_store.py``): a missing blob
+surfaces as :class:`PluginCacheBlobNotFoundError`, and a store outage on any of the four
+calls as :class:`PluginCacheStorageUnavailableError`.
 
 What an interrupted :meth:`put` leaves behind is at most the blob itself: the
 object client aborts the multipart upload before it reports the outage, and a
@@ -63,9 +63,9 @@ class ObjectPluginCacheStore(PluginCacheStore):
         key = _key(sha256)
         try:
             async with self._client_factory() as client:
-                # Dedup-on-ingest: identical content addresses the same key, so
-                # skip the upload when the blob is already cached, unless asked
-                # to write it again to restart its store time (issue #4987).
+                # Dedup-on-ingest: identical content addresses the same key, so skip the
+                # upload when the blob is already cached, unless asked to write it again
+                # to restart its store time.
                 if rewrite or await client.head_object(key) is None:
                     await client.upload_multipart(key, stream)
         except ObjectStoreUnavailableError as exc:
@@ -77,9 +77,9 @@ class ObjectPluginCacheStore(PluginCacheStore):
     async def _open_gen(self, sha256: str) -> AsyncIterator[bytes]:
         key = _key(sha256)
         try:
-            # The exit is shielded: a client-mods download disconnected while a
-            # jar's read is pending unwinds through it inside a cancelled scope,
-            # and the client's release must still complete (issue #3234).
+            # The exit is shielded: a client-mods download disconnected while a jar's
+            # read is pending unwinds through it inside a cancelled scope, and the
+            # client's release must still complete.
             async with shielded_exit(self._client_factory()) as client:
                 # get_object already raises NotFoundError on a missing key, so no
                 # redundant head_object first.
@@ -87,11 +87,11 @@ class ObjectPluginCacheStore(PluginCacheStore):
                     async for chunk in body:
                         yield chunk
         except NotFoundError as exc:
-            # ``open`` does no I/O itself, so this fires on the first iteration.
-            # The catalog resolver catches it and downloads instead (the cache is
-            # an optimisation there, issue #2346); for the callers that open a
-            # blob a plugin row still references it is a storage-consistency
-            # fault. Translating keeps the storage type from crossing the seam.
+            # ``open`` does no I/O itself, so this fires on the first iteration. The
+            # catalog resolver catches it and downloads instead (the cache is an
+            # optimisation there); for the callers that open a blob a plugin row still
+            # references it is a storage-consistency fault. Translating keeps the
+            # storage type from crossing the seam.
             raise PluginCacheBlobNotFoundError(key) from exc
         except ObjectStoreUnavailableError as exc:
             # Not a miss: the blob may be there, so the resolver must not download
@@ -120,8 +120,7 @@ class ObjectPluginCacheStore(PluginCacheStore):
             async with self._client_factory() as client:
                 await client.delete_object(key)
         except ObjectStoreUnreachableError as exc:
-            # Kept apart from the wider type: the GC ends its pass on this one
-            # (issue #3871).
+            # Kept apart from the wider type: the GC ends its pass on this one.
             raise PluginCacheStorageUnreachableError(key) from exc
         except ObjectStoreUnavailableError as exc:
             raise PluginCacheStorageUnavailableError(key) from exc

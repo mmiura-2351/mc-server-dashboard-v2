@@ -1,9 +1,9 @@
-"""The member-name rule: how deep and how long a working set's names may be (#3973).
+"""The member-name rule: how deep and how long a working set's names may be.
 
 Every door that creates a name in a working set judges it by
 :func:`member_name_refusal`: the files-API mutations, a rollback that creates a
 deleted name again, an archive extract, a server import, a plugin's enable,
-disable and side change, and the backup upload gate (issue #4008). A working set
+disable and side change, and the backup upload gate. A working set
 the rule admits is one the Worker can settle, check and snapshot, and one both
 backends can hold:
 
@@ -13,7 +13,7 @@ backends can hold:
 - at most :data:`MAX_COMPONENT_BYTES` bytes in a name's one component, Linux's
   ``NAME_MAX``;
 - at most :data:`MAX_PATH_BYTES` bytes in the whole path, measured as the object
-  key that holds it (issue #3979): what a 1024-byte key carries below the longest
+  key that holds it: what a 1024-byte key carries below the longest
   prefix the object store puts before a name, a restore's staging prefix. It is
   the Worker's snapshot member bound too.
 
@@ -24,8 +24,8 @@ own backups and exports of it must upload again. The files-API doors refuse the
 characters an uploaded file's name may not carry on top of it.
 
 It is a neutral root-level module that imports only the standard library, so
-both the servers and the storage contexts' inward layers may import it. That is
-the ``rfc3339`` precedent in the root-level import contract.
+both the servers and the storage contexts' inward layers may import it (the
+root-level import contract in ``pyproject.toml``).
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ MAX_COMPONENT_BYTES = 255
 MAX_PATH_BYTES = 847
 # A directory make-dir creates is held to 5 bytes less: the object store keeps it
 # as a marker object below it, ``<dir>/.dir``, which a hydrate, a snapshot, a
-# backup and a restore each carry as a file at that longer path (issue #3979).
+# backup and a restore each carry as a file at that longer path.
 MAX_MADE_DIRECTORY_PATH_BYTES = MAX_PATH_BYTES - len("/.dir")
 
 # The reasons, named as the 422 problem reasons the files-API doors answer with.
@@ -108,7 +108,7 @@ def key_bytes(name: str) -> int:
     """The bytes of ``name`` in an object key, as the object store escapes it.
 
     Its UTF-8 bytes, with DEL and each byte outside a valid UTF-8 sequence
-    counted as 3 (``storage.adapters.object_key``, issue #4503). A surrogate
+    counted as 3 (``storage.adapters.object_key``). A surrogate
     escape is the byte it stands for. ``/`` is never escaped, so a path's count
     is the sum of its segments' and its separators. The Worker counts a path the
     same way, both pinned to the contract's ``path_bytes_vectors``.

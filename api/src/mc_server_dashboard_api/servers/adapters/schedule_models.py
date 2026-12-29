@@ -1,4 +1,4 @@
-"""SQLAlchemy ORM models for the ``schedule`` / ``schedule_run`` tables (#1835).
+"""SQLAlchemy ORM models for the ``schedule`` / ``schedule_run`` tables.
 
 Map the general scheduler's persistence (DATABASE.md Section 8): a per-server
 recurring action and its execution history. An adapter detail: the domain
@@ -57,11 +57,11 @@ class ScheduleModel(Base):
             "(cron IS NULL) != (interval_seconds IS NULL)",
             name="ck_schedule_cadence_xor",
         ),
-        # The backup-only payload flag (issue #2236): a backup row carries a
-        # boolean ``only_when_running``; no other row carries the key at all.
-        # ``payload -> key IS NULL`` means the key is absent (a JSON null is a
-        # non-NULL jsonb); ``IS NOT DISTINCT FROM`` makes a missing key on a
-        # backup row a violation rather than an UNKNOWN that passes.
+        # The backup-only payload flag: a backup row carries a boolean
+        # ``only_when_running``; no other row carries the key at all. ``payload -> key
+        # IS NULL`` means the key is absent (a JSON null is a non-NULL jsonb); ``IS NOT
+        # DISTINCT FROM`` makes a missing key on a backup row a violation rather than an
+        # UNKNOWN that passes.
         CheckConstraint(
             "CASE WHEN action = 'backup' "
             "THEN jsonb_typeof(payload -> 'only_when_running') "

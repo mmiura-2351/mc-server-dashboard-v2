@@ -15,8 +15,7 @@ import (
 )
 
 // gatedDriver blocks inside Start until release is closed, so a test can hold the
-// first StartServer mid-driver.Start (modeling the now-removed host-process RealSpawn / Forge
-// create window from issue #780) and issue the re-issued duplicate while the
+// first StartServer mid-driver.Start and issue the re-issued duplicate while the
 // original is still in flight. startErr, when set, fails every Start.
 type gatedDriver struct {
 	mu       sync.Mutex
@@ -50,7 +49,7 @@ func (d *gatedDriver) startCount() int {
 
 // gatedTransfer blocks inside Hydrate until release is closed, mirroring the
 // long-running hydrate window an old stream's lane can still be writing when the
-// re-issued HydrateTrigger arrives (issue #780).
+// re-issued HydrateTrigger arrives.
 type gatedTransfer struct {
 	mu       sync.Mutex
 	hydrated int
@@ -100,9 +99,9 @@ func awaitEnter(t *testing.T, c <-chan struct{}) {
 }
 
 // A duplicate StartServer re-issued while the original is mid-driver.Start (the
-// reconnect-redelivery window, issue #780) is rejected with BUSY (issue #824, the
-// reservation race is distinct from a settled "already running") and the driver
-// is started exactly once — never two instances for one server.
+// reconnect-redelivery window) is rejected with BUSY (the reservation race is
+// distinct from a settled "already running") and the driver is started exactly
+// once — never two instances for one server.
 func TestConcurrentDuplicateStartStartsDriverOnce(t *testing.T) {
 	d := newGatedDriver()
 	m := newManager(t, d, nil)
@@ -130,8 +129,8 @@ func TestConcurrentDuplicateStartStartsDriverOnce(t *testing.T) {
 }
 
 // When a reserved start fails (driver.Start errors), the reservation is released
-// so a retry over the same id can proceed (issue #780): the reservation must not
-// wedge the id after a failure.
+// so a retry over the same id can proceed: the reservation must not wedge the id
+// after a failure.
 func TestReservationReleasedAfterStartFailure(t *testing.T) {
 	d := newGatedDriver()
 	d.startErr = context.DeadlineExceeded
@@ -165,8 +164,8 @@ func TestReservationReleasedAfterStartFailure(t *testing.T) {
 
 // gatedStopInstance is a fakeInstance whose Stop blocks until stopRelease is
 // closed, modeling a DETACHED stop from a dropped stream's lane that keeps running
-// (up to ~3x stopTimeout) after takeStoppableReserve has already evicted the
-// instance (issue #780). stopEntered signals when Stop has been entered.
+// after takeStoppableReserve has already evicted the instance. stopEntered signals
+// when Stop has been entered.
 type gatedStopInstance struct {
 	*fakeInstance
 	stopEntered chan struct{}
@@ -199,10 +198,9 @@ func (d *gatedStopDriver) Start(_ context.Context, spec execution.InstanceSpec) 
 }
 
 // A StopServer re-sent while a DETACHED stop is still confirming termination — the
-// reconnect-redelivery window of issue #780 — must be rejected with BUSY (issue
-// #824), never SERVER_NOT_FOUND: the latter makes the API unassign while the old
-// process is still alive, after which a re-placed start's hydrate clobbers the live
-// working set.
+// reconnect-redelivery window — must be rejected with BUSY, never SERVER_NOT_FOUND:
+// the latter makes the API unassign while the old process is still alive, after
+// which a re-placed start's hydrate clobbers the live working set.
 func TestResentStopDuringDetachedStopRejectedBusy(t *testing.T) {
 	d := &gatedStopDriver{}
 	m := newManager(t, d, nil).WithTransfer(&fakeTransfer{})
@@ -246,8 +244,8 @@ func TestResentStopDuringDetachedStopRejectedBusy(t *testing.T) {
 }
 
 // A duplicate HydrateTrigger re-issued while the original is mid-transfer is
-// rejected with BUSY (issue #824) and the transfer runs exactly once, so the two do
-// not write the same working set concurrently (issue #780).
+// rejected with BUSY and the transfer runs exactly once, so the two do not write
+// the same working set concurrently.
 func TestConcurrentDuplicateHydrateRunsOnce(t *testing.T) {
 	tr := newGatedTransfer()
 	m := newManager(t, &fakeDriver{}, nil).WithTransfer(tr)
@@ -280,7 +278,7 @@ func TestConcurrentDuplicateHydrateRunsOnce(t *testing.T) {
 // failed-stop orphan) and whose RETRY Stop blocks until stopRelease is closed,
 // modeling an orphan-retry stop that is still confirming termination. The orphan
 // record therefore stays in place AND the id stays reserved across the retry's
-// inst.Stop — the exact window issue #829 item 1 guards.
+// inst.Stop.
 type gatedOrphanInstance struct {
 	*fakeInstance
 	stopCalls   int
@@ -328,8 +326,8 @@ func (d *gatedOrphanDriver) Start(_ context.Context, spec execution.InstanceSpec
 }
 
 // A StopServer re-sent while an orphan-RETRY stop is still confirming termination
-// must be rejected with BUSY (issue #824), not walk into the orphan branch and take
-// the same orphan a second time (issue #829 item 1). If it did, both stops' deferred
+// must be rejected with BUSY, not walk into the orphan branch and take the same
+// orphan a second time. If it did, both stops' deferred
 // release would fire and the first to return would steal the still-running stop's
 // reservation — worst case leaving an unreserved id. takeStoppableReserve must
 // honor the reservation before the orphan branch.
@@ -356,8 +354,8 @@ func TestResentStopDuringOrphanRetryRejectedBusy(t *testing.T) {
 	// A re-sent stop arriving while the retry is in flight must be rejected with
 	// BUSY (the reservation is honored before the orphan branch), never
 	// SERVER_NOT_FOUND, and must not Stop the orphan a third time. Run it off the
-	// test goroutine with a deadline: with the bug it would walk the orphan branch
-	// and BLOCK inside inst.Stop, so a clean timeout failure beats a 10-minute hang.
+	// test goroutine with a deadline: a stop that walked the orphan branch would
+	// BLOCK inside inst.Stop, so a clean timeout failure beats a 10-minute hang.
 	dupDone := make(chan session.CommandResult, 1)
 	go func() {
 		dupDone <- m.Handle(context.Background(), session.Command{CommandID: "stop3", ServerID: s1, Kind: "StopServer"})
@@ -393,8 +391,8 @@ func TestResentStopDuringOrphanRetryRejectedBusy(t *testing.T) {
 
 // A RestartServer whose recorded driver is no longer offered by this Worker must
 // fail WITHOUT evicting the live running instance: the driver/launch-mode
-// resolution happens after takeRunningReserve (issue #1619) but on failure the
-// instance is restored so the still-running process stays tracked and reachable.
+// resolution happens after takeRunningReserve but on failure the instance is
+// restored so the still-running process stays tracked and reachable.
 func TestRestartUnavailableDriverLeavesInstanceTracked(t *testing.T) {
 	d := &fakeDriver{}
 	m := newManager(t, d, &fakeControl{reply: "ok"}).WithTransfer(&fakeTransfer{})
@@ -426,9 +424,7 @@ func TestRestartUnavailableDriverLeavesInstanceTracked(t *testing.T) {
 
 // A RestartServer for an unknown id must return SERVER_NOT_FOUND without
 // leaking a reservation: a subsequent StartServer for the same id must succeed,
-// not be wedged with BUSY. The pre-fix code's hasRunning pre-check raced with
-// takeRunningReserve and permanently leaked reserved[id]=true on the takeFound
-// path (issue #1950).
+// not be wedged with BUSY.
 func TestRestartNeverLeaksReservation(t *testing.T) {
 	d := &fakeDriver{}
 	m := newManager(t, d, nil)
@@ -457,7 +453,7 @@ func TestRestartNeverLeaksReservation(t *testing.T) {
 
 // A RestartServer dispatched while a StartServer is still mid-driver.Start must
 // return BUSY and not permanently wedge the id: after the start completes, a
-// StopServer must succeed (the reservation was never leaked). Issue #1950.
+// StopServer must succeed (the reservation was never leaked).
 func TestRestartRacingStartCompletion(t *testing.T) {
 	d := newGatedDriver()
 	m := newManager(t, d, nil)
@@ -489,7 +485,7 @@ func TestRestartRacingStartCompletion(t *testing.T) {
 }
 
 // A RestartServer dispatched while a StartServer holds the reservation (mid-
-// driver.Start) must return BUSY. Issue #1950.
+// driver.Start) must return BUSY.
 func TestRestartMidStartStillBusy(t *testing.T) {
 	d := newGatedDriver()
 	m := newManager(t, d, nil)
@@ -509,14 +505,12 @@ func TestRestartMidStartStillBusy(t *testing.T) {
 }
 
 // Concurrent StartServer + RestartServer on the same id must never permanently
-// leak a reservation. The pre-fix TOCTOU window between hasRunning (which
-// released mu) and the inner takeRunningReserve allowed a concurrent start to
-// commit the instance between the two calls, causing takeFound whose evicted
-// instance was discarded without release — permanently wedging the id.
+// leak a reservation. The restart decides in one atomic take
+// (takeRunningReserve); a separate running check before it would let a
+// concurrent start commit the instance in between and leave the id reserved.
 //
 // This stress test opens that window by hammering concurrent start+restart
-// pairs over many unique ids. Under the old code it reliably leaks within a few
-// thousand iterations (~0.5s); under the fix it passes deterministically.
+// pairs over many unique ids.
 func TestRestartConcurrentStartNeverLeaksReservation(t *testing.T) {
 	const iterations = 30000
 	d := &fakeDriver{}
@@ -525,11 +519,11 @@ func TestRestartConcurrentStartNeverLeaksReservation(t *testing.T) {
 	for i := 0; i < iterations; i++ {
 		id := fmt.Sprintf("53000000-0000-4000-8000-%012d", i)
 		// The window only exists if the start actually COMMITS an instance, so the id
-		// needs a working set: since issue #2499 a start over one this Worker does not
-		// hold is refused before driver.Start, which would make every iteration a no-op
-		// and neuter this stress test silently. The guard's predicate is the generation
-		// marker (issue #2802), so a bare MkdirAll no longer suffices — but the marker
-		// alone does, exactly as a 204 hydrate leaves it: the race is about the start
+		// needs a working set: a start over one this Worker does not hold is refused
+		// before driver.Start, which would make every iteration a no-op and neuter this
+		// stress test silently. The guard's predicate is the generation marker, so a
+		// bare MkdirAll does not suffice — but the marker alone does, exactly as a 204
+		// hydrate leaves it where no dir was before it: the race is about the start
 		// committing, not about what the tree contains.
 		dir := filepath.Join(m.scratchDir, id)
 		if err := os.MkdirAll(dir, 0o750); err != nil {
@@ -559,10 +553,7 @@ func TestRestartConcurrentStartNeverLeaksReservation(t *testing.T) {
 		wg.Wait()
 
 		// The id must not be leaked as reserved: a follow-up StartServer for the
-		// same id must never return BUSY. Under the pre-fix race, takeFound inside
-		// the hasRunning-false branch discarded the evicted instance and returned
-		// SERVER_NOT_FOUND without calling release(), permanently leaking
-		// reserved[id]=true.
+		// same id must never return BUSY.
 		m.mu.Lock()
 		_, leaked := m.reserved[id]
 		m.mu.Unlock()
@@ -573,9 +564,9 @@ func TestRestartConcurrentStartNeverLeaksReservation(t *testing.T) {
 
 	// Pin that the loop really drove the window. Everything above asserts the absence
 	// of a leak only a COMMITTED start can produce, so anything that stops the starts
-	// landing turns this stress test green while testing nothing — which is exactly
-	// what happened when issue #2499's launch-time guard arrived and no id had a
-	// working set. Counting the driver's launches makes that failure loud.
+	// landing (such as the launch-time working-set guard over an id with no working
+	// set) turns this stress test green while testing nothing. Counting the driver's
+	// launches makes that failure loud.
 	if starts := d.startCount(); starts < iterations/2 {
 		t.Fatalf("driver started %d times over %d iterations: far too few for the "+
 			"start-vs-restart window to be exercised — this stress test has been neutered", starts, iterations)

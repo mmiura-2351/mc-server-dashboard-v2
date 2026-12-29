@@ -1,12 +1,11 @@
-"""Concurrency test for the at-least-one-Owner invariant (#1959).
+"""Concurrency test for the at-least-one-Owner invariant.
 
-Proves the FOR UPDATE lock in ``lock_owner_role_holders`` closes the
-last-two-owner race: two concurrent transactions each remove one of the only two
-Owner-holding members. Without the lock both would see the other owner still
-present, pass the guard, and commit -- leaving zero Owners. With it, the two
-transactions serialize on the locked membership_role rows and exactly one
-succeeds; the other re-counts the decremented set and refuses with
-:class:`LastOwnerRemovalError`.
+Proves the FOR UPDATE lock in ``lock_owner_role_holders`` closes the last-two-owner
+race: two concurrent transactions each remove one of the only two Owner-holding members,
+or take the Owner role from one of them. Without the lock both would see the other owner
+still present, pass the guard, and commit -- leaving zero Owners. With it, the two
+transactions serialize on the locked membership_role rows and exactly one succeeds; the
+other re-counts the decremented set and refuses with :class:`LastOwnerRemovalError`.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (a real PostgreSQL); skipped
 otherwise (TESTING.md Section 5), mirroring

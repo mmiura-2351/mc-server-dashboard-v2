@@ -43,16 +43,12 @@ class _JoinIntentEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_JoinIntent
     handshake). RELAY.md Section 7.
     """
     JOIN_INTENT_LOGIN: _JoinIntent.ValueType  # 2
-    """LOGIN is a full login attempt (next_state = 2 in the Minecraft
-    handshake). RELAY.md Section 4.
+    """LOGIN is a full login attempt (next_state = 2, or 3 for a transfer, in the
+    Minecraft handshake). RELAY.md Section 4.
     """
 
 class JoinIntent(_JoinIntent, metaclass=_JoinIntentEnumTypeWrapper):
-    """---------------------------------------------------------------------------
-    ResolveJoin (RELAY.md Sections 4 and 6)
-    ---------------------------------------------------------------------------
-
-    JoinIntent distinguishes a status ping from a login attempt. Both intents
+    """JoinIntent distinguishes a status ping from a login attempt. Both intents
     dispatch a TunnelDial for running servers — the relay needs the tunnel even
     for STATUS pings (cache miss) to fetch the real Minecraft status data
     (RELAY.md Section 7). The relay uses the intent on its side to decide how
@@ -66,8 +62,8 @@ JOIN_INTENT_STATUS: JoinIntent.ValueType  # 1
 handshake). RELAY.md Section 7.
 """
 JOIN_INTENT_LOGIN: JoinIntent.ValueType  # 2
-"""LOGIN is a full login attempt (next_state = 2 in the Minecraft
-handshake). RELAY.md Section 4.
+"""LOGIN is a full login attempt (next_state = 2, or 3 for a transfer, in the
+Minecraft handshake). RELAY.md Section 4.
 """
 Global___JoinIntent: _TypeAlias = JoinIntent  # noqa: Y015
 
@@ -84,9 +80,10 @@ class _JoinDecisionEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_JoinDeci
     splices. RELAY.md Section 4.
     """
     JOIN_DECISION_STOPPED: _JoinDecision.ValueType  # 2
-    """STOPPED means the slug resolves to a known server that is not currently
-    running. The relay responds in-protocol (disconnect reason / status MOTD).
-    RELAY.md Section 7.
+    """STOPPED means the slug resolves to a known server the API cannot tunnel to
+    now: it is not running, its Worker is offline, or no relay is registered.
+    The relay responds in-protocol (disconnect reason / status MOTD). RELAY.md
+    Section 7.
     """
     JOIN_DECISION_NOT_FOUND: _JoinDecision.ValueType  # 3
     """NOT_FOUND means the slug does not resolve to any known server. The relay
@@ -103,9 +100,10 @@ TunnelDial command. The relay waits for the Worker's dial-back and then
 splices. RELAY.md Section 4.
 """
 JOIN_DECISION_STOPPED: JoinDecision.ValueType  # 2
-"""STOPPED means the slug resolves to a known server that is not currently
-running. The relay responds in-protocol (disconnect reason / status MOTD).
-RELAY.md Section 7.
+"""STOPPED means the slug resolves to a known server the API cannot tunnel to
+now: it is not running, its Worker is offline, or no relay is registered.
+The relay responds in-protocol (disconnect reason / status MOTD). RELAY.md
+Section 7.
 """
 JOIN_DECISION_NOT_FOUND: JoinDecision.ValueType  # 3
 """NOT_FOUND means the slug does not resolve to any known server. The relay
@@ -125,16 +123,14 @@ class _SessionSourceEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_Session
     (RELAY.md Section 8).
     """
     SESSION_SOURCE_BEDROCK: _SessionSource.ValueType  # 2
-    """BEDROCK is a Bedrock (Geyser) flow-session from the Bedrock tunnel path
-    (epic #1540, issue #1904).
-    """
+    """BEDROCK is a Bedrock (Geyser) flow-session from the Bedrock tunnel path."""
 
 class SessionSource(_SessionSource, metaclass=_SessionSourceEnumTypeWrapper):
     """SessionSource is the relay ingress path a session was accepted on, so the
-    session history can label Java and Bedrock rows honestly (issue #1912). A
-    Bedrock flow-session carries no claimed identity (the relay never sees
-    Floodgate username/UUID), which without this discriminator is
-    indistinguishable from a Java login-session whose identity was unparseable.
+    session history can label Java and Bedrock rows honestly. A Bedrock
+    flow-session carries no claimed identity (the relay never sees Floodgate
+    username/UUID), which without this discriminator is indistinguishable from a
+    Java login-session whose identity was unparseable.
     """
 
 SESSION_SOURCE_UNSPECIFIED: SessionSource.ValueType  # 0
@@ -143,19 +139,13 @@ SESSION_SOURCE_JAVA: SessionSource.ValueType  # 1
 (RELAY.md Section 8).
 """
 SESSION_SOURCE_BEDROCK: SessionSource.ValueType  # 2
-"""BEDROCK is a Bedrock (Geyser) flow-session from the Bedrock tunnel path
-(epic #1540, issue #1904).
-"""
+"""BEDROCK is a Bedrock (Geyser) flow-session from the Bedrock tunnel path."""
 Global___SessionSource: _TypeAlias = SessionSource  # noqa: Y015
 
 @_typing.final
 class RegisterRequest(_message.Message):
-    """---------------------------------------------------------------------------
-    Register (RELAY.md Section 6)
-    ---------------------------------------------------------------------------
-
-    RegisterRequest carries the relay's tunnel endpoint and active session set
-    to the API on startup or reconnect.
+    """RegisterRequest carries the relay's tunnel endpoint and active session set to
+    the API.
     """
 
     DESCRIPTOR: _descriptor.Descriptor
@@ -237,8 +227,8 @@ class ResolveJoinRequest(_message.Message):
     stripping the base_domain suffix. RELAY.md Section 3.
     """
     player_ip: _builtins.str
-    """player_ip is the player's source address as seen by the relay (PII;
-    recorded in game_session). RELAY.md Section 8.
+    """player_ip is the player's source address as seen by the relay (PII). The
+    API does not read it here: the session record takes SessionStart.player_ip.
     """
     intent: Global___JoinIntent.ValueType
     """intent distinguishes a status ping from a login attempt. RELAY.md
@@ -315,11 +305,7 @@ Global___ResolveJoinResponse: _TypeAlias = ResolveJoinResponse  # noqa: Y015
 
 @_typing.final
 class ReportSessionsRequest(_message.Message):
-    """---------------------------------------------------------------------------
-    ReportSessions (RELAY.md Sections 6 and 8)
-    ---------------------------------------------------------------------------
-
-    ReportSessionsRequest delivers a batch of session lifecycle events to the
+    """ReportSessionsRequest delivers a batch of session lifecycle events to the
     API. Batches are flushed every ~5 s or 100 events. RELAY.md Section 6.
     """
 
@@ -439,9 +425,9 @@ class SessionStart(_message.Message):
     """
     source: Global___SessionSource.ValueType
     """source is the relay ingress path (Java game listener vs Bedrock tunnel) the
-    session was accepted on, so the history can label the row honestly
-    (issue #1912). Unset means an older relay that predates the field; the API
-    stores it as the legacy/unspecified source.
+    session was accepted on, so the history can label the row honestly. Unset
+    means an older relay that predates the field; the API stores it as the
+    legacy/unspecified source.
     """
     @_builtins.property
     def started_at(self) -> _timestamp_pb2.Timestamp:
@@ -499,11 +485,7 @@ Global___SessionEnd: _TypeAlias = SessionEnd  # noqa: Y015
 
 @_typing.final
 class ValidateBedrockTunnelRequest(_message.Message):
-    """---------------------------------------------------------------------------
-    ValidateBedrockTunnel (epic #1540, issue #1544)
-    ---------------------------------------------------------------------------
-
-    ValidateBedrockTunnelRequest carries the credential a Worker presented on
+    """ValidateBedrockTunnelRequest carries the credential a Worker presented on
     its Bedrock QUIC dial-out, for the relay to confirm against the API
     (mcsd.controlplane.v1.OpenBedrockTunnel carries the same three values to
     the Worker).

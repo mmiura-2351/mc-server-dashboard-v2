@@ -1,10 +1,9 @@
-"""The hydrate route over an object store whose bodies die mid-transfer (#2380).
+"""The hydrate route over an object store whose bodies die mid-transfer.
 
 The object client reports any mid-body read failure as ``ObjectStoreUnavailableError``
-(``_iter_body``, issue #2375). Before the headers are written the hydrate route
-answers that outage as ``503 storage_unavailable`` (issue #4675) — which the Worker
-treats like every other non-200/204 answer: the hydrate fails and the start is
-retried. After the headers it aborts the body.
+(``_iter_body``). Before the headers are written the hydrate route answers that
+outage as ``503 storage_unavailable``, which fails the Worker's hydrate as every
+answer other than 200 and 204 does. After the headers it aborts the body.
 
 What these tests guard is that the failure is never answered as something it is
 not: never the 204 that tells the Worker nothing is published (it would launch

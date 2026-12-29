@@ -1,11 +1,13 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { type RefObject, useId, useState } from "react";
 import { useNavigate } from "react-router";
 import { ApiError, api } from "../api/client.ts";
 import { MAX_NAME_LENGTH, nameFits } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
+import { ActionButton } from "../components/ActionControl.tsx";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
+import { FieldError, fieldErrorProps } from "../components/FieldError.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import { useActiveCommunity } from "../permissions/ActiveCommunityProvider.tsx";
@@ -15,7 +17,6 @@ import { LANDING_PATH } from "../routes.ts";
 
 type CommunityResponse = components["schemas"]["CommunityResponse"];
 
-// Map a rename rejection to a specific message; otherwise the generic one.
 function renameErrorMessage(error: unknown): TranslationKey {
   if (error instanceof ApiError) {
     if (error.reason === "name_taken") {
@@ -28,17 +29,17 @@ function renameErrorMessage(error: unknown): TranslationKey {
   return "communitySettings.general.saveError";
 }
 
-// General tab (WEBUI_SPEC.md 6.10): rename (gated `community:update`) and delete
-// (typed-confirm with the community name, gated `community:delete`). On delete
-// the caller leaves the deleted community: it is dropped from the cached
-// communities list, the list is refetched, and the active community is cleared
-// so a stale id never stays selected.
+// General tab (WEBUI_SPEC.md 6.10): rename (gated `community:update`) and
+// delete (typed-confirm with the community name, gated `community:delete`).
 export function CommunityGeneralTab({
   community,
   can,
+  pageMounted,
 }: {
   community: CommunityResponse;
   can: Can;
+  // Whether this community's settings are still open, on any of their tabs.
+  pageMounted: RefObject<boolean>;
 }) {
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
@@ -52,6 +53,7 @@ export function CommunityGeneralTab({
   const canUpdate = can("community:update");
   const canDelete = can("community:delete");
   const nameOk = nameFits(name);
+  const nameErrorId = useId();
 
   const rename = useMutation({
     mutationFn: () =>
@@ -82,23 +84,27 @@ export function CommunityGeneralTab({
       ),
     onSuccess: () => {
       showToast(t("communitySettings.general.deleted"), "success");
-      setCommunityId(null);
       // Drop the deleted community from the cached list before leaving for the
-      // landing (#4640): until the refetch lands, the landing and the URL sync
+      // landing: until the refetch lands, the landing and the active community
       // read that list, and a stale entry sends the caller back to it.
       queryClient.setQueryData<CommunityResponse[]>(["communities"], (list) =>
         list?.filter((c) => c.id !== community.id),
       );
       queryClient.invalidateQueries({ queryKey: ["communities"] });
-      navigate(LANDING_PATH);
+      if (pageMounted.current) {
+        setCommunityId(null);
+        // Leave at once: a Back before the landing rendered would keep this
+        // page, with the deleted community on it.
+        navigate(LANDING_PATH, { flushSync: true });
+      }
     },
     onError: (error) => {
       setConfirmOpen(false);
       if (onForbidden(error)) {
         return;
       }
-      // 409 community_has_servers: the API never deletes a community that still
-      // holds servers (#3218), so say what to do instead of "try again".
+      // The API never deletes a community that still holds servers, so say what
+      // to do instead of "try again".
       showToast(
         t(
           error instanceof ApiError && error.reason === "community_has_servers"
@@ -118,17 +124,20 @@ export function CommunityGeneralTab({
           {t("communitySettings.general.nameLabel")}
           <input
             type="text"
+            aria-label={t("communitySettings.general.nameLabel")}
+            aria-required
+            {...fieldErrorProps(!nameOk && nameErrorId)}
             value={name}
             disabled={!canUpdate}
             onChange={(e) => setName(e.target.value)}
           />
           {!nameOk && (
-            <span className="field-error">
+            <FieldError id={nameErrorId}>
               {t("common.nameTooLong", { max: MAX_NAME_LENGTH })}
-            </span>
+            </FieldError>
           )}
         </label>
-        <button
+        <ActionButton
           type="button"
           className="btn primary"
           disabled={
@@ -140,7 +149,7 @@ export function CommunityGeneralTab({
           onClick={() => rename.mutate()}
         >
           {t("communitySettings.general.save")}
-        </button>
+        </ActionButton>
       </div>
 
       {canDelete && (

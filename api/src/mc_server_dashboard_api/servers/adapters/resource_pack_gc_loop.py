@@ -1,4 +1,4 @@
-"""Lifespan driver for the periodic resource-pack GC (issue #3277).
+"""Lifespan driver for the periodic resource-pack GC.
 
 Runs :class:`RunResourcePackGc` on a fixed cadence as an asyncio task on the
 FastAPI event loop, mirroring the plugin-cache GC loop. A failure inside one pass

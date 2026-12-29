@@ -46,18 +46,17 @@ func tunnelCmd() session.Command {
 // startRunning launches s1 so it is a running instance the tunnel handler resolves.
 func startRunning(t *testing.T, m *Manager) {
 	t.Helper()
-	// A start over an ABSENT working dir is refused since issue #2499, so a fixture
-	// that wants a running server must hold the working set the API's HydrateTrigger
-	// would have put there.
+	// A start over an absent working dir is refused, so a fixture that wants a
+	// running server must hold the working set the API's HydrateTrigger would have
+	// put there.
 	seedScratch(t, m, s1)
 	if res := m.Handle(context.Background(), startCmd()); !res.Success {
 		t.Fatalf("StartServer = %+v, want success", res)
 	}
 }
 
-// A TunnelDial against a running server delegates to the dialer with the resolved
-// working dir and the command's relay endpoint/token/CA, and succeeds (RELAY.md
-// Section 5).
+// A TunnelDial against a running server delegates to the dialer with the server id
+// and the command's relay endpoint/token/CA, and succeeds (RELAY.md Section 5).
 func TestTunnelDialDelegatesToDialer(t *testing.T) {
 	d := &fakeDriver{}
 	dialer := &fakeTunnelDialer{}

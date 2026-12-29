@@ -1,4 +1,4 @@
-"""The reconciler loop and audit recorder feed their metrics seams (issue #282)."""
+"""The reconciler loop and audit recorder feed their metrics."""
 
 from __future__ import annotations
 

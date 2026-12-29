@@ -23,7 +23,7 @@ import (
 // over a working set that server-controlled code and the Forge installer can
 // write, including while the cleanup runs. These tests plant what such code
 // could plant and pin that the cleanup never removes anything outside the
-// working set (issue #3333).
+// working set.
 
 const (
 	forgeVersionsRel = "libraries/net/minecraftforge/forge"
@@ -79,7 +79,7 @@ func assertSkipLogged(t *testing.T, logged, rel string) {
 }
 
 // assertSkipWording fails unless a warning names rel, and it says a symlink was
-// not followed exactly when the entry is one (issue #3354).
+// not followed exactly when the entry is one.
 func assertSkipWording(t *testing.T, logged, rel string, symlink bool) {
 	t.Helper()
 	for _, line := range strings.Split(logged, "\n") {
@@ -95,7 +95,7 @@ func assertSkipWording(t *testing.T, logged, rel string, symlink bool) {
 }
 
 // Every stale args file (one per version directory) and every legacy jar is
-// removed, and nothing else is (issue #1127).
+// removed, and nothing else is.
 func TestCleanForgeInstallArtifactsRemovesAll(t *testing.T) {
 	dir := t.TempDir()
 	removed := []string{
@@ -200,8 +200,7 @@ func TestCleanForgeInstallArtifactsCleansRealVersionBesideALinkedOne(t *testing.
 
 // A component that is a regular file is nothing to clean either. It plants
 // nothing — it cannot lead anywhere — so it is skipped without a warning: a
-// stray file beside the version directories is not worth an operator's attention
-// (issue #3354).
+// stray file beside the version directories is not worth an operator's attention.
 func TestCleanForgeInstallArtifactsSkipsANonDirectoryComponent(t *testing.T) {
 	for _, rel := range []string{"libraries", forgeVersionsRel, forgeVersionsRel + "/1.20.1-47.2.0"} {
 		t.Run(rel, func(t *testing.T) {
@@ -220,7 +219,7 @@ func TestCleanForgeInstallArtifactsSkipsANonDirectoryComponent(t *testing.T) {
 }
 
 // A FIFO where a directory is expected is skipped with a warning that does not
-// claim it is a symlink (issue #3354).
+// claim it is a symlink.
 func TestCleanForgeInstallArtifactsWarnsOfAFIFOComponentAsNotADirectory(t *testing.T) {
 	dir := t.TempDir()
 	rel := forgeVersionsRel + "/1.20.1-47.2.0"
@@ -438,7 +437,7 @@ func TestCleanForgeInstallArtifactsReportsAFailedRemoveAndContinues(t *testing.T
 // Start cleans before it creates the install container: what an earlier install
 // left to launch (a legacy Forge jar, the args file of an earlier NeoForge build)
 // is gone by then, so what this install produces is the only match and the
-// launch is not ambiguous (issues #1127, #4986).
+// launch is not ambiguous.
 func TestForgeStartCleansStaleArtifactsBeforeTheInstall(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
@@ -487,8 +486,7 @@ func TestForgeStartCleansStaleArtifactsBeforeTheInstall(t *testing.T) {
 }
 
 // A retry cleans what the failed attempt left: an args file written by the first
-// attempt is gone before the second runs, so the re-plan finds only the second's
-// (issue #1127).
+// attempt is gone before the second runs, so the re-plan finds only the second's.
 func TestForgeInstallRetryCleansTheFailedAttemptsArtifacts(t *testing.T) {
 	prev := installRetryBackoff
 	installRetryBackoff = []time.Duration{time.Millisecond, time.Millisecond}
@@ -525,12 +523,11 @@ func TestForgeInstallRetryCleansTheFailedAttemptsArtifacts(t *testing.T) {
 }
 
 // A start retried after one whose first installer the daemon did not answer,
-// while that installer still runs and is recorded (issue #3645), ends it before
+// while that installer still runs and is recorded, ends it before
 // the stale-artifact cleanup unlinks anything: the cleanup writes the working
-// set, so it comes after the leftover/quiescence gate (issue #3680). The
+// set, so it comes after the leftover/quiescence gate. The
 // leftover is stopped and removed once, with what it wrote still in place; then
-// the cleanup and the install run. A NeoForge start passes the same gate (issue
-// #4986).
+// the cleanup and the install run. A NeoForge start passes the same gate.
 func TestForgeStartEndsARecordedInstallerBeforeCleaningArtifacts(t *testing.T) {
 	for _, tc := range []struct {
 		name            string
@@ -609,7 +606,7 @@ func TestForgeStartEndsARecordedInstallerBeforeCleaningArtifacts(t *testing.T) {
 
 // A start the leftover/quiescence gate refuses cleans nothing: a container of
 // the server that may still be running keeps the artifacts it wrote, and no
-// installer is created (issue #3680).
+// installer is created.
 func TestForgeStartRefusedByTheGateLeavesArtifactsUntouched(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -656,7 +653,7 @@ func TestForgeStartRefusedByTheGateLeavesArtifactsUntouched(t *testing.T) {
 
 // An install retry the leftover/quiescence gate refuses cleans nothing either:
 // the failed attempt's installer, whose Wait the daemon failed and whose
-// removal failed, may still be running and keeps what it wrote (issue #3680).
+// removal failed, may still be running and keeps what it wrote.
 func TestForgeInstallRetryRefusedByTheGateLeavesArtifactsUntouched(t *testing.T) {
 	shrinkInstallBackoff(t)
 	dir := t.TempDir()
@@ -689,15 +686,14 @@ func TestForgeInstallRetryRefusedByTheGateLeavesArtifactsUntouched(t *testing.T)
 // A recorded leftover whose removal the daemon answers 409 (a removal already in
 // progress) passes the gate before the cleanup but stays recorded, so the
 // create's own gate removes it again: it is stopped once and removed twice, and
-// what it wrote is still in place at the stop and at the first removal (issue
-// #3680).
+// what it wrote is still in place at the stop and at the first removal.
 func TestForgeStartRemovesALeftoverAnswered409AgainAtTheCreatesGate(t *testing.T) {
 	dir := t.TempDir()
 	jar := filepath.Join(dir, "forge-1.12.2-14.23.5.2859.jar")
 	plant(t, jar, "x")
 	docker := newForgeFakeDocker()
 	docker.reportsState = true
-	// The installer a failed start left running and recorded (issue #3645).
+	// The installer a failed start left running and recorded.
 	docker.exited[forgeInstallID] = make(chan struct{})
 	docker.present = map[string]bool{forgeInstallID: true}
 	docker.running = map[string]bool{forgeInstallID: true}
@@ -779,7 +775,7 @@ func (h *listHookDocker) List(ctx context.Context, labelKey, labelValue string) 
 // A Stop that arrives while an install retry waits at the leftover/quiescence
 // gate ends the wait: the gate runs under the instance's install context, which
 // the Stop cancels, so the retry cleans nothing, even though the container it
-// waited for exits right after, and the instance reports stopped (issue #3680).
+// waited for exits right after, and the instance reports stopped.
 func TestStopDuringTheInstallRetrysGateWaitLeavesArtifactsUntouched(t *testing.T) {
 	shrinkInstallBackoff(t)
 	dir := t.TempDir()

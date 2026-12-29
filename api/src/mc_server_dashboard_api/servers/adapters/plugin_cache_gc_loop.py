@@ -1,4 +1,4 @@
-"""Lifespan driver for the periodic plugin-cache GC (issue #1332).
+"""Lifespan driver for the periodic plugin-cache GC.
 
 Runs :class:`RunPluginCacheGc` on a fixed cadence as an asyncio task on the
 FastAPI event loop, mirroring the JAR-pool GC loop. A failure inside one pass

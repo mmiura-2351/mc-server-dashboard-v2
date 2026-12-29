@@ -1,12 +1,12 @@
-"""Pure game-port allocation policy (issue #243).
+"""Pure game-port allocation policy.
 
-The deployment-wide game port a server listens on is tracked on the ``server``
-row (``game_port``, DATABASE.md Section 7) and assigned at create from a
-configured inclusive range (``ports.range_start..range_end``,
-CONFIGURATION.md Section 5.7). This module is the standard-library-only policy the
-create flow and the availability endpoints share: pick the lowest free port,
-validate an explicit request, and list the next free ports. It owns no I/O -- the
-caller passes the already-taken set (read from the repository) and the range.
+The deployment-wide game port a server listens on is tracked on the ``server`` row
+(``game_port``, DATABASE.md Section 7) and assigned at create from a configured
+inclusive range (``ports.range_start..range_end``, CONFIGURATION.md Section 5.8). This
+module is the standard-library-only policy the create flow and the availability
+endpoints share: pick the lowest free port, validate an explicit request, and list the
+next free ports. It owns no I/O -- the caller passes the already-taken set (read from
+the repository) and the range.
 """
 
 from __future__ import annotations
@@ -25,11 +25,11 @@ class PortRange:
     """The inclusive assignable port range (``start <= end``, validated at config).
 
     ``reserved`` is a set of in-range ports the allocator must never hand out
-    even when free of any server -- the in-container RCON port (25575, issue
-    #4543) and, when relay is enabled, the relay container's published host binds
-    (game 25565, tunnel 25665; issue #1002). It is built at the composition root;
-    an empty set (the default) leaves allocation unchanged. Ports outside
-    ``[start, end]`` in ``reserved`` are inert (the range never reaches them).
+    even when free of any server -- the in-container RCON port (25575) and, when the
+    relay is enabled, the relay container's published host binds (game 25565, tunnel
+    25665). It is built at the composition root; an empty set (the default) leaves
+    allocation unchanged. Ports outside ``[start, end]`` in ``reserved`` are inert (the
+    range never reaches them).
     """
 
     start: int
@@ -59,9 +59,8 @@ def validate_explicit_port(port: int, port_range: PortRange, *, taken: set[int])
     Range is checked before availability, so an out-of-range value is a
     :class:`PortOutOfRangeError` (422) even when it is also taken; a free-but-
     out-of-range value cannot slip through. A taken in-range port -- or a
-    reserved one (``port_range.reserved``: the RCON port, issue #4543, and,
-    with the relay on, its binds, issue #1002) -- raises
-    :class:`PortAlreadyTakenError` (409).
+    reserved one (``port_range.reserved``: the RCON port and, with the relay on, its
+    binds) -- raises :class:`PortAlreadyTakenError` (409).
     """
 
     if port not in port_range:
@@ -76,9 +75,8 @@ def next_free_ports(port_range: PortRange, *, taken: set[int], count: int) -> li
 
     Reports availability without reserving, so a range with fewer free ports than
     requested simply returns the shorter list (and an empty list when exhausted)
-    rather than raising. Reserved ports (``port_range.reserved``: the RCON
-    port, issue #4543, and, with the relay on, its binds, issue #1002) are
-    excluded like taken ones.
+    rather than raising. Reserved ports (``port_range.reserved``: the RCON port and,
+    with the relay on, its binds) are excluded like taken ones.
     """
 
     free: list[int] = []

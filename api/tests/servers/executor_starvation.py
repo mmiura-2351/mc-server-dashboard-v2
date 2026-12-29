@@ -1,4 +1,4 @@
-"""Stub validations held in flight together, to probe the default executor (#3843).
+"""Stub validations held in flight together, to probe the default executor.
 
 An upload door's archive validation is CPU-bound and can run for minutes. On
 asyncio's default executor, as many of them as it has workers would leave nothing

@@ -1,7 +1,4 @@
-"""Tests for resource pack zip validation and normalization (issue #1192).
-
-Constructs zips programmatically with ``zipfile.ZipFile`` + ``io.BytesIO``.
-"""
+"""Tests for resource pack zip validation and normalization."""
 
 from __future__ import annotations
 
@@ -48,7 +45,6 @@ class TestValidPackAtRoot:
             }
         )
         result = _normalized(content)
-        # Verify pack.mcmeta is at root in the result
         with zipfile.ZipFile(io.BytesIO(result)) as zf:
             assert "pack.mcmeta" in zf.namelist()
             mcmeta = json.loads(zf.read("pack.mcmeta"))
@@ -58,7 +54,7 @@ class TestValidPackAtRoot:
 class TestMinFormatWithoutPackFormat:
     """A pack.mcmeta that declares ``min_format`` and ``max_format`` and no
     ``pack_format``, the format since Java Edition 1.21.9, is accepted, and one
-    that declares only ``min_format`` is refused (issue #4736).
+    that declares only ``min_format`` is refused.
     """
 
     def test_integer_min_format_accepted(self) -> None:
@@ -96,7 +92,6 @@ class TestFolderWrappedSingleLevel:
             names = zf.namelist()
             assert "pack.mcmeta" in names
             assert "assets/minecraft/textures/block/stone.png" in names
-            # Original prefixed entries must not be present
             assert "SomePack/pack.mcmeta" not in names
 
 
@@ -185,7 +180,7 @@ class TestInvalidPackMcmeta:
 
     def test_missing_description(self) -> None:
         """The game builds no pack from a ``pack`` object without
-        ``description`` (issue #4835)."""
+        ``description``."""
         content = _make_zip(
             {
                 "pack.mcmeta": json.dumps({"pack": {"pack_format": 46}}),
@@ -227,7 +222,6 @@ class TestMultiplePackMcmeta:
         result = _normalized(content)
         with zipfile.ZipFile(io.BytesIO(result)) as zf:
             mcmeta = json.loads(zf.read("pack.mcmeta"))
-            # The shallowest (top/pack.mcmeta with format 15) should be used
             assert mcmeta["pack"]["pack_format"] == 15
 
     def test_ambiguous_tied_depth_rejected(self) -> None:
@@ -261,14 +255,7 @@ class TestZipBomb:
             mod._MAX_DECOMPRESSED_BYTES = original
 
     def test_repack_counts_actual_bytes(self) -> None:
-        """Repacking a prefix-wrapped zip must enforce the decompressed limit.
-
-        Before the fix, ``_repack_stripping_prefix`` called ``zf.read()``
-        without any cumulative byte counting — only the header-based pre-scan
-        guarded size, and it could be bypassed.  This test uses a
-        prefix-wrapped zip whose total decompressed content exceeds the
-        (lowered) limit and asserts the guard fires during repacking.
-        """
+        """Repacking a prefix-wrapped zip must enforce the decompressed limit."""
         import mc_server_dashboard_api.servers.application.resource_pack_zip as mod
 
         content = _make_zip(
@@ -286,14 +273,11 @@ class TestZipBomb:
             mod._MAX_DECOMPRESSED_BYTES = original
 
     def test_single_entry_bomb_caught_during_chunked_read(self) -> None:
-        """A single entry larger than the limit is caught mid-read (#1252).
-
-        With chunked reads, the size cap fires after a few 64 KiB chunks
-        rather than after the full entry is decompressed into memory.
+        """A single entry larger than the limit is caught mid-read, after a few 64 KiB
+        chunks rather than once the entry is decompressed into memory.
         """
         import mc_server_dashboard_api.servers.application.resource_pack_zip as mod
 
-        # A single highly-compressible entry (200 KiB of zeros).
         big_data = b"\x00" * (200 * 1024)
         content = _make_zip(
             {
@@ -325,8 +309,8 @@ class TestZipBomb:
         self, declared: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # Opening a zip builds an entry for every record in its central directory,
-        # about 2.7 us each, so seconds for a crafted pack near the cap (issue
-        # #3936). ``ZipFile`` reads the directory's bytes and ignores the count the
+        # about 2.7 us each, so seconds for a crafted pack near the cap.
+        # ``ZipFile`` reads the directory's bytes and ignores the count the
         # end record declares, so a pack whose end record declares one entry is
         # refused as well.
         from mc_server_dashboard_api.servers.application import resource_pack_zip
@@ -350,9 +334,8 @@ class TestZipBomb:
     def test_a_bzip2_or_lzma_member_is_refused_in_bounded_memory(
         self, method: int
     ) -> None:
-        # One read of a bzip2 or LZMA member inflated all of it: this 64 MiB
-        # member peaked at 141 and 149 MiB (issue #4993). The game reads a pack
-        # with ``java.util.zip``, which reads neither method.
+        # ``zipfile`` can inflate all of a bzip2 or LZMA member in one read. The game
+        # reads a pack with ``java.util.zip``, which reads neither method.
         content = io.BytesIO(_zeros_zip("big.bin", method))
 
         tracemalloc.start()
@@ -368,9 +351,8 @@ class TestZipBomb:
         assert peak < 16 * 1024 * 1024
 
     def test_a_pack_mcmeta_over_1_mib_is_refused_in_bounded_memory(self) -> None:
-        # ``pack.mcmeta`` was read whole: this 200 KB pack, whose deflated
-        # descriptor is valid JSON padded to 200 MiB, was accepted at a 600 MiB
-        # peak (issue #4993).
+        # A 200 KB pack whose deflated descriptor is valid JSON padded to 200 MiB: read
+        # whole, it would take several times that in memory.
         buf = io.BytesIO()
         with (
             zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf,
@@ -415,7 +397,7 @@ class TestPathTraversal:
 
     def test_the_member_name_is_escaped_in_the_message(self) -> None:
         # The name comes from the uploaded zip, so it may carry a control
-        # character; the message escapes it (issue #3988).
+        # character; the message escapes it.
         content = _make_zip(
             {
                 "pack.mcmeta": _VALID_MCMETA,

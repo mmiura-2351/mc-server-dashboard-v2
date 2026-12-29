@@ -1,10 +1,9 @@
-"""The app factory must fail fast on an incomplete ``[relay]`` config (issue #956).
+"""The app factory must fail fast on an incomplete ``[relay]`` config.
 
-``relay.credential`` and ``relay.base_domain`` are required secrets/values when
-``relay.enabled`` is true (RELAY.md Section 13); ``create_app`` raises at boot
-rather than serving a RelayService that would admit any relay (NFR-SEC-1) or
-build a ``join_hostname`` with no base domain. Mirrors the Worker-credential
-required-when-enabled guard.
+``relay.credential`` and ``relay.base_domain`` are required when ``relay.enabled`` is
+true (RELAY.md Section 13); ``create_app`` raises at boot rather than serving a
+RelayService that would admit any relay (NFR-SEC-1) or build a ``join_hostname`` with no
+base domain.
 """
 
 from __future__ import annotations
@@ -56,7 +55,6 @@ def test_create_app_fails_when_relay_enabled_but_control_disabled(
 def test_create_app_succeeds_when_relay_disabled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The default-off deployment needs neither a relay credential nor a domain.
     monkeypatch.delenv("MCD_API_RELAY__ENABLED", raising=False)
     monkeypatch.delenv("MCD_API_RELAY__CREDENTIAL", raising=False)
     monkeypatch.delenv("MCD_API_RELAY__BASE_DOMAIN", raising=False)
@@ -76,7 +74,7 @@ def test_bedrock_warning_matches_relay_gate(
     relay_enabled: bool,
     warns: bool,
 ) -> None:
-    # Bedrock has no ingress path unless the relay is also enabled (#1552).
+    # Bedrock has no ingress path unless the relay is also enabled.
     monkeypatch.setenv("MCD_API_RELAY__ENABLED", str(relay_enabled).lower())
     monkeypatch.setenv("MCD_API_RELAY__BEDROCK_ENABLED", "true")
     if relay_enabled:

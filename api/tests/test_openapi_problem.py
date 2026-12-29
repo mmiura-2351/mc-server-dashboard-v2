@@ -1,9 +1,10 @@
-"""The OpenAPI document declares the one problem+json error body (issue #2883).
+"""The OpenAPI document declares the one problem+json error body.
 
-Every error the API answers is the body ``http_problem`` renders, whatever its
-status, so the document registers it once as ``Problem`` and gives every
-operation a ``default`` response of it. The 422 FastAPI declares on its own is
-that body too, and the routers that require a credential declare their 401.
+The errors the API answers are the body ``http_problem`` renders, whatever their
+status, except where a route declares another body, so the document registers it once
+as ``Problem`` and gives every operation a ``default`` response of it. The 422 FastAPI
+declares on its own is that body too, and the routers that require a credential declare
+their 401.
 """
 
 from __future__ import annotations

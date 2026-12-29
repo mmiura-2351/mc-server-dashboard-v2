@@ -1,4 +1,4 @@
-"""Adapter test for the object-store plugin cache (issue #1306).
+"""Adapter test for the object-store plugin cache.
 
 Pins the content-addressed dedup behaviour of :class:`ObjectPluginCacheStore`
 against the in-memory S3 stub (no real cloud): a blob lands under
@@ -59,16 +59,13 @@ async def test_put_dedups_identical_content() -> None:
 
 
 async def test_dedup_reput_preserves_modified_at() -> None:
-    """A dedup re-put leaves ``modified_at`` at its first-write value (#1404).
+    """A dedup re-put leaves ``modified_at`` at its first-write value.
 
-    ``test_put_dedups_identical_content`` pins that the adapter head-checks the
-    content key and skips the upload for identical bytes; this pins that
-    skip's timestamp consequence — the store is never re-stamped, so the blob's
-    ``modified_at`` still reflects its original write. ``RunPluginCacheGc``
-    depends on exactly this: its live-reference re-check at #1404 exists because
-    a dedup put does not refresh the store time. Were the adapter to start
-    refreshing on re-put, that re-check would become dead code — this test
-    reddens if the preservation ever breaks.
+    ``test_put_dedups_identical_content`` pins that the adapter head-checks the content
+    key and skips the upload for identical bytes; this pins that skip's timestamp
+    consequence — the blob's ``modified_at`` still reflects its original write.
+    ``RunPluginCacheGc`` re-checks the live references before each delete because of
+    this: a dedup put does not make an old blob young again.
     """
     store = FakeS3Store()
     cache = ObjectPluginCacheStore(fake_s3_factory(store))
@@ -101,7 +98,7 @@ async def test_open_round_trips_bytes() -> None:
 
 
 async def test_open_missing_raises_servers_layer_error() -> None:
-    """The seam translates the storage miss, so no storage type crosses (#2338)."""
+    """The seam translates the storage miss, so no storage type crosses."""
     store = FakeS3Store()
     cache = ObjectPluginCacheStore(fake_s3_factory(store))
     with pytest.raises(PluginCacheBlobNotFoundError):
@@ -142,7 +139,7 @@ async def test_delete_removes_blob() -> None:
     assert f"plugin-cache/{sha}" in store.objects
 
     await cache.delete(sha)
-    # The deleted blob reads as the servers-layer miss (issue #2338).
+    # The deleted blob reads as the servers-layer miss.
     with pytest.raises(PluginCacheBlobNotFoundError):
         _ = [chunk async for chunk in cache.open(sha)]
 
@@ -152,9 +149,6 @@ async def test_delete_absent_is_idempotent() -> None:
     cache = ObjectPluginCacheStore(fake_s3_factory(store))
     # Should not raise on a missing key.
     await cache.delete("0" * 64)
-
-
-# --- store outage (issue #3233) ---------------------------------------------
 
 
 @pytest.mark.parametrize("method", ["put", "open", "list_entries", "delete"])

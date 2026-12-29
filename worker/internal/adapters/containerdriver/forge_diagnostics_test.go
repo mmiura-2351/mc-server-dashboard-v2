@@ -33,8 +33,7 @@ func startForgeInstall(t *testing.T, docker *forgeFakeDocker, spec execution.Ins
 // An install container the kernel OOM-killed at its memory limit (exit 137 with
 // the daemon's OOMKilled flag, and nothing about it in the installer's own
 // output) crashes with the out-of-memory reason and a detail naming the limit. It
-// is not retried: the same limit kills the next attempt the same way (issue
-// #1093).
+// is not retried: the same limit kills the next attempt the same way.
 func TestForgeInstallOOMKilledReportsOutOfMemoryWithoutRetry(t *testing.T) {
 	shrinkInstallBackoff(t)
 	dir := t.TempDir()
@@ -54,7 +53,7 @@ func TestForgeInstallOOMKilledReportsOutOfMemoryWithoutRetry(t *testing.T) {
 		t.Fatalf("crash detail = %q, want it to name the out-of-memory failure and the 512 MiB limit", ev.Detail)
 	}
 	// The classified crash is the instance's Terminal, so a stop that takes the
-	// crashed instance over reports it whole (issue #3597).
+	// crashed instance over reports it whole.
 	if got, ok := inst.Terminal(); !ok || got != ev {
 		t.Fatalf("Terminal = %+v, %v, want the classified %+v", got, ok, ev)
 	}
@@ -68,7 +67,7 @@ func TestForgeInstallOOMKilledReportsOutOfMemoryWithoutRetry(t *testing.T) {
 
 // An installer whose JVM exhausted its heap exits 1 without the kernel being
 // involved; the only evidence is java.lang.OutOfMemoryError in its output. That
-// is the same out-of-memory reason, and equally not retried (issue #1093).
+// is the same out-of-memory reason, and equally not retried.
 func TestForgeInstallJavaHeapExhaustedReportsOutOfMemoryWithoutRetry(t *testing.T) {
 	shrinkInstallBackoff(t)
 	dir := t.TempDir()
@@ -91,7 +90,7 @@ func TestForgeInstallJavaHeapExhaustedReportsOutOfMemoryWithoutRetry(t *testing.
 // An installer the selected Java runtime cannot load dies on
 // java.lang.UnsupportedClassVersionError. It crashes with the Java-incompatible
 // reason, naming the Minecraft version the runtime was selected for, and is not
-// retried: the same runtime refuses the same classes (issue #1093).
+// retried: the same runtime refuses the same classes.
 func TestForgeInstallUnsupportedClassVersionReportsJavaIncompatibleWithoutRetry(t *testing.T) {
 	shrinkInstallBackoff(t)
 	dir := t.TempDir()
@@ -118,7 +117,7 @@ func TestForgeInstallUnsupportedClassVersionReportsJavaIncompatibleWithoutRetry(
 // An installer that exits non-zero with none of the specific signals is a
 // generic install failure: it is retried (it may be a transient download
 // failure), and after the last attempt crashes with the generic install reason
-// and the exit code (issue #1093, #1128).
+// and the exit code.
 func TestForgeInstallNonZeroExitIsRetriedThenReportsGenericFailure(t *testing.T) {
 	shrinkInstallBackoff(t)
 	dir := t.TempDir()
@@ -146,7 +145,7 @@ func TestForgeInstallNonZeroExitIsRetriedThenReportsGenericFailure(t *testing.T)
 
 // Exit 137 alone is a SIGKILL from anywhere; without the daemon's OOMKilled flag
 // it is not attributed to memory, so it stays a generic, retried failure rather
-// than a wrong "raise the memory limit" (issue #1093).
+// than a wrong "raise the memory limit".
 func TestForgeInstallSigkillWithoutOOMFlagIsNotOutOfMemory(t *testing.T) {
 	shrinkInstallBackoff(t)
 	dir := t.TempDir()
@@ -168,7 +167,7 @@ func TestForgeInstallSigkillWithoutOOMFlagIsNotOutOfMemory(t *testing.T) {
 }
 
 // The diagnostic markers only explain a FAILED install. An installer that prints
-// one and still exits 0 succeeded, and the server launches (issue #1093).
+// one and still exits 0 succeeded, and the server launches.
 func TestForgeInstallMarkerInOutputOfSuccessfulInstallStillLaunches(t *testing.T) {
 	dir := t.TempDir()
 	docker := newForgeFakeDocker()
@@ -185,7 +184,7 @@ func TestForgeInstallMarkerInOutputOfSuccessfulInstallStillLaunches(t *testing.T
 }
 
 // A successful install that leaves nothing launchable is an install-phase crash
-// too, so the client offers the install log for it (issue #1093).
+// too, so the client offers the install log for it.
 func TestForgeInstallProducingNothingLaunchableCarriesTheInstallReason(t *testing.T) {
 	dir := t.TempDir()
 	docker := newForgeFakeDocker()

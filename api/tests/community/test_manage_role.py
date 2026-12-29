@@ -1,11 +1,7 @@
-"""Unit tests for the role use cases (FR-AUTHZ-3/4, issue #71).
+"""Unit tests for the role use cases (FR-AUTHZ-3/4).
 
-Against the in-memory fakes (TESTING.md Section 4). The authorization gate lives
-in the route dependency, so these verify only the data behaviour: create/update
-validate the permission set against the community-scoped catalog (platform-admin
-and unknown codes rejected); the preset Owner role is immutable and undeletable;
-read/update/delete reject a role from another community as not-found
-(cross-community safety, FR-AUTHZ-4).
+Against the in-memory fakes (TESTING.md Section 4). The route's admission gate
+lives in its dependency, so these verify only the use cases.
 """
 
 from __future__ import annotations
@@ -28,6 +24,7 @@ from mc_server_dashboard_api.community.domain.errors import (
     CommunityNotFoundError,
     PresetRoleNotEditableError,
     RoleNotFoundError,
+    RolePermissionsChangedError,
     UnknownPermissionError,
 )
 from mc_server_dashboard_api.community.domain.permissions import (
@@ -53,8 +50,7 @@ class _FakeClock(Clock):
 
 
 def _seed_community(uow: FakeAuthzUnitOfWork, community_id: CommunityId) -> None:
-    # A role write holds its community first, and reports a missing one gone
-    # (issues #2967, #4021).
+    # A role write holds its community first, and reports a missing one gone.
     uow.communities.seed(
         Community(
             id=community_id,
@@ -162,9 +158,48 @@ async def test_update_role_replaces_name_and_permissions() -> None:
         actor_id=actor,
         name="Operator",
         permissions={Permission("server:stop")},
+        expected_permissions={Permission("server:read")},
     )
     assert role.name == RoleName("Operator")
     assert role.permissions == {Permission("server:stop")}
+
+
+async def test_update_role_refuses_an_edit_made_from_an_obsolete_set() -> None:
+    # The caller read {start, delete}; another edit has removed delete since.
+    start, delete = Permission("server:start"), Permission("server:delete")
+    uow = FakeAuthzUnitOfWork()
+    community = CommunityId.new()
+    actor = UserId(uuid.uuid4())
+    uow.add_role(actor, community, {Permission("role:manage"), start, delete})
+    role_id = _seed_custom_role(uow, community, permissions={start})
+    with pytest.raises(RolePermissionsChangedError):
+        await UpdateRole(uow=uow, clock=_FakeClock())(
+            community_id=community,
+            role_id=role_id,
+            actor_id=actor,
+            name="Helpers",
+            permissions={start, delete, Permission("server:stop")},
+            expected_permissions={start, delete},
+        )
+    assert uow.roles.by_id[role_id].permissions == {start}
+    assert uow.roles.by_id[role_id].name == RoleName("Editor")
+    assert uow.commits == 0
+
+
+async def test_update_role_sent_again_passes_whatever_was_expected() -> None:
+    uow = FakeAuthzUnitOfWork()
+    community = CommunityId.new()
+    actor = UserId(uuid.uuid4())
+    uow.add_role(actor, community, {Permission("role:manage")})
+    role_id = _seed_custom_role(uow, community)
+    role = await UpdateRole(uow=uow, clock=_FakeClock())(
+        community_id=community,
+        role_id=role_id,
+        actor_id=actor,
+        permissions={Permission("server:read")},
+        expected_permissions={Permission("server:start")},
+    )
+    assert role.permissions == {Permission("server:read")}
 
 
 class _RevokeOnReadRoleRepository(FakeRoleRepository):
@@ -182,7 +217,7 @@ class _RevokeOnReadRoleRepository(FakeRoleRepository):
 
 
 async def test_update_role_rename_keeps_a_revocation_committed_after_its_read() -> None:
-    # The rename writes only the name (#3215): it neither restores the permission
+    # The rename writes only the name: it neither restores the permission
     # revoked since its read nor reports the stale set back.
     uow = FakeAuthzUnitOfWork()
     uow.roles = _RevokeOnReadRoleRepository(Permission("server:delete"))
@@ -234,7 +269,7 @@ async def test_update_role_rejects_unknown_permission() -> None:
 
 
 async def test_update_role_rename_in_a_deleted_community_is_not_found() -> None:
-    # A rename holds its community first, and a deletion took it (#4021).
+    # A rename holds its community first, and a deletion took it.
     uow = FakeAuthzUnitOfWork()
     community = CommunityId.new()
     role_id = _seed_custom_role(uow, community)
@@ -296,7 +331,7 @@ class _DeleteOnReadRoleRepository(FakeRoleRepository):
 
 
 async def test_delete_role_deleted_since_its_read_is_not_found() -> None:
-    # The DELETE matches nothing, which is the role's 404, not a 204 (#4033).
+    # The DELETE matches nothing, which is the role's 404, not a 204.
     uow = FakeAuthzUnitOfWork()
     uow.roles = _DeleteOnReadRoleRepository()
     community = CommunityId.new()

@@ -1,4 +1,4 @@
-"""Account deletion and a conferral of community ownership serialize (#3217).
+"""Account deletion and a conferral of community ownership serialize.
 
 A deletion refuses an account that owns a community, and its cascade removes the
 account's memberships and role assignments. Unless the ownership decision and
@@ -6,25 +6,24 @@ the delete are held against a concurrent conferral -- a community provisioned
 with the account as its Owner, or the Owner role assigned to it -- the conferral
 can commit between the two, and the cascade then takes the new Owner with it.
 
-Each test runs one deletion (self-service or administrator) against one
-conferral in one of four interleavings: one side runs to completion before the
-other starts, or one side pauses right before its write while the other runs
-until it commits or blocks on a lock, and only then resumes. The interleaving is
-explicit, not timed. The conferral is a provisioning, or an ownership transfer:
-the Owner role assigned to the account, then the previous Owner stepping down,
-which on its own would leave the community without an Owner once the account is
-deleted. Whichever side comes second fails cleanly -- the deletion is refused as
-a community owner, or the conferral finds no such user -- and no interleaving
-leaves a community without an Owner. Two conferrals on one account, by contrast,
-do not wait for each other.
+Each test runs one deletion (self-service or administrator) against one conferral in one
+of four interleavings: one side runs to completion before the other starts, or one side
+pauses right before its write while the other runs until it commits or blocks on a lock,
+and only then resumes. The interleaving is explicit, not timed. The conferral is a
+provisioning, or an ownership transfer: the Owner role assigned to the account, then the
+previous Owner stepping down, which on its own would leave the community without an
+Owner once the account is deleted. Whichever side comes second fails cleanly -- the
+deletion is refused as a community owner, or the conferral finds no such user or member
+-- and no interleaving leaves a community without an Owner. Two conferrals on one
+account, by contrast, do not wait for each other.
 
-Adding the account as a member, or creating a grant for it, is held the same way
-(#3856), though it confers nothing: each inserts a row whose foreign key
-references the account. Unheld, a deletion committing after the write's check
-fails that insert's foreign key, and a grant creation, which holds the account's
-membership before its insert, deadlocks with the deletion's cascade. Run through
-the same four interleavings, the losing write finds no such user, and no
-interleaving ends in an error the routes do not map.
+Adding the account as a member, or creating a grant for it, is held the same way, though
+it confers nothing: each inserts a row whose foreign key references the account. Unheld,
+a deletion committing after the write's check fails that insert's foreign key, and a
+grant creation, which holds the account's membership before its insert, deadlocks with
+the deletion's cascade. Run through the same four interleavings, a write that comes
+second finds no such user or member, and no interleaving ends in an error the routes do
+not map.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (a real PostgreSQL); skipped
 otherwise (TESTING.md Section 5).
@@ -575,7 +574,7 @@ async def test_deletion_racing_an_insert_referencing_the_account_fails_cleanly(
     )
 
     if interleaving in ("deletion-first", "deletion-holds"):
-        # The deletion committed first: the write finds no such user.
+        # The deletion committed first: the write finds no such user or member.
         assert _kinds(outcomes) == [None, refusal]
     else:
         # The write committed first, and the deletion's cascade removed its row.

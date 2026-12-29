@@ -1,9 +1,9 @@
-"""An object stream closes its response body before its lease goes (issue #3655).
+"""An object stream closes its response body before its lease goes.
 
 An ``async for`` over the object body does not close the body's iterator when the
-loop is left at a ``yield``. A stream closed early therefore released its prefix
-lease with the response body still open, and a finalizer closed the body later
-with no lease held. Each stream that reads a body under a reader lease must close
+loop is left at a ``yield``, so a stream closed early would release its prefix
+lease with the response body still open, and a finalizer would close the body
+later with no lease held. Each stream that reads a body under a reader lease must close
 the body, then exit its client, then release the lease, on every exit.
 
 The bodies are served through the production ``_iter_body`` over a double of
@@ -158,7 +158,7 @@ async def _hydrate_stream(
 async def _view_stream(
     storage: ObjectStorage, community: CommunityId, server: ServerId, rig: _Rig
 ) -> AsyncIterator[AsyncIterator[bytes]]:
-    # The view stream reads under a lease of its own (issue #3670); the view's
+    # The view stream reads under a lease of its own; the view's
     # release, on its exit, is not part of the stream's order.
     async with storage.open_working_set_view(community, server) as view:
         rig.armed = True

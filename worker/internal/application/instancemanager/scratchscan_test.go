@@ -15,7 +15,7 @@ import (
 )
 
 // The server ids the held-set scan fixtures below are named by. The scans advertise
-// only directories named by a server id, which is a UUID (issue #3395); within each
+// only directories named by a server id, which is a UUID; within each
 // fixture the ids sort in the order its assertions list them.
 const (
 	heldNoMarkerID      = "1a000000-0000-4000-8000-000000000001"
@@ -47,8 +47,8 @@ func (h *capturingSlogHandler) WithGroup(_ string) slog.Handler      { return h 
 
 // TestScanHeldServersReportsNonEmptyDirsWithGeneration verifies the registration
 // scan reports non-empty scratch subdirectories with the generation recorded in
-// their marker file and SKIPS empty/absent ones and dirs holding only the marker
-// (issue #763): an empty scratch holds no working set, so reporting it would let
+// their marker file and SKIPS empty/absent ones and dirs holding only the marker:
+// an empty scratch holds no working set, so reporting it would let
 // the API skip the hydrate and boot a fresh/empty world.
 func TestScanHeldServersReportsNonEmptyDirsWithGeneration(t *testing.T) {
 	scratch := t.TempDir()
@@ -65,7 +65,7 @@ func TestScanHeldServersReportsNonEmptyDirsWithGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A non-empty server dir WITHOUT a marker (predates #763) -> reported at gen 0.
+	// A non-empty server dir WITHOUT a marker (never stamped) -> reported at gen 0.
 	heldNoMarker := filepath.Join(scratch, heldNoMarkerID)
 	if err := os.MkdirAll(filepath.Join(heldNoMarker, "world"), 0o750); err != nil {
 		t.Fatal(err)
@@ -107,8 +107,8 @@ func TestScanHeldServersReportsNonEmptyDirsWithGeneration(t *testing.T) {
 }
 
 // TestScanHeldServersSkipsGenerationMarkerTempLeftover verifies a scratch dir whose
-// only content is a ".mcsd_generation-XXXXXX" temp leftover is NOT reported as held
-// (issue #2279). writeGeneration writes the marker atomically via such a temp sibling
+// only content is a ".mcsd_generation-XXXXXX" temp leftover is NOT reported as held.
+// writeGeneration writes the marker atomically via such a temp sibling
 // + rename, so a crash before the rename leaves one behind in an otherwise-EMPTY
 // scratch; an exact-name marker comparison reads that leftover as a real working set
 // and makes the Worker advertise holding a world it does not hold.
@@ -117,7 +117,7 @@ func TestScanHeldServersReportsNonEmptyDirsWithGeneration(t *testing.T) {
 // world content is still reported held. The prefix skip must ignore only the marker
 // and its temp siblings — a wider prefix, or a skip hoisted to the whole dir, would
 // make the Worker DROP a world it does hold from its advertisement, a worse failure
-// than the one this fixes.
+// than advertising the leftover.
 func TestScanHeldServersSkipsGenerationMarkerTempLeftover(t *testing.T) {
 	scratch := t.TempDir()
 
@@ -166,24 +166,24 @@ func TestScanHeldServersMissingScratchRoot(t *testing.T) {
 
 // TestScanHeldServersRecordsATornVerdict verifies a held set whose region file is
 // structurally torn is recorded torn and advertised torn, at the generation its marker
-// records (issue #3204): a periodic running-id snapshot makes the gen-N marker durable
+// records: a periodic running-id snapshot makes the gen-N marker durable
 // while the live world is never fsynced, so a power loss can leave a durable gen-N
-// marker next to a torn local world (issue #834). The set may hold the only copy of the
+// marker next to a torn local world. The set may hold the only copy of the
 // world, so it is neither booted nor hydrated over, and its marker is left as it is.
 //
 // This is the QUIESCED leg (quiesced=true): the boot whose container orphan sweep
 // succeeded, where the fsck's verdict is trustworthy because no live writer is left.
 // The other leg — the same fixture on a boot whose sweep did not establish that — is
 // TestScanHeldServersAdvertisesTheRecordedGenerationWhenQuiescenceIsUnproven, and the
-// two together are the whole rule (issue #3171).
+// two together are the whole rule.
 func TestScanHeldServersRecordsATornVerdict(t *testing.T) {
 	scratch := t.TempDir()
 
 	// A held set whose region is genuinely torn but whose marker still records gen 9.
-	// Under the unified rule (issue #927) an unaligned size is no longer corrupt per
-	// se; this fixture stays refused because healthyRegion()'s chunk declares a
+	// Under the single region rule an unaligned size is not corrupt per
+	// se; this fixture is refused because healthyRegion()'s chunk declares a
 	// sector-filling length (4092) whose byte extent (offset 8192 + 4 + 4092 = 12288)
-	// now overruns the truncated size (12278) -> truncated_chunk.
+	// overruns the truncated size (12278) -> truncated_chunk.
 	torn := filepath.Join(scratch, tornServerID, "region")
 	if err := os.MkdirAll(torn, 0o750); err != nil {
 		t.Fatal(err)
@@ -219,7 +219,7 @@ func TestScanHeldServersRecordsATornVerdict(t *testing.T) {
 		t.Fatalf("held = %v, want %v", got, want)
 	}
 
-	// The verdict is PERSISTED, not just returned (issue #3178): the session replaces the
+	// The verdict is PERSISTED, not just returned: the session replaces the
 	// boot list with the in-session HeldServers() before every Register, and that scan runs
 	// no fsck, so a verdict held only in this return value never reaches the API. The torn
 	// set therefore carries a verdict file from now on, which that scan reads.
@@ -248,7 +248,7 @@ func TestScanHeldServersRecordsATornVerdict(t *testing.T) {
 // cannot be written does not fail the scan: the boot list still reports the set torn,
 // the marker keeps its recorded generation, and the failure is logged with that
 // generation. Nothing boots the set meanwhile: the next hydrate or launch checks it
-// itself (issue #3204). The write is failed by a directory at the verdict's name, which
+// itself. The write is failed by a directory at the verdict's name, which
 // the server can plant and the rename cannot replace.
 func TestScanHeldServersFailedTornVerdictWriteIsBestEffort(t *testing.T) {
 	scratch := t.TempDir()
@@ -294,8 +294,8 @@ func TestScanHeldServersFailedTornVerdictWriteIsBestEffort(t *testing.T) {
 }
 
 // TestScanHeldServersTornSetWithoutAMarkerGainsNone verifies a torn set with no marker
-// is recorded torn and still gains no marker (issue #3204). An absent marker is the
-// launch guard's refusal predicate (issue #2802), so creating one here would let a start
+// is recorded torn and still gains no marker. An absent marker is the
+// launch guard's refusal predicate, so creating one here would let a start
 // the API skipped the hydrate for reach the set; the verdict then refuses that
 // hydrate.
 func TestScanHeldServersTornSetWithoutAMarkerGainsNone(t *testing.T) {
@@ -337,31 +337,29 @@ func readMarkerBytes(t *testing.T, workingDir string) []byte {
 
 // TestScanHeldServersAdvertisesTheRecordedGenerationWhenQuiescenceIsUnproven verifies
 // the boot scan does NOT judge a held world when the container orphan sweep did not
-// establish quiescence (issue #3171): every held set is advertised at the generation its
+// establish quiescence: every held set is advertised at the generation its
 // marker records, torn-looking or not.
 //
 // The fsck's verdict is only meaningful on a quiesced set — regionfsck states that
-// contract at its own site, and the gen-0 rule above inherits it. After a failed sweep
+// contract at its own site. After a failed sweep
 // an orphan container can still be running with <scratch>/<id> bind-mounted: the failure
 // is deliberately non-fatal, and nothing re-adopts containers, so the Worker does not
-// even know the world is live (PR #3170). The scan then reads a mid-write world and can
-// call a healthy set torn, and a generation 0 is a false "hydrate me" — the API's skip
-// gate dispatches the destructive hydrate over a world that is still being written.
+// even know the world is live. The scan would then read a mid-write world, call a
+// healthy set torn and record a verdict that blocks the server until an operator
+// removes it.
 //
-// Advertising the marker unjudged costs the opposite risk, and it is the smaller one: a
-// genuinely torn set is booted at its recorded generation for this ONE boot, with the
-// consistent store copy still there, while the alternative destroys a live world
-// irrecoverably. The fsck is deferred, not dropped — it runs at the next boot whose sweep
-// succeeds, the leg TestScanHeldServersTornRegionForcesHydrate pins. The remaining
-// alternative, skipping the scan altogether, advertises NOTHING held and makes the API
-// hydrate every server on this Worker, which is worse than either.
+// Advertising the marker unjudged loses nothing: the hydrate and the launch each check
+// a set at rest themselves, and the fsck is deferred, not dropped — it runs at the next
+// boot whose sweep succeeds, the leg TestScanHeldServersRecordsATornVerdict pins. The
+// remaining alternative, skipping the scan altogether, advertises NOTHING held and makes
+// the API hydrate every server on this Worker.
 func TestScanHeldServersAdvertisesTheRecordedGenerationWhenQuiescenceIsUnproven(t *testing.T) {
 	scratch := t.TempDir()
 
-	// The SAME fixtures the quiesced leg above advertises at 0 and 4: a genuinely torn
-	// region with a durable gen-9 marker, and a structurally sound one at gen 4. Only the
-	// quiescence argument differs between the two tests, so only it can explain the
-	// different answer.
+	// The SAME fixtures the quiesced leg above reports torn at 9 and sound at 4: a
+	// genuinely torn region with a durable gen-9 marker, and a structurally sound one at
+	// gen 4. Only the quiescence argument differs between the two tests, so only it can
+	// explain the different answer.
 	torn := filepath.Join(scratch, tornServerID, "region")
 	if err := os.MkdirAll(torn, 0o750); err != nil {
 		t.Fatal(err)
@@ -399,8 +397,8 @@ func TestScanHeldServersAdvertisesTheRecordedGenerationWhenQuiescenceIsUnproven(
 				"world (issue #3171)", got, want)
 		}
 	}
-	// An unjudged set is not rewritten either (issue #3178): the marker is what every later
-	// Register reads, so a write here would carry the unproven verdict to the API anyway.
+	// An unjudged set is not rewritten either: its marker keeps the generation every
+	// later Register reads.
 	if gen := readGeneration(filepath.Join(scratch, tornServerID)); gen != 9 {
 		t.Errorf("torn-server marker = %d after an unquiesced boot scan, want 9 untouched: a boot "+
 			"that cannot prove no orphan is writing must not persist a torn verdict (issue #3171)", gen)
@@ -410,9 +408,9 @@ func TestScanHeldServersAdvertisesTheRecordedGenerationWhenQuiescenceIsUnproven(
 // TestScanHeldServersLiveFormatScratchAdvertisesHeldGeneration verifies the boot
 // scan advertises the RECORDED generation for a structurally-sound live-format
 // scratch — the unpadded (non-4096-aligned) tail a crashed or non-gracefully-stopped
-// 26.x server leaves behind (issue #927/#926 item 1). Under the unified region rule
+// 26.x server leaves behind. Under the single region rule
 // such a scratch is not corrupt, so its marker generation N must be advertised (not
-// gen 0). Advertising N lets the #767 skip gate (held >= published) boot the held
+// gen 0). Advertising N lets the API's skip-hydrate gate (held >= store) boot the held
 // world directly, preserving the crashed server's progression instead of forcing a
 // gen-0 recovery hydrate that would roll it back by up to a snapshot interval.
 func TestScanHeldServersLiveFormatScratchAdvertisesHeldGeneration(t *testing.T) {
@@ -444,8 +442,8 @@ func TestScanHeldServersLiveFormatScratchAdvertisesHeldGeneration(t *testing.T) 
 }
 
 // TestWarnOrphanDisplacedTreesLogsUnassigned verifies WarnOrphanDisplacedTrees
-// emits a WARN for each .displaced-<id> tree whose server id is NOT in heldServers
-// (issue #911): the server was deleted or re-placed elsewhere and the displaced tree
+// emits a WARN for each .displaced-<id> tree whose server id is NOT in heldServers:
+// the server was deleted or re-placed elsewhere and the displaced tree
 // is now an orphan the operator must handle manually.
 func TestWarnOrphanDisplacedTreesLogsUnassigned(t *testing.T) {
 	scratch := t.TempDir()
@@ -499,7 +497,7 @@ func TestWarnOrphanDisplacedTreesLogsUnassigned(t *testing.T) {
 }
 
 // TestWarnOrphanDisplacedTreesSilentWhenAllAssigned verifies no WARNs are emitted
-// when every displaced tree belongs to a currently-held server (issue #911): those
+// when every displaced tree belongs to a currently-held server: those
 // trees will be GC'd by sweepDisplaced on the next successful snapshot.
 func TestWarnOrphanDisplacedTreesSilentWhenAllAssigned(t *testing.T) {
 	scratch := t.TempDir()
@@ -519,7 +517,7 @@ func TestWarnOrphanDisplacedTreesSilentWhenAllAssigned(t *testing.T) {
 
 // TestWarnOrphanDisplacedTreesIgnoresNonServerIDSuffix verifies a .displaced-<x>
 // tree is reported as an orphaned server recovery tree only when <x> is a server id
-// (issue #3399). The Worker only ever displaces a working set under a canonical
+// The Worker only ever displaces a working set under a canonical
 // UUID, so a lookalike with any other suffix is not one of its recovery trees and
 // is skipped, like every other stray name the boot scans meet.
 func TestWarnOrphanDisplacedTreesIgnoresNonServerIDSuffix(t *testing.T) {
@@ -540,7 +538,7 @@ func TestWarnOrphanDisplacedTreesIgnoresNonServerIDSuffix(t *testing.T) {
 }
 
 // TestWarnOrphanDisplacedTreesNilLoggerIsSafe verifies that WarnOrphanDisplacedTrees
-// does not panic when log is nil (issue #911): callers that don't care about log
+// does not panic when log is nil: callers that don't care about log
 // output (or tests that pass nil) must not crash.
 func TestWarnOrphanDisplacedTreesNilLoggerIsSafe(t *testing.T) {
 	scratch := t.TempDir()
@@ -552,7 +550,7 @@ func TestWarnOrphanDisplacedTreesNilLoggerIsSafe(t *testing.T) {
 }
 
 // TestWarnOrphanDisplacedTreesMissingScratchRootIsSafe verifies an absent scratch
-// root does not panic or error (issue #911): a first-boot Worker has no scratch dir.
+// root does not panic or error: a first-boot Worker has no scratch dir.
 func TestWarnOrphanDisplacedTreesMissingScratchRootIsSafe(t *testing.T) {
 	h := &capturingSlogHandler{}
 	WarnOrphanDisplacedTrees(filepath.Join(t.TempDir(), "does-not-exist"), nil, slog.New(h))
@@ -562,7 +560,7 @@ func TestWarnOrphanDisplacedTreesMissingScratchRootIsSafe(t *testing.T) {
 }
 
 // TestHeldSetScansReportOnlyServerIDDirectories verifies neither held-set scan
-// advertises a scratch-root directory whose name is not a server id (issue #3395),
+// advertises a scratch-root directory whose name is not a server id,
 // even one holding content: a stray ".edit-dirprobe", a filesystem's "lost+found",
 // or a UUID in a non-canonical spelling. The API logs every non-UUID id it is sent
 // as an invariant violation, on every registration; and a non-canonical UUID parses
@@ -615,10 +613,10 @@ func TestHeldSetScansReportOnlyServerIDDirectories(t *testing.T) {
 }
 
 // TestManagerHeldServersReadsCurrentGenerations verifies the Manager.HeldServers
-// method returns the current generation for each held working set (issue #1711).
+// method returns the current generation for each held working set.
 // Unlike the boot-time ScanHeldServers, HeldServers runs no region fsck: it reads
-// the marker, and the quiesced boot scan has already persisted any torn verdict
-// there as 0 (issue #3178, TestScanHeldServersTornRegionForcesHydrate), so the
+// the marker and the torn verdict the quiesced boot scan persisted beside it
+// (TestScanHeldServersRecordsATornVerdict), so the
 // verdict reaches every Register without re-judging worlds this Worker may be running.
 func TestManagerHeldServersReadsCurrentGenerations(t *testing.T) {
 	scratch := t.TempDir()

@@ -133,9 +133,9 @@ func TestHydrateRejectsWrongCredential(t *testing.T) {
 	}
 }
 
-// httpClient returns a plain HTTP client; the harness talks to a local uvicorn
-// over plaintext, matching the insecure-dev transport posture (CONFIGURATION.md
-// Section 6.1) the wiring layer would otherwise build with TLS.
+// httpClient returns an HTTP client with no TLS config, as buildTransferClient
+// in cmd/worker builds one without a CA file: the URL's scheme decides, and the
+// harness reaches a local uvicorn over http.
 func httpClient() *http.Client {
 	return &http.Client{Timeout: 60 * time.Second}
 }

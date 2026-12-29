@@ -1,4 +1,4 @@
-"""Integration tests for the player-group repository on PostgreSQL (issue #276).
+"""Integration tests for the player-group repository on PostgreSQL.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
 skipped otherwise (TESTING.md Section 5). The schema is created and torn down per
@@ -7,32 +7,24 @@ A community and a server are seeded; the repository's CRUD, player upsert,
 attach/detach, and the cross-direction listings are exercised end to end, plus the
 ``ON DELETE CASCADE`` from server and group deletion.
 
-The concurrent-delete tests (issue #2583) live here rather than beside the other
-group unit tests because they need a **real** database: the racer's delete is
-committed on a second connection, and only a live one makes it visible to the
-write that follows. Since #2613 that write stops at ``save``'s own existence
-re-read, which finds the row gone and raises before a single ``group_player``
-row is staged. The live FK the bug named --
-``fk_group_player_group_id_player_group`` refusing the staged INSERTs -- needed a
-racer committing *between* the re-read and the flush, and since #2965 the
-re-read locks the row, so that racer waits instead; the lock order is pinned in
-``tests/integration/test_group_attach_races.py``. ``FakeGroupRepository``
-raises that same not-found from ``save`` now, but on a dict of its own with no
-constraint to violate and no second connection to see, so asserting it
-establishes nothing about the adapter (issues #2557, #2549).
+The concurrent-delete tests live here because they need a **real** database: the racer's
+delete is committed on a second connection, and only a live one makes it visible to the
+write that follows. That write stops at ``save``'s own existence re-read, which finds
+the row gone and raises before a single ``group_player`` row is staged. The re-read
+locks the row, so a racer arriving after it waits; the lock order is pinned in
+``tests/integration/test_group_attach_races.py``. ``FakeGroupRepository`` raises that
+same not-found from ``save``, but on a dict of its own with no constraint to violate and
+no second connection to see, so asserting it there establishes nothing about the
+adapter.
 
-The issue #2924 pair is here for the first reason: the community FK it covers
+The community-delete pair is here for the first reason: the community FK it covers
 is live only against PostgreSQL, and the use-case half also shows that nothing
 in ``CreateGroup`` short-circuits the flush that raises it.
 
-The issue #2613 tests are here for the same reason and one more: the writes they
-cover are the ones with *nothing to insert*, so what has to be pinned is that
-``save`` still refuses them. Their use-case versions are gone: the edits now
-lock the group row before they read it (#2965), so a delete either lands before
-that read, and the use case's own pre-read answers, or waits for the edit. Both
-orderings are pinned in ``tests/integration/test_group_attach_races.py``, beside
-the interleaved player edit that hit ``uq_group_player_group_uuid``, which now
-waits on ``save``'s row lock.
+The writes with *nothing to insert* are here for the same reason: ``save`` must refuse
+them too. The edits lock the group row before they read it, so a delete either lands
+before that read, and the use case's own pre-read answers, or waits for the edit. Both
+orderings are pinned in ``tests/integration/test_group_attach_races.py``.
 """
 
 from __future__ import annotations
@@ -173,7 +165,6 @@ async def test_add_get_and_player_save(engine: AsyncEngine) -> None:
     assert loaded is not None
     assert [(p.uuid, p.username) for p in loaded.players] == [(pid, "alice")]
 
-    # Upsert the username and persist (delete-then-insert player set).
     loaded.upsert_player(Player(pid, "alice2"))
     async with ServersUnitOfWork(factory) as uow:
         await uow.groups.save(loaded)
@@ -187,9 +178,9 @@ async def test_add_get_and_player_save(engine: AsyncEngine) -> None:
 async def test_adding_a_player_keeps_the_order_of_the_players_listed(
     engine: AsyncEngine,
 ) -> None:
-    # ``save`` replaces the player rows with fresh ids and the read listed them
-    # by id, so every add reshuffled the list, and the use case's answer (the
-    # POST response) disagreed with the read after it (the GET, issue #4755).
+    # ``save`` replaces the player rows with fresh ids. Were the read to list them by
+    # id, every add would reshuffle the list, and the use case's answer (the POST
+    # response) would disagree with the read after it (the GET).
     community_id = await _seed_community(engine)
     factory = create_session_factory(engine)
     group = _group(community_id, [])
@@ -225,9 +216,8 @@ async def test_adding_a_player_keeps_the_order_of_the_players_listed(
 
 
 async def test_add_group_with_players_round_trips(engine: AsyncEngine) -> None:
-    # Regression: ``add`` must flush the parent player_group row before the
-    # group_player children, or the child INSERT violates the FK. Persisting a
-    # group that already carries players must round-trip the whole set.
+    # ``add`` must flush the parent player_group row before the group_player children,
+    # or the child INSERT violates the FK.
     community_id = await _seed_community(engine)
     factory = create_session_factory(engine)
     p1, p2 = uuid.uuid4(), uuid.uuid4()
@@ -255,7 +245,6 @@ async def test_attach_detach_and_listings(engine: AsyncEngine) -> None:
     async with ServersUnitOfWork(factory) as uow:
         await uow.groups.add(group)
         await uow.groups.attach(group.id, ServerId(server_id))
-        # Re-attach is idempotent.
         await uow.groups.attach(group.id, ServerId(server_id))
         await uow.commit()
 
@@ -324,12 +313,8 @@ async def test_deleting_server_cascades_attachment(engine: AsyncEngine) -> None:
             await conn.execute(text("SELECT count(*) FROM server_group"))
         ).scalar_one()
     assert attachments == 0
-    # The group itself survives the server delete.
     async with ServersUnitOfWork(factory) as uow:
         assert await uow.groups.get_by_id(group.id) is not None
-
-
-# --- owed file regenerations (issue #3223) ------------------------------------
 
 
 async def test_mark_sync_pending_skips_a_server_deleted_since_it_was_listed(
@@ -395,21 +380,17 @@ async def test_a_mark_leaves_the_server_row_open_to_updates(
             assert updatable.scalars().all() == [server_id]
 
 
-# --- concurrent group delete during a player edit (issue #2583) ---------------
-
-
 class _DeleteOnLoadGroupRepository(SqlAlchemyGroupRepository):
     """A group repository that deletes the group right after handing it back.
 
-    Reproduces the production interleave deterministically, with no sleeps: the
-    use case's ``_load_group`` read succeeds and another request's
-    ``DeleteGroup`` commits on its own connection before the use case writes
-    anything. The write is ``attach`` (``AttachGroup``), which has no re-read:
-    the INSERT is executed on the spot and
-    ``fk_server_group_group_id_player_group`` is what names the vanished parent.
-    The edits that write through ``save`` (``AddPlayer``, ``RemovePlayer``,
-    ``RenameGroup``) lock the group row before they read it (issue #2965), so
-    this delete would wait on their lock; their race with a delete is pinned in
+    Reproduces the interleave deterministically, with no sleeps: the use case's
+    ``_load_group`` read succeeds and another request's ``DeleteGroup`` commits on its
+    own connection before the use case writes anything. The write is ``attach``
+    (``AttachGroup``), which has no re-read: the INSERT is executed on the spot and
+    ``fk_server_group_group_id_player_group`` is what names the vanished parent. The
+    edits that write through ``save`` (``AddPlayer``, ``RemovePlayer``, ``RenameGroup``)
+    lock the group row before they read it, so this delete would wait on their lock;
+    their race with a delete is pinned in
     ``tests/integration/test_group_attach_races.py``.
     """
 
@@ -445,12 +426,10 @@ class _RacingUnitOfWork(ServersUnitOfWork):
 async def test_save_after_concurrent_group_delete_reports_not_found(
     engine: AsyncEngine,
 ) -> None:
-    # Since #2613 this stops at ``save``'s own re-read: the delete lands before the
-    # save, so the row is already gone when the re-read looks and the not-found is
-    # raised before a single group_player row is staged -- the FK is never reached.
-    # What it pins is that a player-carrying edit of a deleted group is refused at
-    # all. A racer arriving *after* the re-read waits on its row lock instead
-    # (issue #2965).
+    # The delete lands before the save, so the row is already gone when ``save``'s own
+    # re-read looks, and the not-found is raised before a single group_player row is
+    # staged: the FK is never reached. A racer arriving *after* the re-read waits on its
+    # row lock instead.
     community_id = await _seed_community(engine)
     factory = create_session_factory(engine)
     group = _group(community_id, [Player(uuid.uuid4(), "alice")])
@@ -474,18 +453,9 @@ async def test_save_after_concurrent_group_delete_reports_not_found(
 async def test_save_after_concurrent_group_delete_without_players_reports_not_found(
     engine: AsyncEngine,
 ) -> None:
-    # The other half of the branch above, pinned against a real database for the
-    # same reason: ``FakeGroupRepository.save`` raises this not-found from a dict
-    # of its own, with no second connection to see the racer's delete, so
-    # asserting it establishes nothing about the adapter -- both branches it
-    # models (tests/contracts/server_repositories.py) get one here.
-    #
-    # With the player set emptied there is no INSERT, so nothing violates the FK
-    # that carries the not-found for the player-carrying branch (#2583) -- save
-    # used to write nothing and pass silently, which told the caller the edit
-    # succeeded (#2613). The re-read now asserts the row and raises here, before
-    # anything is staged, so both branches report the same not-found regardless
-    # of whether the group happened to have players.
+    # With the player set emptied there is no INSERT, so nothing violates an FK. Without
+    # the re-read ``save`` would write nothing and pass silently, and the caller would
+    # be told the edit succeeded.
     community_id = await _seed_community(engine)
     factory = create_session_factory(engine)
     only_player = uuid.uuid4()
@@ -510,9 +480,9 @@ async def test_save_after_concurrent_group_delete_without_players_reports_not_fo
 async def test_save_after_concurrent_name_take_reports_name_exists(
     engine: AsyncEngine,
 ) -> None:
-    # The rename half of the same flush: save's delete-then-insert autoflushes
-    # the pending name UPDATE, so uq_player_group_community_kind_name surfaces
-    # inside save too and must stay translated (issue #2000).
+    # save's delete-then-insert autoflushes the pending name UPDATE, so
+    # uq_player_group_community_kind_name surfaces inside save and must be translated
+    # there.
     community_id = await _seed_community(engine)
     factory = create_session_factory(engine)
     group = _group(community_id, [], name="admins")
@@ -533,22 +503,15 @@ async def test_save_after_concurrent_name_take_reports_name_exists(
             await uow.groups.save(loaded)
 
 
-# --- the same UNIQUE at add's own flush (issue #2970) -------------------------
-
-
 async def test_add_after_concurrent_name_take_reports_name_exists(
     engine: AsyncEngine,
 ) -> None:
     # The create half of the pair above. ``add`` stages the player_group row and
     # flushes it itself, so uq_player_group_community_kind_name is refused inside
     # the call when a racer took the (community, kind, name) between the use
-    # case's pre-read and the INSERT (issue #2000). Only the rename site had a
-    # live pin; this one was covered by a translation unit test alone, which
-    # drives a fake session and so cannot show that the constraint is reachable
-    # -- and really violated -- at this statement (issue #2970).
+    # case's pre-read and the INSERT.
     #
-    # No racing session is needed, unlike the flush sites reached past ``save``'s
-    # re-read (#2938, #2937): ``add`` reads nothing before its flush, so a racer
+    # No racing session is needed: ``add`` reads nothing before its flush, so a racer
     # that has already committed is still ahead of the only statement in the call.
     community_id = await _seed_community(engine)
     factory = create_session_factory(engine)
@@ -561,16 +524,12 @@ async def test_add_after_concurrent_name_take_reports_name_exists(
         with pytest.raises(GroupNameAlreadyExistsError) as raised:
             await uow.groups.add(_group(community_id, [], name="admins"))
 
-    # Which statement raised, not merely that something did: the group ids differ,
-    # so pk_player_group is not what PostgreSQL refuses, and a translated
-    # IntegrityError naming the UNIQUE is what identifies ``add``'s own flush as
+    # The group ids differ, so pk_player_group is not what PostgreSQL refuses: a
+    # translated IntegrityError naming the UNIQUE identifies ``add``'s own flush as
     # the origin rather than a pre-check above it.
     cause = raised.value.__cause__
     assert isinstance(cause, IntegrityError)
     assert "uq_player_group_community_kind_name" in str(cause)
-
-
-# --- the create path's other parent: the community (issue #2924) -------------
 
 
 async def test_add_after_concurrent_community_delete_reports_community_not_found(
@@ -578,8 +537,7 @@ async def test_add_after_concurrent_community_delete_reports_community_not_found
 ) -> None:
     # add's flush carries fk_player_group_community_id_community as well as the
     # name uniqueness: the community deleted since the caller's pre-read leaves
-    # the player_group INSERT with no parent. Live FK, so this pins the
-    # translation rather than a fake's opinion of it.
+    # the player_group INSERT with no parent.
     community_id = await _seed_community(engine)
     factory = create_session_factory(engine)
 
@@ -596,11 +554,11 @@ async def test_add_after_concurrent_community_delete_reports_community_not_found
 async def test_create_group_reports_a_concurrent_community_delete_as_not_found(
     engine: AsyncEngine,
 ) -> None:
-    # The reachable path. CreateGroup's only pre-read is the group name lookup,
-    # which answers None whether or not the community is there, so nothing
-    # short-circuits the INSERT: the use case really does reach the flush and
-    # depends on the translation for its typed error. The community pre-read that
-    # would have caught this is the authorization gate, one layer up.
+    # CreateGroup's only pre-read is the group name lookup, which answers None whether
+    # or not the community is there, so nothing short-circuits the INSERT: the use case
+    # reaches the flush and depends on the translation for its typed error. The
+    # community pre-read that would have caught this is the authorization gate, one
+    # layer up.
     community_id = await _seed_community(engine)
     factory = create_session_factory(engine)
 
@@ -614,19 +572,12 @@ async def test_create_group_reports_a_concurrent_community_delete_as_not_found(
         await use_case(community_id=CommunityId(community_id), name="admins", kind="op")
 
 
-# --- writes on a group a racer deleted, with nothing to insert (issue #2613) --
-
-
 async def test_remove_last_player_of_a_live_group_deletes_its_row(
     engine: AsyncEngine,
 ) -> None:
     # The other side of the emptied-set branch
-    # (``test_save_after_concurrent_group_delete_without_players_reports_not_found``),
-    # and a gap the #2607 review found: with
-    # no racer, emptying the player set must actually delete the group_player row.
-    # Nothing pinned that -- ``save`` mutated to ``if not group.players: return``
-    # survived the suite, because every other emptied-set test asserts a raised
-    # error or a group that is gone anyway.
+    # (``test_save_after_concurrent_group_delete_without_players_reports_not_found``):
+    # with no racer, emptying the player set must delete the group_player row.
     community_id = await _seed_community(engine)
     factory = create_session_factory(engine)
     only_player = uuid.uuid4()
@@ -651,23 +602,17 @@ async def test_remove_last_player_of_a_live_group_deletes_its_row(
     assert players == 0
 
 
-# --- concurrent racers on the attach write (issue #2612) ----------------------
-
-
 async def test_attach_of_an_already_attached_pair_is_a_no_op(
     engine: AsyncEngine,
 ) -> None:
-    # attach used to read is_attached and then stage the row, so two concurrent
-    # attaches of the same pair both passed the read and the loser violated
-    # pk_server_group at an untranslated commit (500). PostgreSQL is now asked
-    # for the no-op directly, which is the same answer the pre-check gave and the
-    # only one that survives the race.
+    # PostgreSQL is asked for the no-op directly. Were ``attach`` to read is_attached
+    # and then stage the row, two concurrent attaches of the same pair would both pass
+    # the read, and the loser would violate pk_server_group at the commit, untranslated
+    # (500).
     #
-    # That losing interleave sits *between* the old SELECT and its INSERT, inside
-    # one method, so no test could enter it from outside -- which is why two
-    # sequential attaches always looked safe. What this pins is the INSERT
-    # itself: with ``on_conflict_do_nothing`` dropped it fails on the live
-    # pk_server_group.
+    # That interleave would sit *between* the SELECT and its INSERT, inside one method,
+    # where no test can enter it from outside. What this pins is the INSERT itself:
+    # without ``on_conflict_do_nothing`` it fails on the live pk_server_group.
     community_id = await _seed_community(engine)
     server_id = await _seed_server(engine, community_id)
     factory = create_session_factory(engine)
@@ -677,7 +622,6 @@ async def test_attach_of_an_already_attached_pair_is_a_no_op(
         await uow.groups.add(group)
         await uow.commit()
 
-    # A racer holds the attachment before this session writes it.
     async with ServersUnitOfWork(factory) as racer:
         await racer.groups.attach(group.id, ServerId(server_id))
         await racer.commit()
@@ -743,9 +687,8 @@ async def test_attach_after_a_concurrent_server_delete_reports_not_found(
 async def test_attach_group_reports_a_concurrent_group_delete_as_not_found(
     engine: AsyncEngine,
 ) -> None:
-    # The reachable path: AttachGroup's _load_group succeeds, the group is
-    # deleted, and the INSERT lands on the live FK. Both errors the route
-    # already maps to 404, so no new status is introduced.
+    # AttachGroup's _load_group succeeds, the group is deleted, and the INSERT lands on
+    # the live FK.
     community_id = await _seed_community(engine)
     server_id = await _seed_server(engine, community_id)
     factory = create_session_factory(engine)

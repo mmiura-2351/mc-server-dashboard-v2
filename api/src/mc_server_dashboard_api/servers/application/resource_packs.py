@@ -1,14 +1,11 @@
-"""Application use cases for the resource pack library (issues #1176, #1177).
+"""Use cases for the resource pack library and its assignment to servers.
 
-Resource packs are global (not community-scoped). Upload validates the file
-extension and size cap, computes SHA-1/SHA-256, stores the blob, and persists
-the metadata row. Delete guards against packs still assigned to servers and
-checks caller ownership (uploader or platform admin). Download opens a byte
-stream the HTTP layer can stream.
+Resource packs are global (not community-scoped). Only the uploader or a platform
+admin may delete one, and not while it is assigned to a server.
 
-Assignment use cases (issue #1177) link a resource pack to a server, managing
-the ``server.properties`` keys (``resource-pack``, ``resource-pack-sha1``,
-``require-resource-pack``, ``resource-pack-prompt``) and the assignment row.
+An assignment links a pack to a server: the row, and the ``server.properties``
+keys ``resource-pack``, ``resource-pack-sha1``, ``require-resource-pack`` and
+``resource-pack-prompt``.
 """
 
 from __future__ import annotations
@@ -23,6 +20,7 @@ from typing import BinaryIO
 from mc_server_dashboard_api.servers.application.archive_validation import (
     run_archive_validation,
 )
+from mc_server_dashboard_api.servers.application.files import refuse_full_temp_dir
 from mc_server_dashboard_api.servers.application.platform_properties import (
     pack_download_url,
     read_properties,
@@ -84,12 +82,11 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 
 logger = logging.getLogger(__name__)
 
-# 256 MiB upload cap for resource packs (issue #1176).
 MAX_RESOURCE_PACK_BYTES = 256 * 1024 * 1024
 
 # The one platform-managed key ``set_resource_pack_properties`` leaves alone when
 # the assignment carries no prompt; an assign then has to remove it explicitly, or
-# a previous assignment's prompt outlives the row that justified it (issue #2792).
+# a previous assignment's prompt outlives the row that justified it.
 _RESOURCE_PACK_PROMPT_KEY = "resource-pack-prompt"
 
 
@@ -97,10 +94,10 @@ _RESOURCE_PACK_PROMPT_KEY = "resource-pack-prompt"
 class UploadResourcePack:
     """Upload a resource pack: validate, hash, store blob, persist metadata.
 
-    ``content`` is the request's spooled upload (issue #3365), which the request
-    owns. The validation, the hashes and the store each read it, or the pack the
-    validation repacked into a temporary file, a chunk at a time, so what an
-    upload holds in memory does not grow with the pack's size.
+    ``content`` is the request's spooled upload, which the request owns. The
+    validation, the hashes and the store each read it, or the pack the validation
+    repacked into a temporary file, a chunk at a time, so what an upload holds in
+    memory does not grow with the pack's size.
     """
 
     uow: UnitOfWork
@@ -123,12 +120,14 @@ class UploadResourcePack:
         if size > MAX_RESOURCE_PACK_BYTES:
             raise FileTooLargeError(str(size))
 
-        # Offloaded to a thread: zip validation/normalization and hashing are
-        # CPU-bound over up to MAX_RESOURCE_PACK_BYTES (256 MiB) (issue #1620).
         # The validation decompresses every member, nested packs too, so it runs
         # on the archive-validation pool: on the default executor a few such
-        # uploads would starve everything else that runs there (issue #3912).
-        pack_file = await run_archive_validation(validate_and_normalize, content)
+        # uploads would starve everything else that runs there.
+        # Its only writes are a nested or a repacked pack, to a temporary file.
+        with refuse_full_temp_dir(
+            "resource pack upload", "writing a nested or repacked pack"
+        ):
+            pack_file = await run_archive_validation(validate_and_normalize, content)
         try:
             return await self._store(pack_file, filename, display_name, uploaded_by)
         finally:
@@ -160,11 +159,9 @@ class UploadResourcePack:
             updated_at=now,
         )
 
-        # Blob first, row second: a store outage raises out of here as
-        # ``ResourcePackStorageUnavailableError`` with no row inserted, and the
-        # next attempt mints a fresh id (issue #2458). At worst the failed attempt
-        # leaves a blob under its own id that no row names, which the
-        # resource-pack GC reclaims (issue #3277).
+        # Blob first, row second: a store outage raises out of here with no row
+        # inserted. At worst the failed attempt leaves a blob under its own id
+        # that no row names, which the resource-pack GC reclaims.
         await self.store.put(pack_id, filename, read_off_loop(pack_file))
 
         async with self.uow:
@@ -216,15 +213,14 @@ class DeleteResourcePack:
 
             # Commit the DB delete first: an orphaned blob on later failure is
             # benign, but destroyed bytes with a surviving row strand a
-            # still-referenced pack (issue #1962).
+            # still-referenced pack.
             await self.uow.resource_packs.delete(resource_pack_id)
             await self.uow.commit()
 
-        # Best-effort blob removal — the DB row is already gone, so a failure
-        # here leaves an orphaned blob which is harmless, and which the
-        # resource-pack GC reclaims (issue #3277). A store outage is
-        # therefore logged, not raised (issue #2458): the delete the caller asked
-        # for has happened, and a retry would find no row to act on.
+        # Best-effort: the row is already gone, so a failure here leaves a blob
+        # no row names, which the resource-pack GC reclaims. A store outage is
+        # logged, not raised: the delete the caller asked for has happened, and a
+        # retry would find no row to act on.
         try:
             await self.store.delete(resource_pack_id)
         except Exception:
@@ -240,13 +236,12 @@ class DownloadResourcePack:
     """Open a byte stream for a resource pack.
 
     Returns ``(stream, pack, size_bytes)`` so the edge can declare a
-    ``Content-Length`` (issue #2317). The size is read from the blob store, never
-    from ``ResourcePack.size_bytes`` — the declared length must equal the streamed
-    byte count exactly, and only the store knows what it is about to stream.
+    ``Content-Length``. The size is read from the blob store, never from
+    ``ResourcePack.size_bytes``: the declared length must equal the streamed byte
+    count exactly, and only the store knows what it is about to stream.
 
     ``expected_filename`` is the filename a caller addressed the pack by (the
-    public route's path segment); a mismatch is reported as a missing pack, and
-    the caller that omits it accepts whatever filename the row carries.
+    public route's path segment); a mismatch is reported as a missing pack.
     """
 
     uow: UnitOfWork
@@ -264,7 +259,7 @@ class DownloadResourcePack:
             raise ResourcePackNotFoundError(str(resource_pack_id.value))
         # Match the filename off the row already read, before any store round
         # trip: the public route is unauthenticated, so a wrong filename must not
-        # cost a storage request (issue #2322).
+        # cost a storage request.
         if expected_filename is not None and expected_filename != pack.filename:
             raise ResourcePackNotFoundError(str(resource_pack_id.value))
         # Size first: ``open`` is an async-generator factory that touches storage
@@ -275,17 +270,12 @@ class DownloadResourcePack:
         return stream, pack, size_bytes
 
 
-# ---------------------------------------------------------------------------
-# Assignment use cases (issue #1177)
-# ---------------------------------------------------------------------------
-
-
 async def _load_quiescent_server(
     uow: UnitOfWork, community_id: CommunityId, server_id: ServerId
 ) -> Server:
     """Return the server, validating it exists, is in community, and is quiescent.
 
-    At rest and released (issue #3998): a stop that still holds its Worker would
+    At rest and released: a stop that still holds its Worker would
     publish its final snapshot over the ``server.properties`` rewrite.
     """
 
@@ -301,7 +291,7 @@ async def _refuse_unstartable_properties(content: bytes, server: Server) -> None
     """Refuse the ``server.properties`` ``content`` an assign or an unassign
     would write, when it is past 4 MiB, the most the Worker reads at start, as
     written or once the server's next start has written its seed over it
-    (:func:`properties_fit`, issue #5125).
+    (:func:`properties_fit`).
 
     :class:`FileTooLargeError`, before the assignment row or the file changes.
     The measure parses the whole file, which takes seconds at 4 MiB of short
@@ -318,8 +308,7 @@ async def _refuse_misread_pack_keys(
     """Refuse the ``server.properties`` ``content`` an assign or an unassign
     leaves in place of ``current``, when a Java the server may run on would
     read a resource-pack key otherwise than ``content`` writes it, or read
-    another platform-managed key otherwise than in ``current`` (issues #5120,
-    #5128).
+    another platform-managed key otherwise than in ``current``.
 
     Java 7 and 8 read some crafted lines otherwise than later Javas do, and
     the pack keys are not rewritten at start, so a pack line placed or cleared
@@ -340,49 +329,39 @@ async def _refuse_misread_pack_keys(
 
 @dataclass(frozen=True)
 class AssignResourcePack:
-    """Assign a resource pack to a server (issue #1177).
+    """Assign a resource pack to a server that is at rest and released.
 
-    Validates server at-rest state, holds the lifecycle lock, reads/writes
-    ``server.properties``, and upserts the assignment row.
+    The file is written after the assignment commits. The INSERT's flush is where
+    a pack deleted since the pre-read is refused, so losing that race leaves the
+    file untouched. From the flush on, the INSERT's foreign-key check holds the
+    pack row, so a concurrent delete waits for the commit and then finds the pack
+    in use.
 
-    The file is written after the assignment commits (issue #4496). The INSERT's
-    flush is where a pack deleted since the pre-read is refused, so losing that
-    race leaves the file untouched (issue #2853). From the flush on, the INSERT's
-    foreign-key check holds the pack row, so a concurrent delete waits for the
-    commit and then finds the pack in use.
+    A failed write surfaces as :class:`WorkingSetSeedFailedError`, whatever the
+    storage layer raised. The assignment stands by then. A store outage does not
+    say whether the write landed (the :class:`FileStore` port), so the file may
+    carry the pack keys or still hold what it held, a previous pack's keys
+    included. Either way the row names this pack: an unassign clears the file's
+    pack keys, and assigning again writes them.
 
-    A failed write surfaces as :class:`WorkingSetSeedFailedError` (mapped to 503)
-    rather than as whatever the storage layer raised (issue #2458). The
-    assignment stands by then. A store outage does not say whether the write
-    landed (the :class:`FileStore` port), so the file may carry the pack keys or
-    still hold what it held, a previous pack's keys included. Either way the row
-    names this pack: an unassign clears the file's pack keys, and assigning again
-    writes them.
-
-    An assignment with no prompt removes any ``resource-pack-prompt`` line the
-    previous assignment left behind (issue #2792): the row now says "no prompt", and
-    :func:`set_resource_pack_properties` alone would leave the stale line to drift
-    from it until the next restore re-applied the DB's view.
-
-    A server with no ``server.properties`` at all gets the WHOLE platform half
-    seeded, pack keys included (issue #2810) — writing only the pack keys would
-    publish a file with no ``rcon.password`` for the worker to reach the server with
-    and no ``server-port``, so the server would silently bind Mojang's 25565. An
-    existing file is left otherwise untouched, exactly as before.
+    A server with no ``server.properties`` gets the whole platform half written,
+    pack keys included: a file with only the pack keys would have no
+    ``rcon.password`` for the Worker to reach the server with and no
+    ``server-port``. In an existing file only the pack keys change.
 
     A file the pack keys, or the server's next start, would take past 4 MiB is
-    :class:`FileTooLargeError`, before the assignment commits (issue #5125).
-    So is a file in which a Java the server may run on would read a pack key
-    otherwise than it is written, or another platform-managed key otherwise
-    than before, :class:`PlatformManagedKeyError` (issues #5120, #5128).
+    :class:`FileTooLargeError`, before the assignment commits. A file in which a
+    Java the server may run on would read a pack key otherwise than it is written,
+    or another platform-managed key otherwise than before, is
+    :class:`PlatformManagedKeyError`, also before the assignment commits.
     """
 
     uow: UnitOfWork
     file_store: FileStore
     clock: Clock
     lifecycle_lock: LifecycleLock = NullLifecycleLock()
-    # Fills in ``rcon.password`` when the platform half is seeded from scratch
-    # (issue #2810). Injected so tests are deterministic.
+    # Fills in ``rcon.password`` when there is no file. Injected so tests are
+    # deterministic.
     token_generator: Callable[[], str] = field(default=new_rcon_password)
 
     async def __call__(
@@ -396,7 +375,7 @@ class AssignResourcePack:
         assigned_by: uuid.UUID,
         public_base_url: str,
     ) -> tuple[ResourcePackAssignment, ResourcePack]:
-        # Another community's server is not found before the lock (issue #4220).
+        # Another community's server is not found before the lock.
         async with self.uow:
             found = await self.uow.servers.get_by_id(server_id)
         if found is None or found.community_id != community_id:
@@ -415,10 +394,9 @@ class AssignResourcePack:
 
             url = pack_download_url(public_base_url, pack.id, pack.filename)
             if props is None:
-                # No file to preserve: seed the whole platform half, the pack keys
-                # included (issue #2810). The pack values come from THIS call's
-                # arguments, never from the assignment row -- the row is upserted
-                # below, so reading it here would write the previous assignment.
+                # The pack values come from THIS call's arguments, never from the
+                # assignment row: the row is upserted below, so reading it here
+                # would write the previous assignment.
                 new_props = apply_platform_properties(
                     b"",
                     game_port=server.game_port,
@@ -440,14 +418,13 @@ class AssignResourcePack:
                 )
                 if resource_pack_prompt is None:
                     # The row says "no prompt", so the file must not keep a
-                    # previous assignment's prompt line (issue #2792).
+                    # previous assignment's prompt line.
                     new_props = remove_keys(new_props, {_RESOURCE_PACK_PROMPT_KEY})
-            # The server must still be able to start on the file (issue #5125).
+            # The server must still be able to start on the file.
             await _refuse_unstartable_properties(new_props, server)
             if props is not None:
-                # Every Java must read the pack keys as written, and the other
-                # platform keys as before (issues #5120, #5128). A seeded file
-                # holds no line but the platform's.
+                # A file written from scratch holds no line but the platform's, so
+                # only an existing one is judged.
                 await _refuse_misread_pack_keys(props, new_props, server)
 
             now = self.clock.now()
@@ -465,16 +442,16 @@ class AssignResourcePack:
                 # Upsert: delete existing, then add new.
                 await self.uow.resource_packs.delete_assignment(server_id)
                 # Flushes the INSERT, so a pack deleted since the pre-read is
-                # refused here -- before the file names it (issue #2853).
+                # refused here -- before the file names it.
                 await self.uow.resource_packs.add_assignment(assignment)
                 # The commit and the write right behind it rely on the lifecycle
-                # lock (issue #3927).
+                # lock.
                 await lock.ensure_held()
-                # The row commits before the file names the pack (issue #4496).
+                # The row commits before the file names the pack.
                 await self.uow.commit()
             try:
                 # server.properties: a fixed root name the member-name rule admits,
-                # so this write does not ask it (issue #4008).
+                # so this write does not ask it.
                 await self.file_store.write_file(
                     community_id=community_id,
                     server_id=server_id,
@@ -489,26 +466,22 @@ class AssignResourcePack:
 
 @dataclass(frozen=True)
 class UnassignResourcePack:
-    """Remove the resource pack assignment from a server (issue #1177).
+    """Remove the resource pack assignment from a server at rest and released.
 
-    Validates server at-rest state, holds the lifecycle lock, clears the
-    ``server.properties`` keys, and deletes the assignment row.
-
-    A server with no ``server.properties`` has no pack keys to clear, so the file
-    write is skipped entirely and only the row goes (issue #2810). Clearing from
-    empty would publish a lone-newline file whose platform half is missing
-    altogether — strictly worse than the absent file it replaces.
+    A server with no ``server.properties`` has no pack keys to clear, so only the
+    row goes: clearing from empty would publish a file whose platform half is
+    missing altogether.
 
     A cleared file that is past 4 MiB, or that the server's next start would take
-    past it, is :class:`FileTooLargeError`, before the file or the row changes
-    (issue #5125). A file the server reads the same once cleared, as one with no
-    pack key does, is not written, so it is not measured either: only the row
-    goes, whatever the file's size.
+    past it, is :class:`FileTooLargeError`, before the file or the row changes. A
+    file the server reads the same once cleared, as one with no pack key does, is
+    not written, so it is not measured either: only the row goes, whatever the
+    file's size.
 
     Written or not, a file in which a Java the server may run on would still
     read a pack key, or would read another platform-managed key otherwise than
     before, is :class:`PlatformManagedKeyError`, before the file or the row
-    changes (issues #5120, #5128).
+    changes.
     """
 
     uow: UnitOfWork
@@ -521,7 +494,7 @@ class UnassignResourcePack:
         community_id: CommunityId,
         server_id: ServerId,
     ) -> None:
-        # Another community's server is not found before the lock (issue #4220).
+        # Another community's server is not found before the lock.
         async with self.uow:
             found = await self.uow.servers.get_by_id(server_id)
         if found is None or found.community_id != community_id:
@@ -549,22 +522,21 @@ class UnassignResourcePack:
                     utf8=reads_properties_as_utf8(server.mc_version),
                 ):
                     # Nothing to clear: the file stays as it is, however large,
-                    # so the assignment can go (#5125).
+                    # so the assignment can go.
                     cleared = None
                 else:
-                    # The server must still be able to start on the file (#5125).
+                    # The server must still be able to start on the file.
                     await _refuse_unstartable_properties(cleared, server)
                 # No Java may read a pack once the assignment goes, whether the
-                # clear writes the file or leaves it as it is (issue #5120).
+                # clear writes the file or leaves it as it is.
                 await _refuse_misread_pack_keys(
                     props, props if cleared is None else cleared, server
                 )
-            # The rewrite and the row delete behind it rely on the lifecycle lock
-            # (issue #3927).
+            # The rewrite and the row delete behind it rely on the lifecycle lock.
             await lock.ensure_held()
             if cleared is not None:
                 # server.properties: a fixed root name the member-name rule admits, so
-                # this write does not ask it (issue #4008).
+                # this write does not ask it.
                 await self.file_store.write_file(
                     community_id=community_id,
                     server_id=server_id,
@@ -579,7 +551,7 @@ class UnassignResourcePack:
 
 @dataclass(frozen=True)
 class GetResourcePackAssignment:
-    """Return the resource pack assignment for a server, or None (issue #1177)."""
+    """Return the resource pack assignment for a server, or None."""
 
     uow: UnitOfWork
 

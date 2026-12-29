@@ -1,15 +1,14 @@
 """Bind the fleet ``AssignedServerStopper`` Port to the servers stop procedure.
 
-An adapter-layer composition across bounded contexts (the same shape as the
-versions ``LiveJarReferences`` -> servers binding): the fleet *domain* and
+An adapter-layer composition across bounded contexts: the fleet *domain* and
 *application* never import the servers context — this adapter, bound only in the
 wiring, calls the servers ``StopServersAssignedToWorker`` use case, which owns the
-per-server compare-and-set and the transaction (issue #2578).
+per-server compare-and-set and the transaction.
 
 The identifier bridge lives here because it is exactly the boundary crossing: the
 fleet worker id is an opaque string (CONFIGURATION.md Section 6.1 ``worker.id``)
 while servers persist their assigned worker as a UUID (the control-plane seam
-bridges the two, #93). A Worker that never registered with a UUID-format id can
+bridges the two). A Worker that never registered with a UUID-format id can
 hold no assigned servers, so a non-UUID id matches nothing rather than failing.
 """
 

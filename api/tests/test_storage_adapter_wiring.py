@@ -1,4 +1,4 @@
-"""The app builds one storage adapter, and every caller shares it (#3893, #3903).
+"""The app builds one storage adapter, and every caller shares it.
 
 A publish keeps the sweep off the snapshot it is still filling by registering it
 on the adapter instance, in memory (STORAGE.md Section 4.3). That holds only while

@@ -2,16 +2,12 @@ name: sanity
 
 # WHY this workflow is intentionally UNFILTERED (no `paths:` filter).
 #
-# Every other workflow (api, docs, proto, worker) is path-filtered, so a PR that
-# touches only an unfiltered path (e.g. .env.example; the PR #195 precedent was
-# compose.yaml, which api.yml has run on since #3929) triggers none of them and
-# reports zero checks. Once branch protection requires
-# a status context, such a PR can never satisfy it and can never merge (the #284
-# residual: enabling "Require branches to be up to date"). This workflow runs on
-# EVERY pull_request and push to main, so the required `check` context is always
-# satisfiable. Its job is named `check` to match api/docs/proto/worker, letting a
-# single required context cover all of them. Keep it cheap (<30s, no services).
-# See issue #303.
+# `check` is a required status context, and every other workflow whose job
+# reports it is path-filtered. A PR that touches none of their paths (e.g. only
+# .env.example) would never get the context and could never merge. This workflow
+# runs on EVERY pull_request and push to main, so the context is always
+# reported, and its job is named `check` to match theirs, letting a single
+# required context cover all of them. Keep it cheap (<30s, no services).
 #
 # The `live-s3` job below is the same trick for the second path-filtered
 # required context; see its own comment.
@@ -41,25 +37,19 @@ jobs:
       # needs no daemon.
       #
       # Every step below except the workflow YAML parse and that topology run
-      # also runs locally: the migration guard (self-test + real run) via
-      # `make migrations-check`, the docs checker (self-test + real run) via `make docs-check`, the
-      # test-client guard (self-test + real run) via `make test-client-check`,
-      # the image-pin guard (self-test + real run) via `make image-pins-check`,
-      # the workflow path guard (self-test + real run) via
-      # `make workflow-paths-check`,
-      # the api-env preflight's self-test via `make api-env-check` (its real run
-      # needs the api venv, so only the self-test is here), the three hook suites
-      # via `make hooks-test`, and the scripts/ suites via the Make target the
-      # last step names. The YAML parse is CI-only -- it guards this directory,
-      # which has no local gate. The topology run is CI-only because the local
-      # gate does not assume docker; its self-test is in scripts-test-cheap.
+      # also runs locally: the migration guard via `make migrations-check`, the
+      # docs checker via `make docs-check`, the test-client guard via `make
+      # test-client-check`, the image-pin guard via `make image-pins-check`, the
+      # workflow path guard via `make workflow-paths-check`, the api-env
+      # preflight's self-test via `make api-env-check` (its real run needs the
+      # api venv, so only the self-test is here), the three hook suites via
+      # `make hooks-test`, and the scripts/ suites via the Make target their
+      # step names. The topology run is CI-only because the local gate does not
+      # assume docker; its self-test is in scripts-test-cheap.
       #
-      # The python checkers stay spelled out because each is a gate worth naming
-      # in the job's step list. The scripts/ suites do not, because there the
-      # membership is the thing that has to stay in step with the Makefile, and
-      # a hand-copied list did not: it was governed by a comment asking authors
-      # to update two places, and five suites reached main with no CI run of
-      # their own anyway (#2508, #2511, #2946).
+      # The python checkers are spelled out because each is a gate worth naming
+      # in the job's step list. The scripts/ suites are not, so that their
+      # membership is chosen in one place, the Makefile.
       - name: Migration guard self-test
         run: python3 scripts/check_migrations.py --self-test
 
@@ -80,7 +70,7 @@ jobs:
 
       # Here, in the unfiltered gate: the PR that has to fail it is a Dependabot
       # bump touching only compose.yaml, a path two of the workflows holding
-      # these pins (e2e, webui-e2e) do not run on (#2905).
+      # these pins (e2e, webui-e2e) do not run on.
       - name: Image-pin guard self-test
         run: python3 scripts/check_image_pins.py --self-test
 
@@ -89,7 +79,7 @@ jobs:
 
       # Here, in the unfiltered gate: the PR that has to fail it can touch only
       # a webui or worker test, or only a workflow's paths, and no filtered
-      # workflow runs on every such PR (#4795).
+      # workflow runs on every such PR.
       - name: Workflow path guard self-test
         run: python3 scripts/check_workflow_paths.py --self-test
 
@@ -97,8 +87,8 @@ jobs:
         run: python3 scripts/check_workflow_paths.py
 
       # The MC server containers' network holds the worker and nothing else, and
-      # its name derives from the project (#2619). Here for the same reason as
-      # the image pins: the PR that has to fail it touches only compose.yaml.
+      # its name derives from the project. Here for the same reason as the image
+      # pins: the PR that has to fail it touches only compose.yaml.
       - name: Compose topology (only the worker shares the MC servers' network)
         run: python3 scripts/check_compose_topology.py
 
@@ -119,10 +109,7 @@ jobs:
         run: bash .githooks/test-pre-push.sh
 
       # Every scripts/ suite this gate can afford, as the Make target that
-      # defines that set: the cooldown and compose topology self-tests, the
-      # pipefail source guard, the two check_parallel.sh suites and the two
-      # tool-pin suites. A few seconds,
-      # bash and python3 over temp dirs, nothing installed and nothing fetched.
+      # defines that set. A few seconds, nothing installed and nothing fetched.
       # The target deliberately excludes the deploy helper suites, which `make
       # scripts-test` adds on top; the Makefile carries that rationale.
       - name: Script suites (scripts-test-cheap)
@@ -144,8 +131,8 @@ jobs:
 
   # The unfiltered counterpart of api.yml's `live-s3` job, for exactly the
   # reason the header gives for `check`: `live-s3` is a required status check on
-  # `main` (#2349) and api.yml is path-filtered, so a PR touching no api path
-  # would never report that context and could never merge.
+  # `main` and api.yml is path-filtered, so a PR touching no api path would
+  # never report that context and could never merge.
   #
   # This does not weaken the gate. api.yml's job reports the same context
   # whenever it runs, and branch protection is satisfied only when every check

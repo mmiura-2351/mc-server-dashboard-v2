@@ -1,4 +1,4 @@
-"""Health domain: the readiness report and the database-liveness Port."""
+"""Health domain: the health report and the database-liveness Port."""
 
 from __future__ import annotations
 

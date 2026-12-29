@@ -85,8 +85,8 @@ class JsonFormatter(logging.Formatter):
         if isinstance(ei, tuple) and ei[0] is not None:
             payload["exception"] = self.formatException(ei)
         # An extra JSON cannot encode is written as its ``str`` rather than
-        # losing the line: uvicorn's lines come here (configure_logging), and its
-        # ``websockets`` backend attaches the connection object itself.
+        # losing the line: library lines come here too (configure_logging), and
+        # one may carry any object.
         return json.dumps(payload, default=str)
 
 
@@ -112,10 +112,10 @@ class TextFormatter(logging.Formatter):
     information: caller-supplied ``extra=`` fields and the correlation ID follow
     the message. Without them a structured warning that names its subject only
     in its fields (a command's ``kind`` and ``server_id``) says nothing in this
-    format (issue #3363). A value with a space or other ambiguity is ``repr``-ed.
+    format. A value with a space or other ambiguity is ``repr``-ed.
 
     No control character, line or paragraph separator, or bidi control is
-    written raw (issue #3928): a request path or a filename in a message could
+    written raw: a request path or a filename in a message could
     otherwise put a terminal escape sequence, a line break that fakes a record,
     or a reordering of the line into the log. The message line escapes every
     one, so a record starts exactly one line; a traceback keeps its line breaks.
@@ -181,7 +181,7 @@ def configure_logging(level: str, log_format: str) -> None:
     root.setLevel(level.upper())
 
     # A warning is otherwise written to stderr by ``warnings`` itself, past this
-    # handler: a plain-text line in the json format, unescaped (issue #3939).
+    # handler: a plain-text line in the json format, unescaped.
     # A test trap: this replaces ``warnings.showwarning``, so a ``pytest.warns``
     # or ``recwarn`` entered before the first call in a test process stops
     # seeing warnings. Later calls change nothing while ``logging`` still
@@ -195,10 +195,10 @@ def route_uvicorn_logging() -> None:
 
     uvicorn configures its own logging before it calls the app factory
     (serve.py): its server and access loggers get handlers of their own and
-    stop propagating, so their lines bypassed this handler -- the configured
-    format and the control-character escaping alike (issue #3928). Every later
+    stop propagating, so their lines would bypass this handler -- the configured
+    format and the control-character escaping alike. Every later
     ``uvicorn.Config`` built with its default ``log_config`` does the same again,
-    so the lifespan calls this once more before serving (issue #3939).
+    so the lifespan calls this once more before serving.
     """
 
     for name in ("uvicorn", "uvicorn.access"):

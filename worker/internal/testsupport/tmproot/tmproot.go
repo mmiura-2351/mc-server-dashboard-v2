@@ -1,5 +1,5 @@
-// Package tmproot puts a test binary's temp dirs on a tmpfs (issues #3783,
-// #3805). A package's TestMain calls Use before m.Run, and one of its tests calls
+// Package tmproot puts a test binary's temp dirs on a tmpfs.
+// A package's TestMain calls Use before m.Run, and one of its tests calls
 // RequireTempDirUnderRoot to pin that wiring.
 //
 // It is an ordinary package rather than a _test.go file because a _test.go file
@@ -20,7 +20,7 @@ import (
 
 const (
 	// Env names the tmp root explicitly; it wins over GOTMPDIR and the tmpfs.
-	// The api suite reads the same variable (issue #3722, api/README.md).
+	// The api suite reads the same variable (api/README.md).
 	Env       = "MCSD_TEST_TMPDIR"
 	tmpfsRoot = "/dev/shm"
 	// tmpfsMinFree is the room tmpfsRoot needs before it is used, as in the api

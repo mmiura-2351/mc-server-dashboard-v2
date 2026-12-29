@@ -1,12 +1,8 @@
-"""Endpoint tests for the membership routers (Section 6.3, 6.4).
+"""Endpoint tests for the membership routers (REQUIREMENTS.md Section 6.3, 6.4).
 
 The HTTP boundary is exercised in-process via FastAPI's TestClient with the use
-cases and authorization Ports faked (NFR-TEST-1, no database). Verifies:
-
-- every route applies the two-layer gate: non-member -> 404,
-  member-without-permission -> 403, authorized member -> 2xx;
-- domain errors map to the documented codes (unknown user 422, duplicate 409,
-  last-Owner 409, missing member / cross-community role -> 404).
+cases and authorization Ports faked (NFR-TEST-1, no database). Verifies the
+two-layer gate and the domain-error -> HTTP-code mapping.
 """
 
 from __future__ import annotations
@@ -119,7 +115,7 @@ def _app(
     roles_uc: _FakeUseCase | None = None,
 ) -> FastAPI:
     # Reuse the per-worker shared app; clear overrides on entry so a helper called
-    # twice in one test starts clean (the shared_app wrapper clears between tests).
+    # twice in one test starts clean.
     app = _shared_app
     app.dependency_overrides.clear()
     app.dependency_overrides[get_current_user] = lambda: make_user()
@@ -145,9 +141,6 @@ def _membership(community_id: CommunityId, user_id: UserId) -> Membership:
         community_id=community_id,
         created_at=_NOW,
     )
-
-
-# --- add member -------------------------------------------------------------
 
 
 def test_add_member_authorized_returns_201() -> None:
@@ -209,8 +202,8 @@ def test_add_member_duplicate_returns_409() -> None:
 
 
 def test_add_member_in_a_concurrently_deleted_community_gets_the_gate_404() -> None:
-    # The community's deletion committed after the gate admitted the caller
-    # (#2967): the answer is the one the gate now gives, a non-member's 404.
+    # The community's deletion committed after the gate admitted the caller:
+    # the answer is the one the gate now gives, a non-member's 404.
     url = f"/api/communities/{uuid.uuid4()}/members"
     body = {"user_id": str(uuid.uuid4())}
     gate = _client(_app(member=False, allow=True, add_uc=_FakeUseCase())).post(
@@ -252,8 +245,7 @@ def test_add_member_by_username_passes_username_to_use_case() -> None:
 
 def test_add_member_by_username_at_the_request_cap() -> None:
     # A lookup-only username: capped at 1024 as a DoS bound, not at the
-    # 64-character write cap, so an account stored before it can be named
-    # (issue #3689).
+    # 64-character write cap, so an account stored before that cap can be named.
     community = CommunityId.new()
     use_case = _FakeUseCase(result=_membership(community, UserId(uuid.uuid4())))
     client = _client(_app(member=True, allow=True, add_uc=use_case))
@@ -276,7 +268,7 @@ def test_add_member_by_username_past_the_request_cap_returns_422() -> None:
 
 
 def test_add_member_unknown_username_returns_422_same_shape_as_unknown_id() -> None:
-    # No-match on username is rejected exactly like an unknown user_id (issue #355).
+    # No-match on username is rejected exactly like an unknown user_id.
     app = _app(
         member=True, allow=True, add_uc=_FakeUseCase(error=MemberUserNotFoundError("x"))
     )
@@ -303,9 +295,6 @@ def test_add_member_neither_identifier_returns_422() -> None:
     client = _client(app)
     resp = client.post(f"/api/communities/{uuid.uuid4()}/members", json={})
     assert resp.status_code == 422
-
-
-# --- list members -----------------------------------------------------------
 
 
 def test_list_members_authorized_returns_200() -> None:
@@ -336,7 +325,7 @@ def test_list_members_authorized_returns_200() -> None:
 
 def test_list_members_unresolved_username_is_null_in_response() -> None:
     # Defensive fallback: a member whose username does not resolve still appears,
-    # with username null (issue #78).
+    # with username null.
     community = CommunityId.new()
     user = UserId(uuid.uuid4())
     view = MemberView(
@@ -364,9 +353,6 @@ def test_list_members_without_permission_gets_403() -> None:
     client = _client(app)
     resp = client.get(f"/api/communities/{uuid.uuid4()}/members")
     assert resp.status_code == 403
-
-
-# --- remove member ----------------------------------------------------------
 
 
 def test_remove_member_authorized_returns_204() -> None:
@@ -414,7 +400,7 @@ def test_remove_last_owner_returns_409() -> None:
 
 
 def test_remove_member_in_a_concurrently_deleted_community_gets_the_gate_404() -> None:
-    # The removal waited for the community's deletion (#4021).
+    # The removal waited for the community's deletion.
     url = f"/api/communities/{uuid.uuid4()}/members/{uuid.uuid4()}"
     gate = _client(_app(member=False, allow=True, remove_uc=_FakeUseCase())).delete(url)
     app = _app(
@@ -425,9 +411,6 @@ def test_remove_member_in_a_concurrently_deleted_community_gets_the_gate_404() -
     resp = _client(app).delete(url)
     assert resp.status_code == 404
     assert resp.json() == gate.json()
-
-
-# --- set roles --------------------------------------------------------------
 
 
 def _roles_url() -> str:
@@ -487,7 +470,7 @@ def test_set_roles_cross_community_returns_404() -> None:
 
 
 def test_set_roles_in_a_concurrently_deleted_community_gets_the_gate_404() -> None:
-    # The change waited for the community's deletion (#4021).
+    # The change waited for the community's deletion.
     url = _roles_url()
     body = _roles_body()
     gate = _client(_app(member=False, allow=True, roles_uc=_FakeUseCase())).put(
@@ -504,7 +487,7 @@ def test_set_roles_in_a_concurrently_deleted_community_gets_the_gate_404() -> No
 
 
 def test_set_roles_whose_gate_was_revoked_meanwhile_gets_the_gate_403() -> None:
-    # role:manage was revoked after the gate admitted the caller (#3245): the
+    # role:manage was revoked after the gate admitted the caller: the
     # answer is the one the gate now gives.
     url = _roles_url()
     body = _roles_body()

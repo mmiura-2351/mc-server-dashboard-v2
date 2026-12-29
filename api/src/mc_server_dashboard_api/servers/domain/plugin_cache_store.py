@@ -1,9 +1,9 @@
-"""Storage Port for the content-addressed plugin/mod jar cache (issue #1306).
+"""Storage Port for the content-addressed plugin/mod jar cache.
 
 A blob store for the ``plugin-cache/`` namespace in object storage, keyed by the
 SHA-256 content address of the jar bytes. The cache sits behind plugin ingest:
-identical content is stored once and reused across servers, and a Modrinth
-version downloaded once is served from the cache for later per-server installs.
+identical content is stored once and reused across servers, and a catalog file
+downloaded once is served from the cache for later per-server installs.
 
 The store is invisible to the user — the jar still materializes in each server's
 working set via the :class:`FileStore` seam; this only deduplicates the at-rest
@@ -39,7 +39,7 @@ class PluginCacheStore(abc.ABC):
     """Port: content-addressed blob storage for cached plugin/mod jars.
 
     Every method raises ``PluginCacheStorageUnavailableError`` when the store
-    itself could not serve the request (issue #3233) -- :meth:`open` on the
+    itself could not serve the request -- :meth:`open` on the
     iteration that hit it, like its miss.
     """
 
@@ -51,7 +51,7 @@ class PluginCacheStore(abc.ABC):
 
         A blob already cached is left as it is, its store time with it, unless
         ``rewrite``: then it is written again, which restarts its store time,
-        the age the GC's safety window reads (issue #4987).
+        the age the GC's safety window reads.
         """
 
     @abc.abstractmethod
@@ -59,7 +59,7 @@ class PluginCacheStore(abc.ABC):
         """Open a read stream over a cached jar.
 
         Performs no I/O itself: a missing blob raises
-        ``PluginCacheBlobNotFoundError`` on the first iteration (issue #2338).
+        ``PluginCacheBlobNotFoundError`` on the first iteration.
         """
 
     @abc.abstractmethod
@@ -71,5 +71,5 @@ class PluginCacheStore(abc.ABC):
         """Remove a cached blob by content key. Idempotent (no error if absent).
 
         Raises ``PluginCacheStorageUnreachableError``, the narrower type, when the
-        store gave no answer at all (issue #3871).
+        store gave no answer at all.
         """

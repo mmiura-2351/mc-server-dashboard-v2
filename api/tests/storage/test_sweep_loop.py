@@ -76,8 +76,8 @@ async def test_wires_a_sync_sweep_through_a_thread(
 async def test_each_pass_reclaims_rowless_archives_after_the_sweep(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The row-less backup archive reclaim (issue #4106) runs on the sweep's
-    cadence, after the sweep."""
+    """The row-less backup archive reclaim runs on the sweep's cadence, after
+    the sweep."""
 
     order: list[str] = []
 

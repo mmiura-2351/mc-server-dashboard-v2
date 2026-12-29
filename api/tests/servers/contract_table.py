@@ -1,23 +1,16 @@
-"""Read one code or message out of the shared command-error contract table (#204).
+"""Read one code or message out of the shared command-error contract table.
 
-``proto/contract/command_error_contract.json`` is the single source of truth for
-which ``CommandErrorCode`` the Worker emits per (command kind, precondition), and
+``proto/contract/command_error_contract.json`` declares which ``CommandErrorCode`` the
+Worker emits per (command kind, precondition), and
 ``tests/servers/test_command_error_contract.py`` pins the API's match sites to it.
-This helper lets a *behavioural* test drive its fake control plane with the code
-the Worker really answers for a precondition, instead of a hand-picked status.
+This helper lets a *behavioural* test drive its fake control plane with the code the
+Worker really answers for a precondition. A test that hardcodes the status passes
+whatever the contract says; one that reads the row follows the contract, so the
+behaviour under test must still hold when the row changes.
 
-That distinction is the whole point for the failed-stop-orphan refusal (issue
-#2476): a test that hardcodes the status passes whatever the contract says, so it
-cannot show that the API's handling of the orphan refusal is right. Reading the
-row makes the test track the contract — flip the row and the behaviour under test
-must still hold.
-
-:func:`worker_message` is the same idea for the refusals the API discriminates by
-TEXT (issue #2843). ``is_working_set_absent_refusal`` keys on a phrase inside the
-Worker's message, and the fixtures feeding it were hand copies of a Go literal that
-nothing checked: a reword on the Worker side dropped the match with both suites
-green. The message is declared in the shared table now, the Worker test asserts its
-emission against it, and a fixture reads it from here instead of restating it.
+:func:`worker_message` does the same for the refusals the API tells apart by text:
+``is_working_set_absent_refusal`` keys on a phrase inside the Worker's message. The
+Worker's own test asserts what it emits against the table.
 """
 
 from __future__ import annotations

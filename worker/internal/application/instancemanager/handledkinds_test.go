@@ -12,7 +12,7 @@ import (
 // It is the single source the drift guard checks both layers against: the
 // session-layer filter session.IsHandledKind must accept every one of these
 // (otherwise the command is answered with the canned "unsupported" result and
-// never reaches Handle — the bug in issue #219), and Manager.Handle must not
+// never reaches Handle), and Manager.Handle must not
 // fall through to its "unhandled command" default for any of them.
 var handledKinds = []string{
 	"StartServer", "StopServer", "RestartServer", "ServerCommand",
@@ -29,7 +29,7 @@ const unhandledPrefix = "instancemanager: unhandled command"
 // apart: the session dispatch filter (session.IsHandledKind) and the handler's
 // own switch (Manager.Handle) must agree on which kinds are handled. A kind the
 // handler accepts but the filter omits is silently answered "unsupported" and
-// never dispatched (issue #219).
+// never dispatched.
 func TestHandledKindsReachSessionFilter(t *testing.T) {
 	m := newManager(t, &fakeDriver{}, nil)
 

@@ -18,8 +18,8 @@ import (
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/testsupport/fdset"
 )
 
-// These tests pin the snapshot walk against a working set that changes under it
-// (issue #3334). A snapshot can be taken of a running server, whose code shares
+// These tests pin the snapshot walk against a working set that changes under it.
+// A snapshot can be taken of a running server, whose code shares
 // the working set with the Worker and can replace an entry between the moment the
 // walk decides what the entry is and the moment it opens it.
 

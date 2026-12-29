@@ -1,15 +1,12 @@
 """UpdateProfile use case: the authenticated user edits their username / email.
 
-Either field is optional; an omitted field is left unchanged. Each supplied value
-is validated by its value object (blank/structural rules, and its length cap when
-it changes the stored value) and pre-checked for
-case-insensitive uniqueness against *other* users, mirroring registration and
-raising the same :class:`UsernameAlreadyExistsError` / :class:`EmailAlreadyExistsError`
-the edge maps to 409. The pre-check is not authoritative — the database's unique
-constraints are — and resubmitting one's own current value is not a conflict.
+Either field is optional; an omitted field is left unchanged. The uniqueness
+pre-check against *other* users only gives a friendly error: the database's unique
+constraints are authoritative. Resubmitting one's own current value is not a
+conflict.
 
-No token rotation is needed: the JWT access token's only identity claim is the
-user id (``sub``), which never changes here, so outstanding tokens stay valid.
+No token rotation is needed: the access token carries the user id, which never
+changes here, so outstanding tokens stay valid.
 """
 
 from __future__ import annotations
@@ -56,14 +53,14 @@ class UpdateProfile:
 
             # Only a changed value is held to its length cap, so one stored
             # before the caps can be resubmitted beside an edit to the other
-            # field (issue #3689). A new spelling of the same name is a change.
+            # field. A new spelling of the same name is a change.
             if new_name is not None and new_name.value != user.username.value:
                 new_name.ensure_writable()
             if new_email is not None and new_email.value != user.email.value:
                 new_email.ensure_writable()
 
             if new_name is not None and new_name != user.username:
-                # Compared by id: the store folds case unlike Python (#4759), so
+                # Compared by id: the store folds case unlike Python, so
                 # a name unequal here can still be the caller's own.
                 taken = await self.uow.users.get_by_username(new_name)
                 if taken is not None and taken.id != user_id:
@@ -72,7 +69,7 @@ class UpdateProfile:
                 if await self.uow.users.get_by_email(new_email) is not None:
                     raise EmailAlreadyExistsError(new_email.value)
 
-            # Write only the profile columns (#3214): the read above holds no
+            # Write only the profile columns: the read above holds no
             # lock, so persisting the whole entity would restore any security
             # state (active, admin flag, password hash) changed since.
             updated = await self.uow.users.update_profile(

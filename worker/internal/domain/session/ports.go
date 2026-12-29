@@ -220,9 +220,9 @@ type CommandResult struct {
 	TransferFailureReason TransferFailureReason
 }
 
-// FileListing is a directory listing returned by a ListFiles command. Truncated
-// is set when the directory held more entries than the per-listing cap and
-// Entries was clipped to that cap.
+// FileListing is a directory listing returned by a ListFiles command. Entries is
+// sorted by name. Truncated is set when the directory held more entries than the
+// per-listing cap and Entries was clipped to the first of them.
 type FileListing struct {
 	Entries   []FileEntry
 	Truncated bool
@@ -274,14 +274,15 @@ const (
 	// CommandErrorFileAccessDenied marks a rejected file access: a traversal-unsafe
 	// path or an oversized read/edit (FR-FILE-4, CONTROL_PLANE.md Section 7).
 	CommandErrorFileAccessDenied
-	// CommandErrorPortConflict marks a StartServer whose driver could not publish a
-	// host port already in use. The container driver classifies it
-	// from the docker start error; the raw daemon text stays in Worker logs.
+	// CommandErrorPortConflict marks a StartServer or a RestartServer's relaunch
+	// whose driver could not publish a host port already in use. The container
+	// driver classifies it from the docker start error, whose text the result
+	// message quotes.
 	CommandErrorPortConflict
-	// CommandErrorImageMissing marks a StartServer whose driver could not find or
-	// pull the server's container image. The container driver
-	// classifies it from the docker create error; the raw daemon text stays in
-	// Worker logs.
+	// CommandErrorImageMissing marks a StartServer or a RestartServer's relaunch
+	// whose driver could not find or pull the server's container image. The
+	// container driver classifies it from the docker create error, whose text the
+	// result message quotes.
 	CommandErrorImageMissing
 	// CommandErrorBusy marks a command refused because another mutating lifecycle
 	// command is already in flight for the id.
@@ -302,7 +303,7 @@ const (
 	CommandErrorServerPropertiesUnreadable
 	// CommandErrorExpired marks a command the session did not execute because its
 	// ExpiresAfter budget ran out while it waited in its lane or for a cap slot.
-	// The API had already stopped waiting for it, so the command was
+	// The API has stopped waiting for it, or is about to. The command was
 	// definitively not applied. The session emits it, never the handler.
 	CommandErrorExpired
 	// CommandErrorUnavailable marks a command the Worker could not apply because
@@ -365,7 +366,9 @@ type FileAccessReason int
 const (
 	// FileAccessReasonUnspecified is the zero value: a generic path denial (a
 	// traversal-unsafe path, or a resolution refusal that is not one of the
-	// refined cases below). The API maps it to 422 invalid_path.
+	// refined cases below), an edit whose path is too deep or too long to
+	// snapshot, or a read of a FIFO, socket or device. The API maps it to 422
+	// invalid_path.
 	FileAccessReasonUnspecified FileAccessReason = iota
 	// FileAccessReasonIsADirectory marks a read/edit whose path is a directory.
 	FileAccessReasonIsADirectory

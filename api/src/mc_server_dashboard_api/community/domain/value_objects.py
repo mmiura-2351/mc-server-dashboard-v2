@@ -1,13 +1,10 @@
 """Value objects for the community context: ids, names, and permission codes.
 
-Pure, immutable, standard-library only. Ids wrap a UUID (the application-
-generated primary key, DATABASE.md Section 2). ``UserId`` is a *foreign*
-reference: the community domain holds the user only as an id value and never
-imports the identity domain (the FK lives at the persistence layer, DATABASE.md
-Section 5). ``CommunityName`` / ``RoleName`` enforce the minimal invariants the
-schema relies on, and ``Permission`` enforces the ``<resource>:<action>`` shape
-(REQUIREMENTS.md Appendix A) — a lightweight check only; validation against the
-authoritative catalog lands with the ``PermissionChecker`` (#68).
+Pure and immutable. Ids wrap a UUID (the application-generated primary key,
+DATABASE.md Section 2). ``CommunityName`` / ``RoleName`` enforce the invariants
+the schema relies on, and ``Permission`` enforces the ``<resource>:<action>``
+shape (REQUIREMENTS.md Appendix A) — validation against the authoritative catalog
+is ``permissions.py``'s.
 """
 
 from __future__ import annotations
@@ -83,9 +80,9 @@ class ResourceGrantId:
 class UserId:
     """A foreign reference to an identity-context user, by id value only.
 
-    The community domain never imports the identity domain (DATABASE.md
-    Section 5): a user is referenced here purely as a UUID. The
-    persistence-layer FK to ``user.id`` enforces referential integrity.
+    The community domain never imports the identity domain (DEVELOPMENT.md
+    Section 5). The persistence-layer FK to ``user.id`` enforces referential
+    integrity.
     """
 
     value: uuid.UUID
@@ -128,12 +125,11 @@ class CommunityName:
 
     Surrounding whitespace is trimmed. A blank name is rejected, and so is one
     with no character outside the format characters (Unicode ``Cf``) and the
-    spaces and separators (``Zs``, ``Zl``, ``Zp``), which shows as empty (issue
-    #4002), and one that carries a character no name may carry (issue #3988): a
-    control character, a line or paragraph separator, or a lone surrogate. So
-    is one longer than
+    spaces and separators (``Zs``, ``Zl``, ``Zp``), which shows as empty, and
+    one that carries a character no name may carry: a control character, a line
+    or paragraph separator, or a lone surrogate. So is one longer than
     :data:`~mc_server_dashboard_api.name_characters.MAX_NAME_LENGTH` characters
-    once trimmed, as a server name is (issue #4521). The schema's
+    once trimmed. The schema's
     ``UNIQUE(name)`` (DATABASE.md Section 5) handles uniqueness exactly.
 
     A name read back from a row is built with :meth:`stored` instead, which
@@ -171,8 +167,8 @@ class RoleName:
     """A role's name, unique within its community (DATABASE.md Section 5).
 
     Surrounding whitespace is trimmed. A blank name is rejected, and so is one
-    that shows as empty (issue #4002), carries a character no name may carry
-    (issue #3988) or is too long (issue #4521), as :class:`CommunityName` says.
+    that shows as empty, carries a character no name may carry or is too long,
+    as :class:`CommunityName` says.
 
     A name read back from a row is built with :meth:`stored` instead, which
     checks nothing, so a row stored before the rule keeps its name.
@@ -209,9 +205,9 @@ class Permission:
     """An operation permission code of the form ``<resource>:<action>``.
 
     Only the *shape* is validated here (a single ``:`` with non-empty resource
-    and action and no surrounding whitespace) — enough to keep stored sets
-    honest. Whether the code is in the authoritative catalog (REQUIREMENTS.md
-    Appendix A) is the ``PermissionChecker``'s job, landing with #68.
+    and action and no surrounding whitespace). Whether the code is in the
+    authoritative catalog (REQUIREMENTS.md Appendix A) is checked by the functions
+    of ``permissions.py``.
     """
 
     value: str

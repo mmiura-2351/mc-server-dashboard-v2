@@ -26,7 +26,7 @@ worker/
     │   ├── regioncheck/   # region-check Port and its Report/Finding/Reason verdict types
     │   ├── scratchformat/ # persisted Worker scratch entry names shared across layers
     │   └── session/       # control-plane session state machine + backoff
-    ├── application/       # use cases, depending only on domain
+    ├── application/       # use cases, depending on domain and the shared helpers (nofollow, javaproperties)
     │   └── instancemanager/  # control-plane commands → driver calls; observed state → session
     └── adapters/          # concrete Port implementations (drivers, clients)
         ├── bedrocktunnel/ # Worker side of the Bedrock relay QUIC tunnel
@@ -251,7 +251,7 @@ underscores, e.g. `api.grpc_endpoint` → `MCD_WORKER_API_GRPC_ENDPOINT`.
 | `api.credential` | `MCD_WORKER_API_CREDENTIAL` | yes (secret) | Worker credential, sent as stream metadata. |
 | `api.tls.ca_file` | `MCD_WORKER_API_TLS_CA_FILE` | yes¹ | CA bundle verifying the API's TLS. |
 | `api.tls.insecure` | `MCD_WORKER_API_TLS_INSECURE` | no | `true` opts in to a plaintext (no-TLS) dial for local dev; default `false`. |
-| `api.tls.client_cert_file` / `api.tls.client_key_file` | `…_CLIENT_CERT_FILE` / `…_CLIENT_KEY_FILE` | no | mTLS client cert/key pair. |
+| `api.tls.client_cert_file` / `api.tls.client_key_file` | `…_CLIENT_CERT_FILE` / `…_CLIENT_KEY_FILE` | no | Client cert/key pair the Worker presents on its TLS connections to the API; the API does not verify it (CONFIGURATION.md Section 6.1). |
 | `worker.id` | `MCD_WORKER_WORKER_ID` | no | Registration id; **must be a UUID** (the API rejects a non-UUID id with `INVALID_ARGUMENT`, and the Worker fails fast at config load if you set a non-UUID). When unset, a UUID is generated and persisted at `<worker.scratch_dir>/worker-id` on first boot and reused on later restarts, so zero-config workers keep a stable id. The persisted id is what ties the Worker to its `assigned_worker_id` rows: if it is lost (for example a wiped scratch dir), the API sees a new Worker. The servers assigned to the old id stay assigned to a Worker that never reconnects: the disconnect marks them `unknown`, and nothing re-places them. Move each with a stop and then a start ([`docs/app/CONFIGURATION.md`](../docs/app/CONFIGURATION.md#56-divergence-reconciler) Section 5.6, "A Worker that never reconnects"); the start places it on another Worker. |
 | `worker.drivers` | `MCD_WORKER_WORKER_DRIVERS` | yes | `container` is the only shipped driver and it requires `driver.container.images`, so there is no zero-config default: the set must be supplied and non-empty. |
 | `worker.max_servers` | `MCD_WORKER_WORKER_MAX_SERVERS` | no | Capacity hint; default `0` (no cap). |
@@ -266,19 +266,24 @@ logs a `WARN` at boot. Production must set `ca_file`.
 
 With a local API control-plane server listening (e.g. on `localhost:50051`),
 run the Worker pointing at it. For local development without TLS, set
-`api.tls.insecure=true` to dial plaintext (the Worker logs a `WARN` at boot):
+`api.tls.insecure=true` to dial plaintext (the Worker logs a `WARN` at boot).
+The scratch directory must exist first:
 
 ```sh
+mkdir -p /tmp/mcsd-worker
 MCD_WORKER_API_GRPC_ENDPOINT=localhost:50051 \
 MCD_WORKER_API_CREDENTIAL=dev-secret \
 MCD_WORKER_API_TLS_INSECURE=true \
 MCD_WORKER_WORKER_SCRATCH_DIR=/tmp/mcsd-worker \
+MCD_WORKER_WORKER_DRIVERS=container \
+MCD_WORKER_DRIVER_CONTAINER_IMAGES=21=eclipse-temurin:21-jre \
 go run ./cmd/worker
 ```
 
 Or with a TOML file:
 
 ```sh
+mkdir -p /tmp/mcsd-worker
 MCD_WORKER_CONFIG=./worker.toml \
 MCD_WORKER_API_CREDENTIAL=dev-secret \
 go run ./cmd/worker

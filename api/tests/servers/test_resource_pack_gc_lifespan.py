@@ -1,4 +1,4 @@
-"""Resource-pack GC lifespan wiring (issue #3277).
+"""Resource-pack GC lifespan wiring.
 
 The GC task starts whenever a resource pack store exists, regardless of
 ``control.enabled`` -- uploads and deletes work without the control plane, so the
@@ -21,7 +21,6 @@ from mc_server_dashboard_api.servers.application.resource_pack_gc import (
 async def test_resource_pack_gc_starts_when_store_exists_and_control_disabled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # A sentinel that satisfies the ``resource_pack_store is not None`` gate.
     sentinel_store = object()
     monkeypatch.setattr(
         "mc_server_dashboard_api.app._build_resource_pack_store",
@@ -39,8 +38,7 @@ async def test_resource_pack_gc_starts_when_store_exists_and_control_disabled(
 
     app = create_app()
     async with app.router.lifespan_context(app):
-        # The task is scheduled via create_task; yield to the event loop once so
-        # the fake coroutine can execute.
+        # Yield once so the created task runs.
         await asyncio.sleep(0)
         ((gc, tick_seconds),) = started
         assert gc.store is sentinel_store

@@ -1,11 +1,9 @@
 """Concurrent publish vs. read, and sweep-never-reclaims-live (STORAGE.md Section 4).
 
-The hydrate stream is now generated incrementally (true streaming), so buffering
-the whole tar at open time no longer protects an in-flight reader from a
-concurrent publish. Instead ``open_hydrate_source`` takes an active-reader lease
-on the resolved snapshot; the publish reclaim and the sweep skip a leased
-snapshot, and it is reclaimed only once the reader releases (Section 4.2 reader
-safety). The sweep, keyed off the live ``current`` target, never reclaims
+The hydrate stream is generated incrementally, so ``open_hydrate_source`` takes an
+active-reader lease on the resolved snapshot; the publish reclaim and the sweep
+skip a leased snapshot, and it is reclaimed only once the reader releases
+(Section 4.3). The sweep, keyed off the live ``current`` target, never reclaims
 authoritative data even with extra orphan snapshots around.
 """
 
@@ -40,9 +38,7 @@ from tests.storage.helpers import (
 )
 
 
-# 12 real fsyncs on the fs backend. Under heavy IO load a 12-fsync test hit
-# the suite-wide 120 s cap: at least 10 s per fsync on average (issue #3651).
-# Budget: 10 s per fsync plus 30 s of other work.
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 async def test_hydrate_lease_survives_publish_then_reclaims_on_release(
     tmp_path: Path,
@@ -52,8 +48,8 @@ async def test_hydrate_lease_survives_publish_then_reclaims_on_release(
     await publish(storage, community, server, {"f": b"OLD"})
     old_snapshot = snapshot_dir(tmp_path, community, server)
 
-    # Open the hydrate stream against the OLD snapshot but do NOT drain it yet:
-    # opening it registers the active-reader lease on the OLD snapshot.
+    # Take the first chunk but do NOT drain the stream yet: the first iteration
+    # leases the OLD snapshot.
     stream = storage.open_hydrate_source(community, server)
     first_chunk = await stream.__anext__()
 
@@ -97,7 +93,7 @@ async def test_sweep_never_reclaims_live_snapshot(tmp_path: Path) -> None:
 async def test_sweep_reclaims_released_staging_after_abort(tmp_path: Path) -> None:
     """Once a transfer is aborted the staging lease is released; a sweep that finds
     any residual incoming/ dir (here re-seeded) reclaims it — the lease only protects
-    in-flight, not released, staging (issue #183)."""
+    in-flight, not released, staging."""
 
     storage = FsStorage(tmp_path)
     community, server = new_scope()
@@ -123,8 +119,8 @@ async def test_sweep_reclaims_crash_leftover_staging_with_no_handle(
     tmp_path: Path,
 ) -> None:
     """Crash leftovers have no in-process handle by definition, so a fresh adapter's
-    sweep reclaims them — the lease lives only in the process that began the transfer
-    (issue #183)."""
+    sweep reclaims them — the lease lives only in the process that began the
+    transfer."""
 
     seeded = FsStorage(tmp_path)
     community, server = new_scope()
@@ -150,11 +146,12 @@ async def test_sweep_reread_skips_snapshot_made_live_after_pointer_read(
 ) -> None:
     """A publish whose new snapshot appeared in the iteration but whose pointer
     flip lands after the sweep started iterating must not delete the now-live
-    snapshot (issue #1606).
+    snapshot.
 
     The sweep iterates ``snapshots/`` and per-candidate re-reads the ``current``
     symlink: if it now names the candidate, the candidate is live and is skipped.
-    Mirrors the object adapter's test for issue #113.
+    Mirrors ``test_sweep_reread_skips_prefix_made_live_after_pointer_read`` in
+    test_object_specifics.py.
     """
 
     storage = FsStorage(tmp_path)
@@ -212,7 +209,7 @@ async def test_hydrate_reader_rereads_current_when_reclaim_lands_in_lease_gap(
     tmp_path: Path,
 ) -> None:
     """A concurrent restore flips+reclaims in the window between resolving
-    ``current`` and leasing it (issue #1607). The reader must re-verify and
+    ``current`` and leasing it. The reader must re-verify and
     converge on the NEW snapshot rather than reading from a reclaimed path."""
 
     storage = FsStorage(tmp_path)
@@ -254,7 +251,7 @@ async def test_hydrate_reader_rereads_current_when_reclaim_lands_in_lease_gap(
 async def test_file_stream_rereads_current_when_reclaim_lands_in_lease_gap(
     tmp_path: Path,
 ) -> None:
-    """Same as hydrate but for open_file_stream (issue #1607): a concurrent
+    """Same as hydrate but for open_file_stream: a concurrent
     restore in the resolve-lease gap must not yield a stale/deleted file."""
 
     from mc_server_dashboard_api.storage.domain.value_objects import RelPath
@@ -296,7 +293,7 @@ async def test_read_file_survives_concurrent_publish_reclaim(
     tmp_path: Path,
 ) -> None:
     """read_file must not raise FileNotFoundError when a concurrent publish flips
-    and reclaims the old snapshot between resolve and read_bytes (issue #1953)."""
+    and reclaims the old snapshot between resolve and read_bytes."""
 
     from mc_server_dashboard_api.storage.domain.value_objects import RelPath
 
@@ -338,7 +335,7 @@ async def test_list_dir_survives_concurrent_publish_reclaim(
     tmp_path: Path,
 ) -> None:
     """list_dir must not raise FileNotFoundError when a concurrent publish flips
-    and reclaims the old snapshot between resolve and iterdir (issue #1953)."""
+    and reclaims the old snapshot between resolve and iterdir."""
 
     from mc_server_dashboard_api.storage.domain.value_objects import RelPath
 
@@ -379,23 +376,21 @@ async def test_list_dir_survives_concurrent_publish_reclaim(
     assert names == ["a", "b"]
 
 
-# 14 real fsyncs on the fs backend. Under heavy IO load a 12-fsync test hit
-# the suite-wide 120 s cap: at least 10 s per fsync on average (issue #3651).
-# Budget: 10 s per fsync plus 30 s of other work.
+# 14 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(14 * 10 + 30)
 async def test_retain_file_version_survives_concurrent_publish_reclaim(
     tmp_path: Path,
 ) -> None:
     """The per-server lock in _retain_file_version serializes against a
     concurrent publish whose post-flip GC would otherwise delete the resolved
-    snapshot between is_file() and _capture_version (issue #1953).
+    snapshot between is_file() and _capture_version.
 
     Coordination: retain signals it has entered the critical section (past
     is_file) and holds there. The publish starts only once retain has provably
     arrived, and retain is released only once the publish has found the server
-    lock held, so the race is exercised on every run (issue #3638). Without the
-    lock (pre-fix), the publish finishes without waiting for it and rmtrees the
-    source the held retain is about to stat/hash."""
+    lock held, so the race is exercised on every run. Without the lock, the
+    publish would finish without waiting for it and rmtree the source the held
+    retain is about to stat/hash."""
 
     import threading
 
@@ -413,7 +408,7 @@ async def test_retain_file_version_survives_concurrent_publish_reclaim(
         self: FsStorage, versions: object, source: object
     ) -> bool:
         # Retain is past is_file() and about to stat/hash source. No timeout:
-        # the test releases the hold on every path (#3600).
+        # the test releases the hold on every path.
         retain_entered.set()
         resume.wait()
         return original_matches(self, versions, source)  # type: ignore[arg-type]
@@ -448,7 +443,7 @@ async def test_backup_pack_survives_concurrent_publish_reclaim(
 
     Without a reader lease, the concurrent publish flips ``current`` and rmtrees
     the old snapshot (the backup source), yielding either a FileNotFoundError or
-    a silently incomplete archive recorded HEALTHY (issue #1702).
+    a silently incomplete archive recorded HEALTHY.
     """
 
     import gzip
@@ -503,10 +498,10 @@ async def test_backup_pack_survives_concurrent_publish_reclaim(
         assert handle.read() == b"OLD"
 
 
-# 11 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 11 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(11 * 10 + 30)
 async def test_backup_stream_that_has_begun_survives_a_delete(tmp_path: Path) -> None:
-    """A delete after the first chunk cannot shorten the archive stream (#2415).
+    """A delete after the first chunk cannot shorten the archive stream.
 
     ``backup_size`` and ``open_backup`` locate the archive independently, so the
     download route begins the stream before it declares the probed size as
@@ -514,8 +509,8 @@ async def test_backup_stream_that_has_begun_survives_a_delete(tmp_path: Path) ->
     it serves, which on a filesystem it does: the generator holds an open
     descriptor, and unlinking the path leaves the inode readable to it. The rest
     of the bytes therefore still arrive, and the declared length still matches
-    them. A ranged read declares a length derived from the same probe (issue
-    #2382) and is pinned the same way.
+    them. A ranged read declares a length derived from the same probe and is
+    pinned the same way.
 
     The other side of the window — a delete landing BEFORE the first chunk — is
     the Port's own miss, pinned by ``test_backup_deleted_after_open_is_not_found``;
@@ -527,7 +522,7 @@ async def test_backup_stream_that_has_begun_survives_a_delete(tmp_path: Path) ->
     # Incompressible, and larger than the stream's chunk size, so the archive
     # really does take more than one read — otherwise the first chunk is the whole
     # body and the delete lands after the last byte, proving nothing. Staged with
-    # coarse chunks so the multi-MiB spool write does not dominate (#3751).
+    # coarse chunks so the multi-MiB spool write does not dominate.
     await publish(
         storage,
         community,
@@ -555,8 +550,8 @@ async def test_check_current_health_survives_concurrent_publish_reclaim(
     """check_current_health must hold a lease so the walk sees a consistent dir.
 
     Without a lease, a concurrent publish deletes the snapshot directory
-    mid-walk, yielding a false-healthy report with scanned=0 (issue #1702). The
-    walk then re-reads ``current`` and reports the snapshot it moved to (#3537).
+    mid-walk, yielding a false-healthy report with scanned=0. The walk then
+    re-reads ``current`` and reports the snapshot it moved to.
     """
 
     import shutil
@@ -610,8 +605,6 @@ async def test_check_current_health_survives_concurrent_publish_reclaim(
     assert report.scanned == 0
 
 
-# --- lock waiters under a saturated executor (issues #3552, #3569) ---------
-
 _PUBLISHED = {"f": b"v1", "d/g": b"g"}
 _COMMITTED = {"f": b"v2", "d/g": b"g"}
 
@@ -633,7 +626,7 @@ async def _hydrate(
 async def _upload_whose_staging_vanished(
     storage: FsStorage, community: CommunityId, server: ServerId
 ) -> object:
-    # The vanished staging asks the server lock whether a prune ran (issue #3481).
+    # The vanished staging asks the server lock whether a prune ran.
     handle = await storage.begin_snapshot(community, server)
     transfer_id = _as_fs_handle(handle).transfer_id
     shutil.rmtree(storage._staging_dir(community, server, transfer_id))
@@ -705,13 +698,13 @@ _LOCK_WAITERS = [
 ]
 
 
-# 26 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 26 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(26 * 10 + 30)
 @pytest.mark.parametrize(("waiter", "expected"), _LOCK_WAITERS)
 async def test_lock_waiter_leaves_the_executor_to_a_publish_fence(
     tmp_path: Path, waiter: _Waiter, expected: object
 ) -> None:
-    # Issues #3552, #3569: a publish holds the server lock on an executor thread
+    # A publish holds the server lock on an executor thread
     # while its fence runs on the loop, and the fence can need the executor itself
     # (the assignment lookup's DB reconnect resolves its host via
     # loop.getaddrinfo). A caller waiting for that lock must not hold the remaining
@@ -753,7 +746,7 @@ async def test_lock_waiter_leaves_the_executor_to_a_publish_fence(
 
     try:
         # 120 s, as other completion bounds after a release: both the commit and
-        # the waiter still have their fsyncs to run (issue #3624).
+        # the waiter still have their fsyncs to run.
         committed, waited = await asyncio.wait_for(
             asyncio.gather(commit, waiting, return_exceptions=True), 120
         )

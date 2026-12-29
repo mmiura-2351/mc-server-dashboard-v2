@@ -17,7 +17,7 @@ import (
 // A hydrate is the one way stored content reaches a working set, so these pin
 // that it cannot bring a hard link with it: the launch hand-over re-owns inodes,
 // and a working-set file sharing one with a file elsewhere would have that file
-// re-owned too (issue #3338).
+// re-owned too.
 
 // A hard-link member is refused outright, whether it names a member of the same
 // archive or a path outside it, and nothing is published.

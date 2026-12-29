@@ -1,6 +1,6 @@
-"""Reclaim backup archives that no backup row names (issue #4106).
+"""Reclaim backup archives that no backup row names.
 
-A backup writes its archive before it records its row (issue #4086). A crash
+A backup writes its archive before it records its row. A crash
 between the two, a discard whose delete failed, or a COMMIT that raised and did
 not apply leaves an archive with no row. No listing shows it and nothing else
 removes it while the server lives, so this pass does. It runs from the storage
@@ -10,7 +10,7 @@ sweep loop, after the sweep, and once at startup (CONFIGURATION.md Section 5.15)
 server's backup rows names its ref. Every create and upload mints a fresh ref,
 so an archive no row names is a leftover.
 
-**Deleted servers** (issue #4165). A deleted server has no rows, and
+**Deleted servers**. A deleted server has no rows, and
 ``DeleteServer`` keeps its newest archive there on purpose (STORAGE.md Section
 2.1). It records that archive's ref, or that it kept none, at the server root
 before its row delete commits. After the live servers, the pass lists the
@@ -30,7 +30,7 @@ taken: the archive writers that hold it read the row first, and
 ``DeleteServer`` writes nothing after its commit. A writer that lost its lock is
 what the grace covers, as for a live server.
 
-**Grace** (issue #4171). A live server's archive is kept until ``grace`` has
+**Grace**. A live server's archive is kept until ``grace`` has
 passed since the first pass that saw it with no row. That time is recorded in
 the database, so it survives a restart: an archive as old as its backup can lose
 its row, to a false NotFound of the dangling-row repair or to a database
@@ -39,7 +39,7 @@ no row names, and removes its record of every other archive: one a row names
 again, which counts its grace afresh if it loses the row again, and one that is
 gone. Both writers hold the server's lifecycle lock from the archive write to
 the row commit, and the deletes below take the same lock, so a writer that holds
-its lock is never raced. The grace covers one that lost it (issue #3927) and
+its lock is never raced. The grace covers one that lost it and
 goes on writing. It must therefore be longer than any backup takes.
 
 **Lock and re-read.** The rows are read after the archives are listed, with the
@@ -111,8 +111,7 @@ class ReclaimRowlessBackupArchives:
         if refusal is not None:
             _LOG.error("row-less backup archive reclaim refused: %s", refusal)
             return
-        # The deleted servers' archives are aged from before the rows are read
-        # (issue #4165).
+        # The deleted servers' archives are aged from before the rows are read.
         started = self.clock.now()
         try:
             async with self.uow:
@@ -149,7 +148,7 @@ class ReclaimRowlessBackupArchives:
                 # The row is locked, so a delete of the server waits for the
                 # records below. A server deleted since the pass listed the
                 # servers has no rows left, and is reclaimed as a deleted
-                # server's by the next pass (issue #4165).
+                # server's by the next pass.
                 await self.uow.servers.lock(server.id)
                 if await self.uow.servers.get_by_id(server.id) is None:
                     return True
@@ -179,7 +178,7 @@ class ReclaimRowlessBackupArchives:
                 # A row committed since the read above names its archive now. A
                 # server deleted since the pass listed the servers has no rows
                 # left, and DeleteServer keeps one of its archives on purpose:
-                # the next pass reclaims it as a deleted server's (issue #4165).
+                # the next pass reclaims it as a deleted server's.
                 # It commits under this lock, so a row read here is a live
                 # server's.
                 reading = f"the row of server {server.id.value}"
@@ -240,7 +239,7 @@ class ReclaimRowlessBackupArchives:
 
     async def _reclaim_deleted(self, live: set[ServerId], now: dt.datetime) -> None:
         """Reclaim the leftovers of each server the store holds and ``live``,
-        read after ``now`` and before this listing, does not (issue #4165)."""
+        read after ``now`` and before this listing, does not."""
 
         try:
             stored = await self.backup_store.list_stored_servers()

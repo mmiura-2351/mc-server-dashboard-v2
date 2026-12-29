@@ -1,4 +1,4 @@
-"""A cancelled buffered write closes its temp file off the loop (#3603).
+"""A cancelled buffered write closes its temp file off the loop.
 
 Several paths write a temp file through executor jobs. Cancelling the caller does
 not stop a job's thread, and that thread holds the buffered writer's lock while
@@ -53,7 +53,7 @@ class _HeldRaw(io.FileIO):
     """A raw file whose first write waits for ``hold.release``.
 
     The wait has no timeout: one that let go by itself would let the write finish
-    and unblock the loop, faking a pass (issue #3600). The test's ``finally``, the
+    and unblock the loop, faking a pass. The test's ``finally``, the
     watchdog and the fixture's teardown release it.
     """
 
@@ -247,7 +247,7 @@ async def test_a_cancelled_write_closes_its_file_off_the_loop(
     await _until(lambda: out.closed and not spool.exists())
     assert out.closed
     assert not spool.exists()
-    # The staging is removed only after the file's close (issue #3653). A bound,
+    # The staging is removed only after the file's close. A bound,
     # not a delay: the removal can wait behind a queued fsync on a loaded host.
     deadline = asyncio.get_running_loop().time() + 120
     while await leftovers() and asyncio.get_running_loop().time() < deadline:
@@ -272,7 +272,7 @@ async def test_a_close_queued_behind_a_busy_worker_survives_a_cancel(
     async def _write() -> None:
         async with fs._writing_off_loop(tmp_path / ".spool.tmp") as out:
             await out.write(b"x")
-            # No timeout (issue #3600): the ``finally`` below frees the worker.
+            # No timeout: the ``finally`` below frees the worker.
             occupied.append(loop.run_in_executor(executor, worker_free.wait))
 
     task = asyncio.ensure_future(_write())

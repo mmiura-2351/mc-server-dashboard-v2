@@ -40,8 +40,8 @@ def _to_game_session(row: GameSessionModel) -> GameSession:
         player_uuid=row.player_uuid,
         started_at=row.started_at,
         ended_at=row.ended_at,
-        # A NULL source column is a legacy row (recorded before the
-        # discriminator existed); it reads back as UNSPECIFIED (issue #1912).
+        # A NULL source column is a row recorded without an ingress path; it reads back
+        # as UNSPECIFIED.
         source=(
             GameSessionSource.UNSPECIFIED
             if row.source is None
@@ -78,9 +78,9 @@ class SqlAlchemyGameSessionRepository(GameSessionRepository):
         return [_to_game_session(row) for row in rows]
 
     async def delete_started_before(self, cutoff: dt.datetime) -> int:
-        # Prune normal rows by started_at, plus end-only placeholders (start lost
-        # to the relay's drop-oldest cap, or the server deleted before a late
-        # start) by their ended_at so they don't live forever (issue #957).
+        # Prune normal rows by started_at, plus end-only placeholders (such as a start
+        # lost to the relay's drop-oldest cap, or the server deleted before a late
+        # start) by their ended_at so they don't live forever.
         result = await self._session.execute(
             delete(GameSessionModel).where(
                 or_(

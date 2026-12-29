@@ -1,10 +1,4 @@
-"""Adapter tests for :class:`GeyserMcCatalog` (issue #1905).
-
-Covers the GeyserMC-specific behavior — routing predicates, single-artifact
-search matching, latest-build parsing into a sha256-carrying catalog file, and
-the download-host SSRF guards — without a live network by stubbing ``_get_json``
-and exercising the pure paths directly.
-"""
+"""Adapter tests for :class:`GeyserMcCatalog`, without a live network."""
 
 from __future__ import annotations
 
@@ -86,9 +80,6 @@ def _catalog_with_build(build: dict[str, Any]) -> GeyserMcCatalog:
     return catalog
 
 
-# -- routing predicates --
-
-
 def test_handles_only_synthetic_id() -> None:
     catalog = GeyserMcCatalog()
     assert catalog.handles("geysermc-floodgate") is True
@@ -106,9 +97,6 @@ def test_handles_url_only_geysermc_host() -> None:
         is True
     )
     assert catalog.handles_url("https://cdn.modrinth.com/data/x.jar") is False
-
-
-# -- search --
 
 
 @pytest.mark.parametrize(
@@ -143,9 +131,6 @@ async def test_search_empty_beyond_first_page() -> None:
     assert resp.hits == []
 
 
-# -- get_project --
-
-
 async def test_get_project_floodgate_carries_geyser_source() -> None:
     catalog = GeyserMcCatalog()
     project = await catalog.get_project("geysermc-floodgate")
@@ -162,13 +147,10 @@ async def test_get_project_rejects_unhandled_project() -> None:
 
 
 async def test_get_project_rejects_bare_floodgate_slug() -> None:
-    """The bare ``floodgate`` slug belongs to Modrinth (issue #1961)."""
+    """The bare ``floodgate`` slug belongs to Modrinth."""
     catalog = GeyserMcCatalog()
     with pytest.raises(CatalogProjectNotFoundError):
         await catalog.get_project("floodgate")
-
-
-# -- list_versions --
 
 
 async def test_list_versions_parses_latest_spigot_build() -> None:
@@ -210,9 +192,6 @@ async def test_list_versions_raises_when_no_spigot_download() -> None:
         await catalog.list_versions("geysermc-floodgate", loader="paper")
 
 
-# -- download_file SSRF guards (mirrors ModrinthCatalog hardening) --
-
-
 async def test_download_rejects_non_https() -> None:
     catalog = GeyserMcCatalog()
     with pytest.raises(CatalogUpstreamFailedError, match="HTTPS"):
@@ -229,14 +208,11 @@ def test_geysermc_host_is_the_only_allowed_download_host() -> None:
     assert _ALLOWED_DOWNLOAD_HOSTS == frozenset({"download.geysermc.org"})
 
 
-# -- metadata redirect follow (issue #1905 live-API regression) --
-
-
 async def test_list_versions_follows_metadata_redirect(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The live ``.../builds/latest`` endpoint 302-redirects to the concrete build
-    # where the JSON lives; _get_json must follow it (not just error out).
+    # The live ``.../builds/latest`` endpoint 302-redirects to the concrete build where
+    # the JSON lives; _get_json must follow it.
     import mc_server_dashboard_api.versions.adapters.ssrf_guard as ssrf_guard
 
     async def _public_resolver(_h: str) -> list[str]:
@@ -283,7 +259,7 @@ async def test_metadata_redirect_to_disallowed_host_rejected(
     "body",
     [
         pytest.param(b"<html><body>Service Unavailable</body></html>", id="html"),
-        # ``json.loads`` raises RecursionError for it, not ValueError (#4740).
+        # ``json.loads`` raises RecursionError for it, not ValueError.
         pytest.param(b"[" * 200_000 + b"]" * 200_000, id="nested-past-the-parser"),
     ],
 )
@@ -309,7 +285,6 @@ async def test_get_json_unreadable_body_raises_catalog_unavailable(
 
 async def test_list_versions_shape_error_raises_catalog_unavailable() -> None:
     """list_versions raises CatalogUpstreamFailedError when build JSON is a non-dict."""
-    # Return a JSON array instead of the expected build object.
     catalog = _catalog_with_build(["unexpected", "array"])  # type: ignore[arg-type]
     with pytest.raises(CatalogUpstreamFailedError):
         await catalog.list_versions("geysermc-floodgate", loader="paper")
@@ -329,9 +304,6 @@ async def test_metadata_redirect_to_private_ip_rejected(
     catalog = GeyserMcCatalog()
     with pytest.raises(CatalogUpstreamFailedError, match="private/reserved"):
         await catalog.list_versions("geysermc-floodgate", loader="paper")
-
-
-# -- Anti-rebinding: verify IP pinning in transport (issue #2155) --
 
 
 async def test_get_json_pins_resolved_ip_in_request(
@@ -357,7 +329,6 @@ async def test_get_json_pins_resolved_ip_in_request(
 
     assert len(captured_requests) >= 1
     req = captured_requests[0]
-    # The request URL uses the resolved IP, not the hostname.
     assert "104.18.0.1" in str(req.url)
     assert "download.geysermc.org" not in str(req.url)
     # The Host header carries the original hostname for TLS/virtual-host routing.

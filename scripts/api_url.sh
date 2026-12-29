@@ -7,10 +7,10 @@
 #
 # The address is read back from the running api container (`docker compose
 # port`), not from .env. The API may be published on one host address rather
-# than loopback (DEPLOYMENT.md Section 8, issue #4794), and Compose resolves the
-# variables in ways a grep of .env does not: a shell export wins over .env, the
-# last of duplicate lines wins, and quotes and inline comments are stripped
-# (issue #4933). A publish on every address is reached on loopback.
+# than loopback (DEPLOYMENT.md Section 8), and Compose resolves the variables in
+# ways a grep of .env does not: a shell export wins over .env, the last of
+# duplicate lines wins, and quotes and inline comments are stripped. A publish
+# on every address is reached on loopback.
 #
 # Exits non-zero when the api container publishes no port, as when it is not
 # running.

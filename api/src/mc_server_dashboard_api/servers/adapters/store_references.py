@@ -1,9 +1,9 @@
 """This database's answers to the store owner claim (STORAGE.md Section 4.3).
 
-The claim asks them once, at startup, of a store that has no marker yet and
-already holds objects (issue #3886). Claiming a store that is another database's
-would make every one of its objects an orphan to this database's GCs, so the
-claim wants evidence that the store is this database's.
+The claim asks them once, at startup, of a store that has no marker yet and already
+holds objects. Claiming a store that is another database's would make every one of its
+objects an orphan to this database's GCs, so the claim wants evidence that the store is
+this database's.
 
 - **Ids in its keys.** An object under ``communities/<id>/`` belongs to a
   community and one under ``resource-packs/<id>/`` to a resource pack. The store

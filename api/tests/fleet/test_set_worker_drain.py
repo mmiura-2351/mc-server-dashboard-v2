@@ -3,7 +3,7 @@
 Drain flips the registry flag AND marks every assigned, desired-running server
 ``desired=stopped`` (the reconciler's redispatch_stop then drives the actual
 graceful stop + final snapshot). The stop half is reached through the fleet-owned
-``AssignedServerStopper`` Port (#2578), so these compose the real adapter over the
+``AssignedServerStopper`` Port, so these compose the real adapter over the
 servers use case and in-memory fakes (no DB, no gRPC) and drive: the per-server
 CAS, idempotent re-drain, the returned count, that un-drain does NOT resurrect
 desired=running, and that the registry flag flips only once the stops commit.
@@ -118,7 +118,7 @@ def _stopper(
     uow: FakeUnitOfWork, registry: InMemoryWorkerRegistry
 ) -> ServersAssignedServerStopper:
     # The servers seam over the same registry, as wired in production: the stop
-    # pass drops each flip's placement load there (issue #3849).
+    # pass drops each flip's placement load there.
     control_plane = FleetControlPlaneAdapter(
         registry=registry,
         control_plane=GrpcControlPlane(
@@ -339,7 +339,7 @@ async def test_drain_unknown_worker_returns_none() -> None:
 
 
 async def test_drain_decrements_placement_load_per_stopped_server() -> None:
-    # I1: drain owns the desired=running -> stopped flip, so it owns the placement
+    # Drain owns the desired=running -> stopped flip, so it owns the placement
     # decrement that pairs with it (mirroring StopServer.__call__). Without this the
     # registry load stays inflated until the Worker reconnects and the tally is
     # rebuilt, skewing GET /workers and placement.
@@ -368,7 +368,7 @@ async def test_drain_decrements_placement_load_per_stopped_server() -> None:
 
 
 async def test_drain_does_not_decrement_when_commit_fails() -> None:
-    # I1 (round 2): the decrement runs AFTER commit, so a failed commit (which
+    # The decrement runs AFTER commit, so a failed commit (which
     # rolls back the CAS flips) must NOT leak decrements. Otherwise the registry
     # load would understate the still-running assignment until a reconnect rebuild.
     uow = _FailingCommitUnitOfWork()
@@ -394,7 +394,7 @@ async def test_drain_does_not_decrement_when_commit_fails() -> None:
 
 
 async def test_drain_does_not_mark_draining_when_the_stop_fails() -> None:
-    # Ordering (#2578): the registry flag flips only AFTER the servers side has
+    # Ordering: the registry flag flips only AFTER the servers side has
     # committed, so a failed commit leaves BOTH sides where they were — rather than
     # a Worker advertised as draining whose servers are still desired=running, which
     # nothing would ever converge.
@@ -435,7 +435,7 @@ async def test_drain_marks_draining_only_after_the_stops_commit() -> None:
 
 
 async def test_drain_and_undrain_persist_the_intent() -> None:
-    # Drain intent is durable (issue #3535): PUT records the Worker in the drain
+    # Drain intent is durable: PUT records the Worker in the drain
     # store and DELETE clears it, each idempotently.
     store = FakeWorkerDrainStore()
     use_case = _use_case(_registry(), FakeUnitOfWork(), store)
@@ -587,11 +587,10 @@ async def test_overlapping_toggles_leave_record_and_registry_agreeing(
 
 
 async def test_drain_converges_through_reconciler_with_final_snapshot() -> None:
-    # B1: prove the drain use case + the reconciler tick (driven against the SAME
-    # uow) produce the final snapshot by composition (#845 holds the stop scratch,
-    # #849 gave redispatch_stop the snapshot leg). Drain marks desired=stopped while
-    # observed=running; the reconciler then redispatch_stops, and that stop now
-    # dispatches the post-stop final snapshot to the assigned Worker.
+    # The drain use case + the reconciler tick (driven against the SAME uow) produce the
+    # final snapshot by composition. Drain marks desired=stopped while
+    # observed=running; the reconciler then redispatch_stops, and that stop dispatches
+    # the post-stop final snapshot to the assigned Worker.
     uow = FakeUnitOfWork()
     s = _server(
         desired=DesiredState.RUNNING,
@@ -644,8 +643,8 @@ async def test_drain_converges_through_reconciler_with_final_snapshot() -> None:
     await reconciler.tick()
 
     # The reconciler stopped the drain-marked server AND took the final snapshot,
-    # both targeting the assigned Worker (the FR-WRK-5 promise the review's B1 said
-    # was missing). Convergence also cleared the assignment. The control plane
+    # both targeting the assigned Worker (FR-WRK-5). Convergence also cleared the
+    # assignment. The control plane
     # records the server-domain WorkerId the reconciler dispatched to.
     server_worker = ServersWorkerId(_WORKER_UUID)
     assert ("stop", server_worker, s.id) in cp.dispatched

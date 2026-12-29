@@ -1,4 +1,4 @@
-"""An exhausted pool's wait for a connection against a real PostgreSQL (issue #4051).
+"""An exhausted pool's wait for a connection against a real PostgreSQL.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set; skipped otherwise (TESTING.md
 Section 5). Each engine here has one connection and no overflow, and the test

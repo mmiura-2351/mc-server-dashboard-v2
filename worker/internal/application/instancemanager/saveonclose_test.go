@@ -189,12 +189,13 @@ func awaitLine(t *testing.T, rec *saveOnRecorder, line, why string) {
 }
 
 // flushGatedInstance runs the pre-stop flush and then PARKS inside the driver
-// Stop, holding the manager in exactly the window this issue is about: the
+// Stop, holding the manager in exactly the window the shutdown restore covers: the
 // flush's save-off has disabled auto-save on a server that is still running, and
 // nothing re-enables it until the escalation resolves one way or the other. In
-// production that window is the containerdriver's escalation — the kill call plus
-// the post-kill exit confirmation, up to 60 s after a flush that succeeded and
-// ~160 s after one that did not.
+// production that window is the containerdriver's escalation: after a flush that
+// succeeded, the kill call plus the post-kill exit confirmation (up to 60 s); after
+// one that did not, the RCON stop and SIGTERM waits (up to the stop deadline)
+// before those.
 type flushGatedInstance struct {
 	*fakeInstance
 	stopEntered chan struct{}
@@ -216,7 +217,7 @@ func newFlushGatedInstance(id string, stopErr error) *flushGatedInstance {
 
 func (i *flushGatedInstance) Stop(ctx context.Context, graceful bool, preFallback ...func(context.Context) bool) error {
 	// Run the flush before the terminate, exactly as the real containerdriver does
-	// on the graceful path (#1007) — it is what issues the save-off.
+	// on the graceful path — it is what issues the save-off.
 	if graceful && len(preFallback) > 0 && preFallback[0] != nil {
 		_ = preFallback[0](ctx)
 	}
@@ -301,11 +302,11 @@ func newSaveOnManager(t *testing.T, d execution.ExecutionDriver, open controlFun
 
 // A retry stop quiesces the world with save-off and re-enables it only once the
 // escalation has resolved (restoreSaveOnAfterFailedStop). A Worker that went down
-// inside that window left a SURVIVING Minecraft container with auto-save off: the
-// container is not a Compose service, so nothing stops it on the way out, and the
-// repair arrived only at the next Worker boot (containerdriver.sweepSaveOn,
-// #1710) — which an explicit stop or `docker compose down` never brings. Close
-// closes the bracket itself now, at the moment the shutdown starts (issue #3166).
+// inside that window would leave a SURVIVING Minecraft container with auto-save
+// off: the container is not a Compose service, so nothing stops it on the way out,
+// and the next repair is the next Worker boot's containerdriver.sweepSaveOn —
+// which an explicit stop or `docker compose down` never brings. So Close closes
+// the bracket itself, at the moment the shutdown starts.
 //
 // The assertion is made while the stop is STILL PARKED, and that is what makes it
 // a pin on the timing rather than merely on the call: the parked escalation is
@@ -342,11 +343,11 @@ func TestCloseRestoresSaveOnForAConvergerStopStillInFlight(t *testing.T) {
 	}
 }
 
-// The same window on the OPERATOR lane. Close waits for this stop now, as it waits
-// for the converger's (#3168), and its drain still re-enables auto-save at the
+// The same window on the OPERATOR lane. Close waits for this stop, as it waits
+// for the converger's, and its drain still re-enables auto-save at the
 // moment the shutdown starts rather than after the escalation: the drain is keyed
 // on the outstanding save-off rather than on which lane issued it, so this lane is
-// covered by the same code (issue #3166).
+// covered by the same code.
 func TestCloseRestoresSaveOnForAnOperatorStopStillInFlight(t *testing.T) {
 	rec := &saveOnRecorder{}
 	d := &flushGatedDriver{}
@@ -391,14 +392,14 @@ func TestCloseRestoresSaveOnForAnOperatorStopStillInFlight(t *testing.T) {
 }
 
 // Close must not merely ISSUE the restore, it must not return until the save-on
-// has landed: the process exits the moment run() returns (main.go), which kills a
-// restore still in flight — so a shutdown that left it unjoined would have moved
-// the loss rather than fixed it.
+// has landed: the process exits the moment run() returns (cmd/worker/main.go), which kills a
+// restore still in flight — so a shutdown that left it unjoined would only move
+// the loss.
 //
 // A fixture that answers instantly cannot show this, which is why the dial is
 // gated here: the test proves Close is still inside itself while the restore is
 // parked in the dial, then releases it and requires the save-on to be recorded by
-// the time Close returns. Close joins the stop (#3168), so the stop confirms
+// the time Close returns. Close joins the stop, so the stop confirms
 // termination and has returned before that check, leaving the restore the ONLY
 // thing that can be holding Close.
 func TestCloseWaitsForTheShutdownRestoreToLand(t *testing.T) {
@@ -461,7 +462,7 @@ func TestCloseWaitsForTheShutdownRestoreToLand(t *testing.T) {
 // already cover. An unbounded wait here would instead put the failure path's
 // generous restoreSaveTimeout on a shutdown leg that nothing overlaps.
 //
-// The gate is never released, and the stop Close joins (#3168) confirms termination
+// The gate is never released, and the stop Close joins confirms termination
 // once released, so the only thing that can end this Close is the bound.
 func TestCloseBoundsTheWaitForAnUnreachableRestore(t *testing.T) {
 	// The relationship is the requirement, not the number: the shutdown restore has
@@ -588,7 +589,7 @@ func TestCloseRestoresSaveOnWhenTheFlushSaveOffReportedFailure(t *testing.T) {
 // The debt must outlive the driver Stop's RETURN, all the way past the restore that
 // the failure calls for. Forgetting it in between is not a cosmetic ordering: a
 // drain landing in that window finds an empty map, and if the restore then fails,
-// or the stop is one Close does not join (#3168), the process exits under a
+// or the stop is one Close does not join, the process exits under a
 // survivor with auto-save still off.
 //
 // Asserted from inside the restore's own dial, which is the one instant where the
@@ -635,8 +636,7 @@ func TestFailedStopKeepsTheDebtUntilItsRestoreRan(t *testing.T) {
 }
 
 // A failed-stop restore that fails leaves the save-off in effect on the survivor,
-// so the debt must stay in the ledger for Close to settle at shutdown (issue
-// #3485).
+// so the debt must stay in the ledger for Close to settle at shutdown.
 func TestCloseRestoresSaveOnAfterTheFailedStopRestoreFailed(t *testing.T) {
 	rec := &saveOnRecorder{}
 	d := &flushOrphanDriver{stopAfter: 1}
@@ -770,7 +770,7 @@ func (d *parkedRetryDriver) Start(_ context.Context, spec execution.InstanceSpec
 // save-off outlives its failed restore; the converger's retry cannot dial for its
 // flush; Close takes the entry while that retry is parked, and its restore fails.
 // The retry, which Close is still joining, must then attempt the restore itself —
-// recovering if RCON is back, reporting the ERROR if not (issue #3485).
+// recovering if RCON is back, reporting the ERROR if not.
 func TestRetryInFlightRestoresASaveOffCloseFailedToRestore(t *testing.T) {
 	for _, reachable := range []bool{true, false} {
 		t.Run(fmt.Sprintf("restore_reachable=%t", reachable), func(t *testing.T) {
@@ -847,7 +847,7 @@ func awaitLogged(t *testing.T, h *syncSlogHandler, level slog.Level, substr stri
 // The reverse outcome: Close's restore of the inherited save-off SUCCEEDS while
 // the retry is parked. That save-on settles the save-off it restored, so the
 // retry — whose stop and restore dial then fail — has nothing left to restore and
-// must not report auto-save as disabled (issue #3485).
+// must not report auto-save as disabled.
 func TestRetryInFlightDoesNotReportASaveOffCloseRestored(t *testing.T) {
 	rec := &saveOnRecorder{}
 	unreachable := errors.New("rcon unreachable")
@@ -891,7 +891,7 @@ func TestRetryInFlightDoesNotReportASaveOffCloseRestored(t *testing.T) {
 
 // Close's restore of the inherited save-off succeeds while the retry's own restore
 // is already dialing. When that dial then fails, the save-off it was restoring is
-// settled, so the retry must not report auto-save as disabled (issue #3485).
+// settled, so the retry must not report auto-save as disabled.
 func TestRetryRestoreFailingAfterCloseRestoredReportsNoDisabledAutoSave(t *testing.T) {
 	rec := &saveOnRecorder{}
 	unreachable := errors.New("rcon unreachable")
@@ -947,7 +947,7 @@ func TestRetryRestoreFailingAfterCloseRestoredReportsNoDisabledAutoSave(t *testi
 // stop's entry and dials; meanwhile the retry writes a NEWER save-off and parks.
 // Close's save-on then lands, settling only the save-off it restored, so the
 // retry's failed stop must still restore the newer one — and report the survivor
-// as running with auto-save disabled when that restore fails (issue #3485).
+// as running with auto-save disabled when that restore fails.
 func TestCloseSuccessDoesNotSettleANewerSaveOff(t *testing.T) {
 	rec := &saveOnRecorder{}
 	unreachable := errors.New("rcon unreachable")
@@ -1005,7 +1005,7 @@ func TestCloseSuccessDoesNotSettleANewerSaveOff(t *testing.T) {
 
 // A stop lane that restores auto-save while Close's restore of the same save-off
 // is still dialing leaves nothing disabled, so Close's failed dial must not report
-// the server as running with auto-save disabled (issue #3485).
+// the server as running with auto-save disabled.
 func TestCloseReportsNoDisabledAutoSaveTheStopAlreadyRestored(t *testing.T) {
 	rec := &saveOnRecorder{}
 	// Dials: the flush (save-off), Close's restore (held, then fails), the lane's
@@ -1062,7 +1062,7 @@ func TestCloseReportsNoDisabledAutoSaveTheStopAlreadyRestored(t *testing.T) {
 
 // A failed-stop orphan that exits on its own takes its outstanding save-off with
 // it: a debt kept past that would have a later Close or stop dial a server that is
-// gone (issue #3485).
+// gone.
 func TestOrphanExitSettlesItsOutstandingSaveOff(t *testing.T) {
 	m := newSaveOnManager(t, &flushOrphanDriver{}, (&saveOnRecorder{}).open)
 	closeWithTest(t, m)
@@ -1086,11 +1086,11 @@ func TestOrphanExitSettlesItsOutstandingSaveOff(t *testing.T) {
 
 // THE LEDGER IS READ MORE THAN ONCE, because a stop can open its bracket AFTER the
 // first read. The flush's own RCON dial stands between the command and its
-// save-off, and that dial is a TCP connect plus an AUTH handshake — up to rcon's
+// save-off, and that dial is a TCP connect plus an AUTH handshake — each up to rcon's
 // 30 s ceiling, not an instant — so a stop can land its save-off well after Close
 // drained. Close outlives that by however long its joined work takes and then
-// returns: a stop that registered only after Close set closed is not joined
-// (#3168), so the process exited under a survivor with auto-save off.
+// returns: a stop that registered only after Close set closed is not joined, so
+// with one read the process would exit under a survivor with auto-save off.
 //
 // The window is set up, but not pinned: the operator stop is dispatched after Close
 // has begun, and parks in its flush's dial BEFORE the save-off, with a parked
@@ -1178,7 +1178,7 @@ func TestCloseRestoresSaveOnForADebtArmedAfterItsFirstDrain(t *testing.T) {
 // spin against a lane that keeps re-arming.
 //
 // Skipping the save-off costs this stop its quiesce — save-all and the settle still
-// run, exactly as when a save-off fails (#1038) — and that cost is confined to a lane
+// run, exactly as when a save-off fails — and that cost is confined to a lane
 // whose escalation cannot complete anyway: the seal is set after Close has joined
 // everything it joins, so nothing reaching this branch has a stop the Worker will see
 // through.
@@ -1205,7 +1205,7 @@ func TestFlushSkipsSaveOffOnceTheSaveOnLedgerIsSealed(t *testing.T) {
 		t.Fatal("Close did not return")
 	}
 
-	// A stop that registers after Close set closed is not joined (#3168), so it can
+	// A stop that registers after Close set closed is not joined, so it can
 	// still be running when the ledger is sealed.
 	stopped := make(chan session.CommandResult, 1)
 	go func() {
@@ -1240,8 +1240,8 @@ func TestFlushSkipsSaveOffOnceTheSaveOnLedgerIsSealed(t *testing.T) {
 // sees nothing — the Worker exits under a survivor whose auto-save is off.
 //
 // So a drain never overtakes a save-off it has not seen return. Here the save-off
-// is held ON THE WIRE, which is the same side of the edge as the statement gap the
-// finding names: the entry exists, the write does not.
+// is held ON THE WIRE, which is the same side of the edge as the statement gap:
+// the entry exists, the write does not.
 func TestCloseWaitsForAnInFlightSaveOffBeforeRestoring(t *testing.T) {
 	rec := &saveOnRecorder{blockLines: map[string]chan struct{}{"save-off": make(chan struct{})}}
 	d := &flushGatedDriver{}
@@ -1303,9 +1303,9 @@ func TestCloseWaitsForAnInFlightSaveOffBeforeRestoring(t *testing.T) {
 // returned within the budget is one the server is not answering, so it most likely
 // never landed and auto-save is still on — while a save-on issued over a save-off
 // that lands later leaves auto-save OFF, which is the very state being repaired. Such
-// a server is the one containerdriver.sweepSaveOn covers at the next boot (#1710).
+// a server is the one containerdriver.sweepSaveOn covers at the next boot.
 //
-// Close joins the stop (#3168), which is parked inside that write, so the decline
+// Close joins the stop, which is parked inside that write, so the decline
 // is observed while the write is still held rather than by Close returning.
 func TestCloseDeclinesToRestoreAnUnconfirmedSaveOff(t *testing.T) {
 	rec := &saveOnRecorder{blockLines: map[string]chan struct{}{"save-off": make(chan struct{})}}
@@ -1387,7 +1387,7 @@ func TestCloseRestoresOnceTheSaveOffReturnsWithoutAwaitingTheRestOfTheFlush(t *t
 		t.Fatalf("s1 rcon lines = %v, want save-off to have returned before save-all was entered", rec.allFor(s1))
 	}
 
-	// Close joins the stop (#3168), which is held on save-all, so the restore is
+	// Close joins the stop, which is held on save-all, so the restore is
 	// awaited while that write is still on the wire rather than by Close returning.
 	closed := make(chan struct{})
 	go func() { m.Close(); close(closed) }()

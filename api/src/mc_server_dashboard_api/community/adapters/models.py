@@ -127,7 +127,7 @@ class ResourceGrantModel(Base):
 
     Both parents are enforced foreign keys, ``ON DELETE CASCADE``, so a grant can
     neither be inserted for a membership or server that is gone nor outlive one
-    deleted concurrently (issue #3216): ``(membership_id, user_id, community_id)``
+    deleted concurrently: ``(membership_id, user_id, community_id)``
     references the membership *instance* (a re-added member is a new row, so a
     grant validated against the removed one cannot attach to it), and
     ``(resource_id, community_id)`` references the server *in that community*,
@@ -144,7 +144,7 @@ class ResourceGrantModel(Base):
             "resource_id",
             name="uq_resource_grant_user_resource",
         ),
-        # ``resource_type`` is a CHECK-constrained enum; ``server`` in M1.
+        # ``resource_type`` is a CHECK-constrained enum; ``server`` is the only type.
         CheckConstraint(
             "resource_type IN ('server')", name="ck_resource_grant_resource_type"
         ),

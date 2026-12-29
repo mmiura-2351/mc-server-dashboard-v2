@@ -1,10 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { ApiError, api } from "../api/client.ts";
 import { membersKeys } from "../api/communityQueryKeys.ts";
 import { labelQueryFn } from "../api/labelQuery.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
+import {
+  FieldError,
+  type FormError,
+  fieldErrorProps,
+} from "../components/FieldError.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { SimpleConfirmDialog } from "../components/SimpleConfirmDialog.tsx";
 import { useToast } from "../components/Toast.tsx";
@@ -14,18 +19,21 @@ import {
   type CommunityPermissionCode,
 } from "../permissions/catalog.ts";
 import type { Can } from "../permissions/useCan.ts";
-import { useOnForbidden } from "../permissions/useOnForbidden.ts";
+import {
+  isPermissionCeiling,
+  useOnForbidden,
+  useOnForbiddenRead,
+} from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
+import { useOnItemGone } from "./useOnItemGone.ts";
 
 type GrantResponse = components["schemas"]["GrantResponse"];
 type MemberResponse = components["schemas"]["MemberResponse"];
 type ServerResponse = components["schemas"]["ServerResponse"];
 
-// Grants are per-resource and resource_type is always `server` (WEBUI_SPEC.md
-// 2.2), so the permission picker is restricted to the per-server resource
-// families the API's grantable set (GRANT_PERMISSIONS_BY_RESOURCE_TYPE) allows —
-// server/file/backup/plugin/schedule (#1858). Derived from the typed catalog so
-// the offered codes can never drift from it.
+// A grant's resource_type is always `server` (WEBUI_SPEC.md 2.2), so the picker
+// offers the permission families the API can grant on one
+// (GRANT_PERMISSIONS_BY_RESOURCE_TYPE). The codes come from the typed catalog.
 const GRANTABLE_FAMILIES = [
   "server",
   "file",
@@ -52,9 +60,9 @@ function grantsKey(communityId: string, userId: string) {
 }
 
 // Grants tab (WEBUI_SPEC.md 6.10): list per-server permission grants with a
-// member filter, create a grant (member -> server -> codes), revoke with a
-// typed confirm. List is gated by `grant:read`, create/revoke by `grant:manage`
-// (the API gates them there); 403s route through onForbidden.
+// member filter, create a grant (member -> server -> codes), revoke behind a
+// confirm. List is gated by `grant:read`, create/revoke by `grant:manage`; a
+// create or revoke 403 goes through onForbidden.
 export function CommunityGrantsTab({
   communityId,
   can,
@@ -68,10 +76,10 @@ export function CommunityGrantsTab({
   const [revoking, setRevoking] = useState<GrantResponse | null>(null);
 
   // Members and servers label the grant rows (the grant payload carries only
-  // ids) and feed the create-flow pickers. These are display-only secondary
-  // reads under different gates (`member:read` / `server:read`) than the tab's
-  // `grant:read` primary read, so a 403 degrades to an empty list (raw-id
-  // fallback) via `labelQueryFn` instead of failing the whole tab (#471).
+  // ids) and feed the create-flow pickers. They are read under other gates
+  // (`member:read` / `server:read`) than the tab's `grant:read`, so a 403
+  // degrades to an empty list (raw-id fallback) via `labelQueryFn` instead of
+  // failing the whole tab.
   const members = useQuery({
     queryKey: membersKeys.list(communityId),
     queryFn: labelQueryFn(
@@ -85,10 +93,18 @@ export function CommunityGrantsTab({
       [],
     ),
   });
+  // A member who has left has no option in the filter, so it would show "All
+  // members" over the list of their grants.
+  if (
+    filterUserId !== "" &&
+    members.data?.some((m) => m.user_id === filterUserId) === false
+  ) {
+    setFilterUserId("");
+  }
   const servers = useQuery({
-    // Use a "grants-labels" suffix so a 403→[] fallback is isolated to this
-    // query and does not pollute the shared ["communities", cid, "servers"] key
-    // that DashboardPage and CommunityGroupsTab consume (#791).
+    // A key of its own, so a 403→[] fallback does not land in the shared
+    // ["communities", cid, "servers"] key that DashboardPage and
+    // CommunityGroupsTab read.
     queryKey: ["communities", communityId, "servers", "grants-labels"] as const,
     queryFn: labelQueryFn(
       ({ signal }: { signal: AbortSignal }) =>
@@ -108,8 +124,8 @@ export function CommunityGrantsTab({
       const base = apiPath("/api/communities/{community_id}/grants", {
         community_id: communityId,
       });
-      // `?user_id=` is a schema query param, not part of the path key; append it
-      // to the interpolated path while keeping the path-literal type.
+      // `?user_id=` is a query param, not part of the path key, so append it
+      // and keep the path-literal type.
       const url =
         filterUserId === ""
           ? base
@@ -117,9 +133,11 @@ export function CommunityGrantsTab({
       return api.get(url, { signal });
     },
   });
+  useOnForbiddenRead(grants);
 
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
+  const onItemGone = useOnItemGone(communityId);
   const queryClient = useQueryClient();
 
   const revoke = useMutation({
@@ -139,7 +157,12 @@ export function CommunityGrantsTab({
     },
     onError: (error) => {
       setRevoking(null);
-      if (onForbidden(error)) {
+      if (
+        onForbidden(error) ||
+        onItemGone(error, "communitySettings.grants.gone", [
+          ["communities", communityId, "grants"],
+        ])
+      ) {
         return;
       }
       showToast(t("communitySettings.grants.revokeError"), "error");
@@ -157,9 +180,8 @@ export function CommunityGrantsTab({
   ) {
     return <p className="sub">{t("communitySettings.grants.loading")}</p>;
   }
-  // Error only when there is nothing to show (an initial load failed). A
-  // failed background refetch retains `data`, so the cached list keeps
-  // rendering through transient API blips (#1797).
+  // Error only when there is nothing to show: a failed background refetch keeps
+  // `data`, so the cached list keeps rendering.
   if (
     grantsState.kind === "error" ||
     membersState.kind === "error" ||
@@ -292,11 +314,15 @@ function CreateGrantDialog({
 }) {
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
+  const onItemGone = useOnItemGone(communityId);
   const queryClient = useQueryClient();
   const [userId, setUserId] = useState("");
   const [serverId, setServerId] = useState("");
   const [codes, setCodes] = useState<Set<string>>(new Set());
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<FormError<
+    "member" | "server" | "codes"
+  > | null>(null);
+  const errorId = useId();
 
   const close = () => {
     setUserId("");
@@ -330,10 +356,28 @@ function CreateGrantDialog({
     },
     onError: (err) => {
       if (onForbidden(err)) {
+        if (!isPermissionCeiling(err)) {
+          close();
+        }
+        return;
+      }
+      if (
+        onItemGone(err, "communitySettings.grants.targetGone", [
+          membersKeys.list(communityId),
+          ["communities", communityId, "servers"],
+          ["communities", communityId, "grants"],
+        ])
+      ) {
         close();
         return;
       }
-      setError(t(createErrorMessage(err)));
+      setError({
+        message: t(createErrorMessage(err)),
+        fields:
+          err instanceof ApiError && err.reason === "grant_exists"
+            ? ["member", "server"]
+            : [],
+      });
     },
   });
 
@@ -349,8 +393,16 @@ function CreateGrantDialog({
     });
 
   const submit = () => {
-    if (userId === "" || serverId === "" || codes.size === 0) {
-      setError(t("communitySettings.grants.createIncomplete"));
+    const missing = [
+      ...(userId === "" ? (["member"] as const) : []),
+      ...(serverId === "" ? (["server"] as const) : []),
+      ...(codes.size === 0 ? (["codes"] as const) : []),
+    ];
+    if (missing.length > 0) {
+      setError({
+        message: t("communitySettings.grants.createIncomplete"),
+        fields: missing,
+      });
       return;
     }
     setError(null);
@@ -381,7 +433,12 @@ function CreateGrantDialog({
       <p>{t("communitySettings.grants.createDialogBody")}</p>
       <label className="field">
         {t("communitySettings.grants.memberLabel")}
-        <select value={userId} onChange={(e) => setUserId(e.target.value)}>
+        <select
+          aria-required
+          {...fieldErrorProps(error?.fields.includes("member") && errorId)}
+          value={userId}
+          onChange={(e) => setUserId(e.target.value)}
+        >
           <option value="">
             {t("communitySettings.grants.memberPlaceholder")}
           </option>
@@ -394,7 +451,12 @@ function CreateGrantDialog({
       </label>
       <label className="field">
         {t("communitySettings.grants.serverLabel")}
-        <select value={serverId} onChange={(e) => setServerId(e.target.value)}>
+        <select
+          aria-required
+          {...fieldErrorProps(error?.fields.includes("server") && errorId)}
+          value={serverId}
+          onChange={(e) => setServerId(e.target.value)}
+        >
           <option value="">
             {t("communitySettings.grants.serverPlaceholder")}
           </option>
@@ -411,6 +473,7 @@ function CreateGrantDialog({
           <label className="checkbox" key={code}>
             <input
               type="checkbox"
+              {...fieldErrorProps(error?.fields.includes("codes") && errorId)}
               checked={codes.has(code)}
               onChange={() => toggle(code)}
             />
@@ -418,7 +481,7 @@ function CreateGrantDialog({
           </label>
         ))}
       </fieldset>
-      {error !== null && <span className="field-error">{error}</span>}
+      {error !== null && <FieldError id={errorId}>{error.message}</FieldError>}
     </Modal>
   );
 }

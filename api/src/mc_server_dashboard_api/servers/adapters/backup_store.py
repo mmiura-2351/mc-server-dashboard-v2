@@ -5,34 +5,28 @@ Binds the servers backup seam to the real :class:`Storage` Port (its
 bounded contexts (mirroring ``StorageFileStoreAdapter``); the servers *domain* and
 *application* never construct a storage adapter — the wiring does.
 
-The seam translates the storage value objects (``BackupKey`` wraps the opaque
-archive ref) and the storage errors so no storage type crosses back into the
-servers layer: ``NotFoundError`` -> :class:`BackupNotFoundError`,
-``IntegrityCheckError`` -> :class:`BackupCorruptError`,
-``StorageUnavailableError`` -> :class:`BackupStorageUnavailableError` (#2270),
-and ``ArchiveUnreadableError`` -> :class:`BackupUnreadableError` (#2371), as is
-``ArchiveTooLargeError`` (#3237): an archive past the decompressed-size cap can
-never be restored either, override or not. At create, ``ArchiveTooLargeError``
--> :class:`BackupTooLargeError` instead (#3859): the working set is too large to
-archive, past the decompressed-size cap or the backup entry cap (#3932), and
-nothing was written.
+The seam translates the storage value objects (``BackupKey`` wraps the opaque archive
+ref) and the storage errors: ``NotFoundError`` -> :class:`BackupNotFoundError`,
+``IntegrityCheckError`` -> :class:`BackupCorruptError`, ``StorageUnavailableError`` ->
+:class:`BackupStorageUnavailableError`, and ``ArchiveUnreadableError`` ->
+:class:`BackupUnreadableError`, as is ``ArchiveTooLargeError``: an archive past the
+decompressed-size cap can never be restored either, override or not. At create,
+``ArchiveTooLargeError`` -> :class:`BackupTooLargeError` instead: the working set is too
+large to archive, past the decompressed-size cap or the backup entry cap, and nothing
+was written.
 
-The ``StorageUnavailableError`` translation covers every method that reaches the
-store, so one outage yields one storage type at the seam and one status at the edge
-(503 ``storage_unavailable``, issue #2378). :meth:`open` included: the download
-route now begins the stream before it writes the headers (issue #2415), so the
-locating half of the read can still choose that status. Only an outage that strikes
-once the body is already flowing has no status left to choose, and stays the
-truncated body guarded by the route's byte count (#2318).
+The ``StorageUnavailableError`` translation covers every method that reaches the store
+except :meth:`check_current_health`, which only the operator-run integrity sweep calls,
+so one outage yields one status at the edge (503 ``storage_unavailable``). :meth:`open`
+is included: the download route begins the stream before it writes the headers, so the
+locating half of the read can still choose that status. Only an outage that strikes once
+the body is already flowing has no status left to choose, and stays the truncated body
+guarded by the route's byte count.
 
-Both storage backends produce that typed error, so the same physical fault yields the
-identical wire response whichever backend is wired: the object client translates a
-backend 5xx / transport failure into ``ObjectStoreUnavailableError`` on the read
-operations too, not just the writes (issues #2376, #2378), and the ``FsStorage``
-backend — the M1 default — translates a transient I/O errno into
-``StorageUnavailableError`` at its own backup boundary (issue #2555). Catching the
-shared :class:`StorageUnavailableError` base here is what makes the two paths
-converge on one status.
+Both storage backends raise that typed error: the object client translates a backend 5xx
+or a transport failure, on the reads as well as the writes, and ``FsStorage`` translates
+a transient I/O errno. Catching the shared :class:`StorageUnavailableError` base here is
+what makes the two paths converge on one status.
 """
 
 from __future__ import annotations
@@ -82,8 +76,8 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
     ServerId as StorageServerId,
 )
 
-# What a restore's answer says of a backup whose root server.properties is past
-# the cap (issue #5065), as BackupUnreadableError.refusal.
+# What a restore's answer says of a backup whose root server.properties is past the cap,
+# as BackupUnreadableError.refusal.
 _PROPERTIES_TOO_LARGE = (
     "The backup's server.properties is larger than "
     f"{MAX_SERVER_PROPERTIES_BYTES >> 20} MiB ({MAX_SERVER_PROPERTIES_BYTES} "
@@ -126,23 +120,17 @@ class StorageBackupStoreAdapter(BackupArchiveStore):
         except NotFoundError as exc:
             raise BackupNotFoundError(str(server_id.value)) from exc
         except IntegrityCheckError as exc:
-            # The working set is structurally corrupt: refuse to archive it (#739).
-            # Translate to the servers error so no storage type crosses the seam,
-            # carrying the corrupt-file count for the edge log/audit.
+            # The working set is structurally corrupt: refuse to archive it. Carry the
+            # corrupt-file count for the edge log/audit.
             raise BackupCorruptError(
                 str(server_id.value), corrupt_count=len(exc.report.corrupt)
             ) from exc
         except ArchiveTooLargeError as exc:
-            # The working set's archive would be past the decompressed-size cap
-            # restore and the upload gate hold it to (#3859), or the upload gate's
-            # entry cap (#3932): none was written.
+            # The working set's archive would be past the decompressed-size cap restore
+            # and the upload gate hold it to, or the upload gate's entry cap: none was
+            # written.
             raise BackupTooLargeError(str(server_id.value)) from exc
         except StorageUnavailableError as exc:
-            # The object store surfaced a transport/backend failure during the archive
-            # upload (issue #2270): a botocore ClientError (e.g. the SeaweedFS 500
-            # InternalError on UploadPart) or a connection/timeout, already translated
-            # to a storage type at the object-client boundary. Translate again here so
-            # no storage type crosses the seam back into the servers layer.
             raise BackupStorageUnavailableError(str(server_id.value)) from exc
 
     async def list_archive_refs(
@@ -152,10 +140,8 @@ class StorageBackupStoreAdapter(BackupArchiveStore):
         try:
             keys = await self._storage.list_backups(community, server)
         except StorageUnavailableError as exc:
-            # The delete-server reclaim enumerates archive refs between the pack and
-            # the row delete (issue #2378). Without this the same outage that makes
-            # the pack raise the typed error leaks a raw storage type here, so one
-            # DELETE would surface as 503 or 500 depending on which call lost.
+            # The delete-server reclaim lists the archive refs between the pack and the
+            # row delete, so an outage on either call must reach it as one type.
             raise BackupStorageUnavailableError(str(server_id.value)) from exc
         return [k.value for k in keys]
 
@@ -166,7 +152,7 @@ class StorageBackupStoreAdapter(BackupArchiveStore):
         try:
             entries = await self._storage.list_backup_entries(community, server)
         except StorageUnavailableError as exc:
-            # As list_archive_refs: the reclaim reads the typed error (#4106).
+            # As list_archive_refs: the reclaim reads the typed error.
             raise BackupStorageUnavailableError(str(server_id.value)) from exc
         return [
             StoredArchive(storage_ref=e.key.value, modified_at=e.modified_at)
@@ -185,14 +171,14 @@ class StorageBackupStoreAdapter(BackupArchiveStore):
         try:
             await self._storage.record_kept_backup(community, server, key)
         except StorageUnavailableError as exc:
-            # As the archive deletes DeleteServer makes beside it (issue #4165).
+            # As the archive deletes DeleteServer makes beside it.
             raise BackupStorageUnavailableError(str(server_id.value)) from exc
 
     async def list_stored_servers(self) -> list[StoredServer]:
         try:
             stored = await self._storage.list_stored_servers()
         except StorageUnavailableError as exc:
-            # As list_archives: the reclaim reads the typed error (#4165).
+            # As list_archives: the reclaim reads the typed error.
             raise BackupStorageUnavailableError("the stored servers") from exc
         return [
             StoredServer(
@@ -232,21 +218,19 @@ class StorageBackupStoreAdapter(BackupArchiveStore):
         except NotFoundError as exc:
             raise BackupNotFoundError(storage_ref) from exc
         except IntegrityCheckError as exc:
-            # The extracted backup is structurally corrupt and ``force`` was not
-            # set: Storage refused to publish it (#743). Translate to the servers
-            # error so no storage type crosses the seam, carrying the corrupt count
-            # for the edge log/audit; ``current`` is untouched.
+            # The extracted backup is structurally corrupt and ``force`` was not set:
+            # Storage refused to publish it, and ``current`` is untouched. Carry the
+            # corrupt count for the edge log/audit.
             raise BackupCorruptError(
                 storage_ref, corrupt_count=len(exc.report.corrupt)
             ) from exc
         except (ArchiveUnreadableError, ArchiveTooLargeError) as exc:
-            # The archive's bytes could not be read back while extracting it (issue
-            # #3230): truncated, or damaged gzip / tar framing — or they hold
-            # nothing a restore can stage, an unsafe member or a bomb past the
-            # decompressed-size cap (issue #3237). The same verdict the sweep's
-            # probe reaches, so it crosses the seam as the same error. Of those
-            # causes only a root server.properties past 4 MiB is named to the
-            # user (issue #5065): the platform's own backup can hold one.
+            # The archive's bytes could not be read back while extracting it: truncated,
+            # or damaged gzip / tar framing — or they hold nothing a restore can stage,
+            # an unsafe member or a bomb past the decompressed-size cap. The same
+            # verdict the sweep's probe reaches, so it crosses the seam as the same
+            # error. Of those causes only a root server.properties past 4 MiB is named
+            # to the user: the platform's own backup can hold one.
             raise BackupUnreadableError(
                 storage_ref,
                 why=str(exc),
@@ -260,10 +244,9 @@ class StorageBackupStoreAdapter(BackupArchiveStore):
             RestorePartiallyPublishedError,
             RestorePublicationUnknownError,
         ) as exc:
-            # The backup is live, or may be: the store's restore failed after the
-            # flip, or its flip could not be confirmed (issue #3564). Carry the
-            # corrupt count, and the cause translated like any other restore
-            # failure.
+            # The backup is live, or may be: the store's restore failed after the flip,
+            # or its flip could not be confirmed. Carry the corrupt count, and the cause
+            # translated like any other restore failure.
             cause: Exception = exc.cause
             if isinstance(cause, StorageUnavailableError):
                 cause = BackupStorageUnavailableError(str(server_id.value))
@@ -277,14 +260,10 @@ class StorageBackupStoreAdapter(BackupArchiveStore):
                 storage_ref, cause=cause, corrupt_count=len(exc.report.corrupt)
             ) from exc
         except StorageUnavailableError as exc:
-            # The object store surfaced a transport/backend failure during the restore
-            # (issue #2273): already translated to a storage type at the object-client
-            # boundary. Translate again here so no storage type crosses the seam back
-            # into the servers layer, mirroring create_from_current.
             raise BackupStorageUnavailableError(str(server_id.value)) from exc
-        # A forced restore can publish a corrupt working set; return the corrupt
-        # region count (0 when healthy) so the use case can quarantine + audit the
-        # forced corrupt restore (#743).
+        # A forced restore can publish a corrupt working set; return the corrupt region
+        # count (0 when healthy) so the use case can quarantine + audit the forced
+        # corrupt restore.
         return len(report.corrupt)
 
     async def check_backup_health(
@@ -298,19 +277,17 @@ class StorageBackupStoreAdapter(BackupArchiveStore):
         except NotFoundError as exc:
             raise BackupNotFoundError(storage_ref) from exc
         except (ArchiveUnreadableError, ArchiveTooLargeError) as exc:
-            # The object backend's readability probe could not stream the stored
-            # archive back in full (issue #2371) — a verdict about the archive's
-            # BYTES, which has no ``WorkingSetReport`` to report a corrupt count
-            # from. Translate to its own servers error so the sweep can quarantine
-            # it and say why, without a storage type crossing the seam. An archive
-            # past the decompressed-size cap is the same verdict (issue #3237): no
-            # restore can extract it, so the sweep records it and moves on.
+            # The stored archive could not be read back in full — a verdict about the
+            # archive's BYTES, which has no ``WorkingSetReport`` to report a corrupt
+            # count from. Its own servers error, so that the sweep can record the backup
+            # unreadable and say why. An archive past the decompressed-size cap is the
+            # same verdict: no restore can extract it.
             raise BackupUnreadableError(storage_ref, why=str(exc)) from exc
         except StorageUnavailableError as exc:
             # The probe reads every archive byte, so a backend outage lands here
-            # readily (issue #2371). It is NOT a verdict about the archive: keeping
-            # it a distinct servers error is what stops the sweep from quarantining
-            # every backup in the deployment over one bad minute.
+            # readily. It is NOT a verdict about the archive: keeping it a distinct
+            # servers error is what stops the sweep from marking every backup in the
+            # deployment unreadable over one bad minute.
             raise BackupStorageUnavailableError(storage_ref) from exc
         return len(report.corrupt)
 
@@ -326,10 +303,9 @@ class StorageBackupStoreAdapter(BackupArchiveStore):
             # but never started/published).
             return SnapshotScan.NOT_PUBLISHED
         if report is None:
-            # The backend walked nothing (issue #2377): it has no local working set
-            # to examine (the #926 limitation), so there is no corrupt count to
-            # report — not a count of zero, which the sweep would read as a real
-            # clean verdict.
+            # The backend walked nothing: it has no local working set to examine, so
+            # there is no corrupt count to report — not a count of zero, which the sweep
+            # would read as a real clean verdict.
             return SnapshotScan.NOT_EXAMINED
         return len(report.corrupt)
 
@@ -342,9 +318,8 @@ class StorageBackupStoreAdapter(BackupArchiveStore):
         try:
             await self._storage.delete_backup(community, server, BackupKey(storage_ref))
         except StorageUnavailableError as exc:
-            # A store outage is not the idempotent missing-archive case: the archive
-            # may still be there. Translate at the seam (issue #2378) so the edge
-            # reports the same transient 503 it reports for every other backup write.
+            # A store outage is not the idempotent missing-archive case: the archive may
+            # still be there.
             raise BackupStorageUnavailableError(str(server_id.value)) from exc
 
     async def prune_to_final_snapshot(
@@ -355,17 +330,13 @@ class StorageBackupStoreAdapter(BackupArchiveStore):
         fence: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         community, server = _scope(community_id, server_id)
-        # The DeleteServer reclaim path (issue #777): Storage packs ``current/`` into
-        # a retained final tar.gz and drops the working-set tree, fail-closed on a
-        # pack failure. No NotFoundError translation: an unpublished snapshot is a
-        # no-op on Storage, not an error.
+        # The DeleteServer reclaim path: Storage packs ``current/`` into a retained
+        # final tar.gz and drops the working-set tree, fail-closed on a pack failure. No
+        # NotFoundError translation: an unpublished snapshot is a no-op on Storage, not
+        # an error.
         try:
             await self._storage.prune_to_final_snapshot(community, server, fence=fence)
         except StorageUnavailableError as exc:
-            # The pack drives object-store writes (upload_multipart / delete_object): a
-            # transport/backend failure surfaces as a storage type (issue #2273).
-            # Translate at the seam so no storage type crosses back into the servers
-            # layer, mirroring create_from_current.
             raise BackupStorageUnavailableError(str(server_id.value)) from exc
 
     def open(
@@ -378,8 +349,8 @@ class StorageBackupStoreAdapter(BackupArchiveStore):
     ) -> AsyncIterator[bytes]:
         community, server = _scope(community_id, server_id)
         # open_backup raises NotFoundError on the stream's first iteration — both
-        # backends locate the archive as they open it (issue #2341) — so the
-        # translation into the servers error wraps the iteration, not the call.
+        # backends locate the archive as they open it — so the translation into the
+        # servers error wraps the iteration, not the call.
         return self._open(community, server, BackupKey(storage_ref), byte_range)
 
     async def _open(
@@ -389,9 +360,9 @@ class StorageBackupStoreAdapter(BackupArchiveStore):
         key: BackupKey,
         byte_range: tuple[int, int] | None,
     ) -> AsyncIterator[bytes]:
-        # ``async for`` does not forward a close to the stream it drives, so the
-        # Storage stream, and the client or descriptor it holds, is closed here
-        # on every way out, a close of this one included (issue #3318).
+        # ``async for`` does not forward a close to the stream it drives, so the Storage
+        # stream, and the client or descriptor it holds, is closed here on every way
+        # out, a close of this one included.
         stream: AsyncIterator[bytes] | None = None
         try:
             stream = self._storage.open_backup(
@@ -402,12 +373,10 @@ class StorageBackupStoreAdapter(BackupArchiveStore):
         except NotFoundError as exc:
             raise BackupNotFoundError(key.value) from exc
         except StorageUnavailableError as exc:
-            # A store outage on the locating half of the read reaches the route
-            # before any byte is on the wire (issue #2415), so it must arrive as
-            # the servers type the route answers 503 for rather than as a storage
-            # type crossing the seam. An outage that strikes mid-body translates
-            # the same way and still aborts the response — the status is committed
-            # by then (issue #2318).
+            # A store outage on the locating half of the read reaches the route before
+            # any byte is on the wire, so the route can answer 503. An outage that
+            # strikes mid-body translates the same way and still aborts the response —
+            # the status is committed by then.
             raise BackupStorageUnavailableError(str(server.value)) from exc
         finally:
             if stream is not None:
@@ -427,10 +396,6 @@ class StorageBackupStoreAdapter(BackupArchiveStore):
                 community, server, stream, key=BackupKey(storage_ref)
             )
         except StorageUnavailableError as exc:
-            # put_backup drives an object-store upload_multipart: a transport/backend
-            # failure surfaces as a storage type (issue #2273). Translate at the seam
-            # so no storage type crosses back into the servers layer, mirroring
-            # create_from_current.
             raise BackupStorageUnavailableError(str(server_id.value)) from exc
 
     async def size(
@@ -444,7 +409,6 @@ class StorageBackupStoreAdapter(BackupArchiveStore):
         except NotFoundError as exc:
             raise BackupNotFoundError(storage_ref) from exc
         except StorageUnavailableError as exc:
-            # The size probe backs the download route's declared Content-Length and
-            # runs before any byte is on the wire (issue #2378), so translating here
-            # is what lets that route answer 503 instead of a generic 500.
+            # The size probe backs the download route's declared Content-Length and runs
+            # before any byte is on the wire, so the route can answer 503.
             raise BackupStorageUnavailableError(str(server_id.value)) from exc

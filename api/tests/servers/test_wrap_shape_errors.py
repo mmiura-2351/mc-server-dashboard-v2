@@ -1,8 +1,7 @@
-"""Tests for :func:`wrap_shape_errors` context manager (issue #2159).
+"""Tests for the :func:`wrap_shape_errors` context manager.
 
-Verifies that the shared context manager correctly wraps parse-level
-exceptions into :class:`CatalogUpstreamFailedError` and passes through
-exceptions that should not be caught.
+It wraps parse-level exceptions into :class:`CatalogUpstreamFailedError` and passes
+other exceptions through.
 """
 
 from __future__ import annotations

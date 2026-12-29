@@ -148,7 +148,7 @@ boundaries) and Section 2 (the layering). A pointer map:
 | `api/tests/` | pytest tests. | [`TESTING.md`](TESTING.md) |
 | `worker/cmd/worker/` | Worker edge / wiring: the process entry point. | [`ARCHITECTURE.md`](../app/ARCHITECTURE.md) Section 2.1 |
 | `worker/internal/domain/` | Pure core: entities, value objects, Ports. | quadrant: `domain` |
-| `worker/internal/application/` | Use cases, depending only on `domain`. | quadrant: `application` |
+| `worker/internal/application/` | Use cases, depending on no layer but `domain`, and on the shared helpers `internal/nofollow` and `internal/javaproperties`. | quadrant: `application` |
 | `worker/internal/adapters/` | Concrete Port implementations (drivers, clients). | quadrant: `adapters` |
 | `worker/internal/controlplane/` | Generated control-plane stubs (do not edit). | Section 6 below |
 | `relay/` | The Go game-ingress relay (hostname routing, Worker dial-back tunnel). | [`RELAY.md`](../app/RELAY.md) |
@@ -167,33 +167,55 @@ Dependencies always point inward to `domain`:
 edge  →  application  →  domain  ←  adapters
 ```
 
-`domain` depends on nothing else in the project; `application` depends only on
-`domain`; `adapters` depend on `domain` (for the Port interfaces they implement)
-and on external libraries; the edge wires concrete adapters to Ports in one
-place. The full rationale is in
-[`../app/ARCHITECTURE.md`](../app/ARCHITECTURE.md) Section 2.2.
+`domain` depends on no other layer; `application` depends on no layer but
+`domain`; `adapters` depend on `domain` (for the Port interfaces they
+implement) and on external libraries; the edge wires concrete adapters to Ports
+in one place. Each service also has shared helpers outside the layers. In
+`worker/` they are `internal/nofollow` and `internal/javaproperties`, which
+`application` and `adapters` import and `domain` does not. In `api/` they are
+the root-level modules `archive_member`, `gc_pass`, `member_name`,
+`name_characters` and `rfc3339`, which `domain` and `application` import. The
+full rationale is in [`../app/ARCHITECTURE.md`](../app/ARCHITECTURE.md)
+Section 2.2.
 
-On the `api/` (Python) side these rules are mechanically enforced by
-[import-linter](https://import-linter.readthedocs.io/), configured in
-`api/pyproject.toml`. Run it via the root gate or directly:
+On the `api/` (Python) side,
+[import-linter](https://import-linter.readthedocs.io/) checks part of these
+rules. It is configured in `api/pyproject.toml`. Run it via the root gate or
+directly:
 
 ```sh
 make lint                  # runs import-linter as part of api-lint
 cd api && uv run lint-imports   # just the import contracts
 ```
 
-Each bounded context carries its own contracts — a layered contract
-(`domain ← application ← api`) plus forbidden-import contracts that keep
-`adapters` out of `domain` / `application` and keep contexts independent of
-each other; a new context adds its own.
+Each bounded context with a `domain` and an `application` carries its own
+contracts — a layered contract (`domain ← application ← api`) plus
+forbidden-import contracts that keep `adapters` out of `domain` /
+`application` and keep that `domain` and `application` from importing another
+context; a new context adds its own. The `api` and `adapters` packages may
+import another context. The servers contract leaves out `audit`, so the
+servers `application` imports the audit `domain`. `storage` has no `application` and no layered
+contract: its contracts keep its `adapters` and the other contexts out of its
+`domain` and `integrity`, and no contract covers imports between those two.
+`dataplane` has only an `api` package and no contract. One more contract keeps
+every context's `domain` and `application`, and storage's `integrity`, from
+importing a root-level module other than the five shared helpers. No contract
+limits `domain` to the standard library: only named packages are banned, such
+as `grpc` and `mcsd` in fleet and `httpx2` in servers and versions.
 
 On the Go side (`worker/` and `relay/`) the same direction is enforced by
 golangci-lint's `depguard` linter, configured per module in
 `worker/.golangci.yml` and `relay/.golangci.yml` and run by `make worker-lint` /
 `make relay-lint` (both part of `make lint`). One rule per layer covers that
-layer's non-test files. An existing violation that is not yet behind a Port is
-a narrowly scoped exception rule naming the exact files, with a comment saying
-what has to move for it to go.
+layer's non-test files. In `worker/`, the `domain` rule allows only the standard
+library and other `domain` packages, so `domain` cannot import a shared helper.
+The `application` rule denies `internal/adapters` and the generated stubs in
+`internal/controlplane`, and nothing else: no rule limits `application` to
+`domain` and the shared helpers. The `adapters` rule denies
+`internal/application`. The edge, `cmd/`, has no rule of its own. One more rule
+denies `internal/testsupport` to every non-test file outside it. An existing
+violation that is not yet behind a Port is a narrowly scoped exception rule
+naming the exact files, with a comment saying what has to move for it to go.
 
 ## 6. Proto regeneration
 

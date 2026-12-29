@@ -52,7 +52,7 @@ async def test_lists_only_release_versions() -> None:
 
 @pytest.mark.asyncio
 async def test_lists_no_release_older_than_the_first_server_download() -> None:
-    """Mojang publishes no server JAR before 1.2.5 (issue #4747)."""
+    """Mojang publishes no server JAR before 1.2.5."""
     releases = ("1.3.1", "1.2.5", "1.2.4", "1.2.3", "1.2.2", "1.2.1", "1.1", "1.0")
     manifest = {
         "versions": [
@@ -81,7 +81,7 @@ async def test_resolve_raises_when_server_url_or_sha1_is_not_a_string(
     field: str, value: object
 ) -> None:
     """A url or hash that is not a non-empty string is a malformed answer: it is
-    refused, not turned into the string ``None`` (#4992)."""
+    refused, not turned into the string ``None``."""
     server = {**_DETAIL["downloads"]["server"], field: value}
     detail = {"downloads": {"server": server}}
     fetcher = FakeJsonFetcher({_MANIFEST_URL: _MANIFEST, _VERSION_URL: detail})
@@ -99,7 +99,7 @@ async def test_resolve_unknown_version_raises() -> None:
 
 @pytest.mark.asyncio
 async def test_resolve_raises_unknown_when_detail_404s() -> None:
-    """The manifest lists the version, but its detail URL answers 404 (#4668)."""
+    """The manifest lists the version, but its detail URL answers 404."""
     fetcher = FakeJsonFetcher({_MANIFEST_URL: _MANIFEST}, not_found_urls={_VERSION_URL})
     catalog = VanillaCatalog(fetcher=fetcher)
     with pytest.raises(UnknownVersionError) as excinfo:

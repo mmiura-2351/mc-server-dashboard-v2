@@ -1,23 +1,23 @@
-"""A server delete cannot prune between a restore's copy and its flip (issue #3904).
+"""A server delete cannot prune between a restore's copy and its flip.
 
-A restore fills its new snapshot without the per-server storage lock, then takes
-that lock to flip onto it. The object adapter copies the staged backup into a
-fresh ``snapshots/<id>/`` prefix and flips with no re-check. The fs adapter
-extracts it into ``incoming/`` and moves and flips it under the lock.
-``DeleteServer``'s prune deletes ``snapshots/`` and ``incoming/``, so on the
-object backend a prune landing in that window would leave the flip pointing at
-an emptied prefix. What keeps it out is the caller: ``RestoreBackup`` and
-``DeleteServer`` hold the per-server lifecycle lock across their whole storage
-call, so a delete arriving in the window is refused as busy and prunes nothing.
+A restore fills its new snapshot without the per-server storage lock, then takes that
+lock to flip onto it. The object adapter copies the staged backup into a fresh
+``snapshots/<id>/`` prefix and flips with no generation re-check. The fs adapter
+extracts it into ``incoming/`` and moves and flips it under the lock. ``DeleteServer``'s
+prune deletes ``snapshots/`` and ``incoming/``, so on the object backend a prune landing
+in that window would leave the flip pointing at an emptied prefix. What keeps it out is
+the caller: ``RestoreBackup`` and ``DeleteServer`` hold the per-server lifecycle lock
+across their whole storage call, so a delete arriving in the window is refused as busy
+and prunes nothing.
 
 Each test holds the restore at the end of its lock-free work, runs a delete
 against the real PostgreSQL advisory lock with a short acquire budget, then lets
 the restore flip. No test sleeps.
 
-The lock lives on a database session, and when that session ends the database
-releases it without telling the holder (issue #3927). The last tests end the
-holder's session mid-operation with ``pg_terminate_backend``, let the other
-operation take the lock and run, and pin that the holder then writes nothing.
+The lock lives on a database session, and when that session ends the database releases
+it without telling the holder. The last tests end the holder's session mid-operation
+with ``pg_terminate_backend``, let the other operation take the lock and run, and pin
+that the holder then writes nothing.
 
 DB-gated: skipped unless ``MCD_TEST_DATABASE_URL`` is set.
 """
@@ -341,7 +341,7 @@ def _delete(case: _Case, lock: PgLifecycleLock) -> DeleteServer:
     )
 
 
-# 20 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 20 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(20 * 10 + 30)
 @pytest.mark.parametrize(
     "make_storage", [_fs_storage, _object_storage], ids=["fs", "object"]
@@ -384,7 +384,7 @@ async def _server_row(case: _Case) -> Server | None:
         return await uow.servers.get_by_id(case.server.id)
 
 
-# 20 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 20 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(20 * 10 + 30)
 @pytest.mark.parametrize(
     "make_storage", [_fs_storage, _object_storage], ids=["fs", "object"]
@@ -427,7 +427,7 @@ async def test_a_restore_whose_lock_session_ended_mid_copy_publishes_nothing(
     assert await _server_row(case) is None
 
 
-# 20 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 22 fsyncs on the fs backend. The budget is 20 at 10 s each plus 30 s.
 @pytest.mark.timeout(20 * 10 + 30)
 @pytest.mark.parametrize(
     "make_storage", [_fs_storage, _object_storage], ids=["fs", "object"]

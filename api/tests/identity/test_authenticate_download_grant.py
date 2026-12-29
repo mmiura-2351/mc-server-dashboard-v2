@@ -1,4 +1,4 @@
-"""Unit tests for the AuthenticateDownloadGrant use case (issues #2313, #2373)."""
+"""Unit tests for the AuthenticateDownloadGrant use case."""
 
 from __future__ import annotations
 
@@ -59,9 +59,8 @@ async def test_grant_for_missing_user_is_rejected() -> None:
 
 
 async def test_grant_for_deactivated_user_is_rejected() -> None:
-    # A grant outlives its issuance only as long as its subject stays usable: a
-    # deactivation between mint and redemption invalidates it, same as #278 does
-    # for an outstanding access token.
+    # A deactivation between mint and redemption invalidates the grant, as it does
+    # an outstanding access token.
     user = make_user(active=False)
     uow = FakeUnitOfWork()
     uow.users.seed(user)
@@ -69,9 +68,6 @@ async def test_grant_for_deactivated_user_is_rejected() -> None:
         await _auth(uow)(
             grant=f"grant::{_RESOURCE}::{user.id.value}", resource=_RESOURCE
         )
-
-
-# --- the cookie transport (issue #2373) ------------------------------------
 
 
 async def test_valid_cookie_returns_user() -> None:

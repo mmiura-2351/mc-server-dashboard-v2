@@ -14,7 +14,7 @@ import (
 )
 
 // The edits a launch carries are the player-group files the API regenerated
-// for a change made while the server ran (issue #3271). These tests pin where
+// for a change made while the server ran. These tests pin where
 // the Worker writes them: after a restart's stop, before the process starts,
 // and never as a launch that goes ahead on the files they were to replace.
 
@@ -165,8 +165,8 @@ func TestRestartWhoseEditFailsLeavesTheServerStopped(t *testing.T) {
 }
 
 // The edits are written past the working-set guard, so a start over a working
-// set the Worker does not hold is refused as before and the edits do not make a
-// working dir for it: the API's replay hydrates first (issue #2499).
+// set the Worker does not hold is still refused, and the edits do not make a
+// working dir for it.
 func TestStartEditsDoNotMakeAnAbsentWorkingSet(t *testing.T) {
 	d := &opsProbeDriver{}
 	m := newManager(t, d, nil)

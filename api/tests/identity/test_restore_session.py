@@ -1,12 +1,8 @@
 """Unit tests for the RestoreSession use case (non-rotating session restore).
 
-The bootstrap path validates a refresh cookie into an access token *without*
-rotating the refresh token (issue #512). An active token yields an access token
-and leaves the family untouched (no DB write, no revoke); an unknown / expired /
-revoked token is rejected with :class:`InvalidRefreshTokenError`. Crucially,
-re-presenting a *rotated* predecessor does NOT trigger reuse detection here — a
-restore never rotates, so it can never create a torn-rotation race, and so it
-must never revoke the family the way :class:`RefreshSession` does.
+Re-presenting a *rotated* predecessor must not trigger reuse detection here: restore
+never rotates, so it must never revoke the family the way :class:`RefreshSession`
+does.
 """
 
 from __future__ import annotations
@@ -73,7 +69,7 @@ async def test_active_token_yields_access_token_without_rotation() -> None:
 
     assert result.access_token == f"access::{_USER.value}"
     # The session's user id rides the result so the route can attribute the
-    # auth:session_restore SUCCESS audit row (issue #530).
+    # auth:session_restore SUCCESS audit row.
     assert result.user_id == _USER.value
     # No new refresh row was minted (the only row is the one we seeded).
     assert set(uow.refresh_tokens.by_hash) == {seeded_hash}
@@ -99,10 +95,8 @@ async def test_expired_token_is_rejected() -> None:
 
 
 async def test_rotated_predecessor_is_rejected_without_family_revoke() -> None:
-    # A rotated (already-revoked) predecessor re-presented to the restore path is
-    # simply rejected. Unlike RefreshSession it does NOT trigger reuse detection:
-    # restore never rotates, so repeated restore calls cannot be a torn rotation,
-    # and must not nuke the family (issue #512). The sibling stays usable.
+    # A rotated predecessor is simply rejected. Unlike RefreshSession, restore does
+    # NOT trigger reuse detection, so the sibling stays usable.
     uow = FakeUnitOfWork()
     reused_hash = _seed_token(
         uow, secret="old-secret", revoked_at=_NOW - dt.timedelta(seconds=5)
@@ -123,9 +117,8 @@ async def test_rotated_predecessor_is_rejected_without_family_revoke() -> None:
 
 
 async def test_family_revoked_token_is_rejected_without_re_revoke() -> None:
-    # A family-revoked token (theft response) re-presented to restore is rejected
-    # with the plain invalid-token error and no further family action — restore
-    # has no reuse-detection responsibility.
+    # A family-revoked token is rejected with the plain invalid-token error and no
+    # further family action.
     uow = FakeUnitOfWork()
     revoked_hash = _seed_token(
         uow,
@@ -145,9 +138,8 @@ async def test_family_revoked_token_is_rejected_without_re_revoke() -> None:
 
 
 async def test_repeated_restore_is_idempotent() -> None:
-    # The bootstrap race class that motivated this endpoint: many rapid page
-    # reloads each restore against the same live cookie. Every call yields a token
-    # and never mutates the family.
+    # Rapid page reloads each restore against the same live cookie. Every call
+    # yields a token and never mutates the family.
     uow = FakeUnitOfWork()
     seeded_hash = _seed_token(uow, secret="live-secret")
     clock = FakeClock(_NOW)

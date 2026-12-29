@@ -1,4 +1,4 @@
-"""The servers-side store-capacity seam (STORAGE.md Section 7.5, issue #4151).
+"""The servers-side store-capacity seam (STORAGE.md Section 7.5).
 
 How full the store's filesystem is, as last measured, and what level that is.
 The servers domain may not import the storage context (import-linter contract),
@@ -17,8 +17,8 @@ from dataclasses import dataclass
 # The host check in DEPLOYMENT.md Section 5 uses the same 15%, and both sit above
 # SeaweedFS's 5% ``-volume.minFreeSpace``.
 WARN_BELOW_PERCENT = 15
-# Free space below which the level is ``low`` and a scheduled backup is skipped
-# (issue #4151): between the warning and SeaweedFS's 5%.
+# Free space below which the level is ``low`` and a scheduled backup is skipped:
+# between the warning and SeaweedFS's 5%.
 REFUSE_BELOW_PERCENT = 10
 
 

@@ -1,10 +1,10 @@
-"""A refusal names the caller's path escaped, on both backends (issue #3957).
+"""A refusal names the caller's path escaped, on both backends.
 
 A path comes from the user, and a refusal's message reaches a traceback if the
 error ever escapes unhandled. ``RelPath`` keeps C0 and DEL out, but not a C1
 character such as NEL (U+0085), which some readers take as a line break. So
 every not-found message, and the write-onto-a-directory refusal, names the path
-``repr``'d, as the object client names its keys (issue #3922).
+``repr``'d, as the object client names its keys.
 """
 
 from __future__ import annotations

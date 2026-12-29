@@ -1,43 +1,41 @@
 """PostgreSQL advisory-lock implementation of the ``LifecycleLock`` Port.
 
-Holds a *session-level* ``pg_advisory_lock`` on a dedicated connection for the
-whole gated operation (issue #827). A session-level advisory lock — unlike
-``pg_advisory_xact_lock`` or ``SELECT ... FOR UPDATE`` — is held until explicitly
-released, so it spans the MULTIPLE transactions an at-rest-gated use case runs
-(the at-rest check, the seconds-to-minutes Storage mutation, and the final
-commit). The dedicated connection is what makes that possible: the use case's own
-``UnitOfWork`` opens a fresh session per ``async with`` and would drop a
-session-lock when that session closes between transactions, so the lock lives on
-its own connection that stays open for the operation's duration.
+Holds a *session-level* ``pg_advisory_lock`` on a dedicated connection for the whole
+gated operation. A session-level advisory lock — unlike ``pg_advisory_xact_lock`` or
+``SELECT ... FOR UPDATE`` — is held until explicitly released, so it spans the MULTIPLE
+transactions an at-rest-gated use case runs (the at-rest check, the seconds-to-minutes
+Storage mutation, and the final commit). The dedicated connection is what makes that
+possible: the use case's own ``UnitOfWork`` opens a fresh session per ``async with`` and
+would drop a session-lock when that session closes between transactions, so the lock
+lives on its own connection that stays open for the operation's duration.
 
-The lock is keyed on the server UUID, so it serializes operations on one server
-across every API worker process (a DB-level lock, not an in-process asyncio one),
-while leaving different servers fully concurrent. ``StartServer`` takes the same
-lock for its desired-state flip, so a held lock blocks a start for the gated
-operation's duration.
+The lock is keyed on the server UUID, so it serializes operations on one server across
+every process on the database, the API and the operator commands that take it (a
+DB-level lock, not an in-process asyncio one), while leaving different servers fully
+concurrent. ``StartServer`` takes the same lock for its desired-state flip, so a held
+lock blocks a start for the gated operation's duration.
 
-Acquisition is *bounded* (issue #876): a waiter polls ``pg_try_advisory_lock`` for
-a short budget rather than parking on the blocking ``pg_advisory_lock`` (which
-would pin this dedicated pool connection until the holder finishes), and raises
-:class:`~...domain.errors.ServerBusyError` (a 409 the caller retries) once the
-budget is spent. The acquiring connection runs in AUTOCOMMIT so it never sits
-idle-in-transaction; a session-level advisory lock is connection-scoped, not
-transaction-scoped, so committing does not drop it.
+Acquisition is *bounded*: a waiter polls ``pg_try_advisory_lock`` for a short budget
+rather than parking on the blocking ``pg_advisory_lock`` (which would pin this dedicated
+pool connection until the holder finishes), and raises
+:class:`~...domain.errors.ServerBusyError` (a 409 the caller retries) once the budget is
+spent. The acquiring connection runs in AUTOCOMMIT so it never sits idle-in-transaction;
+a session-level advisory lock is connection-scoped, not transaction-scoped, so
+committing does not drop it.
 
-A held lock can be lost (issue #3927). PostgreSQL releases a session lock when
-the session ends -- a dropped connection, a server restart, a terminated backend
--- and nothing tells the holder, so another operation on the same server can take
-the lock while the first still runs. :meth:`_PgHeldLifecycleLock.ensure_held` is
-the holder's check: it asks ``pg_locks``, on the lock's own connection, whether
-this session still holds the key. A connection that fails, a check that does not
-answer within a few seconds, or an answer of no all mean the lock is lost, and
-raise :class:`~...domain.errors.LifecycleLockLostError`. Asking whether the
-session holds the key, rather than whether the connection answers, also catches a
-live session that stopped holding it. The use cases call it immediately before
-each write, or run of writes, that relies on the exclusion. A loss from a check
-until the writes it guards are done still goes unnoticed: closing that window
-would take fencing tokens that neither the database writes nor the storage
-backends check.
+A held lock can be lost. PostgreSQL releases a session lock when the session ends -- a
+dropped connection, a server restart, a terminated backend -- and nothing tells the
+holder, so another operation on the same server can take the lock while the first still
+runs. :meth:`_PgHeldLifecycleLock.ensure_held` is the holder's check: it asks
+``pg_locks``, on the lock's own connection, whether this session still holds the key. A
+connection that fails, a check that does not answer within a few seconds, or an answer
+of no all mean the lock is lost, and raise
+:class:`~...domain.errors.LifecycleLockLostError`. Asking whether the session holds the
+key, rather than whether the connection answers, also catches a live session that
+stopped holding it. The use cases call it immediately before each write, or run of
+writes, that relies on the exclusion. A loss from a check until the writes it guards are
+done still goes unnoticed: closing that window would take fencing tokens that neither
+the database writes nor the storage backends check.
 
 A loss that only the release finds is logged and never raised. A body that
 finished made every write it made after a check that passed, so it answers as
@@ -78,34 +76,31 @@ _LOG = logging.getLogger(__name__)
 # cannot collide with an advisory lock any other subsystem takes on a bare id.
 _LOCK_NAMESPACE = "server-lifecycle"
 
-# Bounded-acquire budget (issue #876). A waiter polls ``pg_try_advisory_lock`` (a
-# non-blocking attempt) on this cadence up to this total budget rather than calling
-# the blocking ``pg_advisory_lock``. ``pg_advisory_lock`` would park the backend —
-# and pin this dedicated pool connection — for the holder's whole operation
-# (seconds to minutes), so a few contending waiters can exhaust the pool and starve
-# every other request. ``lock_timeout`` does not bound advisory-lock functions (it
-# governs table/row/object locks; the advisory functions are documented separately
-# and are not covered), so the bound is enforced here with an explicit poll loop.
-# The budget is short on purpose: contention means another lifecycle op is in
-# flight, which is a transient 409 the caller retries, not something to wait minutes
-# for behind a pinned pool slot.
+# Bounded-acquire budget. A waiter polls ``pg_try_advisory_lock`` (a non-blocking
+# attempt) on this cadence up to this total budget rather than calling the blocking
+# ``pg_advisory_lock``. ``pg_advisory_lock`` would park the backend — and pin this
+# dedicated pool connection — for the holder's whole operation (seconds to minutes), so
+# a few contending waiters can exhaust the pool and starve every other request.
+# ``lock_timeout`` does not bound advisory-lock functions (it governs table/row/object
+# locks; the advisory functions are documented separately and are not covered), so the
+# bound is enforced here with an explicit poll loop. The budget is short on purpose:
+# contention means another lifecycle op is in flight, which is a transient 409 the
+# caller retries, not something to wait minutes for behind a pinned pool slot.
 _ACQUIRE_BUDGET_SECONDS = 5.0
 _ACQUIRE_POLL_SECONDS = 0.1
 
-# How long a held-lock check may wait for its answer (issue #3927). The check is one
-# catalog read on an open connection; a connection that does not answer it in time
-# counts as lost, because the storage fences await this check under the per-server
-# storage lock, and a check left hanging on a dead peer would hold that lock with
-# it. The worst case is longer: closing a connection that stopped answering adds
-# the driver's graceful close, up to 2 s, so the storage lock can be held for about
-# 7 s.
+# How long a held-lock check may wait for its answer. The check is one catalog read on
+# an open connection; a connection that does not answer it in time counts as lost,
+# because the storage fences await this check under the per-server storage lock, and a
+# check left hanging on a dead peer would hold that lock with it. The worst case is
+# longer: closing a connection that stopped answering adds the driver's graceful close,
+# up to 2 s, so the storage lock can be held for about 7 s.
 _CHECK_TIMEOUT_SECONDS = 5.0
 
-# How long the release may wait for its unlock (issue #3948). The unlock is one
-# statement on an open connection too, and the end of the operation waits for it.
-# A connection that dropped silently would otherwise hold that end until TCP gives
-# up. Giving up loses nothing: the release then closes the connection, which ends
-# the session and the lock with it.
+# How long the release may wait for its unlock. The unlock is one statement on an open
+# connection too, and the end of the operation waits for it. A connection that dropped
+# silently would otherwise hold that end until TCP gives up. Giving up loses nothing:
+# the release then closes the connection, which ends the session and the lock with it.
 _RELEASE_TIMEOUT_SECONDS = 5.0
 
 # Whether THIS session holds the session-level advisory lock on ``key``. A bigint
@@ -177,12 +172,12 @@ class _PgHeldLifecycleLock(HeldLifecycleLock):
                     text("SELECT pg_advisory_unlock(:key)"), {"key": self._key}
                 )
         except BaseException as exc:
-            # A dead connection fails and a hung one times out (issue #3948).
-            # The connection is unusable, so it is closed, which ends the lock if
-            # the session still held it. A cancellation of the release goes on as
-            # itself; any other failure is logged and not raised (issue #3927).
-            # A body that finished made every write after a check that passed,
-            # so it answers as finished; one that raised keeps its own error.
+            # A dead connection fails and a hung one times out. The connection is
+            # unusable, so it is closed, which ends the lock if the session still held
+            # it. A cancellation of the release goes on as itself; any other failure is
+            # logged and not raised. A body that finished made every write after a check
+            # that passed, so it answers as finished; one that raised keeps its own
+            # error.
             await self._lose()
             if not isinstance(exc, Exception):
                 raise
@@ -229,15 +224,15 @@ class PgLifecycleLock(LifecycleLock):
         #
         # AUTOCOMMIT: without it SQLAlchemy autobegins a transaction on the first
         # execute and never commits it, so this dedicated connection sits
-        # idle-in-transaction for the whole (seconds-to-minutes) gated op. A
-        # deployment with idle_in_transaction_session_timeout then kills the backend
-        # mid-op and the advisory lock silently drops (issue #876). AUTOCOMMIT is
-        # safe here precisely because a SESSION-level advisory lock is tied to the
-        # connection, not the transaction: per the PG docs, "an advisory lock is held
-        # until explicitly released or the session ends" and "session-level advisory
-        # lock requests do not honor transaction semantics", so committing the
-        # acquiring statement does NOT release the lock — it lives until our explicit
-        # pg_advisory_unlock or the connection closing.
+        # idle-in-transaction for the whole (seconds-to-minutes) gated op. A deployment
+        # with idle_in_transaction_session_timeout then kills the backend mid-op and the
+        # advisory lock silently drops. AUTOCOMMIT is safe here precisely because a
+        # SESSION-level advisory lock is tied to the connection, not the transaction:
+        # per the PG docs, "an advisory lock is held until explicitly released or the
+        # session ends" and "session-level advisory lock requests do not honor
+        # transaction semantics", so committing the acquiring statement does NOT release
+        # the lock — it lives until our explicit pg_advisory_unlock or the connection
+        # closing.
         async with self._engine.connect() as conn:
             conn = await conn.execution_options(isolation_level="AUTOCOMMIT")
             await self._acquire(conn, key, server_id)
@@ -249,10 +244,10 @@ class PgLifecycleLock(LifecycleLock):
 
     @staticmethod
     async def _acquire(conn: AsyncConnection, key: int, server_id: ServerId) -> None:
-        # Bounded acquire (issue #876): poll the non-blocking pg_try_advisory_lock
-        # instead of parking on the blocking pg_advisory_lock, so a waiter never pins
-        # this pool connection longer than the budget. ``pg_try_advisory_lock``
-        # returns true if it took the lock, false if it is held elsewhere.
+        # Bounded acquire: poll the non-blocking pg_try_advisory_lock instead of parking
+        # on the blocking pg_advisory_lock, so a waiter never pins this pool connection
+        # longer than the budget. ``pg_try_advisory_lock`` returns true if it took the
+        # lock, false if it is held elsewhere.
         deadline = asyncio.get_running_loop().time() + _ACQUIRE_BUDGET_SECONDS
         while True:
             got = await conn.scalar(

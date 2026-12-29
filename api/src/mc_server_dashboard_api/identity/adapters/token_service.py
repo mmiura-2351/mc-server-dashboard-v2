@@ -1,29 +1,23 @@
 """JWT + opaque-secret adapter for the :class:`TokenService` Port (FR-AUTH-2).
 
-The single M1 ``TokenService`` adapter (ARCHITECTURE.md Section 5.1), wired at the
-edge from ``auth.token.*`` (CONFIGURATION.md Section 5.3):
-
 - **Access tokens** are JWTs signed with ``auth.token.algorithm`` (HS256, the
-  only algorithm config admits — #3327). Claims: ``sub`` (the
-  user id), ``iat``, and ``exp`` (``access_ttl`` after issue). No ``iss``/``aud``
-  — this is a single-issuer, single-audience system, so they would add no check.
-- **Refresh tokens** are opaque high-entropy random secrets, never JWTs. Only
-  their SHA-256 hash is stored (DATABASE.md Section 4); a fast hash is correct
-  here because the input is already 256+ bits of entropy, and it keeps the
-  ``UNIQUE(token_hash)`` lookup a plain equality match.
+  only algorithm config admits). Claims: ``sub`` (the user id), ``iat``, and
+  ``exp`` (``access_ttl`` after issue). No ``iss``/``aud``: this is a
+  single-issuer, single-audience system, so they would add no check.
+- **Refresh tokens** are opaque random secrets, never JWTs. Only their SHA-256
+  hash is stored (DATABASE.md Section 4); a fast hash is correct here because the
+  input already has 256 bits of entropy.
 - **Download grants** are JWTs signed with the same key, carrying the access
-  token's claims plus ``purpose="download"`` and ``res=<resource>`` (issue
-  #2313). The two JWT kinds are kept non-interchangeable in *both* directions:
-  ``verify_download_grant`` accepts only ``purpose="download"``, and
-  ``verify_access_token`` rejects any token carrying a ``purpose`` claim at all.
-  Without that second half, a grant that leaks into an access log would be a
-  full session credential.
+  token's claims plus ``purpose="download"`` and ``res=<resource>``.
 - **Download cookies** are the same shape with ``purpose="download-cookie"`` and
-  the longer ``download_cookie_ttl`` (issue #2373). The third kind is separated
-  from the other two the same way: a cookie presented as ``?grant=`` or as a
-  Bearer token is rejected, and a grant presented as the cookie is rejected. The
-  first half is what keeps the longer-lived credential out of URLs, where the
-  grant's short TTL is the whole exposure bound.
+  their own ``download_cookie_ttl``.
+
+The three JWT kinds are not interchangeable in *any* direction. Each
+resource-scoped verifier accepts only its own ``purpose``, which keeps the
+cookie's credential out of URLs, where the grant's short TTL is the whole exposure
+bound. ``verify_access_token`` rejects any token carrying a ``purpose`` claim at
+all: otherwise a grant that leaks into an access log would be a full session
+credential.
 
 The signing key is held in memory only and never logged.
 """
@@ -56,11 +50,11 @@ from mc_server_dashboard_api.identity.domain.value_objects import UserId
 _REFRESH_SECRET_BYTES = 32
 
 # The ``purpose`` claim marking a JWT as a download grant rather than a session
-# access token. Its presence is what each verifier keys off (see module docstring).
+# access token (see module docstring).
 _DOWNLOAD_PURPOSE = "download"
 
-# The ``purpose`` claim marking a JWT as a download cookie — the same authority as
-# a grant on a longer TTL, admissible only from the cookie header (issue #2373).
+# The ``purpose`` claim marking a JWT as a download cookie: the same authority as
+# a grant on its own TTL, admissible only from the cookie header.
 _DOWNLOAD_COOKIE_PURPOSE = "download-cookie"
 
 
@@ -71,8 +65,7 @@ def _exp_claim(claims: dict[str, Any]) -> int:
     ever issues whole-second ints, so a float, a numeric string, or a ``bool``
     (an ``int`` subclass, hence ``type`` rather than ``isinstance``) is not a
     token it minted. ``int()`` would instead coerce those and raise
-    ``TypeError`` — a 500 — on ``null`` or a list (#3327). Callers already map
-    ``ValueError`` (and ``KeyError`` for a missing claim) to their domain error.
+    ``TypeError`` (a 500) on ``null`` or a list.
     """
 
     exp = claims["exp"]
@@ -125,8 +118,7 @@ class JwtTokenService(TokenService):
             if int(self._clock.now().timestamp()) >= exp:
                 raise InvalidAccessTokenError
             # An access token never carries a ``purpose``; anything that does is
-            # a narrower credential (today: a download grant) and must not be
-            # promoted to a session token.
+            # a narrower credential and must not be promoted to a session token.
             if "purpose" in claims:
                 raise InvalidAccessTokenError
             return VerifiedAccessToken(
@@ -135,7 +127,7 @@ class JwtTokenService(TokenService):
             )
         # An ``exp`` too large for a datetime makes ``fromtimestamp`` raise
         # ValueError, OSError (the C time call fails, e.g. near 2**63) or
-        # OverflowError (past time_t), depending on the value (#3327).
+        # OverflowError (past time_t), depending on the value.
         except (
             jwt.InvalidTokenError,
             KeyError,
@@ -199,7 +191,7 @@ class JwtTokenService(TokenService):
 
         ``exp`` is returned rather than recomputed because it is whole seconds: a
         deadline derived from ``now + ttl`` would be up to a second later than the
-        instant the token actually stops verifying (issue #2324).
+        instant the token actually stops verifying.
         """
 
         now = self._clock.now()

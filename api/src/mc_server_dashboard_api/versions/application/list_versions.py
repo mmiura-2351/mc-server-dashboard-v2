@@ -2,7 +2,7 @@
 
 Thin wrappers over the :class:`VersionCatalog` Port. The types index is the set of
 server types the catalog can resolve (``vanilla`` / ``paper`` / ``fabric`` /
-``forge``) — it is the catalog's own ``ServerType`` enum.
+``forge`` / ``neoforge``) — it is the catalog's own ``ServerType`` enum.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ class ListVersions:
 
 @dataclass(frozen=True)
 class ListServerTypes:
-    """List the server types the catalog can resolve at M1."""
+    """List the server types the catalog can resolve."""
 
     async def __call__(self) -> list[ServerType]:
         return list(ServerType)

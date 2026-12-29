@@ -1,18 +1,18 @@
 """Alembic head and ``migrations/model_registry`` must describe the same schema.
 
-``migrations/env.py`` imports ``migrations/model_registry``, which imports each
-adapters model module so its tables register on the shared ``Base.metadata`` that
-Alembic autogenerate diffs against. If a module is forgotten (as ``backup_models``
-was), the table exists in the database after ``upgrade head`` but is absent from
-the registry, so autogenerate would emit a spurious drop.
+``migrations/env.py`` imports ``migrations/model_registry``, which imports each adapters
+model module so its tables register on the shared ``Base.metadata`` that Alembic
+autogenerate diffs against. If a module is forgotten, the table exists in the database
+after ``upgrade head`` but is absent from the registry, so autogenerate would emit a
+spurious drop.
 
-The registry tables must be read in a *subprocess* that imports ONLY
-``model_registry`` -- not the app, not this test package's conftest. ``Base.metadata``
-is a process-global: many test modules import the app (which imports every model
-module), so in this process it is fully populated regardless of what ``env.py``
-registers. Asserting against it in-process would pass vacuously even if the
-``env.py`` fix were reverted. The subprocess imports the registration path in
-isolation, so the comparison reflects what migrations actually pull in.
+The registry tables must be read in a *subprocess* that imports ONLY ``model_registry``
+-- not the app, not this test package's conftest. ``Base.metadata`` is a process-global:
+many test modules import the app (which imports every model module), so in this process
+it is fully populated regardless of what ``env.py`` registers. Asserting against it
+in-process would pass vacuously even with a module missing from the registry. The
+subprocess imports the registration path in isolation, so the comparison reflects what
+migrations actually pull in.
 
 The parity test upgrades the real migration chain in ``public``. It then creates
 the ORM metadata in a separate schema in that same PostgreSQL database and

@@ -1,4 +1,4 @@
-"""Round-trip for the 0055 server pinned-worker migration (issue #4096).
+"""Round-trip for the 0055 server pinned-worker migration.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
 skipped otherwise (TESTING.md Section 5). Verifies that upgrade adds the

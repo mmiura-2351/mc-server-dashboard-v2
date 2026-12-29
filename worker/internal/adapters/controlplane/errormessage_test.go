@@ -12,8 +12,8 @@ import (
 
 // A command error whose message quotes a name that is not valid UTF-8 is
 // delivered escaped, over a real gRPC stack, and the session survives: gRPC
-// refused to marshal the message, and the next heartbeat saw EOF (issue #4604).
-// The name is escaped as a listed name is (issue #4586).
+// refuses to marshal such a proto string and ends the stream. The name is
+// escaped as a listed name is.
 func TestACommandErrorThatIsNotUTF8IsDeliveredEscaped(t *testing.T) {
 	api := newAPIServer()
 	conn := api.start(t, limitedAPI(), controlplane.MessageSizeDialOption())

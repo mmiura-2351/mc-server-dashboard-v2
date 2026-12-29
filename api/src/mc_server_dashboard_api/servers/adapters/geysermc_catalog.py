@@ -1,23 +1,21 @@
-"""GeyserMC download-API adapter for :class:`CatalogProvider` (issue #1905).
+"""GeyserMC download-API adapter for :class:`CatalogProvider`.
 
-Modrinth carries no Spigot/Paper build of Floodgate (its ``floodgate`` project
-publishes only ``fabric`` / ``neoforge`` loaders), so a Paper server gets zero
-compatible versions from the default catalog. GeyserMC's own build server is the
-only publisher of the Floodgate-Spigot jar
-(``https://download.geysermc.org/v2/projects/floodgate``), serving a sha256 per
-build over HTTPS. This adapter surfaces exactly that one artifact through the
-catalog seam so Floodgate installs symmetrically with Geyser, retiring the
-jar-upload-only path (issue #1548 option 2).
+Modrinth carries no Spigot/Paper build of Floodgate (its ``floodgate`` project publishes
+only ``fabric`` / ``neoforge`` loaders), so a Paper server gets zero compatible versions
+from the default catalog. GeyserMC's own build server is the only publisher of the
+Floodgate-Spigot jar (``https://download.geysermc.org/v2/projects/floodgate``), serving
+a sha256 per build over HTTPS. This adapter surfaces exactly that one artifact through
+the catalog seam so Floodgate installs symmetrically with Geyser.
 
-Scope is deliberately narrow: the sole handled project is Floodgate-Spigot for
-a Paper (``paper`` loader) server, always resolving the latest build at install
-time (the epic's locked "no pinning, no bundling" rule). It mirrors the SSRF
-hardening of :class:`ModrinthCatalog` (host allowlist, private-IP guard,
+Scope is deliberately narrow: the sole handled project is Floodgate-Spigot for a Paper
+(``paper`` loader) server, always resolving the latest build at install time. It mirrors
+the SSRF hardening of :class:`ModrinthCatalog` (host allowlist, private-IP guard,
 bounded redirects, download size cap).
 """
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, BinaryIO
 from urllib.parse import urlparse
 
@@ -49,18 +47,22 @@ _BASE_URL = "https://download.geysermc.org/v2"
 _HOST = "download.geysermc.org"
 _METADATA_TIMEOUT = httpx2.Timeout(15.0)
 _DOWNLOAD_TIMEOUT = httpx2.Timeout(120.0)
+# A whole request, redirects included. The timeouts above start again with each byte, so
+# they never end one that the source keeps answering slowly.
+_METADATA_DEADLINE_SECONDS = 30.0
+_DOWNLOAD_DEADLINE_SECONDS = 600.0
 _MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024  # 512 MiB
 _MAX_JSON_BYTES = 1 * 1024 * 1024  # 1 MiB (build metadata is tiny)
 _MAX_REDIRECTS = 5
 
 _ALLOWED_DOWNLOAD_HOSTS = frozenset({_HOST})
 
-# The single artifact this adapter serves. ``_GEYSERMC_PROJECT`` is the
-# upstream GeyserMC project name (used in API URLs); ``_SYNTHETIC_PROJECT_ID``
-# is the client-facing id/slug that avoids shadowing Modrinth's own
-# ``floodgate`` slug -- Modrinth publishes Fabric/NeoForge Floodgate builds
-# under that slug (issue #1961). ``spigot`` is the Paper-compatible download
-# of each build. The source string is the persisted :class:`PluginSource` value.
+# The single artifact this adapter serves. ``_GEYSERMC_PROJECT`` is the upstream
+# GeyserMC project name (used in API URLs); ``_SYNTHETIC_PROJECT_ID`` is the
+# client-facing id/slug that avoids shadowing Modrinth's own ``floodgate`` slug --
+# Modrinth publishes Fabric/NeoForge Floodgate builds under that slug. ``spigot`` is the
+# Paper-compatible download of each build. The source string is the persisted
+# :class:`PluginSource` value.
 _GEYSERMC_PROJECT = "floodgate"
 _SYNTHETIC_PROJECT_ID = "geysermc-floodgate"
 _SPIGOT_DOWNLOAD = "spigot"
@@ -86,8 +88,6 @@ class GeyserMcCatalog(CatalogProvider):
     def __init__(self, *, base_url: str = _BASE_URL) -> None:
         self._base_url = base_url
 
-    # -- routing predicates (used by the catalog router) --
-
     def handles(self, project_id_or_slug: str) -> bool:
         """Whether this adapter owns *project_id_or_slug* (only the synthetic id)."""
 
@@ -96,9 +96,11 @@ class GeyserMcCatalog(CatalogProvider):
     def handles_url(self, url: str) -> bool:
         """Whether ``url`` points at GeyserMC's download host."""
 
-        return urlparse(url).hostname == _HOST
-
-    # -- CatalogProvider --
+        try:
+            return urlparse(url).hostname == _HOST
+        except ValueError:
+            # Malformed, so no host's: the default catalog's download refuses it.
+            return False
 
     async def search(
         self,
@@ -109,8 +111,8 @@ class GeyserMcCatalog(CatalogProvider):
         limit: int = 20,
         offset: int = 0,
     ) -> CatalogSearchResponse:
-        # Floodgate-Spigot is Paper-only and lives on a single page; surface it
-        # for a blank browse or a query that is a prefix/substring of its name.
+        # Floodgate-Spigot is Paper-only and lives on a single page; surface it for a
+        # blank browse or a query that is a substring of its synthetic id.
         if (
             offset != 0
             or loader != _PAPER_LOADER
@@ -202,11 +204,14 @@ class GeyserMcCatalog(CatalogProvider):
         logical_url = url
         pinned = await pin_download_url(logical_url, _ALLOWED_DOWNLOAD_HOSTS)
         try:
-            async with httpx2.AsyncClient(
-                timeout=_DOWNLOAD_TIMEOUT,
-                headers=self._headers(),
-                trust_env=False,
-            ) as client:
+            async with (
+                asyncio.timeout(_DOWNLOAD_DEADLINE_SECONDS),
+                httpx2.AsyncClient(
+                    timeout=_DOWNLOAD_TIMEOUT,
+                    headers=self._headers(),
+                    trust_env=False,
+                ) as client,
+            ):
                 for _ in range(_MAX_REDIRECTS):
                     async with client.stream(
                         "GET",
@@ -242,8 +247,12 @@ class GeyserMcCatalog(CatalogProvider):
             if exc.response.status_code == 404:
                 raise CatalogProjectNotFoundError(url) from exc
             raise CatalogUpstreamFailedError(str(exc)) from exc
-        except httpx2.TransportError as exc:
+        except httpx2.HTTPError as exc:
             raise CatalogUpstreamFailedError(str(exc)) from exc
+        except TimeoutError as exc:
+            raise CatalogUpstreamFailedError(
+                f"download not finished within {_DOWNLOAD_DEADLINE_SECONDS:g} s"
+            ) from exc
 
     async def download_file_to(
         self, url: str, out: BinaryIO, *, max_bytes: int
@@ -251,8 +260,6 @@ class GeyserMcCatalog(CatalogProvider):
         # Only a modpack is downloaded to a file, and GeyserMC serves none; the
         # router sends this call to the default catalog.
         raise CatalogProjectNotFoundError(url)
-
-    # -- internal helpers --
 
     def _headers(self) -> dict[str, str]:
         return {"User-Agent": USER_AGENT}
@@ -302,17 +309,20 @@ class GeyserMcCatalog(CatalogProvider):
     async def _get_json(self, path: str) -> Any:
         # Follow redirects manually with the same SSRF guard as download_file:
         # GeyserMC's ``.../builds/latest`` endpoint 302-redirects to the concrete
-        # ``.../builds/{build}`` where the JSON lives, so a non-following fetch
-        # would fail every Floodgate resolution (issue #1905). An absolute URL is
-        # used (no client base_url) so each hop's host is re-validated.
+        # ``.../builds/{build}`` where the JSON lives, so a non-following fetch would
+        # fail every Floodgate resolution. An absolute URL is used (no client base_url)
+        # so each hop's host is re-validated.
         logical_url = f"{self._base_url}{path}"
         pinned = await pin_download_url(logical_url, _ALLOWED_DOWNLOAD_HOSTS)
         try:
-            async with httpx2.AsyncClient(
-                timeout=_METADATA_TIMEOUT,
-                headers=self._headers(),
-                trust_env=False,
-            ) as client:
+            async with (
+                asyncio.timeout(_METADATA_DEADLINE_SECONDS),
+                httpx2.AsyncClient(
+                    timeout=_METADATA_TIMEOUT,
+                    headers=self._headers(),
+                    trust_env=False,
+                ) as client,
+            ):
                 for _ in range(_MAX_REDIRECTS):
                     async with client.stream(
                         "GET",
@@ -348,5 +358,9 @@ class GeyserMcCatalog(CatalogProvider):
             raise
         except httpx2.HTTPStatusError as exc:
             raise CatalogUpstreamFailedError(str(exc)) from exc
-        except (httpx2.TransportError, ValueError) as exc:
+        except (httpx2.HTTPError, ValueError) as exc:
             raise CatalogUpstreamFailedError(str(exc)) from exc
+        except TimeoutError as exc:
+            raise CatalogUpstreamFailedError(
+                f"request not finished within {_METADATA_DEADLINE_SECONDS:g} s"
+            ) from exc

@@ -6,9 +6,7 @@
  * error surface; a result with neither is still initially pending.
  */
 export type QueryResultState<T> =
-  | { kind: "pending" }
-  | { kind: "error" }
-  | { kind: "data"; data: T };
+  { kind: "pending" } | { kind: "error" } | { kind: "data"; data: T };
 
 export function classifyQueryResult<T>({
   data,

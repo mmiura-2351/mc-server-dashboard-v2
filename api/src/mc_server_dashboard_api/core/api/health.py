@@ -1,9 +1,7 @@
-"""GET /healthz: liveness plus database-connectivity readiness.
+"""GET /healthz: liveness, plus whether the database is reachable.
 
-The router is thin: it resolves the :class:`DatabasePing` Port via FastAPI
-dependency injection (bound in the wiring layer), runs the :class:`CheckHealth`
-use case, and serialises the report. A degraded database yields ``ok=false``
-with HTTP 200 — the endpoint reports the state rather than failing.
+A degraded database yields ``ok=false`` with HTTP 200: the endpoint reports the
+state rather than failing.
 """
 
 from __future__ import annotations

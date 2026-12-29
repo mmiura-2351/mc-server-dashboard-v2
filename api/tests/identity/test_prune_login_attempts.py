@@ -1,10 +1,4 @@
-"""Unit tests for the periodic login_attempt prune use case (SECURITY.md 3).
-
-Drives :class:`PruneLoginAttempts.tick` against the in-memory fakes (a faked
-:class:`Clock` and the fake :class:`LoginAttemptStore`), asserting one tick drops
-rows past the longest sliding window and keeps in-window rows — independent of any
-login event.
-"""
+"""Unit tests for the periodic login_attempt prune use case."""
 
 from __future__ import annotations
 
@@ -86,10 +80,9 @@ async def test_tick_uses_the_longest_of_the_two_windows() -> None:
 
 async def test_tick_keeps_registration_rows_within_their_window() -> None:
     # Registration rows live in the same table but are counted over the wider
-    # registration per-IP window (1h here). With only the 15-minute login window
-    # the prune would delete a 30-minute-old registration row and silently shrink
-    # the registration cap (issue #362) — passing the registration config widens
-    # the horizon to keep it.
+    # registration per-IP window (1h here). At the 15-minute login horizon the
+    # prune would delete a 30-minute-old registration row and silently shrink the
+    # registration cap.
     store = FakeLoginAttemptStore()
     await store.record_registration(ip="10.0.0.1", at=_NOW - dt.timedelta(minutes=30))
 

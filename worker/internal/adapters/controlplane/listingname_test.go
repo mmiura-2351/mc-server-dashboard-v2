@@ -10,8 +10,8 @@ import (
 )
 
 // A listed name that is not valid UTF-8 is delivered escaped, over a real gRPC
-// stack: gRPC refuses to marshal such a proto string and ends the stream (issue
-// #4586). Each byte outside a valid UTF-8 sequence becomes DEL and its two hex
+// stack: gRPC refuses to marshal such a proto string and ends the stream. Each
+// byte outside a valid UTF-8 sequence becomes DEL and its two hex
 // digits, and a DEL becomes DEL 7f, the notation the API uses for object keys.
 func TestAListedNameThatIsNotUTF8IsDeliveredEscaped(t *testing.T) {
 	api := newAPIServer()

@@ -1,9 +1,4 @@
-"""Endpoint tests for POST /users with the RegisterUser use case faked.
-
-The HTTP boundary is exercised in-process via FastAPI's TestClient; the use case
-is overridden so no database is touched (NFR-TEST-1). Verifies the success code,
-the response shape (never the hash), and the policy/duplicate error mappings.
-"""
+"""Endpoint tests for POST /users with the RegisterUser use case faked."""
 
 from __future__ import annotations
 
@@ -111,8 +106,8 @@ def test_register_returns_201_and_user_without_hash() -> None:
 
 
 def test_register_declares_no_store() -> None:
-    # The 201 body is the new user — per-user data, so no cache may keep it where
-    # a second client could be served it (issues #2587, #2763).
+    # The 201 body is per-user data, so no cache may keep it where a second client
+    # could be served it.
     fake = _FakeRegisterUser(result=_user())
     client = _client(fake)
     resp = client.post(
@@ -186,7 +181,7 @@ def test_register_throttled_returns_429() -> None:
 
 
 def test_register_hasher_failure_returns_503() -> None:
-    # The password could not be hashed (the hasher itself failed, #3762): a
+    # The password could not be hashed (the hasher itself failed): a
     # transient server failure, not a generic 500, and no account was created,
     # so nothing is audited.
     fake = _FakeRegisterUser(error=PasswordVerificationUnavailableError())
@@ -255,7 +250,7 @@ def test_register_records_only_auth_register_for_non_admin() -> None:
 
 
 def test_first_user_bootstrap_records_platform_admin_grant() -> None:
-    # The first registrant is auto-granted platform admin (#909): the grant is
+    # The first registrant is auto-granted platform admin: the grant is
     # audited explicitly, attributed to the new user as both actor and target.
     user = _user(is_platform_admin=True)
     fake = _FakeRegisterUser(result=user)
@@ -293,9 +288,6 @@ def test_register_missing_field_returns_422(missing: str) -> None:
     del payload[missing]
     resp = client.post("/api/users", json=payload)
     assert resp.status_code == 422
-
-
-# --- Field caps (issue #3689) ------------------------------------------------
 
 
 def _email(length: int) -> str:

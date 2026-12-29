@@ -1,4 +1,4 @@
-"""Unit tests for the player-group domain (issue #276).
+"""Unit tests for the player-group domain.
 
 Pins the pure rules: name/player validation, uuid-keyed upsert/remove, the
 union-merge determinism across groups, and the exact ops.json / whitelist.json
@@ -45,11 +45,10 @@ def test_group_name_trims_and_rejects_blank() -> None:
         GroupName("   ")
 
 
-# A group's name is shown in lists and chips, as a server's is, so it follows the
-# shared name rule (issue #4002): no control character, line or paragraph
-# separator or lone surrogate (issue #3988), and at least one character outside
-# the format characters (``Cf``) and the spaces and separators (``Zs``, ``Zl``,
-# ``Zp``), so it does not render as empty.
+# A group's name is shown in lists and chips, as a server's is, so it follows the shared
+# name rule: no control character, line or paragraph separator or lone surrogate, and at
+# least one character outside the format characters (``Cf``) and the spaces and
+# separators (``Zs``, ``Zl``, ``Zp``), so it does not render as empty.
 @pytest.mark.parametrize(
     "name",
     [

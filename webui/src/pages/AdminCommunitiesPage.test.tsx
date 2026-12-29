@@ -1,14 +1,14 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearAccessToken } from "../auth/tokenStore.ts";
 import { t } from "../i18n/index.ts";
 import { renderApp } from "../test/render.tsx";
-
-// Admin Communities page tests (#476, #489). The app is driven through the real
-// router and providers via renderApp; a fetch mock dispatches on URL + method so
-// a single test can stand up /users/me, the membership-scoped switcher list
-// (GET /communities), the admin-wide page list (GET /admin/communities), the
-// user picker (GET /admin/users), and the provision/delete calls.
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -141,14 +141,33 @@ describe("admin communities list", () => {
     // its presence proves the page reads the admin-wide endpoint.
     expect(within(table).getByText("Dev Playground")).toBeInTheDocument();
     expect(within(table).getByText("c2")).toBeInTheDocument();
-    // Counts render in the row.
     expect(within(table).getByText("5")).toBeInTheDocument();
     expect(within(table).getByText("3")).toBeInTheDocument();
-    // The id cell carries the full id as a hover title (#519).
     expect(within(table).getByText("c2").closest("td")).toHaveAttribute(
       "title",
       "c2",
     );
+  });
+});
+
+describe("admin communities paging", () => {
+  it("moves from a page past the last one to the last one (#5680)", async () => {
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/admin/communities"))
+        return Promise.resolve(
+          jsonResponse(
+            url.includes("offset=0")
+              ? { ...ADMIN_COMMUNITIES, total: 50 }
+              : { ...ADMIN_COMMUNITIES, total: 50, communities: [] },
+          ),
+        );
+      return Promise.resolve(baseRoute(url) ?? tokenResponse());
+    });
+
+    renderApp({ path: "/admin/communities?offset=50" });
+
+    expect(await screen.findByText("Dev Playground")).toBeInTheDocument();
   });
 });
 
@@ -176,7 +195,6 @@ describe("admin communities delete", () => {
 
     const table = await screen.findByRole("table");
     const callsBefore = adminListCalls;
-    // Delete the second (non-member) community.
     const row = within(table).getByText("Dev Playground").closest("tr");
     if (row === null) throw new Error("row not found");
     fireEvent.click(
@@ -240,8 +258,7 @@ describe("admin communities delete", () => {
       }),
     );
 
-    // 404 means the community is already gone: show the success message and
-    // refetch the list, never the delete-error toast.
+    // 404 means the community is already gone, so it reads as a success.
     expect(
       await screen.findByText(t("admin.communities.deleted")),
     ).toBeInTheDocument();
@@ -297,8 +314,7 @@ describe("admin communities delete", () => {
   });
 });
 
-// The admin cleanup listing of c1 (AdminServerResponse, #3275): only the fields
-// a stop and a delete need.
+// The admin cleanup listing of c1 (AdminServerResponse).
 const C1_SERVERS = [
   {
     id: "s1",
@@ -346,7 +362,6 @@ describe("admin communities server cleanup (#3275)", () => {
         name: t("admin.communities.delete"),
       }),
     ).not.toBeDisabled();
-    // Only a community with servers offers its servers.
     expect(
       within(rowOf(table, "Dev Playground")).queryByRole("button", {
         name: t("admin.communities.servers"),
@@ -415,8 +430,8 @@ describe("admin communities server cleanup (#3275)", () => {
     });
   });
 
-  // A server held because a host found its world damaged (#3204): the row
-  // names that Worker, and Clear sends the admin route.
+  // A server held because a host found its world damaged: the row names that
+  // Worker, and Clear sends the admin route.
   it("shows a held server's Worker and clears the hold through the admin route", async () => {
     let cleared: string | undefined;
     let serverListCalls = 0;
@@ -488,7 +503,7 @@ describe("admin communities server cleanup (#3275)", () => {
   });
 
   // A non-member admin cannot open the server's page, so the toast does not
-  // send them there (#4282).
+  // send them there.
   it("names what a non-member admin can do when a held server's stop is refused", async () => {
     fetchMock.mockImplementation(
       (input: RequestInfo | URL, init?: RequestInit) => {
@@ -534,7 +549,7 @@ describe("admin communities server cleanup (#3275)", () => {
 
   // A retry of the held server's snapshot whose Worker session ends answers a
   // bare not_connected 503, with no detail: only the listed refusal shows the
-  // server held, and a stop again releases nothing (#4344).
+  // server held, and a stop again releases nothing.
   it("words a held server's stop whose Worker went offline as held", async () => {
     fetchMock.mockImplementation(
       (input: RequestInfo | URL, init?: RequestInit) => {
@@ -594,8 +609,8 @@ describe("admin communities server cleanup (#3275)", () => {
     );
   });
 
-  // A refused stop names its server, and the same refusal of another server
-  // is a toast of its own, as on the member pages (WEBUI_SPEC.md 7.4, #4779).
+  // A refused stop names its server, and the same refusal of another server is
+  // a toast of its own, as on the member pages (WEBUI_SPEC.md 7.4).
   it("names each server in its refused stop's toast, one toast per server", async () => {
     const stops: string[] = [];
     fetchMock.mockImplementation(
@@ -667,8 +682,8 @@ describe("admin communities server cleanup (#3275)", () => {
   });
 
   // A running intent no Worker has taken yet, as when its Worker is offline:
-  // the API refuses the delete (409 server_not_stopped), so Delete is held
-  // with the reason, as in the server's danger zone (#4428).
+  // the API refuses the delete (409 server_not_stopped), so Delete is held with
+  // the reason, as in the server's danger zone.
   it("holds Delete with the reason under a running intent with no Worker", async () => {
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input.toString();
@@ -767,6 +782,58 @@ describe("admin communities server cleanup (#3275)", () => {
       expect(adminListCalls).toBeGreaterThan(callsBefore);
     });
   });
+
+  it("holds a server's Delete natively disabled once the focus moves on in the dialog (#5874)", async () => {
+    fetchMock.mockImplementation(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (method(input, init) === "DELETE") return new Promise(() => {});
+        if (url === "/api/admin/communities/c1/servers")
+          return Promise.resolve(jsonResponse(C1_SERVERS));
+        if (url.startsWith("/api/admin/communities"))
+          return Promise.resolve(jsonResponse(ADMIN_COMMUNITIES));
+        return Promise.resolve(baseRoute(url) ?? tokenResponse());
+      },
+    );
+    renderApp({ path: "/admin/communities" });
+    const table = await screen.findByRole("table");
+    fireEvent.click(
+      within(rowOf(table, "Sakura SMP")).getByRole("button", {
+        name: t("admin.communities.servers"),
+      }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: t("admin.communities.serversTitle", { name: "Sakura SMP" }),
+    });
+    await within(dialog).findByText("creative");
+    const remove = within(rowOf(dialog, "creative")).getByRole("button", {
+      name: t("serverDetail.delete"),
+    });
+    remove.focus();
+    fireEvent.click(remove);
+    const confirmDialog = await screen.findByRole("dialog", {
+      name: t("serverDetail.delete.dialogTitle"),
+    });
+    fireEvent.change(within(confirmDialog).getByRole("textbox"), {
+      target: { value: "creative" },
+    });
+    fireEvent.click(
+      within(confirmDialog).getByRole("button", {
+        name: t("serverDetail.delete.confirm"),
+      }),
+    );
+
+    // The confirm hands the focus back to the Delete it opened from.
+    await waitFor(() => expect(remove).toHaveAttribute("aria-disabled"));
+    expect(remove).toHaveFocus();
+
+    act(() =>
+      within(dialog)
+        .getByRole("button", { name: t("common.close") })
+        .focus(),
+    );
+    expect(remove).toBeDisabled();
+  });
 });
 
 describe("admin communities owner picker", () => {
@@ -840,8 +907,7 @@ describe("admin communities owner picker", () => {
     const dialog = await screen.findByRole("dialog");
     await within(dialog).findByRole("option", { name: /alice/ });
 
-    // No truncation hint at all: match the static, value-free tail of the
-    // single interpolated sentence (last segment after the final placeholder).
+    // Match the hint's static tail, after its last placeholder.
     const truncatedTail = t("admin.communities.usersTruncated")
       .split("}")
       .pop();
@@ -907,6 +973,56 @@ describe("admin communities provisioning", () => {
     await waitFor(() => {
       expect(adminListCalls).toBeGreaterThan(callsBefore);
     });
+  });
+
+  it("keeps a second dialog open when the cancelled one is answered (#5678)", async () => {
+    let answer: (value: Response) => void = () => {};
+    fetchMock.mockImplementation(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.startsWith("/api/admin/communities"))
+          return Promise.resolve(jsonResponse(ADMIN_COMMUNITIES));
+        if (url === "/api/communities" && method(input, init) === "POST")
+          return new Promise<Response>((resolve) => {
+            answer = resolve;
+          });
+        return Promise.resolve(baseRoute(url) ?? tokenResponse());
+      },
+    );
+    renderApp({ path: "/admin/communities" });
+    const provision = await screen.findByRole("button", {
+      name: t("admin.communities.provision"),
+    });
+    const name = () => screen.getByLabelText(t("admin.communities.nameLabel"));
+    fireEvent.click(provision);
+    fireEvent.change(name(), { target: { value: "First" } });
+    await screen.findByRole("option", { name: /alice/ });
+    fireEvent.change(screen.getByLabelText(t("admin.communities.ownerLabel")), {
+      target: { value: "u2" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("admin.communities.provisionSubmit"),
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(
+          ([input, init]) =>
+            String(input) === "/api/communities" &&
+            method(input, init) === "POST",
+        ),
+      ).toBe(true),
+    );
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    fireEvent.click(provision);
+    fireEvent.change(name(), { target: { value: "Second" } });
+    answer(jsonResponse({ id: "c9", name: "First" }, 201));
+
+    expect(
+      await screen.findByText(t("admin.communities.provisioned")),
+    ).toBeInTheDocument();
+    expect(name()).toHaveValue("Second");
   });
 
   it("surfaces a name conflict inline without closing the dialog", async () => {

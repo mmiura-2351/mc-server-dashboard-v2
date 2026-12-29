@@ -1,10 +1,6 @@
 """Unit tests for the ProvisionCommunity use case (FR-COMM-2/4).
 
 Drives the use case against the in-memory community fakes (TESTING.md Section 4).
-Verifies that one call seeds the community, the preset Owner role with the *full*
-community-permission catalog, the owner's membership, and the role assignment —
-and commits exactly once; that a partial failure leaves nothing committed; and
-that an unknown owner / non-platform-admin / duplicate name are rejected.
 """
 
 from __future__ import annotations
@@ -51,10 +47,8 @@ async def test_provision_seeds_owner_role_membership_and_assignment() -> None:
 
     community = await _use_case(uow)(name="guild", owner_user_id=owner)
 
-    # Community persisted with the trimmed name.
     assert uow.communities.by_id[community.id].name == CommunityName("guild")
 
-    # Exactly one preset Owner role, granting the full community catalog.
     roles = await uow.roles.list_for_community(community.id)
     assert len(roles) == 1
     owner_role = roles[0]
@@ -62,18 +56,14 @@ async def test_provision_seeds_owner_role_membership_and_assignment() -> None:
     assert owner_role.is_preset is True
     assert owner_role.permissions == set(COMMUNITY_PERMISSIONS)
 
-    # Owner membership exists and is assigned the Owner role.
     membership = await uow.memberships.get_by_user_and_community(owner, community.id)
     assert membership is not None
     assert await uow.memberships.list_role_ids(membership.id) == [owner_role.id]
 
-    # One atomic commit.
     assert uow.commits == 1
 
 
 async def test_owner_role_permissions_match_catalog_exactly() -> None:
-    # The Owner permission set is derived from the catalog, never hand-written:
-    # it must equal COMMUNITY_PERMISSIONS and contain no platform-admin codes.
     uow = FakeAuthzUnitOfWork()
     community = await _use_case(uow)(name="guild", owner_user_id=UserId(uuid.uuid4()))
     (role,) = await uow.roles.list_for_community(community.id)
@@ -98,7 +88,6 @@ async def test_duplicate_name_is_rejected_and_not_committed() -> None:
 
     with pytest.raises(CommunityAlreadyExistsError):
         await _use_case(uow)(name="guild", owner_user_id=owner)
-    # The duplicate attempt did not commit again.
     assert uow.commits == 1
 
 

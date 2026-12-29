@@ -1,13 +1,12 @@
 """The lifespan's starts wait in the data plane's one count of uploads.
 
 A start waits for its Worker's snapshot uploads only if it reads the same
-``SnapshotUploads`` the data plane counts them in (issue #3950). A construction
-handed a private instance fails silently: its starts never wait. ``app.py``'s
-lifespan closures (the schedule runner's and the reconciler's starts) are never
-built by a test, so this scan checks them syntactically: each
-``StorageGenerationReader(...)`` there must pass
-``uploads=app.state.snapshot_uploads``. The request-scoped start in
-``dependencies.py`` is checked at runtime by ``tests/servers/test_stop_intents.py``.
+``SnapshotUploads`` the data plane counts them in. A construction handed a private
+instance fails silently: its starts never wait. This scan checks ``app.py``'s lifespan
+closures (the schedule runner's and the reconciler's starts) syntactically: each
+``StorageGenerationReader(...)`` there must pass ``uploads=app.state.snapshot_uploads``.
+The request-scoped start in ``dependencies.py`` is checked at runtime by
+``tests/servers/test_stop_intents.py``.
 
 As in ``test_stop_intents_wiring.py``, the scan matches bare-name calls only.
 """

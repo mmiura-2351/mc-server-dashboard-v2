@@ -1,7 +1,7 @@
-"""No interleaving of admin-set changes may leave zero active platform admins (#3239).
+"""No interleaving of admin-set changes may leave zero active platform admins.
 
-Each test pauses one use case right before its write -- after every guard it
-runs has decided -- then starts competing use cases on other connections one at
+Each test pauses one use case right before its write, after every guard it
+runs has decided, then starts competing use cases on other connections one at
 a time, waiting until each has either committed or blocked on a lock, and only
 then resumes the paused one. The interleaving is therefore explicit, not timed.
 
@@ -18,7 +18,7 @@ for it, and the paused guard never acts on a state that has since changed:
   the rotation cannot deadlock with the guard revoking that user's tokens.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (a real PostgreSQL); skipped
-otherwise (TESTING.md Section 5), mirroring ``test_identity_stale_user_writes.py``.
+otherwise (TESTING.md Section 5).
 """
 
 from __future__ import annotations
@@ -253,7 +253,7 @@ async def _interleave(
     """Pause ``paused`` before its write, settle each competitor, then resume.
 
     ``deleted`` is the target the paused step deletes, if it is a deletion: a
-    competitor acting on that target may find it gone (#3247).
+    competitor acting on that target may find it gone.
 
     Returns each step's outcome (``None`` or the exception it raised), paused
     step first.
@@ -279,8 +279,8 @@ async def _interleave(
     outcomes = await asyncio.wait_for(
         asyncio.gather(first, *tasks, return_exceptions=True), SETTLE_TIMEOUT
     )
-    # A refusal is the only acceptable failure -- the last-admin guard, or a
-    # competitor's write on the target the paused step deleted (#3247):
+    # The only acceptable failures are the last-admin guard's refusal and a
+    # competitor's write on the target the paused step deleted finding it gone:
     # anything else (a deadlock, a serialization error) is a bug in the lock
     # order, and a missing user anywhere else is a wrong 404.
     for step, outcome in zip([paused, *competitors], outcomes, strict=True):
@@ -350,10 +350,9 @@ async def test_grant_racing_a_non_admin_reducer_cannot_leave_zero_admins(
         deleted=plain if deletes else None,
     )
 
-    # The paused step acts on a non-admin, so it is never refused. The grant
-    # waits for it, then writes -- unless the account is gone by then (#3247).
-    # The removal started before the grant committed, so it still sees the
-    # admin as the last one and is refused.
+    # The paused step acts on a non-admin, so it is never refused. The grant waits for
+    # it, then writes, unless the account is gone by then. The removal started before
+    # the grant committed, so it still sees the admin as the last one and is refused.
     assert [None if outcome is None else type(outcome) for outcome in outcomes] == [
         None,
         UserNotFoundError if deletes else None,

@@ -1,16 +1,14 @@
 """A report whose COMMIT answers late, or not at all, still reaches subscribers.
 
-Review r1 of #4049 (issue #4042): the deadline used to cut the first attempt. A
-COMMIT the server had already applied but not yet answered then published no
-frame, and the retry, finding the row already at the reported state, staged none
-either. The servicer now starts the hold at the deadline and awaits the same
-attempt.
+The servicer starts the hold at the deadline and awaits the same attempt. Were the
+deadline to cut the attempt instead, a COMMIT the server had already applied but not yet
+answered would publish no frame, and the retry, finding the row already at the reported
+state, would stage none either.
 
-A COMMIT whose answer is lost with its connection fails the attempt as an
-outage although it applied (issue #4062). The held retry then finds the row
-already at the reported state, or already released, or holding the refusal it
-records (issue #4104), and still publishes the frame the lost attempt would have
-published.
+A COMMIT whose answer is lost with its connection fails the attempt as an outage
+although it applied. The held retry then finds the row already at the reported state, or
+already released, or holding the refusal it records, and still publishes the frame the
+lost attempt would have published.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set; skipped otherwise (TESTING.md
 Section 5). The real sinks write through a proxy that holds back the COMMIT's
@@ -216,8 +214,6 @@ async def test_a_commit_answered_after_the_deadline_still_reaches_subscribers(
     assert frames == [{"state": "running", "detail": "", "reason": ""}]
 
 
-# --- A retry after a COMMIT whose answer was lost (issue #4062) ---------------
-
 _LIFECYCLE_LOGGER = "mc_server_dashboard_api.servers.application.lifecycle"
 
 
@@ -313,8 +309,8 @@ async def test_a_report_whose_commit_answer_was_lost_reaches_subscribers(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level(logging.INFO, logger=_GRPC_SERVER_LOGGER)
-    # The server's last stop was released without its final snapshot (#3977),
-    # and it starts again: the report clears that record (issue #4314).
+    # The server's last stop was released without its final snapshot, and it starts
+    # again: the report clears that record.
     worker = uuid.UUID(_WORKER_ID)
     server = await world.server("survival", worker=worker, reported="running")
     await world.stop_server(
@@ -412,8 +408,8 @@ async def test_a_late_snapshot_release_whose_commit_answer_was_lost_is_announced
     result: pb.CommandResult,
     record: dict[str, object],
 ) -> None:
-    # The retry finds the release made, and announces it with the final
-    # snapshot's record the server holds (issue #4314).
+    # The retry finds the release made, and announces it with the final snapshot's
+    # record the server holds.
     caplog.set_level(logging.INFO, logger=_GRPC_SERVER_LOGGER)
     caplog.set_level(logging.INFO, logger=_LIFECYCLE_LOGGER)
     server = await _wedged_stop(world, uuid.UUID(_WORKER_ID), "stopped")
@@ -467,7 +463,6 @@ async def test_a_late_snapshot_release_whose_commit_answer_was_lost_is_announced
     assert frames == [_RELEASED, record]
     released = _late_releases(caplog)
     assert len(released) == 1
-    # The retry found the release made, and its line says so.
     assert "held retry" in released[0]
 
 
@@ -476,8 +471,7 @@ async def test_a_retry_that_changes_the_state_publishes_one_frame(
 ) -> None:
     # The attempt a retry repeats did not land: the retry's write changes the
     # row, and stages its one frame, not a second for being a retry. Like any
-    # retry of ``running``, it carries the cleared final-snapshot record
-    # (issue #4314).
+    # retry of ``running``, it carries the cleared final-snapshot record.
     worker = uuid.UUID(_WORKER_ID)
     server = await world.server("survival", worker=worker, reported="starting")
     watching = world.watch(server)
@@ -500,7 +494,7 @@ async def test_a_retry_that_makes_the_release_publishes_one_frame(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     # The release a retry repeats did not land: the retry makes it, and stages
-    # its one frame. It logs the release as made now.
+    # its one frame. Its log line is that of a first attempt.
     caplog.set_level(logging.INFO, logger=_LIFECYCLE_LOGGER)
     worker = uuid.UUID(_WORKER_ID)
     server = await _wedged_stop(world, worker, "stopped")
@@ -574,8 +568,6 @@ async def test_a_retry_leaves_a_row_another_worker_holds(
     assert await _received(watching) == []
     assert _late_releases(caplog) == []
 
-
-# --- A retry of a late refusal after a lost COMMIT answer (issue #4104) -------
 
 _BUSY_REFUSAL = {"final_snapshot_refusal": "busy"}
 
@@ -717,9 +709,6 @@ async def test_a_retry_that_records_the_refusal_publishes_one_frame(
     assert row.final_snapshot_refusal is FinalSnapshotRefusal.BUSY
 
 
-# --- An in-time refusal after a lost COMMIT answer (issue #4152) --------------
-
-
 async def test_an_in_time_refusal_whose_commit_answer_was_lost_is_announced_once(
     world: _World,  # noqa: F811
 ) -> None:
@@ -760,17 +749,13 @@ async def test_an_in_time_refusal_whose_commit_answer_was_lost_is_announced_once
     assert row.assigned_worker_id.value == uuid.UUID(_WORKER_ID)
 
 
-# --- A session-end record after a lost COMMIT answer (issue #4507) ------------
-
-
 async def test_a_session_end_record_whose_commit_answer_was_lost_is_announced_once(
     world: _World,  # noqa: F811
 ) -> None:
-    # The stale-stop arm's final snapshot meets a session end every time, and
-    # the third records it on the row (issue #4007). The COMMIT of that record
-    # lands with its answer lost: nothing is published. The next session end
-    # finds the record on the row and announces it all the same, and the one
-    # after it publishes nothing.
+    # The stale-stop arm's final snapshot meets a session end every time, and the third
+    # records it on the row. The COMMIT of that record lands with its answer lost:
+    # nothing is published. The next session end finds the record on the row and
+    # announces it all the same, and the one after it publishes nothing.
     worker = uuid.UUID(_WORKER_ID)
     server = await _wedged_stop(world, worker, "stopped")
     frames: list[list[object]] = []

@@ -14,8 +14,8 @@ import (
 )
 
 // syncWorkingSet makes the working set at workingDir durable: when it returns nil,
-// every file and directory the tree held when it was called is on the disk (issue
-// #3999). The running-id snapshot calls it once its upload has published the tree,
+// every file and directory the tree held when it was called is on the disk. The
+// running-id snapshot calls it once its upload has published the tree,
 // before the generation marker names that tree. The server writes its world through
 // the page cache, and a marker made durable over an unsynced tree can outlive the
 // tree on a power loss; the skip-hydrate gate then boots the older world, and that
@@ -54,7 +54,7 @@ func (o syncOps) syncWorkingSet(ctx context.Context, workingDir string) error {
 
 // syncOps holds the tree sync's two system calls: syncfs is the one syncfs call
 // syncWorkingSet makes, and fsync the fsync the fallback walk makes of each entry. The
-// Manager builds it from its own syncfs and fsyncFd fields (issue #4017), so a test
+// Manager builds it from its own syncfs and fsyncFd fields, so a test
 // can answer syncfs as an older kernel or a seccomp profile does, and see what the
 // walk syncs, without writing state another manager reads.
 type syncOps struct {

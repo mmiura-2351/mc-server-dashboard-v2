@@ -2,9 +2,8 @@
 
 A Port so use cases never read the wall clock directly, keeping them
 deterministic and testable (TESTING.md Section 4). The community context owns its
-own ``Clock`` rather than importing the identity one, to keep the domain free of
-cross-context imports (DATABASE.md Section 5); a later refactor may promote a
-single shared ``Clock`` without changing its shape.
+own ``Clock`` because its domain imports no other context (DEVELOPMENT.md
+Section 5).
 """
 
 from __future__ import annotations

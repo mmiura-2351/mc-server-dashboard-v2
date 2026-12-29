@@ -1,28 +1,16 @@
-"""Role use cases: list / read / create / update / delete custom roles (6.4).
+"""Role use cases: list / read / create / update / delete custom roles.
 
 These run *after* the route's two-layer authorization dependency has admitted the
-caller (non-member -> 404, member-without-permission -> 403; Section 6.4). A role's
-creation and a permission edit confer permissions, so they check ``role:manage``
-again under the ceiling's locks (#3245); the other use cases assume an authorized
-member and only do the data work.
+caller (REQUIREMENTS.md Section 6.4). A role's creation and a permission edit
+confer permissions, so they check ``role:manage`` again under the ceiling's locks;
+the other use cases assume an authorized member and only do the data work.
 
-- :class:`ListRoles` / :class:`ReadRole` return the community's roles (role:read).
-- :class:`CreateRole` creates a custom role; every permission is validated against
-  the community-scoped catalog (platform-admin codes rejected — FR-AUTHZ-3/5), and
-  a duplicate name surfaces as :class:`RoleAlreadyExistsError` (the unique
-  constraint, translated by the UnitOfWork).
-- :class:`UpdateRole` renames and/or replaces the permission set with the same
-  validation, writing only the columns the request supplied. The preset Owner
-  role is immutable: its set must remain the full catalog, so any edit is
-  rejected (the simplest honest guard — issue #71).
-- :class:`DeleteRole` deletes a custom role; the preset Owner role is undeletable
-  (the same invariant the membership context enforces — a community must keep its
-  Owner role). Deleting a non-preset role cascades its ``membership_role`` rows via
-  the DB FK (``ondelete=CASCADE``, DATABASE.md Section 10).
+A duplicate name has no pre-check: the unique constraint surfaces it as
+:class:`RoleAlreadyExistsError`, translated by the adapters.
 
 Cross-community safety: read/update/delete validate the role belongs to *this*
-community (``role.community_id == community_id``), reporting a mismatch as
-not-found so no signal about another community's roles leaks (FR-AUTHZ-4).
+community, reporting a mismatch as not-found so no signal about another
+community's roles leaks (FR-AUTHZ-4).
 """
 
 from __future__ import annotations
@@ -41,6 +29,7 @@ from mc_server_dashboard_api.community.domain.entities import Role
 from mc_server_dashboard_api.community.domain.errors import (
     PresetRoleNotEditableError,
     RoleNotFoundError,
+    RolePermissionsChangedError,
 )
 from mc_server_dashboard_api.community.domain.permissions import (
     require_community_permission,
@@ -54,7 +43,7 @@ from mc_server_dashboard_api.community.domain.value_objects import (
     UserId,
 )
 
-# The routes' gate, checked again in a conferring write's transaction (#3245).
+# The routes' gate, checked again in a conferring write's transaction.
 _ROLE_MANAGE = Permission("role:manage")
 
 
@@ -121,8 +110,7 @@ class CreateRole:
             is_preset=False,
         )
         async with self.uow:
-            # The community before the ceiling's locks: the ceiling's lock order
-            # (#4021).
+            # The community before the ceiling's locks: the ceiling's lock order.
             await hold_community(self.uow, community_id)
             await enforce_permission_ceiling(
                 self.uow,
@@ -140,10 +128,17 @@ class CreateRole:
 class UpdateRole:
     """Rename and/or replace a role's permission set (role:manage).
 
-    The preset Owner role is immutable (issue #71): its permission set must stay the
+    A preset role is immutable: the Owner role's permission set must stay the
     full community-scoped catalog, so any edit raises
     :class:`PresetRoleNotEditableError`. A role outside this community is reported
     as not-found (cross-community safety, FR-AUTHZ-4).
+
+    ``expected_permissions``, required with ``permissions``, is the set the
+    caller's edit started from. When the role holds another set by now, replacing
+    it would undo, unseen, the edit that made it so:
+    :class:`RolePermissionsChangedError`. A role that already holds
+    ``permissions`` passes whatever was expected, so a request sent again after
+    its answer was lost succeeds.
     """
 
     uow: UnitOfWork
@@ -157,23 +152,24 @@ class UpdateRole:
         actor_id: UserId,
         name: str | None = None,
         permissions: set[Permission] | None = None,
+        expected_permissions: set[Permission] | None = None,
     ) -> Role:
         async with self.uow:
-            # The community first, the ceiling's lock order (#4021), by a rename
+            # The community first, the ceiling's lock order, by a rename
             # too: its UPDATE locks the role row, and the new name can then wait
             # for a community deletion that deleted a role of that name, whose
             # cascade would reach the renamed role only after.
             await hold_community(self.uow, community_id)
             # The ceiling below is evaluated against the set this write replaces,
-            # so a permission edit reads the role under a row lock (#3215):
+            # so a permission edit reads the role under a row lock:
             # against an unlocked read, a permission removed concurrently would
             # not count as newly conferred and could come back unchecked. The
-            # actor's own authority is locked too (#3241), in one pass with the
+            # actor's own authority is locked too, in one pass with the
             # role so the locks follow the ceiling's global order; lock_by_id
             # then re-reads the role that pass already holds. A role of another
             # community neither of them locks, and lock_by_id finds none, so two
-            # edits naming each other's community's role cannot deadlock
-            # (#4027). A rename writes only the name, so its read needs no lock.
+            # edits naming each other's community's role cannot deadlock.
+            # A rename writes only the name, so its read needs no lock.
             ceiling: set[Permission] = set()
             if permissions is None:
                 role = await self.uow.roles.get_by_id(role_id)
@@ -195,8 +191,10 @@ class UpdateRole:
             if permissions is not None:
                 validated = _validate_permissions(permissions)
                 check_gate(ceiling, _ROLE_MANAGE)
+                if role.permissions not in (validated, expected_permissions):
+                    raise RolePermissionsChangedError(str(role_id.value))
                 check_permission_ceiling(ceiling, validated - role.permissions)
-            # Write only the supplied columns (#3215), so an edit cannot restore
+            # Write only the supplied columns, so an edit cannot restore
             # a column it read before a concurrent edit of it committed.
             updated = await self.uow.roles.update(
                 role_id,
@@ -212,12 +210,10 @@ class UpdateRole:
 class DeleteRole:
     """Delete a custom role, cascading its assignments (role:manage).
 
-    The preset Owner role is undeletable: deleting it would strip the community of
-    the role that keeps it administrable (the same invariant the membership context
-    guards — issue #71). A role outside this community is reported as not-found,
+    A preset role is undeletable: the Owner role keeps the community
+    administrable. A role outside this community is reported as not-found,
     and so is a role that a concurrent deletion of it or of its community removed
-    while the DELETE waited for it. A non-preset role's ``membership_role`` rows
-    cascade via the DB FK (Section 10).
+    while the DELETE waited for it.
     """
 
     uow: UnitOfWork

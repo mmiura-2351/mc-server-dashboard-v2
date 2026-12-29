@@ -79,7 +79,7 @@ describe("LoginPage", () => {
     bootstrapSignedOut();
     renderLogin();
 
-    // The login POST is rejected with the uniform 401 (AUTH_API.md 1).
+    // The login POST is rejected with the uniform 401 (AUTH_API.md Section 1).
     fetchMock.mockResolvedValueOnce(
       new Response(
         JSON.stringify({ reason: "invalid_credentials", status: 401 }),
@@ -119,7 +119,7 @@ describe("LoginPage", () => {
     expect(getAccessToken()).toBe("issued");
   });
 
-  // A 200 whose body carries no usable access token (#3418) must not sign in.
+  // A 200 whose body carries no usable access token must not sign in.
   it.each([
     ["an empty object", "{}"],
     ["a numeric access_token", '{"access_token":123}'],
@@ -191,7 +191,7 @@ describe("LoginPage", () => {
   });
 
   // Stable names next to the autocomplete hints, as on the other credential
-  // forms, for password managers (#4121).
+  // forms, for password managers.
   it("names the credential inputs next to their autocomplete hints", async () => {
     bootstrapSignedOut();
     renderLogin();
@@ -205,8 +205,8 @@ describe("LoginPage", () => {
     expect(password).toHaveAttribute("autocomplete", "current-password");
   });
 
-  // A script's form.submit() fires no submit event, so a GET form would put
-  // the named credentials in the URL (#4180).
+  // A script's form.submit() fires no submit event, so a GET form would put the
+  // named credentials in the URL.
   it("posts the sign-in form", async () => {
     bootstrapSignedOut();
     renderLogin();

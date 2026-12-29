@@ -1,4 +1,4 @@
-"""The login's dummy hash through the real wiring (issue #3832).
+"""The login's dummy hash through the real wiring.
 
 The unknown-user login path verifies against a dummy hash, built once per process
 from a throwaway plaintext. These tests drive ``POST /auth/login`` through the
@@ -145,8 +145,8 @@ def _log_in(client: TestClient) -> httpx2.Response:
 
 
 def _assert_logged_in(response: httpx2.Response, user: User) -> None:
-    """Assert a 200. Nothing here can lock ``user`` out, so a 401 is argon2
-    refusing the correct password, the intermittent #3748: fail with its report."""
+    """Assert a 200. Nothing here can lock ``user`` out, so a 401 is argon2 refusing the
+    correct password, an intermittent fault: fail with its report."""
     __tracebackhide__ = True
     if response.status_code == 401:
         raise AssertionError(
@@ -172,7 +172,7 @@ def test_a_dummy_hash_build_failure_answers_503_until_a_build_succeeds(
     _assert_logged_in(again, alice)
     # The failure was not remembered, and the success was: two builds, not three.
     assert len(builds) == 2
-    # Off the event loop, on the dedicated KDF pool (#1696).
+    # Off the event loop, on the dedicated KDF pool.
     assert all(name.startswith("password-kdf") for name in builds), builds
 
 

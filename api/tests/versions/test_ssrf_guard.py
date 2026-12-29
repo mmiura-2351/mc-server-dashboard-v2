@@ -1,13 +1,11 @@
-"""SSRF guard for the versions fetchers: HTTPS-only + private-IP refusal (#1598).
+"""SSRF guard for outbound catalog fetches: HTTPS-only + private-IP refusal.
 
-Mirrors the Modrinth guard tests (``tests/servers/test_modrinth_catalog_adapter``):
-a public address passes, private/loopback/link-local/CGNAT/IPv6-loopback are
-refused, a non-HTTPS URL is refused, and DNS failure surfaces as a blocked host.
-The resolver is injected so the tests never touch the network.
+A public address passes, private/loopback/link-local/CGNAT/IPv6-loopback are refused, a
+non-HTTPS URL is refused, and DNS failure surfaces as a blocked host. The resolver is
+injected so the tests never touch the network.
 
-The returned :class:`PinnedRequest` pins the resolved IP into the request URL so
-callers connect to the validated address, closing the DNS-rebinding TOCTOU window
-(issue #1989).
+The returned :class:`PinnedRequest` pins the resolved IP into the request URL so callers
+connect to the validated address, closing the DNS-rebinding TOCTOU window.
 """
 
 from __future__ import annotations
@@ -104,8 +102,22 @@ async def test_rejects_url_without_host() -> None:
         )
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.com:99999/server.jar",
+        "https://[example.com/server.jar",
+        # urlparse takes this one, and the HTTP client refuses it.
+        "https://example.com/server\x01.jar",
+    ],
+)
+async def test_rejects_malformed_url(url: str) -> None:
+    with pytest.raises(BlockedHostError, match="malformed URL"):
+        await assert_url_allowed(url, _resolver=_resolver_for("93.184.216.34"))
+
+
 async def test_rejects_non_ascii_host() -> None:
-    """A non-ASCII (IDNA U-label) host is refused before resolution (#3329).
+    """A non-ASCII (IDNA U-label) host is refused before resolution.
 
     The pinned request carries the hostname in ``Host`` and SNI, which must be
     ASCII; the guard accepts only the A-label (``xn--``) form.
@@ -118,10 +130,19 @@ async def test_rejects_non_ascii_host() -> None:
 
 
 async def test_rejects_host_the_idna_codec_refuses() -> None:
-    """An ASCII host no resolver can encode (a 64-char label) is refused (#3329)."""
+    """An ASCII host no resolver can encode (a 64-char label) is refused."""
     with pytest.raises(BlockedHostError, match="invalid host"):
         await assert_url_allowed(
             f"https://{'a' * 64}.example/server.jar",
+            _resolver=_resolver_for("93.184.216.34"),
+        )
+
+
+async def test_rejects_host_with_a_control_character() -> None:
+    """The resolver would read the name up to the NUL and check another host."""
+    with pytest.raises(BlockedHostError, match="invalid host"):
+        await assert_url_allowed(
+            "https://example.com\x00.x/server.jar",
             _resolver=_resolver_for("93.184.216.34"),
         )
 
@@ -133,9 +154,6 @@ async def test_allows_a_label_host() -> None:
         _resolver=_resolver_for("93.184.216.34"),
     )
     assert result.headers == {"Host": "xn--bcher-kva.example"}
-
-
-# --- PinnedRequest IP-pinning tests (#1989) ---
 
 
 async def test_pinned_request_ipv6_brackets() -> None:

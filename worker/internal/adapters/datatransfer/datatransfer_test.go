@@ -25,12 +25,12 @@ import (
 // Existing fixtures keep their short name; production uses scratchformat directly.
 const generationMarkerFile = scratchformat.GenerationMarkerFile
 
-// tarOf builds an in-memory tar of {name: content}.
 // plainMarker renders a generation as the bare number. The Worker's own rendering
-// signs it (instancemanager, issue #3349); the adapter writes whatever it is given, and
+// signs it (instancemanager); the adapter writes whatever it is given, and
 // these tests read the value back.
 func plainMarker(gen uint64) []byte { return []byte(strconv.FormatUint(gen, 10)) }
 
+// tarOf builds an in-memory tar of {name: content}.
 func tarOf(files map[string]string) []byte {
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
@@ -84,7 +84,7 @@ func TestHydrateUnpacksWorkingSet(t *testing.T) {
 func TestHydrateReplacesStaleWorkingSet(t *testing.T) {
 	// Hydrate must REPLACE the dest's contents, not merge: a file present in the
 	// stale working set but absent from the served tar must be gone afterwards
-	// (the A->B->A stale-generation case, issue #772). A merge would leave the
+	// (the A->B->A stale-generation case). A merge would leave the
 	// stale file behind, producing an internally inconsistent mixed-generation
 	// world that region fsck cannot detect.
 	body := tarOf(map[string]string{
@@ -138,7 +138,7 @@ func TestHydrateReplacesStaleWorkingSet(t *testing.T) {
 func TestHydrateDoesNotFollowPreexistingSymlink(t *testing.T) {
 	// A pre-existing symlink in the working set at a path a tar member also names
 	// must NOT be followed: hydrating into a brand-new tree means the planted link
-	// is never traversed, so the link's target is left untouched (issue #772).
+	// is never traversed, so the link's target is left untouched.
 	body := tarOf(map[string]string{"server.properties": "from-tar"})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write(body)
@@ -186,8 +186,7 @@ func TestHydrateDoesNotFollowPreexistingSymlink(t *testing.T) {
 
 func TestHydrateLeavesNoTempSiblingsInScratch(t *testing.T) {
 	// The temp/trash dirs the swap uses live in the scratch root next to dest; a
-	// successful hydrate must clean them all up so ScanHeldServers does not later
-	// see bogus held-server entries (issue #772, scratchscan.go interplay).
+	// successful hydrate must clean them all up.
 	body := tarOf(map[string]string{"server.properties": "x"})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write(body)
@@ -293,7 +292,7 @@ func TestHydrateRejectsAbsoluteMember(t *testing.T) {
 	}
 }
 
-// The member file is created only where nothing is (issue #3940): a symlink or a
+// The member file is created only where nothing is: a symlink or a
 // hard link already at its name fails the unpack, and the file outside the unpack
 // directory that it names is left untouched.
 func TestUnpackDoesNotWriteThroughALinkAtAMembersName(t *testing.T) {
@@ -328,7 +327,7 @@ func TestUnpackDoesNotWriteThroughALinkAtAMembersName(t *testing.T) {
 
 // A symlink planted at a directory on a member's path, whether it points outside
 // the unpack directory or at another directory inside it, fails the unpack, and
-// nothing is created behind it (issue #3940): every directory on the path is
+// nothing is created behind it: every directory on the path is
 // opened without following a link, with openat2 or, on a kernel without it,
 // with O_NOFOLLOW.
 func TestUnpackDoesNotWriteThroughALinkAtADirectoryOnAMembersPath(t *testing.T) {
@@ -476,8 +475,8 @@ func TestUnpackCreatesDirectoriesWithMode0750(t *testing.T) {
 }
 
 // A directory member whose name an entry other than a directory already holds
-// fails the unpack, as os.MkdirAll failed it: here a dangling link, which the
-// walk refuses to open (issue #3940) instead of following it into a mkdir at its
+// fails the unpack: here a dangling link, which the
+// walk refuses to open instead of following it into a mkdir at its
 // target, with openat2 or without it. The error names the refused open.
 func TestUnpackRefusesADirectoryMemberWhoseNameALinkHolds(t *testing.T) {
 	for _, kernel := range []string{"openat2", "without openat2"} {
@@ -511,7 +510,7 @@ func TestUnpackRefusesADirectoryMemberWhoseNameALinkHolds(t *testing.T) {
 }
 
 // An interrupted mkdirat that had already created its directory answers EEXIST
-// on its EINTR retry (issue #3940). The walk then opens what is at the name all
+// on its EINTR retry. The walk then opens what is at the name all
 // the same, and that open is what judges it: the directory is used, while a link
 // or a file planted in the same window is refused as at any other open. The
 // planting happens between the walk's first open and its mkdirat.
@@ -661,19 +660,19 @@ func TestSnapshotPacksAndUploadsWithContentLength(t *testing.T) {
 	if gen != 9 {
 		t.Fatalf("generation = %d, want 9", gen)
 	}
-	// The declared base generation (the set's hydrated-from generation) rides the
-	// request header so the API's publish-time guard can check it (#847).
+	// The declared base generation rides the
+	// request header so the API's publish-time guard can check it.
 	if gotBaseGen != "7" {
 		t.Fatalf("X-Working-Set-Base-Generation = %q, want %q", gotBaseGen, "7")
 	}
 	// The publishing Worker's id rides the request header so the API's guard can tell
 	// a same-Worker re-publish (lost-response self-heal) from a different-Worker stale
-	// publish (#847 bug 3).
+	// publish.
 	if gotWorkerID != "worker-7" {
 		t.Fatalf("X-Worker-Id = %q, want %q", gotWorkerID, "worker-7")
 	}
-	// The snapshot-source mode header is gone (#927: one region rule set, no
-	// source-keyed split), so the Worker never sends it.
+	// The Worker sends no snapshot-source mode header: the API applies one region
+	// rule set to every snapshot.
 	if hadSource {
 		t.Fatal("X-Snapshot-Source header sent; the mode split was removed (#927)")
 	}
@@ -705,8 +704,7 @@ func TestSnapshotPacksAndUploadsWithContentLength(t *testing.T) {
 
 func TestSnapshotOmitsBaseGenerationHeaderWhenUnknown(t *testing.T) {
 	// A base generation of 0 (an unknown / never-hydrated set) must NOT send the
-	// header (issue #847): the API's publish-time guard then has no base to compare
-	// and the publish proceeds as before, keeping the header backward-compatible.
+	// header.
 	srcDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(srcDir, "server.properties"), []byte("p"), 0o640); err != nil {
 		t.Fatal(err)
@@ -729,9 +727,7 @@ func TestSnapshotOmitsBaseGenerationHeaderWhenUnknown(t *testing.T) {
 	if hadBaseGen {
 		t.Fatal("X-Working-Set-Base-Generation header sent for base generation 0")
 	}
-	// An empty worker id (e.g. an unconfigured Worker) must NOT send the header
-	// (issue #847 bug 3): the API's guard then treats the publisher as unknown and
-	// stays permissive.
+	// An empty worker id must NOT send the header.
 	if hadWorkerID {
 		t.Fatal("X-Worker-Id header sent for an empty worker id")
 	}
@@ -739,7 +735,7 @@ func TestSnapshotOmitsBaseGenerationHeaderWhenUnknown(t *testing.T) {
 
 func TestSnapshotExcludesGenerationMarker(t *testing.T) {
 	// The Worker-private generation marker at the scratch root must NOT be packed
-	// into the snapshot (issue #763): it is Worker-private state that would
+	// into the snapshot: it is Worker-private state that would
 	// otherwise land in the authoritative stored working set and be re-hydrated to
 	// other Workers / the live Minecraft dir. A same-named file deeper in the tree
 	// is part of the legitimate world and must still be packed.
@@ -748,7 +744,7 @@ func TestSnapshotExcludesGenerationMarker(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A leftover marker TEMP file at the root (a crash before writeGeneration's
-	// rename, issue #834) must ALSO be excluded — the exclusion is by prefix.
+	// rename) must ALSO be excluded — the exclusion is by prefix.
 	if err := os.WriteFile(filepath.Join(srcDir, generationMarkerFile+"-123456"), []byte("temp"), 0o640); err != nil {
 		t.Fatal(err)
 	}
@@ -868,7 +864,7 @@ func TestSnapshotRemovesSpoolFile(t *testing.T) {
 func TestSweepSnapshotSpoolsRemovesLeftoverSpools(t *testing.T) {
 	// A crash mid-snapshot leaks snapshot-*.tar in the scratch root; the startup
 	// sweep must reclaim them while leaving server working-set dirs and unrelated
-	// files untouched (issue #787).
+	// files untouched.
 	scratch := t.TempDir()
 	leaked := []string{"snapshot-123.tar", "snapshot-abc.tar"}
 	for _, name := range leaked {
@@ -905,7 +901,7 @@ func TestSweepSnapshotSpoolsMissingRootIsNoOp(t *testing.T) {
 }
 
 // PackSnapshot creates a tar spool in the scratch root (srcDir's parent) that
-// contains the working set, and its cleanup function removes the spool (issue #1710).
+// contains the working set, and its cleanup function removes the spool.
 func TestPackSnapshotSpoolsToScratchRoot(t *testing.T) {
 	scratch := t.TempDir()
 	srcDir := filepath.Join(scratch, "server")
@@ -966,7 +962,7 @@ func TestPackSnapshotSpoolsToScratchRoot(t *testing.T) {
 }
 
 // UploadSnapshot streams the spool file with the correct headers and returns
-// the API's generation from the response (issue #1710).
+// the API's generation from the response.
 func TestUploadSnapshotStreamsSpoolWithHeaders(t *testing.T) {
 	// Create a spool from a real working set using PackSnapshot.
 	scratch := t.TempDir()
@@ -1077,7 +1073,7 @@ func closedDataPlane(t *testing.T) (*http.Client, string) {
 }
 
 // TestTransferErrorNamesTheDataPlaneURL pins that a transfer against an
-// unreachable data plane names the URL the Worker was handed (issue #2595). An
+// unreachable data plane names the URL the Worker was handed. An
 // operator who keeps the shipped compose default (MCD_API_SERVER__DATA_PLANE_BASE_URL
 // pinned to the compose-internal http://api:8000) and then adds a Worker on a second
 // host gets no boot-time signal at all — the variable is set, so the API's startup
@@ -1124,7 +1120,7 @@ func TestTransferErrorNamesTheDataPlaneURL(t *testing.T) {
 // changed between the walk's fstat and the copy leaves a consistent tar: the entry
 // is exactly the header-declared (stat-time) size and the archive untars cleanly.
 // A grown file is capped (no ErrWriteTooLong); a shrunk file is zero-padded. Each
-// drift is logged (issue #820).
+// drift is logged.
 func TestWriteRegularSizeDriftBetweenWalkAndCopy(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -1194,7 +1190,7 @@ func TestWriteRegularSizeDriftBetweenWalkAndCopy(t *testing.T) {
 }
 
 // sweepHydrateLeftovers reclaims this id's .hydrate-<id>-* temp/trash siblings a
-// crashed hydrate left behind, and touches nothing else (issue #806).
+// crashed hydrate left behind, and touches nothing else.
 func TestSweepHydrateLeftovers(t *testing.T) {
 	scratch := t.TempDir()
 	// A stale leftover for "server" from a crashed hydrate.
@@ -1252,7 +1248,7 @@ func (h *capturingHandler) hasMessage(msg string) bool {
 
 // TestWriteRegularVanishedFileIsSkipped verifies that a file deleted between
 // the walk and the open (ENOENT) is skipped and does not fail the
-// snapshot (issue #820). The tar must contain the other files but not the
+// snapshot. The tar must contain the other files but not the
 // vanished one.
 func TestWriteRegularVanishedFileIsSkipped(t *testing.T) {
 	srcDir := t.TempDir()
@@ -1295,7 +1291,7 @@ func TestWriteRegularVanishedFileIsSkipped(t *testing.T) {
 }
 
 // TestWriteRegularVanishedFileOtherErrorFails verifies that non-ENOENT open
-// errors (e.g. permission denied) still fail the snapshot (issue #820).
+// errors (e.g. permission denied) still fail the snapshot.
 func TestWriteRegularVanishedFileOtherErrorFails(t *testing.T) {
 	srcDir := t.TempDir()
 	target := filepath.Join(srcDir, "noperm.txt")
@@ -1316,8 +1312,8 @@ func TestWriteRegularVanishedFileOtherErrorFails(t *testing.T) {
 }
 
 // TestSnapshotSkipsVanishedFilesAndSucceeds verifies that a snapshot of a
-// directory where a file disappears between the walk and the open succeeds
-// (issue #820). The vanished file must be absent from the uploaded tar, and the
+// directory where a file disappears between the walk and the open succeeds.
+// The vanished file must be absent from the uploaded tar, and the
 // remaining files must be present.
 func TestSnapshotSkipsVanishedFilesAndSucceeds(t *testing.T) {
 	srcDir := t.TempDir()
@@ -1382,8 +1378,8 @@ func TestSnapshotSkipsVanishedFilesAndSucceeds(t *testing.T) {
 	}
 }
 
-// TestWalkIntoVanishedDirIsSkipped verifies the directory analog of the #820/#853
-// file-vanish race (issue #854): a directory deleted between the parent's walk and
+// TestWalkIntoVanishedDirIsSkipped verifies the directory analog of the
+// file-vanish race: a directory deleted between the parent's walk and
 // its open (ENOENT) is skipped with a Warn rather than failing the whole snapshot.
 // The kept sibling must still be archived.
 func TestWalkIntoVanishedDirIsSkipped(t *testing.T) {
@@ -1446,7 +1442,7 @@ func TestWalkIntoVanishedDirIsSkipped(t *testing.T) {
 
 // A directory removed after the walk opened it and before the walk lists it makes
 // the listing fail with ENOENT. The pack skips it with the same Warn as a
-// directory gone before the open, rather than failing as a whole (issue #4820).
+// directory gone before the open, rather than failing as a whole.
 func TestPackSkipsADirectoryRemovedBetweenItsOpenAndItsListing(t *testing.T) {
 	work := filepath.Join(t.TempDir(), "work")
 	writeTree(t, work, map[string]string{"kept.txt": "keep"})
@@ -1480,7 +1476,7 @@ func TestPackSkipsADirectoryRemovedBetweenItsOpenAndItsListing(t *testing.T) {
 
 // TestWalkIntoNonENOENTDirErrorFails verifies a directory open error other than a
 // vanish or a type change (e.g. a permission error) still fails the whole
-// snapshot, never a silent skip (#854).
+// snapshot, never a silent skip.
 func TestWalkIntoNonENOENTDirErrorFails(t *testing.T) {
 	root := t.TempDir()
 	sub := filepath.Join(root, "sub")
@@ -1504,8 +1500,8 @@ func TestWalkIntoNonENOENTDirErrorFails(t *testing.T) {
 	}
 }
 
-// TestWalkIntoVanishedEntryInfoIsSkipped verifies the lstat member of the
-// #820/#853/#854 vanish-race family (issue #887): an entry that disappears between
+// TestWalkIntoVanishedEntryInfoIsSkipped verifies the lstat case of the
+// vanish race: an entry that disappears between
 // the directory's listing and the walk's lstat of it (ENOENT) is skipped
 // with a Warn rather than failing the whole snapshot. The kept sibling must still
 // be archived.
@@ -1567,7 +1563,7 @@ func TestWalkIntoVanishedEntryInfoIsSkipped(t *testing.T) {
 }
 
 // TestWalkIntoNonENOENTEntryInfoErrorFails verifies a non-ENOENT lstat error still
-// fails the whole snapshot, never a silent skip (issue #887).
+// fails the whole snapshot, never a silent skip.
 func TestWalkIntoNonENOENTEntryInfoErrorFails(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "file.txt"), []byte("x"), 0o640); err != nil {
@@ -1589,7 +1585,7 @@ func TestWalkIntoNonENOENTEntryInfoErrorFails(t *testing.T) {
 
 // When the final temp->destDir swap rename fails after the old working set was
 // already displaced aside to .displaced-<id>, unpackAndSwap must restore the old copy
-// so no data is lost (the displace-first restore branch, issue #772 / #806 / #910).
+// so no data is lost (the displace-first restore branch).
 // The old copy must end up recoverable (here: back at destDir) and never be left as
 // the only copy under a .hydrate-* name a later sweep would delete.
 func TestHydrateRestoresOldCopyWhenSwapRenameFails(t *testing.T) {
@@ -1613,7 +1609,7 @@ func TestHydrateRestoresOldCopyWhenSwapRenameFails(t *testing.T) {
 		t.Fatal("expected unpackAndSwap to fail when the swap rename fails")
 	}
 
-	// The old copy must be back at destDir (restored from trash) with its content.
+	// The old copy must be back at destDir (restored from .displaced-<id>) with its content.
 	got, err := os.ReadFile(filepath.Join(dest, "level.dat"))
 	if err != nil {
 		t.Fatalf("old working set not restored to destDir: %v", err)
@@ -1634,8 +1630,8 @@ func TestHydrateRestoresOldCopyWhenSwapRenameFails(t *testing.T) {
 }
 
 // A hydrate over an existing scratch must MOVE the displaced old working set aside to
-// .displaced-<id> rather than delete it (issue #906): when the final stop snapshot
-// definitively failed, #845 retained that scratch as the only copy of the world, and
+// .displaced-<id> rather than delete it: when the final stop snapshot
+// definitively failed, the stop retained that scratch as the only copy of the world, and
 // the next start's hydrate would otherwise destroy it. The displaced tree's content
 // must be preserved intact for operator recovery.
 func TestHydrateDisplacesOldWorkingSetInsteadOfDeleting(t *testing.T) {
@@ -1648,7 +1644,7 @@ func TestHydrateDisplacesOldWorkingSetInsteadOfDeleting(t *testing.T) {
 	scratch := t.TempDir()
 	dest := filepath.Join(scratch, "server")
 	// A pre-existing working set holding the only copy of a world progressed past the
-	// store (the retained-for-recovery scratch, #845).
+	// store (the retained-for-recovery scratch).
 	if err := os.MkdirAll(filepath.Join(dest, "world"), 0o750); err != nil {
 		t.Fatal(err)
 	}
@@ -1678,7 +1674,7 @@ func TestHydrateDisplacesOldWorkingSetInsteadOfDeleting(t *testing.T) {
 }
 
 // A 200 hydrate must REPLACE destDir with a different directory object, not rewrite it
-// in place. The instancemanager's generation-stamp guard (issue #2284) detects a
+// in place. The instancemanager's generation-stamp guard detects a
 // concurrent re-placement by comparing the working dir's identity (os.SameFile against
 // a pinned descriptor) across the snapshot's window — it is correct ONLY because this
 // swap is a rename. Nothing else pins that, so an "optimisation" here that unpacked
@@ -1720,11 +1716,11 @@ func TestHydrateSwapChangesDestDirIdentity(t *testing.T) {
 }
 
 // A SECOND hydrate over the same id must KEEP the tree already at .displaced-<id> and
-// discard the working set it just displaced (oldest-wins, issue #2278). A surviving
+// discard the working set it just displaced (oldest-wins). A surviving
 // .displaced-<id> means no snapshot for this id has succeeded since it was created (any
-// success calls sweepDisplaced, bar one that declined the sweep because the tree it packed
-// had been replaced, issue #2291), so both trees are unpublished branches; the policy
-// retains the FIRST one. At most one displaced tree per server still holds (#906), and
+// success calls sweepDisplaced, bar the sweeps unpackAndSwap's doc lists that declined
+// or put the tree back), so both trees are unpublished branches; the policy
+// retains the FIRST one. At most one displaced tree per server still holds, and
 // the superseded set must leave no .hydrate-* leftover behind.
 func TestHydrateKeepsOldestDisplacedTree(t *testing.T) {
 	body := tarOf(map[string]string{"server.properties": "x"})
@@ -1750,7 +1746,7 @@ func TestHydrateKeepsOldestDisplacedTree(t *testing.T) {
 	if _, err := c.Hydrate(context.Background(), srv.URL, "tok", dest, "", plainMarker); err != nil {
 		t.Fatalf("first Hydrate: %v", err)
 	}
-	// Second hydrate displaces working set "v2", which must replace the v1 displaced tree.
+	// Second hydrate displaces working set "v2"; the v1 displaced tree must stay.
 	seed("v2")
 	if _, err := c.Hydrate(context.Background(), srv.URL, "tok", dest, "", plainMarker); err != nil {
 		t.Fatalf("second Hydrate: %v", err)
@@ -1784,20 +1780,20 @@ func TestHydrateKeepsOldestDisplacedTree(t *testing.T) {
 	}
 }
 
-// Displace-first ordering (issue #910): the "aside" step must move the old working
+// Displace-first ordering: the "aside" step must move the old working
 // set DIRECTLY to .displaced-<id>, never to an intermediate .hydrate-<id>-*.trash
-// name. The distinction is load-bearing: a crash (or the fsync error return) after
+// name. The distinction is load-bearing: a crash after
 // the aside-rename but before the swap-in completes leaves the old world ONLY under
 // that aside name with destDir absent. If the aside name is a .hydrate-<id>-* one, the
-// NEXT hydrate's sweepHydrateLeftovers deletes it — destroying the #906 recovery copy
+// NEXT hydrate's sweepHydrateLeftovers deletes it — destroying the recovery copy
 // one hydrate later. This pins the on-disk state at the instant of swap-in: the old
 // copy must already sit at .displaced-<id> and nothing must be parked under a
 // .hydrate-* name a sweep would delete.
 //
-// SCOPE (issue #2278): this rule applies when the .displaced-<id> slot is EMPTY, as in
+// SCOPE: this rule applies when the .displaced-<id> slot is EMPTY, as in
 // this fixture. When it is already occupied, oldest-wins keeps the tree that is there
 // and deliberately parks the superseded live set under a sweepable .hydrate-<id>-* name
-// — see TestSwapParksSupersededSetUnderSweepableName. That is not a regression of #910:
+// — see TestSwapParksSupersededSetUnderSweepableName. That does not break this rule:
 // a recovery copy still sits at .displaced-<id> throughout.
 func TestSwapAsidesOldCopyToDisplacedNotTrash(t *testing.T) {
 	scratch := t.TempDir()
@@ -1857,7 +1853,7 @@ func TestSwapAsidesOldCopyToDisplacedNotTrash(t *testing.T) {
 	}
 }
 
-// Re-running an interrupted hydrate must NOT destroy the recovery copy (issue #910):
+// Re-running an interrupted hydrate must NOT destroy the recovery copy:
 // a crash between the displace-aside and the swap-in leaves destDir absent and the
 // only copy of the world under .displaced-<id>. The next hydrate has nothing to
 // displace, so it must leave that .displaced-<id> tree intact — nothing in the slot is
@@ -1894,19 +1890,15 @@ func TestReHydrateDoesNotDeleteDisplacedWhenDestAbsent(t *testing.T) {
 	}
 }
 
-// A failed restore on the swap-in failure path must NEVER delete the only copy
-// (issue #910 finding 2): with the displace-first reorder the old world sits under
+// A failed restore on the swap-in failure path must NEVER delete the only copy:
+// with the displace-first swap the old world sits under
 // .displaced-<id> when the swap rename fails, so even if the restore rename back to
 // destDir also fails, the recovery copy survives there. This forces the swap rename
-// to fail and asserts the old content is recoverable from .displaced-<id> (the swap
-// path never actively removes it).
+// to fail and asserts the old content survives, at destDir or at .displaced-<id> (the
+// swap path never actively removes it).
 func TestHydrateNeverDeletesOnlyCopyOnSwapFailure(t *testing.T) {
 	orig := swapRename
-	// Fail the swap-in AND any restore attempt: both go through swapRename only for
-	// the swap-in; the restore uses os.Rename directly. To keep destDir absent so the
-	// only copy lives under .displaced-<id>, remove destDir inside the forced swap so
-	// the subsequent restore os.Rename has no live destDir to clobber and the copy is
-	// observed at .displaced-<id>.
+	// Fail the swap-in. The restore uses os.Rename directly, so it still runs.
 	swapRename = func(_, _ string) error { return errors.New("forced swap failure") }
 	defer func() { swapRename = orig }()
 
@@ -1937,12 +1929,12 @@ func TestHydrateNeverDeletesOnlyCopyOnSwapFailure(t *testing.T) {
 	}
 }
 
-// The generation marker must be present in the temp tree BEFORE the swap-in rename
-// (issue #917 bug 1): if it is written after the swap, a crash between swap-in and
+// The generation marker must be present in the temp tree BEFORE the swap-in rename:
+// if it is written after the swap, a crash between swap-in and
 // marker write leaves a destDir with no marker — the API reads gen 0 and re-dispatches
 // hydrate, and that spurious retry discards this working set whenever a .displaced-<id>
-// is retained (issue #2278). What it holds is the caller's rendering of the served
-// generation, which signs it (issue #3349).
+// is retained. What it holds is the caller's rendering of the served
+// generation, which signs it.
 func TestGenerationMarkerPresentAtSwapTime(t *testing.T) {
 	const servedGen uint64 = 42
 	body := tarOf(map[string]string{"server.properties": "new"})
@@ -1985,11 +1977,11 @@ func TestGenerationMarkerPresentAtSwapTime(t *testing.T) {
 	}
 }
 
-// TestHydrateSkipsRootGenerationMarkerMembers pins issue #3433. A stored working set
-// can hold an operator-created entry at the generation marker's name — a directory,
-// planted at rest through the files API, an upload or an import. Unpacked as-is, the
-// directory took the marker's name and the marker write that follows failed with
-// EISDIR, so every hydrate, and every start, failed. The unpack now leaves out every
+// A stored working set can hold an
+// entry at the generation marker's name — a directory planted at rest before the
+// API reserved the name. Unpacked as-is, the directory would take the marker's name
+// and fail the marker write that follows with EEXIST, and with it every hydrate and
+// every start. The unpack leaves out every
 // root member the snapshot walk leaves out (walkInto's prefix exclusion): such a
 // member is Worker-private by name and never part of the world, so the hydrate stamps
 // the marker as usual. A same-named entry deeper in the tree is ordinary world data
@@ -2051,9 +2043,9 @@ func TestHydrateSkipsRootGenerationMarkerMembers(t *testing.T) {
 }
 
 // Prior displaced tree must survive a swap failure when both destDir and
-// .displaced-<id> exist (issue #917 bug 2): the prior displaced must not be deleted
+// .displaced-<id> exist: the prior displaced must not be deleted
 // before the swap-in succeeds, so a swap failure leaves both the old destDir and the
-// prior displaced recoverable. Under oldest-wins (issue #2278) this also covers the
+// prior displaced recoverable. Under oldest-wins this also covers the
 // restore path: the retained tree is never touched at all, and the superseded set is
 // renamed back from its aside name instead of being dropped.
 func TestPriorDisplacedSurvivesSwapFailure(t *testing.T) {
@@ -2102,7 +2094,7 @@ func TestPriorDisplacedSurvivesSwapFailure(t *testing.T) {
 }
 
 // Pins the exact on-disk layout AT THE INSTANT of the swap-in rename when the
-// .displaced-<id> slot is already occupied (oldest-wins, issue #2278):
+// .displaced-<id> slot is already occupied (oldest-wins):
 //
 //	.displaced-server        → still holds "prior"   (retained, never renamed)
 //	.hydrate-server-superseded-* → holds "current"   (the set this hydrate supersedes)
@@ -2174,7 +2166,7 @@ func TestSwapParksSupersededSetUnderSweepableName(t *testing.T) {
 
 // After a SUCCESSFUL swap with a prior displaced tree present, the retained tree keeps
 // its content, the superseded set is dropped (no .hydrate-* leftover pinning disk), and
-// destDir holds the new set plus its generation marker (issue #2278).
+// destDir holds the new set plus its generation marker.
 func TestSupersededSetDroppedOnSuccessfulSwap(t *testing.T) {
 	scratch := t.TempDir()
 	dest := filepath.Join(scratch, "server")
@@ -2218,10 +2210,10 @@ func TestSupersededSetDroppedOnSuccessfulSwap(t *testing.T) {
 	}
 }
 
-// A running-id snapshot's displaced sweep takes no per-id reservation (#829 item 4), and
+// A running-id snapshot's displaced sweep takes no per-id reservation, and
 // its identity pin still passes until the hydrate parks destDir aside, so its rename can
 // empty the .displaced-<id> slot after the oldest-wins check read it as held and before
-// the hydrate drops the set it superseded (issue #3112). Dropping it then leaves no local
+// the hydrate drops the set it superseded. Dropping it then leaves no local
 // tree at all: the sweep removed the tree oldest-wins kept, and the drop removes the one
 // given up for it. The hydrate must find the slot empty at the drop and park the
 // superseded set there instead, the outcome it reaches when the sweep lands before its
@@ -2347,7 +2339,7 @@ func TestSupersededSetKeptWhenSweepEmptiesSlotBeforeDrop(t *testing.T) {
 }
 
 // A failed swap-in must put the superseded set back at destDir and leave the retained
-// tree untouched (issue #2278): oldest-wins drops the superseded set only AFTER the
+// tree untouched: oldest-wins drops the superseded set only AFTER the
 // swap-in succeeds, so a failure loses nothing and leaves no scratch leftovers.
 func TestSupersededSetRestoredWhenSwapFails(t *testing.T) {
 	orig := swapRename
@@ -2394,7 +2386,7 @@ func TestSupersededSetRestoredWhenSwapFails(t *testing.T) {
 }
 
 // A crash between the aside-rename and the swap-in must CONVERGE on the next hydrate,
-// not accumulate (issue #2278, the S2 crash row). The post-crash fixture is destDir
+// not accumulate. The post-crash fixture is destDir
 // absent, the retained tree at .displaced-<id>, the superseded set and the unpacked temp
 // tree both under .hydrate-<id>-* names. A fresh hydrate sweeps both leftovers, finds
 // nothing to displace, and swaps in — ending at the same state a clean run produces,
@@ -2444,13 +2436,12 @@ func TestCrashBetweenAsideAndSwapConvergesToOldest(t *testing.T) {
 	}
 }
 
-// Junk in the .displaced-<id> slot must NOT shadow a real world (issue #2278). Under
-// newest-wins junk was simply overwritten; under oldest-wins an occupied-looking slot
+// Junk in the .displaced-<id> slot must NOT shadow a real world. Under
+// oldest-wins an occupied-looking slot
 // makes the hydrate discard the live set, so "occupied" must mean "a directory holding
-// something", not merely "a name exists". Realistic sources are a partially-failed
-// best-effort RemoveAll in sweepDisplaced and an operator's half-finished manual
-// cleanup (STORAGE.md Section 4.6). In both sub-cases the hydrate must take the
-// ordinary path: the live set lands at .displaced-<id> and is recoverable.
+// something", not merely "a name exists". A realistic source is an operator's
+// half-finished manual cleanup (STORAGE.md Section 4.6). In every sub-case the hydrate
+// must take the ordinary path: the live set lands at .displaced-<id> and is recoverable.
 func TestJunkDisplacedSlotDoesNotShadowLiveSet(t *testing.T) {
 	cases := []struct {
 		name string
@@ -2481,7 +2472,7 @@ func TestJunkDisplacedSlotDoesNotShadowLiveSet(t *testing.T) {
 		}},
 		// Same, via a marker TEMP sibling: writeGeneration writes the marker atomically
 		// through a ".mcsd_generation-XXXX" temp + rename, so a crash before the rename
-		// leaves one behind. The match must be by prefix, as hasWorkingSet does (#2279).
+		// leaves one behind. The match must be by prefix, as hasWorkingSet does.
 		{"marker temp sibling only", func(t *testing.T, path string) {
 			if err := os.MkdirAll(path, 0o750); err != nil {
 				t.Fatal(err)
@@ -2542,11 +2533,11 @@ func TestJunkDisplacedSlotDoesNotShadowLiveSet(t *testing.T) {
 }
 
 // An unexpected error reading the .displaced-<id> slot must FAIL the hydrate, never be
-// reclassified as a decision (issue #2278). The slot check answers "which world do we
+// reclassified as a decision. The slot check answers "which world do we
 // keep", so a transient EACCES/EMFILE must not silently become "the slot is occupied,
 // discard the live working set" — nor "the slot is junk, delete it". Failing loses
 // nothing: the caller maps a hydrate error to CommandErrorTransferFailed exactly as it
-// does for ENOSPC, and the transfer is retried (STORAGE.md Section 4.6).
+// does for ENOSPC (STORAGE.md Section 4.6).
 //
 // The failure is injected through the readDir seam rather than a chmod fixture: a
 // mode-000 directory is readable by root, so a chmod-based test silently stops asserting
@@ -2607,7 +2598,7 @@ func TestUnreadableDisplacedSlotFailsHydrateWithoutDiscarding(t *testing.T) {
 	}
 }
 
-// Discarding a working set must be visible to an operator (issue #2278): oldest-wins
+// Discarding a working set must be visible to an operator: oldest-wins
 // gives up the newer unpublished branch, and the WARN naming BOTH paths is the whole
 // mitigation for that. Without it the loss is silent.
 func TestDiscardWarnsWithBothPaths(t *testing.T) {

@@ -12,8 +12,7 @@ import (
 
 // The players' names cross a real gRPC stack with their presence: set with the
 // names, set and empty when nobody is online, and unset with the count alone when
-// the Worker could not read them, so the API can tell "nobody" from "not known"
-// (issue #4985).
+// the Worker could not read them, so the API can tell "nobody" from "not known".
 func TestSendMetricsCarriesThePlayerNamesWithTheirPresence(t *testing.T) {
 	cases := []struct {
 		name  string

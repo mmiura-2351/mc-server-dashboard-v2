@@ -1,9 +1,6 @@
 """Unit tests for the role+grant PermissionChecker evaluator (FR-AUTHZ-2/4/5).
 
-Drives the evaluator against in-memory fakes (TESTING.md Section 4): role-only,
-grant-only, union semantics, exact-resource grant scoping, cross-community
-isolation, the platform-admin axis evaluated outside Community context, the
-Layer-1 membership-visibility primitive, and rejection of uncatalogued codes.
+Drives the evaluator against in-memory fakes (TESTING.md Section 4).
 """
 
 from __future__ import annotations
@@ -28,9 +25,6 @@ from tests.community.fakes import FakeAuthzUnitOfWork, seed_member_with_role
 
 def _member(admin: bool = False) -> AuthUser:
     return AuthUser(user_id=UserId(uuid.uuid4()), is_platform_admin=admin)
-
-
-# --- Layer-2: role-derived permissions -------------------------------------
 
 
 async def test_role_permission_grants_operation() -> None:
@@ -78,9 +72,6 @@ async def test_non_member_has_no_permissions() -> None:
     )
 
     assert allowed is False
-
-
-# --- Layer-2: resource grants ----------------------------------------------
 
 
 async def test_resource_grant_on_exact_resource_grants_operation() -> None:
@@ -175,9 +166,6 @@ async def test_resource_grant_is_ignored_without_a_resource_in_the_ref() -> None
     assert allowed is False
 
 
-# --- union semantics --------------------------------------------------------
-
-
 async def test_effective_permissions_are_union_of_roles_and_grant() -> None:
     user = _member()
     community = CommunityId.new()
@@ -218,8 +206,8 @@ async def test_multiple_roles_union_their_permissions() -> None:
 
 
 async def test_roles_are_loaded_in_a_single_batch_query() -> None:
-    # The hot path must not loop get_by_id over each role (issue #321): three
-    # roles resolve through one get_by_ids call, not per-role get_by_id calls.
+    # The hot path must not loop get_by_id over each role: three roles resolve
+    # through one get_by_ids call.
     user = _member()
     community = CommunityId.new()
     uow = FakeAuthzUnitOfWork()
@@ -236,9 +224,6 @@ async def test_roles_are_loaded_in_a_single_batch_query() -> None:
 
     assert uow.roles.get_by_ids_calls == 1
     assert uow.roles.get_by_id_calls == 0
-
-
-# --- cross-community isolation (FR-AUTHZ-4) ---------------------------------
 
 
 async def test_role_in_one_community_grants_nothing_in_another() -> None:
@@ -260,9 +245,6 @@ async def test_role_in_one_community_grants_nothing_in_another() -> None:
     assert allowed is False
 
 
-# --- platform-admin axis (FR-AUTHZ-5) --------------------------------------
-
-
 async def test_platform_admin_code_granted_to_platform_admin() -> None:
     admin = _member(admin=True)
     uow = FakeAuthzUnitOfWork()
@@ -281,7 +263,6 @@ async def test_platform_admin_code_denied_to_non_admin_member() -> None:
     user = _member(admin=False)
     community = CommunityId.new()
     uow = FakeAuthzUnitOfWork()
-    # Even a role carrying the literal code does not grant the platform axis.
     seed_member_with_role(uow, user.user_id, community, {Permission("server:start")})
     checker = RoleGrantPermissionChecker(uow)
 
@@ -309,9 +290,6 @@ async def test_platform_admin_does_not_get_community_codes_for_free() -> None:
     )
 
     assert allowed is False
-
-
-# --- catalog validation -----------------------------------------------------
 
 
 async def test_unknown_operation_code_is_rejected() -> None:

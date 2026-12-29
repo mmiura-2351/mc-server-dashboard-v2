@@ -1,4 +1,4 @@
-"""A sweep never reclaims the snapshot a publish is still filling (issue #3893).
+"""A sweep never reclaims the snapshot a publish is still filling.
 
 A whole-working-set publish -- a snapshot commit, a backup restore, or the first
 file write to a server that has never published -- fills a fresh
@@ -6,8 +6,8 @@ file write to a server that has never published -- fills a fresh
 The object adapter server-side copies every staged object there, which can take
 minutes, and then waits for the server lock and runs its gates; the fs adapter
 moves the staged tree there and fsyncs ``snapshots/``. Until the flip no pointer
-names the new snapshot, so the sweep used to reclaim it as an orphan, and the
-publish then flipped onto what was left and reported success.
+names the new snapshot, so a sweep that reclaimed it as an orphan would let the
+publish flip onto what was left and report success.
 
 Each test holds the publish in that window on an event (a pausing fake client on
 the object backend, a pausing failure seam on fs), runs a sweep, and lets the
@@ -79,9 +79,6 @@ async def _hydrate(
     storage: Storage, community: CommunityId, server: ServerId
 ) -> dict[str, bytes]:
     return read_tar(await drain(storage.open_hydrate_source(community, server)))
-
-
-# --- object backend --------------------------------------------------------
 
 
 class _Gate:
@@ -178,7 +175,7 @@ async def _commit_task(
 
 
 async def test_object_sweep_during_a_commit_copy_keeps_the_new_snapshot() -> None:
-    """The #3873 review probe: a sweep lands after the first of two copies."""
+    """A sweep lands after the first of two copies."""
 
     store, gate, storage = _gated()
     community, server = new_scope()
@@ -354,9 +351,6 @@ async def test_object_sweep_reads_a_reader_lease_after_the_pointer(
     assert read_tar(b"".join(chunks) + await drain(reader)) == OLD
 
 
-# --- fs backend ------------------------------------------------------------
-
-
 class _PauseAt(FailureSeam):
     """Holds the publish thread at ``phase`` once armed, until ``resume`` is set."""
 
@@ -394,7 +388,7 @@ def _server_root(tmp_path: Path, community: CommunityId, server: ServerId) -> Pa
     )
 
 
-# 14 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 14 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(14 * 10 + 30)
 async def test_fs_sweep_during_a_commit_move_keeps_the_new_snapshot(
     tmp_path: Path,
@@ -418,7 +412,7 @@ async def test_fs_sweep_during_a_commit_move_keeps_the_new_snapshot(
     assert await _hydrate(storage, community, server) == NEW
 
 
-# 23 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 23 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(23 * 10 + 30)
 async def test_fs_sweep_during_a_restore_move_keeps_the_new_snapshot(
     tmp_path: Path,
@@ -444,7 +438,7 @@ async def test_fs_sweep_during_a_restore_move_keeps_the_new_snapshot(
     assert await _hydrate(storage, community, server) == BACKED_UP
 
 
-# 6 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 6 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(6 * 10 + 30)
 async def test_fs_sweep_during_a_first_write_keeps_the_new_snapshot(
     tmp_path: Path,
@@ -468,7 +462,7 @@ async def test_fs_sweep_during_a_first_write_keeps_the_new_snapshot(
     assert await _hydrate(storage, community, server) == {"a": b"FIRST"}
 
 
-# 4 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 4 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(4 * 10 + 30)
 async def test_fs_failed_commit_releases_its_new_snapshot_to_the_sweep(
     tmp_path: Path,
@@ -489,7 +483,7 @@ async def test_fs_failed_commit_releases_its_new_snapshot_to_the_sweep(
     assert not moved.exists()
 
 
-# 7 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 7 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(7 * 10 + 30)
 async def test_fs_sweep_reads_the_registration_before_the_pointer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -533,7 +527,7 @@ async def test_fs_sweep_reads_the_registration_before_the_pointer(
     assert await _hydrate(storage, community, server) == NEW
 
 
-# 14 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 14 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(14 * 10 + 30)
 async def test_fs_sweep_reads_a_reader_lease_after_the_pointer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -1,4 +1,4 @@
-"""Endpoint tests for GET /readyz (issue #282).
+"""Endpoint tests for GET /readyz.
 
 The DB ping and control-plane readiness Ports are overridden with fakes
 (NFR-TEST-1) so no real database or gRPC server is touched. Readiness returns 200

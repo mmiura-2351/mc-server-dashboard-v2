@@ -17,19 +17,17 @@ import (
 )
 
 // orphanInstance is a fakeInstance whose Stop fails until stopAfter calls have
-// been made, modelling the #211 case where a driver Stop cannot confirm
+// been made, modelling a driver Stop that cannot confirm
 // termination (process/container survives Kill) until a later retry succeeds.
 // With neverConfirms every Stop fails, however many are made: a finite
-// stopAfter is not "always", since a test that polls StopServer can spend it
-// (issue #3714).
+// stopAfter is not "always", since a test that polls StopServer can spend it.
 //
-// It faithfully models the real drivers' stopping-latch contract (issue #253):
+// It models the real drivers' stopping-latch contract:
 // Stop latches `stopping` on entry and, if already latched (terminal or a
-// concurrent/repeat stop), short-circuits to a no-op nil — exactly the behavior
-// that turned the orphan retry into a false success. The latch is reset only on
+// concurrent/repeat stop), short-circuits to a no-op nil, which would turn an
+// orphan retry into a false success. The latch is reset only on
 // the failure return so a subsequent Stop re-runs the termination attempt; a
-// successful stop keeps it latched (the instance is gone). Without this faithful
-// model the manager suite could not have caught the bug.
+// successful stop keeps it latched (the instance is gone).
 type orphanInstance struct {
 	*fakeInstance
 	stopAfter     int  // number of leading Stop calls that fail
@@ -108,8 +106,7 @@ func awaitStatus(t *testing.T, m *Manager, serverID, state string) {
 // no operator (and no API redispatch) is involved. The manager probes the
 // orphan, sees it alive, re-runs the same stop through the manual-retry
 // machinery, and on confirmed termination retires the record and reports the
-// terminal `stopped` (issue #2475). Before this, a failed stop under a wedged
-// daemon was never looked at again.
+// terminal `stopped`.
 func TestOrphanConvergesWithoutOperatorAction(t *testing.T) {
 	d := &orphanDriver{stopAfter: 1} // stop #1 fails; the converger's retry succeeds
 	m := newManager(t, d, nil)
@@ -135,9 +132,9 @@ func TestOrphanConvergesWithoutOperatorAction(t *testing.T) {
 
 // The converger keeps working an orphan whose own retry could not confirm
 // termination either: it re-records the orphan, does not spawn a second
-// converger, and converges on a later round (issue #2475). A converger that
-// treated its first failed retry as final would leave exactly the wedge this
-// issue removes.
+// converger, and converges on a later round. A converger that
+// treated its first failed retry as final would leave the id guarded with
+// nothing driving it.
 func TestOrphanConvergesAcrossAFailedRetry(t *testing.T) {
 	// Stop #1 (the operator's) and stop #2 (the converger's first retry) both fail;
 	// only stop #3, also the converger's, confirms termination.
@@ -169,7 +166,7 @@ func TestOrphanConvergesAcrossAFailedRetry(t *testing.T) {
 // converger has its own take: it decides on a probe and acts afterwards, so
 // between the two the orphan can exit on its own and a re-placed StartServer can
 // register a fresh instance under the same id — which a take that fell through to
-// m.instances would evict and SIGKILL (issue #2475).
+// m.instances would evict and SIGKILL.
 //
 // The state below (an orphan recorded AND an instance registered for one id) is
 // constructed, not reachable: an instance is evicted before its orphan record is
@@ -203,8 +200,7 @@ func TestTakeOrphanReserveRefusesAnInstanceThatIsNoLongerTheOrphan(t *testing.T)
 
 // A failed stop must close the server's Bedrock relay tunnel: the stop intent is
 // the operator's, so players must not keep reaching an instance the Worker is
-// trying to terminate. Before this the tunnel was closed only on a CONFIRMED
-// stop, so a failed stop left it open indefinitely (issue #2468 item 2).
+// trying to terminate.
 func TestFailedStopClosesBedrockTunnel(t *testing.T) {
 	d := &orphanDriver{neverConfirms: true} // only the failure path runs
 	bt := &fakeBedrockTunneler{}
@@ -232,16 +228,10 @@ func TestFailedStopClosesBedrockTunnel(t *testing.T) {
 // sawDead retirement path, which ends with the terminal `stopped` for the id.
 //
 // It observes and does not act: the terminal is read off the merged status
-// stream, and no command is issued. The first version polled by issuing real
-// StopServer commands, and each poll took the orphan, failed, and re-recorded it
-// — so after about a thousand iterations it exhausted the fake's failing-stop
-// budget and retired the orphan through the take path ITSELF. It then reported
-// success whether or not the converger's retirement worked at all (measured on
-// PR #2492: with the sawDead branch no-op'd, the helper still "passed", in
-// ~1.12s against the converger's ~4ms). An observer that can succeed for a
-// reason other than the one under test is the class this repo keeps repaying
-// (#2330/#2334/#2335/#2338/#2462), and this one is what the next orphan test
-// would copy.
+// stream, and no command is issued. A helper that polled with StopServer
+// commands would take the orphan, fail, and re-record it on each poll until it
+// exhausted the fake's failing-stop budget and retired the orphan through the
+// take path ITSELF, passing whether or not the converger's retirement works.
 func retireOrphan(t *testing.T, m *Manager, inst *fakeInstance) {
 	t.Helper()
 	inst.setAlive(false, nil)
@@ -250,8 +240,8 @@ func retireOrphan(t *testing.T, m *Manager, inst *fakeInstance) {
 
 // While the backend daemon cannot answer whether the orphan is alive, the Worker
 // reports `unknown` for the id rather than staying silent, and it NEVER gives up
-// probing: a bounded give-up would recreate the "Worker gives up" root cause
-// (issue #2475). The report is level-triggered — one event per transition into
+// probing: a bounded give-up would leave the id guarded with nothing driving
+// it. The report is level-triggered — one event per transition into
 // the state, not one per probe.
 func TestUnknownEmittedWhileDaemonUnreachable(t *testing.T) {
 	d := &orphanDriver{neverConfirms: true}
@@ -282,7 +272,7 @@ func TestUnknownEmittedWhileDaemonUnreachable(t *testing.T) {
 	retireOrphan(t, m, d.inst.fakeInstance)
 }
 
-// A stranded orphan record self-heals (issue #2468 item 4). The pump's
+// A stranded orphan record self-heals. The pump's
 // forgetOrphanIf can run BEFORE attemptStop writes the record — the instance
 // terminated while the stop was still in flight — leaving a record nothing will
 // ever clear. The converger observes the instance dead across a probe interval
@@ -339,8 +329,8 @@ func TestConvergerAndOperatorStopDoNotDoubleDriveOrphan(t *testing.T) {
 // The mirror case: while an OPERATOR stop holds the id, the converger skips the
 // round rather than driving a second Stop — and, critically, keeps looping. A
 // converger that treated "cannot reserve" as "nothing left to do" would abandon
-// every orphan whose operator retry happened to be in flight, which is the
-// give-up this issue exists to remove. The converger is parked on a fake clock so
+// every orphan whose operator retry happened to be in flight. The converger is
+// parked on a fake clock so
 // the two actors are ordered by the test, not by timing.
 func TestConvergerSkipsRoundWhileOperatorStopInFlight(t *testing.T) {
 	clk := &fakeClock{}
@@ -387,7 +377,7 @@ func TestConvergerSkipsRoundWhileOperatorStopInFlight(t *testing.T) {
 
 // A failed driver Stop records the instance as an orphan; a retry StopServer
 // re-attempts the driver Stop against the same instance and returns success only
-// once termination is confirmed (issue #251).
+// once termination is confirmed.
 func TestFailedStopThenRetryTerminatesOrphan(t *testing.T) {
 	d := &orphanDriver{stopAfter: 1} // first Stop fails, second succeeds
 	m := newManager(t, d, nil)
@@ -413,7 +403,7 @@ func TestFailedStopThenRetryTerminatesOrphan(t *testing.T) {
 
 // A retry stop that still cannot confirm termination returns the same
 // stop-failure error, never SERVER_NOT_FOUND: the orphan is known and may still
-// be lingering, so the API must keep the assignment (issue #251).
+// be lingering, so the API must keep the assignment.
 func TestRetryStopStillFailingKeepsStopFailure(t *testing.T) {
 	d := &orphanDriver{stopAfter: 2} // both the initial stop and the retry fail
 	m := newManager(t, d, nil)
@@ -462,11 +452,11 @@ func TestOrphanClearedAfterSuccessfulRetry(t *testing.T) {
 }
 
 // StartServer for an orphaned id must NOT launch a second instance over the
-// lingering orphan; it is rejected pending termination (issue #251) — as BUSY,
-// because the converger (issue #2475) is actively resolving the orphan, so THIS
+// lingering orphan; it is rejected pending termination — as BUSY,
+// because the converger is actively resolving the orphan, so THIS
 // start succeeds once it does. INVALID_STATE would be read by the API as "already
 // running" and converge observed=running off a refusal that may equally mean the
-// process is already dead (issue #2476/#2467).
+// process is already dead.
 func TestStartOverOrphanRejected(t *testing.T) {
 	d := &orphanDriver{stopAfter: 1}
 	m := newManager(t, d, nil)
@@ -485,8 +475,8 @@ func TestStartOverOrphanRejected(t *testing.T) {
 
 // HydrateTrigger for an orphaned id gets the same protection as a running
 // server: hydrating would replace the working set out from under a process that
-// may still be alive, so it is rejected (issue #251) — as BUSY for the same
-// reason a start is (issue #2476): the hydrate will be accepted once the orphan
+// may still be alive, so it is rejected — as BUSY for the same
+// reason a start is: the hydrate will be accepted once the orphan
 // converges, so the API must retry it rather than read a settled state off it.
 func TestHydrateOverOrphanRejected(t *testing.T) {
 	d := &orphanDriver{stopAfter: 1}
@@ -504,7 +494,7 @@ func TestHydrateOverOrphanRejected(t *testing.T) {
 // RestartServer for an orphaned id must be refused as the settled INVALID_STATE
 // it is, not as SERVER_NOT_FOUND: the process this Worker could not confirm dead
 // is probably still running, and "server not running" is a false statement about
-// it (issue #2466). The orphan record must survive the refusal so the retry stop
+// it. The orphan record must survive the refusal so the retry stop
 // can still terminate it.
 func TestRestartOverOrphanRejected(t *testing.T) {
 	d := &orphanDriver{stopAfter: 1}
@@ -529,7 +519,7 @@ func TestRestartOverOrphanRejected(t *testing.T) {
 
 // ServerCommand for an orphaned id is refused the same way: the console must not
 // tell the operator the server is not running while its process is probably
-// still alive (issue #2466).
+// still alive.
 func TestServerCommandOverOrphanRejected(t *testing.T) {
 	d := &orphanDriver{stopAfter: 1}
 	m := newManager(t, d, &fakeControl{reply: "ok"})
@@ -546,8 +536,7 @@ func TestServerCommandOverOrphanRejected(t *testing.T) {
 // TunnelDial for an orphaned id is refused before the dialer is consulted, with
 // the orphan's INVALID_STATE rather than SERVER_NOT_FOUND. The dial is
 // fire-and-forget, so the code reaches only the API's diagnostic log — which is
-// exactly where an operator looks when a "running" server refuses joins (issue
-// #2466).
+// exactly where an operator looks when a "running" server refuses joins.
 func TestTunnelDialOverOrphanRejected(t *testing.T) {
 	d := &orphanDriver{stopAfter: 1}
 	m := newManager(t, d, nil) // no tunnel dialer: the orphan refusal precedes it
@@ -568,8 +557,8 @@ func TestTunnelDialOverOrphanRejected(t *testing.T) {
 // fires on that cached state (servers/adapters/bedrock_tunnel_sync.py), and the
 // stop that produced the orphan does not change it until the Worker's own report
 // lands. Like TunnelDial the dispatch is fire-and-forget, so the code reaches only
-// the API's WARN log — which must not say the server is not running (issue #2466).
-// This verb keeps INVALID_STATE under issue #2476: unlike a start, it is refused
+// the API's WARN log — which must not say the server is not running.
+// This verb keeps INVALID_STATE: unlike a start, it is refused
 // for what the state IS and will not be carried out once the orphan converges.
 func TestOpenBedrockTunnelOverOrphanRejected(t *testing.T) {
 	d := &orphanDriver{stopAfter: 1}
@@ -585,7 +574,7 @@ func TestOpenBedrockTunnelOverOrphanRejected(t *testing.T) {
 }
 
 // A genuinely unknown id still gets SERVER_NOT_FOUND on those same paths: the
-// orphan refusal must not swallow the honest not-found answer (issue #2466).
+// orphan refusal must not swallow the honest not-found answer.
 func TestRestartAndCommandForUnknownIDStillServerNotFound(t *testing.T) {
 	m := newManager(t, &fakeDriver{}, &fakeControl{reply: "ok"})
 	for _, cmd := range []session.Command{
@@ -603,7 +592,7 @@ func TestRestartAndCommandForUnknownIDStillServerNotFound(t *testing.T) {
 
 // Recording an orphan must be visible in the Worker log: nothing enumerates
 // m.orphans, so without this line "every command for this server is refused" is
-// a code-reading exercise rather than an operator-visible fact (issue #2466).
+// a code-reading exercise rather than an operator-visible fact.
 func TestFailedStopLogsOrphanRecord(t *testing.T) {
 	h := &capturingSlogHandler{}
 	d := &orphanDriver{stopAfter: 1}
@@ -647,9 +636,7 @@ func TestOrphanClearedWhenInstanceExitsOnItsOwn(t *testing.T) {
 	// Watch the record instead of polling StopServer for it: a poll is itself a
 	// retry stop. One in flight when the pump retires the record fails and records
 	// it again, and nothing here retires it after that, the converger keeping its
-	// production cadence (issue #2468 item 4). The polls then spent a finite
-	// stopAfter, and the first stop past it ended the instance a second time, on
-	// its closed stream (issue #3714).
+	// production cadence.
 	waitFor(t, func() bool {
 		m.mu.Lock()
 		defer m.mu.Unlock()
@@ -664,8 +651,7 @@ func TestOrphanClearedWhenInstanceExitsOnItsOwn(t *testing.T) {
 
 // An orphan that exits on its own records its terminal before it closes its
 // stream, as a driver's instance does (exitOnItsOwn). A retry Stop that confirms
-// after that is then the documented no-op, not a send on the closed stream
-// (issue #3714).
+// after that is then the documented no-op, not a send on the closed stream.
 func TestOrphanInstanceTakesALateStopAfterItsExitAsANoOp(t *testing.T) {
 	inst := &orphanInstance{fakeInstance: newFakeInstance(s1), stopAfter: 1}
 	if err := inst.Stop(context.Background(), true); err == nil {
@@ -690,7 +676,7 @@ type flushOrphanInstance struct {
 
 func (i *flushOrphanInstance) Stop(ctx context.Context, graceful bool, preFallback ...func(context.Context) bool) error {
 	// Call the pre-fallback hook (the flush) before terminate, just as the real
-	// containerdriver does on the graceful path (#1007).
+	// containerdriver does on the graceful path.
 	if graceful && len(preFallback) > 0 && preFallback[0] != nil {
 		_ = preFallback[0](ctx)
 	}
@@ -726,8 +712,7 @@ func (d *flushOrphanDriver) Start(_ context.Context, spec execution.InstanceSpec
 // A retried stop for a failed-stop orphan must pass the correct driver name to
 // openControl so the RCON flush resolves the container's address — not the
 // loopback host. On a docker-network topology (RCON not published to the host)
-// an empty driver makes the dial fail and the flush is silently skipped
-// (issue #1712).
+// an empty driver makes the dial fail and the flush is silently skipped.
 func TestOrphanRetryStopPassesDriverToFlush(t *testing.T) {
 	d := &flushOrphanDriver{stopAfter: 1} // first Stop fails, second succeeds
 	var drivers []string
@@ -771,8 +756,7 @@ func TestOrphanRetryStopPassesDriverToFlush(t *testing.T) {
 // A failed graceful stop, and every retry of the orphan it leaves -- the
 // operator's and the converger's -- dials RCON with the server's Minecraft
 // version, although the stop evicted the StartServer command the version came
-// from: it rides on the orphan record beside the driver name (issues #1712,
-// #3116).
+// from: it rides on the orphan record beside the driver name.
 func TestFailedStopAndOrphanRetriesCarryTheMinecraftVersion(t *testing.T) {
 	stop := func(id string) session.Command {
 		return session.Command{CommandID: id, ServerID: s1, Kind: "StopServer"}
@@ -809,7 +793,7 @@ func TestFailedStopAndOrphanRetriesCarryTheMinecraftVersion(t *testing.T) {
 }
 
 // A restart whose internal stop fails leaves the same orphan record: it does not
-// relaunch, and a retry stop can still terminate the orphan (issue #251).
+// relaunch, and a retry stop can still terminate the orphan.
 func TestRestartStopFailureLeavesOrphan(t *testing.T) {
 	d := &orphanDriver{stopAfter: 1}
 	m := newManager(t, d, nil)
@@ -833,7 +817,7 @@ func TestRestartStopFailureLeavesOrphan(t *testing.T) {
 // A graceful stop that fails (driver Stop returns an error — the container
 // survived Kill) must re-enable auto-save on the surviving server. The pre-stop
 // flush issued save-off; without save-on the server runs with auto-save
-// permanently disabled, silently losing player progress (issue #2021).
+// permanently disabled, silently losing player progress.
 func TestFailedStopRestoresSaveOn(t *testing.T) {
 	d := &flushOrphanDriver{stopAfter: 1} // first Stop fails
 	var seq []string
@@ -875,7 +859,7 @@ func TestFailedStopRestoresSaveOn(t *testing.T) {
 
 // When the failed-stop save-on restore cannot dial RCON (openControl errors),
 // the original stop error is still returned and the orphan is recorded so the
-// reconciler retry can still terminate the server (issue #2021).
+// reconciler retry can still terminate the server.
 func TestFailedStopSaveOnDialFailureStillReturnsStopFailure(t *testing.T) {
 	d := &flushOrphanDriver{stopAfter: 1}
 	var dialCount int
@@ -922,7 +906,7 @@ func autoSaveDisabledErrors(h *syncSlogHandler) []slog.Record {
 
 // A failed graceful stop whose flush could not dial RCON never sent save-off, so
 // auto-save was never disabled: there is nothing to restore, and an ERROR saying
-// the survivor runs with auto-save disabled would be false (issue #3485).
+// the survivor runs with auto-save disabled would be false.
 func TestFailedStopWhoseFlushNeverDialedSkipsTheRestore(t *testing.T) {
 	d := &flushOrphanDriver{stopAfter: 1}
 	var dials atomic.Int32
@@ -953,7 +937,7 @@ func TestFailedStopWhoseFlushNeverDialedSkipsTheRestore(t *testing.T) {
 
 // A failed graceful stop whose save-off was sent and acknowledged, and whose
 // restore then cannot reach the server, still reports the survivor as running with
-// auto-save disabled: that is the case the ERROR exists for (issues #2021, #3485).
+// auto-save disabled: that is the case the ERROR exists for.
 func TestFailedStopWhoseSaveOffLandedLogsTheErrorWhenTheRestoreFails(t *testing.T) {
 	d := &flushOrphanDriver{stopAfter: 1}
 	var dials atomic.Int32
@@ -985,8 +969,7 @@ func TestFailedStopWhoseSaveOffLandedLogsTheErrorWhenTheRestoreFails(t *testing.
 }
 
 // A save-off that was written but whose reply was lost may still have run, so a
-// failed stop after it must restore auto-save exactly as after an acknowledged one
-// (issues #3310, #3485).
+// failed stop after it must restore auto-save exactly as after an acknowledged one.
 func TestFailedStopWhoseSaveOffReplyWasLostRestoresAutoSave(t *testing.T) {
 	d := &flushOrphanDriver{stopAfter: 1}
 	var seq []string
@@ -1046,7 +1029,7 @@ func (s *scriptedDials) lines() []string {
 
 // A save-off whose failed-stop restore failed is still in effect on the survivor,
 // so a retry stop must restore it even when its own flush cannot dial RCON, and
-// keep the ERROR when that restore fails too (issue #3485). The orphan may come
+// keep the ERROR when that restore fails too. The orphan may come
 // from a StopServer or from RestartServer's stop leg; both reach the same retry.
 func TestRetryStopRestoresASaveOffWhoseEarlierRestoreFailed(t *testing.T) {
 	for _, origin := range []string{"StopServer", "RestartServer"} {
@@ -1095,8 +1078,7 @@ func TestRetryStopRestoresASaveOffWhoseEarlierRestoreFailed(t *testing.T) {
 }
 
 // A forced stop failure must NOT issue save-on: the forced path skips the
-// flush entirely (no save-off was sent), so there is nothing to restore
-// (issue #2021).
+// flush entirely (no save-off was sent), so there is nothing to restore.
 func TestForcedFailedStopSkipsSaveOn(t *testing.T) {
 	d := &flushOrphanDriver{stopAfter: 1}
 	var seq []string
@@ -1123,7 +1105,7 @@ func TestForcedFailedStopSkipsSaveOn(t *testing.T) {
 }
 
 // A restart whose internal stop fails must also restore save-on on the
-// survivor, just like a plain StopServer failure (issue #2021).
+// survivor, just like a plain StopServer failure.
 func TestRestartStopFailureRestoresSaveOn(t *testing.T) {
 	d := &flushOrphanDriver{stopAfter: 1}
 	var seq []string
@@ -1180,12 +1162,11 @@ func (i *gatedProbeInstance) ProbeAlive(ctx context.Context) (bool, error) {
 	return i.fakeInstance.ProbeAlive(ctx)
 }
 
-// A converger must not outlive the manager that spawned it (issue #2493). The
-// park is what made that leak lethal: the converger sleeps out its probe interval
-// — 30s at the production base, 5 min at the cap — so an orphan nobody resolves
-// left a goroutine probing and re-stopping long after whoever built the manager
-// was done with it. Inside a test binary that is a goroutine writing to a
-// finished test's fixtures.
+// A converger must not outlive the manager that spawned it. It sleeps out its
+// probe interval — 30s at the production base, 5 min at the cap — so an orphan
+// nobody resolves would leave a goroutine probing and re-stopping long after
+// whoever built the manager was done with it. Inside a test binary that is a
+// goroutine writing to a finished test's fixtures.
 //
 // The converger below is parked on the UNSHRUNK production cadence deliberately:
 // the budget this test allows Close is a fraction of one probe interval, so a
@@ -1207,8 +1188,7 @@ func TestCloseStopsAConvergerParkedOnItsProbeInterval(t *testing.T) {
 // Close does not merely signal the convergers, it JOINS them. A converger caught
 // mid-round is still using the manager's fixtures — it probes the instance and
 // re-stops it through attemptStop, which dials openControl — so a Close that
-// returned while one was in flight would leave the #2493 race exactly where it
-// was, only harder to see.
+// returned while one was in flight would leave it using them after Close.
 func TestCloseWaitsForAConvergerMidRound(t *testing.T) {
 	m := newManager(t, &fakeDriver{}, nil)
 	shrinkOrphanConverger(m)
@@ -1260,10 +1240,7 @@ func TestRecordOrphanAfterCloseSpawnsNoConverger(t *testing.T) {
 // its context and answers `alive`, which sends the converger down the retry path
 // instead.
 //
-// What ends the probe is the test's release channel, never a clock. An earlier
-// version blocked on the context and leaned on an interval long enough for the
-// test to call Close first — which made the assertion a race the test had to win,
-// in the package whose whole issue is latent timing surfaces. Here the test
+// What ends the probe is the test's release channel, never a clock: the test
 // releases the probe only after the shutdown is observably cancelled, so the
 // converger is guaranteed to be inspecting the answer with the manager already
 // closed.
@@ -1291,9 +1268,9 @@ func (i *cancelledProbeInstance) ProbeAlive(ctx context.Context) (bool, error) {
 }
 
 // A probe killed BY the shutdown must not be reported as a daemon that cannot
-// answer. `unknown` is a claim about the server — the API's #1599 arm redispatches
+// answer. `unknown` is a claim about the server — the API's reconciler redispatches
 // a stop on it — so emitting one on the way out would have the Worker's last word
-// about the id be a state it never observed (issue #2493). The converger leaves
+// about the id be a state it never observed. The converger leaves
 // silently instead, and leaves the record alone: a cancelled probe resolves
 // nothing, and the id stays guarded.
 //

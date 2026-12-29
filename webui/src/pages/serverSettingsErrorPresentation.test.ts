@@ -5,14 +5,18 @@ import { describe, expect, it } from "vitest";
 import { serverSettingsErrorPresentation } from "./serverSettingsErrorPresentation.ts";
 
 describe("serverSettingsErrorPresentation", () => {
-  // Each reason names what to change. This editor reads every value as JSON,
-  // so all three config-blob rules (issue #94) are reachable from a row.
+  // Each reason names what to change.
   it.each([
+    ["config_changed", "serverDetail.error.configChanged"],
     ["server_not_stopped", "serverDetail.error.notStopped"],
     ["server_unsettled", "serverDetail.error.unsettled"],
     // A save or delete that waited out the lifecycle lock behind another
-    // operation (#3876): refused unapplied, so the remedy is a retry.
+    // operation: refused unapplied, so the remedy is a retry.
     ["server_busy", "serverDetail.error.serverBusy"],
+    // A save that could not write the server's files, or finish an interrupted
+    // restore first.
+    ["seed_failed", "serverDetail.error.seedFailed"],
+    ["bedrock_port_range_exhausted", "serverDetail.error.noBedrockPort"],
     ["port_taken", "serverDetail.error.portTaken"],
     ["port_out_of_range", "serverDetail.error.portOutOfRange"],
     ["invalid_snapshot_interval", "serverDetail.error.invalidSnapshotInterval"],
@@ -22,18 +26,18 @@ describe("serverSettingsErrorPresentation", () => {
     ["config_too_large", "serverDetail.error.configTooLarge"],
     ["config_null_value", "serverDetail.error.configNullValue"],
     ["config_invalid_shape", "serverDetail.error.configInvalidShape"],
-    // A save whose server.properties rewrite would pass 4 MiB (#5125).
+    // A save whose server.properties rewrite would pass 4 MiB.
     ["file_too_large", "serverDetail.error.propertiesTooLarge"],
-    // A save after which an older Java would read a platform-managed key
-    // otherwise (#5128).
+    // A save after which a Java the server may run on would read a
+    // platform-managed key otherwise.
     ["platform_managed_key", "serverDetail.error.platformManagedKey"],
-    // A save, delete or export the stop's Worker still holds the server for
-    // (#3998): one neutral message, not the delete's own words (#4003).
+    // A save, delete or export the stop's Worker still holds the server for:
+    // one neutral message, not the delete's own words.
     ["server_assigned", "common.serverAssigned"],
-    // A rename to a name with a control character (#3957). A save sends the
-    // name only when it changed (#3988).
+    // A rename to a name with a control character. A save sends the name only
+    // when it changed.
     ["invalid_server_name", "serverDetail.error.invalidServerName"],
-    // A rename onto a name another server of the community holds (#3988).
+    // A rename onto a name another server of the community holds.
     ["server_name_exists", "serverDetail.error.serverNameExists"],
   ] as const)("toasts %s with its specific message", (reason, key) => {
     expect(serverSettingsErrorPresentation(reason)).toEqual({
@@ -42,8 +46,9 @@ describe("serverSettingsErrorPresentation", () => {
     });
   });
 
-  // An export of a server a refusal holds reaches the API (the export is not
-  // held), and the toast names the refusal the caller knows (#4057).
+  // The cache can show the server released while a stop still holds it, so a
+  // save, delete or export can meet the refusal, and the toast names the one
+  // the caller knows.
   it.each([
     [null, "common.serverAssigned"],
     ["busy", "common.serverHeld.busy"],
@@ -57,7 +62,7 @@ describe("serverSettingsErrorPresentation", () => {
     },
   );
 
-  // A join-address refusal lands inline on the slug field (issue #961).
+  // A join-address refusal lands inline on the slug field.
   it.each([
     ["invalid_slug", "serverDetail.settings.slugInvalid"],
     ["slug_taken", "serverDetail.settings.slugTaken"],
@@ -69,7 +74,7 @@ describe("serverSettingsErrorPresentation", () => {
   });
 
   // The API refuses a lone surrogate in any request string as a
-  // validation_error (issue #4520); in the config blob it keeps its own message.
+  // validation_error; in the config blob it keeps its own message.
   it("toasts a lone surrogate in the config with its message", () => {
     const body = {
       reason: "validation_error",

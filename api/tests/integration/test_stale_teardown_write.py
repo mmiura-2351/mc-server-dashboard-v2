@@ -1,11 +1,11 @@
 """A session's teardown write that lands late keeps the next session's reports.
 
-Issue #4092: a session's teardown checks that the session is still current and
-then awaits the write that marks the Worker's servers ``unknown``. A database
-slow to answer delays that write past the Worker's next registration, and the
-write used to land after the new session's reports, leaving a running server
-``unknown``. The write now leaves a server whose observation is newer than its
-own stamp, so a report stamped after it survives whichever commits first.
+A session's teardown checks that the session is still current and then awaits the write
+that marks the Worker's servers ``unknown``. A database slow to answer delays that write
+past the Worker's next registration, where it could land after the new session's reports
+and leave a running server ``unknown``. So the write leaves a server whose observation
+is newer than its own stamp, and a report stamped after it survives whichever commits
+first.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set; skipped otherwise (TESTING.md
 Section 5). The teardown writes through a proxy that holds back what the server
@@ -71,10 +71,10 @@ class _StallableTeardownSink(FakeServerStateSink):
     mark-unknown through one whose database the test can stall. A
     registration's repeat of that write goes through the real sink.
 
-    With ``refuse_first``, the first registration's rebuild fails, so that
-    registration is refused. It is not refused at its deadline: the teardown of
-    a refused registration writes under that deadline too (issue #4091), and
-    this write has to outlast the next session's report.
+    With ``refuse_first``, the first registration's rebuild fails, so that registration
+    is refused. It is not refused at its deadline: the teardown of a refused
+    registration writes under that deadline too, and this write has to outlast the next
+    session's report.
     """
 
     def __init__(
@@ -112,8 +112,7 @@ class _StallableTeardownSink(FakeServerStateSink):
         self, *, worker_id: str, observed_at: dt.datetime | None = None
     ) -> None:
         if observed_at is not None:
-            # The next registration's repeat of the write (issue #3745), not
-            # the teardown's own.
+            # The next registration's repeat of the write, not the teardown's own.
             await self._real.mark_worker_servers_unknown(
                 worker_id=worker_id, observed_at=observed_at
             )

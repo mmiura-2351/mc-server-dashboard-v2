@@ -17,22 +17,22 @@ import (
 )
 
 // writeGeneration records gen as the working-set generation of serverID in workingDir,
-// signed under key (issue #3349, generationkey.go). It is best-effort from the caller's
+// signed under key (generationkey.go). It is best-effort from the caller's
 // view: a write failure is returned for logging but
 // must not fail the hydrate/snapshot it follows. On the 200 hydrate path the marker
-// was already written atomically into the temp tree before the swap-in rename
-// (issue #917), so this call is idempotent; on the 204 path and the snapshot path it
+// was already written atomically into the temp tree before the swap-in rename,
+// so this call is idempotent; on the 204 path and the snapshot path it
 // is the only write.
 //
-// "Best-effort" is bounded by DIRECTION, and the two are not symmetric (issue #2284).
+// "Best-effort" is bounded by DIRECTION, and the two are not symmetric.
 // A marker OLDER than the tree it sits in — the outcome of a missing or failed write —
 // costs one extra hydrate and nothing else, because the API's skip-hydrate gate
-// (skip_hydrate = held >= store, issue #767) then does not skip. Since issue #2802 an
+// (skip_hydrate = held >= store) then does not skip. An
 // ABSENT marker costs that same extra hydrate by a second route: it is the launch
 // guard's predicate (launchReserved), so a start the API did skip the hydrate for is
-// refused and the API replays the launch WITH the hydrate (issue #2499's replay). Both
+// refused and the API replays the launch WITH the hydrate. Both
 // routes converge on one extra transfer, so the bound is unchanged — but a scratch that
-// can never persist the marker now blocks the start rather than booting a fresh world,
+// can never persist the marker blocks the start rather than booting a fresh world,
 // which is the correct direction and operator-visible. A marker NEWER than
 // its tree is a correctness failure: the gate skips the hydrate that would correct the
 // tree and the Worker boots a working set that is not the generation it claims to be.
@@ -41,16 +41,14 @@ import (
 // written atomically (temp
 // sibling + rename) so a crash mid-write never leaves a torn generation, and the
 // temp contents are fsynced before the rename so a crash cannot surface an EMPTY
-// marker — a durable rename over unflushed bytes would read as gen 0, and combined
-// with the hydrate-merge interplay that "extra hydrate" is not entirely harmless
-// (issue #787). The directory is fsynced after the rename so the rename itself is
-// durable: a caller stamping a generation reaches this only once the working tree
-// the marker describes is durable — handleHydrate after Hydrate has fsynced the tree
-// it unpacked, the running-id snapshot after its upload, once syncWorkingSet has
-// synced everything the tree held at the pack and since (issue #3999) — so the
+// marker, which would read as gen 0. The directory is fsynced after the rename so the
+// rename itself is durable: a caller stamping a generation reaches this only once the
+// working tree the marker describes is durable — handleHydrate after Hydrate has
+// fsynced the tree it unpacked, the running-id snapshot after its upload, once
+// syncWorkingSet has synced everything the tree held at the pack and since — so the
 // marker can never become durable before that tree. A 0 names no tree and needs no
 // such sync. A successful write also sweeps the temp siblings that earlier crashed
-// writes stranded in workingDir (sweepGenerationTemps, issue #2283), so the cleanup
+// writes stranded in workingDir (sweepGenerationTemps), so the cleanup
 // is self-healing rather than a separate mechanism. tempSuffix names the marker temp
 // (createGenerationTemp).
 func writeGeneration(key *GenerationKey, workingDir, serverID string, gen uint64, tempSuffix func() string) error {
@@ -59,11 +57,11 @@ func writeGeneration(key *GenerationKey, workingDir, serverID string, gen uint64
 
 // writeGenerationGuarded is writeGeneration with an optional last-moment guard, run
 // immediately before and again after the rename that publishes the marker. It exists for the running-id
-// snapshot's stamp (issue #2284), whose caller must not publish a marker once the
+// snapshot's stamp, whose caller must not publish a marker once the
 // working dir has stopped being the directory it packed; every other caller passes nil
 // and gets writeGeneration's behaviour byte for byte.
 //
-// Every step below the working-dir open acts on that one descriptor (issue #3336): the
+// Every step below the working-dir open acts on that one descriptor: the
 // directory is owned and written by the server's own code, and this is a root write into
 // it. The temp is created exclusively and without following a link, so a link planted at
 // its name is refused rather than written through; the rename replaces whatever sits at
@@ -93,8 +91,9 @@ func writeGeneration(key *GenerationKey, workingDir, serverID string, gen uint64
 // ever publish.
 func writeGenerationGuarded(key *GenerationKey, workingDir, serverID string, gen uint64, tempSuffix func() string, guard func() bool) error {
 	// Ensure the working dir exists: a hydrate that served a 204 (no published
-	// snapshot) does not create it, but the generation (0) still needs recording so
-	// a same-Worker restart re-reports the empty-set generation rather than nothing.
+	// snapshot and no resolved JAR) does not create it, but the marker still needs
+	// writing: the launch guard passes a working dir only on its marker
+	// (launchReserved).
 	if err := os.MkdirAll(workingDir, 0o750); err != nil {
 		return err
 	}
@@ -129,7 +128,7 @@ func writeGenerationGuarded(key *GenerationKey, workingDir, serverID string, gen
 		_ = unix.Unlinkat(dirFd, tmpName, 0)
 		return errWorkingDirReplaced
 	}
-	// A failed rename removes its temp like every path above (issue #3350): nothing will
+	// A failed rename removes its temp like every path above: nothing will
 	// ever publish it, and the failure need not be transient. A directory at the marker's
 	// name — the server can plant one — fails every rename until it goes, and a running
 	// server is stamped after every periodic snapshot, so a temp left per failure would
@@ -146,7 +145,7 @@ func writeGenerationGuarded(key *GenerationKey, workingDir, serverID string, gen
 	//
 	// What does the swapping is a 200 hydrate, not the generation. A 204 hydrate leaves
 	// the slot as it is and lands back here, so a 204 in front of every start would fail
-	// this rename every time and block the server for good (issue #3385). That case is
+	// this rename every time and block the server for good. That case is
 	// left unrecoverable on purpose, because no start reaches it. The data plane answers
 	// 204 only when the store has no published working set AND the server has no
 	// resolved JAR (hydrate, api dataplane/api/transfers.py), and the API's start has
@@ -168,7 +167,7 @@ func writeGenerationGuarded(key *GenerationKey, workingDir, serverID string, gen
 	}
 	sweepGenerationTemps(dirFd)
 	// fsync the dir so the rename (the marker's appearance) is itself durable, not
-	// just the file contents: the ordering guarantee (issue #787) requires the
+	// just the file contents: the ordering guarantee requires the
 	// marker to become durable only AFTER the tree it describes.
 	return unix.Fsync(dirFd)
 }
@@ -184,11 +183,10 @@ func randomMarkerTempSuffix() string { return strconv.FormatUint(rand.Uint64(), 
 // call created, inside that directory. A taken name is retried under another, drawn
 // from tempSuffix, which a test can make predictable to plant something at the name.
 //
-// The name is DERIVED from the marker name, not spelled out: hasWorkingSet (issue
-// #2279), the snapshot pack (issue #834) and sweepGenerationTemps (issue #2283) all
+// The name is DERIVED from the marker name, not spelled out: hasWorkingSet, the
+// snapshot pack and sweepGenerationTemps all
 // recognise a temp by that same prefix, so a literal here would let a rename of the
-// constant leave the creation site behind and strand temps no consumer matches (issue
-// #2287).
+// constant leave the creation site behind and strand temps no consumer matches.
 func createGenerationTemp(dirFd int, tempSuffix func() string) (string, *os.File, error) {
 	var name string
 	var err error
@@ -208,41 +206,25 @@ func createGenerationTemp(dirFd int, tempSuffix func() string) (string, *os.File
 }
 
 // sweepGenerationTemps removes the ".mcsd_generation-XXXX" temp siblings a crashed
-// earlier marker write left behind in workingDir (issue #2283). A crash between the
+// earlier marker write left behind in workingDir. A crash between the
 // temp write and the rename strands one such file per crash, and nothing else
 // reclaims them until the whole scratch dir is GC'd, so the next successful marker
 // write cleans up after its predecessors.
 //
 // It runs AFTER the rename, so the marker itself already carries its final name and
 // is never matched: the predicate requires the temp form (the marker name plus "-"),
-// not merely the marker prefix that hasWorkingSet (issue #2279) and the snapshot pack
-// (issue #834) treat as non-content — those two only IGNORE what they match, while
+// not merely the marker prefix that hasWorkingSet and the snapshot pack
+// treat as non-content — those two only IGNORE what they match, while
 // this unlinks it, so an over-broad match here would delete real files. Directories
 // are skipped for the same reason. Each name is unlinked relative to the directory's
 // descriptor, so a link planted under a temp name is removed as a link and what it
-// points at is untouched (issue #3336).
+// points at is untouched.
 //
-// The sweep CAN unlink a CONCURRENT writer's in-flight temp, and does so in practice
-// (8 goroutines x 50 writes on one dir: 0 rename errors without the sweep, ~300
-// ENOENT renames with it; that measurement drove writeGeneration directly). Two marker
-// writes still overlap on one workingDir, though the shape is narrower than it was:
-// the per-server FIFO lanes are per-STREAM (the dispatcher is recreated per serve,
-// domain/session/session.go), and a running-id snapshot deliberately takes no id
-// reservation (issue #829 item 4, handleSnapshot) though a hydrate and a stopped-id
-// snapshot do, so a dropped stream's post-upload snapshot tail can still run while a
-// NEW stream's hydrate records its own marker. What survives of that overlap after the
-// snapshot tail's identity guard (issue #2284) is a concurrent hydrate that did NOT
-// replace the working dir — the 204 path leaves destDir untouched. (One that did
-// replace it leaves the two writers in different directories, issue #3336.)
-//
-// That is accepted rather than prevented, because what the loser loses is bounded: the
-// marker can never be absent or torn (the winner's rename precedes this sweep and its
-// final name is never matched), so the loser forfeits only a best-effort marker UPDATE
-// — which writeGeneration's contract already permits and recordGeneration logs without
-// propagating — and a lost update costs at most one extra hydrate. Which of two
-// concurrent writes wins was already last-rename-wins before this sweep existed. The
-// sweep is otherwise best-effort too: a listing or unlink failure is ignored so it can
-// never fail the marker write.
+// The sweep would unlink a CONCURRENT writer's in-flight temp and fail its rename. In
+// a Manager no two writes overlap on one workingDir: both marker stamps and the torn
+// verdict hold the server's working-set lock (workingSetLocks) across the whole write,
+// this sweep included. The sweep is best-effort: a listing or unlink failure
+// is ignored so it can never fail the marker write.
 func sweepGenerationTemps(dirFd int) {
 	dup, err := unix.Dup(dirFd)
 	if err != nil {
@@ -284,7 +266,7 @@ var openWorkingDirRef = os.Open
 var statWorkingDirRef = os.Stat
 
 // workingDirRef pins the IDENTITY of a working directory across a window in which a
-// concurrent stream may replace it (issue #2284). It answers one question: is the
+// concurrent stream may replace it. It answers one question: is the
 // directory at this path still the same directory object it was when the window opened?
 //
 // TWO mechanics make that answer trustworthy, and NEITHER is an optimisation:
@@ -297,8 +279,7 @@ var statWorkingDirRef = os.Stat
 //     that same inode back and rename it into place — the token then MATCHES and the
 //     caller acts on a directory it never pinned. Holding the descriptor defers the
 //     inode's reclamation until close, so the number can never be recycled inside the
-//     window. Do not "simplify" this to two Stat calls; the double-hydrate case that
-//     breaks it is one handleSnapshot explicitly documents as reachable, and
+//     window. Do not "simplify" this to two Stat calls:
 //     TestWorkingDirRefSurvivesUnlinkAndRejectsReplacement fails if the descriptor goes.
 //
 // The cost is one file descriptor per in-flight running snapshot, so a ref MUST be
@@ -390,17 +371,17 @@ func fsyncDir(dir string) error {
 const maxGenerationMarkerBytes = 128
 
 // errGenerationUnverified reports a marker that is a readable regular file but not one
-// this Worker signed for this server under its key (issue #3349): a bare number, which
+// this Worker signed for this server under its key: a bare number, which
 // is every marker written before the format, one copied from another server's working
 // set, one whose generation was edited, or any marker at all under an unusable key.
 var errGenerationUnverified = errors.New("generation marker failed verification")
 
 // readGenerationMarker returns the generation recorded in workingDir for serverID.
 //
-// An absent marker (or working dir) is 0 with a nil error: a set that was never stamped
-// (issue #763). Anything else that is not a regular file of at most
+// An absent marker (or working dir) is 0 with a nil error: a set that was never stamped.
+// Anything else that is not a regular file of at most
 // maxGenerationMarkerBytes is REFUSED: 0 with a non-nil error. The marker sits in a
-// directory the server's own code owns and can write (issue #3336), so it is opened
+// directory the server's own code owns and can write, so it is opened
 // relative to the working dir's descriptor without following a link or blocking, judged
 // on the opened descriptor and read up to the cap (nofollow): a link to another file is
 // never read, a FIFO never blocks the caller, and an endless or huge file costs 129
@@ -467,7 +448,7 @@ func recordedGeneration(key *GenerationKey, workingDir, serverID string, log *sl
 
 // generationMarkerPresent reports whether workingDir holds a generation marker: a
 // regular file under exactly that name, judged without following a link. It is the
-// launch guard's predicate (launchReserved, issue #2802). Anything else at the name is
+// launch guard's predicate (launchReserved). Anything else at the name is
 // not a marker — readGenerationMarker refuses it — so it is not the held claim either.
 // A nil error is "present"; otherwise the error says why not, and satisfies
 // errors.Is(err, fs.ErrNotExist) when the marker or the working dir is simply absent.
@@ -487,7 +468,7 @@ func generationMarkerPresent(workingDir string) error {
 	return nil
 }
 
-// tornVerdictPresent reports whether workingDir holds a torn verdict (issue #3204):
+// tornVerdictPresent reports whether workingDir holds a torn verdict:
 // a regular file at scratchformat.TornVerdictFile, judged without following a link,
 // as generationMarkerPresent judges the marker. Anything else at the name, or a
 // working dir that cannot be opened, is no verdict.
@@ -504,11 +485,11 @@ func tornVerdictPresent(workingDir string) bool {
 	return st.Mode&unix.S_IFMT == unix.S_IFREG
 }
 
-// writeTornVerdict records in workingDir that its working set is torn (issue #3204).
+// writeTornVerdict records in workingDir that its working set is torn.
 // The verdict is an empty file, published as the marker is: created under a marker
 // temp name, renamed into place, and made durable with the directory. Like the
 // marker, every step acts on one descriptor of workingDir, so a link the server
-// planted at either name is neither followed nor written through (issue #3336).
+// planted at either name is neither followed nor written through.
 //
 // Unlike writeGeneration it creates nothing but the verdict: not the working dir,
 // whose absence the launch guard refuses on, and not the marker. Inside a Manager

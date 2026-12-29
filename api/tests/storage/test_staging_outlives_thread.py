@@ -1,7 +1,7 @@
-"""A staging dir outlives the threads using it (#3583).
+"""A staging dir outlives the threads using it.
 
 Restore and the snapshot ingest run their work on staging under ``incoming/``,
-and the backup fsck on staging in local temp (issue #3537), on executor threads.
+and the backup fsck on staging in local temp, on executor threads.
 Cancelling the caller does not stop such a thread, so a cleanup that removes the
 staging as the caller unwinds pulls it from under the thread, which can then fail
 spuriously, recreate paths after the cleanup, or publish a half-removed tree.
@@ -66,7 +66,7 @@ class _Pause:
 
         The hold has no timeout: one that let go by itself would let the thread
         finish and remove its staging while the test still relies on it, faking a
-        lifetime bug (issue #3600). The fixture's teardown and the pytest timeout
+        lifetime bug. The fixture's teardown and the pytest timeout
         end a hold the test never resumes.
         """
 
@@ -193,7 +193,7 @@ _BACKUP_OPS: list[tuple[str, _BackupOp, _Arm, dict[str, bytes]]] = [
 ]
 
 
-# 20 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 20 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(20 * 10 + 30)
 @pytest.mark.parametrize(
     ("op", "arm", "live"),
@@ -220,7 +220,7 @@ async def test_a_cancelled_backup_op_keeps_its_staging_until_its_thread_finishes
     arm(storage, pause, monkeypatch)
     task = asyncio.ensure_future(op(storage, community, server, key))
     # A bound, not a delay: the later pauses wait behind the op's fsyncs, which
-    # can stall on a loaded host (issue #3624).
+    # can stall on a loaded host.
     assert await asyncio.to_thread(pause.entered.wait, 120)
     if op is _check_health:
         (staging,) = temp.iterdir()
@@ -269,7 +269,7 @@ _HANDLE_OPS: list[tuple[str, _HandleOp, _Arm, dict[str, bytes]]] = [
 ]
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 @pytest.mark.parametrize(
     ("op", "arm", "live"),
@@ -404,7 +404,7 @@ async def test_a_backup_op_whose_jobs_end_at_once_removes_its_staging_before_it_
 
 @dataclass(frozen=True)
 class _SpoolCase:
-    """How a cancelled ``write_snapshot`` leaves its spool's file in use (#3653)."""
+    """How a cancelled ``write_snapshot`` leaves its spool's file in use."""
 
     chunk: bytes
     # The stream stalls after its chunk, so the cancel lands between writes.
@@ -451,8 +451,7 @@ def _pausing_spool(
 
 
 # Sequential waits, worst case: the first arrival (120 s), the cancel (5 s), the
-# second hold's arrival (120 s) and the release (120 s), plus 30 s of headroom
-# (issue #3651).
+# second hold's arrival (120 s) and the release (120 s), plus 30 s of headroom.
 @pytest.mark.timeout(3 * 120 + 5 + 30)
 @pytest.mark.parametrize("case", _SPOOL_CASES.values(), ids=_SPOOL_CASES.keys())
 async def test_an_aborted_transfer_keeps_its_staging_until_its_spool_is_closed(
@@ -498,7 +497,7 @@ async def test_an_aborted_transfer_keeps_its_staging_until_its_spool_is_closed(
             assert not released.is_set(), name
             pause.resume.set()
     finally:
-        # No timeout on the holds (issue #3600): this releases every one of them.
+        # No timeout on the holds: this releases every one of them.
         for pause in pauses.values():
             pause.resume.set()
 
@@ -508,7 +507,7 @@ async def test_an_aborted_transfer_keeps_its_staging_until_its_spool_is_closed(
     assert storage._staging_jobs == {}
 
 
-# A refused commit removes its staging (#3664). The commit's arrange step returns
+# A refused commit removes its staging. The commit's arrange step returns
 # the handle to commit, the staging and the commit's keyword arguments.
 _Refused = tuple[SnapshotHandle, Path, dict[str, Any]]
 _Arrange = Callable[[FsStorage, CommunityId, ServerId], Awaitable[_Refused]]
@@ -537,7 +536,7 @@ async def _pruned(storage: FsStorage, c: CommunityId, s: ServerId) -> _Refused:
             storage._prune_to_final_snapshot_inner(c, s)
 
     await asyncio.to_thread(_prune)
-    # The prune empties the staging before it removes it (issue #3481): caught
+    # The prune empties the staging before it removes it: caught
     # midway, the commit finds it empty and asks whether a prune ran.
     staging.mkdir(parents=True)
     return handle, staging, {"expected_base": base}
@@ -618,8 +617,7 @@ async def test_a_refusal_cancelled_in_its_cleanup_releases_the_lease_after_the_r
     assert storage._staging_jobs == {}
 
 
-# 14 fsyncs on the fs backend at 10 s each, then the 120 s removal bound, plus 30 s
-# (issue #3651).
+# 14 fsyncs on the fs backend at 10 s each, then the 120 s removal bound, plus 30 s.
 @pytest.mark.timeout(14 * 10 + 120 + 30)
 @pytest.mark.parametrize(("arrange", "error"), _REFUSALS.values(), ids=_REFUSALS)
 async def test_a_refusal_leaves_its_staging_to_a_job_still_using_it(
@@ -650,7 +648,7 @@ async def test_a_refusal_leaves_its_staging_to_a_job_still_using_it(
     assert storage._staging_jobs == {}
 
 
-# 14 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 14 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(14 * 10 + 30)
 @pytest.mark.parametrize(("arrange", "error"), _REFUSALS.values(), ids=_REFUSALS)
 async def test_a_refusal_whose_cleanup_fails_still_raises_the_refusal(
@@ -765,7 +763,7 @@ async def test_an_abort_during_a_removal_leaves_the_lease_to_the_rerun(
         assert storage._is_staging_active(staging)
         assert releases == []
     finally:
-        # No timeout on the holds (issue #3600): this releases every one of them.
+        # No timeout on the holds: this releases every one of them.
         first.resume.set()
         rerun.resume.set()
 
@@ -956,7 +954,7 @@ async def test_a_teardown_as_a_deferred_removal_is_owed_still_removes_and_releas
     job.set_result(None)
     await asyncio.sleep(0)  # the job's end owes the removal
 
-    # Every task is cancelled before the next takes a step (issue #3675).
+    # Every task is cancelled before the next takes a step.
     _cancel_other_tasks()
     await asyncio.sleep(0)
     assert storage._is_staging_active(staging)
@@ -1008,7 +1006,7 @@ async def test_a_discard_as_a_rerun_is_owed_leaves_the_lease_to_the_rerun(
     refusing = False
 
     # A removal the discard submits finds the executor shut down, so it would end,
-    # and release, before the rerun's (the residual window of #3664).
+    # and release, before the rerun's.
     def _refusing(executor: Any, fn: Callable[..., Any], *args: Any) -> Any:
         if refusing and fn is fs._rmtree:
             refused.append(args[0])

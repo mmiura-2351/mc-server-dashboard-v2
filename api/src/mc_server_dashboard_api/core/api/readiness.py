@@ -1,11 +1,10 @@
-"""GET /readyz: per-component readiness probe (issue #282).
+"""GET /readyz: per-component readiness probe.
 
-Distinct from ``/healthz`` (the cheap liveness probe, unchanged): readiness is the
+Distinct from ``/healthz`` (the cheap liveness probe): readiness is the
 AND of the critical components — the database is reachable and, when enabled, the
 control-plane gRPC server has started. The endpoint returns 200 with each
 component's boolean when ready, and 503 with the same per-component shape when any
-critical component is not ready, so an orchestrator gates traffic and an operator
-sees which component failed. Unauthenticated but safe-by-content (component
+critical component is not ready. Unauthenticated but safe-by-content (component
 booleans only).
 """
 
@@ -35,7 +34,7 @@ class ReadinessResponse(BaseModel):
 
 @router.get(
     "/readyz",
-    # Not a problem+json body, so the 503 is declared here (issue #2883).
+    # Not a problem+json body, so the 503 is declared here.
     responses={
         status.HTTP_503_SERVICE_UNAVAILABLE: {
             "model": ReadinessResponse,

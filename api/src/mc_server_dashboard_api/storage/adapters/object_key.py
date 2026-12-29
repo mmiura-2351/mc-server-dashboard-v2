@@ -1,4 +1,4 @@
-"""The reversible escape of a working-set name into an object key (issue #4503).
+"""The reversible escape of a working-set name into an object key.
 
 A name is bytes: fs holds any, and ``tarfile`` decodes a byte that is not UTF-8
 to a surrogate escape. An S3 key must be UTF-8, and botocore cannot encode a

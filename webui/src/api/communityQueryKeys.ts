@@ -5,15 +5,13 @@
 // React Query matches by the leading key segments and all builders for an
 // entity keep a common prefix.
 //
-// Why this exists (issue #473):
-//   - Roles: CommunityRolesTab and CommunityMembersTab both read the role list,
-//     and deleting a role must also refresh the Members tab's role chips, which
-//     are rendered from each member's roles in the *members* list. So a role
-//     mutation invalidates both rolesKeys and membersKeys.
-//   - Group/attachment data: CommunityGroupsTab and ServerPlayersTab used to key
-//     the same group list and the same group<->server attachment relation under
-//     disjoint namespaces, so a mutation in one tab never invalidated the other.
-//     They now share these factories.
+// - Roles: CommunityRolesTab and CommunityMembersTab both read the role list,
+//   and deleting a role must also refresh the Members tab's role chips, which
+//   are rendered from each member's roles in the *members* list. So a role
+//   mutation invalidates both rolesKeys and membersKeys.
+// - Group/attachment data: CommunityGroupsTab and ServerPlayersTab read the
+//   same group list and the same group<->server attachment relation, so a
+//   mutation in one tab must invalidate the other.
 
 const COMMUNITIES = "communities" as const;
 

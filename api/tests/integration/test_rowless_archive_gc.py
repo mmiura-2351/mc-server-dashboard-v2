@@ -1,10 +1,9 @@
-"""The row-less backup archive reclaim against PostgreSQL + FsStorage (#4106).
+"""The row-less backup archive reclaim against PostgreSQL + FsStorage.
 
-The unit tests (``tests/servers/test_rowless_archive_gc.py``) pin the pass
-against fakes. These run it over the real adapters: the archives from the fs
-listing, the backup rows and the time each archive was first seen with no row
-from PostgreSQL, and the real advisory lock a lifecycle operation in flight
-holds. DB-gated: skipped unless
+The unit tests (``tests/servers/test_rowless_archive_gc.py``) pin the pass against
+fakes. These run it over the real adapters: the archives from the fs listing, the backup
+rows and the time each archive was first seen with no row from PostgreSQL, and the real
+advisory lock a lifecycle operation in flight holds. DB-gated: skipped unless
 ``MCD_TEST_DATABASE_URL`` is set.
 """
 
@@ -125,15 +124,15 @@ def _reclaim(
     )
 
 
-# Two archive writes fsync on the fs backend, at 10 s each plus 30 s (#3651).
+# Two archive writes fsync on the fs backend: a budget of 6 each at 10 s, plus 30 s.
 @pytest.mark.timeout(2 * 6 * 10 + 30)
 async def test_keeps_an_old_archive_that_lost_its_row_for_the_grace_after_it_was_seen(
     engine: AsyncEngine,  # noqa: F811
     tmp_path: Path,
 ) -> None:
-    # Issue #4171: an archive as old as its backup loses its row, as to a false
-    # NotFound of the dangling-row repair or a database restore. The grace counts
-    # from the first pass that sees it with no row, across a restart.
+    # An archive as old as its backup loses its row, as to a false NotFound of the
+    # dangling-row repair or a database restore. The grace counts from the first pass
+    # that sees it with no row, across a restart.
     storage = FsStorage(tmp_path)
     community, server = await _seed_server(engine)
     named = await _put_backup(storage, community, server, _WORLD)
@@ -158,9 +157,9 @@ async def test_an_archive_named_again_gets_a_new_grace_when_it_loses_its_row(
     engine: AsyncEngine,  # noqa: F811
     tmp_path: Path,
 ) -> None:
-    # Issue #4171: the pass that sees a row name the archive again forgets when
-    # it was first seen with none, so the grace counts afresh from the next pass
-    # that sees it lose the row again.
+    # The pass that sees a row name the archive again forgets when it was first seen
+    # with none, so the grace counts afresh from the next pass that sees it lose the row
+    # again.
     storage = FsStorage(tmp_path)
     community, server = await _seed_server(engine)
     lost = await _put_backup(storage, community, server, _WORLD)

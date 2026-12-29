@@ -1,6 +1,6 @@
-# buf module for the v2 control-plane contract (shared by api/ and worker/).
-# See proto/README.md for buf install + usage, and docs/app/CONTROL_PLANE.md
-# for the contract reference.
+# buf module for the v2 gRPC and Bedrock tunnel contracts (shared by api/,
+# worker/ and relay/). See proto/README.md for buf install + usage, and
+# docs/app/CONTROL_PLANE.md for the control-plane contract reference.
 version: v2
 modules:
   - path: .

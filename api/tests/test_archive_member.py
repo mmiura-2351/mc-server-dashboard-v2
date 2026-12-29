@@ -1,6 +1,5 @@
-"""The end-of-archive check, :class:`EndCheckedReader` (issue #3778), the cap
-beneath it, :class:`CappedReader` (issue #3810), and the gzip stream beneath
-both, :class:`GzipReader` (issue #3835).
+"""The end-of-archive check, :class:`EndCheckedReader`, the cap beneath it,
+:class:`CappedReader`, and the gzip stream beneath both, :class:`GzipReader`.
 
 Each archive is walked as the upload gates walk one:
 ``tarfile.TarFile(mode="r", stream=True)`` over the reader, the members through
@@ -200,7 +199,7 @@ _ACCEPTED: list[object] = [
         marks=_needs_gnu_tar,
     ),
     # Member data is read on the caller's turn, so it is not held to the budget
-    # on what the walk reads between two members (issue #3810).
+    # on what the walk reads between two members.
     pytest.param(
         lambda _: _tar({"big.bin": b"B" * (2 * _MIB)}),
         ["big.bin"],
@@ -210,7 +209,7 @@ _ACCEPTED: list[object] = [
 
 
 # The walks with each set of header limits: the storage walks' (restore, the
-# health check and the snapshot ingest, issue #3931) and the upload gates'.
+# health check and the snapshot ingest) and the upload gates'.
 _each_walk = pytest.mark.parametrize(
     "header_limits",
     [STORAGE_HEADER_LIMITS, UPLOAD_HEADER_LIMITS],
@@ -440,7 +439,7 @@ def test_an_archive_that_does_not_end_at_its_marker_is_refused(
 def test_a_walk_that_seeks_back_is_refused(gzipped: bool) -> None:
     # A GNU sparse map that takes more data than its member stores: reading the
     # data runs on into the next member, and tarfile then seeks back to that
-    # member's header (issue #3798).
+    # member's header.
     sparse = {"GNU.sparse.size": "2048", "GNU.sparse.map": "0,2048"}
     archive = _tar({"s.bin": b"S", "b.txt": _B_DATA}, pax={"s.bin": sparse})
 
@@ -500,8 +499,6 @@ def test_a_gzip_stream_gzip_itself_reads_is_accepted(body: bytes) -> None:
         assert sum(len(chunk) for chunk in stream.read_past_end_marker()) > 0
 
 
-# --- the cap beneath the walk, CappedReader (issue #3810) -------------------
-#
 # Shapes whose bytes ``tarfile`` reads or skips without handing them out as
 # member data: an old-GNU sparse member's stored data when its map takes none of
 # it, and extended-header data.
@@ -560,7 +557,7 @@ def test_every_byte_of_the_stream_counts_toward_the_cap(
 
 def test_a_capped_reader_refuses_a_seek_back() -> None:
     # It cannot take back what it counted. Under EndCheckedReader, which refuses a
-    # seek back first (issue #3798), a walk never asks it to.
+    # seek back first, a walk never asks it to.
     reader = CappedReader(io.BytesIO(bytes(4096)), 4096)
     reader.read(1024)
 
@@ -569,7 +566,7 @@ def test_a_capped_reader_refuses_a_seek_back() -> None:
 
 
 def test_a_seek_other_than_from_the_start_is_refused() -> None:
-    # tarfile seeks with SEEK_SET only (issue #3798).
+    # tarfile seeks with SEEK_SET only.
     stream = EndCheckedReader(
         io.BytesIO(bytes(4096)), header_limits=STORAGE_HEADER_LIMITS
     )
@@ -624,8 +621,6 @@ def test_a_skip_is_read_in_chunks() -> None:
     assert 0 < max(source.sizes) <= _MIB
 
 
-# --- the budget on what the walk reads between two members (issue #3810) ----
-#
 # ``tarfile`` holds an extended header's data whole, so EndCheckedReader bounds
 # what the walk may read between handing out one member and the next: 1 MiB.
 
@@ -699,14 +694,11 @@ def test_an_extended_header_is_read_one_byte_past_the_budget_at_most() -> None:
     assert source.tell() == _MIB + 1
 
 
-# --- what the members handed out hold (issue #3810) -------------------------
-#
-# ``tarfile`` keeps every member it hands out, with its name, its link name and
-# a copy of the global PAX records dict, unless the ``TarFile`` is opened with
-# ``stream=True``, as these walks are (issue #3931). The bounds hold all the
-# same: a member may hold at most 32 PAX records, global and its own, and the
-# members' names, link names, PAX keys and PAX values together at most 8 Mi
-# characters.
+# ``tarfile`` keeps every member it hands out, with its name, its link name and a copy
+# of the global PAX records dict, unless the ``TarFile`` is opened with ``stream=True``,
+# as these walks are. The bounds hold all the same: a member may hold at most 32 PAX
+# records, global and its own, and the members' names, link names, PAX keys and PAX
+# values together at most 8 Mi characters.
 _HELD = 8 * _MIB
 
 
@@ -849,7 +841,7 @@ def test_the_members_hold_at_most_8_mi_characters_of_names_and_pax_records(
 
 def _held_by_many_values(extra: int) -> bytes:
     """16 members ``m00`` to ``m15`` holding together exactly what the storage
-    walks allow 16 members: 8 Mi characters, plus 16 Ki a member (issue #3859).
+    walks allow 16 members: 8 Mi characters, plus 16 Ki a member.
 
     ``extra`` more characters go into the last value.
     """
@@ -903,11 +895,10 @@ def _named_at_path_max(members: int) -> bytes:
 
 @_both
 def test_the_storage_walks_take_many_members_named_at_path_max(gzipped: bool) -> None:
-    # A backup writer's member holds its name twice, as the name and as its PAX
-    # path record, and a few short records: under 9 Ki characters at Linux's
-    # PATH_MAX. Restore and the health check have no entry cap, so the storage
-    # walks take any number of them (issue #3859); 1,100 are past the upload
-    # gates' 8 Mi characters.
+    # A backup writer's member holds its name twice, as the name and as its PAX path
+    # record, and a few short records: under 9 Ki characters at Linux's PATH_MAX.
+    # Restore and the health check have no entry cap, so the storage walks take any
+    # number of them; 1,100 are past the upload gates' 8 Mi characters.
     archive = _named_at_path_max(1100)
 
     walked = _walk(archive, gzipped=gzipped, header_limits=STORAGE_HEADER_LIMITS)
@@ -928,8 +919,8 @@ _SNAPSHOT_BYTES = 50 * 1024**3
 
 
 def _workers_largest_member_headers(directories: int) -> bytes:
-    """``directories`` directory members, then a file member's header, each the
-    largest the Worker's pack writes of its kind (issue #3931).
+    """``directories`` directory members, then a file member's header, shaped as the
+    Worker's pack writes them, with paths longer than any it writes.
 
     The pack gives a header only a name, a type, a mode and a size. Go's
     ``archive/tar`` writes a name past ustar's fields as a PAX ``path`` record,
@@ -954,11 +945,11 @@ def _workers_largest_member_headers(directories: int) -> bytes:
 
 
 def test_the_storage_walks_take_the_workers_largest_member_headers() -> None:
-    # The snapshot ingest holds a snapshot to the storage walks' limits (issue
-    # #3931), so they must take every member header the Worker's pack writes,
-    # whatever the member count: two PAX records, under 32; 5,632 bytes, under
-    # the 1 MiB budget; and at most 8,209 characters, under the 16 Ki allowed a
-    # member. 1,100 directories and the file are past the upload gates' 8 Mi.
+    # The snapshot ingest holds a snapshot to the storage walks' limits, so they must
+    # take every member header the Worker's pack writes, whatever the member count.
+    # These are larger still: two PAX records, under 32; 5,632 bytes, under the 1 MiB
+    # budget; and at most 8,209 characters, under the 16 Ki allowed a member. 1,100
+    # directories and the file are past the upload gates' 8 Mi.
     archive = _workers_largest_member_headers(1100)
     stream = EndCheckedReader(io.BytesIO(archive), header_limits=STORAGE_HEADER_LIMITS)
 
@@ -978,10 +969,9 @@ def test_the_storage_walks_take_the_workers_largest_member_headers() -> None:
         _WORKER_LONGEST_PATH,
         _SNAPSHOT_BYTES,
     )
-    # The 8 Mi the walk above is allowed as well hides a smaller allowance a
-    # member (it still passes at 600), so each member is held to the allowance
-    # itself (issue #3975): its name, link name and PAX records, as the walk
-    # counts them.
+    # The 8 Mi the walk above is allowed as well hides a smaller allowance a member (it
+    # still passes at 600), so each member is held to the allowance itself: its name,
+    # link name and PAX records, as the walk counts them.
     held = {
         len(m.name)
         + len(m.linkname)
@@ -1081,8 +1071,6 @@ def test_a_member_is_checked_before_it_is_handed_out(
     assert names == handed_out
 
 
-# --- the gzip stream beneath both, GzipReader (issue #3835) -----------------
-#
 # zlib's gzip mode reads each member's header and checks its trailer. The
 # reader walks the members, skips zero padding after each, and holds a stream
 # to 10,000 members. ``tarfile`` takes a short read for the end of the data, so
@@ -1158,7 +1146,7 @@ def test_a_stream_holds_at_most_10000_gzip_members(members: int, refused: bool) 
 def test_zero_padding_is_read_in_bulk() -> None:
     # gzip.GzipFile reads zero padding after a member one byte at a time. So
     # would a skip that steps over the bytes already fed one at a time, at a
-    # turn of the decoder's loop per byte (#3918): its lines are counted, not
+    # turn of the decoder's loop per byte: its lines are counted, not
     # timed. sys.monitoring counts them without touching a coverage tracer.
     source = _Recording(_TAR_GZ + bytes(4 * _MIB))
     reader = GzipReader(source)
@@ -1228,7 +1216,7 @@ def test_a_stream_of_more_than_members_and_zero_padding_is_refused(
 )
 def test_a_member_header_that_zlib_refuses_is_refused(body: bytes) -> None:
     # gzip.GzipFile skips the header CRC unchecked and ignores the reserved flag
-    # bits; zlib's gzip mode refuses both (issue #3847).
+    # bits; zlib's gzip mode refuses both.
     with pytest.raises(zlib.error):
         _decompressed(body)
 

@@ -1,26 +1,23 @@
 #!/usr/bin/env bash
 #
 # pg_major_upgrade.sh: migrate the db-data volume to the PostgreSQL major this
-# checkout deploys -- dump, verify, archive, fresh volume, restore (issue #2304).
+# checkout deploys -- dump, verify, archive, fresh volume, restore.
 #
-# RUN IT AFTER `scripts/deploy_ref.sh <REF>` has moved the checkout, not before.
-# This file ships in the same revision as the Postgres bump it migrates for, so
-# on the deployment that needs it moving the checkout is the only way to obtain
-# it -- a script that assumed the checkout had not moved could only ever be
-# invoked from a state its operator could not reach. Moving it first costs
-# nothing and changes nothing about the running stack: the db container keeps
-# running the image it was STARTED from until a `docker compose up` recreates
-# it, which is the event this script exists to stand in front of. Everything
-# below therefore validates against HEAD.
+# RUN IT AFTER `scripts/deploy_ref.sh <REF>` has moved the checkout, not before:
+# the migration targets the major that HEAD deploys, and everything below
+# validates against HEAD. Moving the checkout first changes nothing about the
+# running stack: the db container keeps running the image it was STARTED from
+# until a `docker compose up` recreates it, which is the event this script exists
+# to stand in front of.
 #
-# DELIBERATELY INVOKED. Nothing in this repo calls it: not scripts/update.sh,
-# not `make update`, not scripts/deploy.sh. The API is unavailable for the whole
-# run and the volume swap is irreversible, so an unattended partial failure is
-# worse than a supervised one. `scripts/deploy_preflight.sh` refuses the deploy
-# and names this script; the operator runs it when they have chosen to, inside a
+# DELIBERATELY INVOKED. No deploy script calls it: not scripts/update.sh, not
+# `make update`, not scripts/deploy.sh. The API is unavailable for the whole run
+# and the volume swap is irreversible, so an unattended partial failure is worse
+# than a supervised one. `scripts/deploy_preflight.sh` refuses the deploy and
+# names this script; the operator runs it when they have chosen to, inside a
 # maintenance window.
 #
-# The three properties worth auditing before you trust it with your database:
+# The four properties worth auditing before you trust it with your database:
 #
 #   * The dump is taken while the OLD major is still what `db` runs. A
 #     postgres:18 image ships no PostgreSQL 17 binary, so a dump taken after the
@@ -76,8 +73,10 @@ sentinel="$repo_root/.pg-upgrade-incomplete"
 
 # shellcheck source=scripts/pg_cluster_lib.sh
 . "$script_dir/pg_cluster_lib.sh"
+# shellcheck source=scripts/deploy_ref.sh
+. "$script_dir/deploy_ref.sh"
 
-# ── The way back ─────────────────────────────────────────────────────────────
+# The way back.
 # Printed by every failure that can leave this deployment without a working
 # database (die_recoverable, step 7 onwards) AND by the section-2b refusals
 # below, which are the same incident seen from a LATER run: the operator is back
@@ -87,11 +86,12 @@ sentinel="$repo_root/.pg-upgrade-incomplete"
 #
 # Serving both means closing over nothing run-local: everything specific to the
 # run being recovered is a parameter, supplied by the live run from its own
-# variables and by section 2b from the sentinel that run left behind. The three
-# globals it does read -- repo_root, sentinel, pg_target_major -- are facts about
-# this host NOW rather than about any particular run, which is what the last
-# paragraph below needs: if the hook restores the checkout to main, what comes up
-# is whatever main pins today.
+# variables and by section 2b from the sentinel that run left behind. The four
+# globals it does read -- repo_root, sentinel, pg_target_major, back_to_head --
+# are facts about this host NOW rather than about any particular run, which is
+# what the last paragraph below needs: if the hook restores the checkout to main,
+# what comes up is whatever main pins today, and the way back before a re-run is
+# to the checkout this run found.
 #
 # The MCSD_ALLOW_PRIMARY_BRANCH=1 prefix on the checkout is load-bearing, not
 # decoration. On the canonical host the post-checkout hook auto-restores this
@@ -130,8 +130,8 @@ print_recovery() {
 	echo "pg upgrade: post-checkout hook restores the checkout to main (docs/dev/AGENTS.md Section 1), and the" >&2
 	echo "pg upgrade: 'up -d --wait db' above would then start PostgreSQL ${pg_target_major} on the PostgreSQL ${cluster_major} data it just" >&2
 	echo "pg upgrade: put back. With the override the hook only prints a loud NOTICE -- expected. As a command" >&2
-	echo "pg upgrade: prefix it applies to that one checkout, which is left on a detached HEAD; 'git checkout main'" >&2
-	echo "pg upgrade: (no override needed) before re-running this script." >&2
+	echo "pg upgrade: prefix it applies to that one checkout, which is left on a detached HEAD. Before re-running" >&2
+	echo "pg upgrade: this script, go back with: ${back_to_head}" >&2
 	echo "pg upgrade: The dump (${dump}) is the second, independent copy if the archive ever fails." >&2
 }
 
@@ -149,22 +149,39 @@ sentinel_field() {
 	printf '%s' "$value"
 }
 
-# ── 1. Preconditions ─────────────────────────────────────────────────────────
+# 1. Preconditions.
 # Everything below reads HEAD as the revision that will be deployed, and the
 # recovery block hands the operator a checkout to leave and come back to. Both
-# of those are only true of the deploy source itself: on a stray branch HEAD is
-# not what the next `docker compose up` builds, and with a dirty tree HEAD is not
-# even what this checkout would deploy.
+# of those are only true of the deploy source itself: `main`, or the detached
+# HEAD scripts/deploy_ref.sh leaves at a hotfix, a release tag origin/main does
+# not contain. On a stray branch or any other detached HEAD, HEAD is not what
+# the next deploy builds, and with a dirty tree HEAD is not even what this
+# checkout would deploy. The tag and origin/main are read from this checkout's
+# refs, as the checkout move left them: like HEAD, never from the remote.
 branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || echo "")"
-if [ "$branch" != "main" ]; then
-	die "checkout is on '${branch:-a detached HEAD}', not 'main'. This run migrates the volume to what the deploy source deploys; restore it first: git checkout main"
+hotfix_tag=""
+if [ -z "$branch" ] && ! git merge-base --is-ancestor HEAD refs/remotes/origin/main 2>/dev/null; then
+	while IFS= read -r tag; do
+		if [[ "$tag" =~ $deploy_ref_tag_re ]]; then
+			hotfix_tag="$tag"
+		fi
+	done < <(git tag --points-at HEAD)
+fi
+# What puts the checkout back here, for the messages that send the operator to
+# another revision first.
+if [ "$branch" = "main" ]; then
+	back_to_head="git checkout main"
+elif [ -n "$hotfix_tag" ]; then
+	back_to_head="MCSD_ALLOW_PRIMARY_BRANCH=1 git checkout ${hotfix_tag}"
+else
+	die "checkout is on '${branch:-a detached HEAD}', neither 'main' nor a hotfix tag, a release tag origin/main does not contain. This run migrates the volume to what the deploy source deploys; move it there first: scripts/deploy_ref.sh <REF>, where REF is main or the release you deploy."
 fi
 if [ -n "$(git status --porcelain)" ]; then
 	git status --short >&2
 	die "working tree is dirty, so HEAD is not what this checkout would deploy. Commit, stash, or discard the changes above first."
 fi
 
-# ── 2. Is an upgrade actually pending? ───────────────────────────────────────
+# 2. Is an upgrade actually pending?
 # HEAD, because the checkout has already moved (see the header): it is both the
 # revision whose `db` image the restore has to land in and the one the next
 # deploy builds, resolved once, locally, with no window for a push to origin to
@@ -179,7 +196,7 @@ pg_resolve_compose_facts "$pg_target_revision" || die "$pg_reason"
 probe_status=0
 pg_probe_cluster_major "$pg_volume_name" "$pg_db_image" || probe_status=$?
 
-# ── 2b. Did a previous run leave this volume mid-migration? ──────────────────
+# 2b. Did a previous run leave this volume mid-migration?
 # The sentinel records that a PREVIOUS run entered the destructive phase and did
 # not come out. That is a fact about that run, not about what the volume holds
 # now, so it is read BEFORE this run branches on the volume's contents. The
@@ -221,9 +238,9 @@ refuse_unfinished_run() {
 	exit 1
 }
 if [ -f "$sentinel" ]; then
-	# Nothing was restored in either of the first two: saying "PARTIALLY
-	# RESTORED" there would send the operator hunting for a half-written cluster
-	# that does not exist. What is true is simpler and worse.
+	# Nothing was restored where the volume is missing or empty: saying
+	# "PARTIALLY RESTORED" there would send the operator hunting for a half-written
+	# cluster that does not exist.
 	if [ "$probe_status" -eq 1 ]; then
 		# A failed probe leaves pg_cluster_major empty, so this has to come
 		# first or the empty-volume branch would claim to know something this
@@ -287,33 +304,44 @@ fi
 
 say "PostgreSQL ${pg_cluster_major} -> ${pg_target_major} upgrade of volume '${pg_volume_name}' (this checkout deploys ${pg_db_image})."
 
-# ── 3. The way back: which revision deploys the OLD major ────────────────────
+# 2c. Would the deploy refuse HEAD as a rollback?
+# The deploy after this run refuses a target that would roll the stack back
+# (deploy_ref_check_rollback, against the stamp). The same guard runs here, with
+# the deploy's override, so such a target is refused before the irreversible
+# volume swap rather than after it. When the override lets the target through,
+# the deploy in the closing checklist needs it as well.
+update_override=""
+if ! deploy_ref_check_rollback "${hotfix_tag:-main}" "$pg_target_revision" .last-deploy-sha; then
+	echo "pg upgrade: ${deploy_ref_reason}" >&2
+	if [ "${MCSD_ALLOW_ROLLBACK:-}" != "1" ]; then
+		echo "  To upgrade for it anyway, set MCSD_ALLOW_ROLLBACK=1, here and on the deploy that follows." >&2
+		exit 1
+	fi
+	echo "pg upgrade: MCSD_ALLOW_ROLLBACK=1 is set -- upgrading for it anyway." >&2
+	update_override="MCSD_ALLOW_ROLLBACK=1 "
+fi
+
+# 3. The way back: which revision deploys the OLD major.
 # The recovery block has to name a checkout that starts PostgreSQL ${pg_cluster_major} against the
-# restored volume. This script runs after the checkout moves, so that is no
-# longer HEAD -- and nothing on this host records it reliably. `.last-deploy-sha` was the
-# obvious candidate and is not good enough: only scripts/deploy.sh and
-# scripts/update.sh write it, so a deployment ever brought up with
-# `docker compose up -d --build` (DEPLOYMENT.md Section 4) has none or has a
-# stale one, and neither is distinguishable from a current one by looking at it.
-# Measured on the canonical host while writing this, it was 24 commits behind the
-# checkout. A recovery instruction cannot rest on that.
+# restored volume. This script runs after the checkout moves, so that is not
+# HEAD -- and nothing on this host records it reliably. `.last-deploy-sha` is not
+# good enough: only scripts/deploy.sh and scripts/update.sh write it, so a
+# deployment brought up with `docker compose up -d --build` (DEPLOYMENT.md
+# Section 4) has none or has a stale one, and a stale one looks like a current one.
 #
-# What the recovery actually needs of that revision is one property -- its
-# compose.yaml deploys PostgreSQL ${pg_cluster_major}, so `up -d --wait db` from it starts the major
-# that wrote the data. That property is CHECKABLE, here, from this repo's own
-# history: only a commit that touched compose.yaml can change the db image, so
-# the newest such commit still on the old major is the answer, and it is read
-# exactly the way HEAD's own major was rather than assumed.
+# What the recovery needs of that revision is one property -- its compose.yaml
+# deploys PostgreSQL ${pg_cluster_major}, so `up -d --wait db` from it starts the major that wrote the
+# data. That property is CHECKABLE, here, from this repo's own history: only a
+# commit that touched compose.yaml can change the db image, so the newest such
+# commit still on the old major is the answer, and it is read exactly the way
+# HEAD's own major was rather than assumed.
 #
-# The bound keeps this cheap. In the case it exists for the answer is the second
-# candidate -- the bump commit, then the one before it -- and without a bound a
-# repo whose db image was never the old major would run a compose config for
-# every commit that ever touched the file.
+# The walk has no bound: it costs one compose config per commit it checks, and it
+# runs once per upgrade. A revision whose compose config does not resolve against
+# this host's .env is passed over.
 find_old_major_revision() {
-	local rev major checked=0
+	local rev major
 	while read -r rev; do
-		checked=$((checked + 1))
-		[ "$checked" -le 25 ] || break
 		major="$(pg_compose_db_facts "$rev" | head -n 1)"
 		if [ "$major" = "$pg_cluster_major" ]; then
 			printf '%s' "$rev"
@@ -331,19 +359,19 @@ else
 	# Said HERE, before anything destructive, because it is the one thing the
 	# operator may want to act on before starting: the run is still safe, but its
 	# recovery block will hand them a search rather than a command.
-	say "  NOT FOUND -- no revision in this checkout's history deploys PostgreSQL ${pg_cluster_major}."
+	say "  NOT FOUND -- the search of this checkout's history found no revision that deploys PostgreSQL ${pg_cluster_major}."
 	say "  The upgrade can still run and every check below still holds. But if it fails after the volume"
 	say "  is released, the recovery block cannot name a checkout to go back to and will tell you what to"
 	say "  look for instead. Find that revision now if you want the way back to be a copy-paste."
 fi
 
-# ── 4. The running db must still BE the old major ────────────────────────────
+# 4. The running db must still BE the old major.
 # The one constraint the whole script hangs on. Ask the binary that will take
 # the dump, not the compose file that was supposed to have started it. Once the
 # checkout has moved, the compose file says ${pg_target_major} while the container is still
 # ${pg_cluster_major}, which is exactly the state this must not be confused by.
 running_version="$(pg_docker docker compose exec -T db pg_dumpall --version 2> /dev/null)" ||
-	die "the 'db' service is not running, so there is nothing to dump. Start it from the revision that deploys PostgreSQL ${pg_cluster_major}${old_revision:+ (${old_revision})} -- 'MCSD_ALLOW_PRIMARY_BRANCH=1 git checkout <that revision> && docker compose up -d --wait db' -- then 'git checkout main' and re-run."
+	die "the 'db' service is not running, so there is nothing to dump. Start it from the revision that deploys PostgreSQL ${pg_cluster_major}${old_revision:+ (${old_revision})} -- 'MCSD_ALLOW_PRIMARY_BRANCH=1 git checkout <that revision> && docker compose up -d --wait db' -- then '${back_to_head}' and re-run."
 running_major="$(printf '%s' "$running_version" | sed -n 's/.*(PostgreSQL) \([0-9][0-9]*\).*/\1/p')"
 [ -n "$running_major" ] || die "could not read a PostgreSQL major from the running db container's pg_dumpall: '${running_version}'."
 if [ "$running_major" -ne "$pg_cluster_major" ]; then
@@ -356,17 +384,17 @@ out_dir="$(cd "$out_dir" && pwd)"
 # The sentinel below records this path as a key<TAB>value field, and the
 # recovery block interpolates it into the commands it prints for the operator to
 # paste: whitespace would break the first and mis-split the second. (The docker
-# invocations themselves no longer care -- they pass it as an argument, #2308.)
+# invocations themselves do not care -- they pass it as an argument.)
 case "$out_dir" in
 	*[[:space:]]*) die "the artifact directory '${out_dir}' contains whitespace; set MCSD_PG_UPGRADE_DIR to a path without it." ;;
 esac
 say "artifacts will be written to ${out_dir}"
 
-# ── 5. Stop the writers, then dump, then verify the dump ─────────────────────
-# `api` is the only DB client (`worker` and `relay` reach it over gRPC), so
-# stopping it is what makes the dump a consistent end state; the others go too
-# because they only error against a stopped API. `db` stays up -- it is what
-# takes the dump.
+# 5. Stop the writers, then dump, then verify the dump.
+# Of the services that keep running, only `api` is a DB client (`worker` and
+# `relay` reach the DB through it over gRPC), so stopping it is what makes the
+# dump a consistent end state; the others go too because they only error against a
+# stopped API. `db` stays up -- it is what takes the dump.
 say "stopping the writers (api worker relay cloudflared)..."
 pg_docker docker compose stop api worker relay cloudflared || die "could not stop the writer services; nothing has been changed."
 
@@ -382,23 +410,9 @@ fi
 # file either way. pg_dumpall's own closing marker is the end-to-end evidence.
 #
 # The tail is captured and then matched rather than piped into a quiet grep,
-# which is the shape #2447 was filed for: the grep exits at its first match, a
-# producer with bytes still to write takes SIGPIPE, and `pipefail` makes that
-# 141 the check's status -- here, a verified dump declared truncated and the
-# migration abandoned over a dump that was fine.
-#
-# The window at THIS site is theoretical, not measured. `tail -n 5` on a regular
-# file emits those lines in a single write (strace, GNU coreutils 9.4), so the
-# write carrying the marker has already completed by the time grep can exit:
-# 0 failures in 32000. The measured ~1-in-2000 belongs to producers that write
-# in several chunks, and scales with how much is left after the match -- see
-# pg_cluster_lib.sh's volume test, where `printf` is the producer.
-#
-# Converted anyway, and not only for the guard in test_pg_major_upgrade.sh: the
-# safety here rests on an implementation detail of one tool, so a later edit
-# that splices in a filter or swaps the producer reopens the window with nothing
-# to say it did. What is matched is unchanged -- the marker was a plain
-# substring to grep too.
+# which exits at its first match: a producer with bytes still to write would take
+# SIGPIPE, and `pipefail` would make that 141 the check's status -- a verified
+# dump declared truncated (scripts/test_shell_pipefail.sh).
 dump_tail="$(tail -n 5 "$backup")" || dump_tail=""
 case "$dump_tail" in
 	*"PostgreSQL database cluster dump complete"*) ;;
@@ -406,7 +420,7 @@ case "$dump_tail" in
 esac
 say "dump verified: pg_dumpall exited 0 and the output ends with PostgreSQL's completion marker."
 
-# ── 6. Archive the old volume, and verify the archive ────────────────────────
+# 6. Archive the old volume, and verify the archive.
 # `down` first, so the archive is a quiesced cluster rather than a torn copy of
 # a running one. `down` does not remove volumes.
 say "stopping the stack so the volume is archived quiesced..."
@@ -418,8 +432,8 @@ say "archiving volume '${pg_volume_name}' to ${archive} ..."
 # The only command here with a shell INSIDE the container, because `tar` has to
 # write to a path this side names. The name is a positional parameter of that
 # `sh -c` rather than text spliced into it, so the container's shell reads it as
-# a value, exactly as the `sg` boundary already does on the way in (#2308) --
-# `sh` takes the word after the script as $0, hence the literal `sh`.
+# a value, exactly as the `sg` boundary already does on the way in -- `sh` takes
+# the word after the script as $0, hence the literal `sh`.
 pg_docker docker run --rm --entrypoint sh \
 	-v "${pg_volume_name}:/src:ro" -v "${out_dir}:/out" "$pg_db_image" \
 	-c 'tar czf "/out/$1" -C /src .' sh "$archive_name" ||
@@ -444,7 +458,7 @@ die_recoverable() {
 	exit 1
 }
 
-# ── 7. Release the old volume ────────────────────────────────────────────────
+# 7. Release the old volume.
 # From here on the data lives in two places that are not this volume: the
 # verified dump and the verified archive. The sentinel goes down FIRST, so it is
 # present for every instant in which this deployment has no working database --
@@ -469,27 +483,22 @@ die_recoverable() {
 say "removing volume '${pg_volume_name}' (the verified dump and archive are the surviving copies)..."
 pg_docker docker volume rm "$pg_volume_name" || die_recoverable "could not remove volume '${pg_volume_name}'. The dump (${backup}) and archive (${archive}) are both good."
 
-# ── 8. Restore into a healthy new cluster ────────────────────────────────────
+# 8. Restore into a healthy new cluster.
 say "starting PostgreSQL ${pg_target_major} on a fresh volume..."
 pg_docker docker compose up -d --wait db || die_recoverable "the PostgreSQL ${pg_target_major} db did not become healthy. The dump (${backup}) and archive (${archive}) are intact; see 'docker compose logs db'."
 
-# `--wait` is NOT sufficient on its own, and the comment that used to claim it
-# was is the reason this is here. It blocks on the compose healthcheck, which is
-# `pg_isready` over the container's UNIX SOCKET -- and the official image's
-# entrypoint starts a TEMPORARY server on that same socket to run its init
+# `--wait` is NOT sufficient on its own. It blocks on the compose healthcheck,
+# which is `pg_isready` over the container's UNIX SOCKET -- and the official
+# image's entrypoint starts a TEMPORARY server on that same socket to run its init
 # scripts before shutting it down and starting the real one. On the fresh volume
-# step 7 just created, `--wait` therefore returns while the cluster is still
-# bootstrapping, and the restore dies a few statements in with
-# "FATAL: the database system is shutting down". Measured on this image:
-# pg_isready answered over the socket from t=1.6s while TCP stayed closed until
-# t=10.6s -- a nine-second window in which --wait is satisfied and the server it
-# is satisfied by is about to be killed.
+# that `up` just created, `--wait` can therefore return while the cluster is still
+# bootstrapping, and the restore would die a few statements in with "FATAL: the
+# database system is shutting down".
 #
 # That temp server is started with `listen_addresses=''` (docker-entrypoint.sh,
 # docker_temp_server_start), so it can never answer over TCP. Probing TCP is
 # therefore a STRUCTURAL distinction between the bootstrap server and the real
-# one rather than a guess about how long bootstrapping takes -- no consecutive
-# -success counting, no sleep long enough to "probably" be safe.
+# one rather than a guess about how long bootstrapping takes.
 say "waiting for the real server (the image's bootstrap server answers the healthcheck but not TCP)..."
 db_ready=0
 for _ in $(seq 1 120); do
@@ -528,29 +537,37 @@ fi
 # have changed between majors, so an allowlist of them would widen silently. The
 # two statements are identified by name, and the count is asserted -- a dump this
 # script cannot read exactly is a dump it must not guess at.
+#
+# pg_dumpall writes a name bare, or in double quotes when it needs them, with a
+# double quote inside doubled. Which one it takes depends on its keyword list, so
+# either form is looked for: a name that needs quotes never appears without them.
+quoted_user="\"${pg_db_user//\"/\"\"}\""
+quoted_name="\"${pg_db_name//\"/\"\"}\""
 role_stmt="CREATE ROLE ${pg_db_user};"
-role_lines="$(grep -c -x -F -- "$role_stmt" "$backup" || true)"
+quoted_role_stmt="CREATE ROLE ${quoted_user};"
+role_lines="$(grep -c -x -F -e "$role_stmt" -e "$quoted_role_stmt" -- "$backup" || true)"
 if [ "$role_lines" != "1" ]; then
 	die_recoverable "expected exactly one '${role_stmt}' line in ${backup}, found ${role_lines}. Refusing to restore a dump whose bootstrap role this script cannot identify."
 fi
 # Counted, not merely detected, so this refuses on an ambiguous dump exactly as
 # the role check above does. pg_dumpall emits at most one CREATE DATABASE per
 # database, so anything above 1 means this script is misreading the file.
-createdb_lines="$(awk -v db="$pg_db_name" '$1 == "CREATE" && $2 == "DATABASE" && $3 == db { n++ } END { print n + 0 }' "$backup")"
+createdb_lines="$(BARE="CREATE DATABASE ${pg_db_name} WITH " QUOTED="CREATE DATABASE ${quoted_name} WITH " \
+	awk 'index($0, ENVIRON["BARE"]) == 1 || index($0, ENVIRON["QUOTED"]) == 1 { n++ } END { print n + 0 }' "$backup")"
 if [ "$createdb_lines" -gt 1 ]; then
 	die_recoverable "found ${createdb_lines} 'CREATE DATABASE ${pg_db_name}' statements in ${backup}; expected 0 or 1. Refusing to guess which one the restore should make room for."
 fi
 if [ "$createdb_lines" -eq 1 ]; then
 	say "dropping the empty '${pg_db_name}' this image's initdb just created, so the dump recreates it as it was..."
 	pg_docker docker compose exec -T db psql -v ON_ERROR_STOP=1 -U "$pg_db_user" -d postgres \
-		-c "DROP DATABASE IF EXISTS ${pg_db_name}" ||
+		-c "DROP DATABASE IF EXISTS ${quoted_name}" ||
 		die_recoverable "could not drop the freshly created '${pg_db_name}'."
 fi
 
 restore_log="$out_dir/restore.log"
 say "restoring the dump into the new cluster (ON_ERROR_STOP=1 -- any unexpected error aborts)..."
 restore_status=0
-grep -v -x -F -- "$role_stmt" "$backup" |
+grep -v -x -F -e "$role_stmt" -e "$quoted_role_stmt" -- "$backup" |
 	pg_docker docker compose exec -T db psql -v ON_ERROR_STOP=1 -U "$pg_db_user" -d postgres 2>&1 |
 	tee "$restore_log" || restore_status=$?
 if [ "$restore_status" -ne 0 ]; then
@@ -564,7 +581,7 @@ table_count="$(pg_docker docker compose exec -T db psql -U "$pg_db_user" -d "$pg
 # sentinel is what makes a later re-run say "nothing to do" instead of refusing.
 rm -f "$sentinel"
 
-# ── 9. Report ────────────────────────────────────────────────────────────────
+# 9. Report.
 echo
 say "done -- volume '${pg_volume_name}' now holds a PostgreSQL ${pg_target_major} cluster restored from the PostgreSQL ${pg_cluster_major} dump."
 say "  dump            ${backup}"
@@ -573,7 +590,7 @@ say "  restore log     ${restore_log}"
 say "  public tables in '${pg_db_name}' after the restore: ${table_count:-unknown}"
 echo
 say "NOT done by this script -- verify these before calling the upgrade finished:"
-say "  1. Bring the rest of the stack up:  make update REF=<REF>, with the REF you checked out"
+say "  1. Bring the rest of the stack up:  ${update_override}make update REF=<REF>, with the REF you checked out"
 say "  2. Exercise the app: log in, list servers, open a backup and a snapshot."
 say "  3. Remove ${out_dir} yourself once satisfied. Nothing else will: until then it holds"
 say "     the only copies of the PostgreSQL ${pg_cluster_major} data, and a bad restore can still be reverted by"

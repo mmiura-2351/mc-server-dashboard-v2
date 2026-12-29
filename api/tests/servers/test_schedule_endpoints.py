@@ -1,4 +1,4 @@
-"""Endpoint tests for the schedule router (issue #1837).
+"""Endpoint tests for the schedule router.
 
 The HTTP boundary is exercised in-process via FastAPI's TestClient. Most tests
 fake the use cases (NFR-TEST-1, no database) to verify the two-layer gate wiring
@@ -222,9 +222,6 @@ def _create_body() -> dict[str, object]:
     return {"name": "nightly", "action": "restart", "interval_seconds": 3600}
 
 
-# --- Layer-1 membership (non-member -> 404) ---------------------------------
-
-
 def test_non_member_gets_404_on_create() -> None:
     app = _app(member=False, allow=True, create=_FakeUseCase())
     client = _client(app)
@@ -246,9 +243,6 @@ def test_non_member_gets_404_on_delete() -> None:
     assert resp.status_code == 404
 
 
-# --- read gate (member without schedule:read -> 403) ------------------------
-
-
 def test_member_without_read_permission_gets_403_on_list() -> None:
     app = _app(member=True, allow=False, list_=_FakeUseCase(result=[]))
     client = _client(app)
@@ -261,9 +255,6 @@ def test_member_without_read_permission_gets_403_on_runs() -> None:
     client = _client(app)
     resp = client.get(_url(uuid.uuid4(), uuid.uuid4(), schedule=uuid.uuid4()) + "/runs")
     assert resp.status_code == 403
-
-
-# --- error mappings ---------------------------------------------------------
 
 
 def test_create_on_missing_server_is_404() -> None:
@@ -382,7 +373,7 @@ def test_runs_missing_schedule_is_404() -> None:
 
 
 def test_runs_report_an_unknown_outcome() -> None:
-    # Issue #3660: an action the Worker did not answer in time may still have run,
+    # An action the Worker did not answer in time may still have run,
     # and the run history says so instead of calling it a failure.
     run = ScheduleRun(
         id=ScheduleRunId.new(),
@@ -414,9 +405,6 @@ def test_openapi_enumerates_every_run_outcome() -> None:
     ]
 
 
-# --- happy paths + audit ----------------------------------------------------
-
-
 def test_create_returns_201_and_audits() -> None:
     community = uuid.uuid4()
     server = uuid.uuid4()
@@ -436,8 +424,8 @@ def test_create_returns_201_and_audits() -> None:
 
 
 def test_create_forwards_only_when_running_to_the_use_case() -> None:
-    # Issue #2236: the backup-only flag rides the create body; omitted, it is
-    # forwarded as None so the domain applies the backup default.
+    # The backup-only flag rides the create body; omitted, it is forwarded as None so
+    # the domain applies the backup default.
     server = uuid.uuid4()
     create = _FakeUseCase(result=_schedule(server))
     app = _app(member=True, allow=True, create=create, recorder=_RecordingRecorder())
@@ -495,9 +483,6 @@ def test_delete_returns_204_and_audits() -> None:
     assert len(recorder.events) == 1
 
 
-# --- full-stack two-layer write gate (real use case) ------------------------
-
-
 def _server(community: uuid.UUID, server: uuid.UUID) -> Server:
     return Server(
         id=ServerId(server),
@@ -540,7 +525,6 @@ def _real_create_app(
 
 
 def test_manage_without_server_command_cannot_create_command_schedule() -> None:
-    # The acceptance criterion: schedule:manage but not server:command -> 403.
     app, community, server = _real_create_app(allowed={"schedule:manage"})
     client = _client(app)
     resp = client.post(
@@ -579,8 +563,6 @@ def test_full_authorization_creates_command_schedule() -> None:
     assert len(recorder.events) == 1
 
 
-# --- preview endpoint (issue #1867) ------------------------------------------
-
 _PREVIEW_URL_TEMPLATE = (
     "/api/communities/{community}/servers/{server}/schedules/preview"
 )
@@ -604,14 +586,13 @@ def test_preview_cron_returns_5_datetimes() -> None:
     assert resp.status_code == 200
     body = resp.json()
     assert len(body["next_runs"]) == 5
-    # All entries must be ISO datetime strings.
     for entry in body["next_runs"]:
         assert isinstance(entry, str)
         assert "T" in entry
 
 
 # 15:37 UTC is off the 30-minute grid, so a list counted from ``now``
-# (``now + k * interval``) cannot pass for the grid (issue #4796).
+# (``now + k * interval``) cannot pass for the grid.
 _OFF_GRID_NOW = dt.datetime(2026, 12, 9, 15, 37, tzinfo=dt.timezone.utc)
 
 
@@ -678,8 +659,6 @@ def test_preview_member_without_read_permission_gets_403() -> None:
     assert resp.status_code == 403
 
 
-# --- console line bound (issue #3363) ---------------------------------------
-#
 # A schedule's command, and a warning step's message (broadcast as
 # ``say <message>``), become console lines when they run, so both are held to
 # the console line's byte limit when they are written.
@@ -835,8 +814,6 @@ def test_warning_message_past_the_limit_is_422(message: str, in_bytes: bool) -> 
     assert create.calls == []
 
 
-# --- cron length bound (issue #5095) -----------------------------------------
-#
 # A cron is parsed on the event loop, so a request's cron is held to
 # ``MAX_CRON_LENGTH`` characters before any use case parses it.
 
@@ -893,5 +870,5 @@ def test_schedule_cron_past_the_limit_is_422() -> None:
 
     expected = _validation_problem(["body", "cron"], MAX_CRON_LENGTH, in_bytes=False)
     assert [r.json() for r in responses] == [expected] * 3
-    # Refused before a use case, the only thing that parses the cron.
+    # Refused before either use case, so neither parses the cron.
     assert create.calls == [] and update.calls == []

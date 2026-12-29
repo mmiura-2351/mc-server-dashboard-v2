@@ -20,7 +20,7 @@ import (
 // The hand-over re-owns inodes, and a file with more than one name may have one
 // of them outside the working set. These tests build real hard links in temp
 // dirs and pin that such a file is handed over only when every name of it is
-// inside the tree being walked (issue #3338).
+// inside the tree being walked.
 
 // linkedSet builds an empty working set next to a directory outside it, on the
 // same filesystem so the two can share inodes.
@@ -286,7 +286,7 @@ func TestHandOverLeavesAFileWhoseLinkCountMovedDuringTheWalk(t *testing.T) {
 // name over its target — and a server can have put a file that is also named
 // outside the working set under such a temporary name before it stopped. So the
 // walk holds the working-set lock those writers hold while they publish, and none
-// of them can rename under it (issue #3371).
+// of them can rename under it.
 //
 // The two names here are each a file named once outside, and whichever the walk
 // counts first plays the temporary name; the other is the not-yet-visited target

@@ -32,7 +32,7 @@ async def test_valid_token_returns_user() -> None:
 
 async def test_valid_token_reports_when_the_authentication_lapses() -> None:
     # The token's expiry rides along so a long-lived consumer (an events
-    # WebSocket, #1862) can end its session when the credential would lapse.
+    # WebSocket) can end its session when the credential would lapse.
     user = make_user()
     uow = FakeUnitOfWork()
     uow.users.seed(user)
@@ -57,7 +57,7 @@ async def test_valid_token_for_missing_user_is_rejected() -> None:
 
 async def test_valid_token_for_deactivated_user_is_rejected() -> None:
     # A deactivated account makes an outstanding access token unusable: the same
-    # uniform error as a token-gone race, no oracle distinguishing the two (#278).
+    # uniform error as for a missing user.
     user = make_user(active=False)
     uow = FakeUnitOfWork()
     uow.users.seed(user)

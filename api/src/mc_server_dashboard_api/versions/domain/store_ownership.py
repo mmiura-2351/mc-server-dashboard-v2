@@ -3,7 +3,7 @@
 The JAR-pool GC deletes every pooled JAR no server row of this database
 references, so on a store another database also uses it would delete that
 database's JARs. The store's owner marker settles whose store it is (STORAGE.md
-Section 4.3, issue #3870); the wiring binds this Port to it at the edge.
+Section 4.3); the wiring binds this Port to it at the edge.
 """
 
 from __future__ import annotations

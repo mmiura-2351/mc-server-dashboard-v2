@@ -1,10 +1,9 @@
-"""The member-name rule: depth, component and path length (issue #3973).
+"""The member-name rule: depth, component and path length.
 
-Depth is counted as the Worker counts it: the working-set root is level 0, and
-only directories count. So a directory may have 128 components and a file 129.
-A path is measured in the bytes of the object key that holds it (issue #3979).
-The numbers are the cross-language contract in
-``proto/contract/member_name_limits.json``.
+Depth is counted as the Worker counts it: the working-set root is level 0, and only
+directories count. So a directory may have 128 components and a file 129. A path is
+measured in the bytes of the object key that holds it. The numbers are the
+cross-language contract in ``proto/contract/member_name_limits.json``.
 """
 
 from __future__ import annotations
@@ -129,7 +128,7 @@ def test_a_path_of_847_bytes_is_admitted() -> None:
 
 def test_a_path_of_848_bytes_is_too_long() -> None:
     # 847 bytes is what a 1024-byte object key carries below a restore's
-    # 177-byte staging prefix (issue #3979).
+    # 177-byte staging prefix.
     assert member_name_refusal(_path_of(848), is_dir=False) == PATH_TOO_LONG
 
 
@@ -140,9 +139,9 @@ _VECTORS = json.loads(_CONTRACT.read_text())["path_bytes_vectors"]
     "vector", _VECTORS, ids=[vector["path_hex"] for vector in _VECTORS]
 )
 def test_a_path_counts_the_bytes_of_its_object_key(vector: dict[str, object]) -> None:
-    # DEL and each byte that is not UTF-8 are 3 bytes of the key (issue #4503),
-    # so a path is as long as the key that holds it, on both sides of the
-    # contract. ``tarfile`` hands such a byte over as a surrogate escape.
+    # DEL and each byte that is not UTF-8 are 3 bytes of the key, so a path is as long
+    # as the key that holds it, on both sides of the contract. ``tarfile`` hands such a
+    # byte over as a surrogate escape.
     path = bytes.fromhex(str(vector["path_hex"])).decode("utf-8", "surrogateescape")
 
     assert path_size(path)[1] == vector["bytes"]

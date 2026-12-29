@@ -1,14 +1,13 @@
-"""An upload's publication window is serialized with the deletes (issue #3219).
+"""An upload's publication window is serialized with the deletes.
 
-``UploadBackup`` stores its archive BEFORE it records its backup row (issue
-#4086). A ``DeleteServer`` that lands between its server check and the row would
-prune the server's storage and remove the server under an upload still writing
-into it. The upload holds the per-server lifecycle lock across its server check,
-the archive write and the row commit, so a server delete arriving in that window
-waits for the publication and then handles the published backup, and a delete
-that already holds the lock turns the upload into a typed not-found. A
-``DeleteBackup`` has nothing to race: until the archive is stored, the upload's
-backup has no row to delete.
+``UploadBackup`` stores its archive BEFORE it records its backup row. A ``DeleteServer``
+that lands between its server check and the row would prune the server's storage and
+remove the server under an upload still writing into it. The upload holds the per-server
+lifecycle lock across its server check, the archive write and the row commit, so a
+server delete arriving in that window waits for the publication and then handles the
+published backup, and a delete that already holds the lock turns the upload into a typed
+not-found. A ``DeleteBackup`` has nothing to race: until the archive is stored, the
+upload's backup has no row to delete.
 
 Each delete is launched at the entry to ``backup_store.store`` (or the upload at
 the entry to the delete's prune) and given ``_WINDOW_SECONDS`` to run. Unserialized,
@@ -150,7 +149,7 @@ class _HookedBackupStore(StorageBackupStoreAdapter):
 @pytest.fixture
 async def engine(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[AsyncEngine]:
     # The waiting delete must outlast the held lock rather than give up with
-    # ServerBusyError; the suite-wide pytest-timeout is the hang guard.
+    # ServerBusyError; pytest-timeout is the hang guard.
     monkeypatch.setattr(lifecycle_lock_mod, "_ACQUIRE_BUDGET_SECONDS", 600.0)
     assert _DB_URL is not None
     await downgrade_base(_DB_URL)
@@ -237,7 +236,7 @@ def _upload(
     )
 
 
-# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 14 fsyncs on the fs backend. The budget is 12 at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
 async def test_server_delete_in_the_upload_window_waits_for_the_publication(
     engine: AsyncEngine, tmp_path: Path
@@ -269,8 +268,8 @@ async def test_server_delete_in_the_upload_window_waits_for_the_publication(
     # The delete ran after the publication: its storage prune saw the uploaded
     # archive, so it was a backup the delete knew about, not one written behind it.
     assert store.listed == [[backup.storage_ref]]
-    # The row went with the server; the archive is the newest backup, which the
-    # server delete retains by design (#777).
+    # The row went with the server; the archive is the newest backup, which the server
+    # delete retains by design.
     async with ServersUnitOfWork(factory) as uow:
         assert await uow.servers.get_by_id(server.id) is None
         assert await uow.backups.get_by_id(backup.id) is None
@@ -308,7 +307,7 @@ async def test_an_upload_in_its_window_has_no_row_for_a_backup_delete(
     assert remaining == [backup.storage_ref]
 
 
-# 10 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 12 fsyncs on the fs backend. The budget is 10 at 10 s each plus 30 s.
 @pytest.mark.timeout(10 * 10 + 30)
 async def test_upload_behind_a_server_delete_is_refused_as_not_found(
     engine: AsyncEngine, tmp_path: Path

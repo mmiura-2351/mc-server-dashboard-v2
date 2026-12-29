@@ -1,7 +1,6 @@
 """Test doubles for the versions context (offline, deterministic).
 
-No live network ever (TESTING.md Section 4, the issue's NO-live-network rule): the
-fake :class:`JsonFetcher` serves recorded fixture payloads keyed by URL, and the
+The fake :class:`JsonFetcher` serves recorded fixture payloads keyed by URL, and the
 fake :class:`JarFetcher` / :class:`JarPool` hold bytes in memory.
 """
 
@@ -163,12 +162,10 @@ class FakeJarFetcher(JarFetcher):
 
 # Store time reported for a JAR seeded straight into ``stored`` without a stamp.
 # Fixed and far future so the GC's safety window spares it under *any* clock: a
-# test that seeds a JAR and forgets the stamp then reddens on the delete it was
-# not asserting, instead of passing by accident. Reading the host clock here made
-# that fail-loud property depend on the host clock running later than the test's
-# fixed ``now`` minus the window — an unstated environmental assumption (#2529).
-# Spelled identically in ``tests/storage/fake_s3.py`` and
-# ``tests/servers/fakes.py`` (issue #2576).
+# test that seeds a JAR and forgets the stamp fails when it expects the delete. The host
+# clock would not do: it need not run later than the test's fixed ``now`` minus the
+# window. Spelled identically in ``tests/storage/fake_s3.py`` and
+# ``tests/servers/fakes.py``.
 _UNSTAMPED_STORE_TIME = dt.datetime(9999, 1, 1, tzinfo=dt.UTC)
 
 
@@ -200,8 +197,8 @@ class FakeJarPool(JarPool):
         # does to it is backend-specific — the fs adapter always ``os.replace``s
         # the staged file (``st_mtime`` refreshes) while the object adapter
         # head-checks the content key and skips the upload (``last_modified``
-        # stays) — and neither Port docstring picks a side, so the fake keeps the
-        # first stamp rather than claim one backend's behaviour (issue #2529).
+        # stays) — and the Port leaves it open, so the fake keeps the
+        # first stamp rather than claim one backend's behaviour.
         # The shared Port contract controls the clock; ordinary use-case tests
         # retain the UTC host-clock default, while
         # ``tests/versions/test_ensure_jar.py``'s ``_PastClock`` stops ageing the

@@ -1,10 +1,10 @@
-"""gzip streams of a tar, for the verdicts of the gzip layer (issues #3835, #3847).
+"""gzip streams of a tar, for the verdicts of the gzip layer.
 
-Every gzip read site reads a ``tar.gz`` through ``archive_member.GzipReader``:
-both upload doors, and restore and the health check on both storage backends.
-So each site is tested against the same shapes, built here from the site's own
-tar. Standard library only, so ``tests/test_archive_member.py`` can use it
-outside the project environment too.
+The gzip read sites (both upload doors, and restore and the health check on both storage
+backends) read a ``tar.gz`` through ``archive_member.GzipReader``, so each site is
+tested against the same shapes, built here from the site's own tar. Standard library
+only, so ``tests/test_archive_member.py`` can use it outside the project environment
+too.
 """
 
 from __future__ import annotations
@@ -59,7 +59,7 @@ def refused(tar: bytes) -> dict[str, bytes]:
 
     More members than the cap, a non-zero byte after the stream or between two
     members, with or without zero padding before it, and a member header with a
-    CRC that does not match or a reserved flag bit (#3847).
+    CRC that does not match or a reserved flag bit.
     """
 
     member = gzipped(tar)

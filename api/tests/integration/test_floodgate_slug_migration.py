@@ -1,4 +1,4 @@
-"""Round-trip for the 0036 floodgate slug rewrite migration (issue #2145).
+"""Round-trip for the 0036 floodgate slug rewrite migration.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
 skipped otherwise (TESTING.md Section 5). Verifies that:
@@ -37,7 +37,6 @@ _MIGRATION = "0036_floodgate_slug_rewrite"
 
 
 async def test_upgrade_rewrites_geyser_slug_and_leaves_modrinth() -> None:
-    """GeyserMC rows get the new slug; Modrinth rows stay untouched."""
     assert _DB_URL is not None
     await downgrade_base(_DB_URL)
     await upgrade_to(_PRE_MIGRATION, _DB_URL)
@@ -114,7 +113,6 @@ async def test_upgrade_rewrites_geyser_slug_and_leaves_modrinth() -> None:
                 },
             )
 
-        # Run the migration.
         await upgrade_to(_MIGRATION, _DB_URL)
 
         async with engine.connect() as conn:

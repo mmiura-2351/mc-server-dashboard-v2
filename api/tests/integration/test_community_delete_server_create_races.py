@@ -1,4 +1,4 @@
-"""A community deletion must never take a server with it (#3218).
+"""A community deletion must never take a server with it.
 
 ``fk_server_community_id_community`` is ``ON DELETE RESTRICT``: a community that
 holds a server cannot be deleted, so no server row disappears without going
@@ -14,9 +14,9 @@ until it has finished or blocked on a lock, then resumes the paused one:
   the community row and, once the creation commits, is refused with the typed
   error -- before its DELETE runs, so it waits for no row its DELETE would
   cascade to, even one a third transaction holds;
-- the deletion has removed the community but not committed: the creation's
-  INSERT waits for it and, once the deletion commits, fails its foreign key --
-  the typed not-found the create routes already map to 404 (#2940);
+- the deletion has removed the community but not committed: the creation's INSERT waits
+  for it and, once the deletion commits, fails its foreign key -- the typed not-found
+  the create routes map to 404;
 - the deletion holds the community row but has not checked for servers yet: the
   creation's INSERT waits for the lock, and fails the same way once the
   deletion commits.
@@ -305,9 +305,8 @@ async def test_server_creation_waits_for_a_deletion_holding_the_community_row(
     engine: AsyncEngine,
 ) -> None:
     # The deletion locks the community row before it checks for servers, and a
-    # creation's INSERT takes that row FOR KEY SHARE for its foreign key, which
-    # the lock conflicts with: no creation commits between the check and the
-    # DELETE (issue #4033).
+    # creation's INSERT takes that row FOR KEY SHARE for its foreign key, which the lock
+    # conflicts with: no creation commits between the check and the DELETE.
     factory = create_session_factory(engine)
     community_id = await _seed_community(factory)
 
@@ -335,12 +334,12 @@ async def test_server_creation_waits_for_a_deletion_holding_the_community_row(
 async def test_deletion_waiting_for_a_server_creation_is_refused_before_it_cascades(
     engine: AsyncEngine,
 ) -> None:
-    # The deletion waits for the creation at the community row and checks for
-    # servers only once it holds the row, so it sees the new server and is
-    # refused before its DELETE runs (issue #4033). A check before the wait
-    # misses the uncommitted server; the DELETE then cascades, and only the
-    # foreign key refuses it, after it has waited for the rows of the cascade.
-    # A third transaction holds one of them, a role of the community.
+    # The deletion waits for the creation at the community row and checks for servers
+    # only once it holds the row, so it sees the new server and is refused before its
+    # DELETE runs. A check before the wait would miss the uncommitted server; the DELETE
+    # would then cascade, and only the foreign key would refuse it, after it had waited
+    # for the rows of the cascade. A third transaction holds one of them, a role of the
+    # community.
     factory = create_session_factory(engine)
     community_id = await _seed_community(factory)
     role_id = uuid.uuid4()

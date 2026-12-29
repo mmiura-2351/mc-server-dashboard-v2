@@ -1,4 +1,4 @@
-"""Wiring test for the resource-pack GC lifespan task (issue #3277)."""
+"""Wiring test for the resource-pack GC lifespan task."""
 
 from __future__ import annotations
 

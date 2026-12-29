@@ -16,9 +16,8 @@ import (
 // call of any endpoint panics.
 type noDocker struct{ dockerAPI }
 
-// HasLeftovers answers from the record alone, with no Docker call (issue #3679):
-// the instance manager asks it for every delete report, on every Worker, and for
-// every scratch dir holding no working set at each registration (issue #3794).
+// HasLeftovers answers from the record alone, with no Docker call: the instance
+// manager asks it on every delete report for a server with no scratch dir.
 // The driver here has no Docker behind it, so a call of any endpoint, however
 // bounded, fails the test.
 func TestHasLeftoversAnswersFromTheRecord(t *testing.T) {

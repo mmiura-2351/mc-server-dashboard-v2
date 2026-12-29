@@ -1,14 +1,13 @@
 """The servers-context ``LifecycleLock`` Port: a per-server mutual-exclusion lock.
 
-Every at-rest-gated use case (RestoreBackup, the file mutations, UpdateServer,
-DeleteServer, DeleteBackup) checks the server at rest, and released
-(``server.is_quiescent()``, issue #3998), in one transaction, mutates Storage
-over seconds-to-minutes, then commits a second transaction. A
-start committed in that window operates on data being mutated underneath it
-(issue #827). ``FOR UPDATE`` on the server row cannot cover that gap: the gated
-operation spans *multiple* transactions, and a row lock lives only for the one
-transaction that took it. A per-server advisory lock held *across* those
-transactions makes "at rest" stable for the operation's whole duration.
+An at-rest-gated use case (RestoreBackup, DeleteServer and UpdateServer among them)
+checks the server at rest, and released (``server.is_quiescent()``), in one transaction,
+mutates Storage over seconds-to-minutes, then commits a second transaction. A start
+committed in that window operates on data being mutated underneath it. ``FOR UPDATE`` on
+the server row cannot cover that gap: the gated operation spans *multiple* transactions,
+and a row lock lives only for the one transaction that took it. A per-server advisory
+lock held *across* those transactions makes "at rest" stable for the operation's whole
+duration.
 
 The contract: ``hold(server_id)`` returns an async context manager. While one
 caller holds the lock for a server, any other caller's ``hold`` for the same
@@ -16,11 +15,10 @@ server blocks until the first releases. The at-rest-gated use cases take the
 lock around their full check-mutate-commit sequence; ``StartServer`` takes the
 same lock around its desired-state flip, so a held lock blocks the start for the
 gated operation's duration (it then re-evaluates the row and either 409s or runs
-against the settled post-mutation state). The lock is keyed on the server UUID
-and is process-independent (a DB advisory lock), so it serializes operations
-across multiple API workers, not just within one process.
+against the settled post-mutation state). The lock is keyed on the server UUID and is a
+DB advisory lock.
 
-A held lock can be lost before its holder releases it (issue #3927): the real
+A held lock can be lost before its holder releases it: the real
 lock lives on a database session, and when that session ends the database
 releases the lock without telling the holder. So ``hold`` yields a
 :class:`HeldLifecycleLock`, and a holder calls its ``ensure_held`` immediately
@@ -49,7 +47,7 @@ class HeldLifecycleLock(abc.ABC):
 
     @abc.abstractmethod
     async def ensure_held(self) -> None:
-        """Return if the lock is still held; raise if it was lost (issue #3927).
+        """Return if the lock is still held; raise if it was lost.
 
         Raises :class:`~...domain.errors.LifecycleLockLostError` when the lock
         is no longer held, or when that cannot be confirmed. Once lost, it stays
@@ -73,8 +71,8 @@ class LifecycleLock(abc.ABC):
     ) -> contextlib.AbstractAsyncContextManager[HeldLifecycleLock]:
         """Acquire the per-server lock; release it when the context exits.
 
-        Waits until the lock is free for ``server_id``, but the wait is *bounded*
-        (issue #876): a real implementation that would otherwise pin a scarce
+        Waits until the lock is free for ``server_id``, but the wait is *bounded*:
+        a real implementation that would otherwise pin a scarce
         resource (a DB pool connection) gives up after a short budget and raises
         :class:`~mc_server_dashboard_api.servers.domain.errors.ServerBusyError`
         (a transient 409 the caller retries) when another lifecycle operation holds

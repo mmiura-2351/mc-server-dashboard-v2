@@ -18,7 +18,7 @@ import (
 // Worker's own writers publish by renaming a temporary name into place, so each
 // of them holds the server's working-set lock from before its temp exists until
 // after the rename, and the driver is handed that same lock to hold while it
-// walks (issue #3371).
+// walks.
 
 // heldWhenTempDrawn replaces a temp-name seam with one that also records whether
 // serverID's working-set lock is held at that point: after the writer began, and
@@ -81,7 +81,7 @@ func TestEditFileHoldsTheWorkingSetLockWhileItPublishes(t *testing.T) {
 }
 
 // With nothing holding the lock an edit does not wait, so it does not consult its
-// context either: it writes as it did before the lock existed.
+// context either: it writes even when its context is already done.
 func TestEditFileWritesWithoutWaitingWhenTheLockIsFree(t *testing.T) {
 	m := newManager(t, &fakeDriver{}, nil)
 	target := writeWorkingFile(t, m, s1, "server.properties", []byte("motd=old"))
@@ -165,8 +165,6 @@ func TestStartHandsTheDriverTheServersWorkingSetLock(t *testing.T) {
 	}
 }
 
-// --- waiting for a hand-over in progress -------------------------------------
-//
 // The tests below hold s1's lock the way a hand-over walk does. The manager's
 // contention seam tells them a command has found the lock held and is about to
 // wait, so nothing here sleeps to let a goroutine get somewhere.
@@ -187,8 +185,7 @@ func walkInProgress(t *testing.T, m *Manager) (*execution.WorkingSetLock, <-chan
 // handleInBackground starts m.Handle(ctx, cmd) and returns where its result
 // arrives. ctx must derive from t.Context(), so a test that fails while the walk
 // still holds the lock ends the command's wait; a cleanup, registered after the
-// manager's Close and so run before it, waits for the command to return (issue
-// #3510).
+// manager's Close and so run before it, waits for the command to return.
 func handleInBackground(ctx context.Context, t *testing.T, m *Manager, cmd session.Command) <-chan session.CommandResult {
 	t.Helper()
 	done := make(chan session.CommandResult, 1)
@@ -201,8 +198,8 @@ func handleInBackground(ctx context.Context, t *testing.T, m *Manager, cmd sessi
 // The budgets receiveWithin and handleWithin are given. Nothing here depends on
 // how fast a step is, only that it happens. A step that writes nothing gets 30 s;
 // one that reaches an edit's fsyncs (its file, and once published its
-// directories), which under artificial disk load have taken longer than a minute,
-// gets within's (issue #3354).
+// directories), which under disk load can take longer than a minute, gets
+// writeBudget.
 const (
 	quickBudget = 30 * time.Second
 	writeBudget = 5 * time.Minute

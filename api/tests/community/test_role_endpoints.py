@@ -1,10 +1,8 @@
-"""Endpoint tests for the role router (Section 6.4, issue #71).
+"""Endpoint tests for the role router (REQUIREMENTS.md Section 6.4).
 
 The HTTP boundary is exercised in-process via FastAPI's TestClient with the use
 cases and authorization Ports faked (NFR-TEST-1, no database). Verifies the
-two-layer gate (non-member -> 404, member-without-permission -> 403, authorized
-member -> 2xx) and the domain-error -> HTTP-code mapping (preset role 409,
-duplicate name 409, cross-community / missing role 404, invalid permission 422).
+two-layer gate and the domain-error -> HTTP-code mapping.
 """
 
 from __future__ import annotations
@@ -29,6 +27,7 @@ from mc_server_dashboard_api.community.domain.errors import (
     PresetRoleNotEditableError,
     RoleAlreadyExistsError,
     RoleNotFoundError,
+    RolePermissionsChangedError,
     UnknownPermissionError,
 )
 from mc_server_dashboard_api.community.domain.permission_checker import (
@@ -122,7 +121,7 @@ def _app(
     delete_uc: _FakeUseCase | None = None,
 ) -> object:
     # Reuse the per-worker shared app; clear overrides on entry so a helper called
-    # twice in one test starts clean (the shared_app wrapper clears between tests).
+    # twice in one test starts clean.
     app = _shared_app
     app.dependency_overrides.clear()
     app.dependency_overrides[get_current_user] = lambda: make_user()
@@ -155,9 +154,6 @@ def _role(community: CommunityId, *, is_preset: bool = False) -> Role:
     )
 
 
-# --- list / read ------------------------------------------------------------
-
-
 def test_list_roles_authorized_returns_200() -> None:
     community = CommunityId.new()
     app = _app(member=True, allow=True, list_uc=_FakeUseCase(result=[_role(community)]))
@@ -188,9 +184,6 @@ def test_read_role_cross_community_gets_404() -> None:
     client = _client(app)
     resp = client.get(f"/api/communities/{uuid.uuid4()}/roles/{uuid.uuid4()}")
     assert resp.status_code == 404
-
-
-# --- create -----------------------------------------------------------------
 
 
 def test_create_role_authorized_returns_201() -> None:
@@ -277,8 +270,8 @@ def test_create_role_ceiling_exceeded_returns_403() -> None:
 
 
 def test_create_role_in_a_concurrently_deleted_community_gets_the_gate_404() -> None:
-    # The community's deletion committed after the gate admitted the caller
-    # (#2967): the answer is the one the gate now gives, a non-member's 404.
+    # The community's deletion committed after the gate admitted the caller:
+    # the answer is the one the gate now gives, a non-member's 404.
     url = f"/api/communities/{uuid.uuid4()}/roles"
     body = {"name": "Editor", "permissions": ["server:read"]}
     gate = _client(_app(member=False, allow=True, create_uc=_FakeUseCase())).post(
@@ -304,10 +297,12 @@ def test_create_role_in_a_concurrently_deleted_community_gets_the_gate_404() -> 
 def test_conferral_whose_gate_was_revoked_meanwhile_gets_the_gate_403(
     method: str, path: str
 ) -> None:
-    # role:manage was revoked after the gate admitted the caller (#3245): the
+    # role:manage was revoked after the gate admitted the caller: the
     # answer is the one the gate now gives.
     url = f"/api/communities/{uuid.uuid4()}/{path}"
-    body = {"name": "Editor", "permissions": ["server:read"]}
+    body: dict[str, object] = {"name": "Editor", "permissions": ["server:read"]}
+    if method == "PATCH":
+        body["expected_permissions"] = []
     gate = _client(
         _app(
             member=True, allow=False, create_uc=_FakeUseCase(), update_uc=_FakeUseCase()
@@ -320,10 +315,7 @@ def test_conferral_whose_gate_was_revoked_meanwhile_gets_the_gate_403(
     assert resp.json() == gate.json()
 
 
-# --- update -----------------------------------------------------------------
-
-
-# A role's name follows the server-name rule (issue #3988): the route answers
+# A role's name follows the server-name rule: the route answers
 # the use case's refusal with the existing reason.
 _REFUSED_NAMES = [
     pytest.param("a\x1bb", id="esc"),
@@ -387,6 +379,31 @@ def test_update_role_preset_returns_409() -> None:
     assert resp.json()["reason"] == "preset_role"
 
 
+def test_update_role_from_an_obsolete_set_returns_409() -> None:
+    update = _FakeUseCase(error=RolePermissionsChangedError("x"))
+    app = _app(member=True, allow=True, update_uc=update)
+    resp = _client(app).patch(
+        f"/api/communities/{uuid.uuid4()}/roles/{uuid.uuid4()}",
+        json={"permissions": [], "expected_permissions": ["server:read"]},
+    )
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "permissions_changed"
+    assert update.calls[0]["expected_permissions"] == {Permission("server:read")}
+
+
+@pytest.mark.parametrize("alone", ["permissions", "expected_permissions"])
+def test_update_role_takes_a_set_only_with_the_set_expected(alone: str) -> None:
+    update = _FakeUseCase()
+    app = _app(member=True, allow=True, update_uc=update)
+    resp = _client(app).patch(
+        f"/api/communities/{uuid.uuid4()}/roles/{uuid.uuid4()}",
+        json={"name": "X", alone: ["server:read"]},
+    )
+    assert resp.status_code == 422
+    assert resp.json()["reason"] == "validation_error"
+    assert update.calls == []
+
+
 def test_update_role_duplicate_name_returns_409() -> None:
     app = _app(
         member=True,
@@ -416,7 +433,7 @@ def test_update_role_cross_community_gets_404() -> None:
 
 def test_update_role_in_a_concurrently_deleted_community_gets_the_gate_404() -> None:
     url = f"/api/communities/{uuid.uuid4()}/roles/{uuid.uuid4()}"
-    body = {"permissions": ["server:read"]}
+    body = {"permissions": ["server:read"], "expected_permissions": []}
     gate = _client(_app(member=False, allow=True, update_uc=_FakeUseCase())).patch(
         url, json=body
     )
@@ -439,15 +456,12 @@ def test_update_role_ceiling_exceeded_returns_403() -> None:
     client = _client(app)
     resp = client.patch(
         f"/api/communities/{uuid.uuid4()}/roles/{uuid.uuid4()}",
-        json={"permissions": ["server:read"]},
+        json={"permissions": ["server:read"], "expected_permissions": []},
     )
     assert resp.status_code == 403
     body = resp.json()
     assert body["reason"] == "permission_ceiling"
     assert body["permissions"] == ["server:delete"]
-
-
-# --- delete -----------------------------------------------------------------
 
 
 def test_delete_role_authorized_returns_204() -> None:

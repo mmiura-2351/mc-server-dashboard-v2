@@ -1,4 +1,4 @@
-"""An operation whose lock session ends only after its last check finishes (#3927).
+"""An operation whose lock session ends only after its last check finishes.
 
 Every write the operation made ran after a check that passed, so a loss that only
 the release finds is logged, not raised: the operation answers as finished and
@@ -165,7 +165,8 @@ async def test_a_start_launches_although_its_session_ended_after_the_flip(
         lifecycle_lock=lock,
     )(community_id=_COMMUNITY, server_id=server.id)
 
-    assert lock.ended == 1
+    # Once for each of the start's two holds, before and after it ensures the JAR.
+    assert lock.ended == 2
     assert started.desired_state is DesiredState.RUNNING
     assert [kind for kind, _, _ in cp.dispatched] == ["hydrate", "start"]
 

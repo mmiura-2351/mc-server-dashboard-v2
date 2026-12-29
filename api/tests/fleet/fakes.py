@@ -1,14 +1,8 @@
 """In-memory test doubles for the fleet context (TESTING.md Section 4).
 
-The entity-copy rule the servers/identity/community fakes follow (#2516, #2549)
-does not reach here: none of these doubles is a repository stand-in that stores
-an entity and hands it back. ``FakeServerStateSink`` and
-``RecordingRealTimeEvents`` record primitive tuples and ``frozen=True``
-``RealTimeEvent`` values; the live registry the fleet tests drive is the real
-``InMemoryWorkerRegistry`` adapter, not a fake, and ``Worker`` is itself
-``frozen=True``. No boundary here can leak a caller reference, so there is
-nothing for a copy to protect (the ``FakeGameSessionRepository`` reasoning of
-PR #2548, applied to a whole context).
+The entity-copy rule the servers/identity/community fakes follow does not reach here:
+none of these doubles stores an entity and hands it back, so no caller reference can
+leak.
 """
 
 from __future__ import annotations
@@ -107,26 +101,26 @@ class FakeServerStateSink(ServerStateSink):
         self.observed: list[tuple[str, str, str]] = []
         # The live status frame handed over with each report, as (server id,
         # payload, emitted_at): what the real adapter publishes once the write
-        # is committed (issue #3212).
+        # is committed.
         self.status_frames: list[tuple[str, dict[str, object], dt.datetime | None]] = []
         self.unknown_for: list[str] = []
         # The stamp each mark-unknown was given: ``None`` for a teardown's,
         # which stamps when called; a registration passes the previous
-        # session's end (issues #3745, #4463).
+        # session's end.
         self.unknown_stamps: list[dt.datetime | None] = []
         self.torn_marks: list[tuple[str, list[str]]] = []
         self.counted_for: list[str] = []
         self._running_ids = running_ids or {}
         # Server ids whose next record_observed_state call raises, simulating a
         # handler failure on one StatusChange that is not a database outage (an
-        # outage's message is held, issue #3614); the id is dropped after raising
+        # outage's message is held); the id is dropped after raising
         # so a later report for the same server succeeds.
         self._fail_observed_for = fail_observed_for or set()
         # When set, every record_observed_state call raises, simulating a sink
         # that is permanently broken with an error that is not a database outage;
-        # used to exercise the consecutive-failure containment cap (issue #807).
+        # used to exercise the consecutive-failure containment cap.
         self._always_fail_observed = always_fail_observed
-        # The set of server ids the sink reports as existing (issue #924). When
+        # The set of server ids the sink reports as existing. When
         # None, all ids are treated as existing (the default for tests that do not
         # exercise the unknown-held-server path).
         self._known_server_ids = known_server_ids
@@ -167,15 +161,15 @@ class FakeServerStateSink(ServerStateSink):
     async def mark_torn_working_sets(
         self, *, worker_id: str, server_ids: list[str]
     ) -> None:
-        # The torn sets each registration reported, as (worker, ids) (#3204).
+        # The torn sets each registration reported, as (worker, ids).
         self.torn_marks.append((worker_id, list(server_ids)))
 
     async def existing_server_ids(self, *, server_ids: list[str]) -> set[str]:
         if self._known_server_ids is None:
             return set(server_ids)
         # Match the real adapter's contract: unparseable (non-UUID) IDs are
-        # treated as existing so they are never misclassified as deleted (issue
-        # #924 review). Only IDs that parse as UUID and are NOT in the known set
+        # treated as existing so they are never misclassified as deleted. Only IDs that
+        # parse as UUID and are NOT in the known set
         # are reported absent.
         import uuid
 
@@ -252,7 +246,7 @@ def register_rebuilt(registry: WorkerRegistry, worker: Worker) -> SessionToken:
     """Register ``worker`` and rebuild its assignments from an empty tally.
 
     What the gRPC session does before it acks a registration: until the rebuild
-    lands, the Worker is no placement candidate (issue #4799).
+    lands, the Worker is no placement candidate.
     """
 
     session = registry.register(worker)

@@ -1,4 +1,4 @@
-"""Admin command to claim the store for this database (issue #3886).
+"""Admin command to claim the store for this database.
 
 At startup the API claims a store without an owner marker only on evidence that
 the store is its database's: an empty store, ids in its keys that are rows of the
@@ -20,7 +20,7 @@ Usage::
 
 Configuration (database URL, storage backend, log level and format) is read from
 the environment, the same ``MCD_API_*`` settings the API server uses, and the
-command logs through the API's handler (issue #3942).
+command logs through the API's handler.
 
 Exit status: 0 when it claimed the store; 1 when it refused because the store has
 a marker; 2 when it could not tell, because the configuration, the database or
@@ -83,14 +83,14 @@ def main(argv: list[str]) -> int:
         settings = load_settings(_resolve_config_file())
     except (ValueError, OSError) as exc:
         # Settings that do not validate, or a config file that cannot be read: one
-        # line rather than pydantic's message over several (issue #3942).
+        # line rather than pydantic's message over several.
         sys.stderr.write(
             f"store claim failed: invalid configuration: "
             f"{describe_settings_error(exc)}\n"
         )
         return 2
-    # The API's handler, level and format (issue #3942), so this command's lines
-    # are escaped as the API's are (issue #3938).
+    # The API's handler, level and format, so this command's lines
+    # are escaped as the API's are.
     configure_logging(settings.log.level, settings.log.format)
     try:
         refusal = asyncio.run(run(settings))

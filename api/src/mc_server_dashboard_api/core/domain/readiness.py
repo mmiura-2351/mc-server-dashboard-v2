@@ -1,14 +1,10 @@
-"""Readiness domain: the per-component readiness report (issue #282).
+"""Readiness domain: the per-component readiness report.
 
 ``/readyz`` answers "is this process ready to serve" — distinct from ``/healthz``,
-which stays the cheap liveness probe (DB ping only, unchanged). Readiness is the
+the cheap liveness probe (DB ping only). Readiness is the
 AND of the critical components: the database is reachable and, when the control
 plane is enabled, its gRPC server has started. Each component's boolean is
 reported so an operator sees *which* one is not ready.
-
-This is pure domain: a frozen report value plus the two component Ports the use
-case probes. The control-plane component is a started/enabled flag, not a Port
-method that does work, so it is passed in as a value by the wiring layer.
 """
 
 from __future__ import annotations

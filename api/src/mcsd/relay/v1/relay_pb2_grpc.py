@@ -5,7 +5,7 @@ import warnings
 
 from mcsd.relay.v1 import relay_pb2 as mcsd_dot_relay_dot_v1_dot_relay__pb2
 
-GRPC_GENERATED_VERSION = '1.86.0'
+GRPC_GENERATED_VERSION = '1.86.1'
 GRPC_VERSION = grpc.__version__
 _version_not_supported = False
 
@@ -26,9 +26,9 @@ if _version_not_supported:
 
 
 class RelayServiceStub:
-    """RelayService is the gRPC service the relay calls on the API. All three RPCs
-    are unary (RELAY.md Section 6): the relay has no persistent stream and no
-    command inbox; every call is relay-initiated.
+    """RelayService is the gRPC service the relay calls on the API. Every RPC is
+    unary (RELAY.md Section 6): the relay has no persistent stream and no command
+    inbox; every call is relay-initiated.
     """
 
     def __init__(self, channel):
@@ -60,16 +60,17 @@ class RelayServiceStub:
 
 
 class RelayServiceServicer:
-    """RelayService is the gRPC service the relay calls on the API. All three RPCs
-    are unary (RELAY.md Section 6): the relay has no persistent stream and no
-    command inbox; every call is relay-initiated.
+    """RelayService is the gRPC service the relay calls on the API. Every RPC is
+    unary (RELAY.md Section 6): the relay has no persistent stream and no command
+    inbox; every call is relay-initiated.
     """
 
     def Register(self, request, context):
-        """Register is called at relay startup and on reconnect. The API stores the
-        relay's tunnel endpoint and CA for use in TunnelDial commands, and closes
-        any game_session rows open but absent from the relay's active set
-        (orphan healing after a relay crash). RELAY.md Section 6.
+        """Register is called at relay startup, periodically after that, and when the
+        API connection recovers. The API stores the relay's tunnel endpoint and CA
+        for use in TunnelDial commands, and closes any game_session rows open but
+        absent from the relay's active set (orphan healing after a relay crash).
+        RELAY.md Section 6.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -77,10 +78,10 @@ class RelayServiceServicer:
 
     def ResolveJoin(self, request, context):
         """ResolveJoin is the per-connection routing decision. The relay calls it
-        once per incoming player connection after parsing the Minecraft handshake.
-        The API returns a routing decision and, on a TUNNEL decision, dispatches
-        a TunnelDial command to the assigned Worker as a side effect (Section 4).
-        RELAY.md Sections 4 and 6.
+        after parsing the Minecraft handshake, for a login and for a status ping
+        its status cache cannot answer. The API returns a routing decision and, on
+        a TUNNEL decision, dispatches a TunnelDial command to the assigned Worker
+        as a side effect. RELAY.md Sections 4, 6 and 7.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -97,13 +98,13 @@ class RelayServiceServicer:
 
     def ValidateBedrockTunnel(self, request, context):
         """ValidateBedrockTunnel is called by the relay when it accepts a Worker's
-        QUIC dial-out for a Bedrock tunnel (epic #1540, issue #1544). Unlike the
-        per-player join token -- which the relay matches locally because it
-        minted the waiter itself via its own ResolveJoin call -- the Bedrock
-        tunnel is opened API-initiated at server-running time, so the relay has
-        no prior waiter to match against and asks the API to confirm the token
-        instead. This keeps the relay itself free of a persistent server list;
-        its own state stays limited to in-flight tunnel connections.
+        QUIC dial-out for a Bedrock tunnel. Unlike the per-player join token --
+        which the relay matches locally because it minted the waiter itself via its
+        own ResolveJoin call -- the Bedrock tunnel is opened API-initiated at
+        server-running time, so the relay has no prior waiter to match against and
+        asks the API to confirm the token instead. This keeps the relay itself free
+        of a persistent server list; its own state stays limited to in-flight
+        tunnel connections.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -141,9 +142,9 @@ def add_RelayServiceServicer_to_server(servicer, server):
 
  # This class is part of an EXPERIMENTAL API.
 class RelayService:
-    """RelayService is the gRPC service the relay calls on the API. All three RPCs
-    are unary (RELAY.md Section 6): the relay has no persistent stream and no
-    command inbox; every call is relay-initiated.
+    """RelayService is the gRPC service the relay calls on the API. Every RPC is
+    unary (RELAY.md Section 6): the relay has no persistent stream and no command
+    inbox; every call is relay-initiated.
     """
 
     @staticmethod

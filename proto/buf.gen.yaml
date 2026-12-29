@@ -1,4 +1,4 @@
-# Code generation for the control-plane contract.
+# Code generation for the proto/ contracts.
 #
 # This template generates Go stubs only; the Python stubs are produced by
 # grpcio-tools + mypy-protobuf (see proto/README.md "Regeneration"). Both

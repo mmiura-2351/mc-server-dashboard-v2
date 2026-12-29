@@ -1,13 +1,10 @@
 """Catalog-backed adapter for the servers :class:`VersionValidator` seam.
 
-Binds the create-path version-validation Port to the global version catalog
-(an adapter-layer composition across bounded contexts, the servers->fleet
-precedent). It maps the servers ``server_type`` string onto the versions
-``ServerType`` enum: a value the versions enum does not carry is the
-unsupported case (the DB CHECK enum could permit a type the catalog does not).
-A catalogued type whose version the catalog does not list is the
-unknown-version case. ``forge`` is now catalogued (issue #307), so it validates
-against the catalog like the others.
+Binds the create-path version-validation Port to the global version catalog (an
+adapter-layer composition across bounded contexts). It maps the servers ``server_type``
+string onto the versions ``ServerType`` enum: a value the versions enum does not carry
+is the unsupported case (the DB CHECK enum could permit a type the catalog does not). A
+catalogued type whose version the catalog does not list is the unknown-version case.
 """
 
 from __future__ import annotations
@@ -41,7 +38,7 @@ class CatalogVersionValidator(VersionValidator):
             catalog_type = ServerType(server_type)
         except ValueError as exc:
             # Valid in the schema CHECK enum but not catalogued (defensive: every
-            # current schema type is catalogued, forge included).
+            # current schema type is catalogued).
             raise UnsupportedServerTypeError(server_type) from exc
         try:
             offered = await self.catalog.list_versions(catalog_type)
@@ -51,9 +48,9 @@ class CatalogVersionValidator(VersionValidator):
             # maps it to a 503 without importing the versions domain (FR-VER-2).
             raise CatalogUnavailableError(str(exc)) from exc
         except VersionsUnknownVersionError as exc:
-            # A malformed upstream payload (e.g. HTML error page on a 200):
-            # the catalog source is unusable, not "version not found" — the
-            # membership check is local (issue #1991).
+            # A malformed upstream payload (e.g. HTML error page on a 200): the catalog
+            # source is unusable, not "version not found" — the membership check is
+            # local.
             raise CatalogUnavailableError(str(exc)) from exc
         if version not in {ref.version for ref in offered}:
             raise UnknownVersionError(f"{server_type} {version}")

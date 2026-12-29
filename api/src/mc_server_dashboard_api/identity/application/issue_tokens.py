@@ -1,7 +1,8 @@
 """Shared helper: issue an access+refresh pair and persist the refresh row.
 
-Both :class:`~.login.Login` and :class:`~.refresh_session.RefreshSession` mint a
-new pair on success; this keeps that single sequence in one place. The caller
+:class:`~.login.Login`, :class:`~.refresh_session.RefreshSession` and
+:class:`~.change_password.ChangePassword` mint a new pair on success; this keeps
+that single sequence in one place. The caller
 owns the :class:`UnitOfWork` transaction — this only stages the new refresh-token
 row through it, so issuing and (for rotation) revoking stay in one transaction.
 """
@@ -33,7 +34,7 @@ async def issue_token_pair(
     """Mint a pair, stage the refresh row in ``uow``, and return the plaintext.
 
     ``chain_id`` is the rotation chain the new refresh token joins: a fresh one
-    for a login, the presented token's for a rotation.
+    for a login or a password change, the presented token's for a rotation.
     """
 
     access = tokens.issue_access_token(user_id)

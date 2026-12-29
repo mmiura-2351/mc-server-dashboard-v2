@@ -33,8 +33,8 @@ _CREDENTIAL = "shared-worker-secret"
 
 @pytest.fixture(autouse=True)
 def _no_persisted_drains(monkeypatch: pytest.MonkeyPatch) -> None:
-    # The lifespan reads the persisted drained set before the gRPC server starts
-    # (issue #3535); these tests run with no database, so the read finds none.
+    # The lifespan reads the persisted drained set before the gRPC server starts;
+    # these tests run with no database, so the read finds none.
     async def _drained(self: SqlAlchemyWorkerDrainStore) -> frozenset[WorkerId]:
         return frozenset()
 
@@ -44,7 +44,7 @@ def _no_persisted_drains(monkeypatch: pytest.MonkeyPatch) -> None:
 # Connection-level statuses that mean "the transport went away", not "the
 # server made a per-call decision". Under full-suite load a channel can emit a
 # GOAWAY (surfacing as INTERNAL/UNAVAILABLE) before the per-call abort's
-# trailing status is read, masking the real rejection code (issue #187).
+# trailing status is read, masking the real rejection code.
 _GOAWAY_CODES = frozenset({grpc.StatusCode.INTERNAL, grpc.StatusCode.UNAVAILABLE})
 
 
@@ -54,7 +54,7 @@ async def _rejection_code(
     """Return the terminal status of a rejected ``Session``, GOAWAY-tolerant.
 
     The server's per-call abort is authoritative, but a connection-level GOAWAY
-    can race it and surface as INTERNAL/UNAVAILABLE instead (issue #187). That
+    can race it and surface as INTERNAL/UNAVAILABLE instead. That
     is a transport artifact, not the rejection: retry once on a *fresh* channel,
     which cannot inherit the prior connection's teardown. One retry is enough —
     two independent GOAWAYs back-to-back would itself be a real bug worth a
@@ -125,7 +125,7 @@ async def test_lifespan_exit_releases_the_stopped_grpc_server(
 ) -> None:
     # grpc.aio runs one process-wide poller thread for as long as any aio server
     # or channel object is alive, so a stopped server the app still references
-    # keeps that thread running for the app's lifetime (issue #3775). The poller
+    # keeps that thread running for the app's lifetime. The poller
     # is shared, so only one this test started must go; collecting first keeps
     # an earlier test's unreclaimed garbage out of the baseline.
     monkeypatch.setenv("MCD_API_CONTROL__ENABLED", "true")
@@ -144,7 +144,7 @@ async def test_lifespan_exit_releases_the_stopped_grpc_server(
     assert server() is None
     # The collection releases the poller, but its thread can still be exiting
     # when gc.collect() returns. Wait a bounded time for the pollers this test
-    # started to stop; one that never stops still fails (issue #3813).
+    # started to stop; one that never stops still fails.
     deadline = time.monotonic() + 10
     while any(t.is_alive() for t in pollers_started) and time.monotonic() < deadline:
         await asyncio.sleep(0.01)
@@ -157,7 +157,7 @@ async def test_lifespan_binds_plaintext_when_insecure_with_blank_tls_pair(
 ) -> None:
     # A blank ``${VAR}`` interpolation arrives as "" rather than unset. Under
     # control.tls.insecure=true a blank cert/key pair is no TLS material, so the
-    # listener binds plaintext instead of failing on ``open("")`` (#3083).
+    # listener binds plaintext instead of failing on ``open("")``.
     monkeypatch.setenv("MCD_API_CONTROL__ENABLED", "true")
     monkeypatch.setenv("MCD_API_CONTROL__WORKER_CREDENTIAL", _CREDENTIAL)
     monkeypatch.setenv("MCD_API_CONTROL__TLS__INSECURE", "true")

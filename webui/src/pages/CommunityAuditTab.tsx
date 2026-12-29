@@ -2,9 +2,10 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api } from "../api/client.ts";
 import { apiPath } from "../api/path.ts";
+import { QueryStatus } from "../components/QueryStatus.tsx";
 import { t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
-import { useOnForbidden } from "../permissions/useOnForbidden.ts";
+import { useOnForbiddenRead } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
 import {
   AuditFilterFields,
@@ -15,12 +16,11 @@ import {
   EMPTY_FILTERS,
   isUuid,
   PAGE_SIZE,
+  type RowFilter,
 } from "./auditShared.tsx";
 import { useFilterParams, useOffsetParam } from "./urlState.ts";
 
-// The filter keys persisted in the URL query string (#563): the shared
-// operation/actor/since/until set (the community-scoped view has no community
-// filter — every row is the same community).
+// The filter keys kept in the URL query string.
 const FILTER_KEYS = ["operation", "actor", "since", "until"] as const;
 
 export function auditKey(
@@ -31,10 +31,8 @@ export function auditKey(
   return ["communities", communityId, "audit", filters, offset] as const;
 }
 
-// Build the audit-list URL with the applied filters mapped to the exact query
-// params the endpoint declares (operation, actor, since, until, limit, offset —
-// schema.ts list_community_audit_log). Blank filters are omitted. The result is
-// cast back to the template path so the typed response stays AuditLogResponse.
+// Build the audit-list URL. Blank filters are omitted. The result is cast back
+// to the template path so the typed response stays AuditLogResponse.
 function auditUrl(
   communityId: string,
   filters: AuditFilters,
@@ -51,8 +49,7 @@ function auditUrl(
 }
 
 // Audit tab (WEBUI_SPEC.md 6.10): filterable, paged view of the community audit
-// trail. Filters map to the endpoint query params; paging is limit/offset
-// (audit.py). Gated by `audit:read`; a 403 from the list routes to onForbidden.
+// trail. The API gates the list by `audit:read`; its 403 goes to onForbidden.
 export function CommunityAuditTab({
   communityId,
   can,
@@ -67,21 +64,18 @@ export function CommunityAuditTab({
 }
 
 function Loaded({ communityId }: { communityId: string }) {
-  const onForbidden = useOnForbidden();
-  // Applied filters live in the URL query string (#563) so reloads and shared
-  // links restore them; `urlFilters` is the applied set, `draft` the in-progress
-  // input. The draft re-syncs to the URL on Back so the inputs follow history.
+  // Applied filters live in the URL query string so reloads and shared links
+  // restore them; `draft` is the in-progress input.
   const [urlFilters, applyFilters] = useFilterParams(FILTER_KEYS);
   const filters: AuditFilters = { ...EMPTY_FILTERS, ...urlFilters };
   const [draft, setDraft] = useState<AuditFilters>(filters);
-  // Page offset lives in `?offset=N` (#514) so Back restores the prior page.
+  // Page offset lives in `?offset=N` so Back restores the prior page.
   const [offset, setOffset] = useOffsetParam();
   const [actorError, setActorError] = useState(false);
 
-  // Keep the inputs in step with the applied (URL) filters: Back/forward and
-  // deep links drive the URL, and the draft mirrors it. The signature folds the
-  // filter values into one stable dep so the re-sync fires only on a real URL
-  // change, not on every render's fresh object.
+  // Re-sync the draft when the URL changes, as on Back and forward. The
+  // signature folds the filter values into one stable dep, so it does not fire
+  // on every render's fresh object.
   const urlSignature = JSON.stringify(urlFilters);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `urlSignature` stands in for the filter values; `filters` is derived from them.
   useEffect(() => {
@@ -96,23 +90,26 @@ function Loaded({ communityId }: { communityId: string }) {
   });
   const queryState = classifyQueryResult(query);
 
-  useEffect(() => {
-    if (query.isError) {
-      onForbidden(query.error);
-    }
-  }, [query.isError, query.error, onForbidden]);
+  useOnForbiddenRead(query);
 
   const apply = () => {
-    // The backend's `actor` param is a UUID; reject free text inline rather
-    // than letting it 422 into the generic load error.
+    // The API's `actor` param is a UUID; refuse free text here rather than let
+    // it 422 into the generic load error.
     if (draft.actor.trim() !== "" && !isUuid(draft.actor.trim())) {
       setActorError(true);
       return;
     }
     setActorError(false);
-    // Applying writes the filters to the URL and resets offset to 0 in one
-    // history entry (useFilterParams drops the offset param).
+    // Writes the filters to the URL and drops the offset, in one history entry.
     applyFilters(draft);
+  };
+
+  // From the applied filters, not the draft: what is typed and not applied goes.
+  const filterBy = (filter: RowFilter, value: string) => {
+    const next = { ...filters, [filter]: value };
+    setActorError(false);
+    setDraft(next);
+    applyFilters(next);
   };
 
   const records = query.data?.records ?? [];
@@ -139,17 +136,27 @@ function Loaded({ communityId }: { communityId: string }) {
         </button>
       </div>
 
-      {queryState.kind === "pending" ? (
-        <p className="sub">{t("communitySettings.audit.loading")}</p>
-      ) : /* Error only when there is nothing to show (initial load failed).
-           A failed background refetch retains `data`, so the cached list
-           keeps rendering through transient API blips (#1805). */
-      queryState.kind === "error" ? (
-        <p className="field-error">{t("communitySettings.audit.loadError")}</p>
-      ) : records.length === 0 ? (
-        <p className="sub">{t("communitySettings.audit.empty")}</p>
+      {/* Error only when there is nothing to show: a failed background refetch
+          keeps `data`, so the cached list keeps rendering. */}
+      {queryState.kind === "error" ? (
+        <p className="field-error" role="alert">
+          {t("communitySettings.audit.loadError")}
+        </p>
       ) : (
-        <AuditTable records={records} />
+        <QueryStatus
+          of={JSON.stringify([filters, offset])}
+          hidden={records.length > 0}
+        >
+          {/* The previous page stays while the next one loads. */}
+          {queryState.kind === "pending" || query.isPlaceholderData
+            ? t("communitySettings.audit.loading")
+            : records.length === 0
+              ? t("communitySettings.audit.empty")
+              : t("communitySettings.audit.count", { count: records.length })}
+        </QueryStatus>
+      )}
+      {records.length > 0 && (
+        <AuditTable records={records} onFilter={filterBy} />
       )}
 
       <AuditPaging

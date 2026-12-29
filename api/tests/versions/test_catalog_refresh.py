@@ -1,9 +1,8 @@
-"""The :class:`CatalogRefresh` use case: cache invalidation per type (issue #286).
+"""The :class:`CatalogRefresh` use case: cache invalidation per type.
 
-The use case drops the in-process manifest-cache entries that belong to a server
-type (or all types), so the next catalog GET refetches from the source. It owns
-the per-type URL-prefix map and translates ``server_type`` -> the cache entries to
-clear; an unknown type is :class:`UnknownServerTypeError`.
+The use case drops the in-process manifest-cache entries under the URL prefix of a
+server type (or of all types), so the next listing asks the source; a type without a
+prefix is :class:`UnknownServerTypeError`.
 """
 
 from __future__ import annotations
@@ -30,6 +29,7 @@ class _RecordingInvalidator(CacheInvalidator):
             ServerType.PAPER: "https://fill.papermc.io/v3/x",
             ServerType.FABRIC: "https://meta.fabricmc.net/v2/x",
             ServerType.FORGE: "https://maven.minecraftforge.net/x",
+            ServerType.NEOFORGE: "https://maven.neoforged.net/x",
         }
         matched = [url for url in sample.values() if predicate(url)]
         self.cleared_for.extend(matched)
@@ -41,6 +41,7 @@ _PREFIXES = {
     ServerType.PAPER: "https://fill.papermc.io",
     ServerType.FABRIC: "https://meta.fabricmc.net",
     ServerType.FORGE: "https://maven.minecraftforge.net",
+    ServerType.NEOFORGE: "https://maven.neoforged.net",
 }
 
 
@@ -50,7 +51,7 @@ async def test_refresh_all_invalidates_every_type() -> None:
     refresh = CatalogRefresh(invalidator=inv, prefixes=_PREFIXES)
     invalidated = await refresh(server_type=None)
     assert set(invalidated) == set(ServerType)
-    assert len(inv.cleared_for) == 4
+    assert len(inv.cleared_for) == 5
 
 
 @pytest.mark.asyncio

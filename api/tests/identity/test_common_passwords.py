@@ -9,10 +9,9 @@ from mc_server_dashboard_api.identity.adapters.common_passwords import (
 
 def test_loads_blocklist_case_folded() -> None:
     blocklist = load_common_passwords()
-    # A few entries from the bundled SecLists top list, normalized to casefold.
     assert "password" in blocklist
     assert "123456" in blocklist
-    # Membership is case-folded, so an upper-cased spelling resolves too.
+    # Entries are stored case-folded, so a password is folded before the lookup.
     assert "PASSWORD".casefold() in blocklist
 
 

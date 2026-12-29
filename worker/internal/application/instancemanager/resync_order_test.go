@@ -12,7 +12,7 @@ import (
 )
 
 // Ordering of the resync's reports against the events of the commands that
-// finish around it (issue #3587). The API stamps each report on receipt, so a
+// finish around it. The API stamps each report on receipt, so a
 // resync report queued after a newer event for its id overwrites that event with
 // the older state. Each report must reach the stream before any event newer than
 // what it reports, or not at all.
@@ -21,7 +21,7 @@ import (
 // serverID, in the order most hostile to the resync: at the point where the
 // resync has read serverID's state and has yet to queue the report of it
 // (beforeResyncReport). Where a command can take mu at that point, as one could
-// between the old snapshot's unlock and its sends, step runs to its end there and
+// if the reports were sent after mu was unlocked, step runs to its end there and
 // the resync goes on only once step's want is on the stream. Where mu is held,
 // step runs concurrently and has to wait for the resync. It returns the last state
 // serverID reported: want, unless the resync's report followed step's event.
@@ -237,8 +237,7 @@ func TestResyncAfterAStopsTerminalReportsTheTerminal(t *testing.T) {
 	}
 }
 
-// Pins existing behaviour (the PR #3585 r2 review item on issue #3587): a
-// replacement command issued while a failed launch's corrective stopped is still
+// A replacement command issued while a failed launch's corrective stopped is still
 // waiting to be queued is refused BUSY, and claims the id only once the correction
 // is on the stream. Releasing the reservation before the correction is sent would
 // let the replacement's events overtake it.
@@ -272,7 +271,7 @@ func TestReplacementWaitsForAFailedLaunchsCorrection(t *testing.T) {
 		t.Fatalf("start = %+v, want the launch's failure", res)
 	}
 	// Swapped only once the launch has returned: its corrective report reads the
-	// drivers (issue #3672).
+	// drivers.
 	m.drivers["container"] = &fakeDriver{}
 	if ev := drainStatuses(t, m, 1)[0]; ev.ServerID != s1 || ev.State != "stopped" {
 		t.Fatalf("status = %+v, want %s stopped", ev, s1)

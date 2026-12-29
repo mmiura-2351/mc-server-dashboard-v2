@@ -1,12 +1,9 @@
-"""ListSessions use case: the caller's active refresh-token sessions (issue #387).
+"""ListSessions use case: the caller's active refresh-token sessions.
 
 A session is a rotation chain, the tokens one sign-in's rotations produced, and
-its id is the chain's (issue #4829). The use case reads the caller's own active
-(unrevoked, unexpired) refresh tokens and returns each chain once, as its newest
-active token: a grace-window reuse leaves a chain two active tokens, and a
-user's pre-0040 sign-ins share one legacy chain. Read-only: it opens the unit of
-work, queries, and never commits. Only safe metadata leaves the domain (the
-chain id, issued_at, expires_at); the token hash never does.
+its id is the chain's. Each chain is returned once, as its newest active token: a
+grace-window reuse leaves a chain two active tokens, and a user's sign-ins from
+before migration 0040 share one legacy chain.
 """
 
 from __future__ import annotations

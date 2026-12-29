@@ -1,11 +1,8 @@
 """The must-not-raise :class:`AuditRecorder` adapter (FR-AUD-2).
 
-Wraps an :class:`AuditWriter` and makes the recording call swallow-and-log every
-failure: this is the single place the *must-not-raise* half of FR-AUD-2 lives, so
-the writer adapter can stay a plain persistence component that may raise. Callers
-invoke :meth:`record` after their UoW commit (fire-after-commit); any exception
-from the writer -- a down database, a constraint slip -- is logged at ``error`` and
-discarded, never propagated into the operation.
+Wraps an :class:`AuditWriter` and logs and discards every failure. This is the
+single place the *must-not-raise* half of FR-AUD-2 lives, so the writer adapter
+can stay a plain persistence component that may raise.
 """
 
 from __future__ import annotations
@@ -30,9 +27,8 @@ class LoggingAuditRecorder(AuditRecorder):
         try:
             await self._writer.write(event)
         except Exception:
-            # FR-AUD-2: a failed audit write must never raise into or roll back
-            # the (already committed) operation. Log and swallow — and count it,
-            # so a silently failing audit trail is observable via /metrics (#282).
+            # The operation is already decided, so a failed write is logged and
+            # counted (/metrics), never raised into it.
             audit_write_failures_total.inc()
             _logger.error(
                 "audit write failed",

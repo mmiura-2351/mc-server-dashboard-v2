@@ -33,7 +33,7 @@ def test_create_app_fails_when_control_enabled_with_blank_credential(
 ) -> None:
     # A blank ``${MCD_API_CONTROL__WORKER_CREDENTIAL}`` interpolation arrives as ""
     # rather than unset; it is collapsed to None so the same "required" fail-fast
-    # fires rather than admitting any Worker on an empty credential (#939).
+    # fires rather than admitting any Worker on an empty credential.
     monkeypatch.setenv("MCD_API_CONTROL__ENABLED", "true")
     monkeypatch.setenv("MCD_API_CONTROL__WORKER_CREDENTIAL", blank)
     with pytest.raises(ValueError, match="worker_credential"):
@@ -110,7 +110,7 @@ def test_create_app_fails_when_tls_pair_blank_without_insecure(
 ) -> None:
     # A blank ``${VAR}`` interpolation arrives as "" rather than unset; a blank
     # cert/key pair is no TLS material, so the required-unless-insecure fail-fast
-    # fires at boot rather than the listener failing on ``open("")`` (#3083).
+    # fires at boot rather than the listener failing on ``open("")``.
     monkeypatch.setenv("MCD_API_CONTROL__ENABLED", "true")
     monkeypatch.setenv("MCD_API_CONTROL__WORKER_CREDENTIAL", "shared-secret")
     monkeypatch.delenv("MCD_API_CONTROL__TLS__INSECURE", raising=False)
@@ -124,7 +124,7 @@ def test_create_app_fails_when_tls_pair_blank_without_insecure(
 def test_create_app_fails_when_tls_key_blank_with_cert_set(
     monkeypatch: pytest.MonkeyPatch, blank: str
 ) -> None:
-    # A blank key beside a real cert is only one half of the pair (#3083).
+    # A blank key beside a real cert is only one half of the pair.
     monkeypatch.setenv("MCD_API_CONTROL__ENABLED", "true")
     monkeypatch.setenv("MCD_API_CONTROL__WORKER_CREDENTIAL", "shared-secret")
     monkeypatch.delenv("MCD_API_CONTROL__TLS__INSECURE", raising=False)
@@ -137,7 +137,7 @@ def test_create_app_fails_when_tls_key_blank_with_cert_set(
 def test_create_app_succeeds_with_control_tls_insecure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The explicit local/dev opt-out is accepted (CONFIGURATION.md Section 5.1).
+    # The explicit plaintext opt-out is accepted (CONFIGURATION.md Section 5.1).
     monkeypatch.setenv("MCD_API_CONTROL__ENABLED", "true")
     monkeypatch.setenv("MCD_API_CONTROL__WORKER_CREDENTIAL", "shared-secret")
     monkeypatch.setenv("MCD_API_CONTROL__TLS__INSECURE", "true")
@@ -153,7 +153,7 @@ def _enable_control(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_create_app_warns_when_grace_below_hydrate_plus_command_floor(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    # Duplicate-start safety (issue #774/#812/#822) requires
+    # Duplicate-start safety requires
     # grace > hydrate_timeout + command_timeout. At/below the floor, create_app
     # warns (not fatal): 80 <= 60 + 30.
     _enable_control(monkeypatch)
@@ -183,7 +183,7 @@ def test_create_app_does_not_warn_when_grace_above_floor(
 def test_create_app_warns_when_snapshot_timeout_exceeds_grace(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    # Issue #847 (round-3): the floor is max(hydrate + command, snapshot_timeout),
+    # The floor is max(hydrate + command, snapshot_timeout),
     # so an operator who raises snapshot_timeout above grace is warned EVEN when
     # hydrate + command is below grace. Without this term the stale-stop arm could
     # clear a still-healthy final-snapshot hold mid-upload, reopening the race.
@@ -203,7 +203,7 @@ def test_create_app_warns_when_snapshot_timeout_exceeds_grace(
 def test_create_app_warns_when_stop_timeout_exceeds_grace(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    # Issue #930: the floor is max(hydrate + command, snapshot_timeout,
+    # The floor is max(hydrate + command, snapshot_timeout,
     # stop_timeout), so an operator who raises stop_timeout above grace is warned
     # even when the other terms are below grace. Without this term a stale stop the
     # reconciler replays could be re-dispatched before its first round-trip settles.
@@ -222,9 +222,9 @@ def test_create_app_warns_when_stop_timeout_exceeds_grace(
 def test_stock_defaults_do_not_warn_reconciler_grace_floor(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    # The PR's central claim: stock config (grace=660, hydrate=600, command=30)
-    # satisfies the floor (660 > 600 + 30), so _warn_reconciler_grace_floor
-    # must not fire. Catch a future default regression without needing env overrides.
+    # Stock config (grace=660, hydrate=600, command=30)
+    # satisfies the floor (660 > 600 + 30), so _warn_reconciler_grace_floor must not
+    # fire.
     _enable_control(monkeypatch)
     monkeypatch.delenv("MCD_API_RECONCILER__GRACE_SECONDS", raising=False)
     monkeypatch.delenv("MCD_API_CONTROL__HYDRATE_TIMEOUT_SECONDS", raising=False)
@@ -237,7 +237,7 @@ def test_stock_defaults_do_not_warn_reconciler_grace_floor(
 def test_create_app_warns_when_held_start_grace_below_command_floor(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    # The held-start short grace (issue #999) only covers a command-only
+    # The held-start short grace only covers a command-only
     # redispatch_start, so its floor is command_timeout. At/below it, create_app
     # warns: 20 <= 30. The full grace stays comfortably above its own floor so this
     # warning is the only one — proving the held floor is enforced independently.
@@ -252,18 +252,14 @@ def test_create_app_warns_when_held_start_grace_below_command_floor(
 def test_stock_held_start_grace_does_not_warn(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    # Stock held_start_grace_seconds=90 is comfortably above command_timeout=30, so
-    # the #999 held floor warning must not fire by default. The full #822/#847 floor
-    # behavior is unchanged (stock grace=660 still satisfies its floor).
+    # Stock held_start_grace_seconds=90 is comfortably above command_timeout=30, so the
+    # held floor warning must not fire by default.
     _enable_control(monkeypatch)
     monkeypatch.delenv("MCD_API_RECONCILER__HELD_START_GRACE_SECONDS", raising=False)
     monkeypatch.delenv("MCD_API_CONTROL__COMMAND_TIMEOUT_SECONDS", raising=False)
     with caplog.at_level("WARNING"):
         create_app()
     assert not any("held_start_grace_seconds" in r.message for r in caplog.records)
-
-
-# --- data-plane URL fallback warning (issue #2564) ---
 
 
 def _set_base_urls(
@@ -283,11 +279,11 @@ def test_create_app_warns_when_data_plane_base_url_falls_back_to_public(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     # With data_plane_base_url unset, effective_data_plane_base_url falls back to
-    # public_base_url (issue #1549), so Workers are handed the public URL for
+    # public_base_url, so Workers are handed the public URL for
     # hydrate/snapshot transfers. Behind a body-size-capped edge (Cloudflare
     # Tunnel, ~100 MB) that first fails at snapshot time — on a cross-host Worker,
-    # on a different machine — with nothing pointing back at the unset setting
-    # (issue #2564). Surface it at boot instead.
+    # on a different machine — with nothing pointing back at the unset setting.
+    # Surface it at boot instead.
     _enable_control(monkeypatch)
     _set_base_urls(monkeypatch, public="https://mc.example.com", data_plane=None)
     with caplog.at_level("WARNING"):
@@ -318,7 +314,7 @@ def test_create_app_does_not_warn_when_data_plane_base_url_equals_public(
     # data_plane_base_url explicitly — including to the same value as
     # public_base_url — is how an operator whose public URL is directly reachable
     # states that intent, and it is what makes this a warning rather than a hard
-    # failure: there is a one-line way to say "yes, I mean it" (issue #2564).
+    # failure: there is a one-line way to say "yes, I mean it".
     _enable_control(monkeypatch)
     _set_base_urls(
         monkeypatch,
@@ -349,7 +345,7 @@ def test_create_app_does_not_warn_when_public_base_url_is_blank(
     # A blank ``PUBLIC_BASE_URL`` arrives as "" (env_ignore_empty is off), which
     # ``effective_data_plane_base_url`` collapses to unset via its ``or``. The guard
     # must collapse it the same way: warning here would name an empty URL — noise,
-    # not signal, since no Worker is handed a usable address (issue #2596).
+    # not signal, since no Worker is handed a usable address.
     _enable_control(monkeypatch)
     _set_base_urls(monkeypatch, public="", data_plane=None)
     with caplog.at_level("WARNING"):
@@ -365,7 +361,7 @@ def _compose_api_service() -> str:
 
     Scopes the pin lookups below to that service so a same-named key under another
     service — ``worker`` dials the same URLs — can never be picked up by a
-    whole-file search (issue #2596).
+    whole-file search.
     """
 
     lines = _COMPOSE_FILE.read_text().splitlines(keepends=True)
@@ -387,13 +383,13 @@ def _compose_env_default(variable: str) -> str:
     """What the shipped ``compose.yaml`` gives the api service with ``.env`` unset.
 
     ``compose.yaml`` pins ``MCD_API_SERVER__DATA_PLANE_BASE_URL`` to the internal
-    compose address regardless of ``PUBLIC_BASE_URL`` (issue #1549). Read the pins
+    compose address regardless of ``PUBLIC_BASE_URL``. Read the pins
     out of the file rather than restating them, so this tracks the shipped values
     instead of a copy of them.
     """
 
     # A balanced optional quote so a quoted value yields its contents, not the
-    # quotes (issue #2596); the value is captured non-greedily up to line end.
+    # quotes; the value is captured non-greedily up to line end.
     match = re.search(
         rf"""^\s*{variable}:\s*(?P<q>["']?)(?P<value>.+?)(?P=q)\s*$""",
         _compose_api_service(),
@@ -406,8 +402,8 @@ def _compose_env_default(variable: str) -> str:
     value = match.group("value")
     # `${VAR:-default}` -> `default`; a bare literal is returned as-is. The
     # default may itself hold a `${...}` — both base URLs address the API on the
-    # container-side port, which is `${MCD_API_SERVER__HTTP_PORT:-8000}` since
-    # issue #2585 — so resolve repeatedly, innermost first (the `[^{}]` classes
+    # container-side port, which is `${MCD_API_SERVER__HTTP_PORT:-8000}` — so resolve
+    # repeatedly, innermost first (the `[^{}]` classes
     # make the inner one match first). A single non-nested pass would leave the
     # raw `${...}` text here, and this guard would then pass on a string that is
     # not a URL at all.
@@ -426,8 +422,8 @@ def _compose_env_default(variable: str) -> str:
         # fire here — on the normal path — which is why this one is keyed on the
         # fallback instead.
         None,
-        # `.env` overriding PUBLIC_BASE_URL to a tunnel hostname: the exact #1549
-        # topology this warning is about, still silent because compose keeps the
+        # `.env` overriding PUBLIC_BASE_URL to a tunnel hostname: the topology this
+        # warning is about, still silent because compose keeps the
         # data-plane pin independent of PUBLIC_BASE_URL.
         "https://mc.example.com",
     ],
@@ -438,7 +434,7 @@ def test_shipped_compose_file_does_not_trip_the_data_plane_warning(
     public: str | None,
 ) -> None:
     """The guard must stay silent for every deployment using the shipped compose
-    file (issue #2564).
+    file.
 
     A warning that fires on the normal path is worse than no warning: it trains
     operators to ignore startup output. ``compose.yaml`` always sets the

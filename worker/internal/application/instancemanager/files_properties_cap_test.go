@@ -13,7 +13,7 @@ import (
 // A server.properties the file-edit path accepted must never be refused for its
 // size by the Worker's own reader of that file: otherwise an edit made through
 // the dashboard could leave a server that no longer starts, with nothing in the
-// UI saying why (issue #3335). The reader's cap is defined apart from
+// UI saying why. The reader's cap is defined apart from
 // MaxFileBytes (an adapter cannot import this package), so the relationship is
 // pinned here.
 func TestServerPropertiesReaderAcceptsAnythingAnEditCanWrite(t *testing.T) {
@@ -24,8 +24,7 @@ func TestServerPropertiesReaderAcceptsAnythingAnEditCanWrite(t *testing.T) {
 
 // The Forge install log is how an operator diagnoses a failed install, read
 // through the files API like any other file: the bound the driver keeps it under
-// must stay below the read cap, or the log is refused exactly when it is needed
-// (issue #3282).
+// must stay below the read cap, or the log is refused exactly when it is needed.
 func TestForgeInstallLogFitsTheFileReadCap(t *testing.T) {
 	if execution.ForgeInstallLogMaxBytes >= MaxFileBytes {
 		t.Fatalf("execution.ForgeInstallLogMaxBytes = %d is not below MaxFileBytes = %d",
@@ -35,7 +34,7 @@ func TestForgeInstallLogFitsTheFileReadCap(t *testing.T) {
 
 // MaxFileBytes is the file cap the API holds too (MAX_EDIT_BYTES), and the one
 // the control-plane message limit is sized to carry: all three are pinned to the
-// shared contract file (issue #3360).
+// shared contract file.
 func TestMaxFileBytesIsTheOneTheAPIHolds(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "proto", "contract", "control_plane_limits.json"))
 	if err != nil {
@@ -53,8 +52,7 @@ func TestMaxFileBytesIsTheOneTheAPIHolds(t *testing.T) {
 }
 
 // MaxConsoleLineBytes is the console-line cap the API holds too
-// (MAX_CONSOLE_LINE_BYTES): both are pinned to the shared contract file (issue
-// #3363).
+// (MAX_CONSOLE_LINE_BYTES): both are pinned to the shared contract file.
 func TestMaxConsoleLineBytesIsTheOneTheAPIHolds(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "proto", "contract", "control_plane_limits.json"))
 	if err != nil {

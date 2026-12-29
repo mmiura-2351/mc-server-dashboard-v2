@@ -15,16 +15,16 @@ import (
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/session"
 )
 
-// These tests drive a server.properties the server's own code replaced (issue
-// #3347) through the real reader and, for RCON, the real rcon adapter, so what the
-// user is told is what a planted file really produces.
+// These tests drive a server.properties the server's own code replaced through
+// the real reader and, for RCON, the real rcon adapter, so what the user is told
+// is what a planted file really produces.
 
 // plantedSecret is content of the file a planted server.properties points at or
 // carries; no result may ever repeat it.
 const plantedSecret = "the-other-servers-rcon-password"
 
-// refusedServerProperties are the two shapes the issue names: a link to another
-// server's file and a file over the reader's size cap.
+// refusedServerProperties are two planted shapes the reader refuses: a link to
+// another server's file and a file over its size cap.
 var refusedServerProperties = map[string]func(t *testing.T, path string){
 	"symlink to another server's file": func(t *testing.T, path string) {
 		t.Helper()
@@ -63,8 +63,8 @@ func assertServerPropertiesUnreadable(t *testing.T, res session.CommandResult) {
 	}
 }
 
-// openFromScratch is cmd/worker's RCON opener: the real rcon adapter over the
-// server's working dir under m's scratch root.
+// openFromScratch opens RCON through the real rcon adapter, over the server's
+// working dir under m's scratch root.
 func openFromScratch(m *Manager) controlFunc {
 	return func(ctx context.Context, serverID, _, mcVersion string) (execution.ServerControl, error) {
 		return rcon.OpenFromWorkingDir(ctx, filepath.Join(m.scratchDir, serverID), "", mcVersion)
@@ -110,9 +110,8 @@ func TestServerCommandNamesARefusedServerProperties(t *testing.T) {
 // A graceful stop cannot flush the world first (RCON's credentials are in the
 // refused file), but it is not failed for that: the driver falls back to its stop
 // signal and waits while the shutdown save writes, yet a kill after the idle
-// window or at the cap leaves a partial save (issue #3436), so the one WARN
-// telling the operator about the skipped flush says so and promises no save
-// (issue #3347).
+// window or at the cap leaves a partial save, so the one WARN telling the
+// operator about the skipped flush says so and promises no save.
 func TestStopWithARefusedServerPropertiesWarnsOnceAndStops(t *testing.T) {
 	for name, plant := range refusedServerProperties {
 		t.Run(name, func(t *testing.T) {

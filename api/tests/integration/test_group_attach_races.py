@@ -1,30 +1,29 @@
-"""A group change's list of affected servers cannot go stale under it (#3223).
+"""A group change's list of affected servers cannot go stale under it.
 
 A change to a group records an owed file regeneration for every server the group
 is attached to. If a server could be attached after the change listed them and
 before it committed, that server would be missed: the attachment's own mark can
 be applied and cleared by a start before the change commits, and the change then
 lands (a deleted group cascades the attachment away, a removed player leaves the
-union) with nothing left owed. The removed operator stays in ``ops.json``.
+union) with nothing left owed. The removed operator would stay in ``ops.json``.
 
 Each test pauses one change right after it has listed the attached servers,
 starts an attach of the same group on another connection, and requires that the
 attach waits for the change instead of slipping in beside it.
 
-The rest pin the lock order a group edit shares with a group delete and with
-another edit (issue #2965). ``save`` locks the group row before it touches a
-player row: a ``save`` paused right after its player-row DELETE holds off a
-delete and a second ``save`` until it commits, and one arriving behind a paused
-delete waits, then finds the group gone. The edit use cases lock the row before
-they read the group, so an edit arriving behind another reads what that one
-committed and both changes land; a delete does too, so a second delete finds the
-group gone. The lock matches the group's community, so a request naming another
-community locks nothing (issue #4027).
+The rest pin the lock order a group edit shares with a group delete and with another
+edit. ``save`` locks the group row before it touches a player row: a ``save`` paused
+right after its player-row DELETE holds off a delete and a second ``save`` until it
+commits, and one arriving behind a paused delete waits, then finds the group gone. The
+edit use cases lock the row before they read the group, so an edit arriving behind
+another reads what that one committed and both changes land; a delete does too, so a
+second delete finds the group gone. The lock matches the group's community, so a request
+naming another community locks nothing.
 
-The last ones pin the order a detach and a group delete share with a server
-delete (issue #4027): the server row, then its attachments. One holds the change
-right after a mark recorded again over a standing one, where nothing but the
-mark's own row lock holds the server delete off.
+The last ones pin the order a detach and a group delete share with a server delete: the
+server row, then its attachments. One holds the change right after a mark recorded again
+over a standing one, where nothing but the mark's own row lock holds the server delete
+off.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (a real PostgreSQL); skipped
 otherwise (TESTING.md Section 5).
@@ -164,7 +163,7 @@ class _PauseMidSaveSession(AsyncSession):
 
     That is the point where an edit could close a cycle with a delete: it holds
     the group's player rows and has yet to insert their replacements, whose FK
-    check must lock the group row (issue #2965).
+    check must lock the group row.
     """
 
     def __init__(self, *args: Any, pause: _Pause, **kwargs: Any) -> None:
@@ -408,14 +407,11 @@ async def test_player_removal_and_group_delete_do_not_deadlock(
     )
     pause.resume.set()
 
-    # Both complete, in that order: the removal commits, then the delete it held
-    # off removes the group.
     await removal
     await deletion
     assert await world.count("player_group") == 0
 
 
-# --- one lock order for save and delete (issue #2965) --------------------------
 # ``save`` is the port call every group edit makes. These tests call it directly,
 # with no lock of the use cases' taken first, so what they pin is ``save``'s own.
 
@@ -456,8 +452,6 @@ async def test_save_and_group_delete_do_not_deadlock(engine: AsyncEngine) -> Non
     assert not deletion.done()
     pause.resume.set()
 
-    # Both complete, in that order: the save commits, then the delete it held
-    # off removes the group.
     await edit
     await deletion
     assert await world.count("player_group") == 0
@@ -502,9 +496,8 @@ async def test_interleaved_player_edits_of_one_group_both_land(
     # Two saves of one group, the second arriving once the first has deleted the
     # player rows. The second waits on the group row the first locked, so its
     # wholesale DELETE runs after the first commits and removes what the first
-    # wrote: it re-inserts nothing on top of it. Run side by side instead, the
-    # second re-inserted onto the first's committed rows and violated
-    # uq_group_player_group_uuid (issue #2613).
+    # wrote. Without the lock the second would re-insert onto the first's committed
+    # rows and violate uq_group_player_group_uuid.
     world = _World(engine)
     await world.seed()
     contested = Player(uuid.uuid4(), "bob")
@@ -530,9 +523,8 @@ async def test_interleaved_player_edits_of_one_group_both_land(
     assert await world.count("group_player") == 2
 
 
-# --- the edits lock the group before they read it (issue #2965) ----------------
-# ``save`` writes back the whole group it is given -- its name and its full
-# player set -- so an edit must read the group under the lock it then writes
+# ``save`` writes back the whole group it is given, its name and its full
+# player set, so an edit must read the group under the lock it then writes
 # it under. Each test holds one edit between its save and its commit.
 
 
@@ -722,13 +714,12 @@ async def test_a_request_naming_another_community_locks_nothing(
     assert await world.players() == ["alice", "carol"]
 
 
-# --- detach and group delete against a server delete (issue #4027) ------------
-# A server delete locks the server row, then cascades to the server's
-# attachments. A detach and a group delete remove attachments too, and they
-# lock the affected server rows -- the owed-regeneration marks -- before they
-# remove any, so the three take one order. The server delete is the statement
-# ``DeleteServer`` commits, run on its own: the use case's other steps are
-# storage work under the lifecycle lock, which a group change never takes.
+# A server delete locks the server row, then cascades to the server's attachments. A
+# detach and a group delete remove attachments too, and they lock the affected server
+# rows (the owed-regeneration marks) before they remove any, so the three take one
+# order. The server delete is the statement ``DeleteServer`` commits, run on its own:
+# the use case's other steps are storage work under the lifecycle lock, which a group
+# change never takes.
 
 
 async def _delete_server(
@@ -782,7 +773,6 @@ async def test_a_server_delete_behind_a_group_change_waits_and_lands(
     assert not deletion.done()
     pause.resume.set()
 
-    # Both complete: the change commits, then the server delete it held off.
     outcomes = await asyncio.gather(change, deletion, return_exceptions=True)
     assert list(outcomes) == [None, None]
     assert await world.count("server") == 0

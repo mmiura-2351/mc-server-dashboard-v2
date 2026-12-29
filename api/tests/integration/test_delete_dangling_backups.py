@@ -1,4 +1,4 @@
-"""``integrity_sweep_cli --delete-dangling`` against PostgreSQL + FsStorage (#4107).
+"""``integrity_sweep_cli --delete-dangling`` against PostgreSQL + FsStorage.
 
 The unit tests (``tests/servers/test_delete_dangling_backups.py``,
 ``tests/test_integrity_sweep_cli.py``) pin the pass and the command against
@@ -117,7 +117,7 @@ def _point_the_command_at(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> No
     )
 
 
-# The archive write fsyncs on the fs backend, at 10 s each plus 30 s (#3651).
+# The archive write fsyncs on the fs backend: a budget of 6 at 10 s each plus 30 s.
 @pytest.mark.timeout(6 * 10 + 30)
 async def test_a_dry_run_lists_the_dangling_row_and_deletes_nothing(
     engine: AsyncEngine,  # noqa: F811
@@ -318,9 +318,9 @@ async def test_a_backup_whose_delete_is_between_its_removals_is_skipped_busy(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # A delete removes the archive before the row and holds the server's real
-    # advisory lock across both (issue #3220). The pass must not judge the row
-    # in between: it waits on the lock, and past the budget skips it as busy.
+    # A delete removes the archive before the row and holds the server's real advisory
+    # lock across both. The pass must not judge the row in between: it waits on the
+    # lock, and past the budget skips it as busy.
     monkeypatch.setattr(lifecycle_lock_mod, "_ACQUIRE_BUDGET_SECONDS", 0.5)
     community, server = await _seed_server(engine)
     factory = create_session_factory(engine)

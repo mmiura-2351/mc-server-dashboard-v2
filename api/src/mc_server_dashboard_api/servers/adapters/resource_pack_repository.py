@@ -98,11 +98,9 @@ class SqlAlchemyResourcePackRepository(ResourcePackRepository):
             ResourcePackModel.id == pack_id.value,
         )
         # fk_srv_rp_assignments_resource_pack_id_resource_packs is ``ON DELETE NO
-        # ACTION``, not CASCADE, and is not DEFERRABLE, so PostgreSQL
-        # refuses this DELETE at *statement* end -- here, never at the unit of
-        # work's commit. The map entry alone therefore never fires and a
-        # concurrent assign 500s (issue #2612); the translation has to sit on the
-        # execute that raises.
+        # ACTION``, not CASCADE, and is not DEFERRABLE, so PostgreSQL refuses this
+        # DELETE at *statement* end -- here, never at the unit of work's commit, so the
+        # translation has to sit on the execute that raises.
         try:
             await self._session.execute(stmt)
         except IntegrityError as exc:
@@ -121,15 +119,15 @@ class SqlAlchemyResourcePackRepository(ResourcePackRepository):
                 updated_at=assignment.updated_at,
             )
         )
-        # Flushed here rather than left to the unit of work's commit (or to
-        # whichever autoflush a later query happens to trigger), so this method
-        # owns the INSERT that fk_srv_rp_assignments_resource_pack_id_resource_packs
-        # refuses when a racer deleted the pack: the shared map reads that name as
-        # the DELETE direction -- the pack is in use (409) -- while here it means
-        # the pack is gone (404) (issue #2784). The row's other parent rides along:
-        # fk_server_resource_pack_assignments_server_id_server is ON DELETE CASCADE
-        # and so only ever fires on this INSERT, where the fall-through to the
-        # shared map reports the vanished server as not-found (issue #2852).
+        # Flushed here rather than left to the unit of work's commit (or to whichever
+        # autoflush a later query happens to trigger), so this method owns the INSERT
+        # that fk_srv_rp_assignments_resource_pack_id_resource_packs refuses when a
+        # racer deleted the pack: the shared map reads that name as the DELETE direction
+        # -- the pack is in use (409) -- while here it means the pack is gone (404). The
+        # row's other parent rides along:
+        # fk_server_resource_pack_assignments_server_id_server is ON DELETE CASCADE and
+        # so only ever fires on this INSERT, where the fall-through to the shared map
+        # reports the vanished server as not-found.
         try:
             await self._session.flush()
         except IntegrityError as exc:

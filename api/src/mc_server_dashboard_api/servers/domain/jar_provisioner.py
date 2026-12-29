@@ -1,14 +1,15 @@
 """The servers-side JAR-provisioning seam (the start path's view of the catalog).
 
 Start ensures the resolved server JAR is in the content-addressed pool before
-placement/dispatch (the issue's ensure-on-start ruling): a download/verify failure
-fails the start cleanly, before any Worker is touched. The servers
-domain/application may not import the versions or storage contexts (import-linter
-contract), so they depend on this narrow Port; the wiring binds it to a
-versions-``EnsureJar``-backed adapter that fetches + verifies + stores.
+placement/dispatch: when no JAR can be had (none downloads and passes the check its
+source allows, and none is pooled to fall back to), the start fails before any Worker is
+touched. The servers domain/application may not import the versions or storage contexts
+(import-linter contract), so they depend on this narrow Port; the wiring binds it to a
+versions-``EnsureJar``-backed adapter that fetches the JAR, checks it against the digest
+its source publishes, if any, and stores it.
 
-The returned content key (the JAR's SHA-256, a plain string) is recorded on the
-server so a later start can short-circuit the re-download and the hydrate tar can
+The returned content key (the JAR's SHA-256, a plain string) is recorded on the server,
+so a later start can skip the download of an unchanged build and the hydrate tar can
 inject the right JAR.
 """
 
@@ -50,8 +51,10 @@ class JarProvisioner(abc.ABC):
     ) -> ProvisionedJar:
         """Ensure the JAR for ``(server_type, version)`` is pooled; return its key.
 
-        ``known_key`` is the previously-recorded content key, if any: when the JAR
-        is already pooled under it, the download is skipped. ``known_source`` is
-        the previously-recorded source fingerprint for update detection. Raises
-        :class:`JarProvisioningError` on any failure to obtain a verified JAR.
+        ``known_key`` and ``known_source`` are the content key and the source
+        fingerprint the server's last start recorded, if any. While the JAR is still
+        pooled under ``known_key``, the download is skipped when they show the same
+        build, and a failed resolve or download falls back to it. Raises
+        :class:`JarProvisioningError` when there is no such JAR to fall back to, or the
+        pool's store fails.
         """

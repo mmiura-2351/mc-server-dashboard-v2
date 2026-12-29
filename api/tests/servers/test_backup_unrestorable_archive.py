@@ -1,4 +1,4 @@
-"""A backup archive no restore can extract, end to end on both backends (#3237).
+"""A backup archive no restore can extract, end to end on both backends.
 
 Two archives read back as a well-formed ``tar.gz`` and still hold nothing a
 restore can publish: one with a member escaping the extraction root
@@ -72,12 +72,13 @@ from tests.storage.helpers import (
     tar_bytes,
     tar_stream,
 )
+from tests.store_ownership import FakeStoreOwnership
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 
 # Small enough that the bomb fixture trips it, large enough for every other one,
 # whose ``tarfile`` record padding past the end-of-archive marker counts toward
-# it too (issue #3798).
+# it too.
 _MAX_RESTORE_BYTES = 16 * 1024
 
 _ARCHIVES = {
@@ -85,7 +86,7 @@ _ARCHIVES = {
     "over-limit": lambda: bomb_targz(decompressed=4 * _MAX_RESTORE_BYTES),
 }
 # What the store's refusal of each says, which the log carries and the answer
-# does not (issue #3975).
+# does not.
 _CAUSES = {
     "escaping-member": "'../escape.txt'",
     "over-limit": f" {_MAX_RESTORE_BYTES} ",
@@ -215,8 +216,8 @@ def test_restore_of_an_unrestorable_archive_is_409_and_keeps_the_snapshot(
 def test_restore_of_a_missing_archive_is_409_and_records_unreadable(
     storage: Storage,
 ) -> None:
-    # A row whose archive is gone from the store is the sweep's dangling row
-    # (issue #4824): the restore records the same verdict and answers as for an
+    # A row whose archive is gone from the store is the sweep's dangling row:
+    # the restore records the same verdict and answers as for an
     # unreadable archive, not the 404 of a row that does not exist.
     server = _at_rest_server()
     community, scope = _scope(server)
@@ -279,6 +280,7 @@ async def test_sweep_records_an_unrestorable_archive_and_checks_the_next(
     sweep = IntegritySweep(
         uow=FakeUnitOfWork(servers=servers, backups=backups),
         backup_store=StorageBackupStoreAdapter(storage=storage),
+        ownership=FakeStoreOwnership(),
         audit=RecordingAuditRecorder(),
     )
 

@@ -94,7 +94,9 @@ def test_lists_server_types() -> None:
     with client:
         resp = client.get("/api/versions")
     assert resp.status_code == 200
-    assert resp.json() == {"server_types": ["vanilla", "paper", "fabric", "forge"]}
+    assert resp.json() == {
+        "server_types": ["vanilla", "paper", "fabric", "forge", "neoforge"]
+    }
 
 
 def test_lists_versions_for_type() -> None:
@@ -122,7 +124,7 @@ def test_source_down_is_503() -> None:
 
 
 def test_malformed_listing_is_503() -> None:
-    """UnknownVersionError from a listing is an unusable source: 503 (#4509)."""
+    """UnknownVersionError from a listing is an unusable source: 503."""
 
     client = _client(_FakeCatalog(unknown_version=True))
     with client:

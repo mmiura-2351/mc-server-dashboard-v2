@@ -5,7 +5,7 @@ Pure, immutable, standard-library only. ``CommunityId`` / ``ServerId`` are
 community or servers domains (STORAGE.md Section 1.1: Storage returns opaque
 keys/handles and never queries another context). ``JarKey`` is the content
 address of an immutable JAR; ``BackupKey``, ``SnapshotId`` and ``VersionId`` are
-opaque blob handles the metadata layer (DATABASE.md #15) indexes.
+opaque blob handles.
 
 ``RelPath`` carries the *string-level* half of the traversal defence (STORAGE.md
 Section 6): it rejects absolute paths and ``..`` components at construction, with
@@ -56,7 +56,7 @@ _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 def _has_bytes(part: str) -> bool:
     """Whether ``part`` encodes to bytes: UTF-8, where a surrogate escape
     (U+DC80-U+DCFF, as a name that is not UTF-8 decodes) stands for its one byte.
-    Any other lone surrogate has none (issue #3989)."""
+    Any other lone surrogate has none."""
 
     try:
         part.encode("utf-8", "surrogateescape")
@@ -95,7 +95,7 @@ class GenerationStamp:
 
     ``generation`` and ``publisher`` are lines 1 and 2. ``base`` (line 3) is the
     base generation the publisher declared, written only by a snapshot commit
-    that declared one (issue #4005); every other write of the marker drops it.
+    that declared one; every other write of the marker drops it.
     """
 
     generation: int
@@ -129,21 +129,21 @@ _VERSION_ID_RE = re.compile(r"\A[a-zA-Z0-9_-]+\Z")
 # ``f"{time.time_ns():020d}-{uuid4().hex[:8]}"`` — always 29 chars, 20
 # digits + hyphen + 8 hex chars.  Used by adapters to distinguish genuine
 # ring members from child-directory entries that share the same object-store
-# prefix (issue #1952).
+# prefix.
 _RING_MEMBER_RE = re.compile(r"\A\d{20}-[0-9a-f]{8}\Z")
 
 
 # The Worker's generation marker (worker scratchformat.GenerationMarkerFile). The
 # Worker treats every working-set ROOT entry carrying this prefix as its own: a
-# snapshot leaves it out and a hydrate does not unpack it (issue #3433).
+# snapshot leaves it out and a hydrate does not unpack it.
 _GENERATION_MARKER_PREFIX = ".mcsd_generation"
 
 
 def is_reserved_root_member(name: str) -> bool:
     """True if archive member ``name`` lands at, or under, a reserved root entry.
 
-    The working-set root name carrying the Worker's generation-marker prefix
-    (issue #3433). A same-named entry deeper in the tree is world data.
+    The working-set root name carrying the Worker's generation-marker prefix.
+    A same-named entry deeper in the tree is world data.
 
     The decision is on where the member LANDS, normalised the way the restore
     extraction (``tarfile.data_filter``) resolves it: leading slashes stripped and
@@ -184,7 +184,7 @@ VERSION_ORIGIN_SUFFIX = ".meta"
 
 @dataclass(frozen=True)
 class VersionOrigin:
-    """Who changed a file away from a retained version, and how (issue #4989).
+    """Who changed a file away from a retained version, and how.
 
     ``actor_id`` is the acting user, ``None`` when no user acted. ``operation``
     is the audit operation code of the change (``file:write`` and the like).
@@ -239,9 +239,9 @@ class RelPath:
     the path must not be absolute, must not contain a ``..`` component, and no
     component may carry an ASCII control character (C0 0x00-0x1F or DEL 0x7F) —
     the latter is a header/log injection surface (CRLF can split a header). Nor
-    may a component carry a lone surrogate other than a surrogate escape (issue
-    #3989): it has no bytes, so no backend can hold the name (fs cannot encode
-    it, nor can botocore a key). A surrogate escape stands for the byte of a name
+    may a component carry a lone surrogate other than a surrogate escape: it has
+    no bytes, so no backend can hold the name (fs cannot encode it, nor can
+    botocore a key). A surrogate escape stands for the byte of a name
     that is not UTF-8, which fs holds, so it stays allowed.
     Quotes and non-ASCII unicode stay allowed (legitimate filenames; the quote is
     handled at the Content-Disposition reflection point). ``.`` components and

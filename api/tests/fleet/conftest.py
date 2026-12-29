@@ -4,7 +4,7 @@ The real-time WebSocket tests drive the app through a ``TestClient``, which runs
 it on its portal's event loop in another thread. The in-process bus is bound to
 that loop (each subscription wakes its relay through an ``asyncio.Event``), so a
 publish from the test thread can land between the relay's buffer-empty check and
-its ``_ready.clear()`` and lose the wake-up (#3506). The helpers below publish on
+its ``_ready.clear()`` and lose the wake-up. The helpers below publish on
 the app's loop, as the real publishers do.
 """
 

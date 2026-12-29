@@ -1,10 +1,4 @@
-"""Endpoint tests for the account self-service routes on /users/me.
-
-The use cases are overridden with fakes so no database is touched (NFR-TEST-1).
-Verifies status codes, the uniform 401 on a wrong current password, the policy /
-uniqueness reason mappings, the owner / last-admin 409 refusals, and that each
-operation records its audit event.
-"""
+"""Endpoint tests for the account self-service routes on /users/me."""
 
 from __future__ import annotations
 
@@ -24,6 +18,7 @@ from mc_server_dashboard_api.dependencies import (
     get_delete_account,
     get_update_profile,
 )
+from mc_server_dashboard_api.identity.application.token_pair import TokenPair
 from mc_server_dashboard_api.identity.domain.errors import (
     CommunityOwnedError,
     EmailAlreadyExistsError,
@@ -87,19 +82,21 @@ def _client(user: object, **overrides: object) -> TestClient:
     return enter_client(TestClient(app))
 
 
-# --- PUT /users/me/password ------------------------------------------------
-
-
 def test_change_password_returns_204_and_audits() -> None:
     user = make_user()
     recorder = RecordingAuditRecorder()
-    fake = _Fake(result=None)
+    fake = _Fake(result=TokenPair(access_token="a", refresh_token="new-secret"))
     client = _client(user, change_password=fake, recorder=recorder)
     resp = client.put(
         "/api/users/me/password",
         json={"current_password": "old", "new_password": _VALID_PASSWORD},
     )
     assert resp.status_code == 204
+    # The client that made the change stays signed in, in a new session.
+    cookie = resp.headers["set-cookie"]
+    assert cookie.startswith("mcd_refresh=new-secret; HttpOnly; ")
+    assert "Path=/api/auth; SameSite=strict" in cookie
+    assert resp.headers["cache-control"] == "no-store"
     assert fake.calls == [
         {
             "user_id": user.id,
@@ -125,7 +122,7 @@ def test_change_password_wrong_current_returns_uniform_401() -> None:
 
 
 def test_change_password_verifier_failure_returns_503() -> None:
-    # The current password could not be checked at all (#3749): a transient
+    # The current password could not be checked at all: a transient
     # server failure, not the uniform 401 of a wrong password.
     user = make_user()
     fake = _Fake(error=PasswordVerificationUnavailableError())
@@ -153,9 +150,9 @@ def test_change_password_weak_new_returns_422_with_reason_no_echo() -> None:
 
 
 def test_change_password_user_gone_returns_401_invalid_token() -> None:
-    # A concurrent self-delete races between get_current_user and the use case's
-    # get_by_id: the use case raises UserNotFoundError and the route returns the
-    # same 401 invalid_token as an invalidated token, not a 500.
+    # The account was deleted between get_current_user and the use case, which
+    # raises UserNotFoundError: the route returns the same 401 invalid_token as an
+    # invalidated token, not a 500.
     user = make_user()
     fake = _Fake(error=UserNotFoundError(str(user.id.value)))
     client = _client(user, change_password=fake)
@@ -179,9 +176,6 @@ def test_change_password_requires_auth() -> None:
     assert resp.status_code == 401
 
 
-# --- PATCH /users/me -------------------------------------------------------
-
-
 def test_update_profile_returns_user_and_audits() -> None:
     user = make_user(username="alice", email="alice@example.com")
     updated = make_user(username="alice2", email="alice2@example.com")
@@ -200,7 +194,7 @@ def test_update_profile_returns_user_and_audits() -> None:
 
 
 def test_update_profile_declares_no_store() -> None:
-    # The 200 returns the updated user — per-user data, never stored (#2587).
+    # The 200 returns the updated user — per-user data, never stored.
     user = make_user()
     fake = _Fake(result=make_user(username="alice2"))
     client = _client(user, update_profile=fake)
@@ -236,9 +230,6 @@ def test_update_profile_user_gone_returns_401_invalid_token() -> None:
     assert resp.json()["reason"] == "invalid_token"
 
 
-# --- DELETE /users/me ------------------------------------------------------
-
-
 def test_delete_account_returns_204_and_audits() -> None:
     user = make_user()
     recorder = RecordingAuditRecorder()
@@ -253,9 +244,8 @@ def test_delete_account_returns_204_and_audits() -> None:
 
 
 def test_delete_account_declares_no_store() -> None:
-    # A 204 has no body to store, so this is defence in depth — kept because the
-    # retired middleware set stamped every method on /users/me and the swap to
-    # per-route declarations covers each of them (issue #2587).
+    # A 204 has no body to store; declared so every method on /users/me states the
+    # same policy.
     user = make_user()
     fake = _Fake(result=None)
     client = _client(user, delete_account=fake)
@@ -265,8 +255,8 @@ def test_delete_account_declares_no_store() -> None:
 
 
 def test_delete_account_wrong_password_returns_uniform_401() -> None:
-    # Re-auth (issue #420): a wrong password is the same uniform 401 the
-    # change-password endpoint returns, so it is no confirmation oracle.
+    # A wrong password is the same uniform 401 the change-password endpoint
+    # returns.
     user = make_user()
     fake = _Fake(error=InvalidCredentialsError())
     client = _client(user, delete_account=fake)
@@ -276,7 +266,7 @@ def test_delete_account_wrong_password_returns_uniform_401() -> None:
 
 
 def test_delete_account_verifier_failure_returns_503() -> None:
-    # The password could not be checked at all (#3749): a transient server
+    # The password could not be checked at all: a transient server
     # failure, not the uniform 401 of a wrong password.
     user = make_user()
     fake = _Fake(error=PasswordVerificationUnavailableError())
@@ -331,8 +321,6 @@ def test_delete_account_user_gone_returns_401_invalid_token() -> None:
     assert resp.json()["reason"] == "invalid_token"
 
 
-# --- Request-size caps (issue #3689) ------------------------------------------
-#
 # A password field, and the profile fields on PATCH, are capped at 1024
 # characters as a cheap DoS bound. The profile's real caps (64 / 254) apply to a
 # changed value in the use case, so a stored longer value can be resubmitted.
@@ -377,7 +365,7 @@ def test_update_profile_rejects_a_field_past_the_request_cap(
 
 def test_change_password_accepts_a_current_password_at_the_cap() -> None:
     user = make_user()
-    fake = _Fake(result=None)
+    fake = _Fake(result=TokenPair(access_token="a", refresh_token="r"))
     client = _client(user, change_password=fake)
     resp = client.put(
         "/api/users/me/password",

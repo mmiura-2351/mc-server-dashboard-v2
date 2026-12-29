@@ -1,4 +1,4 @@
-"""Transaction harness shared by repository contract suites (#3135).
+"""Transaction harness shared by repository contract suites.
 
 The contract cases depend only on domain repository Ports.  This small harness
 abstracts the transaction boundary that legitimately differs between the fast

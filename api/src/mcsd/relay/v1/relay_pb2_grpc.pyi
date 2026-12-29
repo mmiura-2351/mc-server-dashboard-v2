@@ -38,9 +38,9 @@ GRPC_GENERATED_VERSION: str
 GRPC_VERSION: str
 
 class RelayServiceStub:
-    """RelayService is the gRPC service the relay calls on the API. All three RPCs
-    are unary (RELAY.md Section 6): the relay has no persistent stream and no
-    command inbox; every call is relay-initiated.
+    """RelayService is the gRPC service the relay calls on the API. Every RPC is
+    unary (RELAY.md Section 6): the relay has no persistent stream and no command
+    inbox; every call is relay-initiated.
     """
 
     @_typing.overload
@@ -48,17 +48,18 @@ class RelayServiceStub:
     @_typing.overload
     def __new__(cls, channel: _aio.Channel) -> RelayServiceAsyncStub: ...
     Register: _grpc.UnaryUnaryMultiCallable[_relay_pb2.RegisterRequest, _relay_pb2.RegisterResponse]
-    """Register is called at relay startup and on reconnect. The API stores the
-    relay's tunnel endpoint and CA for use in TunnelDial commands, and closes
-    any game_session rows open but absent from the relay's active set
-    (orphan healing after a relay crash). RELAY.md Section 6.
+    """Register is called at relay startup, periodically after that, and when the
+    API connection recovers. The API stores the relay's tunnel endpoint and CA
+    for use in TunnelDial commands, and closes any game_session rows open but
+    absent from the relay's active set (orphan healing after a relay crash).
+    RELAY.md Section 6.
     """
     ResolveJoin: _grpc.UnaryUnaryMultiCallable[_relay_pb2.ResolveJoinRequest, _relay_pb2.ResolveJoinResponse]
     """ResolveJoin is the per-connection routing decision. The relay calls it
-    once per incoming player connection after parsing the Minecraft handshake.
-    The API returns a routing decision and, on a TUNNEL decision, dispatches
-    a TunnelDial command to the assigned Worker as a side effect (Section 4).
-    RELAY.md Sections 4 and 6.
+    after parsing the Minecraft handshake, for a login and for a status ping
+    its status cache cannot answer. The API returns a routing decision and, on
+    a TUNNEL decision, dispatches a TunnelDial command to the assigned Worker
+    as a side effect. RELAY.md Sections 4, 6 and 7.
     """
     ReportSessions: _grpc.UnaryUnaryMultiCallable[_relay_pb2.ReportSessionsRequest, _relay_pb2.ReportSessionsResponse]
     """ReportSessions delivers batched session lifecycle events (SessionStart and
@@ -67,35 +68,36 @@ class RelayServiceStub:
     """
     ValidateBedrockTunnel: _grpc.UnaryUnaryMultiCallable[_relay_pb2.ValidateBedrockTunnelRequest, _relay_pb2.ValidateBedrockTunnelResponse]
     """ValidateBedrockTunnel is called by the relay when it accepts a Worker's
-    QUIC dial-out for a Bedrock tunnel (epic #1540, issue #1544). Unlike the
-    per-player join token -- which the relay matches locally because it
-    minted the waiter itself via its own ResolveJoin call -- the Bedrock
-    tunnel is opened API-initiated at server-running time, so the relay has
-    no prior waiter to match against and asks the API to confirm the token
-    instead. This keeps the relay itself free of a persistent server list;
-    its own state stays limited to in-flight tunnel connections.
+    QUIC dial-out for a Bedrock tunnel. Unlike the per-player join token --
+    which the relay matches locally because it minted the waiter itself via its
+    own ResolveJoin call -- the Bedrock tunnel is opened API-initiated at
+    server-running time, so the relay has no prior waiter to match against and
+    asks the API to confirm the token instead. This keeps the relay itself free
+    of a persistent server list; its own state stays limited to in-flight
+    tunnel connections.
     """
 
 @_typing.type_check_only
 class RelayServiceAsyncStub(RelayServiceStub):
-    """RelayService is the gRPC service the relay calls on the API. All three RPCs
-    are unary (RELAY.md Section 6): the relay has no persistent stream and no
-    command inbox; every call is relay-initiated.
+    """RelayService is the gRPC service the relay calls on the API. Every RPC is
+    unary (RELAY.md Section 6): the relay has no persistent stream and no command
+    inbox; every call is relay-initiated.
     """
 
     def __init__(self, channel: _aio.Channel) -> None: ...
     Register: _aio.UnaryUnaryMultiCallable[_relay_pb2.RegisterRequest, _relay_pb2.RegisterResponse]  # type: ignore[assignment]
-    """Register is called at relay startup and on reconnect. The API stores the
-    relay's tunnel endpoint and CA for use in TunnelDial commands, and closes
-    any game_session rows open but absent from the relay's active set
-    (orphan healing after a relay crash). RELAY.md Section 6.
+    """Register is called at relay startup, periodically after that, and when the
+    API connection recovers. The API stores the relay's tunnel endpoint and CA
+    for use in TunnelDial commands, and closes any game_session rows open but
+    absent from the relay's active set (orphan healing after a relay crash).
+    RELAY.md Section 6.
     """
     ResolveJoin: _aio.UnaryUnaryMultiCallable[_relay_pb2.ResolveJoinRequest, _relay_pb2.ResolveJoinResponse]  # type: ignore[assignment]
     """ResolveJoin is the per-connection routing decision. The relay calls it
-    once per incoming player connection after parsing the Minecraft handshake.
-    The API returns a routing decision and, on a TUNNEL decision, dispatches
-    a TunnelDial command to the assigned Worker as a side effect (Section 4).
-    RELAY.md Sections 4 and 6.
+    after parsing the Minecraft handshake, for a login and for a status ping
+    its status cache cannot answer. The API returns a routing decision and, on
+    a TUNNEL decision, dispatches a TunnelDial command to the assigned Worker
+    as a side effect. RELAY.md Sections 4, 6 and 7.
     """
     ReportSessions: _aio.UnaryUnaryMultiCallable[_relay_pb2.ReportSessionsRequest, _relay_pb2.ReportSessionsResponse]  # type: ignore[assignment]
     """ReportSessions delivers batched session lifecycle events (SessionStart and
@@ -104,19 +106,19 @@ class RelayServiceAsyncStub(RelayServiceStub):
     """
     ValidateBedrockTunnel: _aio.UnaryUnaryMultiCallable[_relay_pb2.ValidateBedrockTunnelRequest, _relay_pb2.ValidateBedrockTunnelResponse]  # type: ignore[assignment]
     """ValidateBedrockTunnel is called by the relay when it accepts a Worker's
-    QUIC dial-out for a Bedrock tunnel (epic #1540, issue #1544). Unlike the
-    per-player join token -- which the relay matches locally because it
-    minted the waiter itself via its own ResolveJoin call -- the Bedrock
-    tunnel is opened API-initiated at server-running time, so the relay has
-    no prior waiter to match against and asks the API to confirm the token
-    instead. This keeps the relay itself free of a persistent server list;
-    its own state stays limited to in-flight tunnel connections.
+    QUIC dial-out for a Bedrock tunnel. Unlike the per-player join token --
+    which the relay matches locally because it minted the waiter itself via its
+    own ResolveJoin call -- the Bedrock tunnel is opened API-initiated at
+    server-running time, so the relay has no prior waiter to match against and
+    asks the API to confirm the token instead. This keeps the relay itself free
+    of a persistent server list; its own state stays limited to in-flight
+    tunnel connections.
     """
 
 class RelayServiceServicer(metaclass=_abc_1.ABCMeta):
-    """RelayService is the gRPC service the relay calls on the API. All three RPCs
-    are unary (RELAY.md Section 6): the relay has no persistent stream and no
-    command inbox; every call is relay-initiated.
+    """RelayService is the gRPC service the relay calls on the API. Every RPC is
+    unary (RELAY.md Section 6): the relay has no persistent stream and no command
+    inbox; every call is relay-initiated.
     """
 
     @_abc_1.abstractmethod
@@ -125,10 +127,11 @@ class RelayServiceServicer(metaclass=_abc_1.ABCMeta):
         request: _relay_pb2.RegisterRequest,
         context: _ServicerContext,
     ) -> _typing.Union[_relay_pb2.RegisterResponse, _abc.Awaitable[_relay_pb2.RegisterResponse]]:
-        """Register is called at relay startup and on reconnect. The API stores the
-        relay's tunnel endpoint and CA for use in TunnelDial commands, and closes
-        any game_session rows open but absent from the relay's active set
-        (orphan healing after a relay crash). RELAY.md Section 6.
+        """Register is called at relay startup, periodically after that, and when the
+        API connection recovers. The API stores the relay's tunnel endpoint and CA
+        for use in TunnelDial commands, and closes any game_session rows open but
+        absent from the relay's active set (orphan healing after a relay crash).
+        RELAY.md Section 6.
         """
 
     @_abc_1.abstractmethod
@@ -138,10 +141,10 @@ class RelayServiceServicer(metaclass=_abc_1.ABCMeta):
         context: _ServicerContext,
     ) -> _typing.Union[_relay_pb2.ResolveJoinResponse, _abc.Awaitable[_relay_pb2.ResolveJoinResponse]]:
         """ResolveJoin is the per-connection routing decision. The relay calls it
-        once per incoming player connection after parsing the Minecraft handshake.
-        The API returns a routing decision and, on a TUNNEL decision, dispatches
-        a TunnelDial command to the assigned Worker as a side effect (Section 4).
-        RELAY.md Sections 4 and 6.
+        after parsing the Minecraft handshake, for a login and for a status ping
+        its status cache cannot answer. The API returns a routing decision and, on
+        a TUNNEL decision, dispatches a TunnelDial command to the assigned Worker
+        as a side effect. RELAY.md Sections 4, 6 and 7.
         """
 
     @_abc_1.abstractmethod
@@ -162,13 +165,13 @@ class RelayServiceServicer(metaclass=_abc_1.ABCMeta):
         context: _ServicerContext,
     ) -> _typing.Union[_relay_pb2.ValidateBedrockTunnelResponse, _abc.Awaitable[_relay_pb2.ValidateBedrockTunnelResponse]]:
         """ValidateBedrockTunnel is called by the relay when it accepts a Worker's
-        QUIC dial-out for a Bedrock tunnel (epic #1540, issue #1544). Unlike the
-        per-player join token -- which the relay matches locally because it
-        minted the waiter itself via its own ResolveJoin call -- the Bedrock
-        tunnel is opened API-initiated at server-running time, so the relay has
-        no prior waiter to match against and asks the API to confirm the token
-        instead. This keeps the relay itself free of a persistent server list;
-        its own state stays limited to in-flight tunnel connections.
+        QUIC dial-out for a Bedrock tunnel. Unlike the per-player join token --
+        which the relay matches locally because it minted the waiter itself via its
+        own ResolveJoin call -- the Bedrock tunnel is opened API-initiated at
+        server-running time, so the relay has no prior waiter to match against and
+        asks the API to confirm the token instead. This keeps the relay itself free
+        of a persistent server list; its own state stays limited to in-flight
+        tunnel connections.
         """
 
 def add_RelayServiceServicer_to_server(servicer: RelayServiceServicer, server: _typing.Union[_grpc.Server, _aio.Server]) -> None: ...

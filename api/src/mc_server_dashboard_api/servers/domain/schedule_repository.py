@@ -1,4 +1,4 @@
-"""Persistence Ports for schedules and their run history (epic #649, #1835).
+"""Persistence Ports for schedules and their run history.
 
 The ``ScheduleRepository`` / ``ScheduleRunRepository`` the scheduler use cases
 depend on; concrete async-SQLAlchemy adapters implement them on the
@@ -29,8 +29,8 @@ class ScheduleRef:
     What a caller needs to *authorize and delete* a schedule, as opposed to show
     or run it: the owning server (cross-scope not-found) and the action (the
     write gate's second layer). Deliberately carries nothing that can fail
-    domain validation, so it resolves for a corrupt row too (issue #2712) — the
-    row a quarantine (issue #2150) tells the operator to delete.
+    domain validation, so it resolves for a corrupt row too — the
+    row a quarantine tells the operator to delete.
     """
 
     id: ScheduleId
@@ -49,7 +49,7 @@ class ScheduleRepository(abc.ABC):
     async def get_by_id(self, schedule_id: ScheduleId) -> Schedule | None:
         """Return the schedule with ``schedule_id``, or ``None`` if absent.
 
-        A row that fails domain validation reads as absent (issue #2712): it is
+        A row that fails domain validation reads as absent: it is
         logged and reported ``None`` rather than raising, so a corrupt row 404s
         at the edge instead of 500ing every caller. Use :meth:`get_ref` where
         the row must resolve regardless — the delete path.
@@ -59,21 +59,22 @@ class ScheduleRepository(abc.ABC):
     async def lock(self, schedule_id: ScheduleId) -> Schedule | None:
         """Return the schedule with its row locked, or ``None`` if absent.
 
-        :meth:`get_by_id` under ``SELECT ... FOR UPDATE`` (issue #3314): the row
+        :meth:`get_by_id` under ``SELECT ... FOR UPDATE``: the row
         stays locked until the enclosing transaction ends, and the read waits
         for a concurrent delete or edit of it to commit, so it returns the
         row's committed state rather than the snapshot before that write. The
         runner's claim and run record use it to serialize with a concurrent
-        delete. A corrupt row reads as absent, as with :meth:`get_by_id`.
+        delete, and an edit to serialize with the runner's advance. A corrupt row
+        reads as absent, as with :meth:`get_by_id`.
         """
 
     @abc.abstractmethod
     async def get_ref(self, schedule_id: ScheduleId) -> ScheduleRef | None:
         """Return the schedule's :class:`ScheduleRef`, or ``None`` if absent.
 
-        The un-hydrated lookup the delete path uses (issue #2712): identity,
+        The un-hydrated lookup the delete path uses: identity,
         owning server and action straight off the row, with no domain
-        validation, so a corrupt row the quarantine (issue #2150) disabled can
+        validation, so a corrupt row the quarantine disabled can
         still be authorized and deleted.
         """
 
@@ -81,12 +82,12 @@ class ScheduleRepository(abc.ABC):
     async def list_due(self, now: dt.datetime) -> list[Schedule]:
         """Return enabled schedules whose ``next_run_at`` is at or before ``now``.
 
-        The runner's due poll (issue #1838), backed by the partial index
+        The runner's due poll, backed by the partial index
         ``ix_schedule_next_run_at`` on ``(next_run_at) WHERE enabled``. A disabled
         schedule carries no ``next_run_at`` and is never returned. Ordered by
         ``next_run_at`` (id tie-break) so the poll is deterministic.
 
-        A row that fails to hydrate is quarantined (issue #2150) — disabled with
+        A row that fails to hydrate is quarantined — disabled with
         ``next_run_at`` cleared — as a staged write, so a corrupt row does not
         stay perpetually due. The poller must commit its transaction or the
         quarantine rolls back and respools every tick.
@@ -98,7 +99,7 @@ class ScheduleRepository(abc.ABC):
     ) -> list[Schedule]:
         """Return enabled stop/restart schedules whose occurrence is still ahead.
 
-        The runner's warning look-ahead (issue #1839): schedules whose next
+        The runner's warning look-ahead: schedules whose next
         occurrence falls in ``(now, until]`` and whose action can carry player
         warnings (``stop`` / ``restart``). ``until`` is ``now`` plus the maximum
         warning offset, so a step's warn instant (``next_run_at - offset``) can
@@ -110,7 +111,7 @@ class ScheduleRepository(abc.ABC):
         ``next_run_at`` (id tie-break) so the poll is deterministic.
 
         As with :meth:`list_due`, a row that fails to hydrate is quarantined
-        (issue #2150) as a staged write; the poller must commit its transaction.
+        as a staged write; the poller must commit its transaction.
         """
 
     @abc.abstractmethod
@@ -121,7 +122,7 @@ class ScheduleRepository(abc.ABC):
         (community-checked) server before listing; this is keyed by
         ``server_id`` only. Names are unique per server, so the order is total.
 
-        A row that fails domain validation is logged and omitted (issue #2712)
+        A row that fails domain validation is logged and omitted
         rather than failing the whole listing — one corrupt row must not 500 the
         page an operator is told to go fix it on. Unlike the runner's polls this
         is a pure read: it never quarantines.
@@ -133,7 +134,7 @@ class ScheduleRepository(abc.ABC):
     ) -> set[ServerId]:
         """Return the subset of ``server_ids`` with an enabled ``backup`` schedule.
 
-        One query for any number of servers (issue #4167), so the servers list
+        One query for any number of servers, so the servers list
         stays a fixed number of queries. A row that fails domain validation
         counts as it is stored: the runner fires it until it quarantines it.
         """
@@ -156,7 +157,7 @@ class ScheduleRepository(abc.ABC):
         next_run_at: dt.datetime,
         last_run_at: dt.datetime | None,
     ) -> None:
-        """Persist only the runner's bookkeeping columns (issue #1838).
+        """Persist only the runner's bookkeeping columns.
 
         A staged UPDATE of ``next_run_at`` / ``last_run_at`` guarded ``WHERE
         enabled AND next_run_at = fired_occurrence``: the runner works on a row
@@ -185,7 +186,7 @@ class ScheduleRunRepository(abc.ABC):
 
         A run already recorded under ``run.id`` is left as it is: the runner
         records a run again when its earlier record raised, which a COMMIT
-        that applied but was answered as failed does too (issue #4141).
+        that applied but was answered as failed does too.
         """
 
     @abc.abstractmethod
@@ -193,7 +194,7 @@ class ScheduleRunRepository(abc.ABC):
         """Return a schedule's runs newest-first (by ``started_at``, id tie-break).
 
         Backed by the ``(schedule_id, started_at)`` index; the history cap
-        (50 per schedule, epic #649) is the runner's pruning concern, not a
+        (50 per schedule) is the runner's pruning concern, not a
         query limit here.
         """
 
@@ -201,7 +202,7 @@ class ScheduleRunRepository(abc.ABC):
     async def prune_for_schedule(self, schedule_id: ScheduleId, *, keep: int) -> None:
         """Delete all but the newest ``keep`` runs of ``schedule_id``.
 
-        The runner's history cap (issue #1838): run after each insert so a
+        The runner's history cap: run after each insert so a
         schedule's run history stays bounded. Newest is by ``started_at`` (id
         tie-break), matching :meth:`list_for_schedule`. A no-op when the schedule
         has at most ``keep`` runs.

@@ -68,6 +68,9 @@ issues to label. An agent never labels an issue the owner did not name.
   `feature/issue-{N}-{slug}` for everything else. One issue per branch.
 - If no issue exists, omit the `issue-{N}-` segment: `fix/{slug}`,
   `chore/{slug}`, `test/{slug}` or `feature/{slug}`.
+- `hotfix/vX.Y.Z` is not a work branch: it is the base that a hotfix's pull
+  request merges into, in place of `main` ([`RELEASING.md`](RELEASING.md)
+  Section 5). The work branch takes a name above.
 
 Development is **worktree-based**: the root checkout stays on `main`, and each
 branch lives in its own worktree
@@ -98,6 +101,10 @@ This points `core.hooksPath` at the checked-in `.githooks/`:
 - **post-checkout** keeps the root checkout on `main` (the worktree model,
   Section 3). It stays silent in worktrees; overrides and edge cases are in
   [`AGENTS.md`](AGENTS.md).
+- **pre-rebase** refuses a rebase in the root checkout that names a branch other
+  than `main`, and tells post-checkout that any other rebase there is starting,
+  so that it leaves the rebase alone. The override and the exception are in
+  [`AGENTS.md`](AGENTS.md).
 
 A fresh worktree also needs its dependencies installed once — each worktree
 keeps its own `webui/node_modules` and `api/.venv`, so a newly created one
@@ -119,9 +126,12 @@ runs `npm ci` (webui) and `uv sync` (api).
 
 ## 5. Pull requests
 
-- **Title**: short imperative ("Fix Y", not "Fixed Y" or "Y fix").
+- **Title**: short imperative ("Fix Y", not "Fixed Y" or "Y fix"), with no
+  trailing period and no conventional-commit prefix such as `fix:` or
+  `feat(api):`.
 - **Body**: include `Resolves #N` (or `Fixes` / `Refs`) on its own line when a
-  related issue exists; omit it when there is none. Then, in at most 40 lines:
+  related issue exists; omit it when there is none. Then, in at most 40 lines,
+  counted from the first `##` heading to the end of the body:
   - `## Why` — the goal, in a sentence or two.
   - `## What changed`.
   - `## Done when` — the checks that define done, each one able to pass or
@@ -175,6 +185,24 @@ runs `npm ci` (webui) and `uv sync` (api).
   re-runs on the next push. The rebase-time renumber is the discipline that
   prevents the collision.
 - PR descriptions and issues are written in English.
+- The `pr-policy` workflow (`.github/workflows/pr-policy.yml`, with the rules
+  in `scripts/check_pr_policy.py`) checks the rules a machine can decide. It
+  runs whenever a pull request is opened, edited, pushed to, reopened or
+  relabelled:
+
+  | Rule | On a bot's pull request |
+  |---|---|
+  | Exactly one category label. `security`, `upgrade-note` and other labels do not count | checked |
+  | The `upgrade-note` label if and only if a `## Upgrade note` section | checked |
+  | A title with no trailing period and no conventional-commit prefix | not checked |
+  | The `## Why`, `## What changed`, `## Done when` and `## Verification` sections, and the 40-line limit | not checked |
+  | No comment or docstring on an added line cites this repository (Section 9). In shell, YAML, TOML, a Dockerfile or the Makefile, a `#` after whitespace counts as a comment even inside a heredoc, a YAML literal or folded block or a TOML multi-line string | checked |
+
+  A bot's pull request is one GitHub marks as opened by a bot, such as
+  Dependabot's and the lock refresh's. The bot generates its title and body:
+  Dependabot's titles carry the `chore(deps):` prefix
+  ([`DEPENDENCIES.md`](DEPENDENCIES.md) Section 6). The other rules of this
+  section are for the author and the reviewer.
 
 ## 6. Review
 
@@ -248,7 +276,8 @@ never in passing ([`../../AGENTS.md`](../../AGENTS.md) Section 5.2).
   workarounds with their trigger, an upstream issue or advisory included.
 - **Fix** a claim the code no longer bears out. Check every rewritten sentence
   against the code. A change made to clean up comments lists each correction
-  in its pull request body.
+  in its pull request body or, when the list would take the body past the
+  limit of Section 5, in a comment on the pull request that the body links to.
 - **Never change**, under this rule, tool directives (`noqa`, `type: ignore`,
   `pragma`, `//go:`, `nolint`, `biome-ignore`, `@ts-expect-error`,
   `@vitest-environment`, `/// <reference`, `shellcheck`, `# syntax=`,
@@ -258,3 +287,12 @@ never in passing ([`../../AGENTS.md`](../../AGENTS.md) Section 5.2).
   (`scripts/check_image_pins.py`, [`DEPENDENCIES.md`](DEPENDENCIES.md)
   Section 6). They change only with the code or the pin they belong to. The
   rest of such a comment follows this rule.
+
+The `pr-policy` workflow (Section 5) fails a pull request when a comment or
+docstring on a line it adds cites a `#N` or links to an issue or pull request
+of this repository. An edited line counts as added, but a number that a
+comment on a line the same diff removes already cites passes, in any file. So
+re-wording or moving a comment that cites an issue does not force its cleanup
+in passing ([`../../AGENTS.md`](../../AGENTS.md) Section 5.2); the comment
+cleanup in #5151 removes those citations. A bare `#N` reads as this
+repository's, so an upstream issue is cited as `owner/repo#N` or by its URL.

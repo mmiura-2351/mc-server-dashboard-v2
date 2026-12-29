@@ -4,7 +4,7 @@ Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
 skipped otherwise (TESTING.md Section 5). Asserts the ``game_session`` table is
 created with the documented shape (RELAY.md Section 14) and dropped on downgrade,
 and that ``session:read`` is appended to preset Owner roles only (mirroring the
-0008 backfill round-trip), idempotently and reversibly (issue #957).
+0008 backfill round-trip), idempotently and reversibly.
 """
 
 from __future__ import annotations
@@ -126,7 +126,6 @@ async def test_upgrade_creates_table_and_backfills_session_read() -> None:
         async with engine.connect() as conn:
             assert (await _perms(conn, ids["owner"])).count("session:read") == 1
 
-        # Downgrade drops the table and strips the code.
         await downgrade_to("0016_relay_ingress", _DB_URL)
         async with engine.connect() as conn:
             assert not await _table_exists(conn, "game_session")
@@ -138,8 +137,7 @@ async def test_upgrade_creates_table_and_backfills_session_read() -> None:
 
 
 async def test_0034_adds_and_drops_source_column() -> None:
-    # The 0034 migration adds a nullable game_session.source column and drops it
-    # on downgrade (issue #1912).
+    # The nullable game_session.source column.
     assert _DB_URL is not None
     await downgrade_base(_DB_URL)
     await upgrade_to("0033_server_plugin_source_geyser", _DB_URL)

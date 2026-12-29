@@ -1,15 +1,14 @@
-"""Forge catalog adapter: the Forge Maven + promotions feed (FR-VER-1/2, #307).
+"""Forge catalog adapter: the Forge Maven + promotions feed (FR-VER-1/2).
 
 Resolution walks two upstream documents through the injected document fetcher (so
-the retry + cache wrapper and the offline-fixture tests compose over it). The
-shapes were verified empirically with curl (issue #307):
+the retry + cache wrapper and the offline-fixture tests compose over it):
 
 1. ``maven.minecraftforge.net/.../forge/maven-metadata.xml`` lists every
    published ``<mcversion>-<forgeversion>`` pair under ``<versioning><versions>``
    (not globally sorted). ``list_versions`` projects these to the *distinct* MC
    versions, newest-first (consistent with the sibling catalogs), from 1.5.2 on,
    the first with an installer, and without ``1.7.10_pre4``, which has no
-   promoted build (issue #4747).
+   promoted build.
 2. ``files.minecraftforge.net/.../forge/promotions_slim.json`` marks the
    ``<mc>-recommended`` / ``<mc>-latest`` build per MC version; the value is the
    *forge-version* segment only (e.g. ``"58.1.0"``). ``resolve`` picks the
@@ -17,14 +16,14 @@ shapes were verified empirically with curl (issue #307):
    recommended promotion, and takes the build's full version as the metadata
    spells it: ``<mc>-<value>``, or with a suffix for a few old builds
    (``1.7.10-10.13.4.1614-1.7.10``, ``1.7.2-10.12.2.1161-mc172``,
-   ``1.10-12.18.0.2000-1.10.0``; issue #4870).
+   ``1.10-12.18.0.2000-1.10.0``).
 
 The resolved :class:`JarSource` points at the **installer** JAR
 (``.../forge/<v>/forge-<v>-installer.jar``); the worker runs the supervised
-``--installServer`` step on first start (the ``LAUNCH_MODE_FORGE_ARGSFILE`` path,
-issue #305/#306). Forge publishes a sibling ``.sha1`` for the installer (body: a
-bare lowercase-hex SHA-1), so the download is verified through the existing
-hash-verification seam (SHA-1, like vanilla).
+``--installServer`` step on first start (the ``LAUNCH_MODE_FORGE_ARGSFILE`` path).
+Forge publishes a sibling ``.sha1`` for the installer (body: a bare lowercase-hex
+SHA-1), so the download is verified through the existing hash-verification seam
+(SHA-1, like vanilla).
 """
 
 from __future__ import annotations
@@ -55,7 +54,7 @@ _PROMOTIONS_URL = (
     "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json"
 )
 # Forge publishes no installer before MC 1.5.2 and promotes no build of
-# ``1.7.10_pre4``, so no start can provision those versions (issue #4747).
+# ``1.7.10_pre4``, so no start can provision those versions.
 _FIRST_INSTALLER_MC = (1, 5, 2)
 _UNPROMOTED_MC = frozenset({"1.7.10_pre4"})
 
@@ -82,7 +81,7 @@ class ForgeCatalog(VersionCatalog):
                 _METADATA_URL, validate=_listed_mc_versions
             )
         except FetchNotFoundError as exc:
-            # The listing itself is missing: the source is unusable (#4316).
+            # The listing itself is missing: the source is unusable.
             raise CatalogUnavailableError(str(exc)) from exc
         return [
             VersionRef(server_type=ServerType.FORGE, version=mc)
@@ -99,7 +98,7 @@ class ForgeCatalog(VersionCatalog):
                 raise UnknownVersionError(f"forge {version}")
             promotions = await self.fetcher.get_json(_PROMOTIONS_URL, validate=_promos)
         except FetchNotFoundError as exc:
-            # A listing itself is missing: the source is unusable (#4378).
+            # A listing itself is missing: the source is unusable.
             raise CatalogUnavailableError(str(exc)) from exc
         forge_version = _promoted_build(promotions, version)
         if forge_version is None:
@@ -110,8 +109,8 @@ class ForgeCatalog(VersionCatalog):
                 await self.fetcher.get_text(_installer_sha1_url(full_version))
             ).strip()
         except FetchNotFoundError as exc:
-            # Only a 404 says the build has no installer (issue #1941); any other
-            # failure propagates as unavailable (issue #2147).
+            # Only a 404 says the build has no installer; any other
+            # failure propagates as unavailable.
             raise UnknownVersionError(f"forge {version}") from exc
         return JarSource(
             server_type=ServerType.FORGE,
@@ -131,9 +130,9 @@ def _require_forge(server_type: ServerType) -> None:
 def _distinct_mc_versions(metadata: str) -> list[str]:
     """MC versions present in the metadata, distinct and newest-first.
 
-    The metadata lists ``<mcversion>-<forgeversion>`` entries in publish order
-    (not globally sorted), so the projected MC versions are sorted newest-first to
-    match the sibling catalogs' ordering.
+    The metadata's ``<mcversion>-<forgeversion>`` entries are not globally sorted, so
+    the projected MC versions are sorted newest-first to match the sibling catalogs'
+    ordering.
     """
 
     mcs: list[str] = []
@@ -152,9 +151,9 @@ def _listed_mc_versions(metadata: str) -> list[str]:
     """The MC versions the listing offers, newest-first, which are never none.
 
     From 1.5.2 on, the first with an installer, and without ``1.7.10_pre4``,
-    which has no promoted build (issue #4747). No source ever lists nothing:
+    which has no promoted build. No source ever lists nothing:
     metadata with no such version, empty or with every entry filtered out, is
-    refused, so it keeps the cache (#4392, #4887).
+    refused, so it keeps the cache.
     """
 
     mcs = [
@@ -182,7 +181,7 @@ def _versions(metadata: str) -> list[str]:
 def _mc_sort_key(mc: str) -> tuple[int, ...]:
     """Sort key for an MC version string by numeric dot-segments.
 
-    A non-numeric segment sorts as 0 so a malformed entry never crashes the sort.
+    A non-numeric segment sorts as 0, so ``1.7.10_pre4`` does not fail the sort.
     """
 
     parts: list[int] = []
@@ -208,7 +207,7 @@ def _published_name(metadata: str, mc: str, build: str) -> str:
     """The full version of ``mc``'s promoted ``build`` as the metadata spells it.
 
     Most builds are listed as ``<mc>-<build>``; a few old ones carry a suffix that
-    only the metadata knows (issue #4870). A build the metadata does not list, such
+    only the metadata knows. A build the metadata does not list, such
     as a cached copy older than the promotion, keeps the plain name.
     """
 
@@ -222,7 +221,7 @@ def _published_name(metadata: str, mc: str, build: str) -> str:
 def _promos(promotions: object) -> dict[str, object]:
     """The promotions feed's ``promos`` map, which is never empty.
 
-    No source ever promotes nothing: refuse it, so it keeps the cache (#4392). A
+    No source ever promotes nothing: refuse it, so it keeps the cache. A
     map with no promotion for the asked MC version is valid: that version has no
     promoted build.
     """

@@ -1,12 +1,12 @@
-"""Adapter tests for the fleet ``AssignedServerStopper`` -> servers binding (#2578).
+"""Adapter tests for the fleet ``AssignedServerStopper`` -> servers binding.
 
 The drain flow needs the servers a Worker holds marked ``desired=stopped``, which
 is a servers-context procedure. The fleet context declares the ``AssignedServerStopper``
-Port and this adapter — bound only in the wiring — fulfils it against the servers
+Port and this adapter fulfils it against the servers
 ``StopServersAssignedToWorker`` use case, so nothing in ``fleet.domain`` or
 ``fleet.application`` imports the servers context. The bridge the adapter owns is
 the identifier translation: the two contexts each have their own ``WorkerId``, and
-the servers side persists it as a UUID (#93).
+the servers side persists it as a UUID.
 """
 
 from __future__ import annotations

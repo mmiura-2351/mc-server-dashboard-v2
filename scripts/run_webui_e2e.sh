@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Orchestrate the webui Playwright E2E run locally (issue #491).
+# Orchestrate the webui Playwright E2E run locally.
 #
 # Brings up the real stack the suite needs and runs Playwright against it:
 #   1. a Postgres (a throwaway Docker container, unless MCD_E2E_REUSE_DB points
@@ -8,7 +8,7 @@
 #      (no worker in CI — servers park unassigned/stopped, which the suite
 #      asserts),
 #   3. the bootstrap platform admin (register the first user over HTTP; the API
-#      auto-grants platform admin to the first user, issue #909 — no DB step),
+#      auto-grants platform admin to the first user — no DB step),
 #   4. `playwright test`, which itself starts the Vite dev server.
 #
 # Everything it starts, it stops on exit. CI runs this same script as its one
@@ -25,8 +25,8 @@ cd "$REPO_ROOT"
 # would otherwise collide across them: the API port, the throwaway Postgres
 # container's name, and its published port. Derive each default from this
 # worktree's absolute path (sha256 -> an in-band port / a short, unique name
-# suffix) so two concurrent worktrees never share one, mirroring the
-# per-worktree UI port in webui/playwright.config.ts (#1861, #1890). The bands
+# suffix) so two concurrent worktrees rarely share one, mirroring the
+# per-worktree UI port in webui/playwright.config.ts. The bands
 # are disjoint from each other, from the UI's 20000-29999, and from the Linux
 # ephemeral range (32768+): the API sits in 15000-19999 (the "18000" API region
 # reserved for manual runs), Postgres in 10000-14999. The MCD_E2E_* overrides
@@ -39,8 +39,8 @@ API_URL="http://127.0.0.1:${API_PORT}"
 # Fail fast if the API port is already taken (another process, or the rare
 # second worktree that hashes to the same port): otherwise our uvicorn fails to
 # bind while the readiness probe later latches onto whatever FOREIGN API is
-# already listening there (observed against the live deployment on :8000) and
-# reports a false ready. Set MCD_E2E_API_PORT to override the derived default.
+# already listening there and reports a false ready. Set MCD_E2E_API_PORT to
+# override the derived default.
 if (exec 3<>"/dev/tcp/127.0.0.1/${API_PORT}") 2>/dev/null; then
   echo "API port $API_PORT is already in use; set MCD_E2E_API_PORT to a free port" >&2
   exit 1
@@ -63,8 +63,10 @@ cleanup() {
   if [ -n "$uvicorn_pid" ]; then
     kill -- "-$uvicorn_pid" 2>/dev/null || kill "$uvicorn_pid" 2>/dev/null || true
   fi
+  # The postgres image declares a VOLUME, so the container holds an anonymous
+  # volume with the whole cluster; -v removes it with the container.
   if [ -n "$started_pg" ]; then
-    docker rm -f "$PG_CONTAINER" >/dev/null 2>&1 || true
+    docker rm -fv "$PG_CONTAINER" >/dev/null 2>&1 || true
   fi
   rm -rf "$FS_ROOT"
 }
@@ -80,15 +82,17 @@ else
     exit 1
   fi
   echo "==> starting Postgres ($PG_CONTAINER on :$PG_PORT)"
-  docker rm -f "$PG_CONTAINER" >/dev/null 2>&1 || true
+  docker rm -fv "$PG_CONTAINER" >/dev/null 2>&1 || true
+  # Set before `docker run`: a container that fails to start, such as on a
+  # taken port, is still created, and its volume with it.
+  started_pg=1
   # The durability settings are off because this cluster is thrown away with
   # the run, and with them on every COMMIT waits for a WAL fsync that queues
-  # behind the host's other writers (#3257). Never for data that matters.
+  # behind the host's other writers. Never for data that matters.
   docker run -d --name "$PG_CONTAINER" \
     -e POSTGRES_USER=mcsd -e POSTGRES_PASSWORD=mcsd -e POSTGRES_DB=mcsd_e2e \
     -p "${PG_PORT}:5432" "$PG_IMAGE" \
     -c synchronous_commit=off -c fsync=off -c full_page_writes=off >/dev/null
-  started_pg=1
   DB_URL="postgresql+asyncpg://mcsd:mcsd@127.0.0.1:${PG_PORT}/mcsd_e2e"
   echo "==> waiting for Postgres"
   # Probe the host-published port (not just pg_isready inside the container):
@@ -112,7 +116,7 @@ export MCD_API_STORAGE__BACKEND="fs"
 export MCD_API_STORAGE__FS__ROOT="$FS_ROOT"
 export MCD_API_LOG__FORMAT="text"
 # The suite registers several users from one host (the runner's IP), which the
-# per-IP open-registration cap (default 5/hour, #362) would throttle. Disable
+# per-IP open-registration cap (default 5/hour) would throttle. Disable
 # just that cap for the E2E API — the flows are deliberate, not a flood.
 export MCD_API_AUTH__REGISTRATION__IP_LIMIT_ENABLED="false"
 
@@ -140,17 +144,17 @@ ready=
 for _ in $(seq 1 60); do
   # Fail fast if our uvicorn died (e.g. the port was already bound): otherwise
   # the probe below can latch onto a DIFFERENT API already listening on the port
-  # and report a false ready (observed against the live deployment on :8000).
+  # and report a false ready.
   if ! kill -0 "$uvicorn_pid" 2>/dev/null; then
     echo "uvicorn exited before becoming ready (port $API_PORT already in use?); log:" >&2
     cat "$UVICORN_LOG" >&2
     exit 1
   fi
-  # Captured, then matched. Piping into `grep -q` lets it exit at the match with
-  # `curl` still writing, and pipefail reads the resulting SIGPIPE as "not
-  # ready" -- mechanism in scripts/test_shell_pipefail.sh (#2465). The
-  # `|| health=""` keeps a pre-ready `curl -fsS` failure non-fatal under
-  # `set -e`, which the pipeline did for free; an empty body matches nothing.
+  # Captured, then matched. Piping into `grep -q` would let it exit at the match
+  # with `curl` still writing, and pipefail would read the resulting SIGPIPE as
+  # "not ready" (scripts/test_shell_pipefail.sh). The `|| health=""` keeps a
+  # pre-ready `curl -fsS` failure non-fatal under `set -e`; an empty body matches
+  # nothing.
   health="$(curl -fsS "$API_URL/api/healthz" 2>/dev/null)" || health=""
   if grep -q '"ok":true' <<< "$health"; then
     ready=1
@@ -167,7 +171,7 @@ fi
 echo "==> bootstrapping the platform admin"
 export MCD_E2E_API_URL="$API_URL"
 # The first user registered on the fresh DB is auto-granted platform admin by the
-# API (issue #909) — no out-of-band DB step. seed-admin.mjs registers it and
+# API — no out-of-band DB step. seed-admin.mjs registers it and
 # asserts the auto-grant fired (the fresh-deployment bootstrap e2e coverage).
 node webui/e2e/seed-admin.mjs
 

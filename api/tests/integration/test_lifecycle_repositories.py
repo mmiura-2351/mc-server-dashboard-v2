@@ -1,11 +1,11 @@
 """Integration tests for the lifecycle repository writes + the state sink (PostgreSQL).
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service); skipped
-otherwise (TESTING.md Section 5). Exercises against the real schema the
-DB-backed paths the control-plane lifecycle relies on: persisting desired state +
-assignment, caching observed state, marking a worker's servers unknown on
-disconnect, and the running-server tally that rebuilds a reconnected worker's
-load (epic #7 obligation), driven through the :class:`ServersServerStateSink`.
+otherwise (TESTING.md Section 5). Exercises against the real schema the DB-backed paths
+the control-plane lifecycle relies on: persisting desired state + assignment, caching
+observed state, marking a worker's servers unknown on disconnect, and the running-server
+tally that rebuilds a reconnected worker's load, driven through the
+:class:`ServersServerStateSink`.
 """
 
 from __future__ import annotations
@@ -161,8 +161,8 @@ async def test_record_observed_state_unassign_clears_assignment(
     engine: AsyncEngine,
 ) -> None:
     # A confirmed stop records observed=stopped and clears the assignment in one
-    # write, so a later start can re-place under the unassigned-only CAS (issue #206).
-    # The row is a stopped intent still assigned: a release needs one (issue #3766).
+    # write, so a later start can re-place under the unassigned-only CAS.
+    # The row is a stopped intent still assigned: a release needs one.
     community_id = await _seed_community(engine)
     server_id = await _create_server(engine, community_id, "survival")
     worker = uuid.uuid4()
@@ -196,7 +196,7 @@ async def test_record_observed_state_unassign_clears_assignment(
 
 
 async def test_record_observed_state_drops_stale_write(engine: AsyncEngine) -> None:
-    # Monotonic guard (issue #216): a write stamped older than the row's current
+    # The monotonic guard: a write stamped older than the row's current
     # observed_at is a no-op, so a stale convergence write cannot clobber a fresher
     # StatusChange that already landed.
     community_id = await _seed_community(engine)
@@ -223,7 +223,6 @@ async def test_record_observed_state_drops_stale_write(engine: AsyncEngine) -> N
 
 
 async def test_record_observed_state_applies_fresh_write(engine: AsyncEngine) -> None:
-    # A write stamped newer than the row's current observed_at wins.
     community_id = await _seed_community(engine)
     server_id = await _create_server(engine, community_id, "survival")
     factory = create_session_factory(engine)
@@ -248,10 +247,9 @@ async def test_record_observed_state_applies_fresh_write(engine: AsyncEngine) ->
 
 
 async def test_record_observed_state_returns_applied_flag(engine: AsyncEngine) -> None:
-    # Honesty fix (issue #292): the method reports whether the write actually landed
-    # (rowcount == 1) so a convergence caller can mutate its returned entity only
-    # when the #216 guard accepted the write. A same-instant (equal-stamped) write is
-    # dropped and must report applied=False.
+    # The method reports whether the write landed (rowcount == 1), so a convergence
+    # caller can mutate its returned entity only when the monotonic guard accepted the
+    # write. A same-instant (equal-stamped) write is dropped.
     community_id = await _seed_community(engine)
     server_id = await _create_server(engine, community_id, "survival")
     factory = create_session_factory(engine)
@@ -261,7 +259,6 @@ async def test_record_observed_state_returns_applied_flag(engine: AsyncEngine) -
             server_id, observed_state=ObservedState.RUNNING, observed_at=_NOW
         )
         await uow.commit()
-    # First write on a NULL observed_at lands.
     assert first is True
 
     async with ServersUnitOfWork(factory, InProcessRealTimeEvents()) as uow:
@@ -269,7 +266,6 @@ async def test_record_observed_state_returns_applied_flag(engine: AsyncEngine) -
             server_id, observed_state=ObservedState.STOPPED, observed_at=_NOW
         )
         await uow.commit()
-    # Equal stamp -> the guard drops it (same-instant duplicate).
     assert same_instant is False
 
     async with ServersUnitOfWork(factory, InProcessRealTimeEvents()) as uow:
@@ -277,7 +273,6 @@ async def test_record_observed_state_returns_applied_flag(engine: AsyncEngine) -
             server_id, observed_state=ObservedState.STOPPED, observed_at=_NEWER
         )
         await uow.commit()
-    # A strictly fresher stamp lands.
     assert fresher is True
 
 
@@ -311,9 +306,9 @@ async def test_record_observed_state_accepts_first_write_on_null_observed_at(
 async def test_record_observed_state_drops_stale_unassign_in_same_statement(
     engine: AsyncEngine,
 ) -> None:
-    # The guard and the #220 unassign share one UPDATE: when the write is stale its
+    # The guard and the unassign share one UPDATE: when the write is stale its
     # unassign decision is stale too, so dropping the row keeps the assignment. The
-    # row is a stopped intent, so only the guard can drop the write (issue #3766).
+    # row is a stopped intent, so only the guard can drop the write.
     community_id = await _seed_community(engine)
     server_id = await _create_server(engine, community_id, "survival")
     worker = uuid.uuid4()
@@ -334,8 +329,6 @@ async def test_record_observed_state_drops_stale_unassign_in_same_statement(
         )
         await uow.commit()
 
-    # A stale stop-convergence write would unassign — but it is older, so the whole
-    # statement is a no-op and the assignment survives.
     async with ServersUnitOfWork(factory, InProcessRealTimeEvents()) as uow:
         await uow.servers.record_observed_state(
             server_id,
@@ -355,11 +348,11 @@ async def test_record_observed_state_drops_stale_unassign_in_same_statement(
 async def test_record_observed_state_drops_write_from_lost_expected_worker(
     engine: AsyncEngine,
 ) -> None:
-    # Ownership condition in the guarded UPDATE (issue #1708): when the caller
-    # asserts the reporting worker via expected_worker, a row that is no longer
-    # assigned to that worker matches no row — even a FRESHER-stamped write from
-    # the stale worker is dropped, closing the read-then-write race the sink's
-    # snapshot ownership check alone leaves open.
+    # The ownership condition in the guarded UPDATE: when the caller asserts the
+    # reporting worker via expected_worker, a row that is no longer assigned to that
+    # worker matches no row. Even a FRESHER-stamped write from the stale worker is
+    # dropped, closing the read-then-write race the sink's snapshot ownership check
+    # alone leaves open.
     community_id = await _seed_community(engine)
     server_id = await _create_server(engine, community_id, "survival")
     current_owner = uuid.uuid4()
@@ -380,7 +373,6 @@ async def test_record_observed_state_drops_write_from_lost_expected_worker(
         )
         await uow.commit()
 
-    # Fresher stamp, but the asserted worker no longer owns the row: dropped.
     async with ServersUnitOfWork(factory, InProcessRealTimeEvents()) as uow:
         applied = await uow.servers.record_observed_state(
             server_id,
@@ -418,9 +410,9 @@ async def test_record_observed_state_drops_write_from_lost_expected_worker(
 async def test_record_observed_state_drops_expected_worker_write_on_unassigned_row(
     engine: AsyncEngine,
 ) -> None:
-    # An asserted worker never matches an UNASSIGNED row (issue #1708): a stale
-    # worker's report arriving after a stop-unassign released the row is dropped,
-    # mirroring the sink's policy that only the assigned worker may write.
+    # An asserted worker never matches an UNASSIGNED row: a stale worker's report
+    # arriving after a stop-unassign released the row is dropped, mirroring the sink's
+    # policy that only the assigned worker may write.
     community_id = await _seed_community(engine)
     server_id = await _create_server(engine, community_id, "survival")
     factory = create_session_factory(engine)
@@ -445,8 +437,8 @@ async def test_record_observed_state_drops_expected_worker_write_on_unassigned_r
 async def test_reset_unverifiable_overrides_fresher_observed_at(
     engine: AsyncEngine,
 ) -> None:
-    # The startup reset is bulk cache-invalidation: it always wins regardless of
-    # the row's observed_at (issue #216 ruling).
+    # The startup reset is bulk cache-invalidation: it wins regardless of
+    # the row's observed_at.
     community_id = await _seed_community(engine)
     server_id = await _create_server(engine, community_id, "survival")
     worker = uuid.uuid4()
@@ -579,7 +571,6 @@ async def test_sink_drops_status_from_non_owning_worker(engine: AsyncEngine) -> 
     sink = ServersServerStateSink(
         factory, clock=FakeClock(_NOW), real_time_events=InProcessRealTimeEvents()
     )
-    # A report from a worker that does not own the server is dropped, not applied.
     await sink.record_observed_state(
         server_id=str(server_id.value),
         worker_id=str(intruder),
@@ -590,18 +581,17 @@ async def test_sink_drops_status_from_non_owning_worker(engine: AsyncEngine) -> 
     async with ServersUnitOfWork(factory, InProcessRealTimeEvents()) as uow:
         loaded = await uow.servers.get_by_id(server_id)
     assert loaded is not None
-    # Observed state is unchanged from its created default (the write was dropped).
+    # The created default.
     assert loaded.observed_state is ObservedState.STOPPED
 
 
 async def test_sink_stops_a_live_instance_of_an_unassigned_stopped_server(
     engine: AsyncEngine,
 ) -> None:
-    # Issue #3740: a Worker reports a live instance of a desired=stopped server
-    # assigned to no Worker. The report is dropped, and nothing else would stop
-    # that instance, so the sink sends that Worker one stop and leaves the row
-    # unassigned. The Worker's next report, while the stop is in flight, sends
-    # no second stop.
+    # A Worker reports a live instance of a desired=stopped server assigned to no
+    # Worker. The report is dropped, and nothing else would stop that instance, so the
+    # sink sends that Worker one stop and leaves the row unassigned. The Worker's next
+    # report, while the stop is in flight, sends no second stop.
     community_id = await _seed_community(engine)
     server_id = await _create_server(engine, community_id, "survival")
     worker = uuid.uuid4()
@@ -657,10 +647,10 @@ async def test_sink_stops_a_live_instance_of_an_unassigned_stopped_server(
 async def test_sink_stops_a_live_instance_of_a_deleted_server(
     engine: AsyncEngine,
 ) -> None:
-    # Issue #4802: a Worker that was away while its server was stopped and
-    # deleted comes back and reports the instance live. The server has no row,
-    # so nothing else would stop that instance: the sink sends that Worker the
-    # stop it sends for an unassigned stopped server's instance (#3740).
+    # A Worker that was away while its server was stopped and deleted comes back and
+    # reports the instance live. The server has no row, so nothing else would stop that
+    # instance: the sink sends that Worker the stop it sends for an unassigned stopped
+    # server's instance.
     server_id = uuid.uuid4()
     worker = uuid.uuid4()
     fleet_worker = FleetWorkerId(str(worker))
@@ -699,13 +689,12 @@ async def test_sink_stops_a_live_instance_of_a_deleted_server(
 async def test_sink_drops_stale_worker_report_racing_a_reassignment(
     engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Regression for issue #1708: the sink's ownership check is read-then-write,
-    # so a stop-unassign + re-place to worker B can commit BETWEEN the sink's
-    # snapshot read (which still sees worker A as owner) and its guarded UPDATE.
-    # Worker A's stale report is stamped clock.now() — freshest — so the #216
-    # monotonic guard alone cannot drop it; the UPDATE's own ownership condition
-    # must. The race is simulated by interposing on the sink's snapshot read and
-    # committing the reassignment before the read returns.
+    # The sink's ownership check is read-then-write, so a stop-unassign + re-place to
+    # worker B can commit BETWEEN the sink's snapshot read (which still sees worker A as
+    # owner) and its guarded UPDATE. Worker A's stale report is stamped clock.now(),
+    # the freshest, so the monotonic guard alone cannot drop it; the UPDATE's own
+    # ownership condition must. The race is simulated by interposing on the sink's
+    # snapshot read and committing the reassignment before the read returns.
     community_id = await _seed_community(engine)
     server_id = await _create_server(engine, community_id, "survival")
     worker_a = uuid.uuid4()
@@ -729,11 +718,9 @@ async def test_sink_drops_stale_worker_report_racing_a_reassignment(
     async def get_by_id_then_reassign(
         self: SqlAlchemyServerRepository, sid: ServerId
     ) -> object:
-        # First call only (the sink's snapshot read): return the snapshot that
-        # still names worker A as owner, but first commit — in a separate
-        # session — the full stop-unassign + re-place-to-B sequence, all stamped
-        # OLDER than the sink's clock so only the ownership condition can drop
-        # the sink's write.
+        # On the sink's snapshot read, the first call, commit the full stop-unassign +
+        # re-place-to-B sequence in a separate session, all stamped OLDER than the
+        # sink's clock so only the ownership condition can drop the sink's write.
         nonlocal raced
         snapshot = await real_get_by_id(self, sid)
         if raced:
@@ -772,7 +759,6 @@ async def test_sink_drops_stale_worker_report_racing_a_reassignment(
     sink = ServersServerStateSink(
         factory, clock=FakeClock(_NOW), real_time_events=InProcessRealTimeEvents()
     )
-    # Stale worker A reports a state B's server is not in; it must not land.
     await sink.record_observed_state(
         server_id=str(server_id.value),
         worker_id=str(worker_a),
@@ -791,14 +777,13 @@ async def test_sink_drops_stale_worker_report_racing_a_reassignment(
 async def test_sink_keeps_assignment_when_owning_worker_reports_stopped_under_stopped(
     engine: AsyncEngine,
 ) -> None:
-    # Issue #847: the sink must NOT unassign on a stopped report, even under
-    # desired=stopped. The old #217 sink-unassign raced the final-snapshot window —
-    # the still-owning worker's terminal StatusChange(stopped) released the
-    # assignment milliseconds into a snapshot that can last minutes, reopening the
-    # stop->re-place generation race. The stop flow now owns the unassign end-to-end
-    # (it clears the assignment only AFTER the final snapshot settles), and the
-    # reconciler's stale-stop arm recovers a row wedged at (stopped, stopped,
-    # assigned) by a crash/timeout. So the sink only caches the observed state.
+    # The sink must NOT unassign on a stopped report, even under desired=stopped: the
+    # still-owning worker's terminal StatusChange(stopped) can arrive milliseconds into
+    # a final snapshot that can last minutes, and releasing the assignment then would
+    # let a start place the server again before that snapshot publishes. The stop flow
+    # owns the unassign (it clears the assignment only AFTER the final snapshot
+    # settles), and the reconciler's stale-stop arm recovers a row wedged at (stopped,
+    # stopped, assigned) by a crash/timeout.
     community_id = await _seed_community(engine)
     server_id = await _create_server(engine, community_id, "survival")
     worker = uuid.uuid4()
@@ -837,7 +822,7 @@ async def test_sink_keeps_assignment_when_owning_worker_reports_stopped_under_ru
     engine: AsyncEngine,
 ) -> None:
     # A stopped report while desired=running is a divergence the reconciler owns;
-    # the sink must not unassign (that would break stickiness, issue #206).
+    # unassigning would break stickiness.
     community_id = await _seed_community(engine)
     server_id = await _create_server(engine, community_id, "survival")
     worker = uuid.uuid4()
@@ -875,8 +860,6 @@ async def test_sink_keeps_assignment_when_owning_worker_reports_stopped_under_ru
 async def test_sink_keeps_assignment_for_non_stopped_reports_under_desired_stopped(
     engine: AsyncEngine, state: str
 ) -> None:
-    # The sink never unassigns from a status report (issue #847); a fortiori a
-    # running/crashed report under desired=stopped keeps the assignment.
     community_id = await _seed_community(engine)
     server_id = await _create_server(engine, community_id, "survival")
     worker = uuid.uuid4()
@@ -933,8 +916,7 @@ async def test_sink_marks_worker_servers_unknown(engine: AsyncEngine) -> None:
         loaded = await uow.servers.get_by_id(server_id)
     assert loaded is not None
     assert loaded.observed_state is ObservedState.UNKNOWN
-    # Worker disconnect keeps the assignment (stickiness invariant, issue #206):
-    # only a confirmed stop unassigns; the row stays assigned to its Worker.
+    # A Worker disconnect keeps the assignment (stickiness).
     assert loaded.assigned_worker_id == WorkerId(worker)
 
 
@@ -968,8 +950,8 @@ async def test_sink_returns_running_assignment_ids(engine: AsyncEngine) -> None:
         max_memory_limit_mb=2048,
     )
     ids = await sink.running_assignment_ids(worker_id=str(worker))
-    # id -> declared memory (#843); these servers declare no limit, so they count
-    # at the operator's max, as their placement counted them (issue #4772).
+    # id -> declared memory; these servers declare no limit, so they count
+    # at the operator's max, as their placement counted them.
     assert ids == {str(running.value): 2048}
 
 
@@ -977,7 +959,7 @@ async def test_sink_counts_a_stored_limit_above_the_operator_max_at_the_max(
     engine: AsyncEngine,
 ) -> None:
     # A limit stored before the operator lowered memory_limit.max_mb counts at the
-    # max in the reconnect tally, as its start placed it (issue #5042).
+    # max in the reconnect tally, as its start placed it.
     community_id = await _seed_community(engine)
     worker = uuid.uuid4()
     factory = create_session_factory(engine)
@@ -1054,7 +1036,6 @@ async def test_repository_list_desired_running_assigned(engine: AsyncEngine) -> 
     async with factory() as session:
         repo = SqlAlchemyServerRepository(session)
         candidates = await repo.list_desired_running_assigned()
-    # Only the desired-running, Worker-assigned server is a snapshot candidate.
     assert [s.id for s in candidates] == [running]
 
 
@@ -1082,8 +1063,7 @@ async def _assign_with_observed(
 async def test_reset_marks_non_terminal_assigned_unknown_keeping_assignment(
     engine: AsyncEngine,
 ) -> None:
-    # Each non-terminal observed state on an assigned row is invalidated to
-    # unknown with a fresh observed_at; the assignment is kept (stickiness).
+    # The assignment is kept (stickiness).
     community_id = await _seed_community(engine)
     factory = create_session_factory(engine)
     worker = uuid.uuid4()

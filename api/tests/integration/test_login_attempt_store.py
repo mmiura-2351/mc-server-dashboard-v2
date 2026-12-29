@@ -1,9 +1,9 @@
 """Integration tests for the LoginAttemptStore adapter + migration on PostgreSQL.
 
-Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
-skipped otherwise (TESTING.md Section 5). The 0003 migration creates/teardowns
-the ``login_attempt`` / ``account_lockout`` tables, so the adapter runs against
-the documented shape (SECURITY.md Section 3).
+Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service); skipped
+otherwise (TESTING.md Section 5). The real migrations create and drop the
+``login_attempt`` / ``account_lockout`` tables, so the adapter runs against the
+documented shape (SECURITY.md Section 3).
 """
 
 from __future__ import annotations
@@ -136,9 +136,8 @@ async def test_count_ip_registrations_within_window(engine: AsyncEngine) -> None
 async def test_registration_rows_isolated_from_login_failure_counts(
     engine: AsyncEngine,
 ) -> None:
-    # Registration rows share the table but must never feed the login per-IP
-    # failure count, and login failures must never feed the registration count
-    # (issue #362).
+    # Registration rows share the table but must never feed the login per-IP failure
+    # count, and login failures must never feed the registration count.
     store = _store(engine)
     await store.record_registration(ip="10.0.0.7", at=_NOW)
     await _record(store, username="alice", ip="10.0.0.7", success=False, at=_NOW)

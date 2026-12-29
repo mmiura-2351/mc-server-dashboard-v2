@@ -7,9 +7,9 @@ import (
 )
 
 // The three tests below pin the Worker-declared held generation a SnapshotTrigger
-// puts on its CommandResult (issue #2481). The API mirrors that declaration into
-// its held-working-set inventory, which gates the destructive skip-hydrate (#763)
-// and the reconciler's short held-start grace (#999) — so the declaration must be
+// puts on its CommandResult. The API mirrors that declaration into
+// its held-working-set inventory, which gates the destructive skip-hydrate
+// and the reconciler's short held-start grace — so the declaration must be
 // the same fact as the on-disk marker the Worker re-advertises at registration,
 // never a prediction of it.
 //
@@ -51,15 +51,13 @@ func TestRunningSnapshotDeclaresTheGenerationItStamped(t *testing.T) {
 	}
 }
 
-// TestStoppedSnapshotDeclaresNoHeldGeneration is the case issue #2481 exists for.
-// The stopped-id branch publishes and then removeScratch DELETES the working set
-// (#762/#841), so the Worker holds nothing afterwards. Declaring the published
-// generation here would let the API record held == store, take the short grace, and
-// start with skip_hydrate over a working set that is not there. Since issue #2499
-// handleStart refuses that start instead of booting an empty directory, so the
-// declaration would cost a refusal and a corrective hydrate rather than the
-// #696-class world rollback it once did — a floor under the mistake, not a licence
-// to make it.
+// TestStoppedSnapshotDeclaresNoHeldGeneration: the stopped-id branch publishes and
+// then removeScratch DELETES the working set, so the Worker holds nothing
+// afterwards. Declaring the published generation here would let the API record
+// held == store, take the short grace, and start with skip_hydrate over a working
+// set that is not there. handleStart refuses that start instead of booting an
+// empty directory, so the declaration would cost a refusal and a corrective
+// hydrate — a floor under the mistake, not a licence to make it.
 func TestStoppedSnapshotDeclaresNoHeldGeneration(t *testing.T) {
 	tr := &fakeTransfer{gen: 12}
 	m := newManager(t, &fakeDriver{}, nil).WithTransfer(tr)
@@ -81,13 +79,13 @@ func TestStoppedSnapshotDeclaresNoHeldGeneration(t *testing.T) {
 
 // TestRunningSnapshotDeclaresNothingWhenTheStampWasSkipped is the test that pins
 // the declaration to the MARKER WRITE rather than to the branch. A running-id
-// snapshot holds no per-id reservation (#829 item 4), so a new stream can re-place
+// snapshot holds no per-id reservation, so a new stream can re-place
 // and hydrate the server while this (old, dropped) stream is still uploading; the
-// #2284 identity guard then SKIPS the stamp and the marker keeps the hydrate's
-// older generation. The scratch dir is still "retained" in the crude sense — it is
-// right there on disk — but it is NOT the tree this snapshot published, so
-// declaring the published generation would be exactly the marker-newer-than-tree
-// error #2284 closed, re-introduced over the wire instead of on disk.
+// identity guard (recordGenerationIfUnchanged) then SKIPS the stamp and the marker
+// keeps the hydrate's older generation. The scratch dir is still "retained" in the
+// crude sense — it is right there on disk — but it is NOT the tree this snapshot
+// published, so declaring the published generation would put a marker newer than
+// its tree over the wire instead of on disk.
 func TestRunningSnapshotDeclaresNothingWhenTheStampWasSkipped(t *testing.T) {
 	tr := &fakeTransfer{gen: 12}
 	ctrl := &fakeControl{reply: "ok"}

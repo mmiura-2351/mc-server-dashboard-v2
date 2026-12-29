@@ -1,4 +1,4 @@
-"""Tests for the upload routes' own multipart reader (issue #5056).
+"""Tests for the upload routes' own multipart reader.
 
 ``http_upload`` reads an upload route's multipart form with python-multipart's
 documented parser, into spools of its own, so a full temporary directory is
@@ -6,8 +6,8 @@ told from a malformed body. These tests pin
 
 - on the real app, that every multipart upload route answers a spool on a full
   disk 507 ``insufficient_storage``;
-- on a small app built as the real one is, that every answer the plan's table
-  lists is what the reader gives, the ones FastAPI's own reading gave included;
+- on a small app built as the real one is, the answer to each shape of request in the
+  table, the ones FastAPI's own reading gives included;
 - that every spool the reader opens is closed, whichever way the request ends.
 
 The requests are raw ASGI calls, so a test sees how much body the app pulled
@@ -173,9 +173,6 @@ def _logged(caplog: pytest.LogCaptureFixture) -> list[str]:
     ]
 
 
-# --- every upload route of the real app ----------------------------------------
-
-
 def _spool_on_a_full_disk() -> BinaryIO:
     # A real buffered file whose every write fails with ENOSPC, so the reader's
     # own flush and close meet the full disk too.
@@ -187,10 +184,9 @@ async def test_a_spool_that_fills_the_disk_is_507_on_every_upload_route(
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Issue #5056: a full temporary directory while a part was spooled answered
-    # 400 bad_request, and logged no errno. The routes come from the published
-    # document, so an upload route parsed some other way fails here too, and
-    # they are the routes the body-limit inventory lists as uploads.
+    # The routes come from the published document, so an upload route parsed some other
+    # way fails here too, and they are the routes the body-limit inventory lists as
+    # uploads.
     monkeypatch.setattr(http_upload, "open_spool", _spool_on_a_full_disk)
     body = _form(_file(b"PK" * 64), _text("name", b"srv"))
     answers: dict[tuple[str, str], tuple[int, str, list[str]]] = {}
@@ -233,8 +229,6 @@ async def test_a_spool_that_fills_the_disk_is_507_on_every_upload_route(
             ],
         ), (method, path)
 
-
-# --- the answers, on a small app built as the real one is ----------------------
 
 _LIMIT = 2 * _MIB
 
@@ -364,8 +358,8 @@ _CASES: dict[str, _Case] = {
         200,
         echo=_echo(flag=True, count=5, note="hi"),
     ),
-    # A charset that is a codec but no text encoding: read as latin-1, as
-    # Starlette read it, where the reader's first version answered 500.
+    # A charset that is a codec but no text encoding is read as latin-1, as Starlette
+    # reads it.
     "01-charset-not-a-text-encoding": _Case(
         _sent(*_GOOD),
         200,
@@ -375,7 +369,7 @@ _CASES: dict[str, _Case] = {
             "content-type": _MULTIPART["content-type"] + "; charset=hex",
         },
     ),
-    # A codec that refuses every decode: 400, as FastAPI's failed read was.
+    # A codec that refuses every decode: 400, as FastAPI's own failed read is.
     "01-charset-undefined": _Case(
         _sent(*_GOOD),
         400,
@@ -401,7 +395,6 @@ _CASES: dict[str, _Case] = {
         headers={"content-type": "application/json", "authorization": "x"},
         consumed=0,
     ),
-    # Changed (issue #5056): FastAPI read the body and named only ``file``.
     "03-urlencoded": _Case(
         _body([b"name=abc&flag=true"]),
         422,
@@ -494,7 +487,6 @@ _CASES: dict[str, _Case] = {
         "credential_required_for_body",
         headers={"content-type": "multipart/form-data; boundary=b"},
     ),
-    # Changed (issue #5056): 400 bad_request, with no errno logged.
     "15-enospc": _Case(
         _sent(*_GOOD),
         507,
@@ -507,7 +499,7 @@ _CASES: dict[str, _Case] = {
             "insufficient_storage",
         ],
     ),
-    # Changed (issue #5056), as 15-enospc: a full quota is a full disk.
+    # A full quota is a full disk.
     "15-edquot": _Case(
         _sent(*_GOOD),
         507,
@@ -520,7 +512,6 @@ _CASES: dict[str, _Case] = {
             "insufficient_storage",
         ],
     ),
-    # Changed (issue #5056): 400 bad_request, with nothing logged.
     "16-eio": _Case(
         _sent(*_GOOD),
         500,
@@ -594,7 +585,6 @@ _CASES: dict[str, _Case] = {
             "content-type": _MULTIPART["content-type"] + "; charset=utf-7",
         },
     ),
-    # Changed (issue #5056): one 422 listed both errors.
     "22-bad-query-and-bad-form": _Case(
         _sent(_GOOD[0], _text("name", b"")),
         422,
@@ -714,10 +704,6 @@ async def test_every_row_of_the_answer_table_answers_as_it_says(
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The rows of the plan's table (issue #5056). Every row FastAPI's own
-    # reading answered keeps its answer; the four marked "Changed" are the
-    # fix (15), the correction (16) and the two 422 lists the owner accepted
-    # (3, 22).
     if case.spool is not None:
         monkeypatch.setattr(http_upload, "open_spool", case.spool)
     caplog.set_level(logging.INFO, logger="mc_server_dashboard_api")
@@ -742,9 +728,6 @@ async def test_every_row_of_the_answer_table_answers_as_it_says(
         assert sent.consumed <= _LIMIT + 64 * 1024
     if case.logs is not None:
         assert _logged(caplog) == case.logs
-
-
-# --- every spool is closed -------------------------------------------------------
 
 
 class _Spools:

@@ -1,4 +1,4 @@
-"""The upload filename rule (issues #3907, #3922).
+"""The upload filename rule.
 
 The routes are probed with whole requests in their endpoint tests; this pins the
 character ranges at their edges.
@@ -57,8 +57,8 @@ def test_accepts_a_character_beside_them(char: str) -> None:
 def test_an_over_long_name_is_refused_before_its_characters_are_scanned(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The length is one encode; scanning a 1 MiB name character by character
-    # first stalled the event loop (issue #3973).
+    # The length is one encode; scanning a 1 MiB name character by character first would
+    # stall the event loop.
     scanned: list[str] = []
 
     def counting(c: str) -> bool:

@@ -1,4 +1,4 @@
-"""Backup, resource-pack and export downloads hold nothing once over (#3318).
+"""Backup, resource-pack and export downloads hold nothing once over.
 
 Each test calls the route handler itself, with the real use case over the real
 seam and the real object store adapters on the in-memory S3 stub, and then runs
@@ -13,7 +13,7 @@ the body runs out, the client goes away after a chunk (the response stops at a
 read is pending (the cancellation lands inside the read).
 
 The last test is the route that ends before there is a response: its audit write
-raises or is cancelled, with the stream already begun (#4263).
+raises or is cancelled, with the stream already begun.
 """
 
 from __future__ import annotations

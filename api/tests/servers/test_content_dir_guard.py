@@ -1,11 +1,10 @@
-"""Tests for the content-directory guard and reconcile hardening (issue #1331).
+"""Tests for the content-directory guard and reconcile hardening.
 
-Part 1: Files API write/delete/rename/upload targeting the server's content
-directory (``mods/`` for Fabric/Forge, ``plugins/`` for Paper) itself, or a
-top-level ``*.jar`` / ``*.jar.disabled`` in it (any case), or a path at any
-depth below such a name (issue #4557), is rejected with
-``ContentDirProtectedError``. Other folders and entries under it pass (issues
-#1670, #4541). Vanilla servers are unguarded.
+Part 1: Files API write/delete/rename/upload targeting the server's content directory
+(``mods/`` for Fabric/Forge, ``plugins/`` for Paper) itself, or a top-level ``*.jar`` /
+``*.jar.disabled`` in it (any case), or a path at any depth below such a name, is
+rejected with ``ContentDirProtectedError``. Other folders and entries under it pass.
+Vanilla servers are unguarded.
 
 Part 2: ``_reconcile_working_set`` falls back to materializing from the
 content-addressed cache when the on-disk file is missing, instead of 500-ing.
@@ -116,11 +115,6 @@ def _plugin(
     )
 
 
-# ---------------------------------------------------------------------------
-# Part 1a: _guard_content_dir unit tests
-# ---------------------------------------------------------------------------
-
-
 class TestGuardContentDir:
     def test_rejects_mods_dir_fabric(self) -> None:
         with pytest.raises(ContentDirProtectedError):
@@ -154,8 +148,6 @@ class TestGuardContentDir:
         # "mods-extra/foo" should not match "mods/".
         _guard_content_dir(ServerType.FABRIC, "mods-extra/foo.jar")
 
-    # -- Dot-segment bypass regression tests (issue #1399) -----------------
-
     def test_rejects_dot_prefix_mods(self) -> None:
         """``./mods/x`` normalizes to ``mods/x`` -- must be blocked."""
         with pytest.raises(ContentDirProtectedError):
@@ -175,8 +167,6 @@ class TestGuardContentDir:
         """``config/test.yml`` is outside the content dir -- must be allowed."""
         _guard_content_dir(ServerType.FABRIC, "config/test.yml")
 
-    # -- Subdirectory config files (issue #1670) -----------------------------
-
     def test_allows_subdir_config_in_mods(self) -> None:
         """``mods/some-mod/config.yml`` is a subdirectory file -- allowed."""
         _guard_content_dir(ServerType.FABRIC, "mods/some-mod/config.yml")
@@ -192,11 +182,6 @@ class TestGuardContentDir:
     def test_allows_dot_prefix_subdir(self) -> None:
         """``./mods/some-mod/settings.json`` normalizes to a subdir -- allowed."""
         _guard_content_dir(ServerType.FABRIC, "./mods/some-mod/settings.json")
-
-
-# ---------------------------------------------------------------------------
-# Part 1b: Use-case integration -- WriteFile
-# ---------------------------------------------------------------------------
 
 
 async def test_write_file_rejects_content_dir() -> None:
@@ -264,11 +249,6 @@ async def test_write_file_allows_vanilla_mods_dir() -> None:
     assert "mods/some-file.txt" in fs.files
 
 
-# ---------------------------------------------------------------------------
-# Part 1c: Use-case integration -- DeleteFile
-# ---------------------------------------------------------------------------
-
-
 async def test_delete_file_rejects_content_dir() -> None:
     uow = FakeUnitOfWork()
     server = _server(server_type=ServerType.FABRIC)
@@ -302,7 +282,7 @@ async def test_delete_content_dir_itself_rejected() -> None:
 
 
 async def test_delete_allows_folder_in_content_dir() -> None:
-    """A plugin's config folder is not a managed jar (issue #4541)."""
+    """A plugin's config folder is not a managed jar."""
     uow = FakeUnitOfWork()
     server = _server(server_type=ServerType.PAPER)
     uow.servers.seed(server)
@@ -331,11 +311,6 @@ async def test_delete_allows_outside_content_dir() -> None:
         server_id=server.id,
         rel_path="config/server.properties",
     )
-
-
-# ---------------------------------------------------------------------------
-# Part 1d: Use-case integration -- RenameFile
-# ---------------------------------------------------------------------------
 
 
 async def test_rename_source_in_content_dir_rejected() -> None:
@@ -373,7 +348,7 @@ async def test_rename_dest_in_content_dir_rejected() -> None:
 
 
 async def test_rename_allows_folder_in_content_dir() -> None:
-    """A plugin's config folder is not a managed jar (issue #4541)."""
+    """A plugin's config folder is not a managed jar."""
     uow = FakeUnitOfWork()
     server = _server(server_type=ServerType.PAPER)
     uow.servers.seed(server)
@@ -393,9 +368,8 @@ async def test_rename_allows_folder_in_content_dir() -> None:
 async def test_rename_allows_outside_content_dir() -> None:
     """A rename with source and dest outside the content dir passes the guard.
 
-    The guard runs before path resolution, so we only need to verify it does not
-    raise ContentDirProtectedError -- the full rename logic is exercised in
-    test_files.py.
+    The guard runs before path resolution, so this checks only that it does not raise
+    ContentDirProtectedError; the full rename logic is exercised in test_files.py.
     """
 
     uow = FakeUnitOfWork()
@@ -405,10 +379,6 @@ async def test_rename_allows_outside_content_dir() -> None:
     fs.files["config/old.yml"] = b"data"
     uc = RenameFile(uow=uow, file_store=fs)
 
-    # The guard should not raise; the rename itself may raise
-    # FileAlreadyExistsError due to FakeFileStore limitations (list_dir always
-    # returns [] which _path_is_dir treats as a directory), but that is unrelated
-    # to the content-dir guard being tested here.
     try:
         await uc(
             community_id=_COMMUNITY,
@@ -419,12 +389,7 @@ async def test_rename_allows_outside_content_dir() -> None:
     except ContentDirProtectedError:
         pytest.fail("Guard should not reject paths outside the content directory")
     except FileAlreadyExistsError:
-        pass  # Expected: FakeFileStore limitation, not a guard issue
-
-
-# ---------------------------------------------------------------------------
-# Part 1e: Use-case integration -- UploadFile
-# ---------------------------------------------------------------------------
+        pass  # Not the guard's refusal.
 
 
 async def test_upload_to_content_dir_rejected() -> None:
@@ -463,11 +428,6 @@ async def test_upload_allows_outside_content_dir() -> None:
     assert fs.files["config/data.txt"] == b"config data"
 
 
-# ---------------------------------------------------------------------------
-# Part 1f: Use-case integration -- UploadFile with extract=True (issue #1337)
-# ---------------------------------------------------------------------------
-
-
 def _zip_bytes(members: dict[str, bytes]) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, mode="w") as zf:
@@ -478,7 +438,7 @@ def _zip_bytes(members: dict[str, bytes]) -> bytes:
 
 async def test_upload_extract_rejects_entry_targeting_content_dir() -> None:
     """An archive extracted to root with an entry like ``mods/evil.jar``
-    must be rejected with ContentDirProtectedError (issue #1337)."""
+    must be rejected with ContentDirProtectedError."""
 
     uow = FakeUnitOfWork()
     server = _server(server_type=ServerType.FABRIC)
@@ -542,15 +502,10 @@ async def test_upload_non_extract_outside_content_dir_succeeds() -> None:
     assert fs.files["backups/world.zip"] == b"archive-bytes"
 
 
-# ---------------------------------------------------------------------------
-# Part 2: Reconcile hardening -- missing file falls back to cache
-# ---------------------------------------------------------------------------
-
-
 async def test_toggle_recovers_when_file_missing() -> None:
-    """When the on-disk file is missing (e.g. deleted via Files API), toggling
-    should fall back to materializing from the content-addressed cache instead
-    of raising ServerFileNotFoundError (500)."""
+    """When the on-disk file is missing (e.g. deleted via Files API), toggling falls
+    back to materializing from the content-addressed cache instead of raising
+    ServerFileNotFoundError."""
 
     uow = FakeUnitOfWork()
     server = _server(server_type=ServerType.FABRIC)
@@ -570,7 +525,7 @@ async def test_toggle_recovers_when_file_missing() -> None:
     )
     uow.plugins.seed(plugin)
 
-    # File store has NO file at the recorded path -- simulates external deletion.
+    # File store has NO file at the recorded path: simulates external deletion.
     fs = FakeFileStore()
 
     uc = TogglePlugin(uow=uow, file_store=fs, cache=cache, clock=FakeClock(_NOW))
@@ -590,8 +545,8 @@ async def test_toggle_recovers_when_file_missing() -> None:
 
 
 async def test_set_side_recovers_when_file_missing() -> None:
-    """SetPluginSide should also recover from a missing file by falling back
-    to the content-addressed cache."""
+    """Disabling a side=both plugin whose file is missing falls back to the
+    content-addressed cache too."""
 
     uow = FakeUnitOfWork()
     server = _server(server_type=ServerType.FABRIC)

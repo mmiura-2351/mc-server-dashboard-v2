@@ -1,31 +1,23 @@
 """Backend-agnostic ``ResourcePackStore`` contract, parametrized over the real
-adapter and the in-memory fake (issue #2351).
+adapter and the in-memory fake.
 
-The double :class:`FakeResourcePackStore` stands in for
-:class:`ObjectResourcePackStore` in every use-case and route test, so the two
-must answer identically or a route passes against the fake and fails in
-production. Asserting that by hand in two files let them drift — precisely what
-the last four PRs repaired (#2330/#2334 KeyError-vs-``NotFoundError`` and eager-
-vs-lazy; #2335 the ignored ``filename``; #2321 the seam's exception type). This
-runs every contract assertion against BOTH implementations at once, in the shape
-``tests/storage/test_port_contract.py`` uses, so a divergence reddens one arm
-here rather than surviving as a hidden mismatch.
+The double :class:`FakeResourcePackStore` stands in for :class:`ObjectResourcePackStore`
+in most use-case and route tests, so the two must answer identically or a route passes
+against the fake and fails in production.
 
 The ``store`` fixture parametrizes over three implementations:
 
-- ``fake`` — :class:`FakeResourcePackStore`, the use-case double.
-- ``fake-s3`` — the real adapter over the in-memory S3 stub
+- ``fake``: :class:`FakeResourcePackStore`, the use-case double.
+- ``fake-s3``: the real adapter over the in-memory S3 stub
   (``tests/storage/fake_s3``), always run.
-- ``live-s3`` — the real adapter over a real S3-compatible endpoint, gated on
-  ``MCD_TEST_S3_ENDPOINT`` exactly like ``tests/storage/test_object_live_seaweedfs``;
-  skipped cleanly when unset so ``make check`` / CI stay green without an S3
-  instance. This is the arm that matters for the byte-count invariant (#2317):
-  only a real backend proves its ``head`` ``ContentLength`` agrees with its
-  ``get`` body.
+- ``live-s3``: the real adapter over a real S3-compatible endpoint, gated on
+  ``MCD_TEST_S3_ENDPOINT`` like ``tests/storage/test_object_live_seaweedfs``, and
+  skipped when unset. This is the arm that matters for the byte count: only a real
+  backend proves its ``head`` ``ContentLength`` agrees with its ``get`` body.
 
-Store-outage translation (issues #2455, #2458) is adapter-only — a live endpoint cannot
-be made to fail on demand and the fake has no fault-injection hook — so those
-assertions sit outside the parametrization, against the adapter directly.
+Store-outage translation is adapter-only: a live endpoint cannot be made to fail on
+demand and the fake has no fault-injection hook, so those assertions sit outside the
+parametrization, against the adapter directly.
 """
 
 from __future__ import annotations
@@ -105,8 +97,8 @@ def store(request: pytest.FixtureRequest) -> ResourcePackStore:
                 retry_max_attempts=5,
             )
         )
-    # close_tracking_factory guards every adapter test against the use-after-close
-    # client leak (issue #952), as the storage harness does.
+        # close_tracking_factory guards every adapter test against a use of the client
+        # after its close, as the storage harness does.
     return ObjectResourcePackStore(
         close_tracking_factory(fake_s3_factory(FakeS3Store()))
     )
@@ -147,7 +139,7 @@ async def test_put_then_open_round_trips_the_blob(
 async def test_size_reports_the_open_byte_count(
     store: ResourcePackStore, pack: ResourcePackId
 ) -> None:
-    # The #2317 invariant: the declared Content-Length equals the streamed body.
+    # The declared Content-Length equals the streamed body.
     await _put(store, pack)
     assert await store.size(pack, _FILENAME) == len(await _read(store, pack))
 
@@ -155,11 +147,9 @@ async def test_size_reports_the_open_byte_count(
 async def test_open_of_unknown_pack_surfaces_not_found_lazily(
     store: ResourcePackStore, pack: ResourcePackId
 ) -> None:
-    # ``open`` does no I/O itself: it hands back a generator and the miss surfaces
-    # on the first chunk, not on the call (issue #2334 — the fake once raised
-    # eagerly where the adapter raises lazily). So ``open`` must NOT raise, and the
-    # iteration must raise the servers-layer ``ResourcePackNotFoundError`` (never a
-    # ``KeyError`` or a raw storage type, #2321).
+    # ``open`` does no I/O itself: it hands back a generator and the miss surfaces on
+    # the first chunk, not on the call. The iteration raises the servers-layer
+    # ``ResourcePackNotFoundError``, never a ``KeyError`` or a raw storage type.
     stream = store.open(pack, _FILENAME)
     with pytest.raises(ResourcePackNotFoundError):
         assert [chunk async for chunk in stream]
@@ -170,7 +160,7 @@ async def test_size_of_unknown_pack_is_not_found(
 ) -> None:
     # Nothing was put: size() must fail the same way open() does, so the route
     # cannot declare a length for a body that will never stream. The seam reports
-    # the servers-layer error, which the routes map to 404 (issue #2321).
+    # the servers-layer error, which the routes map to 404.
     with pytest.raises(ResourcePackNotFoundError):
         await store.size(pack, _FILENAME)
 
@@ -179,7 +169,7 @@ async def test_size_and_open_of_unknown_filename_are_not_found(
     store: ResourcePackStore, pack: ResourcePackId
 ) -> None:
     # The adapter keys on ``resource-packs/<pack-id>/<filename>``, so a stored pack
-    # read under a different filename misses (issue #2335). A fake keyed on the pack
+    # read under a different filename misses. A fake keyed on the pack
     # id alone would serve the blob and hide a production 404.
     await _put(store, pack)
     with pytest.raises(ResourcePackNotFoundError):
@@ -202,8 +192,7 @@ async def test_delete_sweeps_every_filename_under_the_pack_id(
 ) -> None:
     # delete() takes a pack id, not a filename: the adapter drops the whole
     # ``resource-packs/<pack-id>/`` prefix, so every blob under that pack goes at
-    # once. Pin that both implementations sweep across multiple filenames — the
-    # fake's per-filename keying must not leave a sibling behind (issue #2351).
+    # once, and the fake, which keys per filename, must not leave a sibling behind.
     await _put(store, pack, "one.zip")
     await _put(store, pack, "two.zip")
 
@@ -217,7 +206,7 @@ async def test_delete_sweeps_every_filename_under_the_pack_id(
 async def test_delete_of_an_already_deleted_pack_is_a_no_op(
     store: ResourcePackStore, pack: ResourcePackId
 ) -> None:
-    # Delete is idempotent (issue #2458): repeating one that already ran -- or
+    # Delete is idempotent: repeating one that already ran -- or
     # running one for a pack that never stored a blob -- finds nothing under the
     # prefix and succeeds, on a real backend as on the doubles. That is what makes
     # re-running a delete an outage interrupted safe.
@@ -233,9 +222,9 @@ async def test_delete_of_an_already_deleted_pack_is_a_no_op(
 async def test_list_entries_names_the_pack_and_key_of_every_stored_blob(
     store: ResourcePackStore, pack: ResourcePackId
 ) -> None:
-    # The orphan GC's input (issue #3277): one entry per stored blob, carrying the
+    # The orphan GC's input: one entry per stored blob, carrying the
     # pack id the blob is stored under, and the key and size the GC logs a reclaim
-    # by (issue #3871). Filtered to this test's pack, because the live arm's bucket
+    # by. Filtered to this test's pack, because the live arm's bucket
     # is shared with whatever else has stored packs in it.
     await _put(store, pack, "one.zip")
     await _put(store, pack, "two.zip")
@@ -264,7 +253,7 @@ async def test_list_entries_omits_a_deleted_pack(
 
 @pytest.mark.parametrize("arm", ["fake", "fake-s3"])
 async def test_list_entries_reports_the_store_time(arm: str) -> None:
-    # The GC's safety window reads this time (issue #3277), so both doubles must
+    # The GC's safety window reads this time, so both doubles must
     # report the time the blob was stored, as the store does. Only these two arms:
     # a live endpoint's clock is not the test's to set.
     clock = StoreClock()
@@ -286,7 +275,7 @@ async def test_list_entries_reports_the_store_time(arm: str) -> None:
 async def test_list_entries_skips_a_key_that_names_no_pack() -> None:
     # Only ``resource-packs/<pack-id>/<filename>`` names a pack. Any other key
     # under the namespace is listed as nothing at all, so the GC never deletes a
-    # pack id it read out of a key the adapter did not write (issue #3277).
+    # pack id it read out of a key the adapter did not write.
     backing = FakeS3Store()
     store = ObjectResourcePackStore(close_tracking_factory(fake_s3_factory(backing)))
     pack_id = ResourcePackId(uuid.uuid4())
@@ -302,18 +291,11 @@ async def test_list_entries_skips_a_key_that_names_no_pack() -> None:
     assert [entry.pack_id for entry in await store.list_entries()] == [pack_id]
 
 
-# --- the seam under a store outage (issue #2455) ---------------------------
-#
-# Adapter-only: a live endpoint cannot be made to fail on demand and the fake has
-# no fault-injection hook, which is why these sit outside the ``store``
-# parametrization and drive the adapter directly.
-
-
 class _HeadUnavailableClient(FakeS3Client):
     """A client whose ``head_object`` fails the way a 5xx / transport fault does.
 
     The real client translates a backend 5xx or a transport failure on ``head``
-    into ``ObjectStoreUnavailableError`` (issue #2376); the stub has no injection
+    into ``ObjectStoreUnavailableError``; the stub has no injection
     hook for that, so this raises it directly.
     """
 
@@ -330,10 +312,9 @@ def _head_unavailable_factory(store: FakeS3Store) -> S3ClientFactory:
 
 
 async def test_open_backend_failure_translates_to_storage_unavailable() -> None:
-    """The seam (issue #2455): the download routes begin the stream before they
-    write the headers, so an outage on the locating half of the read still has a
-    status to choose — it must arrive as the servers type the edge maps to 503,
-    not as a raw storage type crossing back into the servers layer."""
+    """The download routes begin the stream before they write the headers, so an
+    outage on the locating half of the read still has a status to choose. It must
+    arrive as the servers type the edge maps to 503, not as a raw storage type."""
 
     backing = FakeS3Store()
     store = ObjectResourcePackStore(close_tracking_factory(fake_s3_factory(backing)))
@@ -348,8 +329,8 @@ async def test_open_backend_failure_translates_to_storage_unavailable() -> None:
 
 
 async def test_size_backend_failure_translates_to_storage_unavailable() -> None:
-    """The probe sits in the same window as the open and answers the same route,
-    so one outage must not yield 503 from one call and 500 from the other."""
+    """The probe answers the same route as the open, so one outage must not yield 503
+    from one call and 500 from the other."""
 
     store = ObjectResourcePackStore(
         close_tracking_factory(_head_unavailable_factory(FakeS3Store()))
@@ -359,15 +340,12 @@ async def test_size_backend_failure_translates_to_storage_unavailable() -> None:
         await store.size(ResourcePackId(uuid.uuid4()), _FILENAME)
 
 
-# --- the write paths under a store outage (issue #2458) --------------------
-
-
 class _WriteFaultClient(FakeS3Client):
     """A client whose writes fail the way the real client reports an outage.
 
     The real client translates a backend fault or a transport failure on
     ``upload_multipart`` / ``list_objects`` / ``delete_object`` into
-    ``ObjectStoreUnavailableError`` (issues #2270, #2273, #2378) -- after aborting
+    ``ObjectStoreUnavailableError`` -- after aborting
     the multipart upload, for an upload (pinned against the client itself in
     ``tests/storage/test_object_client.py``). The stub has no injection hook for
     that, so this raises the typed error directly.
@@ -435,7 +413,7 @@ async def test_put_backend_failure_translates_and_leaves_no_blob() -> None:
     assert backing.objects == {}
 
 
-# A pack stored before the upload refused control characters (issue #3922).
+# A pack stored before the upload refused control characters.
 _LEGACY_FILENAME = "x\nINFO forged\x1b[2J.zip"
 
 
@@ -484,7 +462,7 @@ async def test_an_error_names_its_key_escaped(
 ) -> None:
     # A download that fails mid-body is logged with this error in its traceback,
     # which keeps its line breaks: raw, the key's newline would start a line of its
-    # own there (issue #3922).
+    # own there.
     pack_id = ResourcePackId(uuid.uuid4())
     key = f"resource-packs/{pack_id.value}/{_LEGACY_FILENAME}"
 
@@ -551,9 +529,6 @@ async def test_list_entries_backend_failure_translates() -> None:
         await store.list_entries()
 
 
-# --- an upload the store completed but could not acknowledge (issue #2458) --
-
-
 class _LostCompletionS3:
     """A raw aioboto3-client double whose first ``CompleteMultipartUpload``
     succeeds at the store while its response is lost.
@@ -601,13 +576,11 @@ def _valid_pack_zip() -> bytes:
 
 
 async def test_upload_completed_but_unacknowledged_leaves_a_blob_and_no_row() -> None:
-    """The aftermath a pre-publication fault does not show, driven through the
-    real object client and the adapter: the store completed the upload, the
-    response was lost, and the abort had nothing left to undo. The outage still
-    crosses the seam as the servers type, the completed blob SURVIVES, and no row
-    names it -- so it is unreferenced, never served, and left for the
-    resource-pack GC to reclaim (``test_resource_pack_gc.py``, issue #3277). The
-    retry is independent of it: a fresh pack id, hence a fresh key."""
+    """The store completed the upload, the response was lost, and the abort had
+    nothing left to undo. The outage still crosses the seam as the servers type, the
+    completed blob SURVIVES, and no row names it, so it is never served, and is left for
+    the resource-pack GC to reclaim (``test_resource_pack_gc.py``). The retry is
+    independent of it: a fresh pack id, hence a fresh key."""
 
     raw = _LostCompletionS3()
 

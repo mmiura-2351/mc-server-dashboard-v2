@@ -1,4 +1,4 @@
-"""Community repository contracts against PostgreSQL (#3135).
+"""Community repository contracts against PostgreSQL.
 
 The contract methods are inherited unchanged from ``tests.contracts``.  Only
 adapter construction, transaction ownership, and required foreign-key parents
@@ -158,7 +158,7 @@ async def _insert_grant_parents(
     memberships: dict[tuple[UserId, CommunityId], MembershipId],
     servers: list[tuple[uuid.UUID, CommunityId]],
 ) -> None:
-    """Insert the memberships and servers grants reference (issue #3216 FKs)."""
+    """Insert the memberships and servers grants reference."""
 
     async with engine.begin() as connection:
         await connection.execute(

@@ -6,16 +6,15 @@ test via the real migrations so the adapter runs against the documented shape
 (DATABASE.md Section 8). A community + server are seeded through the existing
 adapters; plugins are added/read/listed/updated/deleted.
 
-The focus is two things the indirect ``FakePluginRepository`` coverage cannot
-catch (issue #1329):
+Some of what these pin, tests over ``FakePluginRepository`` cannot catch:
 
-* ``get_by_rel_path`` and its ``.disabled``-suffix normalization (issue #1316) --
-  a clean path and its disabled variant share one per-server slot, with an
-  exact-path match preferred over its suffix sibling.
-* a full round-trip of the columns added across #1306/#1307/#1308/#1321/#4743
-  (``sha256``, ``mod_identifier``, ``provides``, ``provided_versions``,
-  ``dependencies``, ``mc_versions``, ``side``, ``catalog_dependencies``), so the
-  SQL adapter cannot drift from the fake without a test catching it.
+* ``get_by_rel_path`` and its ``.disabled``-suffix normalization -- a clean path and its
+  disabled variant share one per-server slot, with an exact-path match preferred over
+  its suffix sibling.
+* a full round-trip of the columns, the manifest and catalog ones included (``sha256``,
+  ``mod_identifier``, ``provides``, ``aliases``, ``provided_versions``,
+  ``dependencies``, ``mc_versions``, ``side``, ``mod_sides``, ``catalog_dependencies``),
+  so the SQL adapter cannot drift from the fake without a test catching it.
 """
 
 from __future__ import annotations
@@ -149,9 +148,6 @@ def _plugin(
     )
 
 
-# --- get_by_rel_path (the #1316 fix) ---------------------------------------
-
-
 async def test_get_by_rel_path_matches_enabled_plugin(engine: AsyncEngine) -> None:
     server_id = await _seed_server(engine)
     factory = create_session_factory(engine)
@@ -170,8 +166,8 @@ async def test_get_by_rel_path_matches_enabled_plugin(engine: AsyncEngine) -> No
 async def test_get_by_rel_path_matches_disabled_plugin_by_clean_path(
     engine: AsyncEngine,
 ) -> None:
-    # A disabled plugin is stored at ``mods/foo.jar.disabled`` but must be found
-    # by its clean path so it still blocks a same-named install (issue #1316).
+    # A disabled plugin is stored at ``mods/foo.jar.disabled`` but must be found by its
+    # clean path so it still blocks a same-named install.
     server_id = await _seed_server(engine)
     factory = create_session_factory(engine)
     plugin = _plugin(server_id, rel_path="mods/foo.jar.disabled", enabled=False)
@@ -190,10 +186,9 @@ async def test_get_by_rel_path_matches_disabled_plugin_by_clean_path(
 async def test_get_by_rel_path_prefers_exact_path_over_disabled_sibling(
     engine: AsyncEngine,
 ) -> None:
-    # When both an exact row and a ``.disabled`` sibling could match the clean
-    # path, the exact-path row wins (issue #1316). Here only the exact row
-    # exists at ``mods/foo.jar``; querying it must return that row, not a
-    # suffix variant.
+    # When both an exact row and a ``.disabled`` sibling could match the clean path, the
+    # exact-path row wins. Here only the exact row exists at ``mods/foo.jar``; querying
+    # it must return that row, not a suffix variant.
     server_id = await _seed_server(engine)
     factory = create_session_factory(engine)
     exact = _plugin(server_id, rel_path="mods/foo.jar")
@@ -242,13 +237,9 @@ async def test_get_by_rel_path_returns_none_for_different_server(
     assert found is None
 
 
-# --- round-trip of the Port + the #1306/#1307/#1308/#1321 columns -----------
-
-
 async def test_round_trip_persists_all_columns(engine: AsyncEngine) -> None:
-    # Every column round-trips faithfully, including the JSON shapes added across
-    # #1306/#1307/#1308/#1321. This guards against the SQL adapter drifting from
-    # FakePluginRepository (issue #1329).
+    # Every column round-trips faithfully, the JSON shapes included. This guards against
+    # the SQL adapter drifting from FakePluginRepository.
     server_id = await _seed_server(engine)
     factory = create_session_factory(engine)
     plugin = ServerPlugin(
@@ -272,6 +263,7 @@ async def test_round_trip_persists_all_columns(engine: AsyncEngine) -> None:
         updated_at=_NOW,
         mod_identifier="fabric-api",
         provides=["fabric"],
+        aliases={"fabric-api": ["fabric"]},
         provided_versions={
             "fabric-api": ["0.100.0+1.21"],
             "fabric": ["0.100.0+1.21"],
@@ -286,6 +278,7 @@ async def test_round_trip_persists_all_columns(engine: AsyncEngine) -> None:
         ],
         mc_versions=["1.21", "1.21.1"],
         side="server",
+        mod_sides={"foo": "client"},
         catalog_dependencies=[
             {
                 "project_id": "AANobbMI",
@@ -355,9 +348,6 @@ async def test_list_for_server_orders_by_display_name(engine: AsyncEngine) -> No
     assert [p.id for p in listed] == [a.id, z.id]
 
 
-# --- enabled_geyser_server_ids (the batched Bedrock-joinable gate, #1555) ---
-
-
 def _geyser_plugin(
     server_id: ServerId, *, enabled: bool = True, rel_path: str = "plugins/Geyser.jar"
 ) -> ServerPlugin:
@@ -371,9 +361,9 @@ async def test_enabled_geyser_server_ids_classifies_each_server(
     engine: AsyncEngine,
     assert_max_queries: Callable[[int], AbstractContextManager[None]],
 ) -> None:
-    # One query batched across three servers (issue #1555): enabled Geyser,
-    # disabled Geyser, and no plugins at all. Pinned directly by query count
-    # (issue #1563), not just by the single-call shape below.
+    # One query batched across three servers: enabled Geyser, disabled Geyser, and no
+    # plugins at all. Pinned directly by query count, not just by the single-call shape
+    # below.
     enabled_server = await _seed_server(engine)
     disabled_server = await _seed_server(engine)
     bare_server = await _seed_server(engine)
@@ -443,10 +433,12 @@ async def test_update_rewrites_columns(engine: AsyncEngine) -> None:
         sha256="newhash",
         mod_identifier="foo",
         provides=["foo-alias"],
+        aliases={"foo": ["foo-alias"]},
         provided_versions={"foo": ["2.0.0"], "foo-alias": ["2.0.0"]},
         dependencies=[{"mod_identifier": "bar", "required": False, "conflict": True}],
         mc_versions=["1.21.1"],
         side="both",
+        mod_sides={"bar": "server"},
         catalog_dependencies=[
             {"project_id": "X", "required": True, "slug": None, "title": None}
         ],
@@ -482,14 +474,11 @@ async def test_delete_removes_plugin(engine: AsyncEngine) -> None:
     assert listed == []
 
 
-# --- find_catalog_provenance_by_sha512 (the #2059 recovery lookup) ----------
-
-
 async def test_find_catalog_provenance_by_sha512_matches_catalog_install(
     engine: AsyncEngine,
 ) -> None:
-    # A catalog install's checksum recovers its (source, source_project_id) across
-    # servers -- the ghost re-ingestion provenance recovery (issue #2059).
+    # A catalog install's checksum recovers its catalog provenance across servers, for
+    # the re-ingestion of a jar whose row is gone.
     server_id = await _seed_server(engine)
     factory = create_session_factory(engine)
     catalog = dc_replace(
@@ -514,7 +503,7 @@ async def test_find_catalog_provenance_by_sha512_ignores_local_and_misses(
     engine: AsyncEngine,
 ) -> None:
     # A LOCAL upload is not a catalog artifact, so its checksum must not recover a
-    # provenance; an unknown checksum returns None (issue #2059).
+    # provenance; an unknown checksum returns None.
     server_id = await _seed_server(engine)
     factory = create_session_factory(engine)
     local = dc_replace(
@@ -531,9 +520,6 @@ async def test_find_catalog_provenance_by_sha512_ignores_local_and_misses(
         by_miss = await uow.plugins.find_catalog_provenance_by_sha512("nomatch")
     assert by_local is None
     assert by_miss is None
-
-
-# --- concurrent take of the target rel_path during an update (issue #2612) ----
 
 
 class _TakeOnLookupRepository(SqlAlchemyPluginRepository):

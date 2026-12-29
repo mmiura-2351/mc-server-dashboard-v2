@@ -1,12 +1,11 @@
 """A convergence write is stamped with the instant the Worker's answer arrived.
 
-Issue #4117: a write that converges observed state from a Worker's answer, such
-as ``running`` after a start refused ``INVALID_STATE``, was stamped as it was
-made. A report read after the answer but written before that stamp was taken
-then lost to it (issue #4118 stamps reports as they arrive), and a disconnect
-during the work between the answer and the write was overwritten by it. The
-write is now stamped as the answer was read, so the monotonic guard orders it
-against the reports and the teardown by when the API learned each.
+A write that converges observed state from a Worker's answer, such as ``running`` after
+a start refused ``INVALID_STATE``, is stamped as the answer was read, and a report as it
+arrives, so the monotonic guard orders the write against the reports and the teardown by
+when the API learned each. Stamped as it was made, the write would beat a report read
+after the answer but written before that stamp was taken, and overwrite a disconnect
+during the work between the answer and the write.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set; skipped otherwise (TESTING.md
 Section 5). The start goes through the real control plane and stream to a test
@@ -263,10 +262,10 @@ async def test_a_refused_hydrates_convergence_does_not_outlive_the_disconnect(
     world: _World,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Issue #4117: the Worker refuses the hydrate, as its instance already
-    # runs, and the session ends while the start puts its hydrate mark back.
-    # The convergence to running then lands after the teardown's unknown. The
-    # answer was read before the session ended, so the row ends unknown.
+    # The Worker refuses the hydrate, as its instance already runs, and the session ends
+    # while the start puts its hydrate mark back. The convergence to running then lands
+    # after the teardown's unknown. The answer was read before the session ended, so the
+    # row ends unknown.
     server = await world.server("survival", worker=_WORKER)
     unmarking, unmark = asyncio.Event(), asyncio.Event()
     real_unmark = StartServer._unmark

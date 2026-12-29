@@ -1,8 +1,7 @@
 """Forge catalog adapter against recorded files/maven.minecraftforge.net fixtures.
 
-Offline, deterministic (TESTING.md Section 4, the issue's NO-live-network rule):
-the fakes serve recorded fixtures keyed by URL. The pinned upstream shapes
-(verified empirically with curl, issue #307):
+Offline, deterministic: the fakes serve recorded fixtures keyed by URL. The upstream
+shapes they pin:
 
 - ``maven.minecraftforge.net/.../forge/maven-metadata.xml`` lists every
   ``<mcversion>-<forgeversion>`` pair under ``<versioning><versions>``.
@@ -41,8 +40,8 @@ from mc_server_dashboard_api.versions.domain.value_objects import (
 )
 from tests.versions.fakes import FakeDocumentFetcher
 
-# maven-metadata.xml lists versions oldest-first within each MC line, interleaved
-# across MC versions (the real document is not globally sorted). Each entry is
+# maven-metadata.xml is not globally sorted: builds of one MC version can come in either
+# order, and an MC version can come up again further down. Each entry is
 # ``<mcversion>-<forgeversion>``.
 _METADATA_XML = """<?xml version="1.0" encoding="UTF-8"?>
 <metadata>
@@ -100,8 +99,7 @@ async def test_lists_distinct_mc_versions_newest_first() -> None:
 
 @pytest.mark.asyncio
 async def test_lists_no_mc_version_without_an_installer_or_a_promoted_build() -> None:
-    """Forge publishes no installer before 1.5.2 and promotes no 1.7.10_pre4 build
-    (issue #4747)."""
+    """Forge publishes no installer before 1.5.2 and promotes no 1.7.10_pre4 build."""
     metadata = _metadata(
         "1.1-1.3.4.29",
         "1.4.7-6.6.2.534",
@@ -223,7 +221,7 @@ def _metadata(*versions: str) -> str:
 async def test_resolve_names_the_installer_as_the_metadata_spells_the_build(
     mc: str, build: str, listed: tuple[str, ...]
 ) -> None:
-    """A few old builds carry a suffix only the metadata knows (issue #4870)."""
+    """A few old builds carry a suffix only the metadata knows."""
     published = listed[0]
     unlisted = {f"{mc}-{build}", f"{mc}-{build}-{mc}"} - {published}
     fetcher = FakeDocumentFetcher(
@@ -244,7 +242,7 @@ async def test_resolve_names_the_installer_as_the_metadata_spells_the_build(
 
 @pytest.mark.asyncio
 async def test_resolve_transient_outage_on_sha1_stays_unavailable() -> None:
-    """A transient outage must not be misread as "version does not exist" (#2147).
+    """A transient outage must not be misread as "version does not exist".
 
     Only a 404 on the installer's .sha1 means the build has no installer.
     """
@@ -277,7 +275,7 @@ def test_installer_sha1_url_encodes_special_characters() -> None:
 
 @pytest.mark.asyncio
 async def test_resolve_raises_unknown_when_the_sha1_404s() -> None:
-    """Pre-1.5.2 versions publish no installer .sha1 (issue #1941)."""
+    """Pre-1.5.2 versions publish no installer .sha1."""
     metadata_xml = """<?xml version="1.0" encoding="UTF-8"?>
     <metadata><versioning><versions>
       <version>1.4.7-6.6.2.534</version>

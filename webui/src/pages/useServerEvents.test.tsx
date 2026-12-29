@@ -7,6 +7,7 @@ import {
 import { act, render } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "../api/client.ts";
 import { clearAccessToken, setAccessToken } from "../auth/tokenStore.ts";
 import { installMockWebSocket, MockWebSocket } from "../test/mockWebSocket.ts";
 import { stampedQueryFn } from "./restReads.ts";
@@ -58,7 +59,7 @@ describe("useServerEvents", () => {
     vi.useFakeTimers();
     restore = installMockWebSocket();
     setAccessToken("tok-1");
-    // Repeated failed handshakes probe REST (#3313); keep it off the network.
+    // Repeated failed handshakes probe REST; keep it off the network.
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => {
@@ -328,9 +329,8 @@ describe("useServerEvents", () => {
         frame("status", { desired_state: "running" }),
       );
     });
-    // The intent says nothing about the crash: its explanation still stands.
-    // It is a newer write than the crash, so the reconciler may restart it
-    // (#3281).
+    // The intent says nothing about the crash, so its explanation still stands.
+    // It is a newer write than the crash, so the reconciler may restart it.
     expect(queryClient.getQueryData(serverKey(CID, SID))).toEqual({
       id: SID,
       observed_state: "crashed",
@@ -454,8 +454,8 @@ describe("useServerEvents", () => {
     });
   });
 
-  // The held notice follows the refusal live (#4057): a refusal recorded
-  // while the stop holds its Worker, and the release that clears it.
+  // The held notice follows the refusal live: a refusal recorded while the stop
+  // holds its Worker, and the release that clears it.
   it("patches the detail query final_snapshot_refusal from a refusal frame and the release (#4057)", () => {
     const { queryClient } = setup();
     queryClient.setQueryData(serverKey(CID, SID), {
@@ -600,8 +600,8 @@ describe("useServerEvents", () => {
   });
 
   it("keeps the status detail across a snapshot of the same state", () => {
-    // Only a crash's detail is stored (#3281): a reconnect's snapshot carries
-    // none for `unknown`, and the Worker's live explanation still describes it.
+    // Only a crash's detail is stored: a reconnect's snapshot carries none for
+    // `unknown`, and the Worker's live explanation still describes it.
     setup();
     act(() => {
       MockWebSocket.last().open();
@@ -745,7 +745,7 @@ describe("useServerEvents", () => {
     expect(state.degraded).toBe(false);
     expect(invalidateSpy).toHaveBeenCalledTimes(1);
 
-    // No log/metrics polling: advancing time issues no further refetches.
+    // No log/metrics polling.
     invalidateSpy.mockClear();
     act(() => {
       vi.advanceTimersByTime(60000);
@@ -857,9 +857,9 @@ describe("useServerEvents", () => {
     expect(MockWebSocket.instances).toHaveLength(1);
   });
 
-  // Access revoked or the server deleted mid-stream (#3313): the socket stops
-  // and the detail query is reset, so the page leaves the cached server for
-  // its own load-error state instead of reconnecting forever.
+  // Access revoked or the server deleted mid-stream: the socket stops and the
+  // detail query is reset, so the page leaves the cached server for its own
+  // load-error state instead of reconnecting forever.
   it.each([4403, 4404])(
     "resets the detail query and stops on a mid-stream %i",
     (code) => {
@@ -879,6 +879,36 @@ describe("useServerEvents", () => {
       expect(MockWebSocket.instances).toHaveLength(1);
     },
   );
+
+  it("connects again once a read of the server succeeds after access was lost (#5629)", async () => {
+    const { queryClient } = setup();
+    act(() => MockWebSocket.last().open());
+    act(() => MockWebSocket.last().serverClose(4404));
+    const read = (queryFn: () => Promise<unknown>) =>
+      act(async () => {
+        await queryClient
+          .fetchQuery({
+            queryKey: serverKey(CID, SID),
+            queryFn: stampedQueryFn(queryFn),
+          })
+          .catch(() => {});
+      });
+
+    await read(() => Promise.reject(new ApiError(404, undefined)));
+    expect(MockWebSocket.instances).toHaveLength(1);
+
+    await read(() => Promise.resolve({ id: SID, observed_state: "stopped" }));
+    expect(MockWebSocket.instances).toHaveLength(2);
+    act(() => {
+      MockWebSocket.last().open();
+      MockWebSocket.last().message(frame("status", { state: "running" }));
+    });
+    expect(queryClient.getQueryData(serverKey(CID, SID))).toMatchObject({
+      observed_state: "running",
+    });
+    // The lines logged meanwhile are lost.
+    expect(logs).toEqual([{ id: expect.any(Number), kind: "gap" }]);
+  });
 
   it("appends local RCON echoes into the buffer", () => {
     setup();
@@ -949,7 +979,7 @@ function LiveProbe({ queryFn }: { queryFn: QueryFunction<Detail> }) {
 
 /**
  * A detail query whose REST responses the test resolves by hand, so a response
- * can land after a WS frame that is newer than its read (#3213).
+ * can land after a WS frame that is newer than its read.
  */
 function setupDeferred({ retry = false }: { retry?: number | false } = {}) {
   const pending: {
@@ -1119,8 +1149,8 @@ describe("useServerEvents with REST reads in flight (#3213)", () => {
   });
 
   it("lets a REST read started after the frame supersede it", async () => {
-    // A worker disconnect commits `unknown` without a frame; a read that
-    // started after the last frame is the newer truth.
+    // A read that started after the last frame is the newer truth: the frame of
+    // a write since, here an `unknown`, may not have arrived.
     const { queryClient, respond, cached } = setupDeferred();
     act(() => {
       MockWebSocket.last().open();
@@ -1138,9 +1168,9 @@ describe("useServerEvents with REST reads in flight (#3213)", () => {
     expect(cached()).toBe("unknown");
   });
 
-  // The same supersede for the intent (#3428) and the assignment (#3818): a
-  // read that started after the frame repairs a frame that went missing since,
-  // so a lost release cannot hold Start for good.
+  // The same supersede for the intent, the assignment and the final-snapshot
+  // refusal: a read that started after the frame repairs a frame that went
+  // missing since, so a lost release cannot hold Start for good.
   it.each([
     ["desired_state", "desired_state", "stopped", "running"],
     ["assigned_worker_id", "assigned_worker_id", null, "w1"],
@@ -1167,9 +1197,9 @@ describe("useServerEvents with REST reads in flight (#3213)", () => {
   );
 
   // The same supersede for the crash a crashed frame carries and the flag it
-  // sets (#3281). Both change without a frame: a Worker disconnect records
-  // `unknown`, which clears the stored crash, and an edit bumps the row's
-  // `updated_at`, which re-arms one restart.
+  // sets. The frame of a later state may go missing, and the flag also changes
+  // with no frame: an edit bumps the row's `updated_at`, which re-arms one
+  // restart.
   it.each([
     [
       "crash",
@@ -1241,8 +1271,8 @@ describe("useServerEvents with REST retries (#3213)", () => {
       MockWebSocket.last().message(frame("snapshot", { state: "running" }));
     });
     await fail();
-    // The retry's request starts after the snapshot (and after a silent
-    // worker-disconnect write): its response is the newer truth.
+    // The retry's request starts after the snapshot, so its response is the
+    // newer truth.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1000);
     });

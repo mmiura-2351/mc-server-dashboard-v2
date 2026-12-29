@@ -1,11 +1,9 @@
 """Role + resource-grant evaluator: the PermissionChecker adapter (FR-AUTHZ-2).
 
-The evaluator fetches the member's roles and the matching resource grant through
-the community ``UnitOfWork`` and does the set math in Python. At M1 scale
-(NFR-SCALE-1) a member holds a handful of roles and grants, so the union is
-trivial; the Port shape (NFR-PORT-1) lets a smarter SQL adapter replace this
-later without touching callers. :class:`RepositoryMembershipVisibility` is the
-Layer-1 primitive over the same UnitOfWork.
+The evaluator does the set math in Python rather than in SQL: at this scale
+(NFR-SCALE-1) a member holds a handful of roles and grants.
+:class:`RepositoryMembershipVisibility` is the Layer-1 primitive over the same
+``UnitOfWork``.
 """
 
 from __future__ import annotations

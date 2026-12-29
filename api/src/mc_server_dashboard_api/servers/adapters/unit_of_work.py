@@ -5,16 +5,12 @@ it; ``commit`` commits the transaction, while leaving the block without
 committing rolls back (the session is closed either way). This gives use cases
 the all-or-nothing transaction the Port promises (DATABASE.md Section 1).
 
-A commit also publishes the status events of the observed-state writes it made
-durable, and a rollback — of the transaction or of a savepoint — discards the
-ones it undid (issue #3212): the servers repository stages one per changed row,
-so a use case that writes ``observed_state`` cannot forget the live frame, and
-no frame precedes its commit. A ``desired_state`` change stages one the same
-way (issue #3428), so does a write of a server's backup retention policy
-(issue #4169) and the end of its creation (issue #4068), and so does a
-server's creation or deletion, the community
-stream's frame of the server set (issue #3308). A unit of work built without
-the bus refuses to commit such a write rather than drop its frame.
+A commit also publishes the status events of the writes it made durable, and a rollback
+— of the transaction or of a savepoint — discards the ones it undid: the servers
+repository stages one per changed row, so a use case that writes ``observed_state``
+cannot forget the live frame, and no frame precedes its commit.
+:class:`StatusEventsNotWiredError` lists the writes that stage one. A unit of work built
+without the bus refuses to commit such a write rather than drop its frame.
 """
 
 from __future__ import annotations
@@ -74,15 +70,10 @@ class SqlAlchemyUnitOfWork(UnitOfWork):
     ) -> None:
         self._session_factory = session_factory
         self._session: AsyncSession | None = None
-        # The bus a commit publishes its status events on. Required by any
-        # unit of work that writes ``observed_state``, changes
-        # ``desired_state`` (issue #3428), places or releases a server
-        # (issue #3818), adds or deletes one (issue #3308), writes its backup
-        # retention policy (issue #4169), ends its creation (issue #4068),
-        # writes one of its backup schedules (issue #4167), or marks its working
-        # set torn or clears that mark (issue #3204): without it such a commit
-        # raises ``StatusEventsNotWiredError``.
-        # ``None`` suits only a unit of work that does none of these.
+        # The bus a commit publishes its status events on. Required by any unit of work
+        # that makes one of the writes ``StatusEventsNotWiredError`` lists: without it
+        # such a commit raises that error. ``None`` suits only a unit of work that makes
+        # none of them.
         self._real_time_events = real_time_events
 
     async def __aenter__(self) -> SqlAlchemyUnitOfWork:
@@ -135,11 +126,10 @@ class SqlAlchemyUnitOfWork(UnitOfWork):
 
     @contextlib.asynccontextmanager
     async def savepoint(self) -> AsyncIterator[None]:
-        # A SAVEPOINT, so a refused write rolls back to it instead of
-        # deactivating the whole transaction (issue #2612). Leaving the block
-        # normally releases it -- flushing what the body staged, which is also
-        # what puts the refusal on the statement the body owns rather than on
-        # whichever later autoflush would otherwise have run it.
+        # A SAVEPOINT, so a refused write rolls back to it instead of deactivating the
+        # whole transaction. Leaving the block normally releases it -- flushing what the
+        # body staged, which is also what puts the refusal on the statement the body
+        # owns rather than on whichever later autoflush would otherwise have run it.
         assert self._session is not None
         # The status events staged inside go with the writes that staged them
         # if the savepoint rolls back; the ones staged before it stay.

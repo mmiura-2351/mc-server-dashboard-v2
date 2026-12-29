@@ -108,9 +108,6 @@ def _app(
     return app
 
 
-# --- platform-admin global view -------------------------------------------
-
-
 def test_platform_audit_requires_platform_admin() -> None:
     app = _app(CapturingAuditQuery(), platform_admin=False)
     client = _client(app)
@@ -129,7 +126,7 @@ def test_platform_audit_lists_records() -> None:
     assert len(body["records"]) == 1
     assert body["records"][0]["operation"] == "server:create"
     assert body["records"][0]["outcome"] == "success"
-    # Canonical RFC 3339 UTC form: the ``Z`` suffix, not ``+00:00`` (issue #632).
+    # Canonical RFC 3339 UTC form: the ``Z`` suffix, not ``+00:00``.
     assert body["records"][0]["created_at"] == "2026-06-04T12:00:00Z"
 
 
@@ -165,9 +162,6 @@ def test_platform_audit_rejects_oversized_limit() -> None:
     app = _app(CapturingAuditQuery(), platform_admin=True)
     client = _client(app)
     assert client.get("/api/audit", params={"limit": 9999}).status_code == 422
-
-
-# --- community-scoped view -------------------------------------------------
 
 
 def test_community_audit_non_member_is_404() -> None:
@@ -209,9 +203,6 @@ def test_community_audit_forces_path_community_onto_filter() -> None:
     assert resp.status_code == 200
     assert query.last_filter is not None
     assert query.last_filter.community_id == _COMMUNITY
-
-
-# --- read-time name enrichment (issue #682) --------------------------------
 
 
 def _record(
@@ -280,8 +271,7 @@ def test_resolves_server_target_to_server_name() -> None:
 
 
 def test_resolves_file_target_as_server_name() -> None:
-    # A `file` target's id is the owning server's UUID (audit convention), so it
-    # resolves to the server name.
+    # A `file` target carries its server's id, so it resolves to the server name.
     target = uuid.uuid4()
     record = _record(target_type="file", target_id=target)
     resolver = FakeNameResolver(server_names={target: "creative"})
@@ -331,9 +321,7 @@ def test_deleted_subject_falls_back_to_null_names() -> None:
 
 
 def test_batches_lookups_across_rows() -> None:
-    # Distinct ids on the page are resolved in a single batched call per kind, not
-    # per row (no N+1). Two rows share one actor; both their distinct user ids are
-    # asked for at once.
+    # Two rows share one actor and one target: one lookup, not one per row.
     actor = uuid.uuid4()
     user_target = uuid.uuid4()
     records = [
@@ -350,7 +338,6 @@ def test_batches_lookups_across_rows() -> None:
 
     assert [r["actor_username"] for r in rows] == ["alice", "alice"]
     assert [r["target_name"] for r in rows] == ["bob", "bob"]
-    # One batched user lookup, holding the two distinct user ids.
     assert len(resolver.user_id_calls) == 1
     assert set(resolver.user_id_calls[0]) == {actor, user_target}
 

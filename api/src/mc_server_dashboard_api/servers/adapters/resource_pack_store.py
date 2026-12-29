@@ -5,37 +5,32 @@ key namespace (top-level, outside ``communities/``). Uses the same
 :class:`~...storage.adapters.object_store.S3ClientFactory` as the main
 ``ObjectStorage`` adapter.
 
-The seam translates the storage error so no storage type crosses back into the
-servers layer (mirroring ``backup_store.py``): a missing blob surfaces as
-:class:`ResourcePackNotFoundError`, which the download routes map to 404 —
-an orphaned row is not retrievable, not a degraded backend (issue #2321).
-
-An outage is the store's other answer, and on the two calls a download makes —
-:meth:`size` and :meth:`open` — it surfaces as
+The seam translates the storage error so no storage type crosses back into the servers
+layer (mirroring ``backup_store.py``): a missing blob surfaces as
+:class:`ResourcePackNotFoundError`, which the download routes map to 404 — an orphaned
+row is not retrievable, not a degraded backend. An outage is the store's other answer,
+and on the two calls a download makes — :meth:`size` and :meth:`open` — it surfaces as
 :class:`ResourcePackStorageUnavailableError`, which the edge maps to 503
-``storage_unavailable`` (issue #2455). :meth:`open` included: the routes now begin
-the stream before they write the headers, so the locating half of the read can
-still choose that status, and one outage yields one status whichever of the two
-calls it strikes. Only an outage that strikes once the body is already flowing has
-no status left to choose, and stays the truncated body guarded by the routes' byte
-count (issue #2337).
+``storage_unavailable``. :meth:`open` is included: the routes begin the stream before
+they write the headers, so the locating half of the read can still choose that status,
+and one outage yields one status whichever of the two calls it strikes. Only an outage
+that strikes once the body is already flowing has no status left to choose, and stays
+the truncated body guarded by the routes' byte count.
 
-That holds only because the layer below produces the typed error in the first
-place: the object client translates a backend 5xx / transport failure on
-``head_object`` and ``get_object``, not just on the writes (issues #2376, #2378).
+That holds only because the layer below produces the typed error in the first place: the
+object client translates a backend 5xx / transport failure on ``head_object`` and
+``get_object``, not just on the writes.
 
-The write paths — :meth:`put` and :meth:`delete` — translate the same way (issue
-#2458), and what their callers do with it follows from what a failure leaves
-behind:
+The write paths — :meth:`put` and :meth:`delete` — translate the same way, and what
+their callers do with it follows from what a failure leaves behind:
 
-- An interrupted :meth:`put` leaves no pack row: the row is inserted only after
-  ``put`` returns. It usually leaves no blob either — the object client aborts
-  the multipart upload before it reports the outage, and an incomplete upload is
-  never an object — but not always: when the store completes the upload and the
-  response is lost, the abort finds nothing to undo and the completed blob
-  stays, referenced by no row and therefore never served, until the
-  resource-pack GC reclaims it (issue #3277). Every upload mints a fresh pack id,
-  so a retry shares no key with the failed attempt either way: the upload route
+- An interrupted :meth:`put` leaves no pack row: the row is inserted only after ``put``
+  returns. It usually leaves no blob either — the object client aborts the multipart
+  upload before it reports the outage, and an incomplete upload is never an object — but
+  not always: when the store completes the upload and the response is lost, the abort
+  finds nothing to undo and the completed blob stays, referenced by no row and therefore
+  never served, until the resource-pack GC reclaims it. Every upload mints a fresh pack
+  id, so a retry shares no key with the failed attempt either way: the upload route
   answers 503 ``storage_unavailable``.
 - An interrupted :meth:`delete` may have removed some of the pack's objects. It
   is idempotent — it re-lists the prefix, and the store treats deleting an absent
@@ -47,9 +42,9 @@ behind:
 :meth:`list_entries` feeds that GC: every blob under the namespace, with its key,
 the pack id the key names, its size and its store time.
 
-An error names its key repr'd (issue #3922): the key ends in the filename, a pack
-stored before the upload refused control characters may carry them, and a
-traceback that logs the error keeps its line breaks.
+An error names its key repr'd: the key ends in the filename, a pack stored before the
+upload refused control characters may carry them, and a traceback that logs the error
+keeps its line breaks.
 """
 
 from __future__ import annotations
@@ -92,9 +87,8 @@ def _pack_id_of(key: str) -> ResourcePackId | None:
     """The pack a ``resource-packs/<pack-id>/<filename>`` key names, else ``None``.
 
     Only a key :func:`_key` could have built names a pack: a canonical UUID and a
-    non-empty filename. A stray key under the namespace is no pack's, so it is
-    neither an error (one would stop every GC pass for good) nor a pack id the GC
-    could act on (issue #3277).
+    non-empty filename. A stray key under the namespace is no pack's, so it is neither
+    an error (one would stop every GC pass for good) nor a pack id the GC could act on.
     """
 
     head, _, filename = key.removeprefix(KeyNamespace.RESOURCE_PACKS).partition("/")
@@ -121,10 +115,9 @@ class ObjectResourcePackStore(ResourcePackStore):
             async with self._client_factory() as client:
                 await client.upload_multipart(key, stream)
         except ObjectStoreUnavailableError as exc:
-            # The client has already tried to abort the multipart upload. A blob
-            # can still be left under this key -- a completion whose response was
-            # lost cannot be aborted -- but no row will name it (issues #2458,
-            # #3277).
+            # The client has already tried to abort the multipart upload. A blob can
+            # still be left under this key -- a completion whose response was lost
+            # cannot be aborted -- but no row will name it.
             raise ResourcePackStorageUnavailableError(repr(key)) from exc
 
     def open(self, pack_id: ResourcePackId, filename: str) -> AsyncIterator[bytes]:
@@ -135,25 +128,22 @@ class ObjectResourcePackStore(ResourcePackStore):
     ) -> AsyncIterator[bytes]:
         key = _key(pack_id, filename)
         try:
-            # The exit is shielded: a download disconnected while a read is
-            # pending unwinds through it inside a cancelled scope (issue #3318).
+            # The exit is shielded: a download disconnected while a read is pending
+            # unwinds through it inside a cancelled scope.
             async with shielded_exit(self._client_factory()) as client:
                 async with aclosing(await client.get_object(key)) as body:
                     async for chunk in body:
                         yield chunk
         except NotFoundError as exc:
-            # ``open`` does no I/O itself, so this fires on the first iteration.
-            # The download routes begin the stream before writing the headers
-            # (issue #2455), so that lands as their 404 rather than as a body
-            # missing from an already-committed 200.
+            # ``open`` does no I/O itself, so this fires on the first iteration. The
+            # download routes begin the stream before writing the headers, so that lands
+            # as their 404 rather than as a body missing from an already-committed 200.
             raise ResourcePackNotFoundError(repr(key)) from exc
         except ObjectStoreUnavailableError as exc:
-            # A store outage on the locating half of the read reaches the route
-            # before any byte is on the wire (issue #2455), so it must arrive as
-            # the servers type the routes answer 503 for rather than as a storage
-            # type crossing the seam. An outage that strikes mid-body translates
-            # the same way and still aborts the response — the status is committed
-            # by then (issue #2337).
+            # A store outage on the locating half of the read reaches the route before
+            # any byte is on the wire, so the route can answer 503. An outage that
+            # strikes mid-body translates the same way and still aborts the response —
+            # the status is committed by then.
             raise ResourcePackStorageUnavailableError(repr(key)) from exc
 
     async def delete(self, pack_id: ResourcePackId) -> None:
@@ -164,12 +154,11 @@ class ObjectResourcePackStore(ResourcePackStore):
                 for obj in objects:
                     await client.delete_object(obj.key)
         except ObjectStoreUnreachableError as exc:
-            # Kept apart from the wider type: the GC ends its pass on this one
-            # (issue #3871).
+            # Kept apart from the wider type: the GC ends its pass on this one.
             raise ResourcePackStorageUnreachableError(prefix) from exc
         except ObjectStoreUnavailableError as exc:
-            # Possibly partway through the prefix. Re-running lists only what is
-            # left, so the objects already removed are not an error (issue #2458).
+            # Possibly partway through the prefix. Re-running lists only what is left,
+            # so the objects already removed are not an error.
             raise ResourcePackStorageUnavailableError(prefix) from exc
 
     async def size(self, pack_id: ResourcePackId, filename: str) -> int:
@@ -178,10 +167,9 @@ class ObjectResourcePackStore(ResourcePackStore):
             async with self._client_factory() as client:
                 result = await client.head_object(key)
         except ObjectStoreUnavailableError as exc:
-            # The probe the download routes declare Content-Length from. It sits in
-            # the same window as the open above and answers the same route, so one
-            # outage must not be a 503 or a 500 depending on which call it struck
-            # (issue #2455).
+            # The probe the download routes declare Content-Length from. It sits in the
+            # same window as the open above and answers the same route, so one outage
+            # must not be a 503 or a 500 depending on which call it struck.
             raise ResourcePackStorageUnavailableError(repr(key)) from exc
         if result is None:
             raise ResourcePackNotFoundError(repr(key))

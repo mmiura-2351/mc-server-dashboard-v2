@@ -1,10 +1,10 @@
-"""A spool's open for writing runs off the loop, its handle owned (#3612).
+"""A spool's open for writing runs off the loop, its handle owned.
 
-Every path that spools bytes to a temp file writes it through
-``_writing_off_loop``. Its open ran on the loop, so slow filesystem metadata I/O
-blocked the whole loop. Off the loop, a cancel during the open does not stop the
-worker thread: the open can finish after the cancelled caller has removed its
-spool, recreate it (the #3553 race), and return a handle that no one owns.
+Every path that spools a byte stream to a temp file writes it through
+``_writing_off_loop``, whose open runs off the loop: on the loop, slow filesystem
+metadata I/O would block the whole loop. Off the loop, a cancel during the open
+does not stop the worker thread: the open can finish after the cancelled caller
+has removed its spool, recreate it, and return a handle that no one owns.
 
 Each case holds the open on its worker and cancels the caller, which must be
 cancelled at once, with the spool already removed, while the open is still held.
@@ -66,7 +66,7 @@ def _hold_open(monkeypatch: pytest.MonkeyPatch, hold: _HeldOpen, prefix: str) ->
     """Hold the first open of a ``prefix`` temp file for writing.
 
     The hold has no timeout: one that let go by itself would let the open finish
-    before the cancel it is held for (issue #3600). The test's ``finally`` and the
+    before the cancel it is held for. The test's ``finally`` and the
     fixture's teardown release it. An open on the loop's own thread is recorded and
     not held, since nothing could release it then.
     """
@@ -138,7 +138,7 @@ async def _write_snapshot(
             raise
 
     def _staging_kept() -> None:
-        # The open is staging work, so the abort leaves the staging to it (#3653).
+        # The open is staging work, so the abort leaves the staging to it.
         storage.sweep()
         assert staging.is_dir()
         assert storage._is_staging_active(staging)
@@ -191,7 +191,7 @@ _SITES = [
 
 
 # The bound of each wait on the held open's thread or on a cleanup: a close or
-# removal can wait behind a queued fsync on a loaded host (issue #3624). A test
+# removal can wait behind a queued fsync on a loaded host. A test
 # runs several in turn, so its timeout is their sum plus 30 s of headroom (the
 # suite-wide 120 s would fire first, hiding the assertion that explains a failure).
 _BOUND = 120
@@ -199,7 +199,7 @@ _BOUND = 120
 
 async def _until(predicate: Callable[[], bool]) -> None:
     # A bound, not a delay: a close or removal can wait behind a queued fsync on a
-    # loaded host (issue #3624). Each caller asserts the predicate right after.
+    # loaded host. Each caller asserts the predicate right after.
     loop = asyncio.get_running_loop()
     deadline = loop.time() + _BOUND
     while not predicate() and loop.time() < deadline:
@@ -257,7 +257,7 @@ async def test_a_cancelled_open_that_fails_still_hands_back_its_staging(
     hold: _HeldOpen, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The late open fails: no file to close, and the staging it was counted
-    against is still removed and its lease released (issue #3653)."""
+    against is still removed and its lease released."""
 
     harness = build_harness("fs", tmp_path)
     community, server = new_scope()
@@ -311,7 +311,7 @@ async def test_a_late_open_whose_close_cannot_be_dispatched_is_still_reclaimed(
     site: _Site, hold: _HeldOpen, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The late open returns once the executor has shut down and no thread can
-    start (PR #3663 review B1): its handle is still closed and its count released,
+    start: its handle is still closed and its count released,
     and the spool it recreated is removed."""
 
     harness = build_harness(site.backend, tmp_path)
@@ -366,7 +366,7 @@ async def test_a_late_spool_is_removed_even_if_its_close_raises(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The removal does not hang on the close: it is scheduled whatever the close
-    dispatch does (PR #3663 review B1)."""
+    dispatch does."""
 
     spool = tmp_path / ".spool.tmp"
     out = builtins.open(spool, "wb")

@@ -1,4 +1,4 @@
-"""Names that are not UTF-8, and DEL, through both backends (issue #4503).
+"""Names that are not UTF-8, and DEL, through both backends.
 
 A name is bytes: fs holds any, while an S3 key must be UTF-8. The object adapter
 escapes such a name into its keys (:mod:`...adapters.object_key`, STORAGE.md

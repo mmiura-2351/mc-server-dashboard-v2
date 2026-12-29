@@ -1,4 +1,4 @@
-"""The declared-length guards for streaming response bodies (issues #2318, #2415)."""
+"""The declared-length guards for streaming response bodies."""
 
 import logging
 from collections.abc import AsyncIterator
@@ -49,10 +49,9 @@ def _guard_records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
 async def test_a_short_body_logs_the_attributable_failure_naming_both_numbers(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # BaseHTTPMiddleware discards the propagated exception before it reaches a
-    # log handler — h11 raises on the terminal empty-body message first — so the
-    # attributable diagnosis, both byte counts, must be emitted here, at the
-    # point counted() raises, rather than relying on propagation (issue #2385).
+    # BaseHTTPMiddleware discards the propagated exception before it reaches a log
+    # handler (h11 raises on the terminal empty-body message first), so the diagnosis,
+    # both byte counts, must be logged where counted() raises.
     with caplog.at_level(logging.ERROR, logger=_GUARD_LOGGER):
         with pytest.raises(ShortResponseBodyError):
             await _drain(counted(_chunks([b"short"]), 99))
@@ -66,15 +65,11 @@ async def test_a_short_body_logs_the_attributable_failure_naming_both_numbers(
 async def test_a_matching_body_logs_nothing(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # The normal (non-short) path must stay silent: the diagnostic is only for a
-    # genuine short body, and it must not double-log an in-spec response.
+    # The diagnostic is only for a genuine short body.
     with caplog.at_level(logging.ERROR, logger=_GUARD_LOGGER):
         body = await _drain(counted(_chunks([b"exactly"]), len(b"exactly")))
     assert body == b"exactly"
     assert _guard_records(caplog) == []
-
-
-# --- started(): locate the source before the headers (issue #2415) ---------
 
 
 class _OpeningError(Exception):
@@ -100,16 +95,15 @@ async def test_started_delivers_the_same_bytes_in_the_same_chunks() -> None:
 
 
 async def test_started_raises_the_sources_opening_failure_at_the_call() -> None:
-    # The point of the helper: a store that reports its miss on the first
-    # iteration reports it HERE, where the caller can still choose a status,
-    # rather than after the response has started (issue #2415).
+    # A store that reports its miss on the first iteration reports it HERE, where the
+    # caller can still choose a status, rather than after the response has started.
     with pytest.raises(_OpeningError):
         await started(_failing_open())
 
 
 async def test_started_leaves_a_later_failure_where_it_was() -> None:
-    # Only the opening half moves. A failure once the bytes are flowing still
-    # surfaces during iteration, where the route's byte count fails it (#2318).
+    # Only the opening half moves. A failure once the bytes are flowing still surfaces
+    # during iteration, where the route's byte count fails it.
     stream = await started(_failing_after([b"first"]))
     with pytest.raises(_OpeningError):
         await _drain(stream)
@@ -122,13 +116,9 @@ async def test_started_on_an_empty_source_yields_nothing() -> None:
 
 
 async def test_started_composes_with_the_declared_length_guard() -> None:
-    # The two guards are used together on the download route: the count still
-    # sees every byte, including the one pulled ahead.
+    # The count still sees every byte, including the one pulled ahead.
     with pytest.raises(ShortResponseBodyError):
         await _drain(counted(await started(_chunks([b"short"])), 99))
-
-
-# --- closing a begun stream (issue #3234) -----------------------------------
 
 
 class _Source:

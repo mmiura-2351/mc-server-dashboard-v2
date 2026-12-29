@@ -3,8 +3,7 @@
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
 skipped otherwise (TESTING.md Section 5). Verifies that
 :class:`ServerJarReferences` reads the resolved-JAR content key off real server
-rows' ``config`` blob and returns the distinct set the GC diffs the pool against
-(issue #293). The rows matter, so this is a DB test, not a unit test.
+rows' ``config`` blob and returns the distinct set the GC diffs the pool against.
 """
 
 from __future__ import annotations
@@ -106,7 +105,7 @@ async def _create_server(
             assert loaded is not None
             loaded.config = {**loaded.config, JAR_KEY_CONFIG_FIELD: jar}
             # The start's write records the key; an edit's update() leaves it as
-            # the row holds it (issue #4801).
+            # the row holds it.
             assert await uow.servers.update_lifecycle(
                 loaded,
                 expected_from=loaded.desired_state,

@@ -1,4 +1,4 @@
-"""Round-trip for the 0051 server final-snapshot-failure migration (issue #3977).
+"""Round-trip for the 0051 server final-snapshot-failure migration.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
 skipped otherwise (TESTING.md Section 5). Verifies that upgrade adds the two

@@ -1,4 +1,4 @@
-"""Structural validator for Minecraft ``.mca`` region containers (issue #738).
+"""Structural validator for Minecraft ``.mca`` region containers.
 
 A region file is a flat array of 4 KiB *sectors*. The first two sectors are
 header tables: a 1024-entry *location table* (sector 0) followed by a 1024-entry
@@ -7,32 +7,28 @@ big-endian sector ``offset`` and a 1-byte ``sectorCount``; an all-zero entry
 means the chunk is absent. A present chunk's payload begins at its sector with a
 5-byte prefix: a 4-byte big-endian ``length`` and a 1-byte compression scheme.
 
-A crash during a chunk save (the failure reproduced in #703) truncates the file:
+A crash during a chunk save truncates the file:
 a location entry points past EOF, a referenced chunk's declared length overruns
 the real file size, or its prefix is severed mid-write. This module catches that
 **structurally** — location-table sector bounds and per-present-chunk
-length/compression sanity, with BYTE-PRECISE EOF bounds — reading only the two
-header tables and each present chunk's 5-byte prefix (O(header) per region; region
-payloads are never loaded). It does **not** decompress or NBT-decode.
+length/compression sanity, with BYTE-PRECISE EOF bounds — reading only the
+location table and each present chunk's 5-byte prefix (O(header) per region;
+region payloads are never loaded). It does **not** decompress or NBT-decode.
 
-One rule set, applied everywhere (issue #927). An earlier design (issue #923, #925)
-split the rules by snapshot SOURCE: a STOPPED world was assumed 4096-padded (MC 26.x
-pads region files to a sector boundary only on shutdown/close) and its non-4096 size
-treated as a torn save, while a RUNNING world's legitimate UNPADDED tail — the last
-chunk ends mid-sector and the file size is not a 4096 multiple — was accepted. That
-``stopped => padded`` invariant does NOT hold: a sweep-stop timeout, SIGKILL, OOM,
-crash, or host loss can leave a stopped world's regions unpadded, and the stop-leg
-checkpoint then fails exactly when it is the last chance to capture the world. The
-strict alignment check added detection power ONLY under that invalid invariant, so
-the split is collapsed: the single rule set is the former LIVE rule.
+One rule set applies to every snapshot source. A running world's region file has
+an UNPADDED tail — the last chunk ends mid-sector and the file size is not a 4096
+multiple — and MC 26.x pads it to a sector boundary only on shutdown/close. A
+stopped world is not always padded either: a sweep-stop timeout, SIGKILL, OOM,
+crash, or host loss can leave its regions unpadded, and refusing them would fail
+the stop-leg checkpoint exactly when it is the last chance to capture the world.
 
 * A non-4096-aligned size is NOT corruption: it is the normal on-disk shape of an
   unpadded tail (verified on a live 26.1.2 server: the trailing chunk is complete
   and decompresses cleanly). Alignment is retained as a signal only for the
   sub-header-size case below.
 * A non-zero size below 8192 (two header sectors) is a torn save: a valid region
-  carries both header tables, so anything shorter is structurally broken. The reason
-  name ``not_4096_aligned`` is kept (it is the only alignment-derived verdict left).
+  carries both header tables, so anything shorter is structurally broken. Its
+  reason is ``not_4096_aligned``, the only alignment-derived verdict.
 * Per present chunk: the sector offset must clear both header sectors and start
   before EOF; the compression scheme must be known; the declared length must be
   >= 1 and fit its own sector allocation (``length <= sector_count*4096 - 4``, the
@@ -43,7 +39,7 @@ the split is collapsed: the single rule set is the former LIVE rule.
   still catching a trailing chunk whose declared length overruns EOF.
 * A short prefix read at a bounds-valid offset (the file is torn 1-4 bytes into the
   chunk's first sector) is ``truncated_chunk``, not a read fault.
-* A 0-byte file is an empty region container (issue #905), structurally sound.
+* A 0-byte file is an empty region container, structurally sound.
 
 This rule-for-rule mirror matches the Go validator (regionfsck.go), the Worker's
 source-side fail-fast.
@@ -122,22 +118,23 @@ def _check_region(size: int, fh: BinaryIO) -> ReasonCode | None:
 
     The shared core behind :func:`check_region_file` (a local path) and
     :func:`check_region_bytes` (an in-memory body). Returns ``None`` if sound or
-    the first :class:`ReasonCode` that fails; reads at most the 8 KiB header plus a
-    5-byte prefix per present chunk, so it never loads the region payload.
+    the first :class:`ReasonCode` that fails; reads at most the 4 KiB location
+    table plus a 5-byte prefix per present chunk, so it never loads the region
+    payload.
 
-    One rule set (issue #927): a non-4096-aligned size is the normal unpadded tail of
-    a 26.x world (not a torn save) and the per-chunk EOF bound is byte-precise. See
-    the module docstring.
+    A non-4096-aligned size is the normal unpadded tail of a 26.x world (not a
+    torn save) and the per-chunk EOF bound is byte-precise. See the module
+    docstring.
     """
     # A 0-byte file is an empty region container — Minecraft legitimately writes
     # these (e.g. fresh poi/r.*.mca with no chunks yet) — so it is structurally
-    # sound, not a torn save (issue #905).
+    # sound, not a torn save.
     if size == 0:
         return None
 
     # A valid region carries both header tables (location + timestamp), so the
     # smallest sound non-empty file is two sectors. A non-zero size below that is a
-    # torn save. A size that is not a 4096 multiple is NOT corruption (issue #927):
+    # torn save. A size that is not a 4096 multiple is NOT corruption:
     # it is the normal unpadded tail of a 26.x world, so only the below-header-size
     # floor is enforced; the per-chunk byte-precise EOF bound below catches a real
     # overrun.
@@ -203,8 +200,8 @@ def check_region_file(path: Path) -> ReasonCode | None:
 
     Returns ``None`` if the file is structurally sound, or the first
     :class:`ReasonCode` that fails. Raises ``OSError`` only on a real I/O error.
-    Reads at most the 8 KiB header plus a 5-byte prefix per present chunk. The single
-    rule set (issue #927); see :func:`_check_region`.
+    Reads at most the 4 KiB location table plus a 5-byte prefix per present
+    chunk; see :func:`_check_region`.
     """
     size = path.stat().st_size
     with path.open("rb") as fh:
@@ -212,16 +209,14 @@ def check_region_file(path: Path) -> ReasonCode | None:
 
 
 def check_region_bytes(name: str, data: bytes) -> RegionFinding | None:
-    """Structurally validate one ``.mca`` region held in memory (issue #750).
+    """Structurally validate one ``.mca`` region held in memory.
 
     The object-store adapter has no local working-set tree to walk: its region
     files arrive as object bodies. This runs the same structural check over a
-    region's bytes (seeking within an in-memory buffer, never loading the payload
-    beyond the header + per-chunk prefix the check reads) so the object backend can
+    region's bytes so the object backend can
     apply the same fail-closed gate the fs adapter applies via
     :func:`check_working_set`. Returns a :class:`RegionFinding` carrying ``name``
-    when corrupt, or ``None`` when sound. The single rule set (issue #927); see
-    :func:`_check_region`.
+    when corrupt, or ``None`` when sound. See :func:`_check_region`.
     """
     reason = _check_region(len(data), io.BytesIO(data))
     if reason is None:
@@ -237,7 +232,7 @@ class MissingRegionFinding:
     ``region``, ``DIM-1/region``, ``dimensions/<ns>/<dim>/region``); ``lost`` is
     the sorted set of ``.mca`` file names present in the reference set but absent
     from the new one. A partial loss is the corruption signature this check
-    catches (issue #854).
+    catches.
     """
 
     directory: Path
@@ -246,7 +241,7 @@ class MissingRegionFinding:
 
 @dataclass(frozen=True)
 class MissingRegionReport:
-    """The aggregate of comparing a new working set against the prior one (#854).
+    """The aggregate of comparing a new working set against the prior one.
 
     ``partial_loss`` lists one finding per region dir that lost SOME-but-not-ALL
     of its ``.mca`` files between the reference (prior ``current/``) set and the
@@ -286,7 +281,7 @@ def _region_sets_by_dir(root: Path) -> dict[Path, set[str]]:
 def compare_region_name_sets(
     new: dict[Path, set[str]], reference: dict[Path, set[str]]
 ) -> MissingRegionReport:
-    """Diff two region-dir -> ``.mca`` name-set maps for partial region loss (#854).
+    """Diff two region-dir -> ``.mca`` name-set maps for partial region loss.
 
     The adapter-agnostic core behind :func:`check_missing_regions` (a local tree)
     and the object backend (object keys grouped by prefix). For each directory in
@@ -312,7 +307,7 @@ def compare_region_name_sets(
 
 
 def check_missing_regions(new_root: Path, reference_root: Path) -> MissingRegionReport:
-    """Compare a new working set against the prior one for partial region loss (#854).
+    """Compare a new working set against the prior one for partial region loss.
 
     Every other integrity gate validates only files that EXIST, so a region file
     that vanished is structurally valid absence: the snapshot publishes, the
@@ -340,9 +335,9 @@ def check_working_set(root: Path) -> WorkingSetReport:
     regardless of where it sits. Returns a :class:`WorkingSetReport`; corruption
     is reported in the result, never raised.
 
-    The single rule set (issue #927) applies to every region: a non-4096-aligned
-    tail is the normal on-disk shape, not a tear, at every gate (the publish gate on
-    either source, and the store/archive consumers). See the module docstring above.
+    The single rule set applies to every region: a non-4096-aligned tail is the
+    normal on-disk shape, not a tear, at every gate (the publish gate on either
+    source, and the store/archive consumers). See the module docstring above.
     """
     scanned = 0
     corrupt: list[RegionFinding] = []

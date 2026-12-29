@@ -1,8 +1,8 @@
-"""A request string Postgres cannot store is refused 422 (issues #4520, #4760).
+"""A request string Postgres cannot store is refused 422.
 
-Drives the real app against PostgreSQL, which refuses a NUL in a text column and
-a btree index row past 2,704 bytes: without the request rules, each request
-below reaches a query and answers 500.
+Drives the real app against PostgreSQL, which refuses a NUL in a text column and a btree
+index row past 2,704 bytes: without the request rules, each request below would reach a
+query and answer 500.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
 skipped otherwise (TESTING.md Section 5).

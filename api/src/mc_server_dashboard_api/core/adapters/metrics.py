@@ -1,26 +1,21 @@
-"""Process-wide Prometheus metrics registry and primitives (issue #282).
+"""Process-wide Prometheus metrics registry and primitives.
 
-This is infrastructure: a single place that owns the metric objects and the
-exposition registry behind the ``/metrics`` endpoint. It is an *adapter* module —
-the application/domain layers never import it; only the edge (the app factory,
-the ``/metrics`` route) and the background seams that already exist (the
-reconciler loop, the audit recorder) touch the objects here.
-The import-linter contracts forbid domain/application importing ``adapters``, so
-placing the counters here keeps the seams' coupling honest: a loop or recorder
-adapter importing another adapter is allowed.
+A single place that owns the metric objects and the exposition registry behind the
+``/metrics`` endpoint. It is an *adapter* module: the import-linter contracts forbid
+``domain`` and ``application`` importing it. Its users are the edge (the app
+factory, the ``/metrics`` route) and other adapters (the reconciler loop, the audit
+recorder).
 
 A dedicated :class:`CollectorRegistry` (not the global default) is used so the
 process owns one explicit registry, repeated ``create_app()`` calls in tests do
 not collide on the default registry, and the exposition output is deterministic.
 
-The metric set is the M2 floor (issue #282): HTTP request count + latency by
-route template and status, servers by observed state (counted at scrape time
-through a bounded query), workers by state, the reconciler tick + last-success
-signals, and the audit-write failure counter. The servers / workers gauges are
-refreshed by the ``/metrics`` route on each scrape; the counters are fed by the
-seams as ticks happen.
+The metric set: servers by observed state (counted at scrape time through a bounded
+query), workers by state, the reconciler tick + last-success signals, the
+audit-write failure counter and the failed-scrape counter. The servers / workers
+gauges are refreshed by the ``/metrics`` route on each scrape.
 
-The HTTP request metrics are not declared here (#3563). FastAPI records them
+The HTTP request metrics are not declared here. FastAPI records them
 itself through its native OpenTelemetry telemetry, under the OpenTelemetry
 semantic-convention names (``http_server_request_duration_seconds``,
 ``http_server_active_requests``). This module owns the meter provider that
@@ -71,7 +66,7 @@ HTTP_TELEMETRY: TelemetryConfig = {
     "auto_configure": False,
 }
 
-# Reconciler tick counter and last-success timestamp (issue #101 seam). The loop
+# Reconciler tick counter and last-success timestamp. The loop
 # increments ``reconciler_ticks_total`` each iteration it ticks and sets
 # ``reconciler_last_success_timestamp_seconds`` on a clean tick, so an operator
 # can alert on a stalled reconciler (now - last_success too large).
@@ -86,9 +81,8 @@ reconciler_last_success_timestamp_seconds = Gauge(
     registry=REGISTRY,
 )
 
-# Audit-write failures (FR-AUD-2 swallow path). Incremented by the must-not-raise
-# recorder when a write is swallowed, so a silently failing audit trail is
-# observable instead of invisible.
+# Audit-write failures. Incremented by the must-not-raise recorder (FR-AUD-2) when
+# it swallows a failed write, so a failing audit trail is observable.
 audit_write_failures_total = Counter(
     "audit_write_failures_total",
     "Total audit-log writes that failed and were swallowed.",

@@ -29,9 +29,8 @@ from mc_server_dashboard_api.community.domain.value_objects import (
 class Community:
     """Row of the ``community`` table (DATABASE.md Section 5).
 
-    ``max_servers`` / ``max_members`` are the room-for-quotas left by decision
-    #9: nullable and unread by M1 business logic. They exist so a future
-    milestone can enforce limits without a schema change.
+    ``max_servers`` / ``max_members`` are reserved for quotas: nullable, and
+    nothing enforces them (REQUIREMENTS.md Section 9, decision 9).
     """
 
     id: CommunityId
@@ -46,11 +45,7 @@ class Community:
 class CommunitySummary:
     """A community plus its operational counts, for the platform-admin listing.
 
-    The cross-context ``server_count`` is computed by the persistence adapter in
-    one grouped query (the community adapter already reaches the ``server`` table
-    for grant existence checks), so the listing carries the counts without an
-    N+1 (issue #489). ``id``/``name``/``created_at`` come from the ``community``
-    row; the counts default to ``0`` for a community with no members/servers.
+    The counts are ``0`` for a community with no members or servers.
     """
 
     id: CommunityId
@@ -100,10 +95,10 @@ class ResourceGrant:
     A permission set granted to a member on a specific resource. Keyed by
     ``user_id`` for natural querying; ``membership_id`` is the membership instance
     it was granted under (that user's membership of ``community_id``) and
-    ``resource_id`` the server it targets (``server`` is the only M1 type). The
+    ``resource_id`` the server it targets (``server`` is the only type). The
     persistence layer cascades the grant away with either, and a removed and
     re-added member holds a new membership, so no grant carries over (FR-MEM-3,
-    Section 10).
+    DATABASE.md Section 10).
     """
 
     id: ResourceGrantId

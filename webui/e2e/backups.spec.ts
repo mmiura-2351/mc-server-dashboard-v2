@@ -12,9 +12,9 @@ import { signIn } from "./ui.ts";
 const API_URL = process.env.MCD_E2E_API_URL ?? "http://127.0.0.1:8000";
 const MARKER = "e2e-marker.txt";
 
-// Backups tab delete and restore (WEBUI_SPEC.md 6.7, 7.4, issue #1594). No
-// Worker runs, so the server is at rest: the API writes its files, takes its
-// backups and restores them in storage, with no Worker involved.
+// Backups tab delete and restore (WEBUI_SPEC.md 6.7, 7.4). No Worker runs, so
+// the server is at rest: the API writes its files, takes its backups and
+// restores them in storage, with no Worker involved.
 
 // A server whose authoritative copy holds MARKER = "backed up", and one backup
 // of it.

@@ -1,4 +1,4 @@
-"""Capacity probes for the store's filesystem (STORAGE.md Section 7.5, issue #4151).
+"""Capacity probes for the store's filesystem (STORAGE.md Section 7.5).
 
 ``StatvfsCapacityProbe`` serves the ``fs`` and ``remote-fs`` backends, whose
 root is a path on this host. ``SeaweedVolumeCapacityProbe`` serves the
@@ -26,8 +26,7 @@ from mc_server_dashboard_api.storage.domain.capacity import (
 # The volume server answers from a local statfs, so a slow answer is a sick one.
 _TIMEOUT = httpx2.Timeout(5.0)
 
-# The body also lists every volume on the server. One live answer, from a store
-# with a few volumes, was 2566 bytes (issue #4151). 1 MiB is a ceiling against a
+# The body also lists every volume on the server. 1 MiB is a ceiling against a
 # runaway answer.
 MAX_STATUS_BYTES = 1024 * 1024
 

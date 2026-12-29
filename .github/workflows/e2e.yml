@@ -2,12 +2,13 @@ name: e2e
 
 # Cross-language e2e harness. Two independent jobs:
 #
-#   harness          — the data-plane integration harness (issue #111): the REAL
-#                      Go data-plane client driven against the REAL Python API.
-#   container-restart — the container-driver restart scenario (issue #234): the
-#                      REAL container ExecutionDriver driven against the REAL
-#                      Docker daemon (preinstalled on the runner), exercising the
-#                      create-vs-async-remover restart race the unit fakes cannot.
+#   harness          — the data-plane integration harness: the REAL Go data-plane
+#                      client driven against the REAL Python API.
+#   container-restart — the container-driver scenarios: the REAL container
+#                      ExecutionDriver driven against the REAL Docker daemon
+#                      (preinstalled on the runner), exercising the
+#                      create-vs-async-remover restart race the unit fakes cannot
+#                      and the Forge supervised-install path.
 
 on:
   pull_request:
@@ -53,9 +54,9 @@ jobs:
           POSTGRES_DB: mcsd_e2e
           # A throwaway cluster needs no durability, and durability is what
           # makes test time depend on the runner's disk: every COMMIT waits for
-          # its WAL fsync (#3257). A service container takes no command
-          # arguments, so the settings go in through initdb, which writes them
-          # to postgresql.conf. Never for a database whose data matters.
+          # its WAL fsync. A service container takes no command arguments, so
+          # the settings go in through initdb, which writes them to
+          # postgresql.conf. Never for a database whose data matters.
           POSTGRES_INITDB_ARGS: >-
             -c synchronous_commit=off
             -c fsync=off
@@ -105,8 +106,8 @@ jobs:
         working-directory: api
         run: uv run alembic upgrade head
 
-      # The API serves a hydrate only to the Worker the server is assigned to
-      # (issue #4005), so the round trip's server is a row assigned to its Worker.
+      # The API serves a hydrate only to the Worker the server is assigned to,
+      # so the round trip's server is a row assigned to its Worker.
       - name: Seed the round trip's server
         env:
           PGPASSWORD: mcsd
@@ -158,12 +159,13 @@ jobs:
         if: failure()
         run: cat /tmp/uvicorn.log || true
 
-  # The container-driver scenarios against the REAL Docker daemon preinstalled on
-  # the GitHub-hosted runner: the restart race (issue #234) and the Forge
-  # supervised-install path (issue #326). They need neither the API nor Postgres —
-  # only the daemon — so this is a standalone job; both share the one stub image
-  # build. The scenarios are gated by MCD_E2E_DOCKER, which the harness job above
-  # leaves unset; here we set it and point MCD_E2E_STUB_IMAGE at the built image.
+  # The container-driver scenarios against the REAL Docker daemon preinstalled
+  # on the GitHub-hosted runner: the restart race and the Forge
+  # supervised-install path. They need neither the API nor Postgres — only the
+  # daemon — so this is a standalone job; both share the one stub image build.
+  # The scenarios are gated by MCD_E2E_DOCKER, which the harness job above
+  # leaves unset; here we set it and point MCD_E2E_STUB_IMAGE at the built
+  # image.
   container-restart:
     runs-on: ubuntu-latest
     steps:

@@ -1,4 +1,4 @@
-"""Unit tests for FlagControlPlaneReadiness (issue #282)."""
+"""Unit tests for FlagControlPlaneReadiness."""
 
 from __future__ import annotations
 

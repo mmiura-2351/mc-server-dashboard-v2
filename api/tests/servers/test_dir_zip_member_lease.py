@@ -1,8 +1,8 @@
-"""A dir zip closed mid-member closes the member under its own lease (#3734).
+"""A dir zip closed mid-member closes the member under its own lease.
 
 Closing the download exits the working-set view, releasing the view's lease,
 before the member walk is closed and with it the member's stream. That stream
-holds a lease of its own (issues #3618, #3670), so its body is still closed with
+holds a lease of its own, so its body is still closed with
 its snapshot leased, on both backends, through the servers seam.
 """
 

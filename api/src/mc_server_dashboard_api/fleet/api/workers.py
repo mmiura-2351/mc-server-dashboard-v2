@@ -6,12 +6,12 @@ since the fleet is cross-community infrastructure, not community-scoped:
 - ``GET /workers`` lists the registered Workers with their advertised
   capabilities, current liveness, drain flag, and load (FR-WRK-2). The drain
   flag stays set while a drained Worker is offline, where ``status`` reads
-  ``offline`` (issue #4804).
+  ``offline``.
 - ``PUT``/``DELETE /workers/{worker_id}/drain`` set or clear a Worker's drain
   flag (FR-WRK-5, worker:manage); a draining Worker is excluded from placement
   AND its assigned servers are marked ``desired=stopped``. The reconciler then
-  drives the graceful stop, which since #849 also takes the final snapshot (the
-  stop scratch is held for it since #845). Clearing the flag only re-enables
+  drives the graceful stop, which also takes the final snapshot. Clearing the flag only
+  re-enables
   placement; it does not restart the servers drain stopped.
 
   Convergence is ASYNCHRONOUS: ``PUT`` returns immediately with the count it
@@ -22,7 +22,8 @@ since the fleet is cross-community infrastructure, not community-scoped:
   server ``grace_seconds`` after the disconnect with no final snapshot: the
   snapshot is skipped, not deferred (CONFIGURATION.md Section 5.6). Confirm
   convergence PER SERVER — each drain-marked server reaching unassigned, at
-  ``observed=stopped`` (``unknown`` when its Worker went away first) — NOT by
+  ``observed=stopped`` (``crashed`` for one that crashed, ``unknown`` when its Worker
+  went away first) — NOT by
   assigned load: drain decrements the placement load synchronously, so ``GET
   /workers`` assigned load drops to 0 before any stop runs.
 
@@ -94,8 +95,9 @@ class DrainResponse(BaseModel):
     # drives the graceful stop + final snapshot while the Worker stays connected
     # (FR-WRK-5); a Worker still gone grace_seconds after its disconnect has its
     # servers released with no final snapshot. Confirm convergence per server
-    # (each reaching unassigned, at observed=stopped, or unknown when its Worker
-    # went away first), NOT by assigned load — drain decrements the load
+    # (each reaching unassigned, at observed=stopped, or crashed for one that crashed,
+    # or unknown when its Worker went away first), NOT by assigned load — drain
+    # decrements the load
     # synchronously, so it drops to 0 before any stop runs.
     servers_stopped: int
 
@@ -123,7 +125,7 @@ def _to_response(snapshot: WorkerSnapshot) -> WorkerResponse:
 
 def _parse_worker_id(raw: str) -> WorkerId:
     # Canonicalised like the registration id, so any spelling of the UUID names
-    # the same Worker (issue #3542). A non-UUID names no Worker (registration
+    # the same Worker. A non-UUID names no Worker (registration
     # refuses one), so it is the same 404 as an unknown id.
     try:
         return WorkerId.parse(raw)

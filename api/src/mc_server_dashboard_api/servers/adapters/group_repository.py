@@ -1,4 +1,4 @@
-"""Async-SQLAlchemy implementation of the ``GroupRepository`` Port (issue #276).
+"""Async-SQLAlchemy implementation of the ``GroupRepository`` Port.
 
 Works on an ``AsyncSession`` owned by the enclosing ``UnitOfWork``; it stages
 rows and runs reads but never commits — commit is the unit of work's job
@@ -53,14 +53,13 @@ class SqlAlchemyGroupRepository(GroupRepository):
                 kind=group.kind.value,
             )
         )
-        # Flush the parent before the children: without an ORM relationship
-        # SQLAlchemy does not order the INSERTs, so the group_player rows would
-        # otherwise hit the FK to player_group before that row exists.
-        # The flush is also the site where the group row's own constraints
-        # surface, so translate them: uq_player_group_community_kind_name for a
-        # concurrent create racer (issue #2000), and
-        # fk_player_group_community_id_community for a community deleted since
-        # the request's authorization gate read the membership (issue #2924).
+        # Flush the parent before the children: without an ORM relationship SQLAlchemy
+        # does not order the INSERTs, so the group_player rows would otherwise hit the
+        # FK to player_group before that row exists. The flush is also the site where
+        # the group row's own constraints surface, so translate them:
+        # uq_player_group_community_kind_name for a concurrent create racer, and
+        # fk_player_group_community_id_community for a community deleted since the
+        # request's authorization gate read the membership.
         try:
             await self._session.flush()
         except IntegrityError as exc:
@@ -96,26 +95,24 @@ class SqlAlchemyGroupRepository(GroupRepository):
         return [await self._hydrate(row) for row in rows]
 
     async def save(self, group: PlayerGroup) -> None:
-        # Re-assert the group before writing anything to it (issue #2613).
-        # ``populate_existing`` forces the read to the database rather than to the
-        # identity map, so this is an existence check and not an accident of what
-        # the session happens to be holding. A group a racer deleted since the use
-        # case's pre-read used to be reported to the caller as a successful edit
-        # whenever there was nothing left to insert -- a rename of a player-less
-        # group, or a removal that emptied the set -- because the writes that
-        # would have violated the FK (#2583) were never staged. The read is the
-        # one thing every save does, so it carries the assertion for all of them.
+        # Re-assert the group before writing anything to it. ``populate_existing``
+        # forces the read to the database rather than to the identity map, so this is an
+        # existence check and not an accident of what the session happens to be holding.
+        # Without it, a group a racer deleted since the use case's pre-read would be
+        # reported to the caller as a successful edit whenever there is nothing left to
+        # insert -- a rename of a player-less group, or a removal that empties the set
+        # -- because no write that violates the FK is staged. The read is the one thing
+        # every save does, so it carries the assertion for all of them.
         #
-        # It also locks the row, before any group_player row is touched (issue
-        # #2965). A group delete locks the row first and then cascades to the
-        # player rows; an edit that held those rows and reached the group row only
-        # through its replacement rows' FK check closed a cycle with it, and
-        # PostgreSQL aborted one of the two as a deadlock (a 500). With one order
-        # the later of the two waits instead: a delete behind an edit deletes once
-        # the edit commits, and an edit behind a delete finds no row here.
-        # ``key_share`` without ``read`` is FOR NO KEY UPDATE, which conflicts
-        # with the delete's FOR UPDATE and with another edit's lock but not with
-        # the FK check an attach makes on the row.
+        # It also locks the row, before any group_player row is touched. A group delete
+        # locks the row first and then cascades to the player rows; an edit that held
+        # those rows and reached the group row only through its replacement rows' FK
+        # check would close a cycle with it, and PostgreSQL would abort one of the two
+        # as a deadlock (a 500). With one order the later of the two waits instead: a
+        # delete behind an edit deletes once the edit commits, and an edit behind a
+        # delete finds no row here. ``key_share`` without ``read`` is FOR NO KEY UPDATE,
+        # which conflicts with the delete's FOR UPDATE and with another edit's lock but
+        # not with the FK check an attach makes on the row.
         row = await self._session.get(
             PlayerGroupModel,
             group.id.value,
@@ -130,7 +127,7 @@ class SqlAlchemyGroupRepository(GroupRepository):
             # aggregate is the source of truth for the upsert/remove the caller made.
             # This execute autoflushes the name update above, so
             # uq_player_group_community_kind_name can surface here for a concurrent
-            # rename racer (issue #2000).
+            # rename racer.
             await self._session.execute(
                 delete(GroupPlayerModel).where(
                     GroupPlayerModel.group_id == group.id.value
@@ -140,10 +137,7 @@ class SqlAlchemyGroupRepository(GroupRepository):
                 self._session.add(_player_model(group.id, player))
             # Flush the staged rows here rather than leaving them for whichever
             # autoflush the caller happens to trigger next, so a violation surfaces
-            # where this method translates it (issue #2583). The one it was added
-            # for, a concurrent group delete leaving
-            # fk_group_player_group_id_player_group unmet, now waits on the row
-            # lock above instead.
+            # where this method translates it.
             await self._session.flush()
         except IntegrityError as exc:
             translate_integrity_error(exc)
@@ -156,11 +150,11 @@ class SqlAlchemyGroupRepository(GroupRepository):
         )
 
     async def attach(self, group_id: GroupId, server_id: ServerId) -> None:
-        # Ask PostgreSQL for the already-attached no-op rather than reading it
-        # first: the read-then-stage this replaced let two concurrent attaches of
-        # the same pair both pass the check, and the loser violated
-        # pk_server_group at an untranslated commit (issue #2612). ON CONFLICT
-        # DO NOTHING gives the loser the same silent success the pre-check gave.
+        # Ask PostgreSQL for the already-attached no-op rather than reading it first: a
+        # read-then-stage would let two concurrent attaches of the same pair both pass
+        # the check, and the loser would violate pk_server_group at the commit, which
+        # has no typed error for it. ON CONFLICT DO NOTHING gives the loser a silent
+        # success instead.
         #
         # Executing the INSERT here rather than staging it also puts the two FKs
         # on a statement this method owns, so a group or server deleted since the

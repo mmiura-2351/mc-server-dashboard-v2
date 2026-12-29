@@ -17,8 +17,8 @@ import (
 )
 
 // These tests pin every touch of the generation marker against what a server can
-// plant at it (issue #3336): the marker sits in the root of a working set the
-// server's own code owns and writes (PR #3296), and the Worker touching it is root
+// plant at it: the marker sits in the root of a working set the
+// server's own code owns and writes, and the Worker touching it is root
 // in the shipped topology. They run on a real filesystem, as whatever user runs the
 // suite, so "outside the working set" is a sibling temp dir rather than a root-only
 // file.
@@ -113,11 +113,9 @@ func markerPlants() []markerPlant {
 // within fails the test when fn has not returned in time: a marker touch that
 // blocks (a FIFO without a writer) must fail the test, not hang the suite. Such a
 // touch never returns, so any budget catches it; this one only has to outlast a
-// loaded host. The marker write fsyncs twice: under a parallel `make check` a
-// touch that cannot block has taken longer than five seconds, and under
-// artificial disk load longer than a minute (issue #3354).
+// loaded host, on which the marker write's two fsyncs are slow.
 //
-// Failing never leaves fn running (issue #3510). A cleanup waits for it to
+// Failing never leaves fn running. A cleanup waits for it to
 // return, and it is registered after the manager's Close, so it runs before it. A
 // command fn runs must run on t.Context(), which is cancelled as the test ends; a
 // touch blocked on the planted FIFO is freed by releaseFifoWhenTheTestEnds.
@@ -143,8 +141,7 @@ func within(t *testing.T, what string, fn func()) {
 // not do: within's cleanup waits for the blocked touch, and runs before a cleanup
 // registered earlier, so it would wait forever on a release that comes after it.
 //
-// It duplicates releaseWhenTheTestEnds from PR #3509 (files_plant_test.go), under
-// another name so that both build once merged; the two can then be consolidated.
+// It duplicates releaseWhenTheTestEnds (files_plant_test.go) under another name.
 func releaseFifoWhenTheTestEnds(t *testing.T, path string) {
 	t.Helper()
 	released := make(chan struct{})
@@ -235,7 +232,7 @@ func TestReadGenerationMarkerAcceptsTheLargestGeneration(t *testing.T) {
 // neither stall the scan nor change what is reported for the others: the planted
 // set is still held, at generation 0 (which makes the API hydrate it), with a WARN.
 func TestHeldServerScansSurviveAPlantedMarkerInOneServer(t *testing.T) {
-	// Server ids are UUIDs (issue #3395); they sort in the order the assertions list them.
+	// Server ids are UUIDs; they sort in the order the assertions list them.
 	const (
 		aHealthy = "a0000000-0000-4000-8000-000000000001"
 		bPlanted = "b0000000-0000-4000-8000-000000000002"
@@ -311,7 +308,7 @@ func TestStartRefusedWhenTheMarkerIsNotARegularFile(t *testing.T) {
 	for _, plant := range markerPlants() {
 		if plant.name == "well-formed but over the size cap" || plant.name == "sparse and huge" {
 			// Regular files: the guard's predicate is the marker's presence, not its
-			// content, exactly as before.
+			// content.
 			continue
 		}
 		t.Run(plant.name, func(t *testing.T) {
@@ -384,7 +381,7 @@ func TestRunningSnapshotDeclaresNoBaseForAPlantedMarkerAndRestampsIt(t *testing.
 
 // A directory planted at the marker cannot be renamed over, so the write fails: the
 // set keeps reading as generation 0 and nothing is declared held. Each failed write
-// removes its own temp (issue #3350): a running server is stamped after every
+// removes its own temp: a running server is stamped after every
 // periodic snapshot, so a temp left per failure would pile up for as long as the
 // directory stays. The directory itself, and what is in it, is left alone.
 func TestWriteGenerationFailsOnADirectoryAtTheMarker(t *testing.T) {
@@ -500,11 +497,11 @@ func TestGenerationTempSweepRemovesAPlantedLinkNotItsTarget(t *testing.T) {
 }
 
 // A regular file holding a well-formed number is what a server writes when it
-// rewrites its own marker (issue #3336). It carries no MAC under the Worker's key, so
-// it reads as generation 0 in both places the value goes (issue #3349): the held
+// rewrites its own marker. It carries no MAC under the Worker's key, so
+// it reads as generation 0 in both places the value goes: the held
 // generation and the snapshot's declared base.
 func TestAForgedWellFormedMarkerIsNotBelieved(t *testing.T) {
-	// A UUID: the held-set scan advertises only directories named by a server id (issue #3395).
+	// A UUID: the held-set scan advertises only directories named by a server id.
 	const serverID = "d0000000-0000-4000-8000-000000000004"
 	tr := &fakeTransfer{gen: 12}
 	m := newManager(t, &fakeDriver{}, &fakeControl{reply: "ok"}).WithTransfer(tr)

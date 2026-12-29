@@ -1,10 +1,10 @@
-"""The store owner marker (STORAGE.md Section 4.3, issue #3870).
+"""The store owner marker (STORAGE.md Section 4.3).
 
 The GCs and the storage sweep delete what this database does not name, so they may
 only run against a store that belongs to this database. At startup the API claims
 its store: it keeps an owner marker that exists, and writes one naming its
 installation id when none does, only on evidence that the store is this
-database's (issue #3886). An empty store is. A store that holds objects is if
+database's. An empty store is. A store that holds objects is if
 the communities and resource packs its keys name, a few sampled per namespace,
 are all rows of this database; one holding only JARs and plugin blobs is if the
 database has rows that name stored objects. Before every destructive pass the
@@ -183,9 +183,6 @@ async def _assert_refused(
     return error
 
 
-# --- a store without a marker -----------------------------------------------------
-
-
 async def test_an_empty_store_is_claimed_without_asking_the_database(
     backend: _Backend,
 ) -> None:
@@ -217,7 +214,7 @@ async def test_a_probe_database_with_its_own_community_does_not_claim_another(
     backend: _Backend, caplog: pytest.LogCaptureFixture
 ) -> None:
     # A probe or dev stack on the live store, past its first community and server:
-    # it has rows, but none of the communities the store holds (issue #3886).
+    # it has rows, but none of the communities the store holds.
     backend.put(_world(_LIVE))
     database = FakeStoreDatabase(rows=True, communities=[_PROBE])
 
@@ -499,7 +496,7 @@ async def test_a_marker_naming_another_installation_refuses_and_is_kept(
         b"[]",
         b'{"installation_id": 7}',
         b'{"installation_id": "x"}',
-        # ``json.loads`` raises RecursionError here (issue #4866).
+        # ``json.loads`` raises RecursionError here.
         pytest.param(b"[" * 200000 + b"]" * 200000, id="nested-past-the-parser"),
     ],
 )
@@ -540,9 +537,6 @@ async def test_a_marker_replaced_after_the_claim_refuses(backend: _Backend) -> N
     backend.seed(_marker(_THEIRS))
 
     assert await ownership.refusal() is not None
-
-
-# --- an operator command that claims nothing (issue #4107) ----------------------
 
 
 async def test_a_command_may_run_on_a_store_whose_marker_names_its_installation(
@@ -606,9 +600,6 @@ async def test_an_fs_claim_removes_a_temp_file_a_crashed_claim_left(
     assert not stale.exists()
     assert fresh.exists()
     assert _named((root / OWNER_MARKER).read_bytes()) == str(_OURS)
-
-
-# --- concurrent first starts -------------------------------------------------
 
 
 class _WaitAfterFirstMiss:
@@ -731,9 +722,6 @@ async def test_an_operator_claim_that_loses_the_race_refuses(
     assert (root / OWNER_MARKER).read_bytes() == _marker(_THEIRS)
 
 
-# --- a store without conditional writes -----------------------------------------
-
-
 class _NoConditionalPut:
     """Delegate to a fake client whose conditional put is unsupported."""
 
@@ -839,9 +827,6 @@ async def test_an_operator_claim_that_reads_no_marker_back_says_so() -> None:
     assert refusal is not None
     assert "has no owner marker" in refusal
     assert "names no installation" not in refusal
-
-
-# --- why the operator's claim did not claim a marked store -------------------------
 
 
 @pytest.mark.parametrize(

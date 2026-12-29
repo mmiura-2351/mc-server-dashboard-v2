@@ -1,16 +1,13 @@
 #!/usr/bin/env bash
-# Orchestrate the Bedrock relay protocol-level E2E run locally (epic #1540,
-# issue #1547). Mirrors scripts/run_relay_e2e.sh's shape (one orchestration
-# script both `make bedrock-e2e` and CI run) but is self-contained: it needs
-# neither Postgres nor the API. The API's OpenBedrockTunnel dispatch and
-# ValidateBedrockTunnel credential minting (issue #1544) are out of scope for
-# this suite -- see relay/test/e2e/bedrock_relay_e2e_test.go's package doc for
-# why -- so this harness proves the wire path AFTER a credential is accepted:
-# relay UDP ingress -> QUIC tunnel -> Worker -> container port, against a real
-# Docker container running a fake-Geyser RakNet responder
-# (worker/test/e2e/stub-geyser) instead of real Geyser (a Modrinth/GeyserMC
-# download would make CI flaky; real Geyser+Floodgate behavior was already
-# validated live, epic #1540 issue #1542).
+# Orchestrate the Bedrock relay protocol-level E2E run locally. Mirrors
+# scripts/run_relay_e2e.sh's shape (one orchestration script both `make
+# bedrock-e2e` and CI run) but is self-contained: it needs neither Postgres nor
+# the API. The API's OpenBedrockTunnel dispatch, which mints the tunnel
+# credential, and its ValidateBedrockTunnel are out of scope for this suite, so
+# this harness proves the wire path AFTER a credential is accepted: relay UDP
+# ingress -> QUIC tunnel -> Worker -> container port, against a real Docker
+# container running a fake-Geyser RakNet responder (worker/test/e2e/stub-geyser)
+# instead of real Geyser, whose download would make CI flaky.
 #
 # The relay/internal/... and worker/internal/... packages are each importable
 # only from within their own module's directory tree, so this drives TWO

@@ -65,8 +65,7 @@ func TestStalledSinkCoalescesToLatest(t *testing.T) {
 	// intermediate status into a blocked send before the later transitions
 	// arrived, that intermediate is delivered first and the latest follows it. So
 	// drain s1 events until the stream goes quiet and assert on the converged
-	// value, rather than on the first event seen — which races the dispatcher
-	// (issue #308).
+	// value, rather than on the first event seen — which races the dispatcher.
 	var latest string
 	overall := time.After(2 * time.Second)
 	for {
@@ -112,7 +111,7 @@ func TestCoalesceMultiServerIsolation(t *testing.T) {
 	// before the later transitions arrived, that intermediate is delivered first
 	// and the latest follows it. So track latest-wins per server and assert on the
 	// converged value after the stream goes quiet, rather than on the first event
-	// seen — which races the dispatcher (issue #308).
+	// seen — which races the dispatcher.
 	latest := map[string]string{}
 	overall := time.After(2 * time.Second)
 	for {

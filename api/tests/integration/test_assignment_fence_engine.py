@@ -1,4 +1,4 @@
-"""The data-plane assignment lookup does not draw from the shared pool (#3544).
+"""The data-plane assignment lookup does not draw from the shared pool.
 
 The snapshot commit runs the lookup while it holds the storage per-server
 publish lock. A start holds its lifecycle-lock and unit-of-work connections from
@@ -47,8 +47,8 @@ async def migrated() -> AsyncIterator[str]:
 async def test_assignment_lookup_answers_while_the_shared_pool_is_held(
     migrated: str,
 ) -> None:
-    # The smallest accepted shared pool (issue #3536), both connections held as
-    # a start holds them: one for its lifecycle lock, one for its unit of work.
+    # The smallest accepted shared pool, both connections held as a start holds them:
+    # one for its lifecycle lock, one for its unit of work.
     shared = create_engine(migrated, pool_size=2, max_overflow=0)
     fence = create_engine(migrated, pool_size=1, max_overflow=0)
     state = SimpleNamespace(engine=shared, assignment_fence_engine=fence)

@@ -80,9 +80,6 @@ def test_jarkey_rejects_non_sha256(bad: str) -> None:
         JarKey(bad)
 
 
-# --- VersionId ---------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     "vid",
     [
@@ -110,9 +107,6 @@ def test_versionid_accepts_valid_ids(vid: str) -> None:
 def test_versionid_rejects_path_traversal_and_invalid_chars(bad: str) -> None:
     with pytest.raises(ValueError):
         VersionId(bad)
-
-
-# --- the reserved generation-marker root name (issue #3433) ----------------
 
 
 @pytest.mark.parametrize(

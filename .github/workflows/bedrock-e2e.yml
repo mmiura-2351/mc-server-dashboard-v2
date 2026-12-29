@@ -1,27 +1,26 @@
 name: bedrock-e2e
 
-# Protocol-level Bedrock relay tunnel E2E (epic #1540, issue #1547): the REAL
+# Protocol-level Bedrock relay tunnel E2E: the REAL
 # relay/internal/bedrock.Listener and the REAL
-# worker/internal/adapters/bedrocktunnel.Manager, driven as two coordinating
-# `go test -tags e2e` processes (they cannot share one process -- each
-# module's internal/ packages are importable only from within their own module
-# tree), forwarding to a REAL Docker container running a fake-Geyser RakNet
-# responder (worker/test/e2e/stub-geyser) instead of real Geyser -- a
-# Modrinth/GeyserMC download would make CI flaky, and real Geyser+Floodgate
-# behavior was already validated live (epic #1540 issue #1542).
+# worker/internal/adapters/bedrocktunnel.Manager, driven as two coordinating `go
+# test -tags e2e` processes (they cannot share one process -- each module's
+# internal/ packages are importable only from within their own module tree),
+# forwarding to a REAL Docker container running a fake-Geyser RakNet responder
+# (worker/test/e2e/stub-geyser) instead of real Geyser -- a Modrinth/GeyserMC
+# download would make CI flaky.
 #
 # Separate from relay-e2e.yml (the Java relay protocol-level E2E against the
 # full compose stack + a real Postgres/API) and from e2e.yml (the data-plane /
 # container-driver harness): this suite needs neither Postgres nor the API --
 # the API's OpenBedrockTunnel dispatch and ValidateBedrockTunnel credential
-# minting (issue #1544) are out of scope here (a stub validator stands in; see
-# relay/test/e2e/bedrock_relay_e2e_test.go's package doc) -- so it only needs
-# Go (both modules) and a Docker daemon.
+# minting are out of scope here (a stub validator stands in; see
+# relay/test/e2e/bedrock_relay_e2e_test.go's package doc) -- so it only needs Go
+# (both modules) and a Docker daemon.
 #
-# Orchestration is delegated to scripts/run_bedrock_e2e.sh (one source of
-# truth, shared with local `make bedrock-e2e`): it builds the stub-geyser
-# image, starts the relay-side listener in the background, waits for it to be
-# ready, then runs the worker-side assertions in the foreground.
+# Orchestration is delegated to scripts/run_bedrock_e2e.sh (one source of truth,
+# shared with local `make bedrock-e2e`): it builds the stub-geyser image, starts
+# the relay-side listener in the background, waits for it to be ready, then runs
+# the worker-side assertions in the foreground.
 
 # Whole-module path filters (mirroring relay-e2e.yml): the tunnel code under
 # test imports packages across both modules (e.g. relay/internal/bedrock pulls
@@ -56,8 +55,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Both relay/go.mod and worker/go.mod require Go 1.27.5; one toolchain
-      # install covers the two `go test` invocations the orchestrator runs.
+      # relay/go.mod and worker/go.mod require the same Go version; one
+      # toolchain install covers the two `go test` invocations the orchestrator
+      # runs.
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

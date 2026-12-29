@@ -1,7 +1,5 @@
 """Endpoint tests for GET /healthz with the DatabasePing Port faked.
 
-The HTTP boundary is exercised in-process via FastAPI's TestClient; the database
-Port is overridden with a fake (NFR-TEST-1), so no real database is touched.
 DB-down reports degraded (200 body ok=false) rather than crashing.
 """
 

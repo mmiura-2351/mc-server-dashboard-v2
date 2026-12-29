@@ -111,13 +111,10 @@ async def _hydrate(
     return read_tar(await drain(storage.open_hydrate_source(s_com, s_srv)))
 
 
-# The publish -> backup -> restore round trip is a real-filesystem path whose
-# every step fsyncs (atomic snapshot flip, marker rewrite, archive write). That
-# makes it legitimately slow under disk contention -- it passes in ~1s isolated
-# but has hit the suite-wide 120s pytest-timeout at os.fsync when another full
-# suite runs concurrently on the same box (issue #1373). Override the cap for
-# just this IO-bound test so disk pressure does not turn a slow-but-correct run
-# into a false failure, while still bounding a genuine hang.
+# Every step of the round trip fsyncs (atomic snapshot flip, marker rewrite, archive
+# write), so it is slow under disk contention: about 1 s alone, but past the suite-wide
+# 120 s timeout beside another full suite on the same box. The larger cap keeps a
+# slow-but-correct run from failing and still bounds a genuine hang.
 @pytest.mark.timeout(300)
 async def test_restore_round_trip_recovers_backed_up_content(tmp_path: Path) -> None:
     storage = FsStorage(tmp_path, version_retention=10)
@@ -160,7 +157,7 @@ async def test_create_with_nothing_published_translates_to_backup_not_found(
 async def test_create_against_corrupt_working_set_raises_and_writes_no_archive(
     tmp_path: Path,
 ) -> None:
-    """The integrity gate (#739): a corrupt ``current/`` refuses the backup create.
+    """The integrity gate: a corrupt ``current/`` refuses the backup create.
 
     A working set carrying a structurally corrupt ``.mca`` must raise
     :class:`BackupCorruptError` (the seam translation of the storage
@@ -171,9 +168,9 @@ async def test_create_against_corrupt_working_set_raises_and_writes_no_archive(
     storage = FsStorage(tmp_path, version_retention=10)
     adapter = StorageBackupStoreAdapter(storage=storage)
     community, server = _scope()
-    # Publish a healthy snapshot, then corrupt the region file in the live
-    # ``current/`` on disk — modelling a crash-corrupted authoritative copy the
-    # publish gate could not have caught (a prior-crash truncation, #703).
+    # Publish a healthy snapshot, then corrupt the region file in the live ``current/``
+    # on disk: a crash-corrupted authoritative copy the publish gate could not have
+    # caught.
     await _publish(
         storage, community, server, {"world/region/r.0.0.mca": healthy_region_bytes()}
     )
@@ -199,7 +196,7 @@ async def test_create_of_a_working_set_past_the_cap_raises_and_writes_no_archive
     tmp_path: Path,
 ) -> None:
     """The storage ``ArchiveTooLargeError`` at create, a working set whose archive
-    would be past the decompressed-size cap (issue #3859), is translated to
+    would be past the decompressed-size cap, is translated to
     :class:`BackupTooLargeError`, and no ``.tar.gz`` archive is written."""
 
     storage = FsStorage(tmp_path, version_retention=10, max_restore_bytes=16 * 1024)
@@ -226,9 +223,8 @@ async def test_create_of_a_working_set_past_the_cap_raises_and_writes_no_archive
 class _UnavailableStorage(FsStorage):
     """An ``FsStorage`` whose backup create fails with a storage-backend error.
 
-    Models the object-store adapter's translated ``ObjectStoreUnavailableError`` (the
-    2026-07-23 SeaweedFS ``UploadPart`` 500 incident, issue #2270) — a *storage* type
-    that the servers seam must not let cross back into the servers layer.
+    Models the object-store adapter's translated ``ObjectStoreUnavailableError``, a
+    *storage* type that the servers seam must not let cross back into the servers layer.
     """
 
     async def create_backup_from_current(
@@ -243,10 +239,9 @@ class _UnavailableStorage(FsStorage):
 async def test_create_storage_backend_failure_translates_to_backup_storage_unavailable(
     tmp_path: Path,
 ) -> None:
-    """The seam (issue #2270): a storage ``ObjectStoreUnavailableError`` from the
-    backup upload is translated to :class:`BackupStorageUnavailableError`, so no raw
-    storage type crosses back into the servers layer (the seam's documented contract,
-    mirroring the ``IntegrityCheckError`` -> ``BackupCorruptError`` translation)."""
+    """A storage ``ObjectStoreUnavailableError`` from the backup upload is translated to
+    :class:`BackupStorageUnavailableError`, so no raw storage type crosses back into the
+    servers layer."""
 
     storage = _UnavailableStorage(tmp_path, version_retention=10)
     adapter = StorageBackupStoreAdapter(storage=storage)
@@ -259,7 +254,7 @@ async def test_create_storage_backend_failure_translates_to_backup_storage_unava
 
 
 class _RestoreUnavailableStorage(FsStorage):
-    """An ``FsStorage`` whose restore fails with a storage-backend error (#2273).
+    """An ``FsStorage`` whose restore fails with a storage-backend error.
 
     Models the object-client's translated ``ObjectStoreUnavailableError`` reaching the
     restore path (which drives ``upload_multipart`` / single-object writes).
@@ -281,8 +276,8 @@ class _RestoreUnavailableStorage(FsStorage):
 async def test_restore_storage_backend_failure_translates_to_unavailable(
     tmp_path: Path,
 ) -> None:
-    """The seam (issue #2273): a storage ``ObjectStoreUnavailableError`` from restore is
-    translated to :class:`BackupStorageUnavailableError`, mirroring create."""
+    """A storage ``ObjectStoreUnavailableError`` from restore is translated to
+    :class:`BackupStorageUnavailableError`, as on create."""
 
     storage = _RestoreUnavailableStorage(tmp_path, version_retention=10)
     adapter = StorageBackupStoreAdapter(storage=storage)
@@ -295,7 +290,7 @@ async def test_restore_storage_backend_failure_translates_to_unavailable(
 
 
 class _StoreUnavailableStorage(FsStorage):
-    """An ``FsStorage`` whose put_backup fails with a storage-backend error (#2273)."""
+    """An ``FsStorage`` whose put_backup fails with a storage-backend error."""
 
     async def put_backup(
         self,
@@ -310,8 +305,8 @@ class _StoreUnavailableStorage(FsStorage):
 async def test_store_storage_backend_failure_translates_to_unavailable(
     tmp_path: Path,
 ) -> None:
-    """The seam (issue #2273): a storage ``ObjectStoreUnavailableError`` from store is
-    translated to :class:`BackupStorageUnavailableError`, mirroring create."""
+    """A storage ``ObjectStoreUnavailableError`` from store is translated to
+    :class:`BackupStorageUnavailableError`, as on create."""
 
     storage = _StoreUnavailableStorage(tmp_path, version_retention=10)
     adapter = StorageBackupStoreAdapter(storage=storage)
@@ -330,7 +325,7 @@ async def test_store_storage_backend_failure_translates_to_unavailable(
 
 
 class _PruneUnavailableStorage(FsStorage):
-    """An ``FsStorage`` whose prune fails with a storage-backend error (#2273)."""
+    """An ``FsStorage`` whose prune fails with a storage-backend error."""
 
     async def prune_to_final_snapshot(
         self,
@@ -345,8 +340,8 @@ class _PruneUnavailableStorage(FsStorage):
 async def test_prune_storage_backend_failure_translates_to_unavailable(
     tmp_path: Path,
 ) -> None:
-    """The seam (issue #2273): a storage ``ObjectStoreUnavailableError`` from prune is
-    translated to :class:`BackupStorageUnavailableError`, mirroring create."""
+    """A storage ``ObjectStoreUnavailableError`` from prune is translated to
+    :class:`BackupStorageUnavailableError`, as on create."""
 
     storage = _PruneUnavailableStorage(tmp_path, version_retention=10)
     adapter = StorageBackupStoreAdapter(storage=storage)
@@ -357,7 +352,7 @@ async def test_prune_storage_backend_failure_translates_to_unavailable(
 
 
 class _SizeUnavailableStorage(FsStorage):
-    """An ``FsStorage`` whose backup_size fails with a storage-backend error (#2378)."""
+    """An ``FsStorage`` whose backup_size fails with a storage-backend error."""
 
     async def backup_size(
         self,
@@ -371,9 +366,9 @@ class _SizeUnavailableStorage(FsStorage):
 async def test_size_storage_backend_failure_translates_to_unavailable(
     tmp_path: Path,
 ) -> None:
-    """The seam (issue #2378): the size probe backs the download route's declared
-    ``Content-Length``, so an outage there must reach the edge as the typed servers
-    error the edge maps to 503 — not as a raw storage type routed to a generic 500."""
+    """The size probe backs the download route's declared ``Content-Length``, so an
+    outage there must reach the edge as the typed servers error the edge maps to 503,
+    not as a raw storage type routed to a generic 500."""
 
     storage = _SizeUnavailableStorage(tmp_path, version_retention=10)
     adapter = StorageBackupStoreAdapter(storage=storage)
@@ -398,8 +393,8 @@ class _DeleteUnavailableStorage(FsStorage):
 async def test_delete_storage_backend_failure_translates_to_unavailable(
     tmp_path: Path,
 ) -> None:
-    """The seam (issue #2378): delete_backup drives an object-store delete, so an
-    outage there is translated like every other backup write."""
+    """delete_backup drives an object-store delete, so an outage there is translated
+    like every other backup write."""
 
     storage = _DeleteUnavailableStorage(tmp_path, version_retention=10)
     adapter = StorageBackupStoreAdapter(storage=storage)
@@ -423,9 +418,9 @@ class _ListUnavailableStorage(FsStorage):
 async def test_list_archive_refs_storage_backend_failure_translates_to_unavailable(
     tmp_path: Path,
 ) -> None:
-    """The seam (issue #2378): the delete-server reclaim enumerates archive refs from
-    the store between the pack and the row delete, so an outage there must surface as
-    the same typed error the pack already raises — one status for one outage."""
+    """The delete-server reclaim enumerates archive refs from the store between the pack
+    and the row delete, so an outage there must surface as the same typed error the pack
+    raises."""
 
     storage = _ListUnavailableStorage(tmp_path, version_retention=10)
     adapter = StorageBackupStoreAdapter(storage=storage)
@@ -454,7 +449,7 @@ class _ListedEntriesStorage(FsStorage):
 async def test_list_archives_gives_each_ref_with_its_store_time(
     tmp_path: Path,
 ) -> None:
-    """The row-less archive reclaim (issue #4106) gets the store's time per ref."""
+    """The row-less archive reclaim gets the store's time per ref."""
 
     adapter = StorageBackupStoreAdapter(
         storage=_ListedEntriesStorage(tmp_path, version_retention=10)
@@ -496,12 +491,12 @@ async def _put_backup(
     return key.value
 
 
-# 10 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 10 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(10 * 10 + 30)
 async def test_restore_corrupt_backup_without_force_translates_to_corrupt_error(
     tmp_path: Path,
 ) -> None:
-    """The restore gate (#743): a corrupt backup without force is BackupCorruptError.
+    """The restore gate: a corrupt backup without force is BackupCorruptError.
 
     The seam translates the storage ``IntegrityCheckError`` to
     :class:`BackupCorruptError` (carrying the corrupt count), and ``current`` is
@@ -530,12 +525,12 @@ async def test_restore_corrupt_backup_without_force_translates_to_corrupt_error(
     }
 
 
-# 18 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 18 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(18 * 10 + 30)
 async def test_restore_corrupt_backup_with_force_publishes_and_reports_corrupt(
     tmp_path: Path,
 ) -> None:
-    """``force=True`` publishes a corrupt backup, returning the corrupt count (#743)."""
+    """``force=True`` publishes a corrupt backup, returning the corrupt count."""
 
     storage = FsStorage(tmp_path, version_retention=10)
     adapter = StorageBackupStoreAdapter(storage=storage)
@@ -561,10 +556,10 @@ async def test_restore_corrupt_backup_with_force_publishes_and_reports_corrupt(
     }
 
 
-# 16 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 16 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(16 * 10 + 30)
 async def test_restore_healthy_backup_reports_not_corrupt(tmp_path: Path) -> None:
-    """A healthy restore returns a zero corrupt count (#743)."""
+    """A healthy restore returns a zero corrupt count."""
 
     storage = FsStorage(tmp_path, version_retention=10)
     adapter = StorageBackupStoreAdapter(storage=storage)
@@ -584,7 +579,7 @@ async def test_restore_healthy_backup_reports_not_corrupt(tmp_path: Path) -> Non
 async def test_restore_unreadable_archive_translates_to_unreadable(
     tmp_path: Path,
 ) -> None:
-    """A restore that finds its archive truncated (issue #3230): the storage
+    """A restore that finds its archive truncated: the storage
     ``ArchiveUnreadableError`` becomes :class:`BackupUnreadableError` — the error
     the edge answers 409 ``backup_unreadable`` — not a raw storage type (500)."""
 
@@ -614,9 +609,8 @@ async def test_restore_unreadable_archive_translates_to_unreadable(
 async def test_archive_holding_a_link_member_translates_to_unreadable(
     tmp_path: Path, link_type: bytes, operation: str
 ) -> None:
-    """An archive the fs store refuses to extract for a link member (issue #3371)
-    — one its own backup writer could produce before — is the unreadable verdict
-    at the seam for the restore AND for the sweep's health check, so the sweep
+    """An archive the fs store refuses to extract for a link member is the unreadable
+    verdict at the seam for the restore AND for the sweep's health check, so the sweep
     records what a restore would answer."""
 
     storage = FsStorage(tmp_path, version_retention=10)
@@ -662,13 +656,13 @@ async def test_delete_is_idempotent(tmp_path: Path) -> None:
     await adapter.delete(community_id=community, server_id=server, storage_ref=ref)
 
 
-# 11 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 11 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(11 * 10 + 30)
 async def test_prune_to_final_snapshot_packs_and_drops_working_set(
     tmp_path: Path,
 ) -> None:
-    # The seam delegates to Storage's reclaim (#777): after the prune the working
-    # set is gone and a final.tar.gz of it remains at the server root.
+    # The seam delegates to Storage's reclaim: after the prune the working set is gone
+    # and a final.tar.gz of it remains at the server root.
     storage = FsStorage(tmp_path, version_retention=10)
     adapter = StorageBackupStoreAdapter(storage=storage)
     community, server = _scope()
@@ -689,12 +683,12 @@ async def _lost() -> None:
     raise LifecycleLockLostError("lost")
 
 
-# 16 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 16 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(16 * 10 + 30)
 async def test_restore_hands_storage_the_fence_and_its_refusal_back_untouched(
     tmp_path: Path,
 ) -> None:
-    # The caller's lifecycle-lock check (issue #3927) runs inside the store's
+    # The caller's lifecycle-lock check runs inside the store's
     # restore, and the loss it reports crosses the seam as itself.
     storage = FsStorage(tmp_path, version_retention=10)
     adapter = StorageBackupStoreAdapter(storage=storage)
@@ -740,7 +734,7 @@ async def test_prune_to_final_snapshot_unpublished_is_a_noop(tmp_path: Path) -> 
     await adapter.prune_to_final_snapshot(community_id=community, server_id=server)
 
 
-# 16 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 16 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(16 * 10 + 30)
 async def test_open_then_store_to_another_server_restores(tmp_path: Path) -> None:
     """The seam's download (open) + upload (store) round-trip across servers: the
@@ -788,7 +782,7 @@ async def test_open_unknown_ref_translates_to_backup_not_found(
 
 
 async def test_ranged_open_yields_that_slice_of_the_archive(tmp_path: Path) -> None:
-    """The seam passes a byte range through to Storage (issue #2372)."""
+    """The seam passes a byte range through to Storage."""
 
     storage = FsStorage(tmp_path, version_retention=10)
     adapter = StorageBackupStoreAdapter(storage=storage)
@@ -814,11 +808,11 @@ async def test_ranged_open_yields_that_slice_of_the_archive(tmp_path: Path) -> N
 
 
 class _OpenUnavailableStorage(FsStorage):
-    """An ``FsStorage`` whose open_backup stream fails with a backend error (#2415).
+    """An ``FsStorage`` whose open_backup stream fails with a backend error.
 
     Models the object adapter locating the archive: its stream HEADs and GETs the
     object on the first iteration, and the object client translates a backend 5xx
-    or a transport failure there into ``ObjectStoreUnavailableError`` (#2376).
+    or a transport failure there into ``ObjectStoreUnavailableError``.
     """
 
     def open_backup(
@@ -839,10 +833,9 @@ class _OpenUnavailableStorage(FsStorage):
 async def test_open_storage_backend_failure_translates_to_unavailable(
     tmp_path: Path,
 ) -> None:
-    """The seam (issue #2415): the download route begins the stream before it writes
-    the headers, so an outage on the locating half of the read still has a status to
-    choose — it must arrive as the servers type the edge maps to 503, not as a raw
-    storage type crossing back into the servers layer."""
+    """The download route begins the stream before it writes the headers, so an outage
+    on the locating half of the read still has a status to choose: it must arrive as the
+    servers type the edge maps to 503."""
 
     storage = _OpenUnavailableStorage(tmp_path, version_retention=10)
     adapter = StorageBackupStoreAdapter(storage=storage)
@@ -892,7 +885,7 @@ async def _stream_of(data: bytes) -> AsyncIterator[bytes]:
 
 
 async def test_check_backup_health_returns_corrupt_count(tmp_path: Path) -> None:
-    """The sweep seam (#744): a corrupt archive reports its corrupt-region count."""
+    """The sweep seam: a corrupt archive reports its corrupt-region count."""
 
     storage = FsStorage(tmp_path, version_retention=10)
     adapter = StorageBackupStoreAdapter(storage=storage)
@@ -922,7 +915,7 @@ async def test_check_backup_health_returns_corrupt_count(tmp_path: Path) -> None
 
 
 class _UnreadableArchiveStorage(FsStorage):
-    """A ``Storage`` whose backup readability probe reports the bytes are gone (#2371).
+    """A ``Storage`` whose backup readability probe reports the bytes are gone.
 
     Models the object adapter's verdict when the stored archive cannot be streamed
     back in full — a *storage* type the servers seam must translate rather than let
@@ -941,8 +934,8 @@ class _UnreadableArchiveStorage(FsStorage):
 async def test_check_backup_health_unreadable_archive_translates_to_unreadable(
     tmp_path: Path,
 ) -> None:
-    """The seam (issue #2371): a storage ``ArchiveUnreadableError`` becomes
-    :class:`BackupUnreadableError`, distinct from the corrupt-contents verdict."""
+    """A storage ``ArchiveUnreadableError`` becomes :class:`BackupUnreadableError`,
+    distinct from the corrupt-contents verdict."""
 
     storage = _UnreadableArchiveStorage(tmp_path, version_retention=10)
     adapter = StorageBackupStoreAdapter(storage=storage)
@@ -955,7 +948,7 @@ async def test_check_backup_health_unreadable_archive_translates_to_unreadable(
 
 
 class _HealthProbeUnavailableStorage(FsStorage):
-    """A ``Storage`` whose backup readability probe hits a store outage (#2371)."""
+    """A ``Storage`` whose backup readability probe hits a store outage."""
 
     async def check_backup_health(
         self,
@@ -969,8 +962,8 @@ class _HealthProbeUnavailableStorage(FsStorage):
 async def test_check_backup_health_store_outage_translates_to_unavailable(
     tmp_path: Path,
 ) -> None:
-    """The seam (issue #2371): an outage during the probe is an availability failure,
-    NOT a verdict about the archive — it must not reach the sweep as corruption."""
+    """An outage during the probe is an availability failure, NOT a verdict about the
+    archive: it must not reach the sweep as corruption."""
 
     storage = _HealthProbeUnavailableStorage(tmp_path, version_retention=10)
     adapter = StorageBackupStoreAdapter(storage=storage)
@@ -1022,7 +1015,7 @@ async def test_check_current_health_returns_corrupt_count(tmp_path: Path) -> Non
 async def test_check_current_health_unpublished_reports_not_published(
     tmp_path: Path,
 ) -> None:
-    """No published snapshot -> NOT_PUBLISHED, so the sweep skips it (#744)."""
+    """No published snapshot -> NOT_PUBLISHED, so the sweep skips it."""
 
     storage = FsStorage(tmp_path, version_retention=10)
     adapter = StorageBackupStoreAdapter(storage=storage)
@@ -1034,8 +1027,8 @@ async def test_check_current_health_unpublished_reports_not_published(
 
 
 async def test_check_current_health_unexamined_backend_reports_not_examined() -> None:
-    """The seam (issue #2377): a backend that examines nothing reports NOT_EXAMINED,
-    which the sweep counts apart from an examined-and-clean snapshot.
+    """A backend that examines nothing reports NOT_EXAMINED, which the sweep counts
+    apart from an examined-and-clean snapshot.
 
     Driven against the real object adapter — it has no local working set to walk, so
     it is the backend the distinction exists for.
@@ -1050,12 +1043,12 @@ async def test_check_current_health_unexamined_backend_reports_not_examined() ->
     )
 
 
-# 10 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+# 10 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(10 * 10 + 30)
 async def test_list_archive_refs_returns_all_filesystem_archives(
     tmp_path: Path,
 ) -> None:
-    """list_archive_refs scans the filesystem, not the DB (#1707)."""
+    """list_archive_refs scans the filesystem, not the DB."""
 
     storage = FsStorage(tmp_path, version_retention=10)
     adapter = StorageBackupStoreAdapter(storage=storage)
@@ -1074,16 +1067,12 @@ async def test_list_archive_refs_returns_all_filesystem_archives(
     assert set(refs) == {ref1, ref2}
 
 
-# --- fs I/O-fault parity (issue #2555) ---------------------------------------
-#
 # The tests above model the object backend by raising ``ObjectStoreUnavailableError``
-# from a stubbed public method. These prove the OTHER half of the seam's contract:
-# a REAL ``FsStorage`` whose underlying I/O raises a transient errno must produce the
-# SAME ``BackupStorageUnavailableError`` the object path does, so both backends answer
-# the identical fault with the identical wire response (503 ``storage_unavailable``,
-# pinned per route in ``test_backup_endpoints.py``). Before the fs adapter translated
-# its errno at the backup boundary, the raw ``OSError`` crossed the seam untranslated
-# and every backup route 500'd on the M1 default backend.
+# from a stubbed public method. These prove the other half of the seam's contract: a
+# REAL ``FsStorage`` whose underlying I/O raises a transient errno produces the SAME
+# ``BackupStorageUnavailableError``, so both backends answer the fault with the same
+# wire response (503 ``storage_unavailable``, pinned per route in
+# ``test_backup_endpoints.py``).
 
 
 def _raise_errno(err: int) -> Callable[..., object]:
@@ -1177,7 +1166,7 @@ async def test_open_fs_io_fault_translates_to_backup_storage_unavailable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The download route's locating half: the stream opens on first iteration, so a
-    transient I/O fault there is translated inside the egress generator (#2555)."""
+    transient I/O fault there is translated inside the egress generator."""
 
     storage = FsStorage(tmp_path, version_retention=10)
     adapter = StorageBackupStoreAdapter(storage=storage)
@@ -1192,8 +1181,8 @@ async def test_open_fs_io_fault_translates_to_backup_storage_unavailable(
 async def test_list_fs_io_fault_translates_to_backup_storage_unavailable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The listing route (#2405): the listing scans the backups dir, so a transient
-    I/O fault there must reach the edge as 503, matching its five sibling routes."""
+    """The listing scans the backups dir, so a transient I/O fault there must reach the
+    edge as 503."""
 
     storage = FsStorage(tmp_path, version_retention=10)
     adapter = StorageBackupStoreAdapter(storage=storage)
@@ -1228,11 +1217,9 @@ async def test_check_backup_health_fs_io_fault_translates_to_unavailable(
 async def test_fs_io_fault_reading_the_archive_is_unavailable_not_unreadable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str
 ) -> None:
-    """An EIO while the walk reads a sound archive is an outage, never the
-    unreadable verdict (issue #3230): the archive-read translation must not take
-    a device fault for damaged bytes, which would condemn a sound backup. The
-    walk decompresses with ``archive_member.GzipReader`` (issue #3835), so the
-    fault reaches the backend's I/O-fault policy as the ``OSError`` it is."""
+    """An EIO while the walk reads a sound archive is an outage, never the unreadable
+    verdict: the archive-read translation must not take a device fault for damaged
+    bytes, which would condemn a sound backup."""
 
     storage = FsStorage(tmp_path, version_retention=10)
     adapter = StorageBackupStoreAdapter(storage=storage)
@@ -1263,12 +1250,11 @@ async def test_prune_fs_io_fault_translates_to_backup_storage_unavailable(
 async def test_fs_permission_error_stays_a_500_not_a_retryable_503(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """EACCES is a standing misconfiguration, not a transient outage (issue #2555).
+    """EACCES is a standing misconfiguration, not a transient outage.
 
-    It is deliberately EXCLUDED from the unavailable set: a 503 would invite the
-    client to retry a permanently misconfigured directory forever. It must stay a raw
-    ``OSError`` (a 500 at the edge), NOT ``BackupStorageUnavailableError`` — proving
-    the errno mapping discriminates rather than blanket-translating every ``OSError``.
+    It is EXCLUDED from the unavailable set, as a 503 would invite the client to retry a
+    misconfigured directory. It stays a raw ``OSError`` (a 500 at the edge), NOT
+    ``BackupStorageUnavailableError``.
     """
 
     storage = FsStorage(tmp_path, version_retention=10)
@@ -1295,12 +1281,11 @@ async def test_fs_permission_error_stays_a_500_not_a_retryable_503(
 async def test_network_transport_errno_translates_to_backup_storage_unavailable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, err: int
 ) -> None:
-    """A remote-fs mount's transport faults are transient outages too (issue #2716).
+    """A remote-fs mount's transport faults are transient outages too.
 
-    ESTALE already translates because a networked mount moved under us; the same
-    mount answering with a timed-out or disconnected transport is the identical
-    physical fault one step lower in the stack, so it must reach the edge as the
-    retryable 503 rather than an opaque 500.
+    ESTALE translates because a networked mount moved under us; the same mount answering
+    with a timed-out or disconnected transport must reach the edge as the retryable 503
+    too.
     """
 
     storage = FsStorage(tmp_path, version_retention=10)

@@ -1,4 +1,4 @@
-"""A DeleteServer whose row delete fails, and its retry (issues #3434, #4813).
+"""A DeleteServer whose row delete fails, and its retry.
 
 ``DeleteServer`` prunes the working set (``prune_to_final_snapshot``) BEFORE it
 commits the row delete. When that commit fails the row survives the prune, so the
@@ -7,13 +7,13 @@ held scratch against: had it gone down, the next publish would mint a generation
 or below one a Worker already holds, and that Worker's start would skip the hydrate
 and boot its stale scratch over the newly published world.
 
-The surviving row must also refuse writes and starts (issue #4813): the retried
-delete packs whatever working set it finds over ``final.tar.gz``, which holds the
-only copy of the world the first attempt packed.
+The surviving row must also refuse writes and starts: the retried delete packs whatever
+working set it finds over ``final.tar.gz``, which holds the only copy of the world the
+first attempt packed.
 
-Runs on real PostgreSQL (the row delete's commit is the fault seam) against each
-storage backend the delete can be wired to: the fs adapter and the object adapter
-over the in-memory S3 fake (issue #3434), and the fs adapter alone (issue #4813).
+Runs on real PostgreSQL (the row delete's commit is the fault seam). The generation is
+checked against each storage backend the delete can be wired to, the fs adapter and the
+object adapter over the in-memory S3 fake; the refusals against the fs adapter alone.
 """
 
 from __future__ import annotations
@@ -98,8 +98,7 @@ class _CommitFailed(Exception):
 class _FailingCommitUnitOfWork(ServersUnitOfWork):
     """A servers unit of work whose row delete's commit fails before reaching the DB.
 
-    The deletion mark's commit, before the prune removes anything (issue #4813),
-    goes through.
+    The deletion mark's commit, before the prune removes anything, goes through.
     """
 
     async def __aenter__(self) -> _FailingCommitUnitOfWork:
@@ -148,8 +147,8 @@ async def _publish(
     server: StorageServerId,
     files: dict[str, bytes] | None = None,
 ) -> int:
-    # The data-plane publish's shape: the commit re-checks the generation the guard
-    # read before the upload (issue #899).
+    # The data-plane publish's shape: the commit re-checks the generation the guard read
+    # before the upload.
     base = await storage.current_generation(community, server)
     handle = await storage.begin_snapshot(community, server)
     await storage.write_snapshot(
@@ -185,9 +184,9 @@ async def _create_server(engine: AsyncEngine) -> Server:
     )
 
 
-# 28 real fsyncs on the fs backend. Under heavy IO load a 12-fsync test hit
-# the suite-wide 120 s cap: at least 10 s per fsync on average (issue #3651).
-# Budget: 10 s per fsync plus 30 s of other work.
+# 30 real fsyncs on the fs backend. Under heavy IO load a 12-fsync test hit the
+# suite-wide 120 s cap: at least 10 s per fsync on average. The budget is 28 of them at
+# 10 s each plus 30 s of other work.
 @pytest.mark.timeout(28 * 10 + 30)
 @pytest.mark.parametrize(
     "make_storage", [_fs_storage, _object_storage], ids=["fs", "object"]

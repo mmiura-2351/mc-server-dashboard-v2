@@ -5,9 +5,8 @@ references to a user id (no FK, so the record survives the actor's deletion;
 DATABASE.md Section 8). The Backups list and the file history show *who* made a
 backup or a change, which needs a human-readable username rather than the raw
 id. This Port is that seam: it resolves author ids to display usernames for
-those two read paths (issues #688, #4989). It is implemented at the edge
-(adapters) against the identity user store, so the servers context stays
-unaware of how users are stored.
+those two read paths. An adapter implements it against the identity user store, so the
+use cases stay unaware of how users are stored.
 """
 
 from __future__ import annotations

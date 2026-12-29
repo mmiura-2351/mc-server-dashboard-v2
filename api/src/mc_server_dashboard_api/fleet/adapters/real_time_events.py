@@ -40,7 +40,7 @@ class _Subscription(EventSubscription):
 
     Registered (with a per-server topic or the firehose set) by the owning
     :class:`InProcessRealTimeEvents` and deregistered by :meth:`aclose` via the
-    ``deregister`` callback (client disconnect / GC) — deterministically, not via
+    ``deregister`` callback — deterministically, not via
     generator finalisation, so a never-iterated subscription that is closed still
     releases its slot (no leak).
     """
@@ -129,12 +129,25 @@ class InProcessRealTimeEvents(RealTimeEvents):
         # they are not keyed by server, so they live in one flat set.
         self._firehose: set[_Subscription] = set()
         # The publish turns some committer holds or awaits, by server id. One
-        # lock per server, never shared by two (issue #3307): a committer that
+        # lock per server, never shared by two: a committer that
         # waits for a server's turn holds that server's row lock, so the
         # holder has already committed and only awaits the acknowledgement. A
         # lock shared with another server could be held by a committer whose
         # commit still waits for a row lock the waiter holds.
         self._turns: dict[str, _Turn] = {}
+        # The servers that have run: at most one entry per server this process has
+        # seen. None is dropped for a deleted server.
+        self._ran: set[str] = set()
+
+    def has_run(self, server_id: str) -> bool:
+        """Whether a change of the server's state to ``running`` was published.
+
+        Every committed one is, so after the startup reset, which leaves no assigned
+        server ``running``, this says whether the server has been observed running since
+        the API started.
+        """
+
+        return server_id in self._ran
 
     @contextlib.asynccontextmanager
     async def publish_turn(self, server_ids: Collection[str]) -> AsyncIterator[None]:
@@ -160,6 +173,10 @@ class InProcessRealTimeEvents(RealTimeEvents):
                     del self._turns[server_id]
 
     def publish(self, *, server_id: str, event: RealTimeEvent) -> None:
+        if event.stream is EventStream.STATUS and event.payload.get("state") == (
+            "running"
+        ):
+            self._ran.add(server_id)
         for sub in self._topics.get(server_id, ()):
             sub.offer(event)
         if self._firehose:

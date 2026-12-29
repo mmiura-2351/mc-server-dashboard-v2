@@ -1,7 +1,6 @@
 """Domain errors for the identity context.
 
-Raised by the pure domain (value objects, entities) on invariant violations.
-They carry no framework type and are translated to transport errors at the edge.
+They carry no framework type; the edge translates them to transport errors.
 """
 
 from __future__ import annotations
@@ -10,7 +9,7 @@ import uuid
 
 
 class IdentityError(Exception):
-    """Base class for identity-domain invariant violations."""
+    """Base class for the identity context's domain errors."""
 
 
 class InvalidUsernameError(IdentityError):
@@ -34,42 +33,37 @@ class PasswordPolicyError(IdentityError):
 
 
 class UsernameAlreadyExistsError(IdentityError):
-    """Registration hit the case-insensitive username uniqueness constraint."""
+    """The username is taken (uniqueness is case-insensitive)."""
 
 
 class EmailAlreadyExistsError(IdentityError):
-    """Registration hit the email uniqueness constraint."""
+    """The email address is taken."""
 
 
 class RegistrationDisabledError(IdentityError):
-    """Open self-registration is turned off by the operator (issue #362).
+    """Open self-registration is turned off by the operator.
 
-    A private deployment provisions accounts through the admin surface only; the
-    edge maps this to 403. Admin-created accounts are unaffected.
+    Raised only once a user exists: the flag does not close the first registration.
+    Accounts created through the admin surface are unaffected.
     """
 
 
 class RegistrationThrottledError(IdentityError):
-    """Too many registrations from one source IP within the window (issue #362).
-
-    The per-IP sliding-window cap (reusing FR-AUTH-4's machinery) was crossed; the
-    edge maps this to 429 so a script cannot flood the user table.
-    """
+    """Too many registrations from one source IP within the window."""
 
 
 class InvalidCredentialsError(IdentityError):
-    """Login failed: unknown user or wrong password.
+    """The credentials were refused.
 
-    Deliberately one error for both cases so the edge returns a uniform 401 and
-    cannot be used to tell "no such user" from "wrong password" (SECURITY.md
-    Section 2; username-enumeration defence).
+    Deliberately one error for an unknown user, a wrong password, a deactivated
+    account, a locked account and a throttled IP, so the edge returns a uniform
+    401 that cannot be used to tell "no such user" from "wrong password"
+    (SECURITY.md Section 2; username-enumeration defence).
 
-    ``retry_after`` optionally carries how many seconds until the client
-    should retry (RFC 9110 Section 10.2.3 ``Retry-After``); set when the
-    rejection is due to a lockout
-    or IP throttle, ``None`` for a plain wrong-password or unknown-user failure
-    (issue #637). The value never leaks the *reason* for the rejection — only the
-    timing hint.
+    ``retry_after`` is the number of seconds until the client should retry (the
+    ``Retry-After`` header, RFC 9110 Section 10.2.3). It is set only when a lockout
+    or the IP throttle refused the login, never for an unknown user, a wrong
+    password or a deactivated account.
     """
 
     def __init__(self, retry_after: int | None = None) -> None:
@@ -80,13 +74,12 @@ class InvalidCredentialsError(IdentityError):
 class PasswordVerificationUnavailableError(IdentityError):
     """The password hashing service is unavailable: the hasher itself failed.
 
-    Raised when checking a password (#3749) or hashing a new one (#3762) fails on
-    the server's side, such as the KDF running out of memory or threads; it is
-    not a verdict on the password. It is never a credential failure: a login that
-    hits it leaves no record and no lockout of its own, and the edge maps it to a
-    transient 503 instead of the uniform 401. While it was being checked, though,
-    it counted like any other login in flight, so a lockout another login set on
-    that count stays (SECURITY.md Section 2, issue #4534).
+    Raised when checking a password or hashing a new one fails on the server's
+    side, such as the KDF running out of memory or threads; it is not a verdict
+    on the password. A login that hits it leaves no record and no lockout of its
+    own, and the edge answers a transient 503 instead of the uniform 401. While
+    it was being checked, though, it counted like any other login in flight, so a
+    lockout another login set on that count stays (SECURITY.md Section 2).
     """
 
 
@@ -107,45 +100,46 @@ class CommunityOwnedError(IdentityError):
 
 
 class LastPlatformAdminError(IdentityError):
-    """Self-deletion refused: the user is the last platform administrator.
+    """The change would leave the platform without an active administrator.
 
-    The platform must always retain at least one administrator, so the final one
-    cannot delete their own account (FR-AUTH-6).
+    Raised when the last active platform administrator would be deleted,
+    deactivated or lose the flag, by themselves or by another administrator.
     """
 
 
 class SelfTargetError(IdentityError):
-    """An admin lifecycle action refused because the actor targeted themselves.
+    """An administrator tried to deactivate or delete their own account.
 
-    The platform-admin user-administration routes (issue #278) refuse to let an
-    admin deactivate or delete *their own* account, steering them to the
-    self-service ``/users/me`` routes instead; the edge maps this to 409. (Self
-    platform-admin revoke is allowed unless it is the last active admin, so it is
-    not covered by this error.)
+    The platform-admin user-administration routes refuse both; the edge maps this
+    to 409. Revoking one's own platform-admin flag is allowed, unless the caller
+    is the last active administrator.
     """
 
 
 class InvalidAccessTokenError(IdentityError):
-    """An access token failed verification (bad signature, malformed, expired)."""
+    """An access token was refused.
+
+    Bad signature, malformed, expired, not an access token, or its user is gone
+    or deactivated.
+    """
 
 
 class InvalidDownloadGrantError(IdentityError):
-    """A download grant failed verification (issue #2313).
+    """A download grant was refused.
 
-    Bad signature, malformed, expired, not a download grant at all, or bound to a
-    different resource than the one being fetched. Deliberately distinct from
+    Bad signature, malformed, expired, not a download grant, bound to a different
+    resource, or its user is gone or deactivated. Distinct from
     :class:`InvalidAccessTokenError`: the two credential kinds are not
     interchangeable, so neither verifier may accept the other's token.
     """
 
 
 class InvalidDownloadCookieError(IdentityError):
-    """A download cookie failed verification (issue #2373).
+    """A download cookie was refused.
 
-    Bad signature, malformed, expired, not a download cookie at all, or bound to a
-    different resource than the one being fetched. Distinct from
-    :class:`InvalidDownloadGrantError` for the same reason that one is distinct
-    from :class:`InvalidAccessTokenError`: the cookie outlives the grant's
+    Bad signature, malformed, expired, not a download cookie, bound to a different
+    resource, or its user is gone or deactivated. Distinct from
+    :class:`InvalidDownloadGrantError` because the cookie outlives the grant's
     query-string window, so neither verifier may accept the other's token.
     """
 

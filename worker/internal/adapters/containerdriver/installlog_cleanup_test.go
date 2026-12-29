@@ -15,8 +15,7 @@ import (
 // write its own logs into. Nor may anything be removed to get there: the
 // installer is running and can replace any entry at any moment, so a removal by
 // name could land on its entry whatever was checked first. These tests fail the
-// hand-over at each step and let the installer act at the worst moments (issue
-// #3338).
+// hand-over at each step and let the installer act at the worst moments.
 
 // failInstallLogChown makes the ownership inheritance fail with EPERM whenever
 // fail says so — it is told whether the entry is a "dir" or a "file" and how

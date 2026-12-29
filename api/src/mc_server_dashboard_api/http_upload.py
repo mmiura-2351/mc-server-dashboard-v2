@@ -1,4 +1,4 @@
-"""An upload route's multipart form, read by the API itself (issue #5056).
+"""An upload route's multipart form, read by the API itself.
 
 The six upload routes take a multipart form: a file part and a few short text
 parts. FastAPI would read it through Starlette's form parser, into temporary
@@ -19,26 +19,26 @@ itself:
   headers on a part or a header line over 4224 bytes, a text part over 1 MiB,
   more than 1000 text parts or 1000 file parts, a ``charset`` that refuses every
   decode (``undefined``), and a client that goes away mid-body are 400
-  ``bad_request``, the limits and the answer Starlette and FastAPI gave.
+  ``bad_request``.
 
 A body of another content type is left unread, and the form is empty. Names,
 file names and text parts are decoded with the form's ``charset`` (UTF-8 by
 default), and as latin-1 where it is unknown, is no text encoding or cannot
-decode them, as Starlette decoded them.
+decode them.
 
 **Who reads it.** The route class every router is built with
 (:class:`~mc_server_dashboard_api.http_body_limit.RequestBodyLimitRoute`) wraps
 the FastAPI handler of a route declared with ``upload=True`` in
 :func:`reading_upload_form`. The form is read before FastAPI's handler, so
-before the route's dependencies, as FastAPI read it, and through the ASGI
-``receive`` channel the body-limit middleware wraps, so its limits apply as
-before. The form is left on ``request.state``. The endpoint validates it against
+before the route's dependencies, and through the ASGI
+``receive`` channel the body-limit middleware wraps, so its limits
+apply. The form is left on ``request.state``. The endpoint validates it against
 its form model with :func:`uploaded_form`, after its dependencies, and declares
 the model in its OpenAPI document with :func:`upload_form_openapi`.
 
 **The spools.** A file part goes into a ``tempfile.SpooledTemporaryFile`` that
-holds up to 1 MiB in memory, then moves to the API's temporary directory, as
-Starlette's did. The parser's callbacks only record what they were given; the
+holds up to 1 MiB in memory, then moves to the API's temporary directory.
+The parser's callbacks only record what they were given; the
 writes, and the flush and rewind at a part's end, run on a worker thread once
 per received chunk, so the event loop never waits on the disk and a full disk
 shows in the read. Every spool is closed when the request ends, on a thread and
@@ -75,9 +75,8 @@ from mc_server_dashboard_api.shielded_cleanup import shielded_cleanup
 
 _logger = logging.getLogger(__name__)
 
-# Starlette's limits, which the upload routes had through FastAPI: what a file
-# part holds in memory before it moves to disk, the largest text part, and the
-# most text parts and file parts in one form.
+# What a file part holds in memory before it moves to disk, the largest text part,
+# and the most text parts and file parts in one form. Starlette's own values.
 _SPOOL_MEMORY_BYTES = 1024 * 1024
 _MAX_TEXT_PART_BYTES = 1024 * 1024
 _MAX_TEXT_PARTS = 1000
@@ -104,8 +103,7 @@ class UploadedFile:
 
 def _uploaded_file(value: object) -> UploadedFile:
     if not isinstance(value, UploadedFile):
-        # FastAPI's words for a text part where a file belongs, kept so the
-        # 422 reads as it did.
+        # FastAPI's words for a text part where a file belongs.
         raise ValueError(f"Expected UploadFile, received: {type(value)}")
     return value
 
@@ -249,13 +247,11 @@ class _Reader:
         try:
             return raw.decode(self._charset)
         except (UnicodeDecodeError, LookupError):
-            # As Starlette decoded a form: bytes the charset cannot decode,
-            # and a charset that is no text encoding (``hex``, ``base64``), are
-            # read as latin-1.
+            # Bytes the charset cannot decode, and a charset that is no text
+            # encoding (``hex``, ``base64``), are read as latin-1.
             return raw.decode("latin-1")
         except UnicodeError as exc:
-            # The ``undefined`` codec refuses every decode. FastAPI answered
-            # that read 400.
+            # The ``undefined`` codec refuses every decode.
             raise _bad_request() from exc
 
     async def take(self, method: str, path: str) -> None:
@@ -422,8 +418,8 @@ def reading_upload_form(handler: _Handler, *, path: str) -> _Handler:
 
 
 def _absent(value: str | UploadedFile) -> bool:
-    # As FastAPI's form handling took them: an empty field, and a file input
-    # sent with no file chosen (no name, no bytes).
+    # An empty field, and a file input sent with no file chosen (no name, no
+    # bytes).
     if isinstance(value, UploadedFile):
         return value.filename == "" and value.size == 0
     return value == ""
@@ -484,8 +480,7 @@ def upload_form_openapi(model: type[BaseModel]) -> dict[str, Any]:
 def _component(model: type[BaseModel]) -> dict[str, Any]:
     schema = model.model_json_schema()
     for field in schema["properties"].values():
-        # Pydantic writes a ``None`` default, which FastAPI's form schema left
-        # out.
+        # Pydantic writes a ``None`` default, which FastAPI's schemas leave out.
         if "default" in field and field["default"] is None:
             del field["default"]
     return schema

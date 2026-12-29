@@ -1,7 +1,7 @@
 """The ``WorkerDrainStore`` Port: the durable record of drain intent (FR-WRK-5).
 
 Draining is the operator's decommissioning intent, and it must outlive an API
-restart the way a server's ``desired_state`` does (issue #3535). The registry
+restart the way a server's ``desired_state`` does. The registry
 stays in memory (DATABASE.md Section 7); this Port persists only which Worker ids
 are drained, so the wiring can seed the registry with them at startup and a
 Worker re-registering after a restart comes back DRAINING.

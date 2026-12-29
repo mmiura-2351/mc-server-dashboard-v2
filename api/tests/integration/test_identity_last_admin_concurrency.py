@@ -1,14 +1,14 @@
-"""Concurrency test for the at-least-one-active-admin invariant (#260).
+"""Concurrency test for the at-least-one-active-admin invariant.
 
-Proves the row lock in ``lock_with_active_admins`` closes the
-last-two-admin race: two concurrent transactions each revoke one of the only two
-active platform admins. Without the lock both would read a count of 2, pass the
-guard, and commit -- leaving zero admins. With it, the two transactions serialize
-on the locked admin rows and exactly one succeeds; the other re-counts the
-decremented set and refuses with :class:`LastPlatformAdminError`.
+Proves the row lock in ``lock_with_active_admins`` closes the last-two-admin race: two
+concurrent transactions each revoke one of the only two active platform admins. Without
+the lock both would read a count of 2, pass the guard, and commit, leaving zero admins.
+With it, the two transactions serialize on the locked admin rows and exactly one
+succeeds; the other re-counts the decremented set and refuses with
+:class:`LastPlatformAdminError`.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (a real PostgreSQL); skipped
-otherwise (TESTING.md Section 5), mirroring ``test_identity_repositories.py``.
+otherwise (TESTING.md Section 5).
 """
 
 from __future__ import annotations
@@ -104,7 +104,6 @@ async def test_concurrent_last_two_admin_revokes_leave_exactly_one(
 
     results = await asyncio.gather(revoke(admin_a.id), revoke(admin_b.id))
 
-    # Exactly one of the two concurrent revokes wins; the other is refused.
     assert sorted(results) == [False, True]
 
     async with SqlAlchemyUnitOfWork(factory) as uow:

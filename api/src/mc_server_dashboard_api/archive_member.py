@@ -1,34 +1,32 @@
-"""The one backup archive member rule (issues #3550, #3574, #3579).
+"""The one backup archive member rule.
 
 Storage judges a backup member by this rule in restore and the health probe,
 and its snapshot ingest takes only the names :func:`is_canonical_name` admits.
 The servers upload gate judges each member by the same rule before an archive
 is stored, so an upload is refused at once instead of failing later at restore
 or sweep. It is a neutral root-level module, standard library only, so both
-contexts' inward layers may import it. That is the ``rfc3339`` precedent in the
-root-level import contract. Every caller first reads a member through
+contexts' inward layers may import it (the root-level import contract in
+``pyproject.toml``). Every caller first reads a member through
 :func:`without_tar_root_prefix`.
 
-How a member walk ends lives here too (issue #3778): :class:`EndCheckedReader`
+How a member walk ends lives here too: :class:`EndCheckedReader`
 checks that a walk stopped at the end-of-archive marker and reads the stream on
 from there to its end. The servers upload gates read an uploaded ``tar.gz``
 through it.
 
-So does what a walk may decompress (issue #3810): :class:`CappedReader`, beneath
+So does what a walk may decompress: :class:`CappedReader`, beneath
 :class:`EndCheckedReader`, counts every byte the walk takes from the stream
 toward a cap, and :class:`EndCheckedReader` holds the walk to
-:class:`HeaderLimits`: the upload gates' (issue #3810) or the storage walks'
-(issue #3859).
+:class:`HeaderLimits`: the upload gates' or the storage walks'.
 
-So does how gzip is read (issue #3835): :class:`GzipReader`, beneath both,
+So does how gzip is read: :class:`GzipReader`, beneath both,
 decompresses a ``tar.gz`` through :class:`GzipDecoder`, which the object
 backend's health probe reads gzip through too, so every read of a ``tar.gz``
-takes and refuses the same gzip streams (issue #3847).
+takes and refuses the same gzip streams.
 
-So does how a walk reads a member's header (issues #3790, #3802):
+So does how a walk reads a member's header:
 :class:`HeaderCheckedTarInfo`, which the upload gates open a tar with as the
-storage walks do, so an upload is refused for a header restore refuses (issue
-#3828).
+storage walks do, so an upload is refused for a header restore refuses.
 """
 
 from __future__ import annotations
@@ -51,7 +49,7 @@ _END_BLOCK = bytes(512)
 # or first the one byte tarfile reads where it seeks to the next header.
 _END_READS = (len(_END_BLOCK), len(_END_BLOCK) + 1)
 
-# The header limits, for a walk held to them (issue #3810). How much the walk may
+# The header limits, for a walk held to them. How much the walk may
 # read between handing out one member and the next: that member's header blocks
 # and extended headers (PAX records, GNU long names and links, sparse maps).
 # tarfile holds extended-header data whole, so this bounds what it holds of it at
@@ -67,20 +65,18 @@ _PAX_RECORDS_PER_MEMBER = 32
 # over-states some of it, which errs safe: a global record is one string the
 # members share but counts once a member, and a name or link name read from a PAX
 # record counts twice. Real archives hold a dozen records and a few hundred
-# characters a member. A TarFile opened with ``stream=True``, as every walk's is
-# (issue #3931), keeps no member it has handed out, so the count bounds what the
+# characters a member. A TarFile opened with ``stream=True``, as every walk's is,
+# keeps no member it has handed out, so the count bounds what the
 # walk reads of them in all; opened without, tarfile keeps every member.
 _HELD_CHARACTERS = 8 * 1024 * 1024
 
 # The most regions a GNU sparse member's map may have, and the members a walk
-# hands out in all (issue #3869). tarfile builds a map a region at a time, and
-# the 1 MiB budget lets one member's map have about 260,000 regions: 0.3 s of
-# CPU and 48 MiB to read and drain, again for each such member. GNU tar 1.35
-# writes 2 to 17 regions for disk images and a region file with freed sectors,
-# and one a write for a file written in places. ``--hole-detection=raw`` maps
-# every zero block, so there the count grows with the file: 886 for that 8.8 MiB
-# region file, a member's bound 11 times that. The regions counted take a walk
-# at most 5.7 s of CPU, in format 0.0. The map slots tarfile parses and drops,
+# hands out in all. tarfile builds a map a region at a time, and
+# the 1 MiB budget lets one member's map have about 260,000 regions, which cost
+# CPU and memory again for each such member. GNU tar
+# writes under twenty regions for a disk image, and with ``--hole-detection=raw``,
+# which maps every zero block, hundreds for a region file.
+# The map slots tarfile parses and drops,
 # an old-GNU slot of zeros or a 0.0 offset with no length, are not counted: they
 # cost no more than other header bytes do.
 _SPARSE_REGIONS_PER_MEMBER = 10_000
@@ -99,7 +95,7 @@ _SKIP_CHUNK_BYTES = 1024 * 1024
 # not match and a reserved flag bit, and checks each member's CRC32 and ISIZE.
 _GZIP_WBITS = 16 + zlib.MAX_WBITS
 
-# The most members a gzip stream may hold (issue #3835). Each one costs a
+# The most members a gzip stream may hold. Each one costs a
 # decompressor whatever it holds, and an empty one decompresses to nothing, so no
 # decompressed-size cap sees it. The producers we know write one.
 _MAX_GZIP_MEMBERS = 10_000
@@ -115,7 +111,7 @@ _ZERO_PIECE = bytes(_GZIP_PIECE_BYTES)
 # How much of its source a GzipReader reads at a time.
 _GZIP_SOURCE_BYTES = 1024 * 1024
 
-# The largest root ``server.properties`` a backup member may be (issue #5065): the
+# The largest root ``server.properties`` a backup member may be: the
 # Worker reads no larger one at start (``serverproperties.MaxSize``). It is the
 # file-edit cap, ``max_file_bytes`` in ``proto/contract/control_plane_limits.json``
 # (the servers ``MAX_EDIT_BYTES``), which the import and the files API hold the
@@ -128,12 +124,12 @@ _PATH_ORDER = bytes.maketrans(bytes(range(0x30)), bytes(range(1, 0x30)) + b"\0")
 _PATH_ORDER_BACK = bytes.maketrans(bytes(range(1, 0x30)) + b"\0", bytes(range(0x30)))
 
 # The largest file offset, so the largest size a file can have. A sparse
-# member's map lies inside its size, so this bounds every region too (#3828).
+# member's map lies inside its size, so this bounds every region too.
 _MAX_MEMBER_SIZE = 2**63 - 1
 
 # The PAX records that set a member's size: the stored size, and a GNU sparse
 # member's real size in formats 0.0 and 0.1, and in 1.0. ``tarfile`` takes
-# whichever it reads last (issue #3828).
+# whichever it reads last.
 _SIZE_RECORDS = ("size", "GNU.sparse.size", "GNU.sparse.realsize")
 
 
@@ -142,46 +138,46 @@ class HeaderLimitError(tarfile.ReadError):
 
     More than 1 MiB of headers between two members, a member with more than 32
     PAX records, or more characters held by the members handed out than the
-    limits allow (issue #3810), or more than 1,000,000 regions in their GNU
-    sparse maps (issue #3869). A ``ReadError``, so a caller that refuses
+    limits allow, or more than 1,000,000 regions in their GNU
+    sparse maps. A ``ReadError``, so a caller that refuses
     unreadable archives refuses it too; its own class lets a caller name the
     refusal. The message is built from fixed text and the limits only.
     """
 
 
 class GzipMemberLimitError(gzip.BadGzipFile):
-    """A gzip stream with more than 10,000 members (issue #3835).
+    """A gzip stream with more than 10,000 members.
 
     A ``BadGzipFile``, so a caller that refuses unreadable archives refuses it
     too; its own class lets a caller name the refusal, as a
-    :class:`HeaderLimitError` is named (issue #3918). The message is built from
+    :class:`HeaderLimitError` is named. The message is built from
     fixed text and the limit only.
     """
 
 
 @dataclass(frozen=True)
 class HeaderLimits:
-    """The header limits a walk is held to (issues #3810, #3859).
+    """The header limits a walk is held to.
 
     Every such walk reads at most 1 MiB of headers between two members, and each
     member it hands out holds at most 32 PAX records. The members may hold 8 Mi
     characters of names, link names and PAX records in all, plus
     ``characters_a_member`` for each member handed out: so a walk with no entry
     cap still takes what an archive of many ordinary members holds. Their GNU
-    sparse maps may have 1,000,000 regions in all (issue #3869).
+    sparse maps may have 1,000,000 regions in all.
     """
 
     characters_a_member: int
 
 
-# The files upload's extract and the server import's limits (issue #3810). Their
+# The files upload's extract and the server import's limits. Their
 # entry cap, 10,000, is what keeps the 8 Mi characters out of a real archive's
 # reach.
 UPLOAD_HEADER_LIMITS = HeaderLimits(characters_a_member=0)
 
-# The limits restore and the health check hold a backup's walk to (issue #3859),
-# the snapshot ingest a snapshot's (issue #3931), and the backup upload gate an
-# uploaded backup's, so a backup the platform writes uploads again (issue #3932).
+# The limits restore and the health check hold a backup's walk to,
+# the snapshot ingest a snapshot's, and the backup upload gate an
+# uploaded backup's, so a backup the platform writes uploads again.
 # A backup the platform writes, and a snapshot the Worker packs, hold a member for
 # every file of the working set, however many. Such a member holds its name
 # twice, as the name and as its PAX ``path`` record, and a few short records
@@ -196,12 +192,12 @@ UPLOAD_HEADER_LIMITS = HeaderLimits(characters_a_member=0)
 # are the snapshot's object keys, so its backups are taken alike only while every
 # key is at most 4095 bytes. The member-name rule holds the names the files API
 # creates and the members a backup upload admits and a snapshot ingest takes to
-# 847 bytes (issues #3973, #3979, #3975).
+# 847 bytes.
 STORAGE_HEADER_LIMITS = HeaderLimits(characters_a_member=16 * 1024)
 
 
 def without_tar_root_prefix(member: tarfile.TarInfo) -> tarfile.TarInfo | None:
-    """Read ``member`` without the conventional tar root prefix (issue #3574).
+    """Read ``member`` without the conventional tar root prefix.
 
     ``tar -C dir -cf - .`` writes the root itself as a ``.`` (``./``) directory
     entry and every other member under a leading ``./``. The root entry returns
@@ -220,7 +216,7 @@ def without_tar_root_prefix(member: tarfile.TarInfo) -> tarfile.TarInfo | None:
 
 
 def is_canonical_name(name: str, *, is_dir: bool = False) -> bool:
-    """Whether a slash-separated name has no empty or ``.`` segment (issue #3574).
+    """Whether a slash-separated name has no empty or ``.`` segment.
 
     ``a//b``, ``a/./b`` and ``./a`` name the same place as a canonical spelling, but
     a store that keeps them verbatim lists an empty or ``.`` directory whose child
@@ -235,29 +231,44 @@ def is_canonical_name(name: str, *, is_dir: bool = False) -> bool:
     return all(part not in ("", ".") for part in name.split("/"))
 
 
+def traversal_reason(member: tarfile.TarInfo) -> str | None:
+    """Why ``member``'s name is not relative and ``..``-free, or ``None`` when it is.
+
+    An absolute name and any ``..`` component, even one that stays inside the
+    tree, return the reason, a phrase that follows the member's name. Restore,
+    the servers upload gate and both backends' snapshot ingest refuse every
+    member it refuses, of any type, so no backend writes a member under a name
+    other than the one the archive gives it. ``member`` is the one
+    :func:`without_tar_root_prefix` returned.
+    """
+
+    name = PurePosixPath(member.name)
+    if name.is_absolute() or ".." in name.parts:
+        return "is absolute or has a '..' component"
+    return None
+
+
 def unrestorable_reason(member: tarfile.TarInfo) -> str | None:
-    """Why no restore may take ``member``, or ``None`` when one may (issue #3550).
+    """Why no restore may take ``member``, or ``None`` when one may.
 
     A member must be a regular file or a directory, at a relative, canonical name
     with no ``..`` component and no NUL. A hard link, symlink, device, FIFO or
     other special member, an absolute name, a ``..`` (even one that stays inside
-    the tree), an empty or ``.`` segment (:func:`is_canonical_name`) and a NUL
-    (issue #4387), which no file system holds in a name and only a PAX ``path``
+    the tree), an empty or ``.`` segment (:func:`is_canonical_name`) and a NUL, which no
+    file system holds in a name and only a PAX ``path``
     or ``GNU.sparse.name`` record can carry, each return the reason, a phrase
     that follows the member's name.
     ``member`` is the one :func:`without_tar_root_prefix` returned, so a leading
     ``./`` is already gone.
 
     So does a root ``server.properties`` file larger than
-    :data:`MAX_SERVER_PROPERTIES_BYTES` (:func:`is_oversized_root_properties`,
-    issue #5065).
+    :data:`MAX_SERVER_PROPERTIES_BYTES` (:func:`is_oversized_root_properties`).
     """
 
     if not (member.isfile() or member.isdir()):
         return "is not a regular file or directory"
-    name = PurePosixPath(member.name)
-    if name.is_absolute() or ".." in name.parts:
-        return "is absolute or has a '..' component"
+    if (reason := traversal_reason(member)) is not None:
+        return reason
     if not is_canonical_name(member.name, is_dir=member.isdir()):
         return "has an empty or '.' segment"
     if "\0" in member.name:
@@ -269,14 +280,14 @@ def unrestorable_reason(member: tarfile.TarInfo) -> str | None:
 
 def is_oversized_root_properties(member: tarfile.TarInfo) -> bool:
     """Whether ``member`` is a root ``server.properties`` file larger than
-    :data:`MAX_SERVER_PROPERTIES_BYTES` (issue #5065).
+    :data:`MAX_SERVER_PROPERTIES_BYTES`.
 
     A restore of it would leave a server the Worker refuses to start. The size
     is the member's, the one its header gives. The platform keys a restore
     re-applies after the publish, and the server's next start, can take a
     smaller one past the cap, which
     the restore judges on the staged file before it publishes (the store's
-    ``check_properties``, issue #5115).
+    ``check_properties``).
     Every such member is judged, so of several at the root the one a restore
     keeps, the last, is judged too. ``member`` is the one
     :func:`without_tar_root_prefix` returned.
@@ -291,31 +302,29 @@ def is_oversized_root_properties(member: tarfile.TarInfo) -> bool:
 
 class MemberPaths:
     """The paths of the members a walk has passed, to find one path that the
-    archive names both as a file and as a directory (issue #3989).
+    archive names both as a file and as a directory.
 
     No restore can hold both. On fs the later member's extraction fails, and on
     object the later key wins or both keys stand. So an archive with a file
     member and another member at its path or below it is one nothing can be
     restored from, in either order: file ``a`` then directory ``a`` or file
     ``a/b``, and either of those then file ``a``. Two members of one kind at one
-    path are not: the later restores over the earlier, on both backends.
+    path are not a collision: the later restores over the earlier, on both backends.
 
     The walk :meth:`add` s every member it restores, once the member rule and
     the path cap (``member_name.MAX_PATH_BYTES``, 847 bytes) have taken it, and
     asks :meth:`collision` once it has passed the last. Each member is held as
     its path's bytes, and the directories above it not at all, so the walk's
-    memory grows with its member count: measured, 847 MiB for 1,000,000 members
-    of 847 bytes, and 97 MiB for 1,000,000 of 60. :meth:`collision` sorted
-    either in under a second. The backup upload gate holds an archive to
+    memory grows with its member count: about 850 MiB for 1,000,000 members
+    of 847 bytes. The backup upload gate holds an archive to
     1,000,000 members, and the backup writers write no more. Restore and the
     health probe have no entry cap, so a backup of more members, stored before
-    the writers' cap (issue #3932) or past the platform, costs more: at most
+    the writers' cap or past the platform, costs more: at most
     about 5 GiB within the 8 GiB decompressed-size cap, a 256-byte path in
     each 512-byte ustar header, for a tar with no global PAX record, as both
     backup writers write. One global PAX ``path`` record gives every header after
     it that path, so a backup stored past the platform with one of 847 bytes can
-    cost up to about 14 GiB: 895 bytes held a 512-byte header (measured over
-    200,000 members; the total is computed).
+    cost up to about 14 GiB.
     """
 
     def __init__(self) -> None:
@@ -367,45 +376,44 @@ class HeaderCheckedTarInfo(tarfile.TarInfo):
 
     CPython's ``tarfile`` converts the PAX ``GNU.sparse.size``,
     ``GNU.sparse.realsize`` and ``GNU.sparse.map`` fields, and the sparse format
-    1.0 map, with a bare ``int()``, so a non-numeric one raises ``ValueError``
-    (issue #3790). Opening an archive with ``tarinfo=HeaderCheckedTarInfo``
+    1.0 map, with a bare ``int()``, so a non-numeric one raises ``ValueError``. Opening
+    an archive with ``tarinfo=HeaderCheckedTarInfo``
     reports it as the ``ReadError`` that every walk already refuses: restore,
-    the health check, the snapshot ingest and the upload gates (issue #3828).
+    the health check, the snapshot ingest and the upload gates.
     Both hooks are public: the library reference documents the ``tarinfo``
     argument as replacing the default ``TarInfo`` class, and
     ``TarInfo.fromtarfile`` as the classmethod that reads the next member.
 
     ``tarfile`` also reads an old GNU sparse header's extension blocks without
-    checking their length, so a tar that ends inside one raises ``IndexError``
-    (issue #3802), and the read reports that as the same ``ReadError``. Only the
+    checking their length, so a tar that ends inside one raises ``IndexError``, and the
+    read reports that as the same ``ReadError``. Only the
     header read is covered, so neither error from the caller's own code is
     mistaken for one. Not ``InvalidHeaderError``: ``TarFile.next`` takes that,
     past the first header, for the end of the archive.
 
     ``tarfile`` reads an extended header, a PAX record set or a GNU long name or
     link, and then the header after it by calling this read again, so a chain of
-    a few hundred of them before one member raises ``RecursionError`` (issues
-    #3859, #3931). The read reports that as the same ``ReadError``, so every walk
+    a few hundred of them before one member raises ``RecursionError``. The read reports
+    that as the same ``ReadError``, so every walk
     that opens an archive with this class reads such an archive as one that
     does not read. Only the header read is covered, so a ``RecursionError`` from
     the caller's own code is not taken for one.
 
-    A header whose numbers read can still not describe a file (issue #3802): a
+    A header whose numbers read can still not describe a file: a
     negative size, or a GNU sparse map with a negative offset or length, an entry
     past the member's real size, or entries that overlap or are out of order.
-    Nor can a size past the largest file offset, ``2**63 - 1`` (issue #3828).
-    Two more headers describe a file, but not as ``tarfile`` reads them (issue
-    #3828). One holds a PAX ``size`` record that disagrees with the member's GNU
+    Nor can a size past the largest file offset, ``2**63 - 1``.
+    Two more headers describe a file, but not as ``tarfile`` reads them. One holds a PAX
+    ``size`` record that disagrees with the member's GNU
     sparse real size: ``tarfile`` takes whichever it reads last as the member's
     size. GNU tar 1.35 writes one for a sparse member that stores over 8 GiB:
-    ``size`` is then the bytes stored, the real size the file's (measured in the
-    review of #4620). The other is a member a PAX ``path`` names other than its
+    ``size`` is then the bytes stored, the real size the file's. The other is a
+    member a PAX ``path`` names other than its
     ``GNU.sparse.name``: GNU tar's sparse format 0.1 keeps a long name there,
     and ``tarfile`` lets the ``path`` it writes, ``GNUSparseFile.<pid>/<name>``,
     win. ``tarfile`` takes all of these as they are, so the read refuses them as
     the same ``ReadError``, by :func:`_refuse_invalid_layout`. It refuses a GNU
-    sparse map of more than 10,000 regions the same way, in any format (issue
-    #3869). ``tarfile`` has
+    sparse map of more than 10,000 regions the same way, in any format. ``tarfile`` has
     built the map by then, so such a member still costs what reading its map
     costs, once.
     """
@@ -435,7 +443,7 @@ def _refuse_invalid_layout(member: tarfile.TarInfo) -> None:
     order and apart. GNU tar ends a map with a zero-length region at the real size,
     and the old ``S`` header pads it with ``(0, 0)`` slots, so a zero-length region
     is held to the bounds but not to the order. Every entry, a zero-length one
-    too, counts toward the 10,000 a map may have (issue #3869).
+    too, counts toward the 10,000 a map may have.
     """
 
     if member.size < 0:
@@ -461,7 +469,7 @@ def _refuse_invalid_layout(member: tarfile.TarInfo) -> None:
             "GNU.sparse.name record holds"
         )
     # ``TarInfo.sparse`` is documented by name only: its value's shape is relied
-    # on here, an owner-accepted reliance (DEPENDENCIES.md Section 7, #3829).
+    # on here, an owner-accepted reliance (DEPENDENCIES.md Section 7).
     sparse = cast("list[tuple[int, int]] | None", member.sparse)
     if sparse is None:
         return
@@ -496,7 +504,7 @@ def _reads_as(record: str, size: int) -> bool:
 
 
 class EndCheckedReader(io.RawIOBase):
-    """The stream a tar is walked from, checking that the walk reached its end (#3778).
+    """The stream a tar is walked from, checking that the walk reached its end.
 
     ``tarfile`` stops reading at the end-of-archive marker, so a ``tar.gz`` read
     through it never reaches the gzip trailer (CRC32 and ISIZE). It also takes a
@@ -509,7 +517,7 @@ class EndCheckedReader(io.RawIOBase):
     archive through :meth:`members`, then iterate :meth:`read_past_end_marker`,
     as every walk does. That is the read of
     ``tarfile.open(fileobj=reader, mode="r:")``, except that ``tarfile`` keeps
-    no member it hands out (issue #3931): typeshed's ``tarfile.open`` does not
+    no member it hands out: typeshed's ``tarfile.open`` does not
     take ``stream``.
 
     The walk counts as having stopped at the marker only when everything it read
@@ -523,7 +531,7 @@ class EndCheckedReader(io.RawIOBase):
       the header after it) makes the count too large;
     - a stream that ends where a header should start, or partway through one.
 
-    The walk is forward only (issue #3798): a seek back, or one other than from
+    The walk is forward only: a seek back, or one other than from
     the start of the stream, is a ``ReadError`` (see :meth:`seek`).
 
     One zero block is enough, though the format writes two: nothing is lost after
@@ -534,10 +542,10 @@ class EndCheckedReader(io.RawIOBase):
     cannot be seen from here.
 
     The walk is also held to ``header_limits`` (:class:`HeaderLimits`): the files
-    upload's extract and the server import pass :data:`UPLOAD_HEADER_LIMITS`
-    (issue #3810), restore, the health check, the snapshot ingest and the backup
-    upload gate :data:`STORAGE_HEADER_LIMITS` (issues #3859, #3931, #3932). No
-    walk goes without (issue #3931).
+    upload's extract and the server import pass :data:`UPLOAD_HEADER_LIMITS`, restore,
+    the health check, the snapshot ingest and the backup
+    upload gate :data:`STORAGE_HEADER_LIMITS`. No
+    walk goes without.
 
     - The same count bounds what the walk reads between handing out one member
       and the next to 1 MiB: the next member's header blocks and extended
@@ -549,14 +557,14 @@ class EndCheckedReader(io.RawIOBase):
       (``TarFile.pax_headers``). It copies them into a member's own records for
       most member types, but not into an old-GNU sparse one, so each member
       counts as holding all of them. Unless the ``TarFile`` is opened with
-      ``stream=True``, as every walk's is (issue #3931), ``tarfile`` keeps every
+      ``stream=True``, as every walk's is, ``tarfile`` keeps every
       member it hands out. :meth:`members` bounds what the members
       hold: at most 32 PAX records in a member, global and its own, and at most
       8 Mi characters of names, link names, PAX keys and PAX values in all, plus
       the limits' allowance for each member handed out.
     - ``tarfile`` builds each GNU sparse member's map a region at a time, so
       :meth:`members` bounds the regions of the members' maps to 1,000,000 in
-      all (issue #3869). Each member's map has at most 10,000, which
+      all. Each member's map has at most 10,000, which
       :class:`HeaderCheckedTarInfo` holds it to.
 
     Going past any of them is :class:`HeaderLimitError`.
@@ -600,7 +608,7 @@ class EndCheckedReader(io.RawIOBase):
         return self._last_read
 
     def seek(self, offset: int, whence: int = io.SEEK_SET, /) -> int:
-        """Forward only: a seek back is a ``ReadError`` (issue #3798).
+        """Forward only: a seek back is a ``ReadError``.
 
         ``tarfile`` seeks back only when a member's data read ran on past where
         the next header starts, such as a GNU sparse map that takes more data than
@@ -690,7 +698,7 @@ def _held_too_much(limits: HeaderLimits) -> str:
 
 
 class CapExceededError(Exception):
-    """A :class:`CappedReader` was asked for more than its cap (issue #3810).
+    """A :class:`CappedReader` was asked for more than its cap.
 
     Deliberately none of the errors a reader raises for a damaged archive, so a
     caller can refuse it as too large rather than as unreadable.
@@ -698,7 +706,7 @@ class CapExceededError(Exception):
 
 
 class CappedReader(io.BufferedIOBase):
-    """The decompressed stream beneath :class:`EndCheckedReader`, bounded (#3810).
+    """The decompressed stream beneath :class:`EndCheckedReader`, bounded.
 
     Pass it as ``EndCheckedReader(CappedReader(stream, max_bytes))``. Every byte
     the walk takes from the stream counts toward ``max_bytes``: headers,
@@ -712,11 +720,9 @@ class CappedReader(io.BufferedIOBase):
     A seek forward reads on and drops what it read, so what ``tarfile`` skips is
     counted as it is decompressed. The stream itself is never seeked. A seek back
     is a ``ReadError``: it cannot take back what it counted. Under
-    :class:`EndCheckedReader`, which refuses a seek back first (issue #3798), a
-    walk never asks for one. ``tarfile`` in ``r:`` made none walking any of 43
-    producers' archives (GNU tar, BusyBox, Go, ``git archive``, Python
-    ``tarfile``), with member data read, skipped or partly read. A sparse
-    member whose map reaches past its stored data makes one.
+    :class:`EndCheckedReader`, which refuses a seek back first, a
+    walk never asks for one. ``tarfile`` in ``r:`` makes one for a sparse
+    member whose map reaches past its stored data.
 
     A hole in a sparse member is not in the stream, so this does not count it.
     """
@@ -759,12 +765,12 @@ class CappedReader(io.BufferedIOBase):
 
 
 class GzipDecoder:
-    """A gzip stream decompressed from the bytes fed to it (issue #3835).
+    """A gzip stream decompressed from the bytes fed to it.
 
     Feed the compressed bytes with :meth:`feed`, take what they decompress to
     with :meth:`decompress`, and call :meth:`finish` once the stream has ended.
     :class:`GzipReader` reads a file through it, and the object backend's health
-    probe the parts the store delivers, so both read gzip as one (issue #3847).
+    probe the parts the store delivers, so both read gzip as one.
 
     The stream is one or more gzip members, and zlib's gzip mode reads each one:
     a header CRC that does not match, a reserved flag bit, damaged deflate data,
@@ -838,7 +844,7 @@ class GzipDecoder:
 
 
 class GzipReader(io.BufferedIOBase):
-    """The decompressed bytes of the gzip stream in ``source`` (issue #3835).
+    """The decompressed bytes of the gzip stream in ``source``.
 
     The stream a ``tar.gz`` walk reads: pass it to :class:`EndCheckedReader`, or
     to the :class:`CappedReader` beneath one. It reads ``source`` 1 MiB at a time
@@ -846,7 +852,7 @@ class GzipReader(io.BufferedIOBase):
     does, the stream's end included once a read reaches it. Closing it closes
     ``source``, unless ``close_source`` is false: the backup upload gate reads
     the request's spooled upload, which the request owns and the store reads
-    again (issue #3365).
+    again.
 
     A read returns all it asks for until the stream ends: ``tarfile`` takes a
     short read for the end of the data. A seek reads forward to its offset; a

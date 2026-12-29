@@ -1,4 +1,4 @@
-"""The ``User-Agent`` of the catalog adapters (issue #5132).
+"""The ``User-Agent`` of the catalog adapters.
 
 Modrinth asks for an agent that names the client and a way to reach whoever
 runs it. The project URL is that contact, the same for every deployment.

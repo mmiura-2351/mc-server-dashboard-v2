@@ -1,15 +1,15 @@
 """Integration tests for membership management on PostgreSQL (FR-MEM-1/2/3).
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service); skipped
-otherwise (TESTING.md Section 5). Exercises the membership use cases end to end
-with the real SqlAlchemy UnitOfWork against the 0004 schema:
+otherwise (TESTING.md Section 5). Exercises the membership use cases end to end with the
+real SqlAlchemy UnitOfWork against the migrated schema:
 
 - add-member duplicate surfaces as the translated 409 domain error;
-- remove-member sweeps the user's roles AND grants in this community atomically,
-  while leaving the *same user's* grants in another community intact (FR-MEM-2/3);
+- remove-member sweeps the user's grants in this community, while leaving the *same
+  user's* grants in another community intact (FR-MEM-2/3);
 - the last-Owner guard refuses to orphan a community;
 - a role change validates that the roles belong to this community (cross-community
-  assignment must fail — FR-AUTHZ-4), and is one transaction (#4097).
+  assignment must fail — FR-AUTHZ-4), and is one transaction.
 """
 
 from __future__ import annotations
@@ -172,8 +172,8 @@ async def test_add_member_duplicate_is_translated_to_conflict(
 async def test_add_member_by_username_resolves_case_insensitively(
     engine: AsyncEngine,
 ) -> None:
-    # A non-admin owner adds the member by exact username; resolution is
-    # case-insensitive, mirroring the identity uniqueness key (issue #355).
+    # A non-admin owner adds the member by username; resolution is case-insensitive,
+    # mirroring the identity uniqueness key.
     owner_id = uuid.uuid4()
     member_id = uuid.uuid4()
     await _insert_user(engine, owner_id, "alice")
@@ -219,8 +219,7 @@ async def test_remove_member_sweeps_roles_and_grants_atomically(
             )
             is None
         )
-    # No membership_role rows remain for any deleted membership (cascade) and no
-    # grants remain for the removed user in this community.
+    # No grants remain for the removed user in this community.
     async with engine.connect() as conn:
         grant_count = (
             await conn.execute(
@@ -353,7 +352,7 @@ async def test_set_roles_in_community_succeeds_and_lists(
     )(community_id=community.id)
     by_user = {view.user_id: view for view in members}
     assert by_user[UserId(member_id)].roles == [owner_role]
-    # Usernames are resolved through the directory seam (issue #78).
+    # Usernames are resolved through the directory seam.
     assert by_user[UserId(owner_id)].username == "alice"
     assert by_user[UserId(member_id)].username == "bob"
 
@@ -400,8 +399,8 @@ async def _held_roles(
 async def test_role_swap_that_fails_midway_leaves_the_roles_unchanged(
     engine: AsyncEngine, failing: str
 ) -> None:
-    # One transaction (#4097): whichever of a swap's two writes fails, the other
-    # is not left behind.
+    # One transaction: whichever of a swap's two writes fails, the other is not left
+    # behind.
     community_id, owner, member, (held, wanted) = await _member_with_roles(
         engine, "Old", "New"
     )

@@ -1,16 +1,15 @@
-"""A grant must not outlive a concurrently removed membership or server (#3216).
+"""A grant must not outlive a concurrently removed membership or server.
 
-Each test pauses one :class:`CreateGrant` after all its checks have passed, right
-before it stages the grant, lets the membership removal or server deletion run on
-another connection, then resumes the paused creation. Its checks hold the
-membership instance and the server ``FOR KEY SHARE`` until it commits (#3241), so
-the removal or deletion waits for that hold and the creation commits first.
-``resource_grant`` carries foreign keys to the membership instance it belongs to
-(by id, so a re-added member's new membership is a different parent) and to the
-server it targets, both ``ON DELETE CASCADE``, so the deletion's cascade then
-removes the grant: no grant survives its parent. A creation that reaches its
-checks after the removal or deletion fails them, with the typed not-found error
-the route maps to 404; the foreign keys are the backstop behind the hold.
+Each test pauses one :class:`CreateGrant` after all its checks have passed, right before
+it stages the grant, lets the membership removal or server deletion run on another
+connection, then resumes the paused creation. Its checks hold the membership instance
+and the server ``FOR KEY SHARE`` until it commits, so the removal or deletion waits for
+that hold and the creation commits first. ``resource_grant`` carries foreign keys to the
+membership instance it belongs to (by id, so a re-added member's new membership is a
+different parent) and to the server it targets, both ``ON DELETE CASCADE``, so the
+deletion's cascade then removes the grant: no grant survives its parent. A creation that
+reaches its checks after the removal or deletion fails them, with the typed not-found
+error the route maps to 404; the foreign keys are the backstop behind the hold.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (a real PostgreSQL); skipped
 otherwise (TESTING.md Section 5), mirroring ``test_community_stale_role_writes.py``.
@@ -68,21 +67,19 @@ from mc_server_dashboard_api.community.domain.value_objects import (
     UserId,
 )
 from mc_server_dashboard_api.core.adapters.database import create_session_factory
-from mc_server_dashboard_api.fleet.adapters.real_time_events import (
-    InProcessRealTimeEvents,
-)
 from mc_server_dashboard_api.identity.adapters.unit_of_work import (
     SqlAlchemyUnitOfWork as IdentityUnitOfWork,
-)
-from mc_server_dashboard_api.servers.adapters.unit_of_work import (
-    SqlAlchemyUnitOfWork as ServersUnitOfWork,
 )
 from mc_server_dashboard_api.servers.application.manage_server import DeleteServer
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId as ServersCommunityId,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import ServerId
-from tests.integration.races import await_settled, race_database
+from tests.integration.races import (
+    ServerDeletePidUnitOfWork,
+    await_settled,
+    race_database,
+)
 from tests.servers.fakes import FakeBackupArchiveStore
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
@@ -238,6 +235,7 @@ async def _race(
     pid: asyncio.Future[int],
 ) -> BaseException | ResourceGrant:
     await _await_settled(world.engine, competitor, pid)
+    assert not competitor.done()  # it waits for the creation's hold
     pause.resume.set()
     outcome, _ = await asyncio.gather(creation, competitor, return_exceptions=True)
     competitor.result()
@@ -338,12 +336,11 @@ async def test_rejoining_after_a_raced_removal_restores_no_permission(
 async def test_grant_cannot_attach_to_a_membership_re_added_mid_creation(
     engine: AsyncEngine,
 ) -> None:
-    # The creation validated the original membership; the user is removed and
-    # re-added (without roles) before it resumes. The grant must not attach to
-    # the replacement membership, which nobody granted anything. Since the
-    # creation holds the membership it validated (#3241), the removal queues
-    # behind it and the re-add is refused as a duplicate meanwhile; either
-    # way, the user ends up without the grant.
+    # The creation validated the original membership; the user is removed and re-added
+    # (without roles) before it resumes. The grant must not attach to the replacement
+    # membership, which nobody granted anything. Since the creation holds the membership
+    # it validated, the removal queues behind it and the re-add is refused as a
+    # duplicate meanwhile; either way, the user ends up without the grant.
     world = await _world(engine)
 
     pause = _Pause()
@@ -399,7 +396,7 @@ async def test_grant_racing_server_deletion_leaves_no_grant(
     pid: asyncio.Future[int] = asyncio.get_running_loop().create_future()
     deletion = asyncio.create_task(
         DeleteServer(
-            uow=_DeletePidServersUnitOfWork(world.factory, pid),
+            uow=ServerDeletePidUnitOfWork(world.factory, pid),
             backup_store=FakeBackupArchiveStore(),
         )(
             community_id=ServersCommunityId(world.community_id.value),
@@ -425,32 +422,3 @@ async def test_grant_racing_server_deletion_leaves_no_grant(
         )
         == 0
     )
-
-
-class _DeletePidServersUnitOfWork(ServersUnitOfWork):
-    """Servers unit of work reporting the pid of the transaction that deletes.
-
-    :class:`DeleteServer` enters its unit of work three times (a community check
-    before its lifecycle lock (issue #4220), an at-rest check, then the deleting
-    transaction); the third entry is the one a lock would block.
-    """
-
-    def __init__(
-        self,
-        session_factory: async_sessionmaker[AsyncSession],
-        pid: asyncio.Future[int],
-    ) -> None:
-        super().__init__(session_factory, InProcessRealTimeEvents())
-        self._pid = pid
-        self._entries = 0
-
-    async def __aenter__(self) -> _DeletePidServersUnitOfWork:
-        await super().__aenter__()
-        self._entries += 1
-        if self._entries == 3:
-            assert self._session is not None
-            value = (
-                await self._session.execute(text("SELECT pg_backend_pid()"))
-            ).scalar_one()
-            self._pid.set_result(value)
-        return self

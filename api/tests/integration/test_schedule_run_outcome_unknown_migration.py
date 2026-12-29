@@ -1,15 +1,14 @@
-"""Round-trip for the 0044 schedule-run ``unknown`` outcome migration (issue #3660).
+"""Round-trip for the 0044 schedule-run ``unknown`` outcome migration.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
 skipped otherwise (TESTING.md Section 5). Verifies that:
 
-- the widened ``ck_schedule_run_outcome`` admits ``unknown`` at head and still
-  rejects a value outside the enum;
-- upgrade leaves existing ``failure`` rows exactly as they are (no backfill: a
-  timeout and a refusal recorded before the change cannot be told apart);
-- downgrade remaps ``unknown`` rows to ``failure``, which the runner recorded for
-  the same run before this change, so the re-narrowed CHECK never rejects data
-  that was valid at head.
+- the widened ``ck_schedule_run_outcome`` admits ``unknown`` at 0044 and still rejects a
+  value outside the enum;
+- upgrade leaves existing ``failure`` rows exactly as they are (no backfill: a timeout
+  and a refusal, both recorded as ``failure`` at 0043, cannot be told apart);
+- downgrade remaps ``unknown`` rows to ``failure``, which the runner records for the
+  same run at 0043, so the re-narrowed CHECK never rejects data that was valid at 0044.
 """
 
 from __future__ import annotations

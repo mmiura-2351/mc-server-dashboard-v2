@@ -3,7 +3,7 @@
 All three adapter families implement the SAME Port and provide the SAME observable
 guarantees (Sections 3, 4); only the realization differs. The backend-agnostic
 contract is therefore exercised once, parametrized over BOTH the fs and object
-adapters (#105), via the :class:`StorageHarness` the ``harness`` fixture yields.
+adapters, via the :class:`StorageHarness` the ``harness`` fixture yields.
 Backend-specific mechanics (fs symlink layout / fs crash phases; object pointer
 flip / prefix sweep) live in their own files against the concrete adapter.
 
@@ -36,7 +36,7 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
 from tests.storage.fake_s3 import FakeS3Store, close_tracking_factory, fake_s3_factory
 from tests.storage.helpers import tar_stream
 
-# The backends the Port contract is parametrized over (#105). ``remote-fs`` reuses
+# The backends the Port contract is parametrized over. ``remote-fs`` reuses
 # the fs adapter (Section 7.2) so it is covered by the fs parametrization.
 BACKENDS = ["fs", "object"]
 
@@ -106,9 +106,8 @@ class StorageHarness:
     ) -> None:
         """Stage ``files`` as a snapshot and publish it (the common arrange step).
 
-        The publish gate uses the single region rule set (issue #927), so a legitimate
-        unpadded working set lands in the store regardless of source — there is no
-        mode flag to pass.
+        The publish gate uses the single region rule set, so a legitimate
+        unpadded working set lands in the store.
         """
 
         handle = await self.storage.begin_snapshot(community, server)
@@ -129,7 +128,7 @@ def build_harness(
     """Construct a :class:`StorageHarness` for one backend (fs / object).
 
     ``max_restore_bytes`` injects a tiny decompressed-size cap so a restore
-    gzip-bomb test trips the bound with a small fixture (#287); ``None`` keeps the
+    gzip-bomb test trips the bound with a small fixture; ``None`` keeps the
     adapter default.
     """
 

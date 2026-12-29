@@ -1,6 +1,6 @@
-"""Record which tests ran, on which xdist worker, in what order (issue #3750).
+"""Record which tests ran, on which xdist worker, in what order.
 
-The gate's pytest output is dots only, so after a flake nothing said which tests
+The gate's pytest output is dots only, so after a flake nothing there says which tests
 had run before the failing one on the same worker. ``--run-order-log=PATH``
 writes one tab-separated line per test as it finishes::
 

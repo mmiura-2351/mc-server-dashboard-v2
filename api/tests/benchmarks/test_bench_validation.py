@@ -1,8 +1,8 @@
-"""Benchmark: domain value-object validation (issue #1122).
+"""Benchmark: domain value-object validation.
 
-Measures the construction cost of the community-context value objects that
-carry validation logic (CommunityName, Permission).  These are on the hot
-path of every authorised request.
+Measures the construction cost of community-context value objects that carry
+validation logic: ``Permission``, built on every permission-checked request, and
+``CommunityName``, built when a community is created or renamed.
 
 To add a new validation benchmark, add a ``test_bench_<model>`` function
 that calls ``benchmark(constructor, *args)``.

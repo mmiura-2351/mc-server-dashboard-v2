@@ -1,13 +1,13 @@
-"""The observability listener the API lifespan stands up (issue #2565).
+"""The observability listener the API lifespan stands up.
 
-The Prometheus exposition moved off the public API port onto its own listener,
+The Prometheus exposition has a listener of its own, off the public API port,
 because the bundled Cloudflare tunnel forwards the whole hostname to `api:8000`
-and so published every path the API served. The listener is opt-in
+and so publishes every path the API serves. The listener is opt-in
 (`metrics.enabled`, default false), mirroring the relay (RELAY.md Section 13).
 
-These tests bind a real ephemeral port on loopback and scrape it over HTTP —
-the point of the change is that the exposition is served by a *separate socket*,
-which only a real socket can demonstrate.
+These tests bind a real ephemeral port on loopback and scrape it over HTTP: that
+the exposition is served by a *separate socket* is something only a real socket can
+show.
 """
 
 import asyncio
@@ -75,17 +75,15 @@ def test_listener_serves_the_exposition_on_its_own_port() -> None:
 def test_listener_is_built_from_the_embedded_server() -> None:
     """The listener must actually USE the signal-safe server subclass.
 
-    Pinning ``_EmbeddedServer``'s behaviour is not enough: swapping it back for
-    a plain ``uvicorn.Server`` at the call site leaves every other test green
-    while a container SIGTERM starts being intercepted by this inner listener
-    instead of reaching the API's own server. This is the assertion that reddens
-    on that swap.
+    Pinning ``_EmbeddedServer``'s behaviour is not enough: with a plain
+    ``uvicorn.Server`` at the call site, a container SIGTERM would be intercepted by
+    this inner listener instead of reaching the API's own server.
 
-    The two `uvicorn.Config` values are here for the same reason — each is a
-    kwarg that could silently stop being passed. ``timeout_graceful_shutdown``
-    bounds the lifespan teardown against a client holding a scrape connection
-    open; ``log_config=None`` keeps uvicorn from re-running its own
-    ``dictConfig`` over the logging this process already configured (NFR-OBS-1).
+    The two `uvicorn.Config` values are here for the same reason: each is a kwarg that
+    could silently stop being passed. ``timeout_graceful_shutdown`` bounds the lifespan
+    teardown against a client holding a scrape connection open; ``log_config=None``
+    keeps uvicorn from re-running its own ``dictConfig`` over the logging this process
+    already configured (NFR-OBS-1).
     """
 
     app = create_app()
@@ -104,12 +102,11 @@ def test_listener_is_built_from_the_embedded_server() -> None:
 def test_listener_binds_an_ipv6_host(monkeypatch: pytest.MonkeyPatch) -> None:
     """An IPv6 ``metrics.host`` must actually bind, end to end.
 
-    ``_address_family`` being unit-correct is not enough: drop the ``family=``
-    argument at the call site and ``socket.create_server`` falls back to
-    ``AF_INET``, raises, and the failure is swallowed as a non-fatal bind error
-    — so the listener silently never starts, on exactly the hosts where the
-    documented "scope the bind" remediation is what an operator was told to do.
-    This is the assertion that reddens on that drop.
+    ``_address_family`` being unit-correct is not enough: without the ``family=``
+    argument at the call site ``socket.create_server`` falls back to ``AF_INET``,
+    raises, and the failure is swallowed as a non-fatal bind error, so the listener
+    silently never starts, on exactly the hosts where the documented "scope the bind"
+    remediation is what an operator was told to do.
     """
 
     monkeypatch.setenv("MCD_API_METRICS__ENABLED", "true")
@@ -131,8 +128,7 @@ def test_a_serve_failure_is_reported_while_running(
 
     The handle keeps a reference to the task, which also suppresses asyncio's
     never-retrieved-exception warning, so without the done callback a listener
-    that stopped serving would go unreported until shutdown. Drop the
-    ``add_done_callback`` and this test reddens.
+    that stopped serving would go unreported until shutdown.
     """
 
     async def _boom(self: object, sockets: list[socket.socket] | None = None) -> None:
@@ -168,7 +164,7 @@ def test_listener_stops_with_the_lifespan() -> None:
 
 
 def test_bind_failure_leaves_the_api_serving(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A taken metrics port must not take the API down (#2565).
+    """A taken metrics port must not take the API down.
 
     9090 is Prometheus's own default port and the listener binds every
     interface, so a collision on a bare-metal host is ordinary, not exotic.
@@ -188,19 +184,17 @@ def test_bind_failure_leaves_the_api_serving(monkeypatch: pytest.MonkeyPatch) ->
         occupied.close()
 
 
-# --- the embedded server must not touch process signal handling (#2565) ---
+# The embedded server must not touch process signal handling.
 #
 # The lifespan owns this listener's shutdown; the OUTER uvicorn server owns the
 # process's SIGINT/SIGTERM. These two pin only what the subclass DOES: that the
 # override neutralises uvicorn's handler installation, and (the control) that
-# the base class really would install one, so the override is still earning its
-# place. That the listener is BUILT from the subclass is a separate coupling,
-# pinned by test_listener_is_built_from_the_embedded_server above — without it
-# both of these stay green through a swap back to plain ``uvicorn.Server``.
+# the base class really would install one. That the listener is BUILT from the
+# subclass is pinned by test_listener_is_built_from_the_embedded_server above.
 #
-# They run on pytest's main thread, which is where ``capture_signals`` actually
-# does something: it returns early off the main thread, which is why a
-# TestClient-driven lifespan cannot observe this at all.
+# They run on pytest's main thread, which is where ``capture_signals`` does
+# something: it returns early off the main thread, so a TestClient-driven lifespan
+# cannot observe this at all.
 
 
 def test_embedded_server_leaves_process_signal_handlers_alone() -> None:
@@ -212,7 +206,6 @@ def test_embedded_server_leaves_process_signal_handlers_alone() -> None:
 
 def test_base_uvicorn_server_shadows_the_handler() -> None:
     # The control: without the override the inner server takes SIGTERM over.
-    # If this ever stops holding, the override may no longer be needed.
     config = uvicorn.Config(FastAPI())
     original = signal.getsignal(signal.SIGTERM)
     server = uvicorn.Server(config)

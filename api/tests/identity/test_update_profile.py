@@ -1,10 +1,4 @@
-"""Unit tests for the UpdateProfile use case (self-service profile edit).
-
-Drives the use case against in-memory fakes (TESTING.md Section 4). Verifies:
-username and/or email are updated, omitted fields are left untouched, and the
-registration-style uniqueness errors are raised on a conflict with another user.
-A change to one's own current value is not a conflict (idempotent).
-"""
+"""Unit tests for the UpdateProfile use case."""
 
 from __future__ import annotations
 
@@ -126,7 +120,7 @@ class _ChangedAfterRead(FakeUserRepository):
     """Applies ``change`` when the edit pre-checks the username.
 
     That check runs after the use case's read and before its write, so the change
-    stands in for a request that committed in between (#3214).
+    stands in for a request that committed in between.
     """
 
     def __init__(self, change: Callable[[dict[UserId, User]], None]) -> None:
@@ -178,8 +172,6 @@ async def test_update_of_user_deleted_after_the_read_raises() -> None:
     assert uow.commits == 0
 
 
-# --- Write caps (issue #3689) ------------------------------------------------
-#
 # A changed username or email is held to its cap. Rows stored before the caps
 # may be longer: resubmitting one's own current value is not a change, so it is
 # not refused, and the other field can still be edited beside it.

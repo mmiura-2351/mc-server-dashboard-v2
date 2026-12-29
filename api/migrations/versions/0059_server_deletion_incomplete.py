@@ -1,19 +1,13 @@
 """server: mark a server whose delete got past its working-set prune
 
-Issue #4813: a delete packs the working set into ``final.tar.gz``, removes the
-unpacked tree, and then deletes the row. When the row delete fails the row
-stays, and a file write, a settings edit or a start on it made a new working
-set. The retried delete then packed that over ``final.tar.gz``, and the world
-the first attempt packed, its only copy, was gone.
+A delete packs the working set into ``final.tar.gz``, removes the unpacked tree, and
+then deletes the row. If the row delete fails, a new working set must not be written:
+the retried delete would pack it over ``final.tar.gz``, the only copy of the world.
 
-``deletion_incomplete`` is set in a transaction of its own once the pack is
-durable and before the prune removes anything. Nothing clears it: the row goes
-with the retried delete. While it is set, every write to the working set, a
-start and an export refuse the row.
-
-No backfill beyond the column default: every existing row reads ``false``.
-
-Downgrade drops the column.
+``deletion_incomplete`` is set, in a transaction of its own, once the pack is durable
+and before the tree is removed. While it is set, a write to the working set, a start
+and an export are refused. Nothing clears it: the retried delete takes the row.
+Existing rows read ``false``.
 
 Revision ID: 0059_server_deletion_incomplete
 Revises: 0058_plugin_version_lists

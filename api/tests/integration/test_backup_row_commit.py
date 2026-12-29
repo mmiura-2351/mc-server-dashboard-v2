@@ -1,11 +1,10 @@
-"""A backup's archive is deleted only while its row's COMMIT is unsent (#4086).
+"""A backup's archive is deleted only while its row's COMMIT is unsent.
 
-A create or an upload writes its archive first, then records its row. A COMMIT
-whose answer is lost with its connection raises although it applied, so the row
-stands: deleting the archive then would leave the very row issue #4086 removes,
-and the archive is kept (review r1 of PR #4119). The row's INSERT is flushed in a
-savepoint before the COMMIT, so a refused INSERT still raises before any COMMIT
-is sent, and its archive is deleted.
+A create or an upload writes its archive first, then records its row. A COMMIT whose
+answer is lost with its connection raises although it applied, so the row stands:
+deleting the archive then would leave a row without an archive, and the archive is kept.
+The row's INSERT is flushed in a savepoint before the COMMIT, so a refused INSERT still
+raises before any COMMIT is sent, and its archive is deleted.
 
 The fakes cannot show where the real adapter sends the INSERT, so this runs on
 real PostgreSQL over the fs storage adapter. DB-gated: skipped unless
@@ -192,8 +191,8 @@ async def test_a_backup_whose_insert_is_refused_deletes_its_archive(
 
 
 class _HangsBetweenInsertAndCommit(ServersUnitOfWork):
-    """Sends the row's INSERT and releases its savepoint, then never sends the
-    COMMIT (issue #4109): the point an API shutdown can cancel a backup at."""
+    """Sends the row's INSERT and releases its savepoint, then never sends the COMMIT:
+    the point an API shutdown can cancel a backup at."""
 
     def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
         super().__init__(session_factory)

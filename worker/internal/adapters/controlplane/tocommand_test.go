@@ -22,8 +22,8 @@ func TestToCommandMapsPayload(t *testing.T) {
 	}{
 		{
 			// An unset launch_mode (UNSPECIFIED) maps to the empty launch mode,
-			// which the instancemanager treats as the historical JAR launch (issue
-			// #305). Unset memory_limit_bytes / cpu_millis stay 0.
+			// which the instancemanager launches as a JAR. Unset
+			// memory_limit_bytes / cpu_millis stay 0.
 			name: "start with defaults",
 			cmd: &controlplanev1.ApiCommand{Command: &controlplanev1.ApiCommand_Start{Start: &controlplanev1.StartServer{
 				Driver:           controlplanev1.ExecutionDriverKind_EXECUTION_DRIVER_KIND_CONTAINER,
@@ -57,7 +57,7 @@ func TestToCommandMapsPayload(t *testing.T) {
 			want: session.Command{Kind: "StartServer", LaunchMode: "neoforge-argsfile"},
 		},
 		{
-			// The per-server memory ceiling (#706) and soft CPU allocation (#723)
+			// The per-server memory ceiling and soft CPU allocation
 			// are carried unchanged.
 			name: "start with resource limits",
 			cmd: &controlplanev1.ApiCommand{Command: &controlplanev1.ApiCommand_Start{Start: &controlplanev1.StartServer{
@@ -67,7 +67,7 @@ func TestToCommandMapsPayload(t *testing.T) {
 			want: session.Command{Kind: "StartServer", MemoryLimitBytes: 2048 * 1024 * 1024, CPUMillis: 2000},
 		},
 		{
-			// The player-group files a start writes before it launches (issue #3271).
+			// The player-group files a start writes before it launches.
 			name: "start with edits before launch",
 			cmd: &controlplanev1.ApiCommand{Command: &controlplanev1.ApiCommand_Start{Start: &controlplanev1.StartServer{
 				EditsBeforeLaunch: []*controlplanev1.EditFile{
@@ -81,8 +81,7 @@ func TestToCommandMapsPayload(t *testing.T) {
 			}},
 		},
 		{
-			// The server.properties a start writes when the working set has none
-			// (issue #2826).
+			// The server.properties a start writes when the working set has none.
 			name: "start with a server.properties seed",
 			cmd: &controlplanev1.ApiCommand{Command: &controlplanev1.ApiCommand_Start{Start: &controlplanev1.StartServer{
 				ServerPropertiesSeed: []byte("server-port=30001\n"),
@@ -101,7 +100,7 @@ func TestToCommandMapsPayload(t *testing.T) {
 		},
 		{
 			// The player-group files a restart writes between its stop and its
-			// relaunch (issue #3271).
+			// relaunch.
 			name: "restart with edits before launch",
 			cmd: &controlplanev1.ApiCommand{Command: &controlplanev1.ApiCommand_Restart{Restart: &controlplanev1.RestartServer{
 				EditsBeforeLaunch: []*controlplanev1.EditFile{{Path: "ops.json", Content: []byte("[]")}},
@@ -109,8 +108,7 @@ func TestToCommandMapsPayload(t *testing.T) {
 			want: session.Command{Kind: "RestartServer", LaunchEdits: []session.FileEdit{{Path: "ops.json", Content: []byte("[]")}}},
 		},
 		{
-			// The seed a restart's relaunch applies instead of its start's (issue
-			// #4769).
+			// The seed a restart's relaunch applies instead of its start's.
 			name: "restart with a server.properties seed",
 			cmd: &controlplanev1.ApiCommand{Command: &controlplanev1.ApiCommand_Restart{Restart: &controlplanev1.RestartServer{
 				ServerPropertiesSeed: []byte("rcon.password=fresh\n"),
@@ -137,7 +135,7 @@ func TestToCommandMapsPayload(t *testing.T) {
 			want: session.Command{Kind: "SnapshotTrigger", TransferURL: "https://api/snapshot", TransferToken: "tok"},
 		},
 		{
-			// Only a stop's final snapshot sets it (issue #4053).
+			// Only a stop's final snapshot sets it.
 			name: "final snapshot trigger",
 			cmd: &controlplanev1.ApiCommand{Command: &controlplanev1.ApiCommand_Snapshot{Snapshot: &controlplanev1.SnapshotTrigger{
 				TransferUrl: "https://api/snapshot", TransferToken: "tok", Final: true,
@@ -169,9 +167,8 @@ func TestToCommandMapsPayload(t *testing.T) {
 			},
 		},
 		{
-			// OpenBedrockTunnel / CloseBedrockTunnel (issue #1544) carry the
-			// credential the bedrocktunnel QUIC client (issue #1546) dials the relay
-			// with.
+			// OpenBedrockTunnel carries the credential the bedrocktunnel QUIC
+			// client dials the relay with.
 			name: "open bedrock tunnel",
 			cmd: &controlplanev1.ApiCommand{Command: &controlplanev1.ApiCommand_OpenBedrockTunnel{OpenBedrockTunnel: &controlplanev1.OpenBedrockTunnel{
 				ServerId: "s1", RelayEndpoint: "relay.example:25675", BedrockPort: 19132, Token: "tok-abc", TlsCaPem: "ca-pem",
@@ -187,14 +184,14 @@ func TestToCommandMapsPayload(t *testing.T) {
 			want: session.Command{Kind: "CloseBedrockTunnel"},
 		},
 		{
-			// The delete-time reclaim (issue #3679) carries nothing but the
+			// The delete-time reclaim carries nothing but the
 			// envelope's server id.
 			name: "reclaim deleted server",
 			cmd:  &controlplanev1.ApiCommand{Command: &controlplanev1.ApiCommand_ReclaimDeletedServer{ReclaimDeletedServer: &controlplanev1.ReclaimDeletedServer{}}},
 			want: session.Command{Kind: "ReclaimDeletedServer"},
 		},
 		{
-			// expires_after rides beside the oneof, whatever the kind (issue #3305).
+			// expires_after rides beside the oneof, whatever the kind.
 			name: "expires after",
 			cmd: &controlplanev1.ApiCommand{
 				Command:      &controlplanev1.ApiCommand_Restart{Restart: &controlplanev1.RestartServer{}},
@@ -284,8 +281,7 @@ func TestMapErrorCode(t *testing.T) {
 }
 
 // mapFileAccessReason translates each domain reason onto the wire enum so the
-// API can surface an honest problem reason instead of a blanket invalid_path
-// (issue #548).
+// API can surface an honest problem reason instead of a blanket invalid_path.
 func TestMapFileAccessReason(t *testing.T) {
 	cases := []struct {
 		reason session.FileAccessReason

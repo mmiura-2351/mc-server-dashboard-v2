@@ -1,8 +1,8 @@
 """Live object-backend contract tests against a real S3-compatible endpoint.
 
-Operationalizes the ``object`` backend on SeaweedFS (issue #702). The adapter's
-behaviour is otherwise proven against the in-memory stub; this module exercises
-the load-bearing STORAGE.md Section 4.2/7.3 assumptions against a *real* endpoint
+The adapter's behaviour is otherwise proven against the in-memory stub; this
+module exercises the load-bearing STORAGE.md Section 4.2/7.3 assumptions against
+a *real* endpoint
 so a backend that violates one is caught before it ships as the default:
 
 1. **Read-after-write on overwrite PUT** of the single ``current.json`` pointer
@@ -11,11 +11,11 @@ so a backend that violates one is caught before it ships as the default:
    objects server-side; a copy that round-trips bytes would still pass here, but a
    copy that silently no-ops or corrupts would not.
 3. **Multipart upload + prefix ListObjectsV2** — every working-set member is
-   uploaded via multipart and listed by prefix. So is a file written from an
-   upload's spool (issue #3365).
+   uploaded via multipart and listed by prefix. So is a file past one 8 MiB part
+   written from an upload's spool.
 
 4. **Backup readability probe** — the sweep's per-backup health check pulls every
-   archive byte back out of the store (issue #2371), so a sound archive must read
+   archive byte back out of the store, so a sound archive must read
    back sound against a real endpoint, and a bit-rotted one must be flagged.
 
 It also exercises the startup ``sweep`` path against the real endpoint: SeaweedFS's
@@ -32,10 +32,12 @@ contract tests".
 
 from __future__ import annotations
 
+import asyncio
+import json
 import os
 import tempfile
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 
 import aioboto3
 import pytest
@@ -47,6 +49,7 @@ from mc_server_dashboard_api.storage.adapters.object_client import (
 )
 from mc_server_dashboard_api.storage.adapters.object_store import (
     ObjectStorage,
+    S3Client,
     S3ClientFactory,
 )
 from mc_server_dashboard_api.storage.adapters.ownership import (
@@ -182,7 +185,7 @@ async def test_full_publish_hydrate_cycle() -> None:
 
 async def test_a_file_written_from_a_spool_reads_back() -> None:
     # The plugin install writes its jar from the upload's spool, which the
-    # adapter uploads in 8 MiB parts (issue #3365). A file past one part reads
+    # adapter uploads in 8 MiB parts. A file past one part reads
     # back whole, written on a server never published and then over itself.
     storage = ObjectStorage(_factory())
     community, server = _scope()
@@ -238,7 +241,7 @@ async def test_startup_sweep_leaves_recent_orphan_multipart_upload() -> None:
     )
     upload_id = await _create_orphan_part(factory, key)
     try:
-        # Must not raise (pre-fix this crashed with KeyError('Initiated')).
+        # Must not raise on the missing ``Initiated``.
         await storage.sweep()
         async with factory() as client:
             uploads = await client.list_multipart_uploads(
@@ -253,8 +256,8 @@ async def test_startup_sweep_leaves_recent_orphan_multipart_upload() -> None:
 async def test_startup_sweep_reclaims_old_orphan_multipart_upload(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The reclamation that the missing-``Initiated`` fix restores on SeaweedFS: a
-    # genuinely OLD orphan upload IS aborted by the sweep. We cannot make a live
+    # A genuinely OLD orphan upload on SeaweedFS IS aborted by the sweep, its age
+    # read from ListParts. We cannot make a live
     # store backdate a part's ``LastModified``, so we pin the OTHER half honestly —
     # drop the age threshold to 0 so the sweep treats the freshly-uploaded part
     # (real ListParts ``LastModified``, a moment in the past) as past-threshold. This
@@ -311,16 +314,14 @@ async def _drop_bucket(bucket: str) -> None:
 
 # The bucketless-store test's bucket. Fixed, not per-run unique, and dropped on
 # both sides of the test — because SeaweedFS cannot be made to give a per-run
-# bucket's storage back (issue #2614). It backs each bucket with a collection and
+# bucket's storage back. It backs each bucket with a collection and
 # grows a batch of up to 7 volumes into it out of the server's ``-volume.max``
 # budget (10 by default on 4.56, 8 through 4.55), asynchronously: the first
 # write returns as soon as ONE volume exists while the rest of the batch keeps
 # landing. ``DeleteBucket`` deletes the collection, but only reclaims the
-# volumes the master has by then —
-# measured on 4.41, a DeleteBucket at t+1.8s removed one volume and six more
-# landed in the 100ms after it, orphaned under a bucket that no longer exists and
-# unreachable over S3. A unique name per run leaks that batch every run and
-# exhausts the budget within a few runs; a fixed name bounds the leak to one
+# volumes the master has by then: the rest land orphaned under a bucket that no
+# longer exists, unreachable over S3. A unique name per run leaks that batch every
+# run and exhausts the budget within a few runs; a fixed name bounds the leak to one
 # batch, because the next run writes into the volumes the last one left instead
 # of growing new ones, and its own teardown then reclaims them. The name is
 # therefore load-bearing, not cosmetic.
@@ -333,7 +334,7 @@ _FRESH_BUCKET = "mcsdfresh"
 
 
 async def test_fresh_bucketless_store_reads_as_empty_then_write_creates_it() -> None:
-    # Issue #946: SeaweedFS auto-creates the bucket on first WRITE, not on read. A
+    # SeaweedFS auto-creates the bucket on first WRITE, not on read. A
     # fresh deployment's FastAPI lifespan runs the startup sweep before any write has
     # created the bucket, so every read raises NoSuchBucket. The full sweep() and the
     # representative reads (list/head/get) must all succeed as EMPTY against such a
@@ -345,8 +346,8 @@ async def test_fresh_bucketless_store_reads_as_empty_then_write_creates_it() -> 
     storage = ObjectStorage(factory)
 
     try:
-        # Boot probes the store before it sweeps (issue #945), and a bucketless
-        # store answers the probe as it did the full listing (issue #3949).
+        # Boot probes the store before it sweeps, and a bucketless store passes
+        # the probe.
         assert _ENDPOINT is not None
         await storage.check_reachable(endpoint=_ENDPOINT, bucket=_FRESH_BUCKET)
         # The exact path that crash-looped: the startup sweep over a bucketless store.
@@ -361,9 +362,9 @@ async def test_fresh_bucketless_store_reads_as_empty_then_write_creates_it() -> 
                 await _read(client, "communities/missing")
 
         # On a fresh deployment the first write is the claim's conditional put of
-        # the store owner marker (issue #3870), so it is what creates the bucket.
+        # the store owner marker, so it is what creates the bucket.
         # A bucketless store holds no object, so a fresh database claims it
-        # without being asked whether it names any (issue #3886).
+        # without being asked whether it names any.
         ownership = ObjectStoreOwnership(factory, bucket=_FRESH_BUCKET)
         await ownership.claim(uuid.UUID(int=1), database=UnaskedStoreDatabase())
         assert await ownership.refusal() is None
@@ -381,15 +382,15 @@ async def test_fresh_bucketless_store_reads_as_empty_then_write_creates_it() -> 
             )
             await client.delete_object(key)
     finally:
-        # Hand the collection's volumes back so the store stays runnable (#2614).
+        # Hand the collection's volumes back so the store stays runnable.
         await _drop_bucket(_FRESH_BUCKET)
 
 
 async def test_backup_readability_probe_passes_a_sound_archive() -> None:
-    # Issue #2371: the object backend's health probe now pulls every archive byte
-    # back out of the store. Against a REAL endpoint, an archive that was just
-    # written must read back sound — otherwise the probe would quarantine healthy
-    # backups on the deployment's own storage.
+    # The object backend's health probe pulls every archive byte back out of the
+    # store. Against a REAL endpoint, an archive that was just written must read
+    # back sound — otherwise the sweep would mark healthy backups unreadable on the
+    # deployment's own storage.
     storage = ObjectStorage(_factory())
     community, server = _scope()
     key = await _put_backup(
@@ -404,7 +405,7 @@ async def test_backup_readability_probe_passes_a_sound_archive() -> None:
 async def test_backup_readability_probe_flags_a_bit_rotted_archive() -> None:
     # The other half: bytes the store DOES produce in full, but which no longer
     # decompress to a matching gzip trailer. HEAD still declares the right length —
-    # exactly why a length comparison alone cannot catch this class (issue #2371).
+    # exactly why a length comparison alone cannot catch this class.
     factory = _factory()
     storage = ObjectStorage(factory)
     community, server = _scope()
@@ -422,7 +423,7 @@ async def test_backup_readability_probe_flags_a_bit_rotted_archive() -> None:
 
 
 async def test_ranged_backup_read_returns_only_the_requested_bytes() -> None:
-    # Issue #2372: a resumed download is served by a ranged GET. That the backend
+    # A resumed download is served by a ranged GET. That the backend
     # honours ``Range`` is load-bearing — one that ignored it would return the whole
     # object while the 206 declares only the range's length, corrupting the
     # response. Proven here against the real endpoint, not just the stub.
@@ -445,8 +446,8 @@ async def test_ranged_backup_read_returns_only_the_requested_bytes() -> None:
 
 async def test_a_backup_member_named_with_a_backslash_restores_at_that_name() -> None:
     # The upload gate reads `\` as an ordinary name character, so a backup may
-    # hold `world\..\x.dat` (issue #4274). A store that rewrote it to
-    # `world/../x.dat` refused every restore of that backup (issue #4500).
+    # hold `world\..\x.dat`. A store that rewrote it to
+    # `world/../x.dat` would refuse every restore of that backup.
     storage = ObjectStorage(_factory())
     community, server = _scope()
     members = {"server.properties": b"x=1\n", "world\\..\\x.dat": b"from-backup"}
@@ -466,11 +467,11 @@ async def test_a_backup_member_named_with_a_backslash_restores_at_that_name() ->
 
 async def test_names_that_are_not_utf8_restore_and_hydrate_byte_identical() -> None:
     # A backup may hold DEL and a name byte that is not UTF-8, which botocore
-    # cannot send in a key (issue #4503). The adapter escapes both into its keys.
+    # cannot send in a key. The adapter escapes both into its keys.
     # The byte takes three bytes there, so the longest name the member-name rule
     # admits, 255 such bytes, makes a 765-byte last key segment. SeaweedFS's
     # filer refuses one over 255 bytes unless its max_file_name_length is
-    # raised, as the deployment raises it to 1024 (issue #3979).
+    # raised, as the deployment raises it to 1024.
     storage = ObjectStorage(_factory())
     community, server = _scope()
     longest = "world/" + "\udcff" * 255
@@ -489,7 +490,7 @@ async def test_names_that_are_not_utf8_restore_and_hydrate_byte_identical() -> N
 
 async def test_a_backup_member_at_the_path_cap_restores() -> None:
     # The longest path the member-name rule admits is what a 1024-byte key
-    # carries below a restore's 177-byte staging prefix (issue #4278): a backup
+    # carries below a restore's 177-byte staging prefix: a backup
     # the upload gate accepts restores. Components of 200 bytes stay under the
     # rule's 255-byte component bound.
     storage = ObjectStorage(_factory())
@@ -510,6 +511,83 @@ async def test_a_backup_member_at_the_path_cap_restores() -> None:
     assert hydrated == members
 
     await storage.prune_to_final_snapshot(community, server)
+
+
+async def _within(seconds: int, holds: Callable[[], Awaitable[bool]]) -> bool:
+    for _ in range(seconds):
+        if await holds():
+            return True
+        await asyncio.sleep(1)
+    return False
+
+
+@pytest.mark.timeout(240)
+async def test_a_file_at_a_removed_folders_path_is_kept() -> None:
+    # SeaweedFS removes an emptied folder in the background, and can take a file stored
+    # at its path since for that folder (``_forget_removed_folder``). It looks every
+    # 30 s, at folders emptied longer ago than the store's cleanup delay, which this
+    # test needs set to seconds (DEPLOYMENT.md, "Running the live SeaweedFS contract
+    # tests").
+    storage = ObjectStorage(_factory())
+    community, server = _scope()
+
+    async def write(path: str) -> None:
+        await storage.write_file(community, server, RelPath(path), b"new")
+
+    async def read(path: str) -> bytes:
+        return await storage.read_file(community, server, RelPath(path))
+
+    await write("source")
+    await write("moved/x")
+    for path in ("early/a", "late/sub/a", "renamed/sub/a", "to/x/sub/a", "raw/sub/a"):
+        await write(path)
+    for folder in ("early", "late", "renamed", "to", "raw"):
+        await storage.delete_dir(community, server, RelPath(folder))
+    # While the store still holds the emptied folder.
+    await write("early")
+
+    async with _factory()() as client:
+        root = await _live_root(storage, client, community, server)
+
+        async def the_folders_are_gone() -> bool:
+            page = await client._client.list_objects_v2(  # type: ignore[attr-defined]
+                Bucket=_BUCKET, Prefix=root, Delimiter="/"
+            )
+            listed = {p["Prefix"] for p in page.get("CommonPrefixes", [])}
+            return not listed & {root + name + "/" for name in ("late", "to", "raw")}
+
+        assert await _within(90, the_folders_are_gone), (
+            "the store kept the emptied folders: is its cleanup delay set?"
+        )
+        # Between the store's two looks at each folder.
+        await write("late")
+        await storage.rename_file(
+            community, server, RelPath("source"), RelPath("renamed")
+        )
+        await storage.rename_dir(community, server, RelPath("moved"), RelPath("to"))
+        await client.put_object(root + "raw", b"new")
+
+        async def the_unprotected_file_is_gone() -> bool:
+            return await client.head_object(root + "raw") is None
+
+        assert await _within(90, the_unprotected_file_is_gone), (
+            "the store kept a file stored without the workaround: if this SeaweedFS "
+            "no longer removes one, the workaround can go"
+        )
+
+    for path in ("early", "late", "renamed", "to/x"):
+        assert await read(path) == b"new", path
+
+    await storage.prune_to_final_snapshot(community, server)
+
+
+async def _live_root(
+    storage: ObjectStorage, client: S3Client, community: CommunityId, server: ServerId
+) -> str:
+    """The key prefix the server's files are stored under."""
+
+    pointer = await _read(client, storage._pointer_key(community, server))
+    return str(json.loads(pointer)["snapshot"])
 
 
 def _name_bytes(files: dict[str, bytes]) -> dict[bytes, bytes]:

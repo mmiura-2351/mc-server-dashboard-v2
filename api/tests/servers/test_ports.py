@@ -1,4 +1,4 @@
-"""Pure port-allocation policy (issue #243).
+"""Pure port-allocation policy.
 
 The deployment-wide game-port allocator: a configured inclusive range, the set of
 already-taken ports, and three operations the create flow and the availability
@@ -27,9 +27,6 @@ def _range(start: int = 25565, end: int = 25567) -> PortRange:
     return PortRange(start=start, end=end)
 
 
-# --- pick_lowest_free_port -------------------------------------------------
-
-
 def test_pick_returns_range_start_when_nothing_taken() -> None:
     assert pick_lowest_free_port(_range(), taken=set()) == 25565
 
@@ -46,9 +43,6 @@ def test_pick_ignores_taken_ports_outside_range() -> None:
 def test_pick_raises_when_range_exhausted() -> None:
     with pytest.raises(PortRangeExhaustedError):
         pick_lowest_free_port(_range(), taken={25565, 25566, 25567})
-
-
-# --- validate_explicit_port ------------------------------------------------
 
 
 def test_validate_accepts_free_in_range_port() -> None:
@@ -74,9 +68,6 @@ def test_validate_out_of_range_precedes_taken() -> None:
         validate_explicit_port(30000, _range(), taken={30000})
 
 
-# --- next_free_ports -------------------------------------------------------
-
-
 def test_next_free_ports_returns_lowest_n_in_order() -> None:
     assert next_free_ports(_range(), taken=set(), count=2) == [25565, 25566]
 
@@ -93,9 +84,6 @@ def test_next_free_ports_caps_at_available() -> None:
 
 def test_next_free_ports_empty_when_exhausted() -> None:
     assert next_free_ports(_range(), taken={25565, 25566, 25567}, count=3) == []
-
-
-# --- reserved ports (relay host binds, issue #1002) ------------------------
 
 
 def test_pick_skips_reserved_relay_port_even_when_lowest_free() -> None:

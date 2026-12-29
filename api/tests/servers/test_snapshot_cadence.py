@@ -1,10 +1,4 @@
-"""Unit tests for the pure snapshot-cadence scheduling math (FR-DATA-7).
-
-These pin the effective-interval and jitter functions in the servers domain: a
-per-server override replaces the global default, both are clamped to the floor,
-and the jitter is deterministic from the server id and bounded by a fraction of
-the interval. No I/O, no clock — pure functions.
-"""
+"""Unit tests for the snapshot-cadence scheduling math (FR-DATA-7)."""
 
 from __future__ import annotations
 
@@ -42,8 +36,8 @@ def test_override_clamped_up_to_floor() -> None:
 
 
 def test_default_below_floor_is_clamped_too() -> None:
-    # A misconfigured global default below the floor is also clamped, so the
-    # floor is an absolute guarantee against thrash (CONFIGURATION.md 5.4).
+    # A global default below the floor is clamped too, so the floor always holds
+    # (docs/app/CONFIGURATION.md Section 5.4).
     assert effective_interval_seconds(override=None, default=100, floor=300) == 300
 
 
@@ -91,8 +85,7 @@ def test_override_non_integer_rejected() -> None:
 
 
 def test_override_boolean_rejected() -> None:
-    # bool is an int subclass in Python; reject it explicitly so True/False do
-    # not slip through as 1/0.
+    # bool is an int subclass in Python, so True/False would slip through as 1/0.
     cfg = {SNAPSHOT_INTERVAL_CONFIG_KEY: True}
     with pytest.raises(InvalidSnapshotIntervalError):
         override_from_config(cfg, floor=300)

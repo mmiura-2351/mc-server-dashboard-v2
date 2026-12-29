@@ -1,0 +1,48 @@
+name: pr-policy
+
+# Checks a pull request against the rules of docs/dev/CONTRIBUTING.md
+# Sections 5 and 9 that a machine can decide. scripts/check_pr_policy.py holds
+# them; its self-test runs in sanity.yml through `make scripts-test-cheap`.
+#
+# `pull_request`, never `pull_request_target`: the run executes the merge
+# ref's script, and the token it gets can only read. A label or a body edit
+# fires the same events, so the result follows the pull request without a
+# push.
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+# A newer event supersedes an older run of the same pull request.
+concurrency:
+  group: pr-policy-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-policy:
+    runs-on: ubuntu-latest
+    steps:
+      # Action versions are pinned to a commit SHA per
+      # docs/dev/DEPENDENCIES.md (pinning + 7-day cooldown). The merge commit
+      # and its first parent, the base, give the lines the pull request adds.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      # The pull request is read from the API rather than from the event: one
+      # `gh pr create --label` fires `opened` before its label lands, and the
+      # last run must judge the labels, title and body as they are now.
+      - name: Check the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" > "$RUNNER_TEMP/pr.json"
+          python3 scripts/check_pr_policy.py --pr "$RUNNER_TEMP/pr.json" \
+            --repo "$GITHUB_REPOSITORY" --base HEAD^1 --head HEAD

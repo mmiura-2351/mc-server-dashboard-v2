@@ -12,7 +12,7 @@ import (
 )
 
 // Ordering of the orphan converger's reports against the newer events for the
-// same id (issue #3596). The API stamps each report on receipt, so a report the
+// same id. The API stamps each report on receipt, so a report the
 // converger queues after the orphan's own terminal, or after a replacement's
 // events, overwrites them with a stale state.
 
@@ -88,7 +88,7 @@ func TestConvergersUnknownIsNotQueuedAfterTheOrphansOwnExit(t *testing.T) {
 // A stranded orphan's retirement and a replacement start for the id, with the
 // replacement run at the point where the converger has retired the record and
 // has yet to queue its `stopped` (beforeOrphanReport). Where the replacement can
-// take mu there, as it could between the old retire's unlock and its send, it
+// take mu there, as it could if the retire released mu before queuing its report, it
 // runs to its end and the converger goes on only once the replacement's running
 // is on the stream. Where mu is held, it runs concurrently and has to wait for
 // the converger. Either way the old `stopped` must precede the replacement's
@@ -155,7 +155,7 @@ func TestStrandedOrphansStoppedPrecedesAReplacementsEvents(t *testing.T) {
 	}
 
 	// Stranded: the instance has exited and its pump retired nothing, so only the
-	// converger can clear the record (issue #2468 item 4).
+	// converger can clear the record.
 	inst := newFakeInstance(s1)
 	close(inst.events)
 	inst.setAlive(false, nil)

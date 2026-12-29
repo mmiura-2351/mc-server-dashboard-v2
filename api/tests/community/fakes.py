@@ -1,12 +1,10 @@
-"""In-memory fakes for the community Ports used by the authorization tests.
+"""In-memory fakes for the community Ports used by the community tests.
 
-Keep the evaluator under test against fakes (no database), per TESTING.md
-Section 4. The fakes implement only what the PermissionChecker / membership
-visibility evaluator reaches through the UnitOfWork; the helpers below seed
-members, roles, and grants concisely.
+Keeps the use cases and the permission evaluator off the database (TESTING.md
+Section 4); the helpers below seed members, roles, and grants concisely.
 
 The Port-visible uniqueness and update semantics are shared with the PostgreSQL
-adapter through the repository contracts in ``tests/contracts`` (#3135).
+adapter through the repository contracts in ``tests/contracts``.
 Foreign keys remain deliberately unmodelled: application tests seed related
 contexts independently, while PostgreSQL integration tests own referential and
 cascade behavior.
@@ -60,23 +58,17 @@ _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 class FakeCommunityRepository(CommunityRepository):
     def __init__(self) -> None:
         self.by_id: dict[CommunityId, Community] = {}
-        # Per-community counts the summary listing reports; default to 0 (#489).
+        # Per-community counts the summary listing reports; default to 0.
         self.member_counts: dict[CommunityId, int] = {}
         self.server_counts: dict[CommunityId, int] = {}
 
     @staticmethod
     def _copy(community: Community) -> Community:
-        # Detach the row from the caller's entity in both directions (issue
-        # #2516, applying the rule #2505 set for the servers fakes): a writer's
-        # INSERT/UPDATE has already serialized the values, and a reader's SELECT
-        # materializes a fresh entity, so no in-memory edit may cross this
-        # boundary either way. Aliasing is more forgiving than production, and
-        # that is the direction that can absorb a mutant a persisted-state
-        # assertion should have caught.
-        #
-        # Copy depth: a ``Community`` carries no mutable field -- every one is a
-        # scalar, a datetime, or a frozen value object -- so a new entity is the
-        # full depth.
+        # Detach the row from the caller's entity in both directions, as an
+        # INSERT/UPDATE serializes the values and a SELECT materializes a fresh
+        # entity. Aliasing would be more forgiving than production, and could
+        # absorb a mutant a persisted-state assertion should catch. No field is
+        # mutable, so a new entity is the full depth.
         return replace(community)
 
     def seed(self, community: Community) -> None:
@@ -127,10 +119,8 @@ class FakeCommunityRepository(CommunityRepository):
 
     async def update(self, community: Community) -> None:
         # Mirror the adapter's ``UPDATE community ... WHERE id = :id``: a missing
-        # id matches no row, so nothing is written and no row appears -- keying
-        # the entity in regardless made this an insert the adapter cannot
-        # perform (#2557). The adapter now checks that rowcount and reports the
-        # zero-row write as not-found rather than as a success (#2613).
+        # id matches no row, so nothing is written, and the zero-row write is
+        # reported as not-found.
         stored = self.by_id.get(community.id)
         if stored is None:
             raise CommunityNotFoundError(str(community.id.value))
@@ -156,10 +146,9 @@ class FakeMembershipRepository(MembershipRepository):
 
     @staticmethod
     def _copy(membership: Membership) -> Membership:
-        # Detach in both directions (issue #2516); a ``Membership`` carries no
-        # mutable field, so a new entity is the full depth. Its role attachments
-        # live in ``role_ids``, not on the entity, and ``list_role_ids`` already
-        # hands out a fresh list.
+        # Detach in both directions; a ``Membership`` carries no mutable field, so
+        # a new entity is the full depth. Its role attachments live in
+        # ``role_ids``, not on the entity.
         return replace(membership)
 
     def seed(self, membership: Membership) -> None:
@@ -236,7 +225,7 @@ class FakeMembershipRepository(MembershipRepository):
     async def lock_owner_role_holders(
         self, community_id: CommunityId, role_id: RoleId
     ) -> list[MembershipId]:
-        # In-memory equivalent: no actual locking, just return the holders.
+        # In-memory equivalent: no actual locking.
         return [
             m.id
             for m in self.by_id.values()
@@ -247,18 +236,16 @@ class FakeMembershipRepository(MembershipRepository):
 class FakeRoleRepository(RoleRepository):
     def __init__(self) -> None:
         self.by_id: dict[RoleId, Role] = {}
-        # Spies for the N+1 query-count assertion (issue #321).
+        # Spies for the assertion that roles load in one batch.
         self.get_by_id_calls = 0
         self.get_by_ids_calls = 0
 
     @staticmethod
     def _copy(role: Role) -> Role:
-        # Detach in both directions (issue #2516). ``permissions`` is the only
-        # mutable field and holds frozen ``Permission`` values, so a new set is
-        # the full depth -- the same shape ``FakeGroupRepository._copy`` uses for
-        # ``PlayerGroup.players`` (a list of frozen ``Player`` values). A deeper
-        # copy of the elements cannot matter; a shared set would let a caller's
-        # ``permissions.add(...)`` after the call rewrite the stored row.
+        # Detach in both directions. ``permissions`` is the only mutable field and
+        # holds frozen ``Permission`` values, so a new set is the full depth; a
+        # shared set would let a caller's later ``permissions.add(...)`` rewrite
+        # the stored row.
         return replace(role, permissions=set(role.permissions))
 
     def seed(self, role: Role) -> None:
@@ -321,9 +308,8 @@ class FakeRoleRepository(RoleRepository):
         updated_at: dt.datetime,
     ) -> Role:
         # Mirror the adapter's ``UPDATE role ... WHERE id = :id RETURNING``: a
-        # missing id matches no row, so nothing is written and no row appears
-        # (#2557), and the zero-row write is reported as not-found (#2613). Only
-        # the supplied columns change (#3215).
+        # missing id matches no row, so nothing is written, and the zero-row write
+        # is reported as not-found. Only the supplied columns change.
         stored = self.by_id.get(role_id)
         if stored is None:
             raise RoleNotFoundError(str(role_id.value))
@@ -353,9 +339,7 @@ class FakeResourceGrantRepository(ResourceGrantRepository):
 
     @staticmethod
     def _copy(grant: ResourceGrant) -> ResourceGrant:
-        # Detach in both directions (issue #2516). ``permissions`` is the only
-        # mutable field and holds frozen ``Permission`` values, so a new set is
-        # the full depth (see :meth:`FakeRoleRepository._copy`).
+        # Detach in both directions (see :meth:`FakeRoleRepository._copy`).
         return replace(grant, permissions=set(grant.permissions))
 
     def seed(self, grant: ResourceGrant) -> None:
@@ -422,7 +406,7 @@ class FakeResourceExistenceChecker(ResourceExistenceChecker):
     """In-memory resource-existence check keyed by ``(community, type, id)``.
 
     Tests seed the resources a grant may target. The default is empty, so a grant
-    on an unseeded resource is rejected (issue #361); seed with
+    on an unseeded resource is rejected; seed with
     :meth:`FakeAuthzUnitOfWork.add_resource`.
     """
 
@@ -483,8 +467,6 @@ class FakeAuthzUnitOfWork(UnitOfWork):
 
     async def rollback(self) -> None:
         return None
-
-    # --- seeding helpers ---------------------------------------------------
 
     def add_role(
         self,
@@ -553,9 +535,8 @@ class FakeAuthzUnitOfWork(UnitOfWork):
             None,
         )
         if existing is not None:
-            # Return a detached copy, matching the new-membership path below
-            # (which returns its local, detached from the seeded row): neither
-            # path hands the caller the stored entity by reference (#2638).
+            # A detached copy, so the caller never holds the stored entity by
+            # reference.
             return self.memberships._copy(existing)
         membership = Membership(
             id=MembershipId.new(),

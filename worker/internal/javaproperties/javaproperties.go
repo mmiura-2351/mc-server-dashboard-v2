@@ -1,21 +1,19 @@
 // Package javaproperties parses a Java ".properties" file with the grammar of
 // java.util.Properties.load, so the Worker reads a server.properties as the
-// Minecraft server it supervises does (issue #2811). Which charset the server
+// Minecraft server it supervises does. Which charset the server
 // decodes the file in depends on its version: latin-1 before Minecraft 1.20
-// (Parse), UTF-8 first with a latin-1 fallback from 1.20 (ParseUTF8, issue
-// #3116). The two readings differ only in how a non-ASCII byte decodes, never in
+// (Parse), UTF-8 first with a latin-1 fallback from 1.20 (ParseUTF8).
+// The two readings differ only in how a non-ASCII byte decodes, never in
 // the ASCII structure the grammar walks (a UTF-8 multi-byte sequence holds no
 // ASCII byte), so they agree on every pure-ASCII key and value.
 //
-// The three adapters that need values out of a server.properties -- the RCON
-// credentials, the container driver's published ports, and the tunnel's game
-// port -- used to carry a "key=value"-only copy of a parser each. Java accepts
-// considerably more than that, so a respelled line ("rcon.password:evil",
-// "server-port 25599", an escaped or \uXXXX-spelled key, a backslash
-// continuation) read one way here and another way in the server. This package is
-// the single reader all three share. Its one writer, ReplaceKeys, walks the same
-// grammar, so the start replaces exactly the lines the server would read as the
-// platform's keys (issue #4769).
+// Java accepts considerably more than "key=value": a respelled line
+// ("rcon.password:evil", "server-port 25599", an escaped or \uXXXX-spelled key,
+// a backslash continuation) must read here as it does in the server. So the
+// RCON credentials, the container driver's published ports and a launch's seed
+// are all read through this package. Its one writer, ReplaceKeys, walks the
+// same grammar, so a launch replaces exactly the lines the server would read as
+// the platform's keys.
 //
 // The grammar, following the reference implementation:
 //
@@ -32,7 +30,7 @@
 //     has text in it, a continuation line is never a comment, and a blank one
 //     ends the value. Until then -- a lone backslash, a zero-length
 //     continuation -- the next line is read as the START of the logical line:
-//     blank, it is skipped, and '#' or '!' make it a comment (issue #3041).
+//     blank, it is skipped, and '#' or '!' make it a comment.
 //     At EOF a lone backslash is an empty key with an empty value, unless its
 //     line ends in "\r\n", after which Java reads one more, empty, line.
 //   - The key runs to the first unescaped '=', ':' or whitespace. Whitespace
@@ -86,8 +84,8 @@ func parse(data []byte) map[string]string {
 	return out
 }
 
-// ReplaceKeys returns data with the lines that set keys replaced by seed's
-// (issue #4769): seed's lines for keys, copied verbatim, then data without any
+// ReplaceKeys returns data with the lines that set keys replaced by seed's:
+// seed's lines for keys, copied verbatim, then data without any
 // logical line whose key Java reads as one of keys, however it is spelled --
 // respelled, escaped, continued or repeated -- then seed's lines for keys once
 // more. Every other byte of data is kept in order: comments, blank lines, line
@@ -95,8 +93,8 @@ func parse(data []byte) map[string]string {
 // one. Seed's lines for other keys are not copied.
 //
 // Seed's lines go at both ends because the Java versions a server may run on do
-// not all read data's lines alike, and this package reads them as Java 9 and
-// later do (issue #5050). Java 7 and 8 read the line after a comment that ends
+// not all read data's lines alike, and this package reads them as Java 16 and
+// later do where data loads. Java 7 and 8 read the line after a comment that ends
 // in a backslash differently, and Java 7, 8 and 11 complete an escape cut off by
 // the end of a key from an earlier line, so a kept line can be one of keys to an
 // old server alone. Properties.load keeps a key's last occurrence, so where data
@@ -107,7 +105,7 @@ func parse(data []byte) map[string]string {
 // server up to Minecraft 1.13.2 starts with what it read before the throw, which
 // holds the first copy, and one from 1.14 refuses to start. A kept line that an
 // old Java reads as one of keys before such a throw still overrides the first
-// copy: that case is an accepted residual (issue #5050).
+// copy: that case is an accepted residual.
 //
 // Both charsets read the same lines as the same keys: the walk acts on ASCII
 // bytes only, and a non-ASCII byte can be no part of an ASCII key in either.
@@ -153,7 +151,7 @@ func ReplaceKeys(data, seed []byte, keys []string) []byte {
 // a logical line of its own in every Java. Only a last line that ends in a
 // backslash can continue: an odd run does in every Java, and after a comment
 // that ends in a backslash Java 7 and 8 count the comment's backslash into the
-// run, so for them an even run does (issue #5050).
+// run, so for them an even run does.
 //
 // An empty line ends it, and this package reads the continued line as the end
 // of the file left it: its value ran to the end, and an empty continuation adds
@@ -200,7 +198,7 @@ func walk(data []byte, yield func(logical []byte, start, end int)) {
 		if continued {
 			// One buffer of its own for the whole logical line, so each
 			// continuation appends in place -- linear in the file, never a
-			// copy of the line so far per continuation (issue #3346) -- and
+			// copy of the line so far per continuation -- and
 			// never into data.
 			logical = append([]byte(nil), line...)
 		}
@@ -317,16 +315,14 @@ func splitKeyValue(line []byte) (key, value string) {
 // the properties it read before the line, none from the line or after it, which
 // this package does not follow either. Java 7, 8 and 11 complete an escape cut
 // off by the end of a key or value from what an earlier line left in their line
-// buffer, which this package does not follow (issue #5050).
+// buffer, which this package does not follow.
 //
 // A \uD800-\uDFFF escape spells one UTF-16 unit of a surrogate pair. Two such
 // escapes side by side -- a high half then a low half -- spell one supplementary
 // character, which is how Properties.store writes anything above the BMP and so
 // how a pre-1.20 server's own boot rewrite spells it; they are combined here
-// into that character, as Properties.load does (issue #3120). An UNPAIRED half
-// becomes U+FFFD, since a Go string cannot hold the lone unit Java keeps; that
-// is the one place the parse is not byte-identical to Java's, and the result is
-// still stable.
+// into that character, as Properties.load does. An UNPAIRED half becomes
+// U+FFFD, since a Go string cannot hold the lone unit Java keeps.
 func loadConvert(raw []byte) string {
 	var b strings.Builder
 	b.Grow(len(raw))
@@ -366,7 +362,7 @@ func loadConvert(raw []byte) string {
 // returning the rune it spells and how many bytes from off it consumed. A
 // high-surrogate escape IMMEDIATELY followed by a low-surrogate one spells a
 // single supplementary character, so both escapes are consumed and the pair is
-// decoded into it (issue #3120); utf16.DecodeRune settles which ordering counts
+// decoded into it; utf16.DecodeRune settles which ordering counts
 // as a pair, returning utf8.RuneError for anything else. An unpaired half is
 // returned as the surrogate it is, which strings.Builder.WriteRune writes as
 // U+FFFD.

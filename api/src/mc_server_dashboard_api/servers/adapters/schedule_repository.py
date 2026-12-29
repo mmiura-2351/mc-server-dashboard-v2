@@ -1,4 +1,4 @@
-"""Async-SQLAlchemy implementations of the schedule repository Ports (#1835).
+"""Async-SQLAlchemy implementations of the schedule repository Ports.
 
 Work on an ``AsyncSession`` owned by the enclosing ``UnitOfWork``; they stage
 rows and run reads but never commit — commit is the unit of work's job
@@ -96,15 +96,15 @@ def _safe_hydrate(
 ) -> tuple[list[Schedule], list[uuid.UUID]]:
     """Hydrate schedule rows, skipping any that fail domain validation.
 
-    Defense-in-depth (issue #1856): a row whose data violates a domain
-    invariant (e.g. ``interval_seconds`` below the floor from a past migration
-    bug or a manual DB edit) is logged and skipped rather than failing the
-    entire list — one bad row must not stop the fleet's schedules.
+    Defense-in-depth: a row whose data violates a domain invariant (e.g.
+    ``interval_seconds`` below the floor from a past migration bug or a manual DB edit)
+    is logged and skipped rather than failing the entire list — one bad row must not
+    stop the fleet's schedules.
 
-    Returns the hydrated schedules and the ids of the rows that failed. The
-    runner's polls quarantine them (issue #2150) — an enabled corrupt row would
-    otherwise stay perpetually due, respooling this warning every tick; the
-    admin/UI read paths (issue #2712) only need the skip, and discard the ids.
+    Returns the hydrated schedules and the ids of the rows that failed. The runner's
+    polls quarantine them — an enabled corrupt row would otherwise stay perpetually due,
+    respooling this warning every tick; the admin/UI read paths only need the skip, and
+    discard the ids.
     """
 
     result: list[Schedule] = []
@@ -149,9 +149,9 @@ class SqlAlchemyScheduleRepository(ScheduleRepository):
         )
 
     async def get_by_id(self, schedule_id: ScheduleId) -> Schedule | None:
-        # A row that fails domain validation reads as absent (issue #2712): the
-        # operator the quarantine log sent here gets a 404, not a 500. Deleting
-        # it does not go through here — see get_ref.
+        # A row that fails domain validation reads as absent: the operator the
+        # quarantine log sent here gets a 404, not a 500. Deleting it does not go
+        # through here — see get_ref.
         row = await self._session.get(ScheduleModel, schedule_id.value)
         if row is None:
             return None
@@ -163,6 +163,8 @@ class SqlAlchemyScheduleRepository(ScheduleRepository):
             select(ScheduleModel)
             .where(ScheduleModel.id == schedule_id.value)
             .with_for_update()
+            # The locked read, not the copy an earlier read left in the session.
+            .execution_options(populate_existing=True)
         )
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         if row is None:
@@ -171,10 +173,9 @@ class SqlAlchemyScheduleRepository(ScheduleRepository):
         return hydrated[0] if hydrated else None
 
     async def get_ref(self, schedule_id: ScheduleId) -> ScheduleRef | None:
-        # Identity, owning server and action straight off the row, with no
-        # domain hydration, so the delete path resolves a corrupt row too
-        # (issue #2712). ``action`` is pinned to the enum by the table's
-        # ``ck_schedule_action`` CHECK.
+        # Identity, owning server and action straight off the row, with no domain
+        # hydration, so the delete path resolves a corrupt row too. ``action`` is pinned
+        # to the enum by the table's ``ck_schedule_action`` CHECK.
         row = await self._session.get(ScheduleModel, schedule_id.value)
         if row is None:
             return None
@@ -225,15 +226,15 @@ class SqlAlchemyScheduleRepository(ScheduleRepository):
         return schedules
 
     async def _quarantine(self, ids: list[uuid.UUID]) -> None:
-        # Disable rows that failed hydration (issue #2150): a corrupt row the
-        # domain can't load would otherwise stay perpetually due, respooling the
-        # hydration warning every tick and silently never firing. Disabling drops
-        # it from both list_due and list_warning_candidates (each filters WHERE
-        # enabled), so the quarantine is self-limiting — at most one disable and
-        # one log per row. next_run_at is cleared to keep the disabled-row
-        # invariant (a disabled schedule carries no next_run_at). The ``enabled``
-        # guard mirrors advance_run_state's idempotency; this staged UPDATE is
-        # committed by the enclosing unit of work (the runner commits its poll).
+        # Disable rows that failed hydration: a corrupt row the domain can't load would
+        # otherwise stay perpetually due, respooling the hydration warning every tick
+        # and silently never firing. Disabling drops it from both list_due and
+        # list_warning_candidates (each filters WHERE enabled), so the quarantine is
+        # self-limiting — at most one disable and one log per row. next_run_at is
+        # cleared to keep the disabled-row invariant (a disabled schedule carries no
+        # next_run_at). The ``enabled`` guard mirrors advance_run_state's idempotency;
+        # this staged UPDATE is committed by the enclosing unit of work (the runner
+        # commits its poll).
         stmt = (
             update(ScheduleModel)
             .where(ScheduleModel.id.in_(ids), ScheduleModel.enabled)
@@ -254,10 +255,9 @@ class SqlAlchemyScheduleRepository(ScheduleRepository):
             .order_by(ScheduleModel.name)
         )
         rows = (await self._session.execute(stmt)).scalars().all()
-        # The admin/UI listing: a corrupt row is logged and omitted rather than
-        # failing the whole page (issue #2712). No quarantine — this read path
-        # never commits, so a staged disable would only roll back; the runner's
-        # polls own that write.
+        # The admin/UI listing: a corrupt row is logged and omitted rather than failing
+        # the whole page. No quarantine — this read path never commits, so a staged
+        # disable would only roll back; the runner's polls own that write.
         schedules, _ = _safe_hydrate(rows)
         return schedules
 
@@ -280,8 +280,7 @@ class SqlAlchemyScheduleRepository(ScheduleRepository):
         return {ServerId(row) for row in rows}
 
     async def update(self, schedule: Schedule) -> None:
-        # A staged UPDATE of the mutable fields; commit is the unit of work's
-        # job. A missing id matches no row — a harmless no-op.
+        # Only the mutable fields. A missing id matches no row — a harmless no-op.
         stmt = (
             update(ScheduleModel)
             .where(ScheduleModel.id == schedule.id.value)
@@ -356,9 +355,8 @@ class SqlAlchemyScheduleRunRepository(ScheduleRunRepository):
         self._session = session
 
     async def add(self, run: ScheduleRun) -> None:
-        # Executed rather than staged, so a run already recorded under this id
-        # is left as it is instead of failing the COMMIT on the primary key
-        # (issue #4141).
+        # Executed rather than staged, so a run already recorded under this id is left
+        # as it is instead of failing the COMMIT on the primary key.
         stmt = (
             pg_insert(ScheduleRunModel)
             .values(

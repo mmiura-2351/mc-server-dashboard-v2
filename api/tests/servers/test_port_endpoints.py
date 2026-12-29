@@ -1,4 +1,4 @@
-"""Endpoint tests for the ports router (issue #243).
+"""Endpoint tests for the ports router.
 
 The HTTP boundary is exercised in-process via FastAPI's TestClient with the read
 use cases faked (no database). Verifies authentication (any logged-in user, no

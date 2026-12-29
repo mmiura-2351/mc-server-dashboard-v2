@@ -1,4 +1,4 @@
-"""This database's answers to the store owner claim, on PostgreSQL (issue #3886).
+"""This database's answers to the store owner claim, on PostgreSQL.
 
 The claim asks them of a store that has no marker and already holds objects.
 

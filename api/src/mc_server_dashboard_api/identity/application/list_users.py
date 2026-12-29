@@ -1,9 +1,4 @@
-"""ListUsers use case: the platform-admin paginated user listing (issue #278).
-
-Reads a page of users (ordered by ``created_at``) and the total count so the edge
-can render pagination. Read-only: it opens the unit of work, queries, and never
-commits.
-"""
+"""ListUsers use case: the platform-admin paginated user listing."""
 
 from __future__ import annotations
 

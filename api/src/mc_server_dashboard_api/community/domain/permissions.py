@@ -8,9 +8,6 @@ checks requested operations against them. Codes split along two axes:
   the member's roles and resource grants (Layer-2; FR-AUTHZ-2).
 - :data:`PLATFORM_ADMIN_PERMISSIONS` — the platform-administrator axis evaluated
   *outside* any Community on the user's ``is_platform_admin`` flag (FR-AUTHZ-5).
-
-Standard-library only: this is pure domain data the rest of the context depends
-on.
 """
 
 from __future__ import annotations
@@ -52,18 +49,15 @@ COMMUNITY_PERMISSIONS: frozenset[Permission] = frozenset(
         "community:update",
         "community:delete",
         "audit:read",
-        # Read a server's recorded game sessions (relay moderation surface,
-        # RELAY.md Section 8). Player IPs are PII, so this gates the sessions
-        # endpoint separately from server:read.
+        # Gates a server's recorded game sessions separately from server:read:
+        # player IPs are PII (RELAY.md Section 8).
         "session:read",
-        # Plugin/mod content management (issue #1150).
         "plugin:read",
         "plugin:manage",
-        # General scheduler CRUD (epic #649, issue #1837). ``schedule:manage``
-        # gates the write surface but is not sufficient on its own: creating or
-        # editing a schedule also requires the action's own permission (a command
-        # schedule needs ``server:command``, a backup schedule ``backup:schedule``,
-        # etc.), so ``schedule:manage`` cannot be used to escalate.
+        # ``schedule:manage`` is not sufficient on its own: writing a schedule
+        # also requires the action's own permission (a command schedule needs
+        # ``server:command``, a backup schedule ``backup:schedule``, etc.), so it
+        # cannot be used to escalate.
         "schedule:read",
         "schedule:manage",
     )
@@ -79,14 +73,11 @@ PLATFORM_ADMIN_PERMISSIONS: frozenset[Permission] = frozenset(
     )
 )
 
-# The whole catalog: the union the membership checks validate against.
 ALL_PERMISSIONS: frozenset[Permission] = (
     COMMUNITY_PERMISSIONS | PLATFORM_ADMIN_PERMISSIONS
 )
 
 # The seeded preset role granting every community-scoped permission (FR-COMM-4).
-# Its permission set is derived from :data:`COMMUNITY_PERMISSIONS`, never a
-# hand-written list, so the catalog stays the single source of truth.
 OWNER_ROLE_NAME = "Owner"
 
 
@@ -126,11 +117,8 @@ def require_community_permission(permission: Permission) -> Permission:
 
 
 # The community-scoped permission families a grant on each ``resource_type`` may
-# carry. M1's only resource type is ``server`` (DATABASE.md Section 6); a server
-# grant is a per-server scope, so it may only carry the resource-scoped families —
-# server / file / backup / plugin / schedule operations — never community-wide codes
-# (member, role, grant, community). This keeps grants honest without enumerating
-# every code.
+# carry. A server grant admits every code of its families, ``server:create``
+# included, though creation is checked at community level, where no grant counts.
 GRANT_PERMISSIONS_BY_RESOURCE_TYPE: dict[str, frozenset[Permission]] = {
     "server": frozenset(
         permission

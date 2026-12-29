@@ -1,4 +1,4 @@
-"""Endpoint tests for the plugin routes (issue #1163).
+"""Endpoint tests for the plugin routes.
 
 The HTTP boundary is exercised in-process via FastAPI's TestClient with the use
 cases and authorization Ports faked (NFR-TEST-1, no database). Verifies:
@@ -241,7 +241,7 @@ class _FakeUseCase:
 
 
 class _FakeInstall:
-    """Fake :class:`InstallPlugin`, carrying its exact call signature (#2522)."""
+    """Fake :class:`InstallPlugin`, carrying its exact call signature."""
 
     def __init__(self, *, result: object = None, error: Exception | None = None):
         self._result = result
@@ -350,9 +350,6 @@ def _url(community: uuid.UUID, server: uuid.UUID, suffix: str = "") -> str:
     return f"/api/communities/{community}/servers/{server}/plugins{suffix}"
 
 
-# --- two-layer gate --------------------------------------------------------
-
-
 def test_non_member_gets_404_on_list() -> None:
     app = _app(member=False, allow=True, list_=_FakeUseCase(result=[]))
     client = _client(app)
@@ -378,9 +375,6 @@ def test_member_without_permission_gets_403_on_remove() -> None:
     assert resp.status_code == 403
 
 
-# --- list plugins ----------------------------------------------------------
-
-
 def test_list_plugins_returns_200() -> None:
     p = _plugin()
     app = _app(member=True, allow=True, list_=_FakeUseCase(result=[p]))
@@ -403,9 +397,6 @@ def test_list_plugins_server_not_found_is_404() -> None:
     assert resp.status_code == 404
 
 
-# --- get plugin ------------------------------------------------------------
-
-
 def test_get_plugin_returns_200() -> None:
     p = _plugin()
     app = _app(member=True, allow=True, get=_FakeUseCase(result=p))
@@ -424,9 +415,6 @@ def test_get_plugin_not_found_is_404() -> None:
     client = _client(app)
     resp = client.get(_url(uuid.uuid4(), uuid.uuid4(), f"/{uuid.uuid4()}"))
     assert resp.status_code == 404
-
-
-# --- install plugin --------------------------------------------------------
 
 
 def test_install_plugin_returns_201() -> None:
@@ -491,7 +479,7 @@ def test_install_plugin_already_exists_is_409() -> None:
 
 
 def test_install_plugin_bedrock_window_exhausted_is_503() -> None:
-    # A Geyser install that found no free Bedrock UDP port (issue #1541).
+    # A Geyser install that found no free Bedrock UDP port.
     app = _app(
         member=True,
         allow=True,
@@ -508,8 +496,8 @@ def test_install_plugin_bedrock_window_exhausted_is_503() -> None:
 
 
 def test_install_plugin_bedrock_port_race_is_409() -> None:
-    # The UNIQUE(bedrock_port) backstop on a concurrent allocation, translated
-    # by the adapter to the typed domain error (issue #1541).
+    # The UNIQUE(bedrock_port) backstop on a concurrent allocation, translated by the
+    # adapter to the typed domain error.
     app = _app(
         member=True,
         allow=True,
@@ -526,8 +514,8 @@ def test_install_plugin_bedrock_port_race_is_409() -> None:
 
 
 # The display name is shown in the plugin list, so an install refuses one the
-# resource-pack upload refuses: a control character, a lone surrogate, blank, or
-# over 200 characters (issue #3957).
+# resource-pack upload refuses: a control character, a lone surrogate, blank, or over
+# 200 characters.
 
 
 @pytest.mark.parametrize(("display_name", "charset"), refused_display_names())
@@ -579,10 +567,10 @@ def test_install_plugin_names_the_filename_before_the_display_name() -> None:
     assert resp.json()["reason"] == "invalid_filename"
 
 
-# The jar's name becomes a file name in the server's content directory, so an
-# install refuses one no file can carry, as the resource-pack upload does (issue
-# #3922). Disabling the plugin renames its file ``<name>.disabled``, which must
-# fit ``NAME_MAX`` too, so a jar's name is at most 246 bytes (issue #3988).
+# The jar's name becomes a file name in the server's content directory, so an install
+# refuses one no file can carry, as the resource-pack upload does. Disabling the plugin
+# renames its file ``<name>.disabled``, which must fit ``NAME_MAX`` too, so a jar's name
+# is at most 246 bytes.
 
 
 @pytest.mark.parametrize(
@@ -620,9 +608,8 @@ def test_install_plugin_accepts_a_unicode_filename(filename: str) -> None:
 
 
 def test_install_while_every_plugin_and_pack_slot_is_held_is_503_upload_busy() -> None:
-    # The plugin and resource-pack uploads read their zips on the
-    # archive-validation pool, so they admit only a few at a time between them
-    # and refuse the rest at once (issue #3917).
+    # The plugin and resource-pack uploads read their zips on the archive-validation
+    # pool, so they admit only a few at a time between them and refuse the rest at once.
     install = _FakeInstall(result=_plugin())
     admission = ArchiveUploadAdmission(limit=1)
     app = _app(member=True, allow=True, install=install)
@@ -642,9 +629,6 @@ def test_install_while_every_plugin_and_pack_slot_is_held_is_503_upload_busy() -
     assert install.calls == []
 
 
-# --- remove plugin ---------------------------------------------------------
-
-
 def test_remove_plugin_returns_204() -> None:
     app = _app(member=True, allow=True, remove=_FakeUseCase())
     client = _client(app)
@@ -661,9 +645,6 @@ def test_remove_plugin_not_found_is_404() -> None:
     client = _client(app)
     resp = client.delete(_url(uuid.uuid4(), uuid.uuid4(), f"/{uuid.uuid4()}"))
     assert resp.status_code == 404
-
-
-# --- enable plugin ---------------------------------------------------------
 
 
 def test_enable_plugin_returns_200() -> None:
@@ -685,9 +666,6 @@ def test_enable_plugin_unsettled_is_409() -> None:
     resp = client.post(_url(uuid.uuid4(), uuid.uuid4(), f"/{uuid.uuid4()}/enable"))
     assert resp.status_code == 409
     assert resp.json()["reason"] == "server_unsettled"
-
-
-# --- disable plugin --------------------------------------------------------
 
 
 def test_disable_plugin_returns_200() -> None:
@@ -734,9 +712,9 @@ def test_disable_plugin_unsettled_is_409() -> None:
 def test_a_held_or_partly_deleted_server_is_409_and_denied(
     route: str, operation: str, error: type[Exception], reason: str
 ) -> None:
-    # At rest, but the stop still holds its Worker for the final snapshot, which
-    # would publish over the plugin change (issue #3998); or its delete got past
-    # its prune (issue #4813). Both are audited as refusals (issue #5031).
+    # At rest, but the stop still holds its Worker for the final snapshot, which would
+    # publish over the plugin change; or its delete got past its prune. Both are audited
+    # as refusals.
     recorder = RecordingAuditRecorder()
     raised = error("x")
     fake = _FakeUseCase(error=raised)
@@ -776,9 +754,6 @@ def test_a_held_or_partly_deleted_server_is_409_and_denied(
     assert recorder.events[0].outcome is Outcome.DENIED
 
 
-# --- check updates (batch) ------------------------------------------------
-
-
 def test_check_updates_returns_200() -> None:
     p = _plugin()
     info = PluginUpdateInfo(plugin=p, latest_version=None)
@@ -790,8 +765,7 @@ def test_check_updates_returns_200() -> None:
 
 
 def test_check_updates_upstream_failure_is_502() -> None:
-    # A failed Modrinth lookup answered 200 with no update on every row, so the
-    # documented 502 was never sent (#4860).
+    # A failed Modrinth lookup must not answer 200 with no update on every row.
     community_id, server_id = uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
     uow.servers.seed(
@@ -830,9 +804,6 @@ def test_check_updates_upstream_failure_is_502() -> None:
     assert resp.json()["reason"] == "catalog_upstream_failed"
 
 
-# --- check single plugin update -------------------------------------------
-
-
 def test_check_plugin_update_returns_200() -> None:
     p = _plugin()
     info = PluginUpdateInfo(plugin=p, latest_version=None)
@@ -846,8 +817,8 @@ def test_check_plugin_update_returns_200() -> None:
 def test_check_plugin_update_shows_a_gone_project_with_no_update(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # A project the catalog no longer finds answered 500 here, while the batch
-    # check shows its plugin with no update (#5058).
+    # A project the catalog no longer finds shows its plugin with no update, as in the
+    # batch check.
     community_id, server_id = uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
     uow.servers.seed(
@@ -903,8 +874,8 @@ def test_check_plugin_update_shows_a_gone_project_with_no_update(
 def test_check_plugin_update_with_a_malformed_file_size_is_502(
     monkeypatch: pytest.MonkeyPatch, size: object
 ) -> None:
-    # A version file's size that is not a non-negative integer is a malformed
-    # answer, as a malformed url is (#5098). A string answered 500 here.
+    # A version file's size that is not a non-negative integer is a malformed answer, as
+    # a malformed url is.
     community_id, server_id = uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
     uow.servers.seed(
@@ -962,9 +933,6 @@ def test_check_plugin_update_with_a_malformed_file_size_is_502(
     assert resp.json()["reason"] == "catalog_upstream_failed"
 
 
-# --- update plugin ---------------------------------------------------------
-
-
 def test_update_plugin_returns_200() -> None:
     p = _plugin()
     app = _app(member=True, allow=True, update=_FakeUseCase(result=p))
@@ -992,8 +960,8 @@ def test_update_plugin_unsettled_is_409() -> None:
     assert resp.json()["reason"] == "server_unsettled"
 
 
-# A catalog file name the upload rule still refuses once sanitised keeps its own
-# reason (issue #3957), and a path the store refuses keeps the store's (#4001).
+# A catalog file name the upload rule still refuses once sanitised keeps its own reason,
+# and a path the store refuses keeps the store's.
 @pytest.mark.parametrize(
     ("error", "reason"),
     [
@@ -1037,9 +1005,6 @@ def test_update_plugin_checksum_mismatch_is_502() -> None:
     assert resp.json()["reason"] == "checksum_mismatch"
 
 
-# --- list dependencies ----------------------------------------------------
-
-
 def test_list_dependencies_returns_200() -> None:
     dep = PluginDependencyInfo(
         project_id="proj-1",
@@ -1056,9 +1021,6 @@ def test_list_dependencies_returns_200() -> None:
     body = resp.json()
     assert len(body["dependencies"]) == 1
     assert body["dependencies"][0]["project_id"] == "proj-1"
-
-
-# --- validate plugin set (issue #1307) -------------------------------------
 
 
 def test_validate_plugins_returns_200_with_findings() -> None:
@@ -1091,8 +1053,8 @@ def test_validate_plugins_returns_200_with_findings() -> None:
 async def test_the_checklist_of_a_jar_with_a_2_mib_dependency_is_under_64_kib(
     name: str,
 ) -> None:
-    # The jar's one dependency carried a 2 MiB id or range, which its missing-
-    # dependency finding repeated (issue #5020).
+    # The jar's one dependency carries a 2 MiB id or range, which its missing-
+    # dependency finding must not repeat.
     community_id, server_id = uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
     uow.servers.seed(
@@ -1190,9 +1152,6 @@ def test_validate_plugins_unsupported_server_type_is_422() -> None:
     assert resp.status_code == 422
 
 
-# --- side override (issue #1308) -------------------------------------------
-
-
 def test_set_side_authorized_returns_plugin() -> None:
     pid = uuid.uuid4()
     p = _plugin(plugin_id=pid, side="both")
@@ -1268,9 +1227,6 @@ def test_set_side_member_without_permission_is_403() -> None:
     assert resp.status_code == 403
 
 
-# --- client modpack (issue #1308) ------------------------------------------
-
-
 def _client_url(community: uuid.UUID, server: uuid.UUID, suffix: str = "") -> str:
     return f"/api/communities/{community}/servers/{server}/client-mods{suffix}"
 
@@ -1310,9 +1266,9 @@ def test_download_client_modpack_streams_zip() -> None:
 
 
 def test_download_client_modpack_declares_no_store() -> None:
-    # Pinned at the route, not at a transport, so a future auth change cannot
-    # silently drop the header (issue #2491). Bearer is the only credential this
-    # route accepts (``require_permission``), so one is full coverage.
+    # Pinned at the route, not at a transport, so an auth change cannot silently drop
+    # the header. Bearer is the only credential this route accepts
+    # (``require_permission``), so one is full coverage.
     async def _stream() -> object:
         yield b"PK\x03\x04fake-zip"
 
@@ -1341,12 +1297,9 @@ def test_download_client_modpack_member_without_permission_is_403() -> None:
     assert resp.status_code == 403
 
 
-# --- the HEAD probe (issue #2560) ------------------------------------------
-#
-# A resumable-download client asks HEAD first, before committing to a transfer.
-# The route registered GET-only, so that probe used to get a 405. Bearer is the
-# only credential this route accepts (``require_permission``), so one is full
-# coverage — like the no-store section above.
+# A resumable-download client asks HEAD first, before committing to a transfer. Bearer
+# is the only credential this route accepts (``require_permission``), so one is full
+# coverage.
 
 # The headers the GET declares (content-length / accept-ranges / etag are absent:
 # the zip is built on the fly from a variable jar set, so its size is not known
@@ -1386,20 +1339,17 @@ def test_download_client_modpack_head_answers_the_gets_headers() -> None:
     assert probed.content == b""
     for name in _MODPACK_HEADERS_PRESENT:
         assert probed.headers[name] == served.headers[name], name
-    # The non-vacuous parity form (issue #2560): assert the header is absent on
-    # both sides, rather than comparing two ``.get()`` calls that both return None.
+    # Assert the header is absent on both sides, rather than comparing two ``.get()``
+    # calls that both return None.
     for name in _MODPACK_HEADERS_ABSENT:
         assert name not in probed.headers, name
         assert name not in served.headers, name
 
 
 def test_download_client_modpack_head_does_not_open_the_stream() -> None:
-    # The load-bearing half of the probe (issue #2560): the headers are static, so
-    # the point is to answer them without building the zip. The modpack generator
-    # is obtained to decide the status, but a probe must never iterate it — that is
-    # what pulls each jar from the content-addressed cache. Moving the probe past
-    # the ``StreamingResponse`` reddens this: Starlette would then iterate the real
-    # stream on the HEAD.
+    # The headers are static, so the point is to answer them without building the zip.
+    # The modpack generator is obtained to decide the status, but a probe must never
+    # iterate it — that is what pulls each jar from the content-addressed cache.
     opened = False
 
     async def _stream() -> object:
@@ -1451,9 +1401,6 @@ def test_download_client_modpack_head_is_answered_exactly_like_the_get(
     )
 
     assert probed.status_code == served.status_code == expected
-
-
-# --- audit target_type correctness (issue #1414) ----------------------------
 
 
 def test_install_success_audit_targets_plugin() -> None:
@@ -1578,8 +1525,8 @@ def test_resolve_apply_busy_audit_targets_server() -> None:
 def test_a_lost_lifecycle_lock_is_503_and_audited_as_an_error(
     route: str, operation: str, target_type: str
 ) -> None:
-    # The lock was lost before the write it guards (issue #3927), as a busy lock
-    # is refused before it: both are audited.
+    # The lock was lost before the write it guards, as a busy lock is refused before it:
+    # both are audited.
     recorder = RecordingAuditRecorder()
     error = LifecycleLockLostError("x")
     key = "toggle" if route in {"enable", "disable"} else route
@@ -1614,9 +1561,6 @@ def test_a_lost_lifecycle_lock_is_503_and_audited_as_an_error(
     assert [e.operation for e in recorder.events] == [operation]
     assert recorder.events[0].outcome is Outcome.ERROR
     assert recorder.events[0].target_type == target_type
-
-
-# --- store outage (issue #3233) --------------------------------------------
 
 
 def test_install_plugin_cache_outage_is_503() -> None:
@@ -1668,10 +1612,9 @@ def test_update_plugin_cache_outage_is_503() -> None:
 def test_a_store_outage_a_repeat_converges_from_is_503(
     route: str, error: Exception
 ) -> None:
-    # Enable, disable and side read the cache inside the step that takes their
-    # row back (issue #4001); apply stops with each dep installed whole or taken
-    # back; remove commits nothing until its jar is gone (#3317). So the outage
-    # is the retryable 503, with nothing audited.
+    # Enable, disable and side read the cache inside the step that takes their row back;
+    # apply stops with each dep installed whole or taken back; remove commits nothing
+    # until its jar is gone. So the outage is the retryable 503, with nothing audited.
     recorder = RecordingAuditRecorder()
     key = "toggle" if route in {"enable", "disable"} else route
     use_case: dict[str, Any] = {key: _FakeUseCase(error=error)}
@@ -1709,10 +1652,10 @@ def test_download_client_modpack_cache_outage_on_open_is_503() -> None:
 
 
 def test_download_client_modpack_jar_missing_from_the_cache_is_409() -> None:
-    # A plugin row whose cached jar is gone (a GC race or an external deletion,
-    # issue #3323): the real cache adapter over a store without the key, so the
-    # miss travels the production path from ``NoSuchKey`` to the route. The body
-    # names no storage key or content address.
+    # A plugin row whose cached jar is gone (a GC race or an external deletion): the
+    # real cache adapter over a store without the key, so the miss travels the
+    # production path from ``NoSuchKey`` to the route. The body names no storage key or
+    # content address.
     cache = ObjectPluginCacheStore(fake_s3_factory(FakeS3Store()))
     stream = stream_client_modpack(cache, [_plugin(side="client")])
 
@@ -1775,10 +1718,9 @@ class _MissingJarRig:
         return plugin
 
     def assert_audited(self, recorder: RecordingAuditRecorder, operation: str) -> None:
-        # The committed change is audited as the success path audits it (issue
-        # #3437), although the response is the 409: the trail must not lose a
-        # change that stands. The audit row has no detail column, so the event is
-        # the plain success one.
+        # The committed change is audited as the success path audits it, although the
+        # response is the 409: the trail must not lose a change that stands. The audit
+        # row has no detail column, so the event is the plain success one.
         assert [
             (e.operation, e.outcome, e.community_id, e.target_type, e.target_id)
             for e in recorder.events
@@ -1801,10 +1743,10 @@ class _MissingJarRig:
 async def test_toggle_whose_jar_is_missing_everywhere_is_409(
     enabled: bool, action: str, operation: str
 ) -> None:
-    # The working-set file is gone too, so the reconcile falls back to the cache
-    # (issue #1331) and misses there (issue #3323). The toggle is already
-    # committed by then, which is what the 409 has to say -- a 404 would tell
-    # the client the plugin does not exist while its new state stands.
+    # The working-set file is gone too, so the reconcile falls back to the cache and
+    # misses there. The toggle is already committed by then, which is what the 409 has
+    # to say -- a 404 would tell the client the plugin does not exist while its new
+    # state stands.
     rig = _MissingJarRig(enabled=enabled, side="both")
     recorder = RecordingAuditRecorder()
     app = _app(member=True, allow=True, recorder=recorder)
@@ -1893,8 +1835,8 @@ _NEW_JAR = b"new-jar-bytes"
 
 
 class _WriteFailureRig:
-    """A stopped Fabric server whose working-set writes fail, behind the real
-    plugin use cases, with at most one mod installed (issue #4001)."""
+    """A stopped Fabric server whose working-set writes fail, behind the real plugin use
+    cases, with at most one mod installed."""
 
     def __init__(
         self,
@@ -2083,10 +2025,9 @@ _WRITE_FAILURE_CASES = [
 def test_a_failed_working_set_write_leaves_the_row_and_the_jar_as_they_were(
     request_name: str, rig_args: dict[str, Any]
 ) -> None:
-    # The row is committed before the working set is written (issues #1706,
-    # #1826), so a failed write must take the row back (issue #4001): the
-    # plugin list and the working set then still describe the same jar, and the
-    # outage is the 503 a repeat converges from (#3317). An apply stops there.
+    # The row is committed before the working set is written, so a failed write must
+    # take the row back: the plugin list and the working set then still describe the
+    # same jar, and the outage is the 503 a repeat converges from. An apply stops there.
     rig = _WriteFailureRig(ServerFileStorageUnavailableError("down"), **rig_args)
     if request_name == "resolve/apply":
         rig.seed_dependent()
@@ -2104,8 +2045,8 @@ def test_a_failed_working_set_write_leaves_the_row_and_the_jar_as_they_were(
 def test_a_working_set_path_the_store_refuses_is_a_named_422(
     request_name: str, rig_args: dict[str, Any], reason: str
 ) -> None:
-    # A path or name the store refuses on the write is the client's 422, named
-    # as the store names it, never a 500, and nothing is left changed (#4001).
+    # A path or name the store refuses on the write is the client's 422, named as the
+    # store names it, never a 500, and nothing is left changed.
     rig = _WriteFailureRig(InvalidFilePathError("x", reason=reason), **rig_args)
     before = rig.state()
 
@@ -2131,9 +2072,9 @@ def test_a_working_set_path_the_store_refuses_is_a_named_422(
 async def test_a_content_directory_that_is_a_regular_file_is_a_named_409(
     request_name: str, rig_args: dict[str, Any], tmp_path: Path
 ) -> None:
-    # Every request that writes a jar into the content directory answers as the
-    # files routes do when a file is in the way (issue #4233), on a real store,
-    # with the rows and everything the store holds left as they were.
+    # Every request that writes a jar into the content directory answers as the files
+    # routes do when a file is in the way, on a real store, with the rows and everything
+    # the store holds left as they were.
     rig = _WriteFailureRig(AssertionError("the real store is used"), **rig_args)
     if request_name == "resolve/apply":
         rig.seed_dependent()
@@ -2183,12 +2124,11 @@ async def test_an_entry_at_the_name_the_jar_moves_to_is_a_named_409(
     backend: str,
     tmp_path: Path,
 ) -> None:
-    # Enable and disable rename the jar, and a directory (issue #4351) or a file
-    # that is not the jar (issue #4680) already at the new name is in the way:
-    # the files routes' rename answer to an existing destination, on either
-    # backend, with the row and the store unchanged. A jar missing from the
-    # working set is written from the cache instead, and the file in the way is
-    # kept the same.
+    # Enable and disable rename the jar, and a directory or a file that is not the jar
+    # already at the new name is in the way: the files routes' rename answer to an
+    # existing destination, on either backend, with the row and the store unchanged. A
+    # jar missing from the working set is written from the cache instead, and the file
+    # in the way is kept the same.
     rig = _WriteFailureRig(AssertionError("the real store is used"), **rig_args)
     s3 = FakeS3Store()
     storage = (
@@ -2234,11 +2174,10 @@ async def test_a_copy_of_the_jar_at_the_name_it_moves_to_does_not_refuse_it(
     backend: str,
     tmp_path: Path,
 ) -> None:
-    # A move the object store stopped between its copy and its delete leaves the
-    # jar under both names. A row with no recorded hash (one from before the
-    # hash was recorded, or a restore whose cache put failed) still moves its
-    # jar over that copy, which holds the same bytes as the file it moves
-    # (issue #4680).
+    # A move the object store stopped between its copy and its delete leaves the jar
+    # under both names. A row with no recorded hash (one from before the hash was
+    # recorded, or a restore whose cache put failed) still moves its jar over that copy,
+    # which holds the same bytes as the file it moves.
     rig = _WriteFailureRig(AssertionError("the real store is used"), **rig_args)
     storage = (
         FsStorage(tmp_path)
@@ -2283,11 +2222,10 @@ async def test_a_file_at_the_name_a_jar_is_written_to_is_a_named_409(
     backend: str,
     tmp_path: Path,
 ) -> None:
-    # A side change writes the jar from the cache, and an install or an update
-    # to a new file name writes the new jar, at a name a file that is not the
-    # jar may already hold (issue #4684): it is refused as an enable or a
-    # disable is (issue #4680), on either backend, with the rows and the store
-    # unchanged.
+    # A side change writes the jar from the cache, and an install or an update to a new
+    # file name writes the new jar, at a name a file that is not the jar may already
+    # hold: it is refused as an enable or a disable is, on either backend, with the rows
+    # and the store unchanged.
     rig = _WriteFailureRig(AssertionError("the real store is used"), **rig_args)
     s3 = FakeS3Store()
     storage = (
@@ -2319,10 +2257,9 @@ async def test_a_file_at_the_name_a_jar_is_written_to_is_a_named_409(
 async def test_a_folder_at_the_name_an_update_keeps_is_a_named_409(
     folder: str, backend: str, tmp_path: Path
 ) -> None:
-    # An update whose new version keeps the plugin's file name writes the new
-    # jar over the plugin's own, and a folder standing at that name instead is
-    # in the way as at a new name (issue #4679): the same 409, on either
-    # backend, with the row and the store unchanged.
+    # An update whose new version keeps the plugin's file name writes the new jar over
+    # the plugin's own, and a folder standing at that name instead is in the way as at a
+    # new name: the same 409, on either backend, with the row and the store unchanged.
     rig = _WriteFailureRig(AssertionError("the real store is used"))
     s3 = FakeS3Store()
     storage = (
@@ -2403,11 +2340,10 @@ async def test_an_outage_on_the_check_of_a_name_another_file_holds_is_a_named_40
     backend: str,
     tmp_path: Path,
 ) -> None:
-    # The first thing these requests ask the store is whether the name the jar
-    # goes to is taken, and the store answers that with one outage. Nothing has
-    # moved, so the file at the name is not taken for the jar (issue #4699): it
-    # is refused as without the outage (issues #4680, #4684), on either
-    # backend, with the row and the store unchanged.
+    # The first thing these requests ask the store is whether the name the jar goes to
+    # is taken, and the store answers that with one outage. Nothing has moved, so the
+    # file at the name is not taken for the jar: it is refused as without the outage, on
+    # either backend, with the row and the store unchanged.
     rig = _WriteFailureRig(AssertionError("the real store is used"), **rig_args)
     s3 = FakeS3Store()
     storage = (
@@ -2436,12 +2372,9 @@ async def test_an_outage_on_the_check_of_a_name_another_file_holds_is_a_named_40
     assert state() == before
 
 
-# --- the install reads the jar as a stream (issue #3365) --------------------
-#
-# The install reads the part where the request spooled it, a chunk at a time,
-# to parse its manifest, hash it, cache it and write it into the working set. It
-# used to read the whole part into memory first. The jar stores random bytes,
-# so it is as large as what it holds.
+# The install reads the part where the request spooled it, a chunk at a time, to parse
+# its manifest, hash it, cache it and write it into the working set. The jar stores
+# random bytes, so it is as large as what it holds.
 
 _STREAMED_BYTES = 48 * 1024 * 1024
 # The most the install may hold at once: a few of its 1 MiB reads and the

@@ -1,4 +1,4 @@
-"""The rule for the filename of an uploaded file (issues #3907, #3922).
+"""The rule for the filename of an uploaded file.
 
 Each multipart upload that keeps the part's ``filename`` asks the same question
 of it: the resource-pack upload, the plugin upload and the file upload. The
@@ -25,7 +25,7 @@ def is_valid_upload_filename(filename: str) -> bool:
     download URL for a resource pack, and logs name it. So it must be one segment,
     with no ``/`` or ``\\``. It must carry no control character (Unicode ``Cc``: C0,
     DEL and C1) and no line or paragraph separator (``Zl``, ``Zp``), which would
-    split a log line or drive the terminal showing it (issue #3988), no lone
+    split a log line or drive the terminal showing it, no lone
     surrogate, which has no UTF-8 encoding at all, and no noncharacter:
     U+FFFE and U+FFFF, which XML 1.0 cannot carry while the object store lists its
     keys in XML, and the other 64 (U+FDD0 to U+FDEF, and the last two code points
@@ -40,7 +40,7 @@ def is_valid_upload_filename(filename: str) -> bool:
 
     The length is measured before the characters are scanned one by one, so a
     name of any length costs one encode before it is refused, and what is left
-    to scan is at most 255 bytes (issue #3973). A lone surrogate is measured as
+    to scan is at most 255 bytes. A lone surrogate is measured as
     the three bytes ``surrogatepass`` gives it, then refused by the scan.
     """
 

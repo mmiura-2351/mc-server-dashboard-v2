@@ -1,18 +1,10 @@
 """ProvisionCommunity use case: platform-admin community creation (FR-COMM-2).
 
-Creates a community and bootstraps its ownership in one transaction (FR-COMM-4):
-the community row, a preset ``Owner`` role granting every community-scoped
-permission, the initial owner's membership, and that membership's assignment of
-the Owner role. The owner is validated first, inside that transaction, through
-the unit of work's :class:`UserExistenceChecker`, so an unknown user fails
-cleanly rather than tripping the FK, and a concurrent deletion of the owner's
-account either committed before and the owner is not found, or waits for this
-commit and is then refused (issue #3217). The Owner role's permission set is
-derived from the authoritative catalog (:data:`COMMUNITY_PERMISSIONS`) — never
-hand-written.
-
-The whole bootstrap commits atomically: if any step fails, the ``UnitOfWork``
-rolls back and no partial community is left behind.
+Creates a community and bootstraps its ownership in one transaction (FR-COMM-4),
+so no partial community is left behind. The owner is validated first, inside that
+transaction, through the unit of work's :class:`UserExistenceChecker`: a
+concurrent deletion of the owner's account either committed before, and the owner
+is not found, or waits for this commit and is then refused.
 """
 
 from __future__ import annotations
@@ -79,7 +71,7 @@ class ProvisionCommunity:
 
         async with self.uow:
             # First, before any other lock: the owner is held against account
-            # deletion until this commits (issue #3217).
+            # deletion until this commits.
             if not await self.uow.users.lock_and_check_exists(owner_user_id):
                 raise OwnerUserNotFoundError(str(owner_user_id.value))
             if await self.uow.communities.get_by_name(community_name) is not None:
@@ -89,7 +81,7 @@ class ProvisionCommunity:
             await self.uow.memberships.add(membership)
             # Flush so the role/membership rows exist before the membership_role
             # row that FKs them is staged (the join has no ORM relationship to
-            # order the inserts). Still one transaction — commit makes it durable.
+            # order the inserts).
             await self.uow.flush()
             await self.uow.memberships.assign_role(membership.id, owner_role.id)
             await self.uow.commit()

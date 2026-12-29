@@ -15,13 +15,12 @@ export default defineConfig({
     rollupOptions: {
       output: {
         // Split the React ecosystem (react, react-dom, react-router,
-        // react-query) into a long-lived `vendor` chunk (#553). These libraries
-        // change far less often than app code, so isolating them keeps the app
-        // chunk small and lets the browser cache the vendor bundle across app
+        // react-query) into a long-lived `vendor` chunk. These libraries change
+        // far less often than app code, so isolating them keeps the app chunk
+        // small and lets the browser cache the vendor bundle across app
         // deploys. Route-level React.lazy in App.tsx handles the per-page
-        // splitting; together they clear Vite's 500 kB initial-chunk warning.
-        // The function form is used because rolldown-vite (Vite 8) only types
-        // `manualChunks` as a function, not the rollup id→chunk record.
+        // splitting. The function form is used because rolldown types
+        // `manualChunks` only as a function, not as the rollup id→chunk record.
         manualChunks(id) {
           if (
             /\/node_modules\/(react|react-dom|react-router|@tanstack)\//.test(
@@ -35,11 +34,9 @@ export default defineConfig({
     },
   },
   server: {
-    // The entire HTTP API (REST + WebSocket) lives under /api (issue #498), so a
-    // single prefix is forwarded to the local API and every other path falls
-    // through to the SPA for client-side routing. /api can never be an SPA
-    // route, so the Accept-header bypass the old per-prefix proxy needed for
-    // colliding deep-links is gone. ws:true upgrades the event streams.
+    // The entire HTTP API (REST + WebSocket) lives under /api, so a single
+    // prefix is forwarded to the local API and every other path falls through
+    // to the SPA for client-side routing. ws:true upgrades the event streams.
     proxy: {
       "/api": {
         target: API_TARGET,
@@ -50,26 +47,23 @@ export default defineConfig({
   },
   test: {
     globals: true,
-    // happy-dom is the global DOM environment: its per-file setup is far
-    // cheaper than jsdom's, roughly halving the suite's environment term
-    // (issue #1751, following the node-env split for DOM-free logic tests in
-    // #1750). A test file that depends on jsdom-specific DOM behavior pins
+    // happy-dom is the global DOM environment: its per-file setup is far cheaper
+    // than jsdom's. A test file that depends on jsdom-specific behavior pins
     // itself back to jsdom with a `// @vitest-environment jsdom` docblock, so
     // the docblocks are the list (`grep -rl '@vitest-environment jsdom' src`).
-    // jsdom stays a dev-dep for those files.
     environment: "happy-dom",
     setupFiles: ["./src/test/setup.ts"],
     // Unit tests live under src/; the Playwright E2E specs under e2e/ are run by
     // Playwright (npm run e2e), not Vitest — scope the include so Vitest does
     // not try to load e2e/*.spec.ts (which import @playwright/test).
     include: ["src/**/*.{test,spec}.{ts,tsx}"],
-    // Raise per-test/hook timeouts so CPU starvation on a loaded box (multiple
-    // concurrent agent worktrees, load average 20+) doesn't fail otherwise-green
-    // tests.  The limits are generous enough to catch genuine hangs.
+    // Raised per-test/hook timeouts, so CPU starvation on a loaded box
+    // (multiple concurrent agent worktrees, load average 20+) doesn't fail
+    // otherwise-green tests, while a genuine hang still fails.
     testTimeout: 60_000,
     hookTimeout: 60_000,
-    // Cap the worker pool so a loaded machine degrades gracefully rather than
-    // thrashing.  Half of logical CPUs, minimum 1.
+    // Cap the worker pool at half of the logical CPUs so a loaded machine
+    // degrades gracefully rather than thrashing.
     maxWorkers: Math.max(1, Math.floor(os.cpus().length / 2)),
   },
 });

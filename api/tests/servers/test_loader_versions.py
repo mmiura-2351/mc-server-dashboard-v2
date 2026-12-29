@@ -1,4 +1,4 @@
-"""The servers-side view of the loader build a start would run (issue #4990).
+"""The servers-side view of the loader build a start would run.
 
 ``CatalogLoaderVersions`` answers with the loader version the version catalog's
 resolve picks, which is the one the server's next start installs.
@@ -91,7 +91,7 @@ async def test_current_is_the_loader_the_catalog_resolves(
 
 
 async def test_an_unavailable_catalog_is_the_servers_catalog_unavailable() -> None:
-    """The loader listing is gone, so the Fabric source is unusable (#4378)."""
+    """The loader listing is gone, so the Fabric source is unusable."""
     loader_versions = _loader_versions(fabric_not_found={_LOADER_URL})
 
     with pytest.raises(CatalogUnavailableError):

@@ -21,7 +21,7 @@ name: supply-chain-cooldown
 # token; it never checks out or executes PR head code (only reads PR metadata and
 # manifests as data via the API and queries public registries), so there is no
 # pwn-request exposure.
-# That holds for fork PRs from any author, which this now also runs for.
+# That holds for fork PRs too, whoever the author is.
 
 on:
   pull_request_target:

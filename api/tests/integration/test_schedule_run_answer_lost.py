@@ -1,13 +1,11 @@
-"""A run record whose COMMIT applied but was answered as failed (issue #4141).
+"""A run record whose COMMIT applied but was answered as failed.
 
-The runner keeps a run whose record raised owed, and records it again on a
-later tick (issue #4108). A COMMIT whose answer is lost with its connection
-raises although it applied (the #4062 shape), so that later record finds the
-run already written. The run keeps its id across the attempts and the insert is
-idempotent on it: no second row is written, and the run is audited once. A
-backup retry held past its deferral's bound is recorded as skipped and is not
-owed: the next tick decides the same skip again, and records it under the id it
-kept (issue #4166).
+The runner keeps a run whose record raised owed, and records it again on a later tick. A
+COMMIT whose answer is lost with its connection raises although it applied, so that
+later record finds the run already written. The run keeps its id across the attempts and
+the insert is idempotent on it: no second row is written, and the run is audited once. A
+backup retry held past its deferral's bound is recorded as skipped and is not owed: the
+next tick decides the same skip again, and records it under the id it kept.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (a real PostgreSQL); skipped
 otherwise (TESTING.md Section 5). The runner writes through a proxy that drops

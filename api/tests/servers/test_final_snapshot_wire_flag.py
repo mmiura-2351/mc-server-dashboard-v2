@@ -1,4 +1,4 @@
-"""Only a stop's final snapshot is marked final on the wire (issue #4053).
+"""Only a stop's final snapshot is marked final on the wire.
 
 The flag has the Worker end the containers its failed starts left running for a
 stopped server before the snapshot packs. A periodic or on-demand snapshot may

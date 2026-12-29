@@ -1,17 +1,17 @@
 """httpx2-backed :class:`JsonFetcher` (FR-VER-2).
 
-The single module touching httpx2 at the transport edge (the grpcio/aioboto3
-precedent: the network library is confined to one adapter). A non-2xx response or
-a transport error becomes a :class:`FetchError` so the retry/cache wrapper can
-decide between a retry, a cached fallback, or surfacing catalog-unavailable.
+A non-2xx response, a transport error or a fetch past :data:`DEADLINE_SECONDS` becomes a
+:class:`FetchError` so the retry/cache wrapper can decide between a retry, a cached
+fallback, or surfacing catalog-unavailable.
 
-The body is **streamed** and capped at :data:`MAX_MANIFEST_BYTES` of decoded
-bytes, the same pattern as :class:`HttpxJarFetcher`, so a runaway, hostile, or
-highly compressed response is aborted mid-stream instead of buffered whole.
+The body is **streamed** and capped at :data:`MAX_MANIFEST_BYTES` of decoded bytes, the
+same pattern as :class:`HttpxJarFetcher`, so a runaway, hostile, or highly compressed
+response is aborted mid-stream instead of buffered whole.
 """
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 
 import httpx2
@@ -27,14 +27,17 @@ from mc_server_dashboard_api.versions.domain.fetcher import (
     JsonFetcher,
 )
 
-# A bounded per-request timeout so a hung source cannot stall a request thread.
+# Bounds each connect, read and write, so a source that goes silent fails the fetch.
 _TIMEOUT = httpx2.Timeout(10.0)
 
+# The whole fetch. The timeouts above start again with each byte, so they never end one
+# that a source keeps sending slowly.
+DEADLINE_SECONDS = 30.0
+
 # Hard ceiling on a single manifest/catalog document, counted on decoded bytes.
-# The largest document the catalogs fetch is Fabric's per-game loader list
-# (``meta.fabricmc.net/v2/versions/loader/<game>``, ~0.6 MB in late 2026; the
-# vanilla manifest is ~0.3 MB and Forge's maven-metadata.xml ~0.2 MB). 10 MiB
-# leaves over 15x headroom for growth and matches the Modrinth adapter's JSON cap.
+# The largest document the catalogs fetch is Fabric's per-game loader list (~0.6 MB in
+# late 2026). 10 MiB leaves over 15x headroom for growth and matches the Modrinth
+# adapter's JSON cap.
 MAX_MANIFEST_BYTES = 10 * 1024 * 1024
 
 
@@ -49,7 +52,10 @@ class HttpxJsonFetcher(JsonFetcher):
     ) -> object:
         try:
             pinned = await assert_url_allowed(url)
-            async with httpx2.AsyncClient(timeout=_TIMEOUT, trust_env=False) as client:
+            async with (
+                asyncio.timeout(DEADLINE_SECONDS),
+                httpx2.AsyncClient(timeout=_TIMEOUT, trust_env=False) as client,
+            ):
                 async with client.stream(
                     "GET",
                     pinned.url,
@@ -63,13 +69,18 @@ class HttpxJsonFetcher(JsonFetcher):
             raise FetchError(str(exc)) from exc
         except (httpx2.HTTPError, ValueError) as exc:
             raise FetchError(str(exc)) from exc
+        except TimeoutError as exc:
+            raise _past_deadline() from exc
 
     async def get_text(
         self, url: str, validate: Callable[[str], object] | None = None
     ) -> str:
         try:
             pinned = await assert_url_allowed(url)
-            async with httpx2.AsyncClient(timeout=_TIMEOUT, trust_env=False) as client:
+            async with (
+                asyncio.timeout(DEADLINE_SECONDS),
+                httpx2.AsyncClient(timeout=_TIMEOUT, trust_env=False) as client,
+            ):
                 async with client.stream(
                     "GET",
                     pinned.url,
@@ -78,12 +89,20 @@ class HttpxJsonFetcher(JsonFetcher):
                 ) as response:
                     _check_not_found(response)
                     response.raise_for_status()
+                    # Every text document read here is UTF-8. The charset the answer
+                    # declares is not used: it can name a codec that decodes no text.
                     body = await _read_capped(response)
-                    return body.decode(response.encoding or "utf-8", errors="replace")
+                    return body.decode("utf-8", errors="replace")
         except BlockedHostError as exc:
             raise FetchError(str(exc)) from exc
         except httpx2.HTTPError as exc:
             raise FetchError(str(exc)) from exc
+        except TimeoutError as exc:
+            raise _past_deadline() from exc
+
+
+def _past_deadline() -> FetchError:
+    return FetchError(f"document not received within {DEADLINE_SECONDS:g} s")
 
 
 def _check_not_found(response: httpx2.Response) -> None:

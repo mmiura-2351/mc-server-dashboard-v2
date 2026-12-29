@@ -1,15 +1,12 @@
-"""cronsim-backed ``NextRunCalculator`` adapter (epic #649, issue #1835).
+"""cronsim-backed ``NextRunCalculator`` adapter.
 
-Wraps ``cronsim`` (the healthchecks.io cron engine) behind the domain Port:
-``CronSim`` iterates occurrences strictly after its start instant and handles
-DST transitions Debian-cron style. When neither the minute nor the hour field
-starts with ``*``, a job in the spring-forward gap fires right after the jump,
-and a job in the repeated fall-back hour fires once. Otherwise local times are
-matched as they occur: a job in the gap does not fire that day, and one in the
-repeated hour fires on both passes (the Port's ``next_after`` gives
-examples). The cron
-dependency stays confined here; the domain remains stdlib-only (the
-import-linter contract pins that).
+Wraps ``cronsim`` (the healthchecks.io cron engine) behind the domain Port: ``CronSim``
+iterates occurrences strictly after its start instant and handles DST transitions
+Debian-cron style. When neither the minute nor the hour field starts with ``*``, a job
+in the spring-forward gap fires right after the jump, and a job in the repeated
+fall-back hour fires once. Otherwise local times are matched as they occur: a job in the
+gap does not fire that day, and one in the repeated hour fires on both passes (the
+Port's ``next_after`` gives examples). The cron dependency stays confined here.
 """
 
 from __future__ import annotations
@@ -35,9 +32,9 @@ class CronsimNextRunCalculator(NextRunCalculator):
         # 6-field expression would silently get different DST semantics.
         if len(expr.split()) != 5:
             raise InvalidCronExpressionError("expected a 5-field cron expression")
-        # The same search the schedule's next run takes, from the same
-        # instant, in its zone: it refuses an expression that does not parse,
-        # and one that has no occurrence there (issue #4807).
+        # The same search the schedule's next run takes, from the same instant, in its
+        # zone: it refuses an expression that does not parse, and one that has no
+        # occurrence there.
         self.next_after(expr, tz, after)
 
     def next_after(self, expr: str, tz: str, after: dt.datetime) -> dt.datetime:
@@ -60,14 +57,14 @@ class CronsimNextRunCalculator(NextRunCalculator):
                 # strictly-after contract holds in UTC.
                 if occurrence > after:
                     return occurrence
-        # A number of more than 4300 digits is a ValueError from ``int()``
-        # inside cronsim, not a CronSimError (issue #4521).
+        # A number of more than 4300 digits is a ValueError from ``int()`` inside
+        # cronsim, not a CronSimError.
         except (CronSimError, ValueError) as exc:
             raise InvalidCronExpressionError(str(exc)) from exc
-        # cronsim gives up 50 years after its start without a match, which
-        # bounds the search (about 10 ms at worst). An expression that parses
-        # can have no occurrence: ``0 0 */30 2 1#5``, or one that matches only
-        # an hour that the change to summer time skips in ``tz`` (issue #4807).
+        # cronsim gives up 50 years after its start without a match, which bounds the
+        # search. An expression that parses can have no occurrence: ``0 0 */30 2 1#5``,
+        # or one that matches only an hour that the change to summer time skips in
+        # ``tz``.
         except StopIteration as exc:
             raise InvalidCronExpressionError(
                 "the expression has no occurrence"
