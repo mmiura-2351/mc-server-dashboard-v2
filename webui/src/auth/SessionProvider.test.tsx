@@ -73,10 +73,11 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
   fetchMock.mockReset();
   clearAccessToken();
-  // The session core keeps module-level singletons (the injected hard-logout
-  // handler / refresher and the in-flight refresh). A handler left by a prior
-  // case is bound to an unmounted render, so a later logout navigates a stale
-  // router and the path never reaches /login. Reset them per case to isolate.
+  // The session core and the API client keep module-level singletons (the
+  // injected hard-logout handler and refresher, and the in-flight refresh). A
+  // handler left by a prior case is bound to an unmounted render, so a later
+  // logout navigates a stale router and the path never reaches /login. Reset
+  // them per case to isolate.
   resetSessionForTesting();
   resetClientForTesting();
 });
@@ -103,7 +104,7 @@ describe("SessionProvider bootstrap", () => {
       expect(screen.getByTestId("status")).toHaveTextContent("signed-in"),
     );
     // Bootstrap uses the non-rotating restore endpoint, never the rotating
-    // /api/auth/refresh, so a page load can no longer rotate the cookie (#512).
+    // /api/auth/refresh, so a page load does not rotate the cookie.
     expect(fetchMock.mock.calls[0][0]).toBe("/api/auth/session");
   });
 
@@ -115,7 +116,7 @@ describe("SessionProvider bootstrap", () => {
     await waitFor(() =>
       expect(screen.getByTestId("status")).toHaveTextContent("signed-out"),
     );
-    // Bootstrap leaves routing to the guards (#410); it does not redirect.
+    // Bootstrap leaves routing to the guards; it does not redirect.
     expect(screen.getByTestId("path")).toHaveTextContent("/account");
   });
 
@@ -161,7 +162,7 @@ async function microtasks(n: number): Promise<void> {
 const SWITCH_POINTS = Array.from({ length: 12 }, (_, i) => i);
 
 // The bootstrap response arrives first and the session changes only afterwards,
-// while the computed result is still travelling to the provider (#3224 review).
+// while the computed result is still travelling to the provider.
 describe("SessionProvider bootstrap result consumed after the session changed", () => {
   it.each(SWITCH_POINTS)(
     "a signed-out result never overrides a sign-in made %i microtasks after it arrived",
@@ -213,7 +214,7 @@ describe("SessionProvider bootstrap result consumed after the session changed", 
 });
 
 // A sign-in starts a new session; an authentication response still in flight
-// from before must not change what the provider reports or holds (#3224).
+// from before must not change what the provider reports or holds.
 describe("SessionProvider sign-in during an in-flight request", () => {
   it("keeps the new sign-in when a bootstrap rejection lands late", async () => {
     const pending = holdFetches();
@@ -288,8 +289,8 @@ describe("SessionProvider logout", () => {
     await waitFor(() =>
       expect(screen.getByTestId("status")).toHaveTextContent("signed-out"),
     );
-    // The previous user's cached queries are gone before the next sign-in,
-    // so no stale data renders for the next account (#532).
+    // The previous user's cached queries are gone before the next sign-in, so
+    // no stale data renders for the next account.
     expect(queryClient.getQueryData(["users", "me"])).toBeUndefined();
     expect(queryClient.getQueryData(["communities"])).toBeUndefined();
     expect(queryClient.getQueryCache().getAll()).toHaveLength(0);

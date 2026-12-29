@@ -1,5 +1,5 @@
 // @vitest-environment node
-// DOM-free logic test; runs under Node to skip per-file jsdom setup (issue #1734).
+// No DOM here, so the test skips the per-file DOM setup.
 import { describe, expect, it, vi } from "vitest";
 
 // Capture the factory that lazyRetry passes to React.lazy so we can invoke it
@@ -17,7 +17,7 @@ vi.mock("react", async (importOriginal) => {
   };
 });
 
-// Import after the mock is set up.
+// Imported after the mock is set up.
 const { lazyRetry } = await import("./lazyRetry.ts");
 
 const Comp = () => null;

@@ -102,9 +102,9 @@ class MemberView:
 class AddMember:
     """Manually add an existing user to a community (FR-MEM-1, member:add).
 
-    The target is identified by *either* its user id or its exact username, since
-    a community owner who is not a platform admin cannot list users to obtain an
-    id. A username that matches nobody raises the same
+    The target is identified by *either* its user id or its full username, case
+    ignored, since a community owner who is not a platform admin cannot list users
+    to obtain an id. A username that matches nobody raises the same
     :class:`MemberUserNotFoundError` as an unknown id.
 
     The user is checked, and held against account deletion, in the transaction
@@ -333,11 +333,11 @@ class SetMemberRoles:
             )
             if not change.assigned and not change.unassigned:
                 return change  # idempotent: nothing to commit
+            if change.assigned:
+                check_gate(ceiling, _ROLE_MANAGE)
             if current != expected_role_ids:
                 raise MemberRolesChangedError(str(user_id.value))
 
-            if change.assigned:
-                check_gate(ceiling, _ROLE_MANAGE)
             conferred: set[Permission] = set()
             for role_id in change.assigned:
                 conferred |= roles[role_id].permissions

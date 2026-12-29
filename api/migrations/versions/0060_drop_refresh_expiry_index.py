@@ -1,13 +1,9 @@
 """refresh_token: drop the unused partial index on ``expires_at``
 
-Issue #4829: ``ix_refresh_token_expires_at`` was declared "for expiry sweeps",
-but no sweep existed, and its ``revoked_at IS NULL`` predicate could not serve
-one: the sweep added with this migration deletes every row past its
-``expires_at``, revoked or not, and most such rows are revoked by rotation.
-Nothing replaces the index: the sweep runs once an hour and reads the whole
-table, which costs less than an index write on every login and refresh.
-
-Downgrade recreates the partial index.
+The index covers only tokens that are not revoked, but the expiry sweep deletes every
+expired row, and most of those were revoked by rotation. Nothing replaces it: the sweep
+runs once an hour, and reading the whole table then costs less than an index write on
+every login and refresh.
 
 Revision ID: 0060_drop_refresh_expiry_index
 Revises: 0059_server_deletion_incomplete

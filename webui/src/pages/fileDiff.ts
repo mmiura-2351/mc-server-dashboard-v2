@@ -1,6 +1,6 @@
 /**
  * The line diff the History drawer shows between a retained version and the
- * content that replaced it (#4989), computed in the browser with `diff`.
+ * content that replaced it, computed in the browser with `diff`.
  *
  * Both sides go through the editor's own rules in `fileText.ts`: the NUL sniff
  * tells a binary side, which gets no diff, and the charset rule decodes a text
@@ -20,8 +20,7 @@ export const MAX_DIFF_EDIT_LENGTH = 1000;
  * The longest a diff may search, in milliseconds, once both sides are split
  * into lines, before it gives up as too different. The edit bound alone does
  * not bound the work: on short lines that repeat, each edit can cost a pass
- * over the file. With both bounds, two 4 MiB sides, the edit cap, stay near
- * one second.
+ * over the file.
  */
 export const MAX_DIFF_MILLISECONDS = 500;
 
@@ -31,7 +30,7 @@ export type FileDiff =
   | { kind: "tooDifferent" }
   /**
    * The same text from different bytes: a byte order mark, which the charset
-   * rule drops, or a change between UTF-8 and latin-1.
+   * rule leaves out of the text, or a change between UTF-8 and latin-1.
    */
   | { kind: "bytesOnly" }
   /** Changed lines with three lines of context; none when both are the same. */

@@ -86,10 +86,12 @@ talking to that server, multiplexed by flow id).
 
 ## 3. Lifecycle
 
-1. A Bedrock-enabled server reaches `running`. The API mints a credential and
-   dispatches `OpenBedrockTunnel { server_id, relay_endpoint, bedrock_port,
-   token, tls_ca_pem }` to the Worker over the control-plane stream
-   (`CONTROL_PLANE.md`).
+1. A Bedrock-joinable server (CONFIGURATION.md Section 5.13) reaches `running`.
+   The API mints a credential and dispatches `OpenBedrockTunnel { server_id,
+   relay_endpoint, bedrock_port, token, tls_ca_pem }` to the Worker over the
+   control-plane stream (`CONTROL_PLANE.md`). With the Bedrock gate off, a
+   server that still has a port gets a `CloseBedrockTunnel` instead, which ends
+   a tunnel that was opened before the gate was turned off.
 2. The Worker dials the relay's Bedrock tunnel QUIC listener at
    `relay_endpoint`, verifying the relay's certificate against `tls_ca_pem`
    (empty means system roots), and negotiates ALPN `mcsd-bedrock/1` (Section

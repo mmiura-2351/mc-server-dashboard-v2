@@ -237,6 +237,16 @@ def _set_test_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "mc_server_dashboard_api.app.ReclaimRowlessBackupArchives", _StandinReclaim
     )
+    # Stand in for the pass over the servers a killed restore left, which reads their
+    # rows too. tests/test_interrupted_restore_wiring.py pins its wiring.
+    monkeypatch.setattr(
+        "mc_server_dashboard_api.app.FinishInterruptedRestores", _StandinReclaim
+    )
+    # Stand in for the pass over the plugin rows an older manifest parser read, which
+    # reads them too. tests/servers/test_plugin_facts.py pins its wiring.
+    monkeypatch.setattr(
+        "mc_server_dashboard_api.app.PluginFactsRefresh", _StandinFactsRefresh
+    )
     # Stand in for the API process lock, which the lifespan takes on the database before
     # anything else: the dummy database is never dialed.
     # tests/integration/test_api_process_lock.py takes the real one.
@@ -250,6 +260,17 @@ def _set_test_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "mc_server_dashboard_api.app._build_capacity_probe", _no_capacity_probe
     )
+
+
+class _StandinFactsRefresh:
+    def __init__(self, **_kwargs: object) -> None:
+        pass
+
+    def start(self, server_id: object = None) -> None:
+        pass
+
+    async def aclose(self) -> None:
+        pass
 
 
 def _no_capacity_probe(_settings: object) -> None:

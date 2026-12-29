@@ -1,5 +1,5 @@
 /**
- * Server detail — the Worker the server is pinned to (issue #4096).
+ * Server detail — the Worker the server is pinned to.
  *
  * A card in the Settings tab, shown only to a platform admin who holds
  * server:update: the pin's routes also need `worker:manage`, which only the
@@ -16,6 +16,7 @@ import { ApiError, api } from "../api/client.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
 import { useCurrentUser } from "../auth/useCurrentUser.ts";
+import { ActionButton } from "../components/ActionControl.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { shortId, workerLoad } from "../format.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
@@ -171,7 +172,7 @@ function WorkerPin({
           {t(holdReason)}
         </p>
       )}
-      <button
+      <ActionButton
         type="button"
         className="btn primary"
         disabled={
@@ -181,7 +182,7 @@ function WorkerPin({
         onClick={() => apply.mutate(selected === "" ? null : selected)}
       >
         {t("serverDetail.worker.apply")}
-      </button>
+      </ActionButton>
     </div>
   );
 }

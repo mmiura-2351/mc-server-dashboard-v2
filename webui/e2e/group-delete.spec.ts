@@ -10,9 +10,9 @@ import { signIn } from "./ui.ts";
 
 const API_URL = process.env.MCD_E2E_API_URL ?? "http://127.0.0.1:8000";
 
-// Owner deletes a player group in community settings (WEBUI_SPEC.md 6.10,
-// issue #1594). The group is attached to no server. The dialog asks for no
-// typed phrase, so Cancel is its guard: it keeps the group.
+// Owner deletes a player group in community settings (WEBUI_SPEC.md 6.10). The
+// group is attached to no server. The dialog asks for no typed phrase, so
+// Cancel is its guard: it keeps the group.
 test("owner deletes a player group", async ({ page, request }) => {
   const owner = uniqueUser("groupdel");
   const { id: ownerId } = await registerUser(request, owner);
@@ -50,7 +50,6 @@ test("owner deletes a player group", async ({ page, request }) => {
   await expect(item).toBeVisible();
   expect(await groupIds()).toContain(group.id);
 
-  // Confirming deletes it.
   await item.getByRole("button", { name: "Delete" }).click();
   await dialog.getByRole("button", { name: "Delete group" }).click();
   await expect(item).toBeHidden();

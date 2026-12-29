@@ -3,8 +3,8 @@ import { loginStatus, registerUser, uniqueUser } from "./api.ts";
 import { signIn } from "./ui.ts";
 
 // A user deletes their own account from the account page (WEBUI_SPEC.md 6.11,
-// 7.4, issue #1594). The confirm needs the typed username and the password,
-// and Cancel keeps the account.
+// 7.4). The confirm needs the typed username and the password, and Cancel keeps
+// the account.
 test("a user deletes their account after typing the username and password", async ({
   page,
   request,

@@ -42,8 +42,8 @@ from mc_server_dashboard_api.servers.domain.value_objects import ServerType
 # rule a member matches decides, and a rule of ``None`` leaves the type
 # undetected. A folder that matches none is vanilla.
 #
-# - NeoForge and Quilt, which the platform does not run: NeoForge's own
-#   libraries, ``neoforge`` (the Worker's launch glob,
+# - NeoForge, whose type is left to the request, and Quilt, which the platform
+#   does not run: NeoForge's own libraries, ``neoforge`` (the Worker's launch glob,
 #   ``worker/.../execution/launch.go``), the ``forge`` of NeoForge 1.20.1 and
 #   ``fancymodloader`` (their installers' ``install_profile.json``), and
 #   Quilt's launch jar and loader library (``InstallServer``,

@@ -1,25 +1,14 @@
 """refresh_token: group each sign-in session's tokens into a rotation chain
 
-Issue #3249: logout revoked only the presented refresh token. A refresh rotated
-server-side whose response was still in flight left its successor valid, and the
-late ``Set-Cookie`` could install it over the next user's cookie in the same
-browser.
+Adds ``chain_id``: a login starts a chain and each rotation's successor inherits it,
+so a logout can revoke the whole sign-in session, a successor the client has not
+received yet included, and none of the user's other sessions.
 
-This migration adds ``chain_id``: login starts a chain and every rotation's
-successor inherits it, so logout can revoke the whole sign-in session, successors
-included, without touching the user's other sessions. Indexed for that revoke.
-
-Existing rows predate the chain, and the schema records no rotation lineage, so a
-rotated predecessor and its live successor cannot be told apart from two
-separate sign-ins. Giving each row its own chain would split a rotation that
-spans the upgrade, and a logout with the predecessor would leave the successor
-valid. Instead each user's pre-upgrade tokens share one *legacy chain*, derived
-from the user id: a logout of any legacy session revokes all of that user's
-legacy sessions. That fails closed. Rotations inherit the legacy chain, so the
-coupling lasts until the user's legacy sessions end and they sign in afresh;
-sessions started after the upgrade get chains of their own.
-
-Downgrade drops the index and the column.
+Existing rows record no lineage, so a rotated token and its successor look like two
+sign-ins. A chain for each row would let a logout with the first leave the second
+valid. Instead all of a user's existing tokens share one chain, derived from the user
+id: a logout of one of those sessions revokes them all. Sessions started after the
+upgrade get chains of their own.
 
 Revision ID: 0040_refresh_token_chain
 Revises: 0039_resource_grant_parent_fks

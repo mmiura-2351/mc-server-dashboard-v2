@@ -35,9 +35,10 @@ committed row can be left behind by a storage failure during the post-commit wri
 a Bedrock port-allocation failure (window exhaustion or the concurrent-racer backstop)
 while re-creating the plugin set, a reconcile that cannot finish, or a lost lifecycle
 lock. Each is :class:`WorkingSetSeedFailedError` (503 ``seed_failed``) rather than an
-unmapped 500. A failed write pass leaves a row that cannot start or be exported, as its
-working set is only what was written: delete it and create or import it again. A failed
-plugin set leaves a startable row, as its working set is whole.
+unmapped 500, and leaves a row that cannot start or be exported, as its working set is
+only what was written, or its jars have no plugin rows: delete it and create or import
+it again. Window exhaustion is its subclass :class:`CreationWithoutBedrockPortError`
+(503 ``bedrock_port_range_exhausted``), since a port must be freed first.
 
 Exports in the legacy metadata shape are not read. The current format is documented
 in DEPLOYMENT.md Section 11.
@@ -47,15 +48,13 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
-import errno
 import json
 import logging
-import math
-import tempfile
 import uuid
 import zipfile
 from collections.abc import AsyncIterator, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from itertools import pairwise
 from pathlib import PurePosixPath
 from typing import Any, BinaryIO, cast, get_args
@@ -76,12 +75,19 @@ from mc_server_dashboard_api.servers.application.files import (
     _refuse_dir_at_root_properties,
     _refuse_reserved_root_name,
     _refuse_unstorable,
+    refuse_full_temp_dir,
 )
 from mc_server_dashboard_api.servers.application.import_detection import (
     detected_mc_version,
     detected_server_type,
 )
 from mc_server_dashboard_api.servers.application.manage_server import CreateServer
+from mc_server_dashboard_api.servers.application.plugin_cache import (
+    ingest_into_cache,
+)
+from mc_server_dashboard_api.servers.application.plugin_facts import (
+    PluginFactsRefresh,
+)
 from mc_server_dashboard_api.servers.application.plugin_manifest import (
     ParsedManifest,
     stored_manifest,
@@ -91,11 +97,22 @@ from mc_server_dashboard_api.servers.application.plugins import (
     allocate_bedrock_port_if_geyser,
 )
 from mc_server_dashboard_api.servers.application.schedules import new_schedule
-from mc_server_dashboard_api.servers.application.spooled_upload import size_of
+from mc_server_dashboard_api.servers.application.spooled_upload import (
+    hexdigest_off_loop,
+    size_of,
+)
+from mc_server_dashboard_api.servers.application.storable import storable
+from mc_server_dashboard_api.servers.application.unfinished import (
+    FinishOwedSteps,
+    Unfinished,
+    finish_owed_steps,
+    unfinished,
+)
 from mc_server_dashboard_api.servers.application.zip_entries import (
+    MEMBER_ZIP_BYTES,
     directory_bytes,
     file_faults_kept_apart,
-    has_more_entries_than,
+    has_a_costly_directory,
     open_member,
 )
 from mc_server_dashboard_api.servers.domain.backup_retention import (
@@ -116,21 +133,23 @@ from mc_server_dashboard_api.servers.domain.config_bounds import (
 from mc_server_dashboard_api.servers.domain.display_name import fitted_display_name
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
+    CreationWithoutBedrockPortError,
     ExportMetadataTooLargeError,
     ExportTooLargeError,
     ExportTooManyFilesError,
     ExportTooManySchedulesError,
     FileTooLargeError,
     ImportSourceError,
-    InsufficientStorageError,
     InvalidExportMetadataError,
     InvalidFilePathError,
     InvalidRetentionPolicyError,
     InvalidScheduleError,
     LifecycleLockLostError,
+    PluginCacheStorageUnavailableError,
     PluginReconcileIncompleteError,
     PortAlreadyTakenError,
     PortRangeExhaustedError,
+    ServerBusyError,
     ServerCreationIncompleteError,
     ServerFileStorageUnavailableError,
     ServerFilesUnsettledError,
@@ -141,7 +160,11 @@ from mc_server_dashboard_api.servers.domain.errors import (
     UnsupportedPluginServerTypeError,
     WorkingSetSeedFailedError,
 )
-from mc_server_dashboard_api.servers.domain.file_store import FileStore
+from mc_server_dashboard_api.servers.domain.file_store import (
+    ExportEntry,
+    FileStore,
+    StreamedContent,
+)
 from mc_server_dashboard_api.servers.domain.lifecycle_lock import HeldLifecycleLock
 from mc_server_dashboard_api.servers.domain.next_run_calculator import (
     NextRunCalculator,
@@ -181,9 +204,6 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 
 _logger = logging.getLogger(__name__)
 
-# The errnos of a full disk and of a full quota.
-_FULL_DISK_ERRNOS = frozenset({errno.ENOSPC, errno.EDQUOT})
-
 # The export-format version (the metadata ``format`` field). Bumped only on a breaking
 # change to the descriptor shape; the import refuses any other value so a legacy /
 # future archive is rejected loudly rather than misread.
@@ -194,6 +214,10 @@ EXPORT_FORMAT_VERSION = 1
 # set that already holds a file by this name would collide, so import treats the
 # member as metadata only and never materializes it.
 EXPORT_METADATA_FILENAME = "export_metadata.json"
+
+# The directory an export carries the jars of client-only mods in. The import puts them
+# in the plugin cache and never in the working set, where the server would load them.
+_CLIENT_JARS_DIR = "export_client_mods"
 
 # The server.properties member, if present in the archive: import re-applies the
 # platform-managed keys to it during publish so an imported server binds its own tracked
@@ -211,13 +235,6 @@ _WORLD_DIR = "world"
 # holds none of a server's files.
 _MACOSX_DIR = "__MACOSX"
 
-# What one member adds to the archive the export writes, at most, beyond its own bytes:
-# its name twice, in its local header and in its directory record, each at most 847
-# bytes (the member-name rule), the fixed fields and zip64 extras of both, its data
-# descriptor, and the 5 bytes of the deflate block its last bytes start: 1,847 bytes.
-# The end records add 98 bytes once, which the rest of the 2 KiB covers.
-_MEMBER_ZIP_BYTES = 2 * 1024
-
 
 def _import_upload_bytes(max_decompressed_bytes: int, max_entries: int) -> int:
     """The largest archive an import with these caps reads.
@@ -226,14 +243,14 @@ def _import_upload_bytes(max_decompressed_bytes: int, max_entries: int) -> int:
     deflate cannot shrink, as world region files are, so that such an export
     uploads again: its members' bytes, what deflate adds to them, 5 bytes a
     stored block of 16 KiB, which a 1,024th of them covers as it does for a
-    backup's gzip (``MAX_BACKUP_UPLOAD_BYTES``), and :data:`_MEMBER_ZIP_BYTES`
+    backup's gzip (``MAX_BACKUP_UPLOAD_BYTES``), and :data:`MEMBER_ZIP_BYTES`
     for each member.
     """
 
     return (
         max_decompressed_bytes
         + max_decompressed_bytes // 1024
-        + max_entries * _MEMBER_ZIP_BYTES
+        + max_entries * MEMBER_ZIP_BYTES
     )
 
 
@@ -278,15 +295,16 @@ _NO_SERVER_YET = ServerId(uuid.UUID(int=0))
 # What the export's plugin entries give up, step by step, while its descriptor is past
 # ``_MAX_METADATA_BYTES`` (``_fitted_plugin_entries``). Each step is taken by every
 # entry it changes before the next one starts. First the versions of the ids an entry
-# provides: the copy reads them as unknown, so no range finding is made on them. Then
+# provides, with its aliases, which matter only with the versions: the copy reads them
+# as unknown, so no range finding is made on them. Then
 # its dependencies and Minecraft versions, with the findings they made. Last its ids: in
 # the copy, a catalog dependency the source met through one of them reads as missing,
 # and what matches a row by its mod id, Geyser detection among it, no longer matches
 # this one.
 _EXPORT_TRIMS: tuple[dict[str, object], ...] = (
-    {"provided_versions": {}},
+    {"provided_versions": {}, "aliases": None},
     {"dependencies": [], "mc_versions": []},
-    {"mod_identifier": None, "provides": []},
+    {"mod_identifier": None, "provides": [], "mod_sides": None},
 )
 
 # The values each enum field of an exported plugin entry may hold, when present: the
@@ -313,6 +331,8 @@ _PLUGIN_TEXT_FIELDS = (
 _PLUGIN_STORED_FIELDS = (
     *_PLUGIN_TEXT_FIELDS,
     "provides",
+    "aliases",
+    "mod_sides",
     "provided_versions",
     "dependencies",
     "mc_versions",
@@ -549,24 +569,18 @@ def _is_content_jar(content_dir: str | None, path: str) -> bool:
 def _refuse_a_costly_directory(content: BinaryIO, *, max_entries: int) -> None:
     """Refuse a zip directory larger than ``max_entries`` members'.
 
-    Opening a zip reads its central directory whole and builds an entry for each record
-    in it, before any cap on the members can be checked: a crafted directory of
-    2,000,000 records in 90 MiB measured 7.3 s and 692 MiB, and the cost grows with its
-    size. The import opens its archive four times, and the archive may be as large as
-    :data:`MAX_IMPORT_UPLOAD_BYTES`. So the end record is read first, and a directory of
-    more bytes than :data:`_MEMBER_ZIP_BYTES` for each member the cap admits, or of more
-    records than the cap, is :class:`FileTooLargeError`, the answer more members than
-    the cap get. A body that is no zip is left to the metadata read, which refuses it.
+    The import opens its archive four times, and the archive may be as large as
+    :data:`MAX_IMPORT_UPLOAD_BYTES`. So its directory is judged first
+    (:func:`has_a_costly_directory`), and a costly one is :class:`FileTooLargeError`,
+    the answer more members than the cap get. A body that is no zip is left to the
+    metadata read, which refuses it.
     """
 
     with file_faults_kept_apart(content) as archive:
         if not zipfile.is_zipfile(archive):
             return
-        size = directory_bytes(archive)
-        if size > max_entries * _MEMBER_ZIP_BYTES or has_more_entries_than(
-            archive, max_entries
-        ):
-            raise FileTooLargeError(str(size))
+        if has_a_costly_directory(archive, max_entries):
+            raise FileTooLargeError(str(directory_bytes(archive)))
 
 
 async def _load(
@@ -583,16 +597,15 @@ async def _refuse_past_the_import_caps(
     *,
     community_id: CommunityId,
     server_id: ServerId,
-    extra: list[tuple[str, bytes]],
+    extra: Sequence[ExportEntry],
     max_entries: int,
     max_decompressed_bytes: int,
 ) -> None:
     """Refuse an export whose archive its import would refuse.
 
     The import reads at most ``max_entries`` members, decompressing to at most
-    ``max_decompressed_bytes``, and ``extra``, the descriptor, is a member too.
-    So the files of the working set may be one fewer than the first cap, and
-    take the second less the descriptor's bytes. One past either is
+    ``max_decompressed_bytes``, and each of ``extra``, the client-only mods' jars and
+    the descriptor, is a member too. One past either is
     :class:`ExportTooManyFilesError` or :class:`ExportTooLargeError`, whichever
     cap the count passed: it stops there (:meth:`FileStore.tally_export`).
     """
@@ -611,6 +624,44 @@ async def _refuse_past_the_import_caps(
         raise ExportTooLargeError(str(server_id.value))
 
 
+def _client_jar_member(rel_path: str) -> str:
+    """The archive member that holds the jar of the client-only mod ``rel_path``."""
+
+    return f"{_CLIENT_JARS_DIR}/{PurePosixPath(rel_path).name}"
+
+
+async def _client_only_jars(
+    cache: PluginCacheStore | None, plugins: list[ServerPlugin], server_id: ServerId
+) -> tuple[list[ExportEntry], list[ServerPlugin]]:
+    """The members an export carries its client-only mods' jars in, and the mods whose
+    jar the plugin cache does not hold.
+
+    The working set holds no file for such a mod, so the zip of it has no jar for the
+    row. A cache outage is the export's :class:`ServerFileStorageUnavailableError`.
+    """
+
+    client_only = [
+        (plugin, plugin.sha256)
+        for plugin in plugins
+        if plugin.side == "client" and plugin.sha256 is not None
+    ]
+    if cache is None or not client_only:
+        return [], []
+    try:
+        sizes = {entry.sha256: entry.size_bytes for entry in await cache.list_entries()}
+    except PluginCacheStorageUnavailableError as exc:
+        raise ServerFileStorageUnavailableError(str(server_id.value)) from exc
+    jars: list[ExportEntry] = [
+        (
+            _client_jar_member(plugin.rel_path),
+            StreamedContent(size=sizes[sha256], open=partial(cache.open, sha256)),
+        )
+        for plugin, sha256 in client_only
+        if sha256 in sizes
+    ]
+    return jars, [plugin for plugin, sha256 in client_only if sha256 not in sizes]
+
+
 def export_download_grant_resource(
     community_id: uuid.UUID, server_id: uuid.UUID
 ) -> str:
@@ -624,6 +675,46 @@ def export_download_grant_resource(
     """
 
     return f"server-export:{community_id}:{server_id}"
+
+
+async def _read_whole(
+    uow: UnitOfWork,
+    finish: FinishOwedSteps | None,
+    *,
+    community_id: CommunityId,
+    server_id: ServerId,
+    with_schedules: bool,
+) -> tuple[Server, list[ServerPlugin], list[Schedule] | None]:
+    """The rows of an export, once they match the working set.
+
+    The steps an interrupted restore or plugin change left are run first with
+    ``finish``, under the lifecycle lock, as a start runs them, and the rows are read
+    again. If another change is under way by then it is :class:`ServerBusyError`. A
+    creation that did not end is :class:`ServerCreationIncompleteError`, and a server
+    not at rest :class:`ServerFilesUnsettledError`.
+    """
+
+    finished = False
+    while True:
+        async with uow:
+            server = await _load(uow, community_id, server_id)
+            plugins = await uow.plugins.list_for_server(server_id)
+            schedules = (
+                await uow.schedules.list_for_server(server_id)
+                if with_schedules
+                else None
+            )
+            owed = await unfinished(uow, server)
+        if owed is Unfinished.CREATION:
+            raise ServerCreationIncompleteError(str(server_id.value))
+        if not server.is_quiescent():
+            raise server.not_quiescent_error(ServerFilesUnsettledError)
+        if owed is None:
+            return server, plugins, schedules
+        if finished:
+            raise ServerBusyError(str(server_id.value))
+        await finish_owed_steps(finish, community_id=community_id, server_id=server_id)
+        finished = True
 
 
 @dataclass(frozen=True)
@@ -651,13 +742,18 @@ class ResolveServerExport:
     download's :class:`ServerFileStorageUnavailableError` here too. It lists, and reads
     no file: beginning the zip reads its first member's bytes. The caps are the
     import's, fields so a test can inject small ones.
+
+    The steps an interrupted restore or plugin change left are finished first here too
+    (:func:`_read_whole`).
     """
 
     uow: UnitOfWork
     clock: Clock
     file_store: FileStore
+    cache: PluginCacheStore | None = None
     max_decompressed_bytes: int = MAX_DECOMPRESSED_BYTES
     max_entries: int = MAX_ARCHIVE_ENTRIES
+    finish: FinishOwedSteps | None = None
 
     async def __call__(
         self,
@@ -666,26 +762,22 @@ class ResolveServerExport:
         server_id: ServerId,
         with_schedules: bool = False,
     ) -> None:
-        async with self.uow:
-            server = await _load(self.uow, community_id, server_id)
-            plugins = await self.uow.plugins.list_for_server(server_id)
-            schedules = (
-                await self.uow.schedules.list_for_server(server_id)
-                if with_schedules
-                else None
-            )
-        if server.creation_incomplete:
-            raise ServerCreationIncompleteError(str(server_id.value))
-        if not server.is_quiescent():
-            raise server.not_quiescent_error(ServerFilesUnsettledError)
+        server, plugins, schedules = await _read_whole(
+            self.uow,
+            self.finish,
+            community_id=community_id,
+            server_id=server_id,
+            with_schedules=with_schedules,
+        )
         metadata_bytes, _trims = _export_descriptor(
             server, plugins, schedules, now=self.clock.now()
         )
+        jars, _missing = await _client_only_jars(self.cache, plugins, server_id)
         await _refuse_past_the_import_caps(
             self.file_store,
             community_id=community_id,
             server_id=server_id,
-            extra=[(EXPORT_METADATA_FILENAME, metadata_bytes)],
+            extra=[*jars, (EXPORT_METADATA_FILENAME, metadata_bytes)],
             max_entries=self.max_entries,
             max_decompressed_bytes=self.max_decompressed_bytes,
         )
@@ -711,9 +803,11 @@ class ExportServer:
     At rest only (REQUIREMENTS.md Section 6.9): a running server is
     :class:`ServerFilesUnsettledError` (the edge returns 409), matching the
     directory-download posture -- the authoritative copy is the export source and is
-    only well-defined at rest. The zip is the working-set root (built incrementally)
-    plus a single ``export_metadata.json`` descriptor whose ``exported_at`` is read from
-    the :class:`Clock` seam. The descriptor carries the row's ``config``, less the keys
+    only well-defined at rest. The zip is the working-set root (built incrementally),
+    the jars of client-only mods from the plugin cache (:func:`_client_only_jars`), a
+    ``WARNING`` for each it does not hold, and a single ``export_metadata.json``
+    descriptor whose ``exported_at`` is read from the :class:`Clock` seam. The
+    descriptor carries the row's ``config``, less the keys
     only a start writes (``SYSTEM_JAR_CONFIG_FIELDS``), its ``backup_retention``, and,
     when ``with_schedules`` is set, its schedules. The caller sets it only for an
     exporter who may read them, who holds ``schedule:read`` on the server: they carry
@@ -723,7 +817,10 @@ class ExportServer:
     A server whose create seed or import did not finish is
     :class:`ServerCreationIncompleteError`: its working set is only what was written,
     and its archive would import as a whole server that can start. The flag is only ever
-    cleared, so a read without the lifecycle lock is enough.
+    cleared, so a read without the lifecycle lock is enough. The steps an interrupted
+    restore or plugin change left are finished first (:func:`_read_whole`), as the
+    archive would pair the old plugin rows with the new files, and nothing would ever
+    repair the imported copy.
 
     A descriptor past the ``_MAX_METADATA_BYTES`` the import reads gives up fields of
     its largest plugin entries, a warning for each, until it fits
@@ -745,8 +842,10 @@ class ExportServer:
     uow: UnitOfWork
     clock: Clock
     file_store: FileStore
+    cache: PluginCacheStore | None = None
     max_decompressed_bytes: int = MAX_DECOMPRESSED_BYTES
     max_entries: int = MAX_ARCHIVE_ENTRIES
+    finish: FinishOwedSteps | None = None
 
     async def __call__(
         self,
@@ -755,23 +854,19 @@ class ExportServer:
         server_id: ServerId,
         with_schedules: bool = False,
     ) -> ServerExport:
-        async with self.uow:
-            server = await _load(self.uow, community_id, server_id)
-            plugins = await self.uow.plugins.list_for_server(server_id)
-            schedules = (
-                await self.uow.schedules.list_for_server(server_id)
-                if with_schedules
-                else None
-            )
-        if server.creation_incomplete:
-            raise ServerCreationIncompleteError(str(server_id.value))
-        if not server.is_quiescent():
-            raise server.not_quiescent_error(ServerFilesUnsettledError)
+        server, plugins, schedules = await _read_whole(
+            self.uow,
+            self.finish,
+            community_id=community_id,
+            server_id=server_id,
+            with_schedules=with_schedules,
+        )
 
         metadata_bytes, trims = _export_descriptor(
             server, plugins, schedules, now=self.clock.now()
         )
-        extra = [(EXPORT_METADATA_FILENAME, metadata_bytes)]
+        jars, missing = await _client_only_jars(self.cache, plugins, server_id)
+        extra: list[ExportEntry] = [*jars, (EXPORT_METADATA_FILENAME, metadata_bytes)]
         await _refuse_past_the_import_caps(
             self.file_store,
             community_id=community_id,
@@ -788,6 +883,13 @@ class ExportServer:
                 ", ".join(trim),
                 plugin.id.value,
                 _MAX_METADATA_BYTES,
+            )
+        for plugin in missing:
+            _logger.warning(
+                "the export of server %s leaves out the jar of client-only plugin row "
+                "%s, which the plugin cache does not hold",
+                server_id.value,
+                plugin.id.value,
             )
         return ServerExport(
             server_name=server.name.value,
@@ -914,9 +1016,8 @@ class ImportServer:
     waits for the whole working set, or is refused ``server_busy``, instead of hydrating
     it half-written. The archive's entries are read before that hold, so the lock is not
     held while the read waits for the archive-validation pool. The creation ends once
-    the publish has returned, before the plugin rows: a publish that fails, or an import
-    cancelled before its last member, leaves a server that cannot start, while a failure
-    of the plugin rows leaves its whole working set startable.
+    the plugin rows are in: an import that fails, is cancelled or dies before that
+    leaves a server that cannot start.
 
     The archive may decompress to :data:`MAX_DECOMPRESSED_BYTES` (8 GiB), the size a
     backup is held to, in at most :data:`MAX_ARCHIVE_ENTRIES` (10,000) members,
@@ -944,6 +1045,9 @@ class ImportServer:
     bedrock_port_range: PortRange | None = None
     cache: PluginCacheStore | None = None
     max_jar_bytes: int = MAX_PLUGIN_BYTES
+    # Reads the imported rows' manifest facts again: an older parser can have read
+    # those the archive carries.
+    facts: PluginFactsRefresh | None = None
 
     @property
     def max_upload_bytes(self) -> int:
@@ -1051,7 +1155,7 @@ class ImportServer:
         # lifecycle lock is taken, so the lock is not held while this waits for a thread
         # of that pool. The same call maps each to the path it is written at. A spill
         # that fills the temporary directory is an operator's to clear, before the row.
-        try:
+        with refuse_full_temp_dir("server import", "spilling the archive's members"):
             writes = await run_archive_validation(
                 _spill_writes,
                 spill,
@@ -1060,15 +1164,6 @@ class ImportServer:
                 max_bytes=self.max_decompressed_bytes,
                 max_entries=self.max_entries,
             )
-        except OSError as exc:
-            if exc.errno not in _FULL_DISK_ERRNOS:
-                raise
-            _logger.warning(
-                "server import refused: %s spilling the archive's members into %s",
-                errno.errorcode[exc.errno],
-                tempfile.gettempdir(),
-            )
-            raise InsufficientStorageError(str(exc)) from exc
         # The platform keys must not take the server.properties past 4 MiB, judged
         # before the row with the password it gets.
         rcon_password = self.create_server.token_generator()
@@ -1090,6 +1185,15 @@ class ImportServer:
             if mc_version is None:
                 raise ImportSourceError("missing_mc_version")
 
+        # A client-only mod's jar goes to the plugin cache, not into the working set.
+        jars = dict(writes)
+        client_jars = {
+            _client_jar_member(str(raw["rel_path"]))
+            for raw in plugin_dicts
+            if raw.get("side") == "client"
+        }
+        writes = [(path, member) for path, member in writes if path not in client_jars]
+
         async def populate(server: Server, lock: HeldLifecycleLock) -> None:
             await self._publish_working_set(
                 community_id=community_id,
@@ -1101,7 +1205,7 @@ class ImportServer:
                 lock=lock,
             )
 
-        async def after_creation(server: Server, lock: HeldLifecycleLock) -> Server:
+        async def add_rows(server: Server, lock: HeldLifecycleLock) -> Server:
             if foreign:
                 return await self._reconcile_plugin_rows(
                     community_id=community_id, server=server, lock=lock
@@ -1109,6 +1213,8 @@ class ImportServer:
             return await self._import_plugins(
                 server=server,
                 plugin_dicts=plugin_dicts,
+                spill=spill,
+                jars=jars,
                 now=self.create_server.clock.now(),
                 lock=lock,
             )
@@ -1116,11 +1222,11 @@ class ImportServer:
         # Create the row through the shared use case: it runs the version validator
         # (unknown-version -> 422), assigns the game port, and enforces name uniqueness
         # (409). accept_eula stays false on purpose. The publish runs inside its
-        # lifecycle-lock hold, and the creation ends after it, before the plugin rows.
+        # lifecycle-lock hold, and the creation ends after the plugin rows.
         # The source's config and backup retention carry over, and a config value this
         # deployment refuses is dropped, not refused; its schedules are added with the
         # row.
-        return await self.create_server(
+        server = await self.create_server(
             community_id=community_id,
             name=name,
             mc_edition=metadata.mc_edition,
@@ -1133,8 +1239,11 @@ class ImportServer:
             accept_eula=False,
             new_server_defaults=False,
             populate=populate,
-            after_creation=after_creation,
+            add_plugin_rows=add_rows,
         )
+        if self.facts is not None:
+            self.facts.start(server.id)
+        return server
 
     def _checked_plugins(self, metadata: _Metadata) -> list[dict[str, object]]:
         """The exported plugin entries, each checked by :meth:`_checked_plugin`.
@@ -1252,7 +1361,7 @@ class ImportServer:
             else [(step["offset_minutes"], step["message"]) for step in steps]
         )
         messages = [message for _, message in warning_steps or ()]
-        if not _storable([name, timezone, cron, command, *messages]):
+        if not storable([name, timezone, cron, command, *messages]):
             raise InvalidExportMetadataError(
                 "schedule entry carries a NUL or a lone surrogate"
             )
@@ -1318,7 +1427,7 @@ class ImportServer:
         rel_path = raw.get("rel_path")
         if not isinstance(filename, str) or not isinstance(rel_path, str):
             raise InvalidExportMetadataError("plugin filename or rel_path is missing")
-        if not _storable([rel_path, *(raw.get(key) for key in _PLUGIN_STORED_FIELDS)]):
+        if not storable([rel_path, *(raw.get(key) for key in _PLUGIN_STORED_FIELDS)]):
             raise InvalidExportMetadataError(
                 "plugin entry carries a NUL, a lone surrogate, a NaN or an infinity"
             )
@@ -1356,6 +1465,21 @@ class ImportServer:
                 isinstance(item, item_type) for item in items
             ):
                 raise InvalidExportMetadataError(f"plugin {key} has the wrong shape")
+        aliases = raw.get("aliases")
+        if aliases is not None and not (
+            isinstance(aliases, dict)
+            and all(
+                isinstance(ids, list) and all(isinstance(pid, str) for pid in ids)
+                for ids in aliases.values()
+            )
+        ):
+            raise InvalidExportMetadataError("plugin aliases has the wrong shape")
+        sides = raw.get("mod_sides")
+        if sides is not None and not (
+            isinstance(sides, dict)
+            and all(side in get_args(PluginSide) for side in sides.values())
+        ):
+            raise InvalidExportMetadataError("plugin mod_sides has the wrong shape")
         versions = raw.get("provided_versions", {})
         if not isinstance(versions, dict) or not all(
             isinstance(copies, list)
@@ -1452,7 +1576,8 @@ class ImportServer:
         A jar that cannot be read, a Bedrock port that cannot be allocated, a lost lock,
         a row a delete removed, and a store outage while a client-only jar is removed
         are each :class:`WorkingSetSeedFailedError`, as for an export's plugin rows
-        (:func:`add_plugin_rows`): the server's working set is whole, so it can start.
+        (:func:`add_plugin_rows`), and the server's creation stays unfinished. With no
+        Bedrock port free, it is :class:`CreationWithoutBedrockPortError`.
         """
 
         uow = self.create_server.uow
@@ -1482,11 +1607,11 @@ class ImportServer:
         ) as exc:
             _logger.warning(
                 "reconciling the plugin rows failed (%s); server row committed but "
-                "plugin rows are incomplete (repairable via the plugins API)",
+                "plugin rows are incomplete (delete it and import it again)",
                 type(exc).__name__,
                 extra={"server_id": str(server.id.value)},
             )
-            raise WorkingSetSeedFailedError(str(server.id.value)) from exc
+            raise _plugin_rows_failed(server.id, exc) from exc
         return fresh
 
     async def _import_plugins(
@@ -1494,6 +1619,8 @@ class ImportServer:
         *,
         server: Server,
         plugin_dicts: list[dict[str, object]],
+        spill: ArchiveSpill,
+        jars: dict[str, SpilledMember],
         now: dt.datetime,
         lock: HeldLifecycleLock,
     ) -> Server:
@@ -1509,25 +1636,60 @@ class ImportServer:
         already committed, so a Bedrock window exhaustion -- or the
         ``UNIQUE(bedrock_port)`` backstop firing on a concurrent allocation racer
         (:class:`PortAlreadyTakenError`) -- is a post-commit failure here, not a clean
-        abort with no row created; both are :class:`WorkingSetSeedFailedError` (503
-        ``seed_failed``) rather than the install paths' distinct
-        ``bedrock_port_range_exhausted`` / 409 ``bedrock_port_taken`` (which imply
-        nothing was created yet). A lifecycle lock lost before the plugin commit is the
-        same post-commit failure, rather than ``lifecycle_lock_lost``, whose retry would
-        only meet the name this import already took. So is a row the re-fetch no longer
-        finds: only a delete that took a lost lock removes it, and the import's server
-        is then gone.
+        abort with no row created. The first is
+        :class:`CreationWithoutBedrockPortError` (503 ``bedrock_port_range_exhausted``,
+        naming the server), and the second :class:`WorkingSetSeedFailedError` (503
+        ``seed_failed``) rather than the install paths' 409 ``bedrock_port_taken``
+        (which implies nothing was created yet). A lifecycle lock lost before the plugin
+        commit is the same post-commit failure, rather than ``lifecycle_lock_lost``,
+        whose retry would only meet the name this import already took. So is a row the
+        re-fetch no longer finds: only a delete that took a lost lock removes it, and
+        the import's server is then gone.
+
+        Each jar the archive holds for a row, by its path in ``jars``, is hashed and
+        stored in the plugin cache first, a client-only mod's from
+        :data:`_CLIENT_JARS_DIR`, and the row takes the hashes of that jar. The hashes
+        in the archive are never used: a catalog install finds a cached jar by any
+        community's row, so a row names no jar this import did not read. A row whose
+        jar the archive lacks has no hash. A blob already cached is written
+        again, so that the cache's garbage collection does not take it for an old one
+        before the rows commit. A jar the cache cannot store leaves its row with no
+        ``sha256``, as a restore does. The next restore stores it, but for a
+        client-only mod's, which the working set does not hold.
         """
 
         if not plugin_dicts:
             return server
+        plugins = [
+            _deserialize_plugin(raw, server_id=server.id, now=now)
+            for raw in plugin_dicts
+        ]
+        for plugin in plugins:
+            member = jars.get(plugin.rel_path)
+            if plugin.side == "client":
+                member = jars.get(_client_jar_member(plugin.rel_path), member)
+            if member is None:
+                continue
+            plugin.checksum_sha512 = await hexdigest_off_loop(
+                spill.open(member), "sha512"
+            )
+            if self.cache is None:
+                continue
+            try:
+                plugin.sha256 = await ingest_into_cache(
+                    self.cache, spill.open(member), rewrite=True
+                )
+            except PluginCacheStorageUnavailableError:
+                _logger.warning(
+                    "the import could not store %s in the plugin cache; its row "
+                    "names no cached jar",
+                    plugin.rel_path,
+                    extra={"server_id": str(server.id.value)},
+                )
         return await add_plugin_rows(
             self.create_server.uow,
             server=server,
-            plugins=[
-                _deserialize_plugin(raw, server_id=server.id, now=now)
-                for raw in plugin_dicts
-            ],
+            plugins=plugins,
             port_range=self.bedrock_port_range,
             now=now,
             lock=lock,
@@ -1766,11 +1928,21 @@ async def add_plugin_rows(
     ) as exc:
         _logger.warning(
             "adding the plugin rows failed (%s); server row committed but "
-            "plugin rows are unpublished (repairable via the plugins API)",
+            "plugin rows are unpublished (delete it and create or import it again)",
             type(exc).__name__,
             extra={"server_id": str(server.id.value)},
         )
-        raise WorkingSetSeedFailedError(str(server.id.value)) from exc
+        raise _plugin_rows_failed(server.id, exc) from exc
+
+
+def _plugin_rows_failed(
+    server_id: ServerId, exc: Exception
+) -> WorkingSetSeedFailedError:
+    """The failure of a new server's plugin rows that ``exc`` caused."""
+
+    if isinstance(exc, PortRangeExhaustedError):
+        return CreationWithoutBedrockPortError(str(server_id.value))
+    return WorkingSetSeedFailedError(str(server_id.value))
 
 
 def _with_platform_properties(
@@ -1959,7 +2131,7 @@ def _checked_config(config: object) -> dict[str, Any]:
     (``CreateServer._drop_refused_config``).
     """
 
-    if not _storable(config) or not _nests_within(config, MAX_CONFIG_DEPTH):
+    if not storable(config) or not _nests_within(config, MAX_CONFIG_DEPTH):
         raise InvalidExportMetadataError("config holds what no row can hold")
     try:
         return validate_config(config)
@@ -1995,38 +2167,10 @@ def _checked_retention(retention: object) -> dict[str, int] | None:
     return policy.to_json()
 
 
-def _storable(value: object) -> bool:
-    """Whether no string in ``value``, at any depth and keys included, carries a NUL or
-    a lone surrogate, and no number in it is a NaN or an infinity.
-
-    PostgreSQL text holds no NUL and UTF-8 encodes no lone surrogate, so a row or
-    a JSON column carrying either is refused at the insert. So is a JSON column
-    carrying a NaN or an infinity, which JSON does not have but Python's parser
-    reads: ``NaN``, ``Infinity``, and a number past the float range (``1e400``).
-    The walk keeps its own stack, so a deeply nested entry costs no recursion.
-    """
-
-    stack = [value]
-    while stack:
-        item = stack.pop()
-        if isinstance(item, str):
-            if "\x00" in item or _has_lone_surrogate(item):
-                return False
-        elif isinstance(item, float):
-            if not math.isfinite(item):
-                return False
-        elif isinstance(item, dict):
-            stack.extend(item.keys())
-            stack.extend(item.values())
-        elif isinstance(item, list):
-            stack.extend(item)
-    return True
-
-
 def _nests_within(value: object, levels: int = _MAX_PLUGIN_FIELD_DEPTH) -> bool:
     """Whether ``value`` nests at most ``levels`` levels, a scalar counted as one.
 
-    The walk keeps its own stack, as :func:`_storable`'s does.
+    The walk keeps its own stack, as :func:`~.storable.storable`'s does.
     """
 
     stack = [(value, 1)]
@@ -2039,14 +2183,6 @@ def _nests_within(value: object, levels: int = _MAX_PLUGIN_FIELD_DEPTH) -> bool:
         elif isinstance(item, list):
             stack.extend((child, depth + 1) for child in item)
     return True
-
-
-def _has_lone_surrogate(text: str) -> bool:
-    try:
-        text.encode("utf-8")
-    except UnicodeEncodeError:
-        return True
-    return False
 
 
 def _serialize_plugin(plugin: ServerPlugin) -> dict[str, object]:
@@ -2068,10 +2204,12 @@ def _serialize_plugin(plugin: ServerPlugin) -> dict[str, object]:
         "enabled": plugin.enabled,
         "mod_identifier": plugin.mod_identifier,
         "provides": plugin.provides,
+        "aliases": plugin.aliases,
         "provided_versions": plugin.provided_versions,
         "dependencies": plugin.dependencies,
         "mc_versions": plugin.mc_versions,
         "side": plugin.side,
+        "mod_sides": plugin.mod_sides,
         "catalog_dependencies": plugin.catalog_dependencies,
     }
 
@@ -2199,10 +2337,12 @@ def _deserialize_plugin(
     fields are stored as an ingest stores a parsed jar's (:func:`stored_manifest`):
     within the same caps, and with ``dependencies`` cut to their first entries. An entry
     whose ``mod_identifier`` is longer than a parsed jar keeps is stored as an install
-    of that jar is, identity-less: with no id, ``provides``, ``provided_versions``,
-    ``dependencies`` or ``mc_versions``, as :meth:`ParsedManifest.empty` has them. Its
-    other fields, ``side`` and the catalog's among them, are kept as exported, so the
-    export of a server whose row holds such an id still imports.
+    of that jar is, identity-less: with no id, ``provides``, ``aliases``,
+    ``mod_sides``, ``provided_versions``, ``dependencies`` or ``mc_versions``, as
+    :meth:`ParsedManifest.empty` has them. Its other fields, ``side`` and the catalog's
+    among them, are kept as exported, so the export of a server whose row holds such an
+    id still imports. The row has neither hash: :meth:`ImportServer._import_plugins`
+    takes them from the jar.
     """
 
     filename = str(raw["filename"])
@@ -2210,6 +2350,8 @@ def _deserialize_plugin(
         ParsedManifest(
             mod_identifier=raw.get("mod_identifier") or "",  # type: ignore[arg-type]
             provides=raw.get("provides", []),  # type: ignore[arg-type]
+            aliases=raw.get("aliases"),  # type: ignore[arg-type]
+            mod_sides=raw.get("mod_sides"),  # type: ignore[arg-type]
             provided_versions=raw.get("provided_versions", {}),  # type: ignore[arg-type]
             mc_versions=raw.get("mc_versions", []),  # type: ignore[arg-type]
             dependencies=raw.get("dependencies", []),  # type: ignore[arg-type]
@@ -2228,8 +2370,8 @@ def _deserialize_plugin(
         source_project_id=raw.get("source_project_id"),  # type: ignore[arg-type]
         source_version_id=raw.get("source_version_id"),  # type: ignore[arg-type]
         version_number=raw.get("version_number"),  # type: ignore[arg-type]
-        checksum_sha512=raw.get("checksum_sha512"),  # type: ignore[arg-type]
-        sha256=raw.get("sha256"),  # type: ignore[arg-type]
+        checksum_sha512=None,
+        sha256=None,
         size_bytes=raw.get("size_bytes"),  # type: ignore[arg-type]
         enabled=bool(raw.get("enabled", True)),
         installed_by=None,
@@ -2237,9 +2379,12 @@ def _deserialize_plugin(
         updated_at=now,
         mod_identifier=manifest.mod_identifier or None,
         provides=manifest.provides,
+        aliases=manifest.aliases,
         provided_versions=manifest.provided_versions,
         dependencies=manifest.dependencies,
         mc_versions=manifest.mc_versions,
         side=raw.get("side", "both"),  # type: ignore[arg-type]
+        mod_sides=manifest.mod_sides,
+        manifest_parser=manifest.parser,
         catalog_dependencies=raw.get("catalog_dependencies", []),  # type: ignore[arg-type]
     )

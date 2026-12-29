@@ -747,6 +747,34 @@ func TestQueryPlayerCountReusesConnection(t *testing.T) {
 	}
 }
 
+// EssentialsX replaces "list" on a Paper server with a reply that has no count
+// the parser reads. The vanilla command stays reachable as "minecraft:list", and
+// later samples go straight to it.
+func TestQueryPlayersAsksVanillaListWhenAPluginReplacedIt(t *testing.T) {
+	ctrl := &fakeMetricsControl{
+		listReply: "§6There are §c3§6 out of maximum §c20§6 players online.\n" +
+			"§6default§r: Alex, Steve, Notch\n",
+		vanillaListReply: "There are 3 of a max of 20 players online: Alex, Steve, Notch",
+	}
+	inst := &instance{
+		spec:     execution.InstanceSpec{ServerID: "s1"},
+		launched: launchedS1(),
+		openControl: func(context.Context, execution.InstanceSpec, string) (execution.ServerControl, error) {
+			return ctrl, nil
+		},
+	}
+
+	for tick := 0; tick < 2; tick++ {
+		got := inst.queryPlayers(context.Background())
+		if want := []string{"Alex", "Steve", "Notch"}; got.count != 3 || !got.namesKnown || !slices.Equal(got.names, want) {
+			t.Fatalf("tick %d: players = %+v, want 3 with names %q", tick, got, want)
+		}
+	}
+	if want := []string{"list", "minecraft:list", "minecraft:list"}; !slices.Equal(ctrl.lines, want) {
+		t.Errorf("commands = %q, want %q", ctrl.lines, want)
+	}
+}
+
 // A metrics connection poisoned by an Execute error (execution.ErrConnBroken) is
 // discarded and redialed on the next sample — exactly once, not in a hot loop.
 func TestQueryPlayerCountRedialsAfterPoison(t *testing.T) {
@@ -1146,7 +1174,7 @@ func TestParsePlayerList(t *testing.T) {
 		{"There are many players", 0, nil},
 	}
 	for _, tc := range cases {
-		got := parsePlayerList(tc.reply)
+		got, _ := parsePlayerList(tc.reply)
 		if got.count != tc.count {
 			t.Errorf("parsePlayerList(%q).count = %d, want %d", tc.reply, got.count, tc.count)
 		}
@@ -1191,25 +1219,31 @@ func (c *fakeControl) Execute(ctx context.Context, line string) (string, error) 
 func (c *fakeControl) Close() error { return nil }
 
 // fakeMetricsControl is a ServerControl double for the player-count metrics tests.
-// listReply is returned for "list"; execErr, when set, fails every
-// Execute so a test can drive the poison-and-redial path. Close records the call
+// listReply is returned for "list", vanillaListReply for "minecraft:list", and
+// lines records every command; execErr, when set, fails every Execute so a test can drive the poison-and-redial path. Close records the call
 // and, when closedCh is non-nil, signals it once so a lifecycle test can await the
 // terminal release without racing. It is used single-goroutine in the direct unit
 // tests; the lifecycle test only reads closedCh, never closeCount.
 type fakeMetricsControl struct {
-	listReply  string
-	execErr    error
-	closeCount int
-	closeOnce  sync.Once
-	closedCh   chan struct{}
+	listReply        string
+	vanillaListReply string
+	lines            []string
+	execErr          error
+	closeCount       int
+	closeOnce        sync.Once
+	closedCh         chan struct{}
 }
 
 func (c *fakeMetricsControl) Execute(_ context.Context, line string) (string, error) {
 	if c.execErr != nil {
 		return "", c.execErr
 	}
-	if line == "list" {
+	c.lines = append(c.lines, line)
+	switch line {
+	case "list":
 		return c.listReply, nil
+	case "minecraft:list":
+		return c.vanillaListReply, nil
 	}
 	return "", nil
 }

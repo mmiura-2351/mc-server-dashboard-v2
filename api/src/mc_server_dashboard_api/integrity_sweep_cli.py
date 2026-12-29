@@ -19,15 +19,22 @@ Configuration (database URL, storage backend, log level and format) is read from
 the environment, the same ``MCD_API_*`` settings the API server uses, and the
 command logs through the API's handler.
 
-Exit status: 0 when the pass completed; 1 when the object store could not serve
-an archive read; 2 on a bad argument or configuration, with one line; 3 when the
-database failed or a server's lifecycle lock was lost. The database fails when it
-refuses a connection, at the start or mid-pass, when it does not answer within
-``database.connect_timeout_seconds`` or ``database.statement_timeout_seconds``,
-or when the driver raises an error (SQLAlchemy ``DBAPIError``, such as a dropped
-connection or a terminated backend). A 1 or a 3 stops the pass with a one-line
-message: verdicts already written this run are committed, and the sweep is safe
-to re-run.
+The sweep runs only while the store owner marker names this database's installation
+(STORAGE.md Section 4.3), since a store that is not this database's, or an fs root
+whose mount dropped, answers NotFound for every archive, and the sweep would mark
+every backup unreadable. The marker is checked before the pass and again before a
+missing archive marks its backup.
+
+Exit status: 0 when the pass completed; 1 when the object store could not serve an
+archive read or the store owner marker could not be read; 2 on a bad argument or
+configuration, or when the store is not marked for this database, with one line; 3
+when the database failed or a server's lifecycle lock was lost. The database fails
+when it refuses a connection, at the start or mid-pass, when it does not answer
+within ``database.connect_timeout_seconds`` or
+``database.statement_timeout_seconds``, or when the driver raises an error
+(SQLAlchemy ``DBAPIError``, such as a dropped connection or a terminated backend).
+A 1 or a 3 stops the pass with a one-line message: verdicts already written this
+run are committed, and the sweep is safe to re-run.
 ``log.level=debug`` logs the traceback of a 3. Any other error, a full disk on
 the store for one, ends in a traceback, and Python exits 1 for it too, so a 1
 alone does not prove a store outage.
@@ -194,16 +201,20 @@ async def run(settings: Settings, *, server_id: ServerId | None) -> SweepSummary
     lock_engine = _engine(settings.database, pool_size=1, max_overflow=0)
     try:
         session_factory = create_session_factory(engine)
-        # The integrity sweep only reads the store: on both backends the backup
-        # fsck stages its scratch in local temp, not the store. So it
-        # needs no owner marker.
-        storage, _ownership = _build_storage(settings)
+        storage, ownership = _build_storage(settings)
+        marked = _MarkedForThisDatabase(
+            ownership, await read_installation_id(session_factory)
+        )
+        refusal = await marked.refusal()
+        if refusal is not None:
+            raise StoreNotOwnedError(refusal)
         sweep = IntegritySweep(
             uow=SqlAlchemyUnitOfWork(session_factory),
             backup_store=StorageBackupStoreAdapter(storage=storage),
             audit=LoggingAuditRecorder(
                 SqlAlchemyAuditWriter(session_factory, clock=AuditSystemClock())
             ),
+            ownership=marked,
             # The same per-server advisory lock the API's backup delete holds
             # across its two removals: keyed on the server id in
             # PostgreSQL, so it serializes this process against the API's.
@@ -231,7 +242,7 @@ class _MarkedForThisDatabase:
     installation of the database the command was pointed at.
     A marker read that fails, however it fails, raises
     :class:`_OwnerMarkerUnreadableError`: the pass cannot tell whether the
-    store is this database's, so it deletes nothing more.
+    store is this database's, so it deletes or condemns nothing more.
     """
 
     ownership: FsStoreOwnership | ObjectStoreOwnership
@@ -342,6 +353,21 @@ def main(argv: list[str]) -> int:
         return _delete_dangling(settings, server_id=server_id, apply=args.apply)
     try:
         summary = asyncio.run(run(settings, server_id=server_id))
+    except StoreNotOwnedError as exc:
+        sys.stderr.write(
+            f"integrity sweep: refusing to judge backups against this store: {exc}. "
+            f"Check that the storage settings name the API's store and that it is "
+            f"mounted. Verdicts already written this run are committed.\n"
+        )
+        return 2
+    except _OwnerMarkerUnreadableError as exc:
+        _LOG.debug("integrity sweep: the owner marker read failed", exc_info=True)
+        sys.stderr.write(
+            f"integrity sweep aborted: the store owner marker could not be read "
+            f"({exc}), so the sweep stopped. Backups already classified this run "
+            f"keep their verdict, and it is safe to re-run the sweep.\n"
+        )
+        return 1
     except BackupStorageUnavailableError as exc:
         # The store could not serve an archive read. The pass stops
         # rather than misclassify — an outage is no verdict about a backup — so this

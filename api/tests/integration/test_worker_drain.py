@@ -4,8 +4,9 @@ A drain held only in the in-memory registry would be lost with the process: a Wo
 drained before an API restart would re-register ONLINE and placeable. These drive the
 real app against a real database: each ``create_app`` lifespan is one API process, so
 leaving one and entering a fresh one over the same database is the restart. One test
-registers its Worker over a real control stream; the others feed the registration
-straight into the app's registry, which is what the gRPC session does on Register.
+registers its Worker over a real control stream; three feed the registration straight
+into the app's registry, which is what the gRPC session does on Register. The last two
+pin the drain store alone, with no app.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
 skipped otherwise (TESTING.md Section 5).

@@ -1,30 +1,27 @@
 #!/usr/bin/env bash
 #
-# test_golangci_pin.sh: bumping GOLANGCI_VERSION reinstalls golangci-lint
-# (issue #2903).
+# test_golangci_pin.sh: bumping GOLANGCI_VERSION reinstalls golangci-lint.
 #
-# The defect. `$(GOLANGCI)` (worker/.bin/golangci-lint) was a bare file target:
-# make only asked whether that path existed, never which version it held. So a
-# bump of GOLANGCI_VERSION had no effect on any checkout that already had the
-# binary -- `make worker-lint`, `make relay-lint` and the pre-push `make check`
-# kept running the old linter, silently, and the local gate disagreed with CI
-# (which keys its lint cache on the resolved version). The fix gives the binary
-# a version-stamped prerequisite, so a bump renames the prerequisite out of
-# existence and forces the reinstall.
+# make asks of a file target only whether the path exists, never which version it
+# holds. So with $(GOLANGCI) (worker/.bin/golangci-lint) as a bare file target, a
+# bump of GOLANGCI_VERSION would have no effect on a checkout that already has
+# the binary: `make worker-lint`, `make relay-lint` and the pre-push `make check`
+# would go on running the old linter, silently, and the local gate would disagree
+# with CI. The binary therefore has a version-stamped prerequisite, so a bump
+# renames the prerequisite out of existence and forces the reinstall.
 #
 # What is asserted:
 #
 #   1. The stamp name carries the pin -- $(GOLANGCI_STAMP) resolves to a name
-#      that embeds whatever GOLANGCI_VERSION says. That derivation *is* the fix
-#      (#2928): a stamp whose name stops varying with the version is a fixed
-#      name again, which is the #2903 defect restored. The probe uses a version
+#      that embeds whatever GOLANGCI_VERSION says. A stamp whose name stops
+#      varying with the version is a fixed name again, and a bump then changes
+#      nothing. The probe uses a version
 #      that appears nowhere in the Makefile, so a name that hardcoded today's
 #      pin instead of deriving it from the variable fails here too.
 #   2. A version bump reinstalls -- with the binary present and the *previous*
 #      version's stamp beside it, asking for the binary at a version that has
-#      never been installed here produces a `go install` of *that* version. This
-#      is the half that regressed: it fails on the bare file target with "is up
-#      to date".
+#      never been installed here produces a `go install` of *that* version. On a
+#      bare file target make would answer "is up to date".
 #   3. A first run installs -- with no binary at all, the install still runs
 #      (the `make bootstrap` path in a fresh worktree).
 #   4. Steady state does nothing -- binary present and its stamp current, no
@@ -32,10 +29,10 @@
 #      while paying a `go install` on every lint.
 #   5. The stamp sits beside the binary -- $(GOLANGCI_STAMP) and $(GOLANGCI)
 #      resolve to the same directory, which is what makes the stamp swept with
-#      the binary it describes (#2947). A stamp anywhere else survives the
+#      the binary it describes. A stamp anywhere else survives the
 #      `rm -rf worker/.bin` (or the fresh worktree) that drops the binary, and
-#      then claims a version that is no longer installed -- the #2903 defect
-#      reached from the other side. Assertions 1-4 cannot see it: assertion 1
+#      then claims a version that is no longer installed. Assertions 1-4 cannot
+#      see it: assertion 1
 #      looks only at the stamp's name, and 2-4 relocate both paths into a temp
 #      directory.
 #
@@ -77,7 +74,6 @@ version="$(mk GOLANGCI_VERSION)"
 
 echo "=== golangci-lint version-pin tests ==="
 
-# ---------------------------------------------------------------------------
 # 1. The stamp name carries the pinned version.
 {
 	stamp="$(mk GOLANGCI_STAMP GOLANGCI_VERSION=v0.0.0-test)"
@@ -89,7 +85,6 @@ echo "=== golangci-lint version-pin tests ==="
 	esac
 }
 
-# ---------------------------------------------------------------------------
 # 2. A version bump forces the reinstall: the previous version's stamp does not
 #    satisfy the current pin.
 {
@@ -113,7 +108,6 @@ echo "=== golangci-lint version-pin tests ==="
 	esac
 }
 
-# ---------------------------------------------------------------------------
 # 3. A first run installs (fresh worktree / `make bootstrap`).
 {
 	dir="$tmp/absent"
@@ -130,7 +124,6 @@ echo "=== golangci-lint version-pin tests ==="
 	esac
 }
 
-# ---------------------------------------------------------------------------
 # 4. Binary present at the pinned version: nothing to do.
 {
 	dir="$tmp/current"
@@ -150,7 +143,6 @@ echo "=== golangci-lint version-pin tests ==="
 	esac
 }
 
-# ---------------------------------------------------------------------------
 # 5. The stamp lives beside the binary it describes, so whatever sweeps
 #    worker/.bin sweeps both. Probed with no overrides at all -- assertion 1
 #    looks only at the stamp's name and 2-4 relocate both paths into $tmp, so
@@ -159,7 +151,6 @@ echo "=== golangci-lint version-pin tests ==="
 #    written.
 assert_stamp_directory "" binary GOLANGCI GOLANGCI_STAMP
 
-# ---------------------------------------------------------------------------
 echo
 echo "Results: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

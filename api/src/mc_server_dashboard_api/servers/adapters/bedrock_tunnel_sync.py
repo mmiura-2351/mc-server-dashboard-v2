@@ -79,12 +79,15 @@ class BedrockTunnelSyncer(BedrockTunnelSync, BedrockTunnelReopener):
         relay_registration: RelayRegistration,
         bedrock_tunnel_table: BedrockTunnelTable,
         bedrock_tunnel_port: int,
+        bedrock_enabled: bool,
     ) -> None:
         self._session_factory = session_factory
         self._control_plane = control_plane
         self._relay_registration = relay_registration
         self._bedrock_tunnel_table = bedrock_tunnel_table
         self._bedrock_tunnel_port = bedrock_tunnel_port
+        # The deployment's Bedrock gate.
+        self._bedrock_enabled = bedrock_enabled
         # One lock per server, made on first use (see the module docstring).
         self._locks: dict[ServerId, asyncio.Lock] = {}
 
@@ -238,18 +241,23 @@ class BedrockTunnelSyncer(BedrockTunnelSync, BedrockTunnelReopener):
         worker_id: WorkerId,
         running: bool,
     ) -> None:
-        """Open or close the tunnel; the caller holds ``server_id``'s lock."""
+        """Open or close the tunnel; the caller holds ``server_id``'s lock.
+
+        With the Bedrock gate off, a running server's tunnel is closed: no relay
+        listens for it, and a Worker that had it open before the gate was turned off
+        would dial for as long as the server runs.
+        """
 
         plugins = await SqlAlchemyPluginRepository(session).list_for_server(server_id)
         if not has_enabled_geyser(plugins):
             _LOG.debug(
-                "bedrock tunnel sync skipped: no enabled Geyser plugin",
+                "bedrock tunnel sync skipped: the server loads no Geyser",
                 extra={"server_id": str(server_id.value)},
             )
             return
         fleet_worker_id = FleetWorkerId(str(worker_id.value))
         fleet_server_id = str(server_id.value)
-        if running:
+        if running and self._bedrock_enabled:
             await self._open(
                 worker_id=fleet_worker_id,
                 server_id=fleet_server_id,

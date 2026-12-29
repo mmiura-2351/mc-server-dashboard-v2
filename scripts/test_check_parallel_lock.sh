@@ -1,22 +1,13 @@
 #!/usr/bin/env bash
 #
-# test_check_parallel_lock.sh: one gate at a time per host (issue #2513).
+# test_check_parallel_lock.sh: one gate at a time per host.
 #
-# The defect. `make check` was written on the assumption that it owns the
-# machine, and stopped owning it once several agent worktrees ran on one box:
-# four concurrent gates each fan pytest out with `-n auto`, which sizes the pool
-# to the host's core count, so a 4-core box ran ~16 workers plus four vitest
-# pools and four Go suites. The fs-heavy api tests lost first, because an fsync
-# under that load waits on everyone else's writeback: a test that takes 3.6 s
-# alone was killed at the 120 s per-test cap, ~33x degradation, and the reds
-# landed on diffs that touched no Python at all. Re-running was the correct
-# response and indistinguishable from the wrong one, so the gate's own signal
-# stopped meaning anything and a push was pushed with --no-verify (PR #2517).
-#
-# The fix under test is mutual exclusion, not a bigger budget: an exclusive
-# flock on a host-global lock file, taken before the run does any work, so a
-# contended push waits once instead of failing and retrying. `-n auto` is then
-# the right size again, because the run really does own the host.
+# `make check` is written on the assumption that it owns the machine: it fans
+# pytest out with `-n auto`, which sizes the pool to the host's core count. Gates
+# from several worktrees at once would oversubscribe the box, and the fs-heavy api
+# tests would time out on diffs that touch no Python at all. So a run takes an
+# exclusive flock on a host-global lock file before it does any work, and a
+# contended push waits once instead of failing and retrying.
 #
 # What is asserted, and why in this shape:
 #
@@ -25,8 +16,7 @@
 #   2. The waiting run names the holder's worktree. A wait with no explanation
 #      is indistinguishable from a hang, and the holder is frequently the same
 #      worktree -- a gate orphaned by a killed `git push` keeps the lock through
-#      the inherited descriptor -- which is exactly the case that used to be
-#      diagnosed by hand (docs/dev/AGENTS.md Section 3).
+#      the inherited descriptor (docs/dev/AGENTS.md Section 3).
 #   3. The waiter proceeds once the holder releases. A lock that never lets go
 #      would also satisfy assertion 1.
 #   4. A nested invocation does not block. scripts-test runs check_parallel.sh
@@ -35,9 +25,9 @@
 #   5. A waiter whose recorded holder pid is dead is pointed at `fuser`. The
 #      lock outlives the pid the holder recorded -- fd 9 is inherited by every
 #      process the run spawns -- so an orchestrator killed while its sub-makes
-#      are still running holds the lock from processes that
-#      `pgrep -f <worktree>` cannot see (they carry a bare argv), and a message
-#      naming only the dead pid reads as a stale lock file (#2776).
+#      are still running can hold the lock from processes that
+#      `pgrep -f <worktree>` does not see (a sub-make's argv has no path), and a
+#      message naming only the dead pid reads as a stale lock file.
 #   6. A worktree path that mimics the recorded suffix does not fake a dead
 #      pid, in either shape. The line is "<worktree> (pid N, since <stamp>)"
 #      and the worktree half is arbitrary text: a parse taking the first
@@ -45,19 +35,19 @@
 #      at the end of the line is beaten by an unterminated decoy, which has no
 #      paren to stop a "not a paren" class before the real suffix. Either way
 #      a live holder is reported as gone, sending the reader after holders
-#      that do not exist (#2776).
+#      that do not exist.
 #   7. A run that had to be stopped is reported rather than reaped in silence.
 #      The reaps are bounded so a wedged run cannot hang the gate, but a stop
 #      that passed quietly would be worse than the hang: stopping the holder
 #      releases the lock, so the suite would go on to "pass" assertions about
-#      scaffolding it had cut short itself (#2776).
+#      scaffolding it had cut short itself.
 #   8. Stopping a run leaves nothing of it behind. The stops are what keep a
 #      failing assertion from hanging the gate, and a stop that signalled a
-#      run's children and then the run left a `flock` forked between the two
-#      waiting out its own 60 s ceiling as an orphan (#3045).
+#      run's children and then the run would leave a `flock` forked between the
+#      two waiting out its own 60 s ceiling as an orphan.
 #   9. A suite killed with SIGKILL leaves none of its runs behind. No trap runs
-#      then, and the holder stub used to idle forever on its lock, with every
-#      waiter queued behind it waiting forever too (#3045).
+#      then, and a holder stub that idled on would keep its lock, with every
+#      waiter queued behind it waiting too.
 #
 # The runs use a stub `make` on PATH: the stub is reached at the pre-flight
 # golangci-lint install -- the first thing the script runs after the lock -- so
@@ -76,11 +66,11 @@
 #     the host lock -- neither taking it (which would deadlock against the gate
 #     running this test) nor waiting on it.
 #
-# The failure paths are bounded on purpose (#2776, #3045). This suite runs
-# inside `make check`, so a `wait` on a run still blocked on the lock would hang
-# the whole gate instead of failing it, and the holder stub -- which idles until
-# a release file appears -- would outlive a killed suite still holding the lock,
-# because a suite killed before it writes that file never writes it.
+# The failure paths are bounded on purpose. This suite runs inside `make check`,
+# so a `wait` on a run still blocked on the lock would hang the whole gate
+# instead of failing it, and the holder stub -- which idles until a release file
+# appears -- would outlive a killed suite still holding the lock, because a
+# suite killed before it writes that file never writes it.
 #
 # Exit code: 0 = all pass, non-zero = at least one failure.
 set -uo pipefail
@@ -98,19 +88,17 @@ fail_test() { echo "  FAIL: $1"; fail=$((fail + 1)); }
 
 # The ceiling of every wait below for something that has to happen -- a run
 # getting past the lock, printing a line, exiting, dying -- in polls of 0.1 s:
-# 120 s, the bound the Worker tests give a wait on filesystem work (#3637). It
-# only keeps a wedged run from hanging the gate, so it must never be what a
-# slow run loses to (#3788). The suite pins that each of these happens, not how
-# soon: no latency is asserted, the lock's handoff included. Every run here
-# works on disk: the lock-file write, the log rotation and the stub's touch go
-# to the suite's temp dir, which is on the disk unless TMPDIR says otherwise,
-# and every command a run spawns is exec'd from the disk. Under IO load each of
-# those can wait seconds, and one wait can cover more than one run: before the
-# copy in 9 reports its first assertion it inits two repositories, takes a
-# holder run to its stub and a nested run to its marker, and after the release
-# the four queued waiters pass the lock one at a time, in an order flock does
-# not fix. The old 10 s ceiling failed three of these waits under heavy IO
-# load.
+# 120 s, the bound the Worker tests give a wait on filesystem work. It only keeps
+# a wedged run from hanging the gate, so it must never be what a slow run loses
+# to. The suite pins that each of these happens, not how soon: no latency is
+# asserted, the lock's handoff included. Every run here works on disk: the
+# lock-file write, the log rotation and the stub's touch go to the suite's temp
+# dir, which is on the disk unless TMPDIR says otherwise, and every command a run
+# spawns is exec'd from the disk. Under IO load each of those can wait seconds,
+# and one wait can cover more than one run: before the copy in 9 reports its first
+# assertion it inits two repositories, takes a holder run to its stub and a nested
+# run to its marker, and after the release the four queued waiters pass the lock
+# one at a time, in an order flock does not fix.
 #
 # The ceiling outlasts the 60 s after which a waiter announces its holder
 # again, as "still waiting", so a check on what a waiter says when it starts to
@@ -153,9 +141,9 @@ await_grep() {
 # Start a run in the background and set run_pid: "$@" runs in directory $1,
 # with its output in file $2. The run leads a session of its own, and so a
 # process group of its own whose id is run_pid, which is what lets stop_run
-# take down everything the run spawns with one signal (#3045). Each step execs
-# the next -- the subshell into setsid, setsid into the command -- so run_pid is
-# the command itself, and setsid has no need to fork: a job started by a shell
+# take down everything the run spawns with one signal. Each step execs the next
+# -- the subshell into setsid, setsid into the command -- so run_pid is the
+# command itself, and setsid has no need to fork: a job started by a shell
 # without job control does not already lead a group.
 start_run() {
 	local dir=$1 out=$2
@@ -171,13 +159,13 @@ start_run() {
 # there dies on the signal.
 #
 # The signal goes to the run's process group, which reaches the run and all it
-# has spawned at once (#3045). Signalling the run's children and then the run
-# did not: a run blocked on the lock forks a new `flock` the moment its old one
-# dies, so one forked between the two signals was left reparented, waiting out
-# its own 60 s ceiling. The run is signalled by pid as well, so that a run which
-# does not lead a group -- as under a start_run that lost its setsid -- still
-# dies and the `wait` below cannot hang on it; whatever such a run leaves behind
-# is then reported by assertion 8 instead.
+# has spawned at once. Signalling the run's children and then the run would not:
+# a run blocked on the lock forks a new `flock` the moment its old one dies, so
+# one forked between the two signals would be left reparented, waiting out its
+# own 60 s ceiling. The run is signalled by pid as well, so that a run which does
+# not lead a group -- as under a start_run that lost its setsid -- still dies and
+# the `wait` below cannot hang on it; whatever such a run leaves behind is then
+# reported by assertion 8 instead.
 #
 # Each step is allowed to fail: the run may have exited before the signal, a
 # run that leads no group has no group to signal, and `wait` reports the status
@@ -282,10 +270,9 @@ mkdir -p "$stub_dir"
 # gives up as well when this suite is gone, because the release file can then
 # never appear and a stub watching only for that file would sit on the lock
 # forever with nothing left alive to release it. Two checks, because a suite
-# can go two ways: killed with a trap, its EXIT trap removes the work dir
-# (#2776); killed with SIGKILL, nothing runs and only its pid is gone (#3045).
-# The pid check alone would cover both, but the work-dir check cannot be fooled
-# by a reused pid.
+# can go two ways: killed with a trap, its EXIT trap removes the work dir;
+# killed with SIGKILL, nothing runs and only its pid is gone. The pid check alone
+# would cover both, but the work-dir check cannot be fooled by a reused pid.
 cat > "$stub_dir/make-holder" << 'STUB'
 #!/usr/bin/env bash
 touch "$LOCK_ACQUIRED"
@@ -336,12 +323,11 @@ if ! await_file "$holder_pid" "$acquired"; then
 	exit 1
 fi
 
-# ---------------------------------------------------------------------------
 # 4. A nested invocation must not block. Asserted first, while the lock is
 #    demonstrably held: with the guard set, the run walks straight past it.
 #    Backgrounded like every other run here, because the failure this asserts
 #    IS a run that blocks on the lock: in the foreground it would hang the gate
-#    on the way to its own failure message rather than print it (#2776).
+#    on the way to its own failure message rather than print it.
 {
 	nested_entered="$work/nested-entered"
 	start_run "$waiter_wt" /dev/null env \
@@ -362,7 +348,6 @@ fi
 	fi
 }
 
-# ---------------------------------------------------------------------------
 # 1 + 2. A second run blocks, and says whose worktree is holding the lock.
 waiter_entered="$work/waiter-entered"
 start_run "$waiter_wt" "$work/waiter.out" env \
@@ -373,8 +358,8 @@ start_run "$waiter_wt" "$work/waiter.out" env \
 waiter_pid=$run_pid
 
 # The waiter names the holder just before it blocks, so the line is also the
-# signal that it has reached the lock (#3788). The needle is that first
-# announcement: the "still waiting" one a minute later must not stand in for it.
+# signal that it has reached the lock. The needle is that first announcement:
+# the "still waiting" one a minute later must not stand in for it.
 if await_grep "$waiter_pid" "===   held by: $holder_wt" "$work/waiter.out"; then
 	ok "the waiting run names the holder's worktree"
 else
@@ -402,8 +387,7 @@ else
 	ok "a waiter whose recorded holder pid is alive gets no fuser hint"
 fi
 
-# ---------------------------------------------------------------------------
-# 5. A waiter whose recorded holder pid is dead is pointed at `fuser` (#2776).
+# 5. A waiter whose recorded holder pid is dead is pointed at `fuser`.
 #    The holder above still holds the lock; only the line it recorded is
 #    doctored to name a pid that is gone, which is the state a killed
 #    orchestrator leaves behind -- its sub-makes inherited fd 9 and hold the
@@ -441,9 +425,8 @@ dead_pid_waiter=""
 	fi
 }
 
-# ---------------------------------------------------------------------------
-# 6. A worktree path that mimics the recorded suffix does not fake a dead pid
-#    (#2776). Staged like assertion 5 -- the holder still holds the lock, only
+# 6. A worktree path that mimics the recorded suffix does not fake a dead pid.
+#    Staged like assertion 5 -- the holder still holds the lock, only
 #    the line it recorded is doctored -- except that here the decoy sits in the
 #    worktree half and the real suffix names this suite, which is alive.
 #
@@ -482,7 +465,6 @@ decoy_waiters=()
 	done
 }
 
-# ---------------------------------------------------------------------------
 # 1, again, for every waiter queued above, just before the release. The first
 # has now waited through assertions 5 and 6 as well, a window the 2 s one above
 # cannot match under load, and the dead-pid and decoy waiters had none at all.
@@ -493,7 +475,6 @@ else
 	ok "no queued run starts work while another holds the lock"
 fi
 
-# ---------------------------------------------------------------------------
 # 3. Releasing the lock lets the waiter through.
 touch "$release"
 reap_run "$holder_pid" ||
@@ -522,15 +503,14 @@ else
 	done
 fi
 
-# ---------------------------------------------------------------------------
-# 7. A run that had to be stopped is reported, not reaped in silence (#2776).
-#    This is the contract every reap above relies on. A silent stop would let
-#    the suite cut its own scaffolding short and still report green -- and
-#    because stopping the holder releases the lock as a side effect, every
-#    assertion after it would pass on a lock this suite freed itself.
+# 7. A run that had to be stopped is reported, not reaped in silence. This is
+#    the contract every reap above relies on. A silent stop would let the suite
+#    cut its own scaffolding short and still report green -- and because
+#    stopping the holder releases the lock as a side effect, every assertion
+#    after it would pass on a lock this suite freed itself.
 {
 	# A run that never exits on its own -- only with this suite, so that a
-	# suite killed while it runs does not leave it behind (#3045).
+	# suite killed while it runs does not leave it behind.
 	start_run "$work" /dev/null env SUITE_PID="$$" \
 		bash -c 'while kill -0 "$SUITE_PID" 2> /dev/null; do sleep 0.1; done'
 	stuck_pid=$run_pid
@@ -542,19 +522,15 @@ fi
 	fi
 }
 
-# ---------------------------------------------------------------------------
-# 8. Stopping a run leaves nothing of it behind (#3045). What escaped the old
-#    stop -- signal the run's children, then the run -- was a `flock` forked
-#    between the two: a run blocked on the lock forks a new one the moment its
-#    old one dies, and the new one was left reparented, waiting out its own
-#    60 s ceiling. That race cannot be staged on demand (the old stop orphaned
-#    no `flock` in 20 stops of a blocked waiter on the host this was written
-#    on), but what it slips through is the gap every such sweep has: a process
-#    that is not a child of the run at the instant of the sweep. A grandchild
-#    is in that gap every time, so the stand-in run below has one. A sweep of
-#    the run's children leaves it running; one signal to the run's process
-#    group does not. The grandchild idles for as long as this suite lives and
-#    no longer, so a suite killed while it runs does not leave it behind.
+# 8. Stopping a run leaves nothing of it behind. A stop that signalled the run's
+#    children and then the run would miss a `flock` forked between the two. That
+#    race cannot be staged on demand, but what it slips through is the gap every
+#    such sweep has: a process that is not a child of the run at the instant of
+#    the sweep. A grandchild is in that gap every time, so the stand-in run below
+#    has one. A sweep of the run's children leaves it running; one signal to the
+#    run's process group does not. The grandchild idles for as long as this suite
+#    lives and no longer, so a suite killed while it runs does not leave it
+#    behind.
 {
 	stop_dir="$work/stop-run"
 	mkdir -p "$stop_dir"
@@ -579,15 +555,14 @@ STUB
 	sweep_procs "$stop_dir"
 }
 
-# ---------------------------------------------------------------------------
-# 9. A suite killed with SIGKILL leaves none of its runs behind (#3045). No
-#    trap runs, so the work dir survives and the holder stub's check on it
-#    never fires: the stub idled forever, holding its run's lock, and every
-#    waiter queued behind that lock waited forever with it. A suite cannot
-#    watch its own SIGKILL, so this kills a second copy of it, once the copy's
-#    holder holds the lock and a waiter is queued behind it. The copy's TMPDIR
-#    points into $work so that its work dir can be found, and LOCK_SUITE_COPY
-#    stops it from starting a copy of its own.
+# 9. A suite killed with SIGKILL leaves none of its runs behind. No trap runs, so
+#    the work dir survives and the holder stub's check on it never fires: the
+#    stub has to notice that the suite's pid is gone, or it would hold its run's
+#    lock, and the waiters queued behind it, forever. A suite cannot watch its own
+#    SIGKILL, so this kills a second copy of it, once the copy's holder holds the
+#    lock and a waiter is queued behind it. The copy's TMPDIR points into $work so
+#    that its work dir can be found, and LOCK_SUITE_COPY stops it from starting a
+#    copy of its own.
 #
 #    Whatever the copy itself was running at the kill -- a sleep of at most
 #    2 s -- is orphaned as any killed shell's child is, and ends on its own; it
@@ -622,7 +597,6 @@ if [ -z "${LOCK_SUITE_COPY:-}" ]; then
 	sweep_procs "$copy_tmp"
 fi
 
-# ---------------------------------------------------------------------------
 echo
 echo "Results: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

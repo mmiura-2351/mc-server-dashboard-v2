@@ -1,15 +1,20 @@
 /**
- * Server detail — Plugins tab (issue #1153).
+ * Server detail — Plugins tab.
  *
- * Installed plugins list with enable/disable, remove, update actions. Local
- * jar upload for plugin installation. Modrinth catalog search and install with
- * version selector. Dependency viewer per plugin. Server state awareness
- * (read-only when running, mutations require stopped server). Full permission
- * gating (plugin:read, plugin:manage).
+ * Installed plugins list with enable/disable, remove, update and side actions.
+ * Local jar upload. Modrinth catalog search and install with version selector.
+ * Dependency viewer per plugin. Every change needs the server at rest and
+ * released, and plugin:manage; reading needs plugin:read.
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import {
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   ApiError,
   api,
@@ -26,11 +31,13 @@ import {
   pluginValidationKey,
 } from "../api/pluginQueryKeys.ts";
 import type { components } from "../api/schema";
+import { ActionButton, ActionSelect } from "../components/ActionControl.tsx";
 import { Modal } from "../components/Modal.tsx";
+import { QueryStatus } from "../components/QueryStatus.tsx";
 import { SimpleConfirmDialog } from "../components/SimpleConfirmDialog.tsx";
 import { useToast } from "../components/Toast.tsx";
-import { UploadProgress } from "../components/UploadProgress.tsx";
-import { useUploadProgress } from "../components/useUploadProgress.ts";
+import { UploadProgressList } from "../components/UploadProgress.tsx";
+import { trackUpload } from "../components/useUploadProgress.ts";
 import { formatRange, humanizeBytes } from "../format.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
@@ -51,6 +58,7 @@ import { isModLoader } from "./serverType.ts";
 
 type ServerResponse = components["schemas"]["ServerResponse"];
 type PluginResponse = components["schemas"]["PluginResponse"];
+type PluginListResponse = components["schemas"]["PluginListResponse"];
 type PluginUpdateInfoResponse =
   components["schemas"]["PluginUpdateInfoResponse"];
 type CatalogSearchResultResponse =
@@ -67,8 +75,10 @@ function supportsPlugins(serverType: string): boolean {
   return serverType !== "vanilla";
 }
 
-// Geyser detection mirrors the backend is_geyser_plugin (issue #1541): the
-// case-insensitive manifest identifier, OR the Modrinth Geyser project id/slug.
+// The backend's is_geyser_plugin (servers/domain/plugin.py), narrowed to the
+// Paper build: the case-insensitive manifest identifier, OR the Modrinth Geyser
+// project id/slug. The backend also knows the Fabric and NeoForge builds'
+// identifiers; the hint this decides shows on a Paper server only.
 const GEYSER_MOD_IDENTIFIERS = new Set(["geyser-spigot"]);
 const GEYSER_MODRINTH_PROJECT_IDS = new Set(["wKkoqHrH", "geyser"]);
 
@@ -80,7 +90,7 @@ function isGeyserPlugin(p: PluginResponse): boolean {
   );
 }
 
-/** The loader-aware content noun in its three grammatical forms (#1320). */
+/** The loader-aware content noun in its three grammatical forms. */
 interface ContentNoun {
   plural: string;
   singular: string;
@@ -104,25 +114,34 @@ function applyNoun(text: string, noun: ContentNoun): string {
     .replace(/\{Noun\}/g, noun.singularCap);
 }
 
+/** The inline text of a read that failed, worded as the tab's toasts are. */
+function readErrorText(
+  error: unknown,
+  noun: ContentNoun,
+  operation: PluginJarOperation,
+): string {
+  return applyNoun(t(pluginErrorPresentation(error, operation)), noun);
+}
+
 /** Map a manifest mod id to a friendly plugin name, falling back to the id. */
 function nameOfPlugin(plugins: PluginResponse[], modId: string): string {
   const match = plugins.find((p) => p.mod_identifier === modId);
   return match?.display_name ?? modId;
 }
 
-/** Human label for a plugin side (issue #1308). */
+/** Human label for a plugin side. */
 function sideLabel(side: string): string {
   if (side === "server") return t("plugins.side.server");
   if (side === "client") return t("plugins.side.client");
   return t("plugins.side.both");
 }
 
-/** Human label for a plugin's provenance (issue #1934). */
+/** Human label for a plugin's provenance. */
 function sourceLabel(source: string): string {
   if (source === "modrinth") return t("plugins.source.modrinth");
   if (source === "geyser") return t("plugins.source.geyser");
-  // Provenance lost in a backup restore (issue #2059): labelled distinctly so it
-  // never reads as a manual Local upload it is not.
+  // Provenance lost in a backup restore: labelled distinctly so it never reads
+  // as a manual Local upload it is not.
   if (source === "unknown") return t("plugins.source.unknown");
   return t("plugins.source.local");
 }
@@ -137,25 +156,36 @@ export function ServerPluginsTab({
   can: Can;
 }) {
   const serverId = server.id;
-  // Loader-aware content noun (Plugins vs Mods) for this server (#1320).
+  // Loader-aware content noun (Plugins vs Mods) for this server.
   const noun = contentNoun(server.server_type);
   const tn = (key: TranslationKey) => applyNoun(t(key), noun);
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
   const queryClient = useQueryClient();
   const fileInput = useRef<HTMLInputElement>(null);
-  const progress = useUploadProgress();
   const [removeTarget, setRemoveTarget] = useState<PluginResponse | null>(null);
+  // Where the focus goes from a removed row. Taken here, once the commit that
+  // removed the row has also enabled the control again.
+  const focusNextRef = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    focusNextRef.current?.focus();
+    focusNextRef.current = null;
+  });
   const [browseOpen, setBrowseOpen] = useState(false);
   const [resolveOpen, setResolveOpen] = useState(false);
+  // The rows whose jars the last client-mods download found missing. A row
+  // installed again has a new id, so only an update takes one out.
+  const [missingJars, setMissingJars] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
 
   const canRead = can("plugin:read", { serverId });
   const canManage = can("plugin:manage", { serverId });
 
   const state = normalizeState(server.observed_state);
   const desired = normalizeState(server.desired_state);
-  // Every change needs the server at rest and released: a stop holds its
-  // Worker until the final snapshot settles (409 server_assigned, #3998).
+  // Every change needs the server at rest and released: a stop holds its Worker
+  // until the final snapshot settles (409 server_assigned).
   const writeRefusal = atRestWriteRefusal(
     state,
     desired,
@@ -165,9 +195,9 @@ export function ServerPluginsTab({
 
   const showError = (error: unknown, operation: PluginJarOperation) => {
     if (onForbidden(error)) return;
-    // An enable / disable / side change is committed before the jar miss
-    // (#3437): refetch so the row shows the state that stands. A plugin the
-    // API no longer has leaves the list the same way (#4530).
+    // An enable / disable / side change is committed before the jar miss:
+    // refetch so the row shows the state that stands. A plugin the API no
+    // longer has leaves the list the same way.
     if (
       error instanceof ApiError &&
       (error.reason === "plugin_jar_missing" || error.reason === "not_found")
@@ -181,24 +211,46 @@ export function ServerPluginsTab({
   const onError = (error: unknown) => showError(error, "catalog");
   const onToggleError = (error: unknown) => showError(error, "toggle");
 
+  // The server read's Bedrock address follows the enabled Geyser copies, and
+  // the page header renders it.
+  const refreshServer = () =>
+    queryClient.invalidateQueries({
+      queryKey: serverKey(communityId, serverId),
+    });
   const refresh = () => {
+    // The list's key is a prefix of the updates', the validation's and the
+    // dependencies' keys, so this reads each of them again.
     queryClient.invalidateQueries({
       queryKey: pluginsKey(communityId, serverId),
     });
+    refreshServer();
+  };
+  // An enable, a disable and a side change answer with the plugin as the list
+  // holds it, so the row shows the change before the list is read again.
+  const storeInList = (answered: PluginResponse) =>
+    queryClient.setQueryData<PluginListResponse>(
+      pluginsKey(communityId, serverId),
+      (list) =>
+        list && {
+          ...list,
+          plugins: list.plugins.map((p) =>
+            p.id === answered.id ? answered : p,
+          ),
+        },
+    );
+  // The updates and the dependencies are the same for an enabled and a disabled
+  // plugin, and reading them asks the catalog, so they are not read again.
+  const showToggled = (toggled: PluginResponse) => {
+    storeInList(toggled);
     queryClient.invalidateQueries({
-      queryKey: pluginUpdatesKey(communityId, serverId),
+      queryKey: pluginsKey(communityId, serverId),
+      exact: true,
     });
     queryClient.invalidateQueries({
       queryKey: pluginValidationKey(communityId, serverId),
     });
-    // The server read's Bedrock address follows the enabled Geyser copies
-    // (#4775), and the page header renders it.
-    queryClient.invalidateQueries({
-      queryKey: serverKey(communityId, serverId),
-    });
+    refreshServer();
   };
-
-  // -- Queries --
 
   const listQuery = useQuery({
     queryKey: pluginsKey(communityId, serverId),
@@ -213,8 +265,8 @@ export function ServerPluginsTab({
       ),
   });
 
-  // Deployment's Bedrock discovery flag (issue #1543). The meta query is
-  // shared with the create/detail pages via react-query's cache.
+  // The deployment's Bedrock discovery flag. The meta query is shared with the
+  // create/detail pages via react-query's cache.
   const metaQuery = useQuery({
     queryKey: ["meta"],
     queryFn: ({ signal }) => api.get("/api/meta", { signal }),
@@ -246,8 +298,6 @@ export function ServerPluginsTab({
       ),
   });
 
-  // -- Mutations --
-
   const enableMutation = useMutation({
     mutationFn: (plugin: PluginResponse) =>
       api.post(
@@ -260,9 +310,9 @@ export function ServerPluginsTab({
           },
         ),
       ),
-    onSuccess: () => {
+    onSuccess: (toggled) => {
       showToast(tn("plugins.enabled"), "success");
-      refresh();
+      showToggled(toggled);
     },
     onError: onToggleError,
   });
@@ -279,9 +329,9 @@ export function ServerPluginsTab({
           },
         ),
       ),
-    onSuccess: () => {
+    onSuccess: (toggled) => {
       showToast(tn("plugins.disabled"), "success");
-      refresh();
+      showToggled(toggled);
     },
     onError: onToggleError,
   });
@@ -324,7 +374,10 @@ export function ServerPluginsTab({
         ),
         { body: JSON.stringify({ version_id: versionId }) },
       ),
-    onSuccess: () => {
+    onSuccess: (_data, { plugin }) => {
+      setMissingJars(
+        (ids) => new Set([...ids].filter((id) => id !== plugin.id)),
+      );
       showToast(tn("plugins.updated"), "success");
       refresh();
     },
@@ -344,16 +397,19 @@ export function ServerPluginsTab({
         ),
         { body: JSON.stringify({ side }) },
       ),
-    onSuccess: () => {
+    onSuccess: (updated) => {
       showToast(tn("plugins.sideUpdated"), "success");
+      // The pick equals the saved side from here on, so Apply goes at once and
+      // a second click on it sends nothing.
+      storeInList(updated);
       refresh();
     },
     onError,
   });
 
   // The ZIP is built incrementally with no Content-Length, so an oversize mod
-  // set trips the download cap mid-stream. That is not an ApiError, so it
-  // needs its own size-bearing message (#2355).
+  // set trips the download cap mid-stream. That is not an ApiError, so it needs
+  // its own size-bearing message.
   const onModpackError = (error: unknown) => {
     if (error instanceof DownloadTooLargeError) {
       showToast(
@@ -364,8 +420,22 @@ export function ServerPluginsTab({
       );
       return;
     }
+    if (error instanceof ApiError && error.plugins !== undefined) {
+      const { plugins } = error;
+      setMissingJars(new Set(plugins.map((plugin) => plugin.id)));
+      showToast(
+        // The nouns first, and the names through a function: a name may hold a
+        // placeholder or a `$` pattern.
+        tn("plugins.error.jarsMissing").replace("{names}", () =>
+          plugins.map((plugin) => plugin.display_name).join(", "),
+        ),
+        "error",
+      );
+      return;
+    }
     showError(error, "download");
   };
+  const onModpackMutate = () => setMissingJars(new Set());
 
   const downloadModpackMutation = useMutation({
     mutationFn: () =>
@@ -376,10 +446,11 @@ export function ServerPluginsTab({
         ),
         "mods.zip",
       ),
+    onMutate: onModpackMutate,
     onError: onModpackError,
   });
 
-  // The same mods as a Modrinth modpack (#4990), streamed the same way.
+  // The same mods as a Modrinth modpack, streamed the same way.
   const downloadMrpackMutation = useMutation({
     mutationFn: () =>
       downloadFile(
@@ -389,6 +460,7 @@ export function ServerPluginsTab({
         ),
         `${server.name}.mrpack`,
       ),
+    onMutate: onModpackMutate,
     onError: onModpackError,
   });
 
@@ -397,30 +469,27 @@ export function ServerPluginsTab({
       const form = new FormData();
       form.append("file", file);
       form.append("display_name", file.name.replace(/\.jar$/i, ""));
-      const signal = progress.start(file.size);
-      return postFormWithProgress(
-        apiPath("/api/communities/{community_id}/servers/{server_id}/plugins", {
-          community_id: communityId,
-          server_id: serverId,
-        }),
-        form,
-        progress.onProgress,
-        signal,
+      return trackUpload(file, (onProgress, signal) =>
+        postFormWithProgress(
+          apiPath(
+            "/api/communities/{community_id}/servers/{server_id}/plugins",
+            { community_id: communityId, server_id: serverId },
+          ),
+          form,
+          onProgress,
+          signal,
+        ),
       );
     },
     onSuccess: () => {
-      progress.reset();
       showToast(tn("plugins.installed"), "success");
       refresh();
     },
     onError: (error) => {
-      progress.reset();
       if (isUploadAbortError(error)) return;
       showError(error, "upload");
     },
   });
-
-  // -- Guards --
 
   if (!supportsPlugins(server.server_type)) {
     return <p className="sub">{t("plugins.unsupported")}</p>;
@@ -430,13 +499,17 @@ export function ServerPluginsTab({
   }
   const listState = classifyQueryResult(listQuery);
   if (listState.kind === "pending") {
-    return <p className="sub">{tn("plugins.loading")}</p>;
+    return <QueryStatus>{tn("plugins.loading")}</QueryStatus>;
   }
   // Error only when there is nothing to show (initial load failed). A failed
   // background refetch retains `data`, so the cached list keeps rendering
-  // through transient API blips (#1805).
+  // through transient API blips.
   if (listState.kind === "error") {
-    return <p className="field-error">{tn("plugins.loadError")}</p>;
+    return (
+      <p className="field-error" role="alert">
+        {tn("plugins.loadError")}
+      </p>
+    );
   }
 
   const plugins = listState.data.plugins;
@@ -455,11 +528,10 @@ export function ServerPluginsTab({
   const hasClientMods = plugins.some(
     (p) => p.enabled && (p.side === "client" || p.side === "both"),
   );
-  // Side column + client modpack download are mod-loader features (issue #1342).
+  // Side column + client modpack download are mod-loader features.
   const showSide = isModLoader(server.server_type);
-  // The `.mrpack` route names a loader for these types only
-  // (`LOADER_SERVER_TYPES` in servers/application/mrpack.py) and answers 422
-  // for any other, NeoForge included (#4990).
+  // The `.mrpack` route names a loader for these types only (`LOADER_IDS` in
+  // servers/application/mrpack.py) and answers 422 for any other.
   const showMrpack =
     hasClientMods &&
     (server.server_type === "fabric" || server.server_type === "forge");
@@ -497,14 +569,14 @@ export function ServerPluginsTab({
         <div className="plugins-toolbar">
           {canManage && (
             <>
-              <button
+              <ActionButton
                 type="button"
                 className="btn primary"
                 disabled={busy || !serverAtRest}
                 onClick={() => fileInput.current?.click()}
               >
                 {t("plugins.install")}
-              </button>
+              </ActionButton>
               <input
                 ref={fileInput}
                 type="file"
@@ -517,26 +589,26 @@ export function ServerPluginsTab({
                   e.target.value = "";
                 }}
               />
-              <button
+              <ActionButton
                 type="button"
                 className="btn"
                 disabled={busy || !serverAtRest}
                 onClick={() => setBrowseOpen(true)}
               >
                 {t("plugins.browse")}
-              </button>
-              <button
+              </ActionButton>
+              <ActionButton
                 type="button"
                 className="btn"
                 disabled={busy || !serverAtRest}
                 onClick={() => setResolveOpen(true)}
               >
                 {t("plugins.resolve.action")}
-              </button>
+              </ActionButton>
             </>
           )}
           {hasClientMods && showSide && (
-            <button
+            <ActionButton
               type="button"
               className="btn"
               style={{ marginLeft: "auto" }}
@@ -544,30 +616,22 @@ export function ServerPluginsTab({
               onClick={() => downloadModpackMutation.mutate()}
             >
               {t("plugins.downloadClientModpack")}
-            </button>
+            </ActionButton>
           )}
           {showMrpack && (
-            <button
+            <ActionButton
               type="button"
               className="btn"
               disabled={downloadMrpackMutation.isPending}
               onClick={() => downloadMrpackMutation.mutate()}
             >
               {t("plugins.downloadMrpack")}
-            </button>
+            </ActionButton>
           )}
         </div>
       )}
 
-      {progress.active && (
-        <UploadProgress
-          loaded={progress.loaded}
-          total={progress.total}
-          percent={progress.percent}
-          elapsedMs={progress.elapsedMs}
-          onCancel={progress.cancel}
-        />
-      )}
+      <UploadProgressList />
 
       <div className="card plugins-table">
         <table className="data">
@@ -602,6 +666,7 @@ export function ServerPluginsTab({
                   <PluginRow
                     key={plugin.id}
                     plugin={plugin}
+                    jarMissing={missingJars.has(plugin.id)}
                     hasUpdate={hasUpdate}
                     updateVersion={update?.latest_version ?? null}
                     canManage={canManage}
@@ -610,6 +675,8 @@ export function ServerPluginsTab({
                     busy={busy}
                     communityId={communityId}
                     serverId={serverId}
+                    noun={noun}
+                    focusNextRef={focusNextRef}
                     onEnable={() => enableMutation.mutate(plugin)}
                     onDisable={() => disableMutation.mutate(plugin)}
                     onRemove={() => setRemoveTarget(plugin)}
@@ -684,10 +751,10 @@ export function ServerPluginsTab({
             refresh();
           }}
           onClose={() => setResolveOpen(false)}
-          // An apply that stopped partway keeps the deps it installed (#3317):
-          // refetch so they show.
+          // An apply that stopped partway keeps the deps it installed: refetch
+          // so they show.
           onError={(error) => {
-            onError(error);
+            showError(error, "browse");
             refresh();
           }}
         />
@@ -696,10 +763,9 @@ export function ServerPluginsTab({
   );
 }
 
-// ── Plugin row with inline actions + dependency expander ──────────────────
-
 function PluginRow({
   plugin,
+  jarMissing,
   hasUpdate,
   updateVersion,
   canManage,
@@ -708,6 +774,8 @@ function PluginRow({
   busy,
   communityId,
   serverId,
+  noun,
+  focusNextRef,
   onEnable,
   onDisable,
   onRemove,
@@ -715,6 +783,7 @@ function PluginRow({
   onSetSide,
 }: {
   plugin: PluginResponse;
+  jarMissing: boolean;
   hasUpdate: boolean;
   updateVersion: components["schemas"]["CatalogVersionItem"] | null;
   canManage: boolean;
@@ -723,6 +792,8 @@ function PluginRow({
   busy: boolean;
   communityId: string;
   serverId: string;
+  noun: ContentNoun;
+  focusNextRef: RefObject<HTMLElement | null>;
   onEnable: () => void;
   onDisable: () => void;
   onRemove: () => void;
@@ -730,12 +801,54 @@ function PluginRow({
   onSetSide: (side: string) => void;
 }) {
   const [depsOpen, setDepsOpen] = useState(false);
+  // The side picked and not applied yet. An arrow key on the closed select
+  // changes its value at every press, so a change alone sends nothing.
+  const [sideChoice, setSideChoice] = useState<string | null>(null);
+  const side = sideChoice ?? plugin.side;
+  const sideRef = useRef<HTMLSelectElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new saved side, applied here or elsewhere, ends the choice.
+  useEffect(() => {
+    setSideChoice(null);
+  }, [plugin.side]);
+  const rowRef = useRef<HTMLTableRowElement>(null);
+
+  // A removed row that holds the focus, as after its own Remove, names where it
+  // goes: the next row's Remove, else the one before, else the toolbar. A layout
+  // effect's cleanup runs while the row is still in the document.
+  useLayoutEffect(() => {
+    const row = rowRef.current;
+    return () => {
+      if (!row?.contains(document.activeElement)) {
+        return;
+      }
+      const rows = [...(row.parentElement?.children ?? [])];
+      const removeIn = (candidates: Element[]) =>
+        candidates
+          .map((tr) =>
+            tr.querySelector<HTMLElement>(".row-actions .btn.danger"),
+          )
+          .find((button) => button !== null);
+      const at = rows.indexOf(row);
+      focusNextRef.current =
+        removeIn(rows.slice(at + 1)) ??
+        removeIn(rows.slice(0, at).reverse()) ??
+        row
+          .closest("section")
+          ?.querySelector<HTMLElement>(".plugins-toolbar button") ??
+        null;
+    };
+  }, [focusNextRef]);
 
   return (
     <>
-      <tr>
+      <tr ref={rowRef}>
         <td>
           <strong>{plugin.display_name}</strong>
+          {jarMissing && (
+            <span className="pill crashed plugins-update-badge">
+              {t("plugins.jarMissing")}
+            </span>
+          )}
           {hasUpdate && updateVersion !== null && (
             <span className="pill plugins-update-badge">
               {t("plugins.updateAvailable")}
@@ -750,17 +863,34 @@ function PluginRow({
         {showSide && (
           <td>
             {canManage ? (
-              <select
-                className="plugins-side-select"
-                aria-label={t("plugins.side.label")}
-                value={plugin.side}
-                disabled={busy || !serverAtRest}
-                onChange={(e) => onSetSide(e.target.value)}
-              >
-                <option value="both">{t("plugins.side.both")}</option>
-                <option value="server">{t("plugins.side.server")}</option>
-                <option value="client">{t("plugins.side.client")}</option>
-              </select>
+              <div className="plugins-side">
+                <ActionSelect
+                  ref={sideRef}
+                  className="plugins-side-select"
+                  aria-label={t("plugins.side.label")}
+                  value={side}
+                  disabled={busy || !serverAtRest}
+                  onChange={(e) => setSideChoice(e.target.value)}
+                >
+                  <option value="both">{t("plugins.side.both")}</option>
+                  <option value="server">{t("plugins.side.server")}</option>
+                  <option value="client">{t("plugins.side.client")}</option>
+                </ActionSelect>
+                {side !== plugin.side && (
+                  <ActionButton
+                    type="button"
+                    className="btn sm primary"
+                    disabled={busy || !serverAtRest}
+                    onClick={() => {
+                      // This button goes once the side is saved.
+                      sideRef.current?.focus();
+                      onSetSide(side);
+                    }}
+                  >
+                    {t("plugins.side.apply")}
+                  </ActionButton>
+                )}
+              </div>
             ) : (
               <span className="badge">{sideLabel(plugin.side)}</span>
             )}
@@ -778,42 +908,42 @@ function PluginRow({
         </td>
         {canManage && (
           <td className="row-actions">
-            <button
+            <ActionButton
               type="button"
               className="btn sm"
               disabled={busy || !serverAtRest}
               onClick={plugin.enabled ? onDisable : onEnable}
             >
               {plugin.enabled ? t("plugins.disable") : t("plugins.enable")}
-            </button>
+            </ActionButton>
             {/* The Update button only renders when an update is available. Render
                 an inert, hidden placeholder of the same width otherwise so the
-                following actions stay column-aligned across rows (#1320). */}
+                following actions stay column-aligned across rows. */}
             {hasUpdate && updateVersion !== null ? (
-              <button
+              <ActionButton
                 type="button"
                 className="btn sm"
                 disabled={busy || !serverAtRest}
                 onClick={() => onUpdate(updateVersion.version_id)}
               >
                 {t("plugins.update")}
-              </button>
+              </ActionButton>
             ) : (
               <span className="btn sm row-actions-spacer" aria-hidden>
                 {t("plugins.update")}
               </span>
             )}
-            <button
+            <ActionButton
               type="button"
               className="btn sm danger"
               disabled={busy || !serverAtRest}
               onClick={onRemove}
             >
               {t("plugins.remove")}
-            </button>
+            </ActionButton>
             {/* The Dependencies button only applies to Modrinth plugins. Render
                 an inert, hidden placeholder of the same width otherwise so the
-                Disable/Remove buttons stay column-aligned across rows (#1320). */}
+                Disable/Remove buttons stay column-aligned across rows. */}
             {plugin.source === "modrinth" ? (
               <button
                 type="button"
@@ -837,6 +967,7 @@ function PluginRow({
               communityId={communityId}
               serverId={serverId}
               pluginId={plugin.id}
+              noun={noun}
             />
           </td>
         </tr>
@@ -845,16 +976,16 @@ function PluginRow({
   );
 }
 
-// ── Dependencies view ─────────────────────────────────────────────────────
-
 function DependenciesView({
   communityId,
   serverId,
   pluginId,
+  noun,
 }: {
   communityId: string;
   serverId: string;
   pluginId: string;
+  noun: ContentNoun;
 }) {
   const query = useQuery({
     queryKey: ["plugins", communityId, serverId, pluginId, "dependencies"],
@@ -874,43 +1005,80 @@ function DependenciesView({
 
   const queryState = classifyQueryResult(query);
 
-  if (queryState.kind === "pending") {
-    return <p className="sub">{t("plugins.dependencies.loading")}</p>;
-  }
   // Error only when there is nothing to show (initial load failed). A failed
   // background refetch retains `data`, so the cached list keeps rendering
-  // through transient API blips (#1805).
+  // through transient API blips.
   if (queryState.kind === "error") {
-    return <p className="field-error">{t("plugins.error.generic")}</p>;
+    return (
+      <p className="field-error" role="alert">
+        {readErrorText(query.error, noun, "catalog")}
+      </p>
+    );
   }
-  const deps = queryState.data.dependencies;
-  if (deps.length === 0) {
-    return <p className="sub">{t("plugins.dependencies.empty")}</p>;
-  }
+  const deps =
+    queryState.kind === "data" ? queryState.data.dependencies : undefined;
   return (
-    <ul className="plugins-deps">
-      {deps.map((dep) => (
-        <li key={dep.project_id}>
-          <strong>
-            {dep.project_title ?? dep.project_slug ?? dep.project_id}
-          </strong>{" "}
-          <span className="badge">
-            {dep.dependency_type === "required"
-              ? t("plugins.dependencies.required")
-              : t("plugins.dependencies.optional")}
-          </span>{" "}
-          <span className={`pill ${dep.installed ? "running" : "crashed"}`}>
-            {dep.installed
-              ? t("plugins.dependencies.installed")
-              : t("plugins.dependencies.missing")}
-          </span>
-        </li>
-      ))}
-    </ul>
+    <>
+      <QueryStatus hidden={deps !== undefined && deps.length > 0}>
+        {deps === undefined
+          ? t("plugins.dependencies.loading")
+          : deps.length === 0
+            ? t("plugins.dependencies.empty")
+            : t("plugins.dependencies.count", { count: deps.length })}
+      </QueryStatus>
+      {deps !== undefined && deps.length > 0 && (
+        <ul className="plugins-deps">
+          {deps.map((dep) => (
+            <li key={dep.project_id}>
+              <strong>
+                {dep.project_title ?? dep.project_slug ?? dep.project_id}
+              </strong>{" "}
+              <span className="badge">
+                {dep.dependency_type === "required"
+                  ? t("plugins.dependencies.required")
+                  : dep.dependency_type === "incompatible"
+                    ? t("plugins.dependencies.incompatible")
+                    : dep.dependency_type === "embedded"
+                      ? t("plugins.dependencies.embedded")
+                      : t("plugins.dependencies.optional")}
+              </span>{" "}
+              {dep.dependency_type !== "embedded" && (
+                <DependencyPresence
+                  installed={dep.installed}
+                  incompatible={dep.dependency_type === "incompatible"}
+                />
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
   );
 }
 
-// ── Dependency / compatibility validation checklist (issue #1307) ─────────
+// An incompatible project is a problem when it is there, any other when it is not.
+function DependencyPresence({
+  installed,
+  incompatible,
+}: {
+  installed: boolean;
+  incompatible: boolean;
+}) {
+  if (installed) {
+    return (
+      <span className={`pill ${incompatible ? "crashed" : "running"}`}>
+        {t("plugins.dependencies.installed")}
+      </span>
+    );
+  }
+  return incompatible ? (
+    <span className="pill stopped">
+      {t("plugins.dependencies.notInstalled")}
+    </span>
+  ) : (
+    <span className="pill crashed">{t("plugins.dependencies.missing")}</span>
+  );
+}
 
 function PluginValidationChecklist({
   validation,
@@ -972,9 +1140,13 @@ function PluginValidationChecklist({
               key={`version-${finding.mod_id}-${finding.depends_on}`}
               className="field-error"
             >
-              {t("plugins.validation.versionUnsatisfied")
+              {t(
+                finding.exclusive_ranges
+                  ? "plugins.validation.exclusiveRanges"
+                  : "plugins.validation.versionUnsatisfied",
+              )
                 .replace("{mod}", () => nameOf(finding.mod_id))
-                .replace("{dependency}", () => finding.depends_on)
+                .replaceAll("{dependency}", () => finding.depends_on)
                 .replace("{range}", () => formatRange(finding.version_range))
                 .replace(" ()", "")
                 .replace("（）", "")
@@ -1007,12 +1179,10 @@ function PluginValidationChecklist({
   );
 }
 
-// ── Dependency auto-resolution modal (issue #1309) ────────────────────────
-
 /**
  * A plan row's dependency label. A manifest and a catalog dependency can share
- * an id (#5019): where the plan holds both, each row for that id, in whichever
- * section, says which kind it is.
+ * an id: where the plan holds both, each row for that id, in whichever section,
+ * says which kind it is.
  */
 function dependencyLabel(
   sharedIds: Set<string>,
@@ -1063,8 +1233,14 @@ function PluginResolveModal({
     onError,
   });
 
-  // Compute the plan once when the modal opens.
   const runPlan = planMutation.mutate;
+  // Retry goes as soon as it is pressed. What shows the plan takes the focus
+  // from it, and stays.
+  const planRef = useRef<HTMLFieldSetElement>(null);
+  const retryPlan = () => {
+    planRef.current?.focus();
+    runPlan();
+  };
   useEffect(() => {
     runPlan();
   }, [runPlan]);
@@ -1090,7 +1266,7 @@ function PluginResolveModal({
 
   const plan = planMutation.data;
   const entries = plan?.entries ?? [];
-  // The ids the plan holds both a manifest and a catalog entry for (#5019).
+  // The ids the plan holds both a manifest and a catalog entry for.
   const catalogIds = new Set(
     entries.filter((e) => e.kind === "catalog").map((e) => e.dep_identifier),
   );
@@ -1102,8 +1278,8 @@ function PluginResolveModal({
   const imports = entries.filter(
     (e) => e.status === "needs_import" && !e.blocked && e.will_import !== null,
   );
-  // An entry blocked only because blocked imports require it (#1304) shows in
-  // no list: only a conflict of its own lists a blocked entry (#5028).
+  // An entry blocked only because blocked imports require it shows in no list:
+  // only a conflict of its own lists a blocked entry.
   const satisfied = entries.filter(
     (e) => e.status === "already_satisfied" && !e.blocked,
   );
@@ -1111,8 +1287,8 @@ function PluginResolveModal({
   const unresolvable = entries.filter(
     (e) => e.status === "unresolvable" && !e.blocked,
   );
-  // Installed, but only on disabled plugins (issue #4744): each line names a
-  // disabled plugin to enable, once, however many deps it provides.
+  // Installed, but only on disabled plugins: each line names a disabled plugin
+  // to enable, once, however many deps it provides.
   const toEnable = [
     ...new Set(
       entries
@@ -1120,153 +1296,266 @@ function PluginResolveModal({
         .flatMap((e) => e.disabled_providers),
     ),
   ];
+  // Installed, but only for the client: likewise once each.
+  const toServerSide = [
+    ...new Set(
+      entries
+        .filter((e) => e.status === "needs_server_side" && !e.blocked)
+        .flatMap((e) => e.client_providers),
+    ),
+  ];
+  // Installed, but left out of the client modpack: likewise once each.
+  const toClientSide = [
+    ...new Set(
+      entries
+        .filter((e) => e.status === "needs_client_side" && !e.blocked)
+        .flatMap((e) => e.server_providers),
+    ),
+  ];
+  const wrongVersion = entries.filter(
+    (e) => e.status === "needs_other_version" && !e.blocked,
+  );
   const busy = applyMutation.isPending;
+  // How many lines each section of the plan shows, for the status line.
+  const summary = (
+    [
+      ["plugins.resolve.importsHeading", imports.length],
+      ["plugins.resolve.conflictsHeading", conflicts.length],
+      ["plugins.resolve.unresolvableHeading", unresolvable.length],
+      ["plugins.resolve.needsEnableHeading", toEnable.length],
+      ["plugins.resolve.needsServerSideHeading", toServerSide.length],
+      ["plugins.resolve.needsClientSideHeading", toClientSide.length],
+      ["plugins.resolve.needsOtherVersionHeading", wrongVersion.length],
+    ] as const
+  ).filter(([, count]) => count > 0);
 
   return (
     <Modal open={true} title={t("plugins.resolve.title")} onClose={onClose}>
-      {planMutation.isPending ? (
-        <p className="sub">{t("plugins.resolve.loading")}</p>
-      ) : (
-        <div className="plugins-resolve">
-          {/* A plan request that failed left no plan (#4780): say so, and keep
-              the all-clear for a plan that found nothing to do. */}
-          {planMutation.isError && (
-            <p className="field-error">{t("plugins.error.generic")}</p>
-          )}
-
-          {plan !== undefined &&
-            imports.length === 0 &&
-            conflicts.length === 0 &&
-            unresolvable.length === 0 &&
-            toEnable.length === 0 && (
-              <p className="field-hint">{t("plugins.resolve.nothing")}</p>
+      <fieldset
+        ref={planRef}
+        aria-label={t("plugins.resolve.plan")}
+        tabIndex={-1}
+        className="focus-group plugins-resolve-plan"
+      >
+        {/* A failed plan is announced by its toast. */}
+        {!planMutation.isError && (
+          <QueryStatus hidden={plan !== undefined && summary.length > 0}>
+            {plan === undefined
+              ? t("plugins.resolve.loading")
+              : summary.length === 0
+                ? t("plugins.resolve.nothing")
+                : summary
+                    .map(([heading, count]) => `${t(heading)}: ${count}`)
+                    .join(", ")}
+          </QueryStatus>
+        )}
+        {!planMutation.isPending && (
+          <div className="plugins-resolve">
+            {/* A plan request that failed left no plan: say so, and keep the
+              all-clear for a plan that found nothing to do. */}
+            {planMutation.isError && (
+              <p className="field-error">
+                {readErrorText(planMutation.error, noun, "browse")}
+              </p>
             )}
 
-          {imports.length > 0 && (
-            <section>
-              <h4>{t("plugins.resolve.importsHeading")}</h4>
-              <ul>
-                {imports.map((e) => (
-                  <li key={`import-${e.kind}-${e.dep_identifier}`}>
-                    {t("plugins.resolve.importItem")
-                      .replace("{dependency}", () =>
-                        dependencyLabel(sharedIds, e, e.dep_identifier),
-                      )
-                      .replace("{project}", () => e.will_import?.slug ?? "")
-                      .replace(
-                        "{version}",
-                        () => e.will_import?.version_number ?? "",
-                      )}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
+            {imports.length > 0 && (
+              <section>
+                <h4>{t("plugins.resolve.importsHeading")}</h4>
+                <ul>
+                  {imports.map((e) => (
+                    <li key={`import-${e.kind}-${e.dep_identifier}`}>
+                      {t("plugins.resolve.importItem")
+                        .replace("{dependency}", () =>
+                          dependencyLabel(sharedIds, e, e.dep_identifier),
+                        )
+                        .replace("{project}", () => e.will_import?.slug ?? "")
+                        .replace(
+                          "{version}",
+                          () => e.will_import?.version_number ?? "",
+                        )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
 
-          {conflicts.length > 0 && (
-            <section>
-              <h4>{t("plugins.resolve.conflictsHeading")}</h4>
-              <ul>
-                {conflicts.map((e) => (
-                  <li
-                    key={`conflict-${e.kind}-${e.dep_identifier}`}
-                    className="field-error"
-                  >
-                    {applyNoun(t("plugins.resolve.conflictItem"), noun).replace(
-                      "{dependency}",
-                      () =>
+            {conflicts.length > 0 && (
+              <section>
+                <h4>{t("plugins.resolve.conflictsHeading")}</h4>
+                <ul>
+                  {conflicts.map((e) => (
+                    <li
+                      key={`conflict-${e.kind}-${e.dep_identifier}`}
+                      className="field-error"
+                    >
+                      {applyNoun(
+                        t("plugins.resolve.conflictItem"),
+                        noun,
+                      ).replace("{dependency}", () =>
                         dependencyLabel(
                           sharedIds,
                           e,
                           e.will_import?.slug ?? e.dep_identifier,
                         ),
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-
-          {unresolvable.length > 0 && (
-            <section>
-              <h4>{t("plugins.resolve.unresolvableHeading")}</h4>
-              <ul>
-                {unresolvable.map((e) => (
-                  <li
-                    key={`unresolvable-${e.kind}-${e.dep_identifier}`}
-                    className="field-hint warn"
-                  >
-                    {t("plugins.resolve.unresolvableItem").replace(
-                      "{dependency}",
-                      () => dependencyLabel(sharedIds, e, e.dep_identifier),
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-
-          {toEnable.length > 0 && (
-            <section>
-              <h4>{t("plugins.resolve.needsEnableHeading")}</h4>
-              <ul>
-                {toEnable.map((label) => (
-                  <li key={`enable-${label}`} className="field-hint warn">
-                    {t("plugins.resolve.needsEnableItem").replace(
-                      "{plugin}",
-                      () => label,
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-
-          {satisfied.length > 0 && (
-            <section>
-              <h4>{t("plugins.resolve.satisfiedHeading")}</h4>
-              <ul>
-                {satisfied.map((e) => (
-                  <li
-                    key={`satisfied-${e.kind}-${e.dep_identifier}`}
-                    className="sub"
-                  >
-                    {t("plugins.resolve.satisfiedItem").replace(
-                      "{dependency}",
-                      () =>
-                        dependencyLabel(sharedIds, e, nameOf(e.dep_identifier)),
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-
-          <div className="plugins-resolve-actions">
-            <button type="button" className="btn" onClick={onClose}>
-              {t("plugins.resolve.cancel")}
-            </button>
-            {planMutation.isError && (
-              <button type="button" className="btn" onClick={() => runPlan()}>
-                {t("plugins.resolve.retry")}
-              </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
             )}
-            <button
-              type="button"
-              className="btn primary"
-              disabled={busy || !serverAtRest || imports.length === 0}
-              onClick={() => applyMutation.mutate()}
-            >
-              {t("plugins.resolve.apply")}
-            </button>
+
+            {unresolvable.length > 0 && (
+              <section>
+                <h4>{t("plugins.resolve.unresolvableHeading")}</h4>
+                <ul>
+                  {unresolvable.map((e) => (
+                    <li
+                      key={`unresolvable-${e.kind}-${e.dep_identifier}`}
+                      className="field-hint warn"
+                    >
+                      {t(
+                        e.required_range === ""
+                          ? "plugins.resolve.unresolvableItem"
+                          : e.exclusive_ranges
+                            ? "plugins.resolve.exclusiveRangesItem"
+                            : "plugins.resolve.unresolvableRangeItem",
+                      )
+                        .replace("{dependency}", () =>
+                          dependencyLabel(sharedIds, e, e.dep_identifier),
+                        )
+                        .replace("{range}", () => e.required_range)}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {toEnable.length > 0 && (
+              <section>
+                <h4>{t("plugins.resolve.needsEnableHeading")}</h4>
+                <ul>
+                  {toEnable.map((label) => (
+                    <li key={`enable-${label}`} className="field-hint warn">
+                      {t("plugins.resolve.needsEnableItem").replace(
+                        "{plugin}",
+                        () => label,
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {toServerSide.length > 0 && (
+              <section>
+                <h4>{t("plugins.resolve.needsServerSideHeading")}</h4>
+                <ul>
+                  {toServerSide.map((label) => (
+                    <li
+                      key={`server-side-${label}`}
+                      className="field-hint warn"
+                    >
+                      {t("plugins.resolve.needsServerSideItem").replace(
+                        "{plugin}",
+                        () => label,
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {toClientSide.length > 0 && (
+              <section>
+                <h4>{t("plugins.resolve.needsClientSideHeading")}</h4>
+                <ul>
+                  {toClientSide.map((label) => (
+                    <li
+                      key={`client-side-${label}`}
+                      className="field-hint warn"
+                    >
+                      {t("plugins.resolve.needsServerSideItem").replace(
+                        "{plugin}",
+                        () => label,
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {wrongVersion.length > 0 && (
+              <section>
+                <h4>{t("plugins.resolve.needsOtherVersionHeading")}</h4>
+                <ul>
+                  {wrongVersion.map((e) => (
+                    <li
+                      key={`version-${e.kind}-${e.dep_identifier}`}
+                      className="field-hint warn"
+                    >
+                      {t("plugins.resolve.needsOtherVersionItem")
+                        .replace("{plugin}", () =>
+                          e.out_of_range_providers.join(", "),
+                        )
+                        .replace("{dependency}", () =>
+                          dependencyLabel(sharedIds, e, e.dep_identifier),
+                        )
+                        .replace("{range}", () => e.required_range)}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {satisfied.length > 0 && (
+              <section>
+                <h4>{t("plugins.resolve.satisfiedHeading")}</h4>
+                <ul>
+                  {satisfied.map((e) => (
+                    <li
+                      key={`satisfied-${e.kind}-${e.dep_identifier}`}
+                      className="sub"
+                    >
+                      {t("plugins.resolve.satisfiedItem").replace(
+                        "{dependency}",
+                        () =>
+                          dependencyLabel(
+                            sharedIds,
+                            e,
+                            nameOf(e.dep_identifier),
+                          ),
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            <div className="plugins-resolve-actions">
+              <button type="button" className="btn" onClick={onClose}>
+                {t("plugins.resolve.cancel")}
+              </button>
+              {planMutation.isError && (
+                <button type="button" className="btn" onClick={retryPlan}>
+                  {t("plugins.resolve.retry")}
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn primary"
+                disabled={busy || !serverAtRest || imports.length === 0}
+                onClick={() => applyMutation.mutate()}
+              >
+                {t("plugins.resolve.apply")}
+              </button>
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </fieldset>
     </Modal>
   );
 }
-
-// ── Modrinth catalog browser modal ────────────────────────────────────────
 
 function ModrinthBrowser({
   communityId,
@@ -1295,7 +1584,6 @@ function ModrinthBrowser({
   const [query, setQuery] = useState("");
   const [selectedProject, setSelectedProject] = useState<string | null>(null);
 
-  // Debounce: only search after user stops typing for 400ms.
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const handleSearchChange = (value: string) => {
     setSearchInput(value);
@@ -1377,52 +1665,60 @@ function SearchResults({
 
   const searchState = classifyQueryResult(searchQuery);
 
-  if (searchState.kind === "pending") {
-    return <p className="sub">{applyNoun(t("plugins.loading"), noun)}</p>;
-  }
   // Error only when there is nothing to show (initial load failed). A failed
   // background refetch retains `data`, so the cached list keeps rendering
-  // through transient API blips (#1805).
+  // through transient API blips.
   if (searchState.kind === "error") {
-    return <p className="field-error">{t("plugins.error.generic")}</p>;
+    return (
+      <p className="field-error" role="alert">
+        {readErrorText(searchQuery.error, noun, "browse")}
+      </p>
+    );
   }
-  const hits = searchState.data.hits;
-  if (hits.length === 0) {
-    return <p className="sub">{t("plugins.search.empty")}</p>;
-  }
+  const hits = searchState.kind === "data" ? searchState.data.hits : undefined;
   return (
-    <div className="plugins-search-results">
-      {hits.map((hit: CatalogSearchResultResponse) => (
-        <button
-          key={hit.project_id}
-          type="button"
-          className="plugins-search-hit"
-          onClick={() => onSelect(hit.project_id)}
-        >
-          {hit.icon_url !== null && (
-            <img
-              src={hit.icon_url}
-              alt=""
-              className="plugins-search-icon"
-              width={40}
-              height={40}
-            />
-          )}
-          <div className="plugins-search-hit-info">
-            <strong>{hit.title}</strong>
-            <span className="sub">
-              {t("plugins.search.by")} {hit.author} ·{" "}
-              {hit.downloads.toLocaleString()} {t("plugins.search.downloads")}
-            </span>
-            <span className="sub">{hit.description}</span>
-          </div>
-        </button>
-      ))}
-    </div>
+    <>
+      <QueryStatus of={query} hidden={hits !== undefined && hits.length > 0}>
+        {hits === undefined
+          ? applyNoun(t("plugins.loading"), noun)
+          : hits.length === 0
+            ? t("plugins.search.empty")
+            : t("plugins.search.count", { count: hits.length })}
+      </QueryStatus>
+      {hits !== undefined && hits.length > 0 && (
+        <div className="plugins-search-results">
+          {hits.map((hit: CatalogSearchResultResponse) => (
+            <button
+              key={hit.project_id}
+              type="button"
+              className="plugins-search-hit"
+              onClick={() => onSelect(hit.project_id)}
+            >
+              {hit.icon_url !== null && (
+                <img
+                  src={hit.icon_url}
+                  alt=""
+                  className="plugins-search-icon"
+                  width={40}
+                  height={40}
+                />
+              )}
+              <div className="plugins-search-hit-info">
+                <strong>{hit.title}</strong>
+                <span className="sub">
+                  {t("plugins.search.by")} {hit.author} ·{" "}
+                  {hit.downloads.toLocaleString()}{" "}
+                  {t("plugins.search.downloads")}
+                </span>
+                <span className="sub">{hit.description}</span>
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+    </>
   );
 }
-
-// ── Project detail + version picker ───────────────────────────────────────
 
 function ProjectDetailModal({
   communityId,
@@ -1494,7 +1790,6 @@ function ProjectDetailModal({
     },
   });
 
-  // Determine whether this project is already installed and which version.
   const projectId = detailQuery.data?.project.project_id ?? null;
   const installedPlugin =
     projectId !== null
@@ -1513,11 +1808,19 @@ function ProjectDetailModal({
         </button>
       }
     >
-      {detailQuery.isPending && (
-        <p className="sub">{applyNoun(t("plugins.loading"), noun)}</p>
+      {(detailQuery.isPending || detailQuery.data !== undefined) && (
+        <QueryStatus hidden={detailQuery.data !== undefined}>
+          {detailQuery.data === undefined
+            ? applyNoun(t("plugins.loading"), noun)
+            : t("plugins.search.versionCount", {
+                count: detailQuery.data.versions.length,
+              })}
+        </QueryStatus>
       )}
       {detailQuery.isError && (
-        <p className="field-error">{t("plugins.error.generic")}</p>
+        <p className="field-error" role="alert">
+          {readErrorText(detailQuery.error, noun, "browse")}
+        </p>
       )}
       {detailQuery.data !== undefined && (
         <>
@@ -1551,7 +1854,7 @@ function ProjectDetailModal({
                         }
                         // The catalog install refuses a second version of an
                         // installed project, so the row's update moves it to
-                        // this one (#4783).
+                        // this one.
                         onClick={() =>
                           installedPlugin !== undefined
                             ? onUpdate(installedPlugin, version.version_id)

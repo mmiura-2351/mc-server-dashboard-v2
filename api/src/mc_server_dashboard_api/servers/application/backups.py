@@ -64,16 +64,14 @@ import logging
 import tarfile
 import uuid
 from collections.abc import (
-    AsyncGenerator,
     AsyncIterator,
     Awaitable,
     Callable,
     Mapping,
 )
-from contextlib import aclosing
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
-from typing import IO, BinaryIO, cast
+from typing import IO, BinaryIO
 
 from mc_server_dashboard_api.archive_member import (
     MAX_SERVER_PROPERTIES_BYTES,
@@ -106,12 +104,19 @@ from mc_server_dashboard_api.servers.application.files import (
     _refuse_dir_at_root_properties,
     _refuse_reserved_root_name,
 )
+from mc_server_dashboard_api.servers.application.manage_server import (
+    config_after_restore,
+)
 from mc_server_dashboard_api.servers.application.platform_properties import (
     assigned_resource_pack,
     read_properties,
 )
 from mc_server_dashboard_api.servers.application.plugin_cache import (
+    holds_blob,
     ingest_into_cache,
+)
+from mc_server_dashboard_api.servers.application.plugin_facts import (
+    PluginFactsRefresh,
 )
 from mc_server_dashboard_api.servers.application.plugin_manifest import (
     parse_manifest_at_ingest,
@@ -119,6 +124,7 @@ from mc_server_dashboard_api.servers.application.plugin_manifest import (
 from mc_server_dashboard_api.servers.application.plugins import (
     allocate_bedrock_port_if_geyser,
     release_bedrock_port_if_no_geyser,
+    settle_owed_changes,
 )
 from mc_server_dashboard_api.servers.application.snapshot_scheduler import (
     SnapshotServer,
@@ -159,7 +165,6 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidFilePathError,
     InvalidRetentionPolicyError,
     LifecycleLockLostError,
-    PluginCacheBlobNotFoundError,
     PluginCacheStorageUnavailableError,
     PluginReconcileIncompleteError,
     RestoredPropertiesTooLargeError,
@@ -632,11 +637,12 @@ class RestoreBackup:
     pack it no longer has assigned. The restore therefore re-applies the DB's values
     itself (:func:`apply_platform_properties`) before anything hydrates the restored
     copy; a backup that carries no ``server.properties`` at all gets one holding just
-    those keys, rather than leaving the worker to fall back to 25565.
+    those keys, rather than leaving the worker to fall back to 25565. The overrides the
+    row stores follow the restored file (:meth:`_follow_properties`).
 
     The republished ``ops.json`` / ``whitelist.json`` are the backup's too, and a launch
     since the last group change may have cleared the mark that change left. The restore
-    does not rewrite them. As its first step after the publish, it records the
+    does not rewrite them. Right before the publish, it records the
     group-sync mark (:meth:`GroupRepository.mark_sync_pending`) for each kind that has a
     group attached at that moment, so the next start regenerates the file from the
     current union. A kind with no group attached gets no mark.
@@ -647,6 +653,13 @@ class RestoreBackup:
     reconciled rows: allocated for a Geyser, freed when none is left. The reconciliation
     and the properties re-apply both need ``file_store``; without one (``None``) both
     are skipped.
+
+    The two are owed from the publish on, and a process killed there runs neither. So
+    the marks above commit with the server's ``restore_incomplete``, which the last
+    step clears. A server left with it gets the steps from :meth:`finish`, at the next
+    start of the API (:class:`FinishInterruptedRestores`) or, before that, of the
+    server. The quarantine of a forced corrupt backup is not among them: the backup
+    reads as before until a check or an unforced restore finds it corrupt again.
 
     The post-publication steps run for EVERY restore that published, a forced corrupt
     one included: a corrupt world region says nothing about the jars beside it. A
@@ -678,6 +691,9 @@ class RestoreBackup:
     # Fills in ``rcon.password`` when the restored file has none; a non-empty one in the
     # backup is preserved. Injected so tests are deterministic.
     token_generator: Callable[[], str] = field(default=new_rcon_password)
+    # Reads the rows whose manifest facts an older parser wrote again: the restored
+    # files can hold a jar the last pass did not find.
+    facts: PluginFactsRefresh | None = None
 
     async def __call__(
         self,
@@ -715,17 +731,25 @@ class RestoreBackup:
                 if not server.is_quiescent():
                     raise server.not_quiescent_error(ServerNotStoppedError)
                 keys = await self._platform_keys(server_id)
+
+                async def before_publish() -> None:
+                    await self._owe_steps(server_id)
+                    await lock.ensure_held()
+
                 try:
                     # The store confirms the lock under its own per-server lock, after
                     # the slow staging and right before it publishes: a check here would
-                    # leave the whole staging unguarded. Before that it hands over the
+                    # leave the whole staging unguarded. What the restore owes from the
+                    # publish on is recorded there too, so a restore refused earlier
+                    # records nothing; one that fails between the two leaves steps that
+                    # are harmless over the prior set. Before that it hands over the
                     # staged server.properties, which the keys must not take past 4 MiB.
                     corrupt_count = await self.backup_store.restore(
                         community_id=community_id,
                         server_id=server_id,
                         storage_ref=storage_ref,
                         force=force,
-                        fence=lock.ensure_held,
+                        fence=before_publish,
                         check_properties=(
                             None
                             if keys is None
@@ -847,6 +871,66 @@ class RestoreBackup:
         corrupt_count: int,
         keys: _PlatformKeys | None,
     ) -> None:
+        if corrupt_count > 0:
+            # Forced restore of a known-corrupt backup: it published, but the
+            # backup IS corrupt, so quarantine it; the edge audits the forced
+            # corrupt restore. Quarantine BEFORE the properties re-apply, so a
+            # failure there cannot leave a known-corrupt backup unmarked.
+            await self._mark_health(lock, backup_id, BackupHealth.QUARANTINED)
+        await self._run_steps(
+            lock,
+            community_id=community_id,
+            server_id=server_id,
+            server=server,
+            keys=keys,
+        )
+
+    async def finish(self, community_id: CommunityId, server_id: ServerId) -> None:
+        """Run the steps a killed process left on the server, if it left any.
+
+        Those are a restore's, or else those of the plugin changes that still owe their
+        file (:func:`~.plugins.settle_owed_changes`), which a restore's steps end too.
+        Nothing for a server that is not quiescent. A step that fails raises, and what
+        is owed stays so.
+        """
+
+        async with self.lifecycle_lock.hold(server_id) as lock:
+            async with self.uow:
+                server = await _load(self.uow, community_id, server_id)
+            if not server.is_quiescent():
+                return
+            if not server.restore_incomplete:
+                await self._settle_plugins(lock, community_id, server)
+                return
+            await self._run_steps(
+                lock,
+                community_id=community_id,
+                server_id=server_id,
+                server=server,
+                keys=await self._platform_keys(server_id),
+            )
+        _LOG.info(
+            "finished the steps an interrupted backup restore had left",
+            extra={"server_id": str(server_id.value)},
+        )
+
+    async def _settle_plugins(
+        self, lock: HeldLifecycleLock, community_id: CommunityId, server: Server
+    ) -> None:
+        if self.file_store is None:
+            return
+        clock = self.clock
+        async with self.uow:
+            await settle_owed_changes(
+                lock,
+                uow=self.uow,
+                file_store=self.file_store,
+                now=clock.now() if clock else dt.datetime.now(dt.timezone.utc),
+                community_id=community_id,
+                server=server,
+            )
+
+    async def _owe_steps(self, server_id: ServerId) -> None:
         # The restored player files are the backup's, and a launch since may have
         # cleared the mark a later group change left. Owe every file a group manages to
         # the next start, which regenerates it from the current union; a kind no group
@@ -857,23 +941,32 @@ class RestoreBackup:
             for kind in GroupKind:
                 if kind in managed:
                     await self.uow.groups.mark_sync_pending([server_id], kind)
-            if managed:
-                await self.uow.commit()
-        if corrupt_count > 0:
-            # Forced restore of a known-corrupt backup: it published, but the
-            # backup IS corrupt, so quarantine it; the edge audits the forced
-            # corrupt restore. Quarantine BEFORE the properties re-apply, so a
-            # failure there cannot leave a known-corrupt backup unmarked.
-            await self._mark_health(lock, backup_id, BackupHealth.QUARANTINED)
+            await self.uow.servers.set_restore_incomplete(server_id, True)
+            await self.uow.commit()
+
+    async def _run_steps(
+        self,
+        lock: HeldLifecycleLock,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        server: Server,
+        keys: _PlatformKeys | None,
+    ) -> None:
         # The properties re-apply is an in-place working-set write that relies on the
         # lock. The plugin reconcile, which rewrites rows from that working set, checks
         # again before its commit.
         await lock.ensure_held()
-        await self._reapply_platform_properties(
+        properties = await self._reapply_platform_properties(
             community_id=community_id, server_id=server_id, server=server, keys=keys
         )
-        # Reconcile plugin rows against the restored filesystem.
+        if properties is not None:
+            # The plugin reconcile below can write the whole row back.
+            server = await self._follow_properties(lock, server, properties)
+        # Reconcile plugin rows against the restored filesystem. A plugin change that a
+        # killed process left is ended first, by what the restored files hold.
         if self.file_store is not None:
+            await self._settle_plugins(lock, community_id, server)
             await _reconcile_plugins(
                 lock,
                 uow=self.uow,
@@ -885,6 +978,12 @@ class RestoreBackup:
                 server_id=server_id,
                 server=server,
             )
+        await lock.ensure_held()
+        async with self.uow:
+            await self.uow.servers.set_restore_incomplete(server_id, False)
+            await self.uow.commit()
+        if self.facts is not None:
+            self.facts.start(server_id)
 
     async def _mark_health(
         self, lock: HeldLifecycleLock, backup_id: BackupId, health: BackupHealth
@@ -920,8 +1019,9 @@ class RestoreBackup:
         server_id: ServerId,
         server: Server,
         keys: _PlatformKeys | None,
-    ) -> None:
-        """Rewrite the restored ``server.properties`` platform keys.
+    ) -> bytes | None:
+        """Rewrite the restored ``server.properties`` platform keys, and return the
+        file as written, ``None`` with no ``file_store``.
 
         The restore republished the backup's copy of the file verbatim, so every
         platform-managed key currently holds the value it had when the backup was taken.
@@ -940,7 +1040,7 @@ class RestoreBackup:
         """
 
         if self.file_store is None or keys is None:
-            return
+            return None
         try:
             current = await read_properties(
                 self.file_store, community_id=community_id, server_id=server_id
@@ -948,18 +1048,19 @@ class RestoreBackup:
         except Exception as exc:
             raise WorkingSetSeedFailedError(str(server_id.value)) from exc
         try:
+            content = apply_platform_properties(
+                current if current is not None else b"",
+                game_port=server.game_port,
+                rcon_password=keys.rcon_password,
+                resource_pack=keys.resource_pack,
+            )
             # server.properties: a fixed root name the member-name rule admits, so this
             # write does not ask it.
             await self.file_store.write_file(
                 community_id=community_id,
                 server_id=server_id,
                 rel_path=_PROPERTIES_REL_PATH,
-                content=apply_platform_properties(
-                    current if current is not None else b"",
-                    game_port=server.game_port,
-                    rcon_password=keys.rcon_password,
-                    resource_pack=keys.resource_pack,
-                ),
+                content=content,
             )
         except Exception as exc:
             _LOG.warning(
@@ -968,6 +1069,69 @@ class RestoreBackup:
                 extra={"server_id": str(server_id.value)},
             )
             raise WorkingSetSeedFailedError(str(server_id.value)) from exc
+        return content
+
+    async def _follow_properties(
+        self, lock: HeldLifecycleLock, server: Server, properties: bytes
+    ) -> Server:
+        """Make the stored overrides say what the restored file says
+        (:func:`~.manage_server.config_after_restore`), and return the row as it is
+        then.
+
+        Else Settings would show the overrides from before the restore, and the next
+        save of one would write them all over the restored file.
+        """
+
+        async with self.uow:
+            server = await _load(self.uow, server.community_id, server.id)
+            # The file can be 4 MiB, so it is parsed on a thread.
+            config = await asyncio.to_thread(
+                config_after_restore,
+                server.config,
+                properties,
+                mc_version=server.mc_version,
+            )
+            if config != server.config:
+                server.config = config
+                if self.clock is not None:
+                    server.updated_at = self.clock.now()
+                await lock.ensure_held()
+                await self.uow.servers.update(server)
+                await self.uow.commit()
+        return server
+
+
+@dataclass(frozen=True)
+class FinishInterruptedRestores:
+    """Finish the restores and the plugin changes a killed API left
+    (:meth:`RestoreBackup.finish`).
+
+    Run once at the API's start. A server whose steps fail stays marked, and its own
+    next start runs them again.
+    """
+
+    uow: UnitOfWork
+    finish: Callable[[CommunityId, ServerId], Awaitable[None]]
+
+    async def __call__(self) -> None:
+        try:
+            async with self.uow:
+                servers = await self.uow.servers.list_all()
+                owing = await self.uow.plugins.servers_with_owed_changes()
+        except Exception:  # noqa: BLE001 - each server's start finishes its own
+            _LOG.exception("could not look up the servers with unfinished changes")
+            return
+        for server in servers:
+            if not server.restore_incomplete and server.id not in owing:
+                continue
+            try:
+                await self.finish(server.community_id, server.id)
+            except Exception:  # noqa: BLE001 - the server's next start tries again
+                _LOG.exception(
+                    "could not finish an interrupted backup restore or plugin change; "
+                    "the server's next start tries again",
+                    extra={"server_id": str(server.id.value)},
+                )
 
 
 @dataclass(frozen=True)
@@ -1234,12 +1398,15 @@ async def _reconcile_plugins(
                 )
                 plugin.mod_identifier = manifest.mod_identifier or None
                 plugin.provides = manifest.provides
+                plugin.aliases = manifest.aliases
                 plugin.provided_versions = manifest.provided_versions
                 plugin.dependencies = manifest.dependencies
                 plugin.mc_versions = manifest.mc_versions
                 plugin.side = manifest.side
+                plugin.mod_sides = manifest.mod_sides
+                plugin.manifest_parser = manifest.parser
             except Exception:  # noqa: BLE001
-                pass
+                plugin.manifest_parser = None  # the fields are the old jar's
             if was_client and plugin.side != "client":
                 # No longer client-only, the row now holds a working-set file. It names
                 # the jar as restored, and is enabled as that name says, whichever name
@@ -1293,25 +1460,22 @@ async def _reconcile_plugins(
     for jar_path in client_jars:
         try:
             await file_store.delete_file(
-                community_id=community_id, server_id=server_id, rel_path=jar_path
+                community_id=community_id,
+                server_id=server_id,
+                rel_path=jar_path,
+                keep_version=False,
             )
         except ServerFileNotFoundError:
             pass
 
 
 async def _holds_blob(cache: PluginCacheStore, sha256: str) -> bool:
-    """Whether ``cache`` holds the blob ``sha256``, read to its first chunk only.
+    """Whether ``cache`` can serve the blob ``sha256``."""
 
-    A blob the cache does not hold, or cannot serve, is not held.
-    """
-
-    blob = cast("AsyncGenerator[bytes, None]", cache.open(sha256))
     try:
-        async with aclosing(blob):
-            await anext(blob, b"")
-    except (PluginCacheBlobNotFoundError, PluginCacheStorageUnavailableError):
+        return await holds_blob(cache, sha256)
+    except PluginCacheStorageUnavailableError:
         return False
-    return True
 
 
 async def _read_listed_jar(
@@ -1428,10 +1592,13 @@ async def _ingest_ghost(
         updated_at=ts,
         mod_identifier=manifest.mod_identifier or None,
         provides=manifest.provides,
+        aliases=manifest.aliases,
         provided_versions=manifest.provided_versions,
         dependencies=manifest.dependencies,
         mc_versions=manifest.mc_versions,
         side=manifest.side,
+        mod_sides=manifest.mod_sides,
+        manifest_parser=manifest.parser,
     )
     await uow.plugins.add(plugin)
     return plugin
@@ -1554,7 +1721,6 @@ class PruneScheduledBackups:
     uow: UnitOfWork
     backup_store: BackupArchiveStore
     audit: AuditRecorder
-    clock: Clock
     lifecycle_lock: LifecycleLock = NullLifecycleLock()
 
     async def __call__(
@@ -1605,7 +1771,7 @@ class PruneScheduledBackups:
             # out of this pass's deletions; the next pass HEADs it again.
             pruned = [
                 b
-                for b in backups_to_prune(policy, scheduled, self.clock.now())
+                for b in backups_to_prune(policy, scheduled)
                 if b.size_bytes is not None
             ]
             deleted: list[Backup] = []

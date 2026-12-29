@@ -42,7 +42,7 @@ _MAX_COUNT = 100
 
 
 class PortCheckResponse(BaseModel):
-    """Availability of a single game port (issue #243)."""
+    """Availability of a single game port."""
 
     port: int
     in_range: bool
@@ -50,7 +50,7 @@ class PortCheckResponse(BaseModel):
 
 
 class AvailablePortsResponse(BaseModel):
-    """The next free in-range game ports, ascending (issue #243)."""
+    """The next free in-range game ports, ascending."""
 
     ports: list[int]
 
@@ -61,7 +61,7 @@ async def check_port(
     _user: Annotated[User, Depends(get_current_user)],
     use_case: Annotated[CheckPort, Depends(get_check_port)],
 ) -> PortCheckResponse:
-    """Report whether ``port`` is in range and currently free (issue #243)."""
+    """Report whether ``port`` is in range and currently free."""
 
     return PortCheckResponse.model_validate(await use_case(port=port))
 
@@ -72,6 +72,6 @@ async def available_ports(
     use_case: Annotated[ListAvailablePorts, Depends(get_list_available_ports)],
     count: Annotated[int, Query(ge=1, le=_MAX_COUNT)] = 1,
 ) -> AvailablePortsResponse:
-    """Return the next ``count`` free in-range ports (issue #243)."""
+    """Return the next ``count`` free in-range ports."""
 
     return AvailablePortsResponse(ports=await use_case(count=count))

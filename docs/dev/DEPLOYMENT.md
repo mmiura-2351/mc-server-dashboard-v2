@@ -585,9 +585,12 @@ than its default 24h); it is optional and complementary to the API sweep.
 
 ### Bucket lifecycle rule (AbortIncompleteMultipartUpload)
 
-Behind the API sweep, a bucket-level `AbortIncompleteMultipartUpload` lifecycle
-rule on the `mcsd` bucket is the storage-layer backstop for the residual gap
-above — the partless orphan the sweep cannot age-gate. It is
+The `mcsd` bucket also carries an `AbortIncompleteMultipartUpload` lifecycle rule.
+**Under compose the rule is stored but never executed**, so the API sweep above is
+what reclaims orphan uploads. SeaweedFS's `weed server` only stores lifecycle
+rules; `weed worker` or the shell command `s3.lifecycle.run-shard` executes them
+(read in the 4.57 source, and an upload aged 5 days stayed under the 2-day rule
+until that command ran), and compose starts neither. The rule is
 applied by a one-shot compose service, `seaweedfs-lifecycle`, that mirrors
 `migrate`: gated behind the `object` profile, it waits for the SeaweedFS S3
 gateway to be healthy and then runs `scripts/provision_object_lifecycle.py` (sync
@@ -601,8 +604,7 @@ The script creates the bucket if absent, applies the rule with
 lifecycle rule never races the app-level abort — then **self-verifies** with
 `GetBucketLifecycleConfiguration` and exits non-zero if SeaweedFS did not honor
 the rule, so the one-shot fails loudly rather than silently no-op'ing. Self-verify
-proves the config was accepted and persisted; because `DaysAfterInitiation` is
-integer-days, actual abort execution is not observable at deploy time.
+proves the config was accepted and persisted, not that anything executes it.
 
 ### Opting back to the fs backend
 
@@ -668,6 +670,7 @@ SWFS_IMAGE=$(sed -n 's/^ *image: \(chrislusf\/seaweedfs:.*\)$/\1/p' compose.yaml
 
 docker run -d --name swfs-test -p 8333:8333 \
   -e AK=testak -e SK=testsk -e WEED_FILER_OPTIONS_MAX_FILE_NAME_LENGTH=1024 \
+  -e WEED_FILER_OPTIONS_S3_EMPTY_FOLDER_CLEANUP_DELAY=5s \
   --entrypoint sh "$SWFS_IMAGE" -c \
   'mkdir -p /etc/seaweedfs && printf "{\"identities\":[{\"name\":\"t\",\"credentials\":[{\"accessKey\":\"%s\",\"secretKey\":\"%s\"}],\"actions\":[\"Admin\",\"Read\",\"Write\",\"List\",\"Tagging\"]}]}" "$AK" "$SK" > /etc/seaweedfs/s3.json && exec weed server -dir=/data -s3 -s3.config=/etc/seaweedfs/s3.json -s3.allowBackslashInKey -volume.max=24'
 
@@ -695,6 +698,10 @@ backslash cases fail. `WEED_FILER_OPTIONS_MAX_FILE_NAME_LENGTH=1024` is the
 deployment's own setting too
 ([A long name in an object key](#a-long-name-in-an-object-key)); without it
 the case with a 765-byte name fails.
+`WEED_FILER_OPTIONS_S3_EMPTY_FOLDER_CLEANUP_DELAY=5s` is for the tests alone:
+the deployment keeps the default of 2 minutes. The case of a file at a removed
+folder's path ([STORAGE.md Section 7.3](../app/STORAGE.md#73-object-object-storage))
+waits for the store's cleanup, about a minute with it, and fails without it.
 
 One `swfs-test` serves as many pytest runs as you like — the suite drops the
 bucket it creates, and `-volume.max=24` gives the store room for the buckets it
@@ -770,6 +777,14 @@ raised on the `UploadPart` operation (a multipart part that could not land):
 ```sh
 docker compose logs api | grep InternalError
 ```
+
+```text
+object store unavailable (ClientError: An error occurred (InternalError) when calling the UploadPart operation (reached max retries: 4): We encountered an internal error, please try again.): failures of this class are not logged again for 30 s
+```
+
+The API logs each class of store failure at most once every 30 seconds, whatever
+failed: a snapshot, a backup or a file write. A store that does not answer reads
+`EndpointConnectionError` or `ReadTimeoutError` there instead.
 
 **Measure the garbage.** From the SeaweedFS shell, `volume.list` reports
 per-volume byte counts. Read each volume's `DeletedByteCount`
@@ -984,21 +999,34 @@ Three steady-state mechanisms keep the store from filling in normal operation; t
 runbook is the fallback for when they have already fallen behind. Do not re-tune
 them here — each has its own subsection:
 
-- **Incomplete-upload lifecycle rule.** A bucket-level
-  `AbortIncompleteMultipartUpload` rule with `DaysAfterInitiation: 2` aborts
-  orphaned multipart uploads at the storage layer. See
-  [Bucket lifecycle rule (AbortIncompleteMultipartUpload)](#bucket-lifecycle-rule-abortincompletemultipartupload)
-  above.
 - **Auto-vacuum threshold.** `compose.yaml` sets `-master.garbageThreshold=0.1`,
   so SeaweedFS's built-in periodic vacuum compacts a volume once its garbage
   ratio crosses 10% — early enough that the headroom to compact is still
   available. See [Vacuum tuning and manual recovery](#vacuum-tuning-and-manual-recovery)
   above.
+- **Metadata-log purge.** The filer logs every metadata change under
+  `/topics/.system/log`, in the collection `_meta`, and deletes none of it by
+  itself. A publish adds about 1.1 KB for each file of the working set, whatever
+  the file's size (measured on 4.57). So `compose.yaml` has SeaweedFS's master run
+  `fs.log.purge -daysAgo 7` an hour after the store starts and every hour after
+  that. It deletes the log's days that began more than 7 days ago, so 6 to 7 days
+  of log are kept, and the automatic vacuum gives the space back. Without `-force`,
+  it also keeps what the bucket's lifecycle rules need, the longest rule's days and
+  one more. If you set `DAYS_AFTER_INITIATION` in
+  `scripts/provision_object_lifecycle.py` to 6 or more, raise `-daysAgo` to at
+  least 2 more than it: `api/tests/test_compose_seaweedfs_flags.py` checks that
+  margin. The run takes the lock of `weed shell`, which
+  only shell commands use: it waits while you hold it, and does not hold up the API.
 - **App-side periodic sweep.** The API reclaims orphan staging/snapshot prefixes,
   aborts orphan in-progress multipart uploads and reclaims backup archives no
   row names, once past their grace, on a loop (daily by default,
   `storage_sweep.interval_seconds`). See CONFIGURATION.md
   [Section 5.15](../app/CONFIGURATION.md#515-crash-recovery-storage-sweep).
+
+The bucket's `AbortIncompleteMultipartUpload` rule is not one of them: nothing
+compose starts executes it
+([Bucket lifecycle rule](#bucket-lifecycle-rule-abortincompletemultipartupload)
+above).
 
 #### Disk headroom
 
@@ -1080,7 +1108,9 @@ collections take part:
 - **The bucket, `mcsd`,** gets 7 volumes at its first write.
 - **The filer's metadata log, `_meta`,** gets 2. The filer first writes the
   log a minute after it starts. SeaweedFS 4.56 keeps the log in this
-  collection.
+  collection. It holds about a week of log ([Steady-state
+  prevention](#steady-state-prevention) above): 5.5 GB for 30 servers of 1,000
+  files each that publish every hour, so it stays within its 2 volumes.
 - **The empty collection, `""`,** is where 4.55 kept the metadata log, in a
   batch of 7. 4.56 still asks for it when its `_meta` request fails, or is
   slow to answer, and `""` then takes its 7. A store where 4.55 left 7 volumes
@@ -1178,10 +1208,14 @@ add up.
   take an archive-upload slot first, so at most four archive uploads hold one
   at once.
 - When this directory fills (`ENOSPC`, or `EDQUOT` for a quota) while an
-  upload's part is spooled, on any upload route, or while a server import
-  decompresses its members, the request answers 507 `insufficient_storage`
-  (an import then creates no server), and the API logs a WARNING naming the
-  errno and the directory (issue #5056). Free space and send it again.
+  upload's part is spooled, on any upload route, while a server import or a
+  files upload's extract decompresses its members, while a resource-pack upload
+  writes a nested or repacked pack, or while a creation from a modpack downloads
+  or unpacks the pack, the request answers 507 `insufficient_storage`, and the
+  API logs a WARNING naming the errno and the directory (issues #5056, #5459,
+  #5659). No server, server file or resource pack is created or changed. A jar
+  that a modpack creation had already downloaded stays in the plugin cache until
+  its garbage collection. Free space and send the request again.
 - A creation from a modpack (Section 13) holds its `.mrpack` there, as an
   upload's part or, for a pack picked on Modrinth, as the API downloaded it:
   up to 512 MiB. Beside it, until the request ends, are the pack's members,
@@ -1194,6 +1228,8 @@ add up.
 - A snapshot publish holds the world's tar, uncompressed, while it uploads the
   files in it.
 - A restore or a backup health check holds one archive while it runs.
+- An API killed during one of the last three leaves its file behind. The next
+  start of the API removes it (issue #5813).
 - On the fs backend, the integrity sweep (`integrity_sweep_cli`, run in the
   `api` container) extracts the backup a health check reads there: one backup
   at a time for each run, up to the 8 GiB decompressed-size cap. The tree is
@@ -1433,6 +1469,22 @@ libraries tree and the generated args file; the worker then launches via that ar
 file. A Forge for Minecraft 1.16.5 or older produces a `forge-<version>.jar` in the
 working-set root instead, and the worker launches that jar.
 
+A NeoForge server installs the same way, under the `neoforge-argsfile` launch
+mode, with the NeoForge installer from `maven.neoforged.net`. Its args file is
+under `libraries/net/neoforged/neoforge/<version>/`, and it has no root-jar
+launch: a NeoForge install that leaves no args file has failed. Before an
+install the worker removes the args files earlier NeoForge builds left.
+NeoForge publishes new builds far more often than Forge, hundreds on one
+Minecraft version, and a start installs the newest one the catalog resolves,
+so a NeoForge server installs again at many more of the starts that hydrate
+its installer, each time downloading roughly 80 to 100 MB of libraries and
+Minecraft's server jar. On a Minecraft version NeoForge has only `-beta`
+builds for, a new build can also bring breaking changes. The install record,
+the install log, the retries and the crash reasons below apply to a NeoForge
+server too, and keep their `forge` names there. The root `forge-*.jar`, and
+the upgrade of a server installed before the record named its installer,
+apply to Forge only.
+
 Once an install has completed — the installer exited 0 and left an args file or
 such a jar — the worker records it in `.mcsd_forge_installed` at the working-set
 root, with the SHA-256 of the installer that made it, and subsequent starts with
@@ -1597,11 +1649,19 @@ tracked port, not the archive's. A restore whose backup carries no
 `server.properties` at all gets one holding just those keys, the same platform
 keys a create seeds; if that rewrite fails, the restore answers 503
 `seed_failed` (the world data is restored, the seed is not — retry the restore).
+A restore then makes the row's overrides follow the restored file (issue #5855):
+each takes the value the file holds, and one the file does not set is dropped,
+so Settings shows what the server uses. A key that only the file has stays
+there and is not made an override. The memory and CPU limits and the snapshot
+interval stay as they are.
+An API killed after the publish finishes this rewrite and the plugin list at its
+next start, or when the server starts, whichever comes first (issue #5811): see
+`restore_incomplete` in [`../app/DATABASE.md`](../app/DATABASE.md) Section 7.
 Every start writes the tracked port and the RCON settings again, with a fresh
 RCON password, so a password an archive or a backup carried stops working at the
 server's first start.
 
-**Residual drift modes.** Three remain, all recoverable:
+**Residual drift modes.** Four remain, all recoverable:
 
 - A `server.properties` edited outside the API — on the worker host, or inside the
   running container — is invisible to the platform until the next write path runs.
@@ -1629,9 +1689,13 @@ server's first start.
 - A row with `game_port = NULL` tracks no port, so nothing is re-applied to its
   file (a restore leaves `server-port` as it found it, and a start writes
   nothing); backfill it as described below.
+- A server restored on a version from before issue #5855 keeps the overrides it
+  had before the restore, while the file holds the backup's values. Do not send
+  the `PATCH` again for this one: it writes the old overrides over the restored
+  file. Section 9's note on issue #5855 gives the fix.
 
-A drift you find in the field is fixed by sending the `PATCH` again. To a
-server at rest that no Worker holds, a `PATCH` rewrites `server.properties` to
+Any other drift you find in the field is fixed by sending the `PATCH` again. To
+a server at rest that no Worker holds, a `PATCH` rewrites `server.properties` to
 what the row says for what it carries, wherever the file says otherwise,
 whether or not the request changes the row (issue #2825): a `game_port` or a
 `config` rewrites the tracked port, and a `config` that changes the overrides
@@ -1648,9 +1712,9 @@ server. One thing a repeated
 request cannot do: remove an override that the failed request removed. The row
 no longer names that key, so its line stays in `server.properties`. Delete the
 line in the file editor; an override's key is not platform-managed, so the
-editor allows it. A restore also re-applies the tracked port, but not the
-overrides. An import does not repair this: it creates a new server rather than
-rewriting an existing one.
+editor allows it. A restore also re-applies the tracked port, but it makes the
+overrides follow the restored file instead of writing them. An import does not
+repair this: it creates a new server rather than rewriting an existing one.
 
 Every API path — create and import alike — assigns a port, so a row with
 `game_port = NULL` arises only outside the API (a direct SQL write). For such a
@@ -1720,10 +1784,11 @@ duplicate another server's port fails loudly — resolve the duplicate before
 retrying. After backfilling, the WARN stops on the next restart.
 
 The host interface the **game port** binds to is configurable via
-`driver.container.game_bind_ip` (env `MCD_WORKER_DRIVER_CONTAINER_GAME_BIND_IP`).
-The in-code default is `127.0.0.1` (loopback-only); this `compose.yaml` overrides
-it to `0.0.0.0` so a started server accepts players out of the box, leaving the
-host firewall to govern which game ports are actually exposed.
+`MCD_WORKER_GAME_BIND_IP` in `.env`, from which this `compose.yaml` sets the
+Worker's `driver.container.game_bind_ip`. The in-code default is `127.0.0.1`
+(loopback-only); this `compose.yaml` defaults it to `0.0.0.0` so a started server
+accepts players out of the box, leaving the host firewall to govern which game
+ports are actually exposed.
 
 The **RCON port** is the worker's control channel and is never exposed off-host.
 Inside each server's container it is 25575, which is never a game port (see
@@ -1975,19 +2040,40 @@ not be exposed off-host while it is plaintext. Reaching a cross-host worker
 requires **both** of the following together — never publish the gRPC port
 without first putting TLS on the listener:
 
-1. Configure control-plane TLS:
-   - On the API, serve the control listener over TLS: set
+1. Configure control-plane TLS on the listener **and on every client of it**.
+   The API has one control listener, and with a certificate it serves only TLS,
+   so the stack's own `worker` and `relay`, which dial it at `api:50051`, need
+   the CA as much as the remote worker does. Without it they cannot connect: the
+   local worker's servers read `unknown`, and players cannot join through the
+   relay. The stack's settings are literals in `compose.yaml`, where `.env` does
+   not reach them, so edit these entries under each service's `environment`:
+   - `api`: replace `MCD_API_CONTROL__TLS__INSECURE: "true"` with
      `MCD_API_CONTROL__TLS__CERT_FILE` and `MCD_API_CONTROL__TLS__KEY_FILE`
-     (both are required together) and drop `MCD_API_CONTROL__TLS__INSECURE`.
-   - On the remote worker, set `MCD_WORKER_API_TLS_CA_FILE` to the CA bundle
-     that verifies the API's certificate, and drop `MCD_WORKER_API_TLS_INSECURE`.
+     (both are required together).
+   - `worker`: replace `MCD_WORKER_API_TLS_INSECURE: "true"` with
+     `MCD_WORKER_API_TLS_CA_FILE`, the CA bundle that verifies the API's
+     certificate.
+   - `relay`, if you run it: replace `MCD_RELAY_API_TLS_INSECURE: "true"` with
+     `MCD_RELAY_API_TLS_CA_FILE`, the same bundle.
+
+   On the remote worker, set `MCD_WORKER_API_TLS_CA_FILE` to that bundle too, and
+   drop `MCD_WORKER_API_TLS_INSECURE`. Each client checks the certificate against
+   the host it dials, so the certificate's subject alternative names must hold
+   both `api`, for the stack's own two, and the name or address in the remote
+   worker's `MCD_WORKER_API_GRPC_ENDPOINT`.
+
+   A worker verifies its data-plane transfers against its bundle too, in place
+   of the system roots. So when `MCD_API_SERVER__DATA_PLANE_BASE_URL` is an
+   `https://` URL, every worker's bundle must also hold the CA that issued that
+   URL's certificate.
 2. Only then publish or route the gRPC port to the remote worker by adding a
    `50051` entry to the `api` service's `ports` in `compose.yaml` (the single-host
    stack deliberately omits it). With TLS in place this exposes an authenticated,
    encrypted listener rather than the plaintext one.
 
 Mount the certificate, key, and CA files into the respective containers and point
-the variables at the in-container paths.
+the variables at the in-container paths. The `api` and the `relay` run as uid
+`10001`, which must be able to read theirs.
 
 TLS is not the only thing a cross-host worker needs: it also has to be able to
 reach the HTTP **data plane**, which is a separate port and a separate setting —
@@ -2271,6 +2357,138 @@ for any new code is in place before the worker starts emitting it.
 >   # expect: your own public address, not 10.61.47.2
 >   ```
 
+> **Upgrading past issue #5747: assign a resource pack that has a plain-text
+> prompt again.** Before that version the prompt was written to
+> `server.properties` as typed. Minecraft parses the line as JSON, so players
+> see no prompt that was typed as plain text. The upgrade does not rewrite the
+> line, and neither does a start or a settings save. It affects each server
+> whose pack was assigned with such a prompt before the upgrade. A prompt typed
+> as JSON, such as `{"text":"Hello"}`, already works and needs no action, but
+> an assign or a backup restore on the new version makes it show players the
+> JSON itself: type it as plain text then. To fix a plain-text prompt, stop the
+> server, open its Settings tab, and under **Resource pack** press **Change**,
+> then **Assign**: the dialog opens with the current pack and prompt. A backup
+> restore on the new version fixes the line too.
+
+> **Upgrading past issue #5855: a server restored before the update.** Before
+> that version a restore brought back the backup's `server.properties` but left
+> the overrides in the Settings tab as they were before the restore. The upgrade
+> changes neither. The next save that changes an override writes all of them
+> over the restored file, and an old `level-name` among them makes the server
+> open another world. This goes for every restore on the older version, one that
+> ended normally too.
+>
+> Before you change an override of such a server, compare the overrides in
+> Settings with `server.properties` in the Files tab. If they differ, keep the
+> restored values this way:
+>
+> 1. Stop the server.
+> 2. If the file holds a broken JSON line (the next note), correct it in the
+>    Files tab.
+> 3. Take a backup, and restore that backup. Each override then takes the file's
+>    value, and one that the file does not set is dropped.
+>
+> A correction in the Files tab alone lasts only until the next change to an
+> override.
+
+> **Upgrading past issue #5845: write a JSON override again.** Before that
+> version a JSON object typed as an override in the Settings tab, such as
+> `generator-settings`, was written to `server.properties` in a form that is not
+> JSON: `{'features': True}` for `{"features": true}`. Vanilla does not start
+> with such a `generator-settings` line. The upgrade does not rewrite the line,
+> and neither does a start or a save that changes no override, although Settings
+> now shows the value as valid JSON. If the server was restored before the
+> update, follow the note above first. Otherwise, stop the server, then change
+> any override in its Settings tab and save, which writes them all, or correct
+> the line in the Files tab.
+>
+> A backup taken before the line was fixed, and an export made before then,
+> still hold the old line:
+>
+> - **After restoring such a backup,** the old form is in the file and in
+>   Settings, since the overrides follow the restored file. Changing another
+>   override does not fix it. Stop the server, type the value as JSON in
+>   Settings, and save; if Settings does not list the override, add it. Copy the
+>   JSON from Settings before the restore, or make it from the old form: double
+>   quotes for the single ones, `true` and `false` for `True` and `False`. A
+>   correction in the Files tab alone lasts only until the next change to an
+>   override.
+> - **After importing such an export,** Settings shows valid JSON and only the
+>   file holds the old line. Fix it as above, by changing any override and
+>   saving or in the Files tab.
+
+> **Upgrading past issues #5811, #5812 and #5834: a restore, import, modpack
+> creation or plugin change that was cut off.** An API stopped in the middle of
+> one, by the update's own restart too, can leave a server whose Plugins (Mods)
+> tab and whose `mods/` (`plugins/` on Paper) folder disagree. This version
+> finishes a restore or a plugin change, and marks an import or a modpack
+> creation as incomplete, only when it began the work itself. Nothing marks a
+> server that an earlier version left so.
+>
+> - **Before the update, let any running restore, import, modpack creation or
+>   plugin change end.**
+> - **After it, compare the two on a server that you suspect.** A client-only
+>   mod is listed and has no file there, which is as it should be. If they
+>   disagree otherwise, stop the server, take a backup, and restore that backup:
+>   the list then matches the files. A plugin update that was cut off can leave
+>   the old version beside the new one; uninstall it from the tab then.
+> - **If the server also has a broken JSON override (the note above), correct
+>   its line in the Files tab before that backup.** Do not save an override in
+>   Settings first: after a restore on the older version, cut off or not, the
+>   save writes the values from before the restore over the restored file (the
+>   note on issue #5855 above).
+> - **After a cut-off import or modpack creation, start again if you still have
+>   the archive or the pack:** delete the server, and import or create it again.
+>   The backup and restore cannot bring back its client-only mods, whose jars
+>   are not in the folder.
+
+> **Upgrading past issue #5896: check the addresses and credentials in `.env`
+> before the update.** From that version the API, the Worker and the relay
+> refuse to start on one that cannot work. Before, they started and a feature
+> failed later. Three shapes that can work today are refused too: a base URL
+> with a path, behind a proxy that strips it; a hostname with non-ASCII letters;
+> and a gRPC endpoint with no port, which meant port 443, or with a gRPC scheme
+> such as `dns:///`.
+>
+> | Setting in `.env` | Refused | Write it as |
+> |---|---|---|
+> | `MCD_API_SERVER__PUBLIC_BASE_URL`, `MCD_API_SERVER__DATA_PLANE_BASE_URL` | no `http://` or `https://`; a path, such as `https://example.com/mc`; a user name, a query or a port outside 1 to 65535 | `https://mc.example.com` or `http://10.0.0.5:8000`: the scheme, the host and, if needed, the port. Serve the API at the root of a hostname, not under a path |
+> | `MCD_API_RELAY__BASE_DOMAIN` | a scheme, a port, or the `*.` of the DNS record | `mc.example.com` |
+> | `MCD_RELAY_TUNNEL_PUBLIC_ENDPOINT` | no port, no host, a scheme, or a port outside 1 to 65535 | `relay:25665` or `relay.example.com:25665` |
+> | `MCD_API_CONTROL__WORKER_CREDENTIAL`, `MCD_API_RELAY__CREDENTIAL` | any character that is not printable ASCII | a new secret from `openssl rand -base64 48` |
+>
+> A Worker or a relay with an environment of its own, as on another host, has two
+> more: `MCD_WORKER_API_GRPC_ENDPOINT` and `MCD_RELAY_API_GRPC_ENDPOINT` follow
+> the rule of the tunnel endpoint (`api.example.com:50051`, or
+> `api.example.com:443` for one that had no port), and its
+> `API_CREDENTIAL` must be the API's value. In every hostname, write non-ASCII
+> letters in the `xn--` form. A trailing slash on a base URL, and a dot before or
+> after the base domain, need no edit: the API drops them.
+>
+> If a service does not start after the update, its log names the setting by its
+> key and says what shape it takes, for example `invalid configuration:
+> server.public_base_url: Value error, must be an origin, http(s)://host[:port]
+> with no path`. The key `server.public_base_url` is
+> `MCD_API_SERVER__PUBLIC_BASE_URL` in `.env`. Correct it there, and run the same
+> `make update` again.
+
+> **Upgrading past issue #5927 with the object backend: the store deletes its old
+> metadata log.** An hour after the update restarts the store, it deletes every day
+> of the log that began more than 7 days ago, for an old store months of it at
+> once, and then does so every hour (Section 5, "Steady-state prevention"). The
+> stack does not read those days. If a job of your own does, such as a `weed
+> filer.sync` or `weed filer.backup` from this store that is more than 6 days
+> behind, let it catch up before the update. To see how much log there is, before
+> and after:
+>
+> ```sh
+> echo 'fs.du /topics/.system/log' |
+>   docker compose exec -T seaweedfs weed shell
+> ```
+>
+> The disk space comes back when the automatic vacuum next runs, not at the
+> deletion.
+
 **Automated path:** `make update` (`scripts/update.sh`) resolves the ref to
 deploy, refuses it when it would roll the stack back ("Rolling back a release"
 below), runs the preflight against it, moves the checkout there, detects which
@@ -2447,7 +2665,7 @@ diff from a revision that has stopped running:
 | File | Means | Written |
 |---|---|---|
 | `.last-deploy-sha` | the revision the running stack was **built and started from** | as soon as `docker compose up -d` succeeds — *before* the healthcheck |
-| `.last-deploy-health` | whether that revision then passed `/api/healthz` — `ok` or `failed` | after the healthcheck resolves |
+| `.last-deploy-health` | whether that revision then answered `/api/healthz` with `ok: true` (its database reachable too) — `ok` or `failed` | after the healthcheck resolves |
 | `.last-deploy-version` | the release tag every image of that stack was built from, each with `VERSION=<tag>` | with the stamp, by a deploy with `REF=<tag>`; a deploy of `main` removes it |
 
 The version record names a release only. A deploy of `main` removes it rather
@@ -3587,6 +3805,13 @@ A whole server moves in and out as a single ZIP archive:
   written, and the archive would import as a whole server that can start. Such
   a server can only be deleted and created or imported again. Its files stay
   readable, so download them through the files API or back them up first.
+  The steps a backup restore or plugin change interrupted on this version left
+  are finished first (`restore_incomplete` and `previous`, DATABASE.md Section
+  7), so the plugin rows match the files. A server that an earlier version left
+  cut off is exported as it is (Section 9). When the steps cannot be finished,
+  the export and its download grant answer 503 `seed_failed`, or 503
+  `bedrock_port_range_exhausted` when a restored Geyser finds no free Bedrock
+  port (issue #5846).
   A server whose `export_metadata.json` would still pass the 2 MiB the import
   reads once its plugin rows have given up what they may give up (both below)
   is refused as well (409 `export_metadata_too_large`, issue #5025), before
@@ -3598,10 +3823,12 @@ A whole server moves in and out as a single ZIP archive:
   way (409 `export_too_many_schedules`, issue #4988); deleting some of the
   server's schedules makes it exportable again. A server
   whose archive would pass the import's caps (below) is refused the same way:
-  more than 9,999 files is 409 `export_too_many_files`, and files that with
+  more than 9,999 files, the jars of its client-only mods (below) counted
+  with the working set's, is 409 `export_too_many_files`, and files that with
   the `export_metadata.json` take more than 8 GiB are 409 `export_too_large`
-  (issue #4988). The export and its download grant list the working set to
-  count them, at the sizes the listings give, and read no file. A backup
+  (issue #4988). The export and its download grant list the working set and,
+  for such jars, the plugin cache to count them, at the sizes the listings
+  give, and read no file. A backup
   download keeps a copy of a server of too many files whose files take at most
   8 GiB and number, with its folders, at most 1,000,000, a backup's own caps,
   and the Files tab's folder download of any server; neither is importable. A
@@ -3616,8 +3843,9 @@ A whole server moves in and out as a single ZIP archive:
 
 The import reads an archive whose members decompress to at most 8 GiB in all,
 the size a backup is held to, in at most 10,000 members, directories and
-`export_metadata.json` included. So a server of at most 9,999 files, which
-take at most 8 GiB less its `export_metadata.json` (at most 2 MiB), and whose
+`export_metadata.json` included. So a server of at most 9,999 files, its
+client-only mods' jars counted with them, which take at most 8 GiB less its
+`export_metadata.json` (at most 2 MiB), and whose
 root `server.properties` stays at most 4 MiB once the import and the server's
 first start write the platform keys to it, exports and imports again, and the
 export refuses one of more files or bytes (above). It does not check
@@ -3646,8 +3874,9 @@ past 2 GiB, in zip64 form; before, the download broke off at such a file, and
 so did a folder download.
 
 An export carries the working set's files, the server's type and version, its
-`config` settings and backup retention policy, its plugin rows (below), and
-its schedules when the exporter may read them.
+`config` settings and backup retention policy, its plugin rows (below), the
+jars of its client-only mods, and its schedules when the exporter may read
+them.
 
 The new server's `config` is the source's (issue #4988): `memory_limit_mb`,
 `cpu_millis`, `snapshot_interval_seconds` and the server.properties overrides,
@@ -3702,6 +3931,22 @@ A server made by import does not get these from the source server:
   `server.properties`);
 - whether each schedule is enabled, its author and its run history (above);
 - backups;
+- the jar of a client-only mod, whose row the copy still has, when:
+  - the source's plugin cache no longer holds it. The export logs a `WARNING`
+    naming the row by its id;
+  - the source's row names no cached jar and its working set holds none. The
+    export logs nothing;
+  - the archive was exported before exports carried these jars (#5750). The
+    copy's row names no jar even where the importing deployment's plugin cache
+    still holds it, since an import takes a row's hashes only from a jar in the
+    archive (#5775). Export the source server again, or remove the mod from the
+    copy and install it again;
+  - the importing deployment has no plugin cache (the `fs` storage backend);
+  - the importing deployment's plugin cache is down during the import. The
+    import answers 201 and logs a `WARNING` naming the jar, and its row names
+    no cached jar. No restore brings the jar back, since the working set never
+    held it, and an export of the copy leaves it out in turn. Delete the copy
+    and import the archive again, or remove the mod and install it again;
 - empty directories: the archive holds files only;
 - a file or directory whose own name carries a C0 control character or DEL, a
   directory with everything below it. The API's reads refuse such a path, so
@@ -3739,12 +3984,18 @@ an export: the import reads the server from that folder
 | `name`        | the source server's name (informational; import uses the request name) |
 | `mc_edition`  | the Minecraft edition (`java`)                       |
 | `mc_version`  | the Minecraft version                                |
-| `server_type` | the server type (`vanilla` / `paper` / `fabric` / `forge`) |
+| `server_type` | the server type (`vanilla` / `paper` / `fabric` / `forge` / `neoforge`) |
 | `exported_at` | the export timestamp (ISO 8601, UTC)                 |
 | `config`      | the server's `config`, less the keys only a start writes; optional, `{}` when absent |
 | `backup_retention` | the server's backup retention policy (`{"keep_last": N}` or `{"daily": D, "weekly": W, "monthly": M}`), or `null`; optional |
 | `schedules`   | the server's schedules, each with the fields of a schedule create's request (`name`, `action`, `cron`, `interval_seconds`, `timezone`, `command`, `warning_steps`, `only_when_running`) and `enabled`; written only for an exporter who holds `schedule:read`; optional, `[]` when absent. The import reads no other field, `enabled` included |
 | `plugins`     | the server's plugin and mod rows (file path, name, source, version, checksums, enabled state, metadata); import creates a row for each |
+
+A client-only mod's jar is no file of the working set: it is in the plugin
+cache only. The archive carries it as `export_client_mods/<jar name>`, and the
+import stores it in its deployment's plugin cache, not in the new working set.
+A working-set file of such a name is left out, as an `export_metadata.json` is.
+These members count toward the limits of 10,000 members and 8 GiB.
 
 On import the `format` field must equal `1`, and `server_type` / `mc_version` are
 re-validated against the version catalog (the same check `create` runs), so an
@@ -3815,7 +4066,7 @@ refused as before, wherever they are in the ZIP.
 
 **What it keeps.** Every file below R is kept, `eula.txt`, `server.jar` and
 `libraries/` included: the Worker replaces `server.jar` at every start and
-installs Forge again when its installer differs. The `server.properties` gets
+installs Forge or NeoForge again when its installer differs. The `server.properties` gets
 this server's port and RCON keys and loses the resource-pack keys, as an
 export's does, and a world gets one holding the platform's keys only, as an
 export with none does. The new server's `config` is that of an export from
@@ -3826,14 +4077,17 @@ and nothing else. It gets no schedules and no backup retention policy.
 directory (`mods/` or `plugins/`) gets a row, as a backup restore gives a jar
 with none (issue #1336): its manifest parsed, its enabled state from its name,
 and its catalog origin found by its SHA-512 among the rows of this deployment,
-or `unknown` when none matches. A Geyser among them gets a Bedrock port. A
+or `unknown` when none matches. A Geyser among them gets a Bedrock port; with
+none free the import is `503 bedrock_port_range_exhausted`, and the server stays
+`creation_incomplete`. A
 client-only mod's jar is removed from the working set when the plugin cache
 holds a copy, as a side change to client removes it. Each jar is read whole,
 so one over 512 MiB, the plugin upload's cap, is refused
 (`413 file_too_large`) before the server is created. A jar that cannot be read
-once the files are written is `503 seed_failed`, and the server can start. So
-is a store outage while a client-only mod's jar is removed, after the rows are
-written, which may leave that jar in place.
+once the files are written is `503 seed_failed`, and the server stays
+`creation_incomplete`: it cannot start or be exported, so delete it and import
+the archive again. So is a store outage while a client-only mod's jar is
+removed, after the rows are written, which may leave that jar in place.
 
 #### What is detected
 
@@ -3846,7 +4100,7 @@ decides:
 
 | A file below R | The type |
 |---|---|
-| under `libraries/net/neoforged/neoforge/`, `libraries/net/neoforged/forge/` (NeoForge 1.20.1), `libraries/net/neoforged/fancymodloader/` or `libraries/org/quiltmc/quilt-loader/`, or `quilt-server-launch.jar` | not detected: NeoForge or Quilt, which the platform does not run |
+| under `libraries/net/neoforged/neoforge/`, `libraries/net/neoforged/forge/` (NeoForge 1.20.1), `libraries/net/neoforged/fancymodloader/` or `libraries/org/quiltmc/quilt-loader/`, or `quilt-server-launch.jar` | not detected: NeoForge, whose type the request names, or Quilt, which the platform does not run |
 | under `libraries/net/minecraftforge/forge/`, or a root `forge-*.jar` | `forge` |
 | `fabric-server-launcher.properties`, or under `libraries/net/fabricmc/fabric-loader/` | `fabric` |
 | `bukkit.yml` | `paper`; Spigot and Purpur write it too |
@@ -4295,7 +4549,9 @@ What a creation installs:
   `accept_eula`.
 
 **Downloads.** Each file is fetched from `cdn.modrinth.com` over HTTPS, one at
-a time, and checked against the SHA-512 the pack gives. A pack with a file on
+a time, and checked against the SHA-512 the pack gives. A jar the plugin cache
+holds is taken from it instead, but only if Modrinth lists that SHA-512: any
+other may be another community's own upload (#5780). A pack with a file on
 any other host is refused before anything is downloaded (`422
 modpack_host_not_allowed`). The files are looked up on Modrinth's API by their
 SHA-512 in bulk, 100 a request: the largest pack measured, whose index and
@@ -4328,7 +4584,9 @@ for them too (CONFIGURATION.md Section 2).
 | Fetching the pack's files, and the publish, together | 45 minutes | `502 catalog_upstream_failed` before the server is created, `503 seed_failed` after |
 
 The 45 minutes keep the creation inside the hour after which the plugin-cache
-GC reclaims a jar no row names, as the rows are added last. A creation counts
+GC reclaims a jar no row names, as the rows are added last. They are checked
+between files, and one file's download ends at 10 minutes (CONFIGURATION.md
+Section 2), so a creation can end up to that much later. A creation counts
 toward the four archive uploads the API admits at a time, for its whole run.
 
 **Storage backend.** The jars go into the plugin cache, which only the `object`

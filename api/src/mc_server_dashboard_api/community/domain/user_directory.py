@@ -2,8 +2,8 @@
 
 The community domain never imports the identity domain (DEVELOPMENT.md
 Section 5), so this Port is implemented by an adapter against the identity user
-store: it resolves an exact username to its id, so a community owner can add a
-member without the platform-admin user listing, and user ids to display
+store: it resolves a full username, case ignored, to its id, so a community owner
+can add a member without the platform-admin user listing, and user ids to display
 usernames for member listings. It answers outside the caller's transaction and
 holds nothing: a write that needs the user to exist checks it through the unit of
 work's :class:`~.repositories.UserExistenceChecker`, which holds the user against
@@ -22,9 +22,9 @@ class UserDirectory(abc.ABC):
 
     @abc.abstractmethod
     async def resolve_username(self, username: str) -> UserId | None:
-        """Resolve an exact ``username`` to its user id, or ``None`` if no match.
+        """Resolve a full ``username`` to its user id, or ``None`` if no match.
 
-        Exact-match only (case-insensitive, mirroring the identity store's
+        Whole-name match only (case-insensitive, mirroring the identity store's
         uniqueness key) — no substring search, no listing — so a holder of
         ``member:add`` cannot list accounts. Callers must treat ``None``
         the same as an unknown user id."""

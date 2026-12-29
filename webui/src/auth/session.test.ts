@@ -1,5 +1,5 @@
 // @vitest-environment node
-// DOM-free logic test; runs under Node to skip per-file jsdom setup (issue #1734).
+// No DOM here, so the test skips the per-file DOM setup.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   hardLogout,
@@ -23,7 +23,6 @@ function tokenResponse(accessToken = "fresh"): Response {
   return new Response(
     JSON.stringify({
       access_token: accessToken,
-      refresh_token: "ignored",
       token_type: "bearer",
     }),
     { status: 200, headers: { "content-type": "application/json" } },
@@ -31,8 +30,8 @@ function tokenResponse(accessToken = "fresh"): Response {
 }
 
 /**
- * 200 bodies that parse as JSON but carry no usable access token (#3356): the
- * client must not adopt any of them.
+ * 200 bodies that parse as JSON but carry no usable access token: the client
+ * must not adopt any of them.
  */
 const INVALID_TOKEN_BODIES = [
   ["an empty object", "{}"],
@@ -317,6 +316,25 @@ describe("refreshForRetry", () => {
     expect(onLogout).not.toHaveBeenCalled();
   });
 
+  it("ends the session, and asks for no retry, when the refresh answers for another user (#5588)", async () => {
+    const tokenOf = (sub: string, jti: string) =>
+      `h.${btoa(JSON.stringify({ sub, jti }))}.s`;
+    const onLogout = vi.fn();
+    setHardLogoutHandler(onLogout);
+    setAccessToken(tokenOf("alice", "1"));
+
+    fetchMock.mockResolvedValueOnce(tokenResponse(tokenOf("alice", "2")));
+    expect(await refreshForRetry(getAuthEpoch())).toBe(true);
+    expect(onLogout).not.toHaveBeenCalled();
+
+    fetchMock.mockResolvedValueOnce(tokenResponse(tokenOf("bob", "3")));
+    expect(await refreshForRetry(getAuthEpoch())).toBe(false);
+    expect(getAccessToken()).toBeNull();
+    expect(onLogout).toHaveBeenCalledExactlyOnceWith(undefined);
+    // The other user's session, which the cookie now holds, goes on.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("does not log out when the refresh succeeds", async () => {
     fetchMock.mockResolvedValue(tokenResponse());
     const onLogout = vi.fn();
@@ -341,6 +359,17 @@ describe("logout", () => {
     expect(fetchMock.mock.calls[0][0]).toBe("/api/auth/logout");
     expect(getAccessToken()).toBeNull();
     expect(onLogout).toHaveBeenCalledTimes(1);
+  });
+
+  it("names the tab's own user, whatever cookie the browser holds (#5633)", async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+    setAccessToken(`h.${btoa(JSON.stringify({ sub: "user-a" }))}.s`);
+
+    await logout();
+
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      user_id: "user-a",
+    });
   });
 
   it("still resets local state when the logout call fails", async () => {
@@ -395,7 +424,7 @@ function holdFetches(): ((response: Response) => void)[] {
 
 // A response begun under one session must never act on a later one: logout and
 // sign-in start a new session, and anything still in flight from before is
-// discarded on arrival (#3224).
+// discarded on arrival.
 describe("late authentication responses", () => {
   it("a refresh that lands after logout does not repopulate the token", async () => {
     const pending = holdFetches();
@@ -420,6 +449,41 @@ describe("late authentication responses", () => {
 
     expect(await refresh).toEqual({ status: "superseded" });
     expect(getAccessToken()).toBe("session-B");
+  });
+
+  it("a second logout that lands after another user signs in does not log them out (#5631)", async () => {
+    const pending = holdFetches();
+    const onLogout = vi.fn();
+    setHardLogoutHandler(onLogout);
+    setAccessToken("session-A");
+    const first = logout();
+    const second = logout();
+
+    pending[0](new Response(null, { status: 204 }));
+    await first;
+    signIn("session-B");
+    pending[1](new Response(null, { status: 204 }));
+    await second;
+
+    expect(getAccessToken()).toBe("session-B");
+    expect(onLogout).toHaveBeenCalledTimes(1);
+  });
+
+  it("a session that expires while the user logs out ends as a logout (#5631)", async () => {
+    const pending = holdFetches();
+    const onLogout = vi.fn();
+    setHardLogoutHandler(onLogout);
+    setAccessToken("session-A");
+    const refresh = refreshForRetry(getAuthEpoch());
+    const loggedOut = logout();
+
+    pending[0](new Response(null, { status: 401 }));
+    await refresh;
+    expect(onLogout.mock.calls).toEqual([[undefined]]);
+
+    pending[1](new Response(null, { status: 204 }));
+    await loggedOut;
+    expect(onLogout).toHaveBeenCalledTimes(1);
   });
 
   it("a bootstrap that lands after logout does not repopulate the token", async () => {
@@ -548,7 +612,7 @@ async function microtasks(n: number): Promise<void> {
 const SWITCH_POINTS = Array.from({ length: 12 }, (_, i) => i);
 
 // The response arrives first and the session changes only afterwards, at each
-// point while the result is still travelling back to the caller (#3224 review).
+// point while the result is still travelling back to the caller.
 describe("results consumed after the session changed", () => {
   it.each(SWITCH_POINTS)(
     "a refresh rejection never logs out a sign-in made %i microtasks after it arrived",

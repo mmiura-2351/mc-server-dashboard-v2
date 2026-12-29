@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-// Pinned to jsdom: its focus() leaves a scroller with no tabindex unfocused,
-// as a browser that does not stop Tab on scrollers does, and as Chromium does
-// with a disabled textarea. happy-dom focuses any element.
+// Pinned to jsdom: its focus() leaves a scroller with no tabindex unfocused, as
+// a browser that does not stop Tab on scrollers does, and as Chromium does with
+// a disabled textarea. happy-dom focuses such a scroller.
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { expect, it } from "vitest";
@@ -81,8 +81,8 @@ it("takes a Tab from a dialog with no enabled control past a scroller that takes
 });
 
 it("lists a body whose only control is out of the Tab order as a scroller", async () => {
-  // A control with tabindex -1 takes no Tab (#4180), so the body overflowing
-  // round it is a stop, as Chromium makes it (#4198).
+  // A control with tabindex -1 takes no Tab, so the body overflowing round it
+  // is a stop, as Chromium makes it.
   renderOverflowingDialog(
     undefined,
     <button type="button" tabIndex={-1}>

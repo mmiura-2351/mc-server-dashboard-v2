@@ -11,7 +11,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { t } from "../i18n/index.ts";
+import { onSessionEnd } from "../auth/sessionEnd.ts";
+import { getLanguage, type Language, t } from "../i18n/index.ts";
 import { isFocusVisible } from "./focusVisible.ts";
 import { isComposing } from "./isComposing.ts";
 import { setToastZone, topmostDialog } from "./Modal.tsx";
@@ -24,6 +25,8 @@ export type ToastVariant = "success" | "error";
 interface Toast {
   id: number;
   message: string;
+  // The UI language the message is in: it stays so when the user switches.
+  language: Language;
   // The API's own words under the message, such as which archive member was
   // refused: fixed English text, shown as it is and never translated.
   detail: string | undefined;
@@ -44,6 +47,8 @@ interface Stack {
   toasts: Toast[];
   dropped: number;
 }
+
+const EMPTY_STACK: Stack = { toasts: [], dropped: 0 };
 
 interface ToastContextValue {
   showToast: (
@@ -105,10 +110,8 @@ function makeRoom(toasts: Toast[], variant: ToastVariant): Toast[] {
 }
 
 export function ToastProvider({ children }: { children: ReactNode }) {
-  const [{ toasts, dropped }, setStack] = useState<Stack>({
-    toasts: [],
-    dropped: 0,
-  });
+  const [{ toasts, dropped }, setStack] = useState<Stack>(EMPTY_STACK);
+  useEffect(() => onSessionEnd(() => setStack(EMPTY_STACK)), []);
   const raisesRef = useRef(0);
   const zoneRef = useRef<HTMLDivElement>(null);
   // The pointer or keyboard focus anywhere in the zone pauses every countdown,
@@ -194,8 +197,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       raisesRef.current += 1;
       const raisedAt = raisesRef.current;
       // A new toast takes its raise's number as its id: unique, where two
-      // raises in one millisecond share a timestamp (#4365).
+      // raises in one millisecond share a timestamp.
       const id = raisedAt;
+      const language = getLanguage();
       setStack((prev) => {
         const same =
           variant === "error"
@@ -225,7 +229,16 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         return {
           toasts: [
             ...kept,
-            { id, message, detail, variant, scope, count: 1, raisedAt },
+            {
+              id,
+              message,
+              language,
+              detail,
+              variant,
+              scope,
+              count: 1,
+              raisedAt,
+            },
           ],
           dropped: prev.dropped + (droppedError ? 1 : 0),
         };
@@ -243,8 +256,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       <div
         ref={zoneRef}
         className="toast-zone"
-        // Pointer, not mouse, events: a tap fires mouseover with no mouseout
-        // to follow, which left the stack paused; a touch pointer leaves as
+        // Pointer, not mouse, events: a tap fires mouseover with no mouseout to
+        // follow, which would leave the stack paused; a touch pointer leaves as
         // the finger lifts.
         onPointerEnter={() => setHovered(true)}
         onPointerLeave={() => setHovered(false)}
@@ -310,6 +323,23 @@ function relatedIsOutside(
   );
 }
 
+// Scrolls the stack alone, and only as far as it takes to show `node`. Chromium
+// makes the target of `scrollIntoView` the place the next Tab goes on from, so
+// that would move the user from where they were to the toast.
+function scrollStackTo(node: HTMLElement) {
+  const stack = node.parentElement;
+  if (stack === null) {
+    return;
+  }
+  const toast = node.getBoundingClientRect();
+  const view = stack.getBoundingClientRect();
+  if (toast.top < view.top) {
+    stack.scrollTop += toast.top - view.top;
+  } else if (toast.bottom > view.bottom) {
+    stack.scrollTop += toast.bottom - view.bottom;
+  }
+}
+
 // One toast. A timed toast counts down only while not `paused`, and resumes
 // with the time left. The role alone makes it a live region: an explicit
 // aria-live on top double-announces in VoiceOver.
@@ -352,7 +382,7 @@ function ToastItem({
   useEffect(() => {
     const node = ref.current;
     if (node !== null && !keyboardFocusIn(node.parentElement)) {
-      node.scrollIntoView({ block: "nearest" });
+      scrollStackTo(node);
     }
   }, [toast.raisedAt]);
 
@@ -374,7 +404,7 @@ function ToastItem({
       role={isError ? "alert" : "status"}
       className={`toast ${toast.variant}`}
     >
-      <span id={messageId} className="toast-message">
+      <span id={messageId} className="toast-message" lang={toast.language}>
         {toast.message}
         {toast.detail !== undefined && (
           <span className="toast-detail" lang="en">
@@ -398,8 +428,7 @@ function ToastItem({
         onClick={() => onDismiss(toast.id)}
         onKeyDown={(event) => {
           // Stop here: Modal and Popover close on an Escape that reaches the
-          // document. One that cancels an IME conversion is the IME's
-          // (#3993).
+          // document. One that cancels an IME conversion is the IME's.
           if (event.key === "Escape" && !isComposing(event.nativeEvent)) {
             event.stopPropagation();
             onDismiss(toast.id);

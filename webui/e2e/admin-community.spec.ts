@@ -9,10 +9,9 @@ import { signIn, signOut } from "./ui.ts";
 
 // Admin provisions a community for a freshly-registered owner through the admin
 // Communities page (AdminCommunitiesPage at /admin/communities, WEBUI_SPEC.md
-// 6.12), and the owner then sees it in their UI. This drives the critical
-// admin-provisioning flow end-to-end through the real admin UI (issue #501): the
-// admin signs in, opens the Provision dialog, picks the owner and a name, and
-// the owner's shell switcher lists the new community.
+// 6.12), and the owner then sees it in their UI: the admin signs in, opens the
+// Provision dialog, picks the owner and a name, and the owner's shell switcher
+// lists the new community.
 test("admin provisions a community an owner can see", async ({
   page,
   request,
@@ -23,12 +22,10 @@ test("admin provisions a community an owner can see", async ({
   const { id: ownerId } = await registerUser(request, owner);
   const communityName = uniqueName("Community");
 
-  // Sign in as the seeded platform admin and open the Communities page.
   await signIn(page, adminCredentials.username, adminCredentials.password);
   await page.goto("/admin/communities");
 
-  // Open the Provision dialog, fill the name, pick the owner (the select's
-  // option values are user ids), and submit.
+  // The owner select's option values are user ids.
   await page
     .getByRole("button", { name: "Provision community", exact: true })
     .click();
@@ -37,8 +34,6 @@ test("admin provisions a community an owner can see", async ({
   await dialog.getByLabel("Initial owner").selectOption(ownerId);
   await dialog.getByRole("button", { name: "Provision", exact: true }).click();
 
-  // Admin-visible outcome: the dialog closes and the new community appears in
-  // the admin table.
   await expect(dialog).toBeHidden();
   await expect(
     page.getByRole("row", { name: new RegExp(communityName) }),

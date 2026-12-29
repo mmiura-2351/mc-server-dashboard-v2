@@ -947,7 +947,9 @@ async def test_a_store_fault_reading_a_ghost_jar_reports_reconcile_incomplete() 
         )
     assert isinstance(excinfo.value.cause, PluginReconcileIncompleteError)
 
-    assert uow.commits == 0
+    # Only the commit that marks the restore unfinished, which stays.
+    assert uow.commits == 1
+    assert repo.by_id[server.id].restore_incomplete is True
 
 
 async def test_a_store_fault_reading_a_tracked_jar_reports_reconcile_incomplete() -> (
@@ -972,7 +974,9 @@ async def test_a_store_fault_reading_a_tracked_jar_reports_reconcile_incomplete(
     assert isinstance(excinfo.value.cause, PluginReconcileIncompleteError)
 
     assert await plugins.list_for_server(server.id) == [tracked]
-    assert uow.commits == 0
+    # Only the commit that marks the restore unfinished, which stays.
+    assert uow.commits == 1
+    assert repo.by_id[server.id].restore_incomplete is True
 
 
 async def test_a_listed_jar_gone_by_its_read_is_still_skipped() -> None:

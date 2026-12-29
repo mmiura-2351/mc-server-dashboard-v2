@@ -1,15 +1,11 @@
 """server plugin: every version each id is provided at
 
-Issue #4745: a Fabric jar nests mods, and one jar, or a jar and its nested
-mods, can provide the same id more than once, at different versions (Create
-nests ``porting_lib_base`` at 2.3.12 and 2.3.13). Fabric Loader loads one copy
-of an id, any one the requirements on it accept, so a dependency is met when
-some copy is in its range, and a ``breaks`` fires only when every copy is. That
-needs every copy's version, where ``0057`` kept one version an id.
+``provided_versions`` changes from ``{id: version}`` to ``{id: [version, ...]}``. A
+Fabric jar can nest several copies of one mod, and the loader loads any one that the
+requirements accept, so checking a range needs the version of every copy.
 
-``provided_versions`` changes from ``{id: version}`` to ``{id: [version, ...]}``.
-Upgrade wraps each stored version in a list of one; NULL stays NULL. Downgrade
-keeps the first version of each list.
+Upgrade wraps each stored version in a list of one. Downgrade keeps the first version
+of each list.
 
 Revision ID: 0058_plugin_version_lists
 Revises: 0057_plugin_provided_versions

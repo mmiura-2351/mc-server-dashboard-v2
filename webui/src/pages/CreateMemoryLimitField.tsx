@@ -1,19 +1,20 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api } from "../api/client.ts";
+import { FieldError, fieldErrorProps } from "../components/FieldError.tsx";
 import { t } from "../i18n/index.ts";
 
-// The memory-limit field of the server create forms: the new-server wizard
-// (issue #715) and the Modpack tab (issue #4987). Both creates take the limit
-// with the same rule, mirroring the Settings tab (ServerDetailPage.tsx): it
-// rides the `config` blob as a reserved key and is optional.
+// The memory-limit field of the server create forms: the new-server wizard and
+// the Modpack tab. Both creates take the limit with the rule of the Settings
+// tab (ServerDetailPage.tsx): it rides the `config` blob as a reserved key and
+// is optional.
 const MEMORY_LIMIT_FLOOR_MIB = 512;
 const MEMORY_LIMIT_DEFAULT_CEILING_MIB = 1024 * 1024;
 
 // A non-blank input is valid only as a whole number within range; blank is
 // always allowed (the key is omitted, so the server gets the operator default,
-// else runs under the operator max, else with no limit; #4772).
-// The ceiling can be overridden by the operator-configurable max (#1069).
+// else runs under the operator max, else with no limit). The operator's max,
+// when set, is the ceiling.
 function memoryLimitValid(value: string, ceiling: number): boolean {
   if (value.trim() === "") {
     return true;
@@ -37,7 +38,7 @@ export interface MemoryLimit {
   range: string;
 }
 
-/** The field's state, with the operator's knobs from `/meta` (issue #1069). */
+/** The field's state, with the operator's knobs from `/meta`. */
 export function useMemoryLimit(): MemoryLimit {
   const metaQuery = useQuery({
     queryKey: ["meta"],
@@ -53,16 +54,18 @@ export function useMemoryLimit(): MemoryLimit {
       : null;
   const maxMemoryLimitMb: number =
     operatorMaxMemoryLimitMb ?? MEMORY_LIMIT_DEFAULT_CEILING_MIB;
-  // What a blank field does at create (#4772): it takes the operator default
-  // when one is set, else it runs under the operator max, else with no limit.
-  // The placeholder, hint and range error say which; the last two cases use the
+  // What a blank field does at create: it takes the operator default when one
+  // is set, else it runs under the operator max, else with no limit. The
+  // placeholder, hint and range error say which; the last two cases use the
   // Settings tab's texts.
   const blankText =
     defaultMemoryLimitMb !== null
       ? {
           placeholder: t("serverCreate.memoryLimitDefault"),
           hint: t("serverCreate.memoryLimitHint"),
-          range: t("serverCreate.memoryLimitRange"),
+          range: t("serverCreate.memoryLimitRange", {
+            max: maxMemoryLimitMb,
+          }),
         }
       : operatorMaxMemoryLimitMb !== null
         ? {
@@ -85,8 +88,8 @@ export function useMemoryLimit(): MemoryLimit {
           };
 
   const [value, setValue] = useState("");
-  // Pre-fill the field with the operator default when the meta response
-  // arrives and the user has not yet typed a value (#1069).
+  // Pre-fill the field with the operator default when the meta response arrives
+  // and the user has not yet typed a value.
   const [touched, setTouched] = useState(false);
   useEffect(() => {
     if (defaultMemoryLimitMb !== null && !touched) {
@@ -118,6 +121,7 @@ export function MemoryLimitField({
       <input
         id={id}
         type="number"
+        {...fieldErrorProps(!limit.ok && `${id}-error`)}
         value={limit.value}
         placeholder={limit.placeholder}
         onChange={(e) => limit.setValue(e.target.value)}
@@ -125,9 +129,9 @@ export function MemoryLimitField({
       {limit.ok ? (
         <div className="hint">{limit.hint}</div>
       ) : (
-        <div className="error" role="alert">
+        <FieldError id={`${id}-error`} as="div" className="error">
           {limit.range}
-        </div>
+        </FieldError>
       )}
     </div>
   );

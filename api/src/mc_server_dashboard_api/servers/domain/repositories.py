@@ -62,7 +62,10 @@ class ServerRepository(abc.ABC):
 
     @abc.abstractmethod
     async def list_for_community(self, community_id: CommunityId) -> list[Server]:
-        """Return all servers in ``community_id`` (the ``server:read`` listing)."""
+        """Return all servers in ``community_id``, by name: the ``server:read`` listing.
+
+        A write to a server moves no row of the list, unless it renames the server.
+        """
 
     @abc.abstractmethod
     async def list_game_ports(self) -> set[int]:
@@ -79,9 +82,9 @@ class ServerRepository(abc.ABC):
         """Return the Bedrock UDP ports currently taken across all servers.
 
         Deployment-wide, like :meth:`list_game_ports`: a Bedrock port is a
-        deployment resource (one public UDP port per Bedrock-enabled server on
-        the relay). Used on Geyser detection to pick the lowest free in-window
-        port. NULL ports (servers without Geyser) hold no port and are excluded.
+        deployment resource (one public UDP port per server on the relay).
+        Used to pick the lowest free in-window port for a server that gets a Geyser it
+        loads. A server with none (NULL) is excluded.
         """
 
     @abc.abstractmethod
@@ -184,6 +187,19 @@ class ServerRepository(abc.ABC):
         """
 
     @abc.abstractmethod
+    async def set_restore_incomplete(
+        self, server_id: ServerId, incomplete: bool
+    ) -> None:
+        """Write whether a backup restore of the server has steps left.
+
+        :class:`RestoreBackup` commits it set before its publish and cleared after its
+        last step. A narrow single-column write, like
+        :meth:`mark_deletion_incomplete`, and the only one that writes the flag: no
+        entity-wide write touches it. A missing id matches no row (a no-op). Not
+        announced.
+        """
+
+    @abc.abstractmethod
     async def lock(self, server_id: ServerId) -> None:
         """Hold the server's row until the transaction ends.
 
@@ -281,8 +297,9 @@ class ServerRepository(abc.ABC):
         remain: clearing the assignment then lets a later start re-place under
         the unassigned-only CAS. Crash/disconnect paths leave the
         assignment intact (the stickiness invariant), so they do not set it.
-        A write that unassigns is a release, so like every other release it lands
-        only while the row is still ``desired_state=stopped``.
+        A write that unassigns lands only while the row is still
+        ``desired_state=stopped``, as
+        :meth:`clear_assignment_after_final_snapshot` does.
 
         ``expected_worker`` makes the ownership check part of the guarded write:
         when set, the write lands only while the row is STILL

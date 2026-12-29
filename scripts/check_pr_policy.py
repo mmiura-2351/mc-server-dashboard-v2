@@ -23,12 +23,11 @@ the API returns it and the merge commit's diff against its first parent. The
 fields come from a JSON file and the diff from git, so the script itself never
 writes and never calls the network.
 
-A comment is found by lexing the whole head file: ``tokenize`` and ``ast`` for
-Python, and a small state machine for the other languages, so ``#`` inside a
-string is not a comment and a line inside a block comment or a docstring is.
-Markdown is documentation, not code; lockfiles and the paths in
-``_NOT_COMMENTED_CODE`` are generated or vendored. A language not in
-``_family`` is not checked.
+A comment is found by lexing the whole head file: ``tokenize`` and ``ast`` for Python,
+and a small state machine for the other languages, so ``#`` inside a string is not a
+comment and a line inside a block comment or a docstring is. Markdown is documentation,
+not code; lockfiles are generated, and the paths in ``_NOT_COMMENTED_CODE`` are
+generated, vendored or documents. A language not in ``_family`` is not checked.
 
 Pure standard library and git; runs under any Python 3.9+. Exit status is
 non-zero when the pull request breaks a rule.

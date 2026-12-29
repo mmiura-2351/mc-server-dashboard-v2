@@ -44,6 +44,7 @@ import json
 import logging
 import os
 import posixpath
+import re
 import shutil
 import stat
 import tarfile
@@ -346,12 +347,58 @@ def _translating(method: Callable[..., Any]) -> Callable[..., Any]:
     return translated
 
 
-def _make_spool(prefix: str, suffix: str, directory: Path | None) -> Path:
-    """Create an empty temp file, closing its fd before returning."""
+# A spool :func:`_make_spool` made in the system temp dir, by its process.
+_TEMP_DIR_SPOOL = re.compile(
+    r"\.(?:backup|final|fsck|jar|restore|snapshot)\.\w+\.(\d+)\.(?:tar\.gz|tar|tmp)"
+)
 
+
+def _make_spool(prefix: str, suffix: str, directory: Path | None) -> Path:
+    """Create an empty temp file, closing its fd before returning.
+
+    One in the system temp dir (no ``directory``) carries this process's id in its
+    name, so a later start can tell that a killed process left it
+    (:func:`reclaim_temp_dir_spools`).
+    """
+
+    if directory is None:
+        suffix = f".{os.getpid()}{suffix}"
     fd, name = tempfile.mkstemp(prefix=prefix, suffix=suffix, dir=directory)
     os.close(fd)
     return Path(name)
+
+
+def reclaim_temp_dir_spools() -> None:
+    """Remove the spools killed processes left in the system temp dir.
+
+    Call it before this process makes a spool: one that carries this process's id is
+    then an earlier process's, as in a container restarted in place, where the ids
+    repeat. One of another running process stays, such as an integrity sweep's beside
+    the API. One that cannot be removed is logged and left.
+    """
+
+    for path in Path(tempfile.gettempdir()).iterdir():
+        spool = _TEMP_DIR_SPOOL.fullmatch(path.name)
+        if spool is None or _is_another_running_process(int(spool[1])):
+            continue
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as exc:
+            _LOG.warning("could not remove the leftover spool %s: %s", path, exc)
+        else:
+            _LOG.info("removed the spool %s, which a killed process left", path)
+
+
+def _is_another_running_process(pid: int) -> bool:
+    if pid == os.getpid():
+        return False
+    try:
+        os.kill(pid, 0)
+    except (ProcessLookupError, OverflowError):
+        return False
+    except PermissionError:
+        pass
+    return True
 
 
 def _reclaim_orphan(
@@ -2945,12 +2992,19 @@ class FsStorage(Storage):
         data: bytes | BinaryIO,
         *,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         await self._under_server_lock(
             community_id,
             server_id,
             functools.partial(
-                self._write_file, community_id, server_id, rel_path, data, origin
+                self._write_file,
+                community_id,
+                server_id,
+                rel_path,
+                data,
+                origin,
+                keep_version,
             ),
         )
 
@@ -2961,6 +3015,7 @@ class FsStorage(Storage):
         rel_path: RelPath,
         data: bytes | BinaryIO,
         origin: VersionOrigin | None,
+        keep_version: bool,
     ) -> None:
         # The working-set root (an empty rel_path, e.g. the file route's default
         # ``path="."``) names a directory, not a file. Writing it would target the
@@ -3013,7 +3068,7 @@ class FsStorage(Storage):
             # Capture the prior version BEFORE overwriting (Section 4.4/5), so a
             # crash mid-write leaves both the old content and the retained version
             # consistent.
-            captured = target.is_file()
+            captured = keep_version and target.is_file()
             if captured:
                 self._capture_version(community_id, server_id, rel_path, target, origin)
             self._seam.reach(PublishPhase.AFTER_VERSION_CAPTURE)
@@ -3082,12 +3137,18 @@ class FsStorage(Storage):
         rel_path: RelPath,
         *,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         await self._under_server_lock(
             community_id,
             server_id,
             functools.partial(
-                self._delete_file, community_id, server_id, rel_path, origin
+                self._delete_file,
+                community_id,
+                server_id,
+                rel_path,
+                origin,
+                keep_version,
             ),
         )
 
@@ -3097,6 +3158,7 @@ class FsStorage(Storage):
         server_id: ServerId,
         rel_path: RelPath,
         origin: VersionOrigin | None,
+        keep_version: bool,
     ) -> None:
         # Resolve ``current`` and check the precondition INSIDE the server lock:
         # the resolved snapshot dir is a concurrent commit's
@@ -3126,7 +3188,8 @@ class FsStorage(Storage):
             raise NotFoundError(f"file not found: {rel_path.value!r}")
         # Capture the content BEFORE removing it (Section 5), so a delete is
         # reversible by rollback exactly like an overwrite is.
-        self._capture_version(community_id, server_id, rel_path, target, origin)
+        if keep_version:
+            self._capture_version(community_id, server_id, rel_path, target, origin)
         self._seam.reach(PublishPhase.AFTER_VERSION_CAPTURE)
         # Authoritative edit -> bump the generation, before the
         # mutation.

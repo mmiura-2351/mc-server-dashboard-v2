@@ -193,7 +193,13 @@ def test_refresh_all_returns_invalidated_catalogs() -> None:
     with client:
         resp = client.post("/api/versions/refresh")
     assert resp.status_code == 200
-    assert set(resp.json()["invalidated"]) == {"vanilla", "paper", "fabric", "forge"}
+    assert set(resp.json()["invalidated"]) == {
+        "vanilla",
+        "paper",
+        "fabric",
+        "forge",
+        "neoforge",
+    }
     assert refresh.calls == [None]
 
 

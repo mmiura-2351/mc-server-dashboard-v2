@@ -30,7 +30,7 @@ from sqlalchemy.sql import false
 
 from mc_server_dashboard_api.core.adapters.database import Base
 
-_SERVER_TYPES = ("vanilla", "paper", "fabric", "forge")
+_SERVER_TYPES = ("vanilla", "paper", "fabric", "forge", "neoforge")
 _DESIRED_STATES = ("running", "stopped")
 _OBSERVED_STATES = (
     "starting",
@@ -117,10 +117,9 @@ class ServerModel(Base):
     # The Minecraft game port, assigned at create from the configured range and unique
     # deployment-wide. Nullable: a row from before port tracking carries none.
     game_port: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    # The public Bedrock UDP port, allocated from the dedicated UDP window when Geyser
-    # is detected among the server's plugins and released on Geyser uninstall or on a
-    # backup restore that leaves no Geyser. Nullable: NULL is the not-Bedrock-enabled
-    # state.
+    # The public Bedrock UDP port, allocated from the dedicated UDP window when the
+    # server gets a Geyser plugin that it loads and released on Geyser uninstall or on a
+    # backup restore that leaves no Geyser. Nullable: NULL until then.
     bedrock_port: Mapped[int | None] = mapped_column(Integer, nullable=True)
     desired_state: Mapped[str] = mapped_column(String, nullable=False)
     observed_state: Mapped[str] = mapped_column(String, nullable=False)
@@ -201,6 +200,12 @@ class ServerModel(Base):
     # set before the prune removes anything, never cleared. Writes to the working set, a
     # start and an export refuse the row.
     deletion_incomplete: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=false()
+    )
+    # Whether a backup restore of the server has steps left: set right before its
+    # publish, cleared once its last step is done. The next start of the API or of the
+    # server finishes them.
+    restore_incomplete: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=false()
     )
     # The Worker that holds the server's working set known to be torn, or NULL. Set by

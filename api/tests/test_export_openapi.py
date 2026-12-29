@@ -49,6 +49,17 @@ def test_export_output_is_deterministic(tmp_path: Path) -> None:
     assert first.read_text(encoding="utf-8") == second.read_text(encoding="utf-8")
 
 
+def test_export_ignores_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Read, this URL would be refused, and pydantic's message quotes it.
+    monkeypatch.setenv(
+        "MCD_API_DATABASE__URL", "postgresql+asyncpg://mcsd:own@S3ntinel:tail@db/mcsd"
+    )
+
+    assert main([str(tmp_path / "openapi.json")]) == 0
+
+
 def test_main_requires_exactly_one_argument() -> None:
     assert main([]) == 2
     assert main(["a", "b"]) == 2

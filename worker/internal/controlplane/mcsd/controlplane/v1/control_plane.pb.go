@@ -285,8 +285,9 @@ type FileAccessReason int32
 const (
 	// Unspecified is the default for a non-file failure, for a genuine path
 	// denial (a traversal-unsafe path: absolute, a ".." component, or a
-	// resolution refusal) and for a read of a FIFO, socket or device. The API
-	// maps it to 422 invalid_path.
+	// resolution refusal), for an edit whose path is too deep or too long to
+	// snapshot, and for a read of a FIFO, socket or device. The API maps it to
+	// 422 invalid_path.
 	FileAccessReason_FILE_ACCESS_REASON_UNSPECIFIED FileAccessReason = 0
 	// The target path resolves to a directory where a file was required (a read or
 	// an edit of a directory). The API maps it to 422 is_a_directory.
@@ -702,10 +703,10 @@ func (LogStream) EnumDescriptor() ([]byte, []int) {
 // Exactly one payload field is set.
 type WorkerMessage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// correlation_id ties a flow together end to end (REQUIREMENTS.md NFR-OBS-1).
+	// correlation_id pairs a message with its answer (CONTROL_PLANE.md Section 3).
 	// For a command_result it MUST equal the originating ApiCommand.command_id so
 	// the API can match a result to its command. For unsolicited events it is a
-	// fresh id the API can log and trace.
+	// fresh id, which the API neither reads nor logs.
 	CorrelationId string `protobuf:"bytes,1,opt,name=correlation_id,json=correlationId,proto3" json:"correlation_id,omitempty"`
 	// emitted_at is the Worker's clock reading when the message was produced.
 	EmittedAt *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=emitted_at,json=emittedAt,proto3" json:"emitted_at,omitempty"`
@@ -826,9 +827,9 @@ func (*WorkerMessage_Event) isWorkerMessage_Payload() {}
 // Exactly one payload field is set.
 type ApiMessage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// correlation_id traces the flow (REQUIREMENTS.md NFR-OBS-1). For a command it
-	// is the same value as the command's command_id; for register_ack it echoes
-	// the Register message's correlation_id.
+	// correlation_id pairs a message with its answer (CONTROL_PLANE.md Section 3).
+	// For a command it is the same value as the command's command_id; for
+	// register_ack it echoes the Register message's correlation_id.
 	CorrelationId string `protobuf:"bytes,1,opt,name=correlation_id,json=correlationId,proto3" json:"correlation_id,omitempty"`
 	// sent_at is the API's clock reading when the message was produced.
 	SentAt *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=sent_at,json=sentAt,proto3" json:"sent_at,omitempty"`
@@ -1785,9 +1786,11 @@ func (x *StartServer) GetServerPropertiesSeed() []byte {
 	return nil
 }
 
-// StopServer stops a running server. A graceful stop first flushes the world
-// and sends the server's own stop over RCON; set force to skip both. The final
-// snapshot (FR-DATA-7) is a SnapshotTrigger of its own, sent after the stop.
+// StopServer stops a running server. A graceful stop first flushes the world,
+// and kills the server at once if that succeeds. If it fails, the server's own
+// stop is sent over RCON, then SIGTERM, then the kill. Set force to skip the
+// flush and the RCON stop. The final snapshot (FR-DATA-7) is a SnapshotTrigger of
+// its own, sent after the stop.
 type StopServer struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Force         bool                   `protobuf:"varint,1,opt,name=force,proto3" json:"force,omitempty"`
@@ -2310,9 +2313,10 @@ func (x *TunnelDial) GetTlsCaPem() string {
 }
 
 // OpenBedrockTunnel instructs the Worker to open a Bedrock relay tunnel for one
-// server. While a relay is registered, the API sends it each time it records a
-// server with a Bedrock port (server.bedrock_port) and an enabled Geyser plugin
-// as running, and again for each such running server when the relay's Register
+// server. While a relay is registered and the deployment's Bedrock gate is on, the
+// API sends it each time it records a server with a Bedrock port
+// (server.bedrock_port) and a Geyser plugin that it loads (enabled, with a side
+// other than client) as running, and again for each such running server when the relay's Register
 // changes the API's stored registration.
 //
 // The Worker's QUIC dial-out to the relay carries (server_id, bedrock_port,
@@ -2418,8 +2422,10 @@ func (x *OpenBedrockTunnel) GetTlsCaPem() string {
 
 // CloseBedrockTunnel instructs the Worker to close a previously opened Bedrock
 // relay tunnel for one server. The API sends it, for a server with a Bedrock
-// port and an enabled Geyser plugin, when it applies a Worker's report of any
-// state but running or when a stop converges. A Worker disconnect sends none.
+// port and a Geyser plugin that it loads, when it applies a Worker's report of
+// any state but running or when a stop converges. With the Bedrock gate off it
+// also sends it where it would send OpenBedrockTunnel. A Worker disconnect sends
+// none.
 type CloseBedrockTunnel struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// server_id identifies the local server whose Bedrock tunnel to close.
@@ -2665,13 +2671,13 @@ func (*CommandResult_FileContent) isCommandResult_Result() {}
 func (*CommandResult_FileListing) isCommandResult_Result() {}
 
 // FileListing is the directory listing returned for a ListFiles command.
-// Entries are unordered, as the directory read returned them.
+// Entries are sorted by name, in the byte order of the name on the Worker's disk.
 type FileListing struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// entries are the directory's immediate children (not recursive).
 	Entries []*FileEntry `protobuf:"bytes,1,rep,name=entries,proto3" json:"entries,omitempty"`
 	// truncated is true when the directory held more than the Worker's per-listing
-	// cap and entries was clipped to that cap. The browse view shows a partial
+	// cap and entries was clipped to the first of them by name. The browse view shows a partial
 	// listing rather than refusing an enormous directory.
 	Truncated     bool `protobuf:"varint,2,opt,name=truncated,proto3" json:"truncated,omitempty"`
 	unknownFields protoimpl.UnknownFields

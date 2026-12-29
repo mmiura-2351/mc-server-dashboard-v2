@@ -1,14 +1,11 @@
 """server plugin sha256: content-addressed cache column + index
 
-Adds the ``sha256`` column to ``server_plugin`` (issue #1306): the SHA-256
-content address of the installed jar in the content-addressed cache. Identical
-content shares one cached blob keyed by this hash; ``checksum_sha512`` stays for
-Modrinth integrity verification. Nullable so existing rows (installed before the
-cache) keep a NULL content address and are simply not cache-deduped.
+Adds the ``sha256`` column to ``server_plugin``: the jar's address in the
+content-addressed cache, where identical jars share one blob. Existing rows keep
+NULL, for no cached blob.
 
-Also indexes ``checksum_sha512``: the download-cache lookup maps a Modrinth
-version's published SHA-512 to the cached SHA-256, so the same version is not
-re-downloaded per server.
+The index on ``checksum_sha512`` serves the download cache, which maps the SHA-512
+a catalog publishes to the cached ``sha256``.
 
 Revision ID: 0020_server_plugin_sha256
 Revises: 0019_server_plugins

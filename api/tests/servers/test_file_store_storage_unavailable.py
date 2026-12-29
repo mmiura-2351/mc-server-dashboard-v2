@@ -69,7 +69,7 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
     ServerId as StorageServerId,
 )
 from tests.storage.fake_s3 import FakeS3Store
-from tests.storage.faulty_s3 import Faults, faulty_s3_factory
+from tests.storage.faulty_s3 import Faults, deletes_a_file, faulty_s3_factory
 from tests.storage.helpers import drain, tar_stream
 
 
@@ -217,7 +217,7 @@ async def test_dir_zip_outage_while_listing_a_subdirectory_aborts_the_zip() -> N
     rig = await _published()
     # The requested root lists fine; only the walk's descent into ``world`` fails.
     rig.faults.when = lambda op, key: (
-        op == "list_objects" and "/snapshots/" in key and key.endswith("/world/")
+        op == "list_level" and "/snapshots/" in key and key.endswith("/world/")
     )
 
     with pytest.raises(ServerFileStorageUnavailableError):
@@ -398,7 +398,7 @@ async def test_rename_file_interrupted_between_copy_and_delete_leaves_both_names
     than the rename finishing."""
 
     rig = await _published()
-    rig.faults.when = lambda op, key: op == "delete_object"
+    rig.faults.when = deletes_a_file
 
     with pytest.raises(ServerFileStorageUnavailableError):
         await _CALLS["rename_file"](rig)
@@ -426,7 +426,7 @@ async def test_rename_dir_interrupted_between_copy_and_delete_leaves_both_trees(
     None
 ):
     rig = await _published()
-    rig.faults.when = lambda op, key: op == "delete_object"
+    rig.faults.when = deletes_a_file
 
     with pytest.raises(ServerFileStorageUnavailableError):
         await _CALLS["rename_dir"](rig)

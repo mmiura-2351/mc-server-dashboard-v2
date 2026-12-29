@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep API benchmark collection separate from the normal pytest suite (#3155).
+"""Keep API benchmark collection separate from the normal pytest suite.
 
 The API pytest configuration disables the benchmark plugin by default, but that
 does not prevent benchmark functions from being collected and run once as

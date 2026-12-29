@@ -13,6 +13,9 @@ prepend arbitrary entries to ``X-Forwarded-For``, but our trusted proxy appends
 the real peer on the right, so walking from the right and skipping our own
 trusted proxies lands on the address the attacker could not forge.
 
+The caller passes every line of a forwarded header, joined with commas in order:
+a proxy may add a line of its own after the client's instead of appending to it.
+
 The request scheme follows the same trust: the connection's own, unless the peer
 is trusted, and then the right-most ``X-Forwarded-Proto`` value when it is
 ``http`` or ``https``. The right-most value is the one the trusted peer
@@ -26,7 +29,6 @@ import ipaddress
 from collections.abc import Sequence
 from ipaddress import IPv4Network, IPv6Network
 
-_FORWARDED_FOR_HEADER = "x-forwarded-for"
 _FORWARDED_SCHEMES = frozenset({"http", "https"})
 
 
@@ -67,16 +69,6 @@ def resolve_scheme(
         return scheme
     nearest = forwarded_proto.rsplit(",", 1)[-1].strip()
     return nearest if nearest in _FORWARDED_SCHEMES else scheme
-
-
-def forwarded_for_header(headers: object) -> str | None:
-    """Read the ``X-Forwarded-For`` value from a mapping-like headers object."""
-
-    getter = getattr(headers, "get", None)
-    if getter is None:
-        return None
-    value = getter(_FORWARDED_FOR_HEADER)
-    return value if isinstance(value, str) else None
 
 
 def _rightmost_untrusted(

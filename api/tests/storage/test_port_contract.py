@@ -3105,6 +3105,23 @@ async def test_write_file_overwrites_and_retains_prior_version(
 
 # 12 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(12 * 10 + 30)
+async def test_a_jar_is_replaced_and_deleted_with_no_version_kept(
+    harness: StorageHarness,
+) -> None:
+    community, server = new_scope()
+    jar = RelPath("mods/a.jar")
+    await harness.publish(community, server, {"mods/a.jar": b"v1", "cfg": b"c"})
+
+    await harness.storage.write_file(community, server, jar, b"v2", keep_version=False)
+    assert await harness.storage.read_file(community, server, jar) == b"v2"
+    await harness.storage.delete_file(community, server, jar, keep_version=False)
+
+    assert not await harness.storage.path_exists(community, server, jar)
+    assert await harness.storage.list_file_versions(community, server, jar) == []
+
+
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s.
+@pytest.mark.timeout(12 * 10 + 30)
 @pytest.mark.parametrize("published", [True, False], ids=["published", "unpublished"])
 async def test_write_file_writes_a_file_read_to_its_end(
     harness: StorageHarness, published: bool
@@ -3195,6 +3212,30 @@ async def test_a_write_in_progress_lists_only_the_names_held_before(
         await harness.storage.read_file(community, server, RelPath("world/big.bin"))
         == data
     )
+
+
+async def test_the_search_view_answers_as_the_store_does(
+    harness: StorageHarness,
+) -> None:
+    community, server = new_scope()
+    async with harness.storage.open_search_view(community, server) as view:
+        assert await view.list_dir(RelPath(".")) == []
+    await harness.publish(
+        community,
+        server,
+        {"a.txt": b"a", "world/level.dat": b"bb", "world/data/r.json": b"ccc"},
+    )
+    await harness.storage.make_dir(community, server, RelPath("world/empty"))
+
+    async with harness.storage.open_search_view(community, server) as view:
+        for path in map(RelPath, (".", "world", "world/data", "world/empty")):
+            listed = await harness.storage.list_dir(community, server, path)
+            assert await view.list_dir(path) == listed
+        assert await view.read_file(RelPath("world/data/r.json")) == b"ccc"
+        with pytest.raises(NotFoundError):
+            await view.list_dir(RelPath("gone"))
+        with pytest.raises(NotFoundError):
+            await view.read_file(RelPath("world/gone.txt"))
 
 
 async def test_a_255_byte_name_is_written_on_both_backends(
