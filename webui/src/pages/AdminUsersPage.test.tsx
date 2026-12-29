@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -13,10 +14,7 @@ import { ToastProvider } from "../components/Toast.tsx";
 import { t } from "../i18n/index.ts";
 import { AdminUsersPage } from "./AdminUsersPage.tsx";
 
-// Admin Users page tests (#475). The api client is mocked and dispatched by
-// path; useCurrentUser is mocked so a test controls who "you" is (self-action
-// edges). Each lifecycle action asserts the exact request shape the platform-
-// admin routes declare (admin_users.py / schema.ts).
+// useCurrentUser is mocked so a test controls who "you" is.
 
 const mockApi = vi.hoisted(() => ({
   get: vi.fn(),
@@ -60,8 +58,7 @@ function listResponse(over: Record<string, unknown> = {}) {
   };
 }
 
-// A history probe: drives navigate(-1) so a test can simulate the Back button
-// against the in-memory router (#514 offset history).
+// Drives navigate(-1), so a test can press Back against the in-memory router.
 function BackProbe() {
   const navigate = useNavigate();
   return (
@@ -169,7 +166,6 @@ describe("AdminUsersPage", () => {
     );
 
     mockApi.get.mockClear();
-    // Simulate the browser Back button: it pops the pushed offset entry.
     fireEvent.click(screen.getByText("router-back"));
     await waitFor(() =>
       expect(mockApi.get).toHaveBeenCalledWith(
@@ -177,6 +173,93 @@ describe("AdminUsersPage", () => {
         { signal: expect.any(AbortSignal) },
       ),
     );
+  });
+
+  it("moves to the last page with rows, past which Back does not stop (#5680)", async () => {
+    let total = 101;
+    mockApi.get.mockImplementation((path: string) => {
+      const offset = Number(
+        new URL(path, "http://x").searchParams.get("offset"),
+      );
+      const rows = Math.max(0, Math.min(50, total - offset));
+      return Promise.resolve(
+        listResponse({
+          total,
+          offset,
+          users: Array.from({ length: rows }, (_, i) =>
+            user({ id: `u${offset + i}`, username: `user${offset + i}` }),
+          ),
+        }),
+      );
+    });
+    mockApi.delete.mockImplementation(() => {
+      total = 100;
+      return Promise.resolve(undefined);
+    });
+    renderPage();
+    await screen.findByText("user0");
+    for (const first of ["user50", "user100"]) {
+      fireEvent.click(
+        screen.getByRole("button", { name: t("admin.users.next") }),
+      );
+      await screen.findByText(first);
+    }
+    fireEvent.click(
+      screen.getByRole("button", { name: t("admin.users.delete") }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByRole("textbox"), {
+      target: { value: "user100" },
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", {
+        name: t("admin.users.deleteConfirm"),
+      }),
+    );
+
+    expect(
+      await screen.findByText(
+        t("admin.users.range", { from: 51, to: 100, total: 100 }),
+      ),
+    ).toBeInTheDocument();
+    // The entry of the page that is gone was replaced.
+    fireEvent.click(screen.getByText("router-back"));
+    fireEvent.click(screen.getByText("router-back"));
+    expect(await screen.findByText("user0")).toBeInTheDocument();
+  });
+
+  it("opens the page that was gone once it has a row again (#5680)", async () => {
+    let total = 51;
+    mockApi.get.mockImplementation((path: string) => {
+      const offset = Number(
+        new URL(path, "http://x").searchParams.get("offset"),
+      );
+      const rows = Math.max(0, Math.min(50, total - offset));
+      return Promise.resolve(
+        listResponse({
+          total,
+          offset,
+          users: Array.from({ length: rows }, (_, i) =>
+            user({ id: `u${offset + i}`, username: `user${offset + i}` }),
+          ),
+        }),
+      );
+    });
+    const { queryClient } = renderPage("/admin/users?offset=50");
+    await screen.findByText("user50");
+    const read = () =>
+      act(() => queryClient.invalidateQueries({ queryKey: ["users", "list"] }));
+    // The last page loses its only row, then gets one again.
+    total = 50;
+    await read();
+    await screen.findByText("user0");
+    total = 51;
+    await read();
+    const next = screen.getByRole("button", { name: t("admin.users.next") });
+    await waitFor(() => expect(next).toBeEnabled());
+    fireEvent.click(next);
+
+    expect(await screen.findByText("user50")).toBeInTheDocument();
   });
 
   it("deactivates an active user via POST .../deactivate", async () => {
@@ -264,7 +347,6 @@ describe("AdminUsersPage", () => {
     renderPage();
     await screen.findByText("alice");
 
-    // Revoke is offered for self; deactivate/delete are not.
     fireEvent.click(
       screen.getByRole("button", { name: t("admin.users.revokeAdmin") }),
     );
@@ -272,7 +354,6 @@ describe("AdminUsersPage", () => {
       screen.queryByRole("button", { name: t("admin.users.deactivate") }),
     ).not.toBeInTheDocument();
 
-    // No PUT until the self-revoke confirm.
     expect(mockApi.put).not.toHaveBeenCalled();
     fireEvent.click(
       screen.getByRole("button", { name: t("admin.users.selfRevokeConfirm") }),
@@ -344,8 +425,6 @@ describe("AdminUsersPage", () => {
     });
     fireEvent.click(deactivate);
 
-    // The row's actions disable while the mutation is pending so a second click
-    // can't double-fire.
     await waitFor(() => {
       expect(deactivate).toBeDisabled();
     });
@@ -359,6 +438,31 @@ describe("AdminUsersPage", () => {
     await waitFor(() => {
       expect(deactivate).not.toBeDisabled();
     });
+  });
+
+  it("runs an action on another user while the first is in flight (#5676)", async () => {
+    mockApi.get.mockResolvedValue(
+      listResponse({
+        users: [user(), user({ id: "u2", username: "bob" })],
+        total: 2,
+      }),
+    );
+    mockApi.post.mockReturnValue(new Promise(() => {}));
+    renderPage();
+    await screen.findByText("alice");
+    const deactivate = screen.getAllByRole("button", {
+      name: t("admin.users.deactivate"),
+    });
+    fireEvent.click(deactivate[0]);
+    await waitFor(() => expect(deactivate[0]).toBeDisabled());
+    fireEvent.click(deactivate[1]);
+
+    await waitFor(() => expect(deactivate[1]).toBeDisabled());
+    expect(deactivate[0]).toBeDisabled();
+    expect(mockApi.post.mock.calls).toEqual([
+      ["/api/admin/users/u1/deactivate"],
+      ["/api/admin/users/u2/deactivate"],
+    ]);
   });
 
   it("surfaces the self_target conflict message on a 409", async () => {
@@ -375,6 +479,44 @@ describe("AdminUsersPage", () => {
     expect(
       await screen.findByText(t("admin.users.error.self_target")),
     ).toBeInTheDocument();
+  });
+
+  it("keeps a second create dialog open when the cancelled one is answered (#5678)", async () => {
+    let answer: (value: unknown) => void = () => {};
+    mockApi.post.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    renderPage();
+    await screen.findByText("alice");
+    const open = () =>
+      fireEvent.click(
+        screen.getByRole("button", { name: t("admin.users.create") }),
+      );
+    const username = () =>
+      screen.getByLabelText(t("admin.users.usernameLabel"));
+    open();
+    for (const [key, value] of [
+      ["admin.users.usernameLabel", "first"],
+      ["admin.users.emailLabel", "first@example.com"],
+      ["admin.users.passwordLabel", "Long-Passw0rd-xy"],
+    ] as const) {
+      fireEvent.change(screen.getByLabelText(t(key)), { target: { value } });
+    }
+    fireEvent.click(
+      screen.getByRole("button", { name: t("admin.users.createSubmit") }),
+    );
+    await waitFor(() => expect(mockApi.post).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    open();
+    fireEvent.change(username(), { target: { value: "second" } });
+    answer(user({ username: "first" }));
+
+    expect(
+      await screen.findByText(t("admin.users.created")),
+    ).toBeInTheDocument();
+    expect(username()).toHaveValue("second");
   });
 
   it("creates a user via POST /admin/users", async () => {
@@ -451,8 +593,8 @@ describe("AdminUsersPage", () => {
     },
   );
 
-  // A value past the request's max_length is refused as a structural 422
-  // (#4727). The field error is chosen by `type`, never the English `msg`.
+  // A value past the request's max_length is refused as a structural 422. The
+  // field error is chosen by `type`, never the English `msg`.
   it.each([
     ["username", "admin.users.usernameLabel"],
     ["email", "admin.users.emailLabel"],
@@ -557,8 +699,8 @@ describe("AdminUsersPage", () => {
   });
 
   it("shows a generic inline error when create fails without a mapped reason", async () => {
-    // A 500 / network failure carries no problem reason; the dialog must still
-    // surface feedback rather than sit silent.
+    // A 500 or a network failure carries no reason this form maps; the dialog
+    // must still say something.
     mockApi.post.mockRejectedValue(new Error("network down"));
     renderPage();
     await screen.findByText("alice");
@@ -585,7 +727,7 @@ describe("AdminUsersPage", () => {
   });
 
   // Password managers offer their generator on a create-user form's
-  // new-password field and save the result against its username field (#4094).
+  // new-password field and save the result against its username field.
   it("marks the create-user username and named new-password fields for password managers", async () => {
     renderPage();
     await screen.findByText("alice");
@@ -602,8 +744,8 @@ describe("AdminUsersPage", () => {
     expect(password).toHaveAttribute("autocomplete", "new-password");
   });
 
-  // A script's form.submit() fires no submit event, so a GET form would put
-  // the named credentials in the URL (#4180).
+  // A script's form.submit() fires no submit event, so a GET form would put the
+  // named credentials in the URL.
   it("posts the create-user form", async () => {
     renderPage();
     await screen.findByText("alice");

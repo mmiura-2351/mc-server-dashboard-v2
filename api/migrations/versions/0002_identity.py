@@ -1,9 +1,8 @@
 """identity: user and refresh_token tables
 
-Creates the identity tables exactly per docs/app/DATABASE.md Section 4: a global
-``user`` identity with case-insensitive username uniqueness and a
-``refresh_token`` revocation/expiry record keyed to it (``ON DELETE CASCADE``),
-with the indexes used by "revoke all sessions" and expiry sweeps.
+Creates the global ``user`` identity, its username unique whatever its case, and
+the ``refresh_token`` records keyed to it (``ON DELETE CASCADE``), with the
+indexes for revoking a user's sessions and for expiry.
 
 Revision ID: 0002_identity
 Revises: 0001_baseline
@@ -43,9 +42,8 @@ def upgrade() -> None:
         sa.UniqueConstraint("username", name="uq_user_username"),
         sa.UniqueConstraint("email", name="uq_user_email"),
     )
-    # Case-insensitive username uniqueness (DATABASE.md Section 4): the plain
-    # UNIQUE(username) above guards exact spellings; this functional index makes
-    # two case-variant spellings collide as well.
+    # UNIQUE(username) above guards exact spellings only; this makes two spellings
+    # that differ in case collide as well.
     op.create_index(
         "uq_user_username_lower",
         "user",
@@ -70,14 +68,13 @@ def upgrade() -> None:
         ),
         sa.UniqueConstraint("token_hash", name="uq_refresh_token_token_hash"),
     )
-    # "Revoke all sessions" for a user (DATABASE.md Section 4).
+    # For revoking all of a user's sessions.
     op.create_index(
         "ix_refresh_token_user_id",
         "refresh_token",
         ["user_id"],
     )
-    # Expiry sweeps over still-live tokens (DATABASE.md Section 4: partial index
-    # on expires_at for the not-yet-revoked rows).
+    # For expiry sweeps; 0060 drops it.
     op.create_index(
         "ix_refresh_token_expires_at",
         "refresh_token",

@@ -93,21 +93,19 @@ from mc_server_dashboard_api.community.domain.value_objects import (
     UserId,
 )
 from mc_server_dashboard_api.core.adapters.database import create_session_factory
-from mc_server_dashboard_api.fleet.adapters.real_time_events import (
-    InProcessRealTimeEvents,
-)
 from mc_server_dashboard_api.identity.adapters.unit_of_work import (
     SqlAlchemyUnitOfWork as IdentityUnitOfWork,
-)
-from mc_server_dashboard_api.servers.adapters.unit_of_work import (
-    SqlAlchemyUnitOfWork as ServersUnitOfWork,
 )
 from mc_server_dashboard_api.servers.application.manage_server import DeleteServer
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId as ServersCommunityId,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import ServerId
-from tests.integration.races import await_settled, race_database
+from tests.integration.races import (
+    ServerDeletePidUnitOfWork,
+    await_settled,
+    race_database,
+)
 from tests.servers.fakes import FakeBackupArchiveStore
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
@@ -428,6 +426,7 @@ async def _update_role(world: _World, uow: SqlAlchemyUnitOfWork) -> object:
         role_id=world.ops,
         actor_id=world.manager,
         permissions={_STOP, _START},
+        expected_permissions={_STOP},
     )
 
 
@@ -459,6 +458,7 @@ async def _remove_start_from_role(world: _World, uow: SqlAlchemyUnitOfWork) -> N
         role_id=world.managers,
         actor_id=world.owner,
         permissions={_ROLE_MANAGE, _GRANT_MANAGE, _STOP},
+        expected_permissions={_ROLE_MANAGE, _GRANT_MANAGE, _STOP, _START},
     )
 
 
@@ -487,6 +487,7 @@ async def _add_delete_to_starters(world: _World, uow: SqlAlchemyUnitOfWork) -> N
         role_id=world.starters,
         actor_id=world.owner,
         permissions={_START, _DELETE},
+        expected_permissions={_START},
     )
 
 
@@ -613,6 +614,7 @@ async def test_conferral_admitted_before_its_gate_is_revoked_is_refused(
         role_id=world.managers,
         actor_id=world.owner,
         permissions={_ROLE_MANAGE, _GRANT_MANAGE, _STOP, _START} - {gate},
+        expected_permissions={_ROLE_MANAGE, _GRANT_MANAGE, _STOP, _START},
     )
     before = await _conferred_rows(engine)
 
@@ -832,37 +834,6 @@ async def test_concurrent_role_changes_of_a_member_lose_neither(
     assert await _held_roles(world, world.member) == {world.starters}
 
 
-class _DeletePidServersUnitOfWork(ServersUnitOfWork):
-    """Servers unit of work reporting the pid ``DeleteServer`` deletes on.
-
-    :class:`DeleteServer` enters its unit of work four times (a community check before
-    its lifecycle lock, an at-rest check, the deletion mark, then the deleting
-    transaction). The pid is read at the third entry; the fourth, the one a lock would
-    block, gets the same pooled connection unless ``await_settled`` polls before it
-    starts.
-    """
-
-    def __init__(
-        self,
-        session_factory: async_sessionmaker[AsyncSession],
-        pid: asyncio.Future[int],
-    ) -> None:
-        super().__init__(session_factory, InProcessRealTimeEvents())
-        self._pid = pid
-        self._entries = 0
-
-    async def __aenter__(self) -> _DeletePidServersUnitOfWork:
-        await super().__aenter__()
-        self._entries += 1
-        if self._entries == 3:
-            assert self._session is not None
-            value = (
-                await self._session.execute(text("SELECT pg_backend_pid()"))
-            ).scalar_one()
-            self._pid.set_result(value)
-        return self
-
-
 async def test_grant_creation_on_the_actor_grant_survives_a_server_deletion(
     engine: AsyncEngine,
 ) -> None:
@@ -880,7 +851,7 @@ async def test_grant_creation_on_the_actor_grant_survives_a_server_deletion(
     pid: asyncio.Future[int] = asyncio.get_running_loop().create_future()
     deletion = asyncio.create_task(
         DeleteServer(
-            uow=_DeletePidServersUnitOfWork(world.factory, pid),
+            uow=ServerDeletePidUnitOfWork(world.factory, pid),
             backup_store=FakeBackupArchiveStore(),
         )(
             community_id=ServersCommunityId(world.community_id.value),
@@ -888,6 +859,7 @@ async def test_grant_creation_on_the_actor_grant_survives_a_server_deletion(
         )
     )
     await _await_settled(world.engine, deletion, pid)
+    assert not deletion.done()
     pause.resume.set()
     results = await asyncio.gather(creation, deletion, return_exceptions=True)
 
@@ -958,6 +930,7 @@ async def test_managers_editing_each_others_roles_do_not_deadlock(
             role_id=co_managers.id,
             actor_id=world.manager,
             permissions={_ROLE_MANAGE, _START, _STOP},
+            expected_permissions={_ROLE_MANAGE, _START},
         )
     )
     await pause.reached.wait()
@@ -968,6 +941,7 @@ async def test_managers_editing_each_others_roles_do_not_deadlock(
             role_id=world.managers,
             actor_id=co_manager,
             permissions={_ROLE_MANAGE, _GRANT_MANAGE, _STOP, _START},
+            expected_permissions={_ROLE_MANAGE, _GRANT_MANAGE, _STOP, _START},
         )
     )
     await _await_settled(world.engine, second, pid)

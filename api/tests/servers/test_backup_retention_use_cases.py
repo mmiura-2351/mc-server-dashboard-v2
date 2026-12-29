@@ -62,7 +62,6 @@ from tests.audit.fakes import RecordingAuditRecorder
 from tests.servers.fakes import (
     DatabaseOutageError,
     FakeBackupArchiveStore,
-    FakeClock,
     FakeLifecycleLock,
     FakeUnitOfWork,
     SessionTrackingUnitOfWork,
@@ -120,12 +119,10 @@ class _Env:
         self.store = store or FakeBackupArchiveStore()
         self.audit = RecordingAuditRecorder()
         self.lock = lock or FakeLifecycleLock()
-        self.clock = FakeClock(_NOW)
         self.prune = PruneScheduledBackups(
             uow=self.uow,
             backup_store=self.store,
             audit=self.audit,
-            clock=self.clock,
             lifecycle_lock=self.lock,
         )
         self.prunes = RetentionPrunes()
@@ -490,6 +487,39 @@ async def test_prune_tiered_policy_applies_bucket_selection() -> None:
 
     assert [b.id.value for b in pruned] == [today_old.id.value]
     assert today_new.id in env.uow.backups.by_id
+
+
+async def test_a_pause_in_backups_keeps_the_tiered_restore_points_before_it() -> None:
+    # A week of daily backups, three weeks with the server stopped, then the
+    # first scheduled backup after the pause, which the schedule runner follows
+    # with this prune.
+    env = _Env()
+    await env.seed_retention({"daily": 7, "weekly": 0, "monthly": 0})
+    after_pause = _backup(env.server.id, _NOW)
+    before_pause = [
+        _backup(env.server.id, _NOW - dt.timedelta(days=i)) for i in range(22, 29)
+    ]
+    for backup in (after_pause, *before_pause):
+        env.seed_backup(backup)
+
+    pruned = await env.prune(community_id=_COMMUNITY, server_id=env.server.id)
+
+    # The new backup's day is the 7th, so only the oldest day goes.
+    assert [b.id for b in pruned] == [before_pause[-1].id]
+
+
+async def test_a_tiered_policy_set_after_a_pause_keeps_scheduled_backups() -> None:
+    env = _Env()
+    scheduled = [
+        _backup(env.server.id, _NOW - dt.timedelta(days=i)) for i in range(60, 75)
+    ]
+    for backup in scheduled:
+        env.seed_backup(backup)
+
+    await env.set_retention(community_id=_COMMUNITY, server_id=env.server.id, daily=7)
+    await _background_prunes_done()
+
+    assert set(env.uow.backups.by_id) == {b.id for b in scheduled[:7]}
 
 
 async def test_prune_statistics_reflect_the_pruned_state() -> None:

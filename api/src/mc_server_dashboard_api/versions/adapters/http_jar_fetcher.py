@@ -6,13 +6,15 @@ The body is **streamed** (``aiter_bytes``) rather than read whole via
 hashes the returned bytes against the source's published digest, when there is one,
 before it stores them.
 
-A non-2xx response or a transport error becomes :class:`JarDownloadError`, and an
-over-cap body becomes :class:`JarTooLargeError`. The start then reuses the server's
-pooled JAR if it has one, and otherwise fails before placement with a 503
-``jar_unavailable``.
+A non-2xx response, a transport error or a download past :data:`DEADLINE_SECONDS`
+becomes :class:`JarDownloadError`, and an over-cap body becomes
+:class:`JarTooLargeError`. The start then reuses the server's pooled JAR if it has one,
+and otherwise fails before placement with a 503 ``jar_unavailable``.
 """
 
 from __future__ import annotations
+
+import asyncio
 
 import httpx2
 
@@ -29,6 +31,10 @@ from mc_server_dashboard_api.versions.domain.jar_fetcher import JarFetcher
 # JAR downloads are larger than manifest JSON, so the timeouts are longer.
 _TIMEOUT = httpx2.Timeout(60.0)
 
+# The whole download. The timeouts above start again with each byte, so they never end
+# one that a source keeps sending slowly.
+DEADLINE_SECONDS = 600.0
+
 # Hard ceiling on a single JAR download. 512 MiB is generous for any Minecraft
 # server JAR (vanilla/Paper server JARs are tens of MB) while bounding the memory a
 # single download can consume before its hash is verified. A body that crosses this
@@ -42,7 +48,10 @@ class HttpxJarFetcher(JarFetcher):
     async def fetch(self, url: str) -> bytes:
         try:
             pinned = await assert_url_allowed(url)
-            async with httpx2.AsyncClient(timeout=_TIMEOUT, trust_env=False) as client:
+            async with (
+                asyncio.timeout(DEADLINE_SECONDS),
+                httpx2.AsyncClient(timeout=_TIMEOUT, trust_env=False) as client,
+            ):
                 async with client.stream(
                     "GET",
                     pinned.url,
@@ -55,6 +64,10 @@ class HttpxJarFetcher(JarFetcher):
             raise JarDownloadError(str(exc)) from exc
         except httpx2.HTTPError as exc:
             raise JarDownloadError(str(exc)) from exc
+        except TimeoutError as exc:
+            raise JarDownloadError(
+                f"download not finished within {DEADLINE_SECONDS:g} s"
+            ) from exc
 
 
 async def _read_capped(response: httpx2.Response) -> bytes:

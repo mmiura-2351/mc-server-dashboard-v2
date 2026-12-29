@@ -1,6 +1,12 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { _resetForTesting, useUploadProgress } from "./useUploadProgress.ts";
+import { hardLogout } from "../auth/session.ts";
+import {
+  _resetForTesting,
+  startUpload,
+  type Upload,
+  useUploadProgress,
+} from "./useUploadProgress.ts";
 
 describe("useUploadProgress", () => {
   beforeEach(() => {
@@ -13,150 +19,114 @@ describe("useUploadProgress", () => {
     vi.useRealTimers();
   });
 
-  it("starts idle with no bytes tracked", () => {
+  function start(name: string, total: number): Upload {
+    let upload!: Upload;
+    act(() => {
+      upload = startUpload(name, total);
+    });
+    return upload;
+  }
+
+  it("starts with no upload", () => {
     const { result } = renderHook(() => useUploadProgress());
 
-    expect(result.current.active).toBe(false);
-    expect(result.current.loaded).toBe(0);
-    expect(result.current.total).toBe(0);
-    expect(result.current.percent).toBe(0);
+    expect(result.current).toEqual([]);
   });
 
-  it("becomes active and records the total once started", () => {
+  it("lists an upload with its total once started", () => {
     const { result } = renderHook(() => useUploadProgress());
 
-    act(() => result.current.start(2000));
+    start("a.zip", 2000);
 
-    expect(result.current.active).toBe(true);
-    expect(result.current.total).toBe(2000);
-    expect(result.current.loaded).toBe(0);
+    expect(result.current).toMatchObject([
+      { name: "a.zip", loaded: 0, total: 2000, percent: 0 },
+    ]);
   });
 
   it("tracks loaded bytes and computes the percentage", () => {
     const { result } = renderHook(() => useUploadProgress());
 
-    act(() => result.current.start(2000));
-    act(() => result.current.onProgress(500, 2000));
+    const upload = start("a.zip", 2000);
+    act(() => upload.onProgress(500, 2000));
 
-    expect(result.current.loaded).toBe(500);
-    expect(result.current.percent).toBe(25);
+    expect(result.current).toMatchObject([{ loaded: 500, percent: 25 }]);
   });
 
   it("clamps the percentage to 100 when loaded exceeds total", () => {
     const { result } = renderHook(() => useUploadProgress());
 
-    act(() => result.current.start(2000));
-    act(() => result.current.onProgress(2000, 2000));
+    const upload = start("a.zip", 2000);
+    act(() => upload.onProgress(2001, 2000));
 
-    expect(result.current.percent).toBe(100);
+    expect(result.current).toMatchObject([{ percent: 100 }]);
   });
 
   it("reports zero percent while the total is unknown", () => {
     const { result } = renderHook(() => useUploadProgress());
 
-    act(() => result.current.start(0));
-    act(() => result.current.onProgress(500, 0));
+    const upload = start("a.zip", 0);
+    act(() => upload.onProgress(500, 0));
 
-    expect(result.current.percent).toBe(0);
+    expect(result.current).toMatchObject([{ percent: 0 }]);
   });
 
   it("measures elapsed time from start", () => {
     const { result } = renderHook(() => useUploadProgress());
 
-    act(() => result.current.start(2000));
+    const upload = start("a.zip", 2000);
     act(() => {
       vi.setSystemTime(3000);
-      result.current.onProgress(1000, 2000);
+      upload.onProgress(1000, 2000);
     });
 
-    expect(result.current.elapsedMs).toBe(3000);
+    expect(result.current).toMatchObject([{ elapsedMs: 3000 }]);
   });
 
-  it("resets back to idle", () => {
+  it("aborts the signal and drops the upload when it is cancelled", () => {
     const { result } = renderHook(() => useUploadProgress());
 
-    act(() => result.current.start(2000));
-    act(() => result.current.onProgress(1000, 2000));
-    act(() => result.current.reset());
+    const upload = start("a.zip", 2000);
+    expect(upload.signal.aborted).toBe(false);
+    act(() => result.current[0].cancel?.());
 
-    expect(result.current.active).toBe(false);
-    expect(result.current.loaded).toBe(0);
-    expect(result.current.total).toBe(0);
+    expect(upload.signal.aborted).toBe(true);
+    expect(result.current).toEqual([]);
   });
 
-  it("returns a signal that is not aborted while active", () => {
+  it("keeps each of two uploads' bytes and Cancel its own (#5625)", () => {
     const { result } = renderHook(() => useUploadProgress());
 
-    let signal!: AbortSignal;
-    act(() => {
-      signal = result.current.start(2000);
-    });
+    const large = start("large.zip", 2000);
+    const small = start("small.zip", 100);
+    act(() => large.onProgress(500, 2000));
+    act(() => small.onProgress(100, 100));
+    expect(result.current).toMatchObject([
+      { name: "large.zip", loaded: 500, total: 2000 },
+      { name: "small.zip", loaded: 100, total: 100, cancel: undefined },
+    ]);
 
-    expect(signal.aborted).toBe(false);
+    act(() => small.end());
+    expect(result.current).toMatchObject([{ name: "large.zip", loaded: 500 }]);
+
+    act(() => result.current[0].cancel?.());
+    expect(large.signal.aborted).toBe(true);
+    expect(small.signal.aborted).toBe(false);
   });
 
-  it("aborts the signal and resets state when cancel is called", () => {
+  it("cancels every upload when the session ends (#5586, #5625)", () => {
     const { result } = renderHook(() => useUploadProgress());
 
-    let signal!: AbortSignal;
-    act(() => {
-      signal = result.current.start(2000);
-    });
-    act(() => result.current.cancel?.());
+    const first = start("first.zip", 2000);
+    const second = start("second.zip", 2000);
+    act(() => hardLogout());
 
-    expect(signal.aborted).toBe(true);
-    expect(result.current.active).toBe(false);
-  });
+    expect(first.signal.aborted).toBe(true);
+    expect(second.signal.aborted).toBe(true);
+    expect(result.current).toEqual([]);
 
-  it("creates a fresh signal on each start", () => {
-    const { result } = renderHook(() => useUploadProgress());
-
-    let first!: AbortSignal;
-    act(() => {
-      first = result.current.start(1000);
-    });
-    act(() => result.current.cancel?.());
-
-    let second!: AbortSignal;
-    act(() => {
-      second = result.current.start(2000);
-    });
-
-    expect(second).not.toBe(first);
-    expect(second.aborted).toBe(false);
-    expect(first.aborted).toBe(true);
-  });
-
-  it("returns the signal that cancel() aborts, without a re-render", () => {
-    const { result } = renderHook(() => useUploadProgress());
-
-    let signal!: AbortSignal;
-    act(() => {
-      // start() returns the fresh signal synchronously — no re-render needed.
-      signal = result.current.start(5000);
-    });
-
-    expect(signal.aborted).toBe(false);
-    act(() => result.current.cancel?.());
-    expect(signal.aborted).toBe(true);
-  });
-
-  it("returns a signal from start() that differs from a previous cancel'd one", () => {
-    const { result } = renderHook(() => useUploadProgress());
-
-    let first!: AbortSignal;
-    act(() => {
-      first = result.current.start(1000);
-    });
-    act(() => result.current.cancel?.());
-    expect(first.aborted).toBe(true);
-
-    let second!: AbortSignal;
-    act(() => {
-      second = result.current.start(2000);
-    });
-    expect(second.aborted).toBe(false);
-    // A cancelled controller must not leak into the next upload.
-    expect(second).not.toBe(first);
+    // The next user's bar shows no byte of them.
+    start("next.zip", 3);
+    act(() => first.onProgress(1500, 2000));
+    expect(result.current).toMatchObject([{ name: "next.zip", loaded: 0 }]);
   });
 });

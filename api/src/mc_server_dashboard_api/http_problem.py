@@ -100,9 +100,11 @@ _DATABASE_RETRY_AFTER_SECONDS = 5
 
 # Reason for the 507 an upload route answers when the API's own temporary
 # directory filled (``ENOSPC``, or ``EDQUOT`` for a quota) while it spooled an
-# uploaded file part there, and a server import when it filled while it spilled
-# the archive's members there. An operator frees space; the same
-# request then succeeds. A full store is not this: it keeps its own answers.
+# uploaded file part there, while a server import or a files upload's extract
+# spilled the archive's members there, while a resource-pack upload wrote a nested
+# or repacked pack there, or while a creation from a modpack downloaded or
+# unpacked the pack there. An operator frees space; the same request then
+# succeeds. A full store is not this: it keeps its own answers.
 INSUFFICIENT_STORAGE_REASON = "insufficient_storage"
 
 # An outage fails every request until it ends, so each of its causes (the

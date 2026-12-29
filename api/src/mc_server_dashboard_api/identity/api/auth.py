@@ -8,7 +8,9 @@ Refresh-token transport: login delivers the refresh token solely via an httpOnly
 cookie and returns only the access token in the body. Refresh and logout take the
 token from the body, for non-browser clients, and *fall back* to the cookie when
 the body carries none. They re-set / clear the cookie only when the request itself
-carried it, so a body-only request gets no Set-Cookie it never asked for.
+carried it, so a body-only request gets no Set-Cookie it never asked for. A refresh
+returns the rotated refresh token in the body only to a request that sent one there,
+so page script never reads the cookie's successor.
 
 CSRF posture: the cookie is ``SameSite=Strict``, which keeps the browser from
 attaching it to cross-site requests, and ``Path=/api/auth`` confines it to the
@@ -17,6 +19,7 @@ auth endpoints.
 
 from __future__ import annotations
 
+import uuid
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Body, Depends, Request, Response, status
@@ -54,7 +57,7 @@ from mc_server_dashboard_api.identity.domain.errors import (
     PasswordVerificationUnavailableError,
     RefreshTokenReuseError,
 )
-from mc_server_dashboard_api.identity.domain.value_objects import Username
+from mc_server_dashboard_api.identity.domain.value_objects import UserId, Username
 
 router = APIRouter(route_class=RequestBodyLimitRoute)
 
@@ -64,7 +67,7 @@ _COOKIE_PATH = "/api/auth"
 _COOKIE_SAMESITE: Literal["strict"] = "strict"
 
 
-def _set_refresh_cookie(
+def set_refresh_cookie(
     response: Response, token: str, token_cfg: TokenSettings
 ) -> None:
     response.set_cookie(
@@ -120,6 +123,10 @@ class RefreshRequest(BaseModel):
 class LogoutRequest(BaseModel):
     # The same DoS bound as ``RefreshRequest``.
     refresh_token: str | None = Field(default=None, min_length=1, max_length=256)
+    # The user the client is signed in as. The browser's tabs share the cookie, so
+    # it may be another user's by now, and that user stays signed in. Taken as
+    # given: it can only narrow what the presented token ends.
+    user_id: uuid.UUID | None = None
 
 
 class TokenResponse(BaseModel):
@@ -135,10 +142,10 @@ class TokenResponse(BaseModel):
 
 
 class AccessTokenResponse(BaseModel):
-    """Access-token-only response — used by login (#636) and session restore (#512).
+    """Access-token-only response: login, session restore, and a refresh by cookie.
 
-    No ``refresh_token``: login delivers it via the httpOnly cookie; restore
-    does not rotate, so there is no new refresh secret to hand back.
+    No ``refresh_token``: login and a refresh by cookie deliver it via the httpOnly
+    cookie; restore does not rotate, so there is no new refresh secret to hand back.
     """
 
     access_token: str
@@ -178,9 +185,13 @@ async def login(
             username=body.username, password=body.password, ip=client_ip
         )
     except InvalidCredentialsError as exc:
-        await recorder.record(
-            AuditEvent(operation=ops.AUTH_LOGIN, outcome=Outcome.DENIED)
-        )
+        # A lockout or the IP throttle refuses before it judges the password, as
+        # cheaply as a client can ask, and nothing deletes an audit row. So only a
+        # judged login adds one, at a rate the brute-force limits bound.
+        if exc.retry_after is None:
+            await recorder.record(
+                AuditEvent(operation=ops.AUTH_LOGIN, outcome=Outcome.DENIED)
+            )
         raise _unauthorized(retry_after=exc.retry_after) from exc
     except PasswordVerificationUnavailableError as exc:
         # The password was never judged (the hasher itself failed): a
@@ -196,7 +207,7 @@ async def login(
     # The access token in the body and the refresh cookie on the response are both
     # credentials, so no cache may keep this response.
     response.headers["Cache-Control"] = "no-store"
-    _set_refresh_cookie(response, result.pair.refresh_token, settings.auth.token)
+    set_refresh_cookie(response, result.pair.refresh_token, settings.auth.token)
     return AccessTokenResponse(access_token=result.pair.access_token)
 
 
@@ -209,7 +220,7 @@ async def refresh(
     use_case: Annotated[RefreshSession, Depends(get_refresh_session)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
     settings: Annotated[Settings, Depends(get_settings)],
-) -> TokenResponse:
+) -> TokenResponse | AccessTokenResponse:
     token_cfg = settings.auth.token
     # Body wins; fall back to the cookie. With neither, return the uniform 401
     # without invoking the use case.
@@ -244,11 +255,13 @@ async def refresh(
     await recorder.record(
         AuditEvent(operation=ops.AUTH_REFRESH, outcome=Outcome.SUCCESS)
     )
-    # The rotated pair rides in the body, so no cache may keep this response.
+    # The body carries an access token, so no cache may keep this response.
     response.headers["Cache-Control"] = "no-store"
     # Rotate the cookie only for clients that carried it.
     if cookie_token is not None:
-        _set_refresh_cookie(response, pair.refresh_token, token_cfg)
+        set_refresh_cookie(response, pair.refresh_token, token_cfg)
+    if body.refresh_token is None:
+        return AccessTokenResponse(access_token=pair.access_token)
     return TokenResponse.from_pair(pair)
 
 
@@ -300,10 +313,7 @@ async def logout(
 ) -> Response:
     token_cfg = settings.auth.token
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
-    # Clear the cookie only for clients that carried it.
     cookie_token = request.cookies.get(token_cfg.refresh_cookie_name)
-    if cookie_token is not None:
-        _clear_refresh_cookie(response, token_cfg)
     # Body wins; fall back to the cookie. Logout is idempotent: with no token
     # there is nothing to revoke, a clean 204 is returned (no enumeration signal).
     refresh_token = body.refresh_token or cookie_token
@@ -312,10 +322,21 @@ async def logout(
     # Both transports carried a token: revoke the cookie's session too, so logout
     # does not leave it valid server-side with no client holding it.
     superseded_token = cookie_token if body.refresh_token is not None else None
-    await use_case(refresh_token=refresh_token, superseded_token=superseded_token)
-    await recorder.record(
-        AuditEvent(operation=ops.AUTH_LOGOUT, outcome=Outcome.SUCCESS)
+    result = await use_case(
+        refresh_token=refresh_token,
+        superseded_token=superseded_token,
+        user_id=UserId(body.user_id) if body.user_id is not None else None,
     )
+    # Clear the cookie only for clients that carried it. Another user whose session
+    # goes on keeps it.
+    if cookie_token is not None and cookie_token not in result.left_alone:
+        _clear_refresh_cookie(response, token_cfg)
+    # Nobody signed out when no session ended, and anyone can ask with a made-up
+    # token, so a row for it could be added at will. The answer is the same.
+    if result.ended:
+        await recorder.record(
+            AuditEvent(operation=ops.AUTH_LOGOUT, outcome=Outcome.SUCCESS)
+        )
     return response
 
 

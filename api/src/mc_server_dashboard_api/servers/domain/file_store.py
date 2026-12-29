@@ -30,9 +30,10 @@ repeat finishes the change or answers a 404 or a 409 that shows what stands.
 from __future__ import annotations
 
 import abc
+import contextlib
 import enum
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass
 from typing import BinaryIO
 
@@ -42,8 +43,27 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 )
 
 
+@dataclass(frozen=True)
+class StreamedContent:
+    """The content of an export's entry that is read as the zip is written.
+
+    ``open`` starts the read, and yields ``size`` bytes.
+    """
+
+    size: int
+    open: Callable[[], AsyncIterator[bytes]]
+
+    def __len__(self) -> int:
+        return self.size
+
+
+# An entry an export adds to the working set's files: its name in the zip, and its bytes
+# or where they are read from.
+type ExportEntry = tuple[str, bytes | StreamedContent]
+
+
 class FileEntryKind(enum.Enum):
-    """What a listed entry itself is, judged without following a link (#3359).
+    """What a listed entry itself is, judged without following a link.
 
     Only a ``FILE`` can be opened and only a ``DIRECTORY`` browsed into; a running
     server's listing can also hold a ``SYMLINK`` or an ``OTHER`` (FIFO, socket,
@@ -111,8 +131,32 @@ class ArchiveTally:
     size: int
 
 
+class FileSearchView(abc.ABC):
+    """What a file search reads (:meth:`FileStore.open_search_view`).
+
+    Each method answers, and raises, as the store's method of its name.
+    """
+
+    @abc.abstractmethod
+    async def list_dir(self, rel_path: str) -> list[FileEntry]: ...
+
+    @abc.abstractmethod
+    async def read_file(self, rel_path: str) -> bytes: ...
+
+
 class FileStore(abc.ABC):
     """Port: the file layer's seam to the authoritative-copy file store."""
+
+    def open_search_view(
+        self, *, community_id: CommunityId, server_id: ServerId
+    ) -> contextlib.AbstractAsyncContextManager[FileSearchView]:
+        """Open a read-only view for a walk that reads thousands of files.
+
+        The default asks this store for each call. An adapter may share what the calls
+        have in common.
+        """
+
+        return contextlib.nullcontext(_StoreSearchView(self, community_id, server_id))
 
     @abc.abstractmethod
     def validate_rel_path(self, rel_path: str) -> str:
@@ -194,12 +238,14 @@ class FileStore(abc.ABC):
         rel_path: str,
         content: bytes | BinaryIO,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         """Edit one file in ``current/``, retaining the prior version (FR-FILE-3).
 
         ``content`` is the file's bytes, or a binary file read once, from where it
         stands to its end, a chunk at a time. The retained version
-        records ``origin`` when one is given.
+        records ``origin`` when one is given. ``keep_version=False`` retains none,
+        for a managed plugin jar.
         """
 
     @abc.abstractmethod
@@ -251,10 +297,12 @@ class FileStore(abc.ABC):
         server_id: ServerId,
         rel_path: str,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         """Delete one file from ``current/``, retaining the prior content.
 
-        The retained version records ``origin`` when one is given. Raises
+        The retained version records ``origin`` when one is given;
+        ``keep_version=False`` retains none, for a managed plugin jar. Raises
         :class:`ServerFileNotFoundError` for a missing path and
         :class:`InvalidFilePathError` for a traversal-unsafe one.
         """
@@ -369,14 +417,15 @@ class FileStore(abc.ABC):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        extra: list[tuple[str, bytes]],
+        extra: Sequence[ExportEntry],
     ) -> AsyncIterator[bytes]:
-        """Stream a zip of a subtree plus ``extra`` in-memory entries.
+        """Stream a zip of a subtree plus the ``extra`` entries.
 
         Like :meth:`download_dir` (same incremental, bounded-memory streaming sink),
-        but each ``(arcname, bytes)`` in ``extra`` is appended to the zip after the
-        subtree's files. The whole-server export uses this to carry an
-        ``export_metadata.json`` descriptor alongside the working set in one stream.
+        but each entry in ``extra`` is appended to the zip after the subtree's files,
+        a :class:`StreamedContent` read a chunk at a time as it is written. The
+        whole-server export uses this to carry an ``export_metadata.json`` descriptor
+        and the client-only mods' jars alongside the working set in one stream.
         A member the import would refuse or never publish is left out, with a
         warning logged: one at, or under, a working-set root name
         carrying the Worker's generation-marker prefix, and one at the name of an
@@ -390,7 +439,7 @@ class FileStore(abc.ABC):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        extra: list[tuple[str, bytes]],
+        extra: Sequence[ExportEntry],
         max_members: int,
         max_bytes: int,
     ) -> ArchiveTally:
@@ -449,3 +498,26 @@ class FileStore(abc.ABC):
         :class:`FileAlreadyExistsError` when a file now occupies a component the
         path needs as a directory.
         """
+
+
+class _StoreSearchView(FileSearchView):
+    def __init__(
+        self, store: FileStore, community_id: CommunityId, server_id: ServerId
+    ) -> None:
+        self._store = store
+        self._community_id = community_id
+        self._server_id = server_id
+
+    async def list_dir(self, rel_path: str) -> list[FileEntry]:
+        return await self._store.list_dir(
+            community_id=self._community_id,
+            server_id=self._server_id,
+            rel_path=rel_path,
+        )
+
+    async def read_file(self, rel_path: str) -> bytes:
+        return await self._store.read_file(
+            community_id=self._community_id,
+            server_id=self._server_id,
+            rel_path=rel_path,
+        )

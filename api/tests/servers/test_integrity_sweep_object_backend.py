@@ -52,6 +52,7 @@ from tests.servers.fakes import (
 )
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
 from tests.storage.helpers import healthy_region_bytes, region_targz
+from tests.store_ownership import FakeStoreOwnership
 
 _NOW = dt.datetime(2026, 6, 9, 12, 0, tzinfo=dt.timezone.utc)
 
@@ -123,6 +124,7 @@ async def test_an_object_that_delivers_nothing_is_condemned_then_revised() -> No
     sweep = IntegritySweep(
         uow=uow,
         backup_store=StorageBackupStoreAdapter(storage=storage),
+        ownership=FakeStoreOwnership(),
         audit=RecordingAuditRecorder(),
     )
     # Every read of the dead object is torn down before its first byte.

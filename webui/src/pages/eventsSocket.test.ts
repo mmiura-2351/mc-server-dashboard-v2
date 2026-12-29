@@ -4,9 +4,9 @@ import { clearAccessToken, setAccessToken } from "../auth/tokenStore.ts";
 import { installMockWebSocket, MockWebSocket } from "../test/mockWebSocket.ts";
 import { EventsSocketClient } from "./eventsSocket.ts";
 
-// The close policy of the shared socket core (#3313): which closes stop the
-// client, and how repeated failed handshakes are told apart from a network
-// failure. The URL and frames are the wrappers' concern (their own tests).
+// The close policy of the shared socket core: which closes stop the client, and
+// how repeated failed handshakes are told apart from a network failure. The URL
+// and frames are the wrappers' concern (their own tests).
 describe("EventsSocketClient close policy", () => {
   let restore: () => void;
 

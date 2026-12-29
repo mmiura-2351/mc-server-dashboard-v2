@@ -1,9 +1,6 @@
 /**
- * Benchmark: server-events frame parsing (issue #1122).
- *
- * Measures parseServerFrame, the JSON parse + type-switch on every inbound
- * WebSocket frame. To add a new data-path benchmark, add a test with an
- * awaited bench().run().
+ * Benchmark: server-events frame parsing. Measures parseServerFrame, the JSON
+ * parse and type switch on every inbound WebSocket frame.
  */
 
 import { describe, test } from "vitest";

@@ -60,6 +60,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandStatus,
     ControlPlane,
     FileEdit,
+    NoWorkerState,
     PinnedWorkerState,
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
@@ -81,10 +82,12 @@ from mc_server_dashboard_api.servers.domain.errors import (
 )
 from mc_server_dashboard_api.servers.domain.file_store import (
     ArchiveTally,
+    ExportEntry,
     FileEntry,
     FileEntryKind,
     FileStore,
     FileVersion,
+    StreamedContent,
     SubtreeExtent,
     VersionOrigin,
 )
@@ -118,6 +121,7 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     PluginId,
     ServerPlugin,
     has_enabled_geyser,
+    row_before_change,
     strip_disabled_suffix,
 )
 from mc_server_dashboard_api.servers.domain.plugin_cache_store import (
@@ -365,6 +369,9 @@ class FakeFileStore(FileStore):
         # The origin each capturing call was handed, in call order:
         # write_file, delete_file, rollback and record_origin.
         self.origins: list[VersionOrigin | None] = []
+        # The path of each file whose prior content write_file or delete_file kept
+        # as a version, in call order.
+        self.kept_versions: list[str] = []
         # When set, write_file raises to exercise the create seed-failure path:
         # the committed row stays, surfaced as a mapped 503.
         self._fail_write = fail_write
@@ -499,6 +506,7 @@ class FakeFileStore(FileStore):
         rel_path: str,
         content: bytes | BinaryIO,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         self.events.append((server_id, "write-file"))
         self.origins.append(origin)
@@ -514,6 +522,8 @@ class FakeFileStore(FileStore):
             raise InvalidFilePathError(rel_path)
         if self._fail_write:
             raise RuntimeError("forced storage write failure")
+        if keep_version and path in self._files():
+            self.kept_versions.append(path)
         # Onto the seeded entry when one exists, under the canonical path when
         # none does -- never beside it under the caller's spelling.
         self.files[self._files().get(path, path)] = content
@@ -549,6 +559,7 @@ class FakeFileStore(FileStore):
         server_id: ServerId,
         rel_path: str,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         self.events.append((server_id, "delete-file"))
         self.origins.append(origin)
@@ -560,6 +571,8 @@ class FakeFileStore(FileStore):
         key = self._files().get(_canonical(rel_path))
         if key is None:
             raise ServerFileNotFoundError(str(server_id.value))
+        if keep_version:
+            self.kept_versions.append(_canonical(rel_path))
         del self.files[key]
 
     def _existing_subtree(
@@ -723,7 +736,7 @@ class FakeFileStore(FileStore):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        extra: list[tuple[str, bytes]],
+        extra: Sequence[ExportEntry],
     ) -> AsyncIterator[bytes]:
         # A real zip of every seeded file under ``rel_path`` plus the ``extra`` entries,
         # so a round-trip test can re-open it and compare the bytes.
@@ -735,7 +748,7 @@ class FakeFileStore(FileStore):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        extra: list[tuple[str, bytes]],
+        extra: Sequence[ExportEntry],
         max_members: int,
         max_bytes: int,
     ) -> ArchiveTally:
@@ -771,7 +784,7 @@ class FakeFileStore(FileStore):
         server_id: ServerId,
         rel_path: str,
         *,
-        extra: list[tuple[str, bytes]] | None,
+        extra: Sequence[ExportEntry] | None,
     ) -> AsyncIterator[bytes]:
         # One body for both dir-zip streams, as production has:
         # ``StorageFileStoreAdapter.download_dir`` and ``.export_dir`` both return its
@@ -819,6 +832,8 @@ class FakeFileStore(FileStore):
                     else:
                         stack.append(child + "/")
             for arcname, content in extra or ():
+                if isinstance(content, StreamedContent):
+                    content = b"".join([chunk async for chunk in content.open()])
                 zf.writestr(arcname, content)
         yield buf.getvalue()
 
@@ -960,9 +975,14 @@ class FakeServerRepository(ServerRepository):
         return None
 
     async def list_for_community(self, community_id: CommunityId) -> list[Server]:
-        return [
-            self._copy(s) for s in self.by_id.values() if s.community_id == community_id
-        ]
+        return sorted(
+            (
+                self._copy(s)
+                for s in self.by_id.values()
+                if s.community_id == community_id
+            ),
+            key=lambda s: s.name.value,
+        )
 
     async def list_game_ports(self) -> set[int]:
         return {s.game_port for s in self.by_id.values() if s.game_port is not None}
@@ -1053,6 +1073,15 @@ class FakeServerRepository(ServerRepository):
         server = self.by_id.get(server_id)
         if server is not None:
             server.deletion_incomplete = True
+
+    async def set_restore_incomplete(
+        self, server_id: ServerId, incomplete: bool
+    ) -> None:
+        # Mirror the real adapter's narrow single-column write: a
+        # missing id matches no row.
+        server = self.by_id.get(server_id)
+        if server is not None:
+            server.restore_incomplete = incomplete
 
     async def lock(self, server_id: ServerId) -> None:
         # No concurrency in memory: the row lock is the real adapter's concern.
@@ -1881,10 +1910,12 @@ class FakePluginRepository(PluginRepository):
         return replace(
             plugin,
             provides=deepcopy(plugin.provides),
+            aliases=deepcopy(plugin.aliases),
             provided_versions=deepcopy(plugin.provided_versions),
             dependencies=deepcopy(plugin.dependencies),
             mc_versions=deepcopy(plugin.mc_versions),
             catalog_dependencies=deepcopy(plugin.catalog_dependencies),
+            previous=deepcopy(plugin.previous),
         )
 
     def seed(self, plugin: ServerPlugin) -> None:
@@ -1979,7 +2010,38 @@ class FakePluginRepository(PluginRepository):
         return None
 
     async def all_sha256s(self) -> set[str]:
-        return {p.sha256 for p in self.by_id.values() if p.sha256 is not None}
+        rows = list(self.by_id.values())
+        rows += [old for p in rows if p.previous and (old := row_before_change(p))]
+        return {p.sha256 for p in rows if p.sha256 is not None}
+
+    async def servers_with_owed_changes(self) -> set[ServerId]:
+        return {p.server_id for p in self.by_id.values() if p.previous is not None}
+
+    async def servers_with_facts_not_by(self, parser: str) -> set[ServerId]:
+        return {p.server_id for p in self.by_id.values() if p.manifest_parser != parser}
+
+    async def update_manifest_facts(self, plugin: ServerPlugin) -> None:
+        row = self.by_id.get(plugin.id)
+        if (
+            row is None
+            or (row.sha256, row.checksum_sha512)
+            != (plugin.sha256, plugin.checksum_sha512)
+            or row.previous is not None
+        ):
+            return
+        self.by_id[plugin.id] = self._copy(
+            replace(
+                row,
+                mod_identifier=plugin.mod_identifier,
+                provides=plugin.provides,
+                aliases=plugin.aliases,
+                provided_versions=plugin.provided_versions,
+                dependencies=plugin.dependencies,
+                mc_versions=plugin.mc_versions,
+                mod_sides=plugin.mod_sides,
+                manifest_parser=plugin.manifest_parser,
+            )
+        )
 
     async def find_catalog_provenance_by_sha512(
         self, checksum_sha512: str
@@ -2595,6 +2657,8 @@ class FakeControlPlane(ControlPlane):
         # The edits each start and restart carried, in dispatch order.
         self.start_edits: list[tuple[FileEdit, ...]] = []
         self.restart_edits: list[tuple[FileEdit, ...]] = []
+        # What an unpinned placement answers while ``place_to`` is ``None``.
+        self.no_worker_state = NoWorkerState.NOT_CONNECTED
 
     async def place(
         self,
@@ -2603,7 +2667,7 @@ class FakeControlPlane(ControlPlane):
         memory_limit_mb: int | None = None,
         committed_by_worker: dict[WorkerId, CommittedResources] | None = None,
         pinned_worker_id: WorkerId | None = None,
-    ) -> WorkerId | PinnedWorkerState | None:
+    ) -> WorkerId | PinnedWorkerState | NoWorkerState:
         # Record the resource-aware placement inputs so a test can assert the use case
         # summed the committed accounting and forwarded the request's memory; the
         # placement decision itself stays the configured stub. Record the reservation so
@@ -2612,8 +2676,9 @@ class FakeControlPlane(ControlPlane):
         self.place_committed_by_worker = committed_by_worker or {}
         if pinned_worker_id is not None and pinned_worker_id in self._pin_refusals:
             return self._pin_refusals[pinned_worker_id]
-        if self._place_to is not None:
-            self.reserved.append((self._place_to, server_id))
+        if self._place_to is None:
+            return self.no_worker_state
+        self.reserved.append((self._place_to, server_id))
         return self._place_to
 
     def is_worker_connected(self, *, worker_id: WorkerId) -> bool:
@@ -2822,7 +2887,7 @@ class PlacementSequenceControlPlane(FakeControlPlane):
         memory_limit_mb: int | None = None,
         committed_by_worker: dict[WorkerId, CommittedResources] | None = None,
         pinned_worker_id: WorkerId | None = None,
-    ) -> WorkerId | PinnedWorkerState | None:
+    ) -> WorkerId | PinnedWorkerState | NoWorkerState:
         chosen = await super().place(
             server_id=server_id,
             memory_limit_mb=memory_limit_mb,

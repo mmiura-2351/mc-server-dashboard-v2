@@ -69,38 +69,37 @@ router = APIRouter(prefix="/versions", route_class=RequestBodyLimitRoute)
 
 
 class ServerTypesResponse(BaseModel):
-    """The server types the catalog can resolve at M1 (issue #286)."""
+    """The server types the catalog can resolve."""
 
     server_types: list[str]
 
 
 class VersionsResponse(BaseModel):
-    """The versions offered for a server type (issue #286)."""
+    """The versions offered for a server type."""
 
     versions: list[str]
 
 
 class RefreshResponse(BaseModel):
-    """The catalogs the refresh invalidated (issue #286)."""
+    """The catalogs the refresh invalidated."""
 
     invalidated: list[str]
 
 
 class JarPoolStatsResponse(BaseModel):
-    """Count + total bytes of the pooled JARs (issue #286)."""
+    """Count + total bytes of the pooled JARs."""
 
     count: int
     total_bytes: int
 
 
 class JarPoolGcResponse(BaseModel):
-    """What a JAR-pool GC pass scanned and reclaimed (issue #293).
+    """What a JAR-pool GC pass scanned and reclaimed.
 
-    ``scanned`` is the number of JARs the pass listed. ``failed`` counts the JARs
-    whose delete failed: the pass skipped each one and went on, so a 200 alone does
-    not say every orphan went (issue #3871). After five failed deletes in a row the
-    pass ends early, and the orphans it never reached count in neither ``deleted``
-    nor ``failed`` (issue #3906).
+    ``scanned`` is the number of JARs the pass listed. ``failed`` counts the JARs whose
+    delete failed: the pass skipped each one and went on, so a 200 alone does not say
+    every orphan went. After five failed deletes in a row the pass ends early, and the
+    orphans it never reached count in neither ``deleted`` nor ``failed``.
     """
 
     scanned: int
@@ -114,7 +113,7 @@ async def list_server_types(
     _user: Annotated[User, Depends(get_current_user)],
     use_case: Annotated[ListServerTypes, Depends(get_list_server_types)],
 ) -> ServerTypesResponse:
-    """List the server types the catalog can resolve at M1."""
+    """List the server types the catalog can resolve."""
 
     types = await use_case()
     return ServerTypesResponse(server_types=[t.value for t in types])
@@ -155,7 +154,7 @@ async def jar_pool_stats(
     _admin: Annotated[User, Depends(require_platform_admin)],
     use_case: Annotated[GetJarPoolStats, Depends(get_jar_pool_stats)],
 ) -> JarPoolStatsResponse:
-    """Count + total bytes of the pooled JARs (platform admin, issue #286)."""
+    """Count + total bytes of the pooled JARs (platform admin)."""
 
     try:
         stats = await use_case()
@@ -170,16 +169,15 @@ async def jar_pool_gc(
     use_case: Annotated[RunJarPoolGc, Depends(get_jar_pool_gc)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> JarPoolGcResponse:
-    """Reclaim pooled JARs no live server row references (platform admin, #293).
+    """Reclaim pooled JARs no live server row references (platform admin).
 
-    A bounded scan diffing the pool against the live reference set, skipping JARs
-    inside the safety window; returns how many JARs it listed, what it freed, and
-    how many JARs it skipped because their delete failed (issue #3871). Five failed
-    deletes in a row end the pass early, and the orphans it never reached count in
-    neither total (issue #3906). Audited like the catalog refresh. Refused with 409
-    ``store_not_owned`` when the store's owner marker names another database
-    (STORAGE.md Section 4.3, issue #3870); the ``detail`` names the marker and both
-    installations, and the refusal is logged.
+    A bounded scan diffing the pool against the live reference set, skipping JARs inside
+    the safety window; returns how many JARs it listed, what it freed, and how many JARs
+    it skipped because their delete failed. Five failed deletes in a row end the pass
+    early, and the orphans it never reached count in neither total. Audited like the
+    catalog refresh. Refused with 409 ``store_not_owned`` when the store's owner marker
+    names another database (STORAGE.md Section 4.3); the ``detail`` names the marker and
+    both installations, and the refusal is logged.
     """
 
     try:

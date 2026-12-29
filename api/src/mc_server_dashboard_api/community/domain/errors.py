@@ -110,6 +110,15 @@ class RoleNotFoundError(CommunityError):
     """
 
 
+class RolePermissionsChangedError(CommunityError):
+    """A role's permissions are no longer the ones the caller's edit started from.
+
+    An edit replaces the role's whole set, so one made from a set that another
+    edit has replaced since would undo that edit unseen, and give back a
+    permission it removed. It is refused, and nothing is written.
+    """
+
+
 class PresetRoleNotEditableError(CommunityError):
     """An attempt was made to edit or delete a seeded preset role.
 

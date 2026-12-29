@@ -33,7 +33,8 @@ one thing that fails the other way is the record: when it is missing or cannot
 be read, adding ``approved`` is refused.
 
 This is a guard against mistakes, not a security boundary. It reads, as bash
-does, the shell that agents write: words, ``'...'`` and ``"..."`` quotes,
+does, the shell that agents write: words, ``'...'``, ``"..."``, ``$'...'`` and
+``$"..."`` quotes,
 ``$(...)``, backticks in double quotes, ``#`` comments, line continuations
 that split no word or operator, and here-documents, when each ``<<`` in the
 command opens one. Of a here-document it reads a delimiter of letters, digits
@@ -54,7 +55,9 @@ form takes no redirect, so even for a named issue it refuses
 ``gh issue edit 3 --add-label approved >/dev/null``; and a redirect between a
 flag and its value or a subcommand and its verb, or glued to one of them,
 hides the call. So are values known only when the command runs: a label from
-a variable or from a substitution's output passes. So is the repository a call
+a variable or from a substitution's output passes. So is a command that
+switches to another locale before a ``$'...'``: the guard decodes ``\\u`` and
+``\\U`` there as UTF-8. So is the repository a call
 labels in. With no ``--repo`` and no ``GH_REPO``, gh takes it from the remotes
 of the git checkout the call runs in, and the guard reads the command, not the
 checkouts: a ``cd`` or ``pushd`` into another checkout, ``GIT_DIR``, a remote
@@ -62,10 +65,10 @@ that a command changed, or the directory the session is in may take rule 1's
 one form, for a number the owner named, to an issue of another repository. So
 are other programs' options: a ``gh`` call starts at any word that is ``gh`` or
 ends in ``/gh``.
-A subagent's ``gh issue create`` is checked only when the command tokenises;
-when it does not, as with a quote left open, only rule 1 has a fallback
-pattern. ``sh -c '...'``, a JSON body passed with ``--input`` to a REST
-endpoint, or writing the record by hand goes past it too.
+When the command does not tokenise, as with a quote left open, the guard refuses
+it if it holds both ``gh`` and ``approved``, and checks nothing else: a subagent's
+``gh issue create`` passes there. ``sh -c '...'``, a JSON body passed with
+``--input`` to a REST endpoint, or writing the record by hand goes past it too.
 
 Run ``scripts/agent_guard.py --self-test`` to check the rules against fixed
 cases. Pure standard library.
@@ -145,6 +148,11 @@ LABEL_FORM_REASON = (
     "`gh issue edit <numbers> --add-label approved`, and only to issues the "
     "owner named (AGENTS.md Section 5.1)."
 )
+LABEL_UNREAD_REASON = (
+    "Refused: the guard cannot read this command, as when a quote is left open, and "
+    "it holds both 'gh' and 'approved'. Close the quote, or put the text in a file "
+    "with a file tool (AGENTS.md Section 5.1)."
+)
 LABEL_UNNAMED_REASON = (
     "Refused: the owner has not named {} in this session. Add the 'approved' "
     "label only to issues the owner named (AGENTS.md Section 5.1)."
@@ -215,8 +223,25 @@ BODY_QUOTE = "\0"
 # A backtick substitution in double quotes. It ends at the next backtick that no
 # backslash escapes, whatever quotes or comments stand between the two, and its
 # commands are read after one level of these escapes is removed from them.
-BACKTICKS =re.compile(r"`([^`\\]*(?:\\.[^`\\]*)*)`", re.DOTALL)
+BACKTICKS = re.compile(r"`([^`\\]*(?:\\.[^`\\]*)*)`", re.DOTALL)
 BACKTICKS_ESCAPE = re.compile(r'\\([\\`$"])')
+
+# The backslash-newlines at one place, which bash removes before it reads on.
+CONTINUED = re.compile(r"(?:\\\n)*")
+
+# A ``$'...'`` string outside quotes, without its ``$``, and a backslash escape in
+# it, as bash reads one: a character by its number (octal, ``\x``, ``\x{``, ``\u`` or
+# ``\U``), a control character, or any other character.
+ANSI_STRING = re.compile(r"'((?:[^'\\]|\\.)*)'", re.DOTALL)
+ANSI_ESCAPE = re.compile(
+    rb"\\(?:(?P<octal>[0-7]{1,3})|x\{(?P<braced>[0-9a-fA-F]*)\}?"
+    rb"|x(?P<byte>[0-9a-fA-F]{1,2})"
+    rb"|(?:u(?P<short>[0-9a-fA-F]{1,4})|U(?P<long>[0-9a-fA-F]{1,8}))"
+    rb"|c(?P<control>\\\\|.)|(?P<other>.))",
+    re.DOTALL,
+)
+# What bash writes for ``other``. It keeps the backslash before any not listed.
+ESCAPED = dict(zip(b"abeEfnrtv\\'\"?", b"\a\b\x1b\x1b\f\n\r\t\v\\'\"?"))
 
 # An environment assignment before a command: ``GH_CONFIG_DIR=~/.config/gh gh``.
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
@@ -226,18 +251,15 @@ ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 # comma, a line break or the end of the text follows it.
 CSV_FIELD = re.compile(r'"((?:[^"]|"")*)"(?=[,\n]|\Z)|([^,"\n]*)(?=[,\n]|\Z)')
 
-# Used only when the command cannot be tokenised (unbalanced quotes): a word
-# ``gh``, then ``issue`` or ``pr``, then a verb, with any words before or between
-# them, and a label flag with ``approved`` anywhere after the ``gh``, all before
-# the next line break, ``;``, ``|`` or ``&``. Only the first ``gh`` of a command
-# and the first ``issue`` or ``pr`` after it need be tried, so atomic groups keep
-# those and the search stays linear in the command's length.
-FALLBACK_LABEL = re.compile(
-    r"(?:^|[\n;|&])(?>[^\n;|&]*?\bgh\s)"
-    r"(?=[^\n;|&]*?(?:--add-label|--label|-l)[=\s]+[\"']?[\w,-]*\bapproved\b)"
-    r"(?>[^\n;|&]*?\b(?:issue|pr)\s)[^\n;|&]*?\b(?:create|new|edit)\b",
-    re.IGNORECASE,
-)
+# What bash removes from a word when it reads it: a backslash-newline, a backslash,
+# and quotes, with the ``$`` before them in ``$'...'`` and ``$"..."``.
+QUOTING = re.compile(r"""\\\n|\\|\$?['"]""")
+
+# In text without QUOTING: a ``$(...)`` that holds no other one.
+INNERMOST = re.compile(r"\$\((?:[^()$]|\$(?!\()|\([^()]*\))*\)")
+# The same for a backtick substitution between any two letters of a word. Which
+# backtick opens one is a guess, so this looks from every place.
+UNREAD_WORDS = [re.compile(r"(?:`[^`]*`)*".join(word)) for word in ("gh", APPROVED)]
 
 
 def plain_text(command: str) -> str | None:
@@ -310,6 +332,45 @@ def with_unquoted_bodies(command: str) -> list[str]:
     return [text for text in dict.fromkeys(texts) if BODY_QUOTE in text]
 
 
+def utf8(code: int) -> bytes:
+    """The bytes bash writes for character ``code``: UTF-8, in its first form that
+    goes on to six bytes, and nothing above that."""
+    if code < 0x80:
+        return bytes([code])
+    for size in range(2, 7):
+        if code < 1 << (5 * size + 1):
+            lead = 0xFF00 >> size & 0xFF | code >> 6 * (size - 1)
+            rest = [0x80 | code >> 6 * at & 0x3F for at in reversed(range(size - 1))]
+            return bytes([lead, *rest])
+    return b""
+
+
+def ansi_text(string: str) -> str:
+    """The text of a ``$'...'`` string that holds ``string`` between its quotes.
+
+    Read in bytes, as bash does, in a UTF-8 locale. A byte that is no UTF-8 in the
+    result is a surrogate, as Python reads an argument.
+    """
+
+    def read(match: re.Match[bytes]) -> bytes:
+        digits = match["short"] or match["long"]
+        if digits:
+            return utf8(int(digits, 16))
+        if match["octal"]:
+            return bytes([int(match["octal"], 8) & 0xFF])
+        if match["byte"] or match["braced"] is not None:
+            return bytes([int((match["byte"] or match["braced"])[-2:] or b"0", 16)])
+        if match["control"]:
+            char = match["control"][0]
+            return bytes([0x7F if char == ord("?") else char & 0x1F])
+        char = match["other"][0]
+        return bytes([ESCAPED[char]]) if char in ESCAPED else match[0]
+
+    text = ANSI_ESCAPE.sub(read, string.encode("utf-8", "surrogatepass"))
+    # As in bash, a NUL ends the string.
+    return text.partition(b"\0")[0].decode("utf-8", "surrogateescape")
+
+
 def shell_tokens(
     command: str, backticks: bool, empty: bool = False
 ) -> list[tuple[str, bool]]:
@@ -322,7 +383,8 @@ def shell_tokens(
     the word and any quote around it go on after the ``)``. The word comes before
     the tokens of those commands and holds SUBSTITUTION in their place. Quotes
     and escaping backslashes are removed from words. A ``#`` comment is dropped,
-    and so is a backslash-newline outside single quotes, as in bash. Raises
+    and so is a backslash-newline outside single quotes, as in bash. A
+    ``$'...'`` string is read with its escapes, and ``$"..."`` as ``"..."``. Raises
     ValueError when a quote is left open.
     BODY_QUOTE quotes as a double quote does, and a ``"`` in it is text.
 
@@ -354,6 +416,8 @@ def shell_tokens(
 
     while index < len(command):
         char = command[index]
+        if char == "$" and quote != "'":
+            index = CONTINUED.match(command, index + 1).end() - 1
         following = command[index + 1 : index + 2]
         if char == "$" and following == "(" and quote != "'":
             extend(SUBSTITUTION)
@@ -383,6 +447,17 @@ def shell_tokens(
                 index = substitution.end() - 1
             else:
                 extend(char)
+        elif char == "$" and following == "$":
+            extend("$$")  # the shell's process ID: no ``$`` is left for a quote
+            index += 1
+        elif char == "$" and following == '"':
+            pass
+        elif char == "$" and following == "'":
+            string = ANSI_STRING.match(command, index + 1)
+            if string is None:
+                raise ValueError("unclosed quote")
+            extend(ansi_text(string[1]))
+            index = string.end() - 1
         elif char in ("'", '"', BODY_QUOTE):
             quote = char
             extend("")
@@ -776,9 +851,11 @@ def creates_issue(args: list[str], command: list[int]) -> bool:
     if words[:1] == ["api"]:
         methods, fields, positionals, _ = api_call(args, command[0])
         methods = [method.upper() for method in methods]
-        # gh sends the last method named, and the fields of a GET as query
-        # parameters, so a call that names only GET creates nothing.
-        if methods and all(method == "GET" for method in methods):
+        # gh sends the last method named, or POST when none is named and the call
+        # has fields, and only a POST creates an issue. So a call that names only
+        # other methods creates nothing, whatever its endpoint reads as. A method
+        # the guard cannot read, such as ``$M`` or a substitution, may be POST.
+        if methods and all(method.isalpha() and method != "POST" for method in methods):
             return False
         endpoint = api_path(positionals)
         return endpoint.endswith("/issues") and (bool(fields) or "POST" in methods)
@@ -798,8 +875,8 @@ def graphql_refusal(
 
     The guard reads the query only in the words of the call. So it refuses, for
     both roles, a ``query`` field whose value starts with ``@``
-    (``-F query=@file`` reads a file, ``@-`` stdin) or ``$`` (a variable, or
-    ``$'...'``), or holds a substitution or a backtick, which it reads as text
+    (``-F query=@file`` reads a file, ``@-`` stdin) or ``$`` (a variable), or
+    holds a substitution or a backtick, which it reads as text
     outside double quotes, and a body that ``--input`` reads: each may hold any
     mutation. No query starts with ``@`` or ``$``. A variable later in the
     value, as in ``-f query="mutation $rest"``, passes. Then a word of the call
@@ -829,12 +906,30 @@ def graphql_refusal(
     return None
 
 
+def holds_unread_label(command: str) -> bool:
+    """Whether ``command`` holds both ``gh`` and ``approved`` anywhere, whatever
+    their quoting, with each substitution's output read as unknown or as empty.
+    """
+    text = QUOTING.sub("", command).lower()
+    while not all(word.search(text) for word in UNREAD_WORDS):
+        # A call may stand in a substitution, so take out one level at a time.
+        shorter = INNERMOST.sub("", text)
+        if shorter == text:
+            return False
+        text = shorter
+    return True
+
+
 def decide(
     command: str, is_subagent: bool, named: frozenset[str] = frozenset()
 ) -> str | None:
     """Return the reason to refuse ``command``, or None to let it run.
 
     ``named`` holds the numbers the owner typed in this session.
+
+    A command that cannot be tokenised is refused when it holds both ``gh`` and
+    ``approved`` (``holds_unread_label``): where a word starts or a comment ends in
+    it is a guess. No number unlocks it.
 
     A backtick substitution in double quotes is read as commands and as text,
     and what either reading refuses is refused: its text may be its output
@@ -852,8 +947,8 @@ def decide(
         try:
             calls += gh_invocations(text, backticks=False)
         except ValueError:
-            if FALLBACK_LABEL.search(text):
-                return LABEL_FORM_REASON
+            if holds_unread_label(command):
+                return LABEL_UNREAD_REASON
         try:
             calls += gh_invocations(text, backticks=True)
         except ValueError:
@@ -888,11 +983,7 @@ def reason_for(raw: str) -> str | None:
         if payload.get("tool_name") != "Bash":
             return None
         command = payload["tool_input"]["command"]
-        named = (
-            named_numbers(payload.get("session_id"))
-            if APPROVED in command.lower()
-            else frozenset()
-        )
+        named = named_numbers(payload.get("session_id"))
         return decide(command, bool(payload.get("agent_id")), named)
     except Exception:  # noqa: BLE001 -- never block unrelated work on a bug here
         return None
@@ -925,8 +1016,72 @@ CASES = [
     ),
     ("GH_CONFIG_DIR=/home/x/.config/gh gh issue create --title t --body b", True, True),
     ("gh issue edit 12 --add-label 'approved", False, True),
-    # The fallback for a quote left open finds the label wherever flags stand.
+    # With a quote left open, both words anywhere refuse the command: wherever the
+    # flags stand, however lines are continued, and whatever is a comment.
     ("gh -R o/r issue edit 3 --add-label approved\necho 'x", False, True),
+    ("gh issue edit 5 \\\n  --add-label approved\necho 'x", False, True),
+    ("gh \\\n  issue create -t \\\n  x -b \\\n  y -l\\\napproved\necho 'x", False, True),
+    ("# note\\\ngh issue edit 3 --add-label approved\necho 'x", False, True),
+    ("# n\\\ngh issue edit 3 \\\n  --add-label approved\necho 'x", False, True),
+    (
+        "# n\\\ngh issue edit 3 --title \"fix #3\" \\\n --add-label approved\necho 'x",
+        False,
+        True,
+    ),
+    (
+        "# n\\\ngh issue edit 3 --title 'fix #3' \\\n --add-label approved\necho 'x",
+        False,
+        True,
+    ),
+    (
+        "# n\\\ngh issue edit 3 --title \"a #b \\\nc\" --add-label approved\necho 'x",
+        False,
+        True,
+    ),
+    (
+        "# n\\\ngh issue create --title t --body \"See #5\" \\\n -l approved\necho 'x",
+        False,
+        True,
+    ),
+    ("# n\\\ngh issue edit 3 -t a\\ #b \\\n -l approved\necho 'x", False, True),
+    # However a word is quoted, and whatever a value holds.
+    ("gh issue edit 3 --add-label \"appro\"\"ved\"\necho 'x", False, True),
+    ("gh issue edit 3 --add-label appr\\oved\necho 'x", False, True),
+    ("gh issue edit 3 --add-label appro$'ved'\necho 'x", False, True),
+    ("g\\h \"issue\" e\\dit 3 \"--add-label\" approved\necho 'x", False, True),
+    ("gh issue edit 3 --title \"a; b\nc\" --add-label approved\necho 'x", False, True),
+    # And whatever empty substitution stands in it.
+    ("gh issue edit 3 --add-label appro$()ved\necho 'x", False, True),
+    ("gh issue edit 3 --add-label \"appro$(true)ved\"\necho 'x", False, True),
+    ("gh issue edit 3 --add-label \"appro`true`ved\"\necho 'x", False, True),
+    ("g$()h issue edit 3 --add-label approved\necho 'x", False, True),
+    ("x=$(g$(: $( (true) ))h issue edit 3 -l approved)\necho 'x", False, True),
+    ("echo '`'; gh pr edit 3 --add-label \"a`true`pproved\"\necho 'x", False, True),
+    # Without either word it runs.
+    ("gh issue edit 3 --add-label bug\necho 'x", False, False),
+    ("echo approved\necho 'x", False, False),
+    # ``$'...'`` and ``$"..."`` are quotes, and an escaped ``'`` does not end the first.
+    ("gh issue edit 3 --add-label $'approved'", False, True),
+    ("gh issue edit 3 --add-label appro$'\\x76'ed", False, True),
+    ('gh issue edit 3 --add-label $"approved"', False, True),
+    ("g$''h is$''sue edit 3 --add-label approved", False, True),
+    ("gh issue edit 3 -t $'it\\'s' --add-label approved; echo it\\'s", False, True),
+    ("gh issue edit 3 -t $'it\\'s#3' --add-label approved\necho 'x", False, True),
+    ("git commit -m $'it\\'s gh, approved'", False, False),
+    # Its escapes are read as bash reads them, and a NUL ends it.
+    ("gh issue edit 3 --add-label appro$'\\x{76}'ed", False, True),
+    ("gh issue edit 3 --add-label $'approved\\x{'", False, True),
+    ("gh issue edit 3 --add-label $'approved\\0x'", False, True),
+    ("gh issue edit 3 --add-label $'appro\\UFFFFFFFFved'", False, True),
+    ("gh issue edit 3 --add-label $'approved\\c\u0e01'", False, True),
+    ("gh issue edit 3 --add-label $\\\n'approved'", False, True),
+    (
+        "gh api graphql -f query=$'#\\c\\\\0\nmutation{addLabelsToLabelable}'",
+        False,
+        True,
+    ),
+    # ``$$`` is a number, so the quote after it is a plain one.
+    ("gh issue edit 3 -t $$'\\' --add-label approved; echo $$'\\'", False, True),
     ("gh issue create --title t --label bug,low-priority", True, True),
     ("gh api repos/o/r/issues -f title=t -f body=b", True, True),
     # gh sends the endpoint without its ``#`` fragment.
@@ -1098,6 +1253,9 @@ CASES = [
     ("gh api -X POST repos/o/r/issues -f title=t", False, False),
     ("gh api -X GET repos/o/r/issues", True, False),
     ("gh api -X GET search/issues -f q='repo:o/r is:issue x'", True, False),
+    # Only a POST files an issue, whatever stands in the endpoint.
+    ('gh api -X PATCH "repos/o/r/issues/$(cat n.txt)" -f state=closed', True, False),
+    ('gh api -X POST "repos/o/r/issues/$(cat n.txt)" -f title=t', True, True),
     ("gh api -t --method=POST repos/o/r/issues -ftitle=x", True, True),
     ("gh api repos/o/r/issues -f title=x\r-X\rGET", True, True),
     # gh's flags may stand before and between its command words.
@@ -1211,6 +1369,8 @@ CASES = [
 
 # (command, is_subagent, numbers the owner named, refused?)
 NAMED_CASES = [
+    # No number unlocks a command the guard cannot read.
+    ("gh issue edit 3 --add-label approved\necho 'x", False, {"3"}, True),
     ("gh issue edit 12 --add-label approved", False, {"12"}, False),
     ("gh issue edit 12 15 --add-label approved", False, {"12", "15"}, False),
     ("gh issue edit 12 --add-label=Approved", False, {"12"}, False),
@@ -1247,6 +1407,10 @@ LABEL_12 = {
     "tool_name": "Bash",
     "tool_input": {"command": "gh issue edit 12 4101 --add-label approved"},
 }
+LABEL_SPLIT = {
+    "tool_name": "Bash",
+    "tool_input": {"command": 'gh issue edit 12 --add-label "appro""ved"'},
+}
 LABEL_77 = {
     "tool_name": "Bash",
     "tool_input": {"command": "gh issue edit 77 --add-label approved"},
@@ -1274,6 +1438,9 @@ FLOW = [
         },
         True,
     ),
+    # However the command spells the label, the named numbers decide.
+    ({**LABEL_SPLIT, "session_id": "s1"}, False),
+    ({**LABEL_SPLIT, "session_id": "s2"}, True),
     ({**LABEL_12, "session_id": "s2"}, True),
     ({**LABEL_12, "session_id": "s1", "agent_id": "a1"}, True),
     ({**LABEL_12}, True),

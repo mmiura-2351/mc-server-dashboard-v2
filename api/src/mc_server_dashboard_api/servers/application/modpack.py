@@ -39,6 +39,7 @@ import tempfile
 import time
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any, BinaryIO
 
@@ -46,6 +47,7 @@ from mc_server_dashboard_api.servers.application.archive_validation import (
     run_archive_validation,
 )
 from mc_server_dashboard_api.servers.application.catalog import (
+    _download_sha512_content,
     _read_cached,
     _resolve_sha512_content,
     side_from_modrinth,
@@ -64,6 +66,7 @@ from mc_server_dashboard_api.servers.application.files import (
     MAX_UPLOAD_BYTES,
     ArchiveSpill,
     SpilledMember,
+    refuse_full_temp_dir,
 )
 from mc_server_dashboard_api.servers.application.manage_server import CreateServer
 from mc_server_dashboard_api.servers.application.mrpack import (
@@ -136,6 +139,9 @@ from mc_server_dashboard_api.servers.domain.plugin import (
 )
 from mc_server_dashboard_api.servers.domain.plugin_cache_store import PluginCacheStore
 from mc_server_dashboard_api.servers.domain.ports import PortRange
+from mc_server_dashboard_api.servers.domain.server_properties import (
+    with_new_server_defaults,
+)
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     ServerName,
@@ -161,6 +167,9 @@ _JAR_SUFFIXES = (".jar", ".jar.disabled")
 _PACK_SUFFIX = ".mrpack"
 _STORED_DEPENDENCY_TYPES = ("required", "incompatible")
 _HASH_CHUNK_BYTES = 1024 * 1024
+
+# What a WARNING about a full temporary directory calls this creation.
+_CREATION = "creation from a modpack"
 
 
 @dataclass(frozen=True)
@@ -236,12 +245,16 @@ class CreateServerFromModpack:
        once the server's first start has written its seed over it, must stay
        at most 4 MiB, as the import's must, or it is :class:`FileTooLargeError`.
 
+    A download or an unpacking that fills the temporary directory is
+    :class:`InsufficientStorageError`, as the import's is.
+
     Then :class:`CreateServer` creates the row, with ``new_server_defaults``,
     publishes the working set in ``populate`` and adds the plugin rows in
-    ``after_creation``, as the import does. The pack's ``server.properties``
+    ``add_plugin_rows``, as the import does. The pack's ``server.properties``
     has its ``server-port``, ``enable-rcon`` and ``rcon.port`` replaced with the
     server's and its resource-pack keys cleared; an ``rcon.password`` it sets
-    stays in the file until the server's first start writes a fresh one. Its
+    stays in the file until the server's first start writes a fresh one. It gets
+    ``sync-chunk-writes=false``, as any new server's does, unless it sets the key. Its
     ``eula.txt`` and ``modrinth.index.json`` are not written.
 
     The caps are fields so that a test can trip each with a small pack.
@@ -307,16 +320,7 @@ class CreateServerFromModpack:
         config = await self._checked_config(community_id, name, memory_limit_mb)
         file = await self._pack_file(project_id, version_id)
         url = download_url((file.url,))
-        with tempfile.TemporaryFile() as content:
-            try:
-                await self.catalog.download_file_to(
-                    url, content, max_bytes=self.max_upload_bytes
-                )
-            except CatalogProjectNotFoundError as exc:
-                # The CDN answered 404: the catalog names a file it does not hold.
-                raise CatalogUpstreamFailedError(str(exc)) from exc
-            if await hexdigest_off_loop(content, "sha512") != file.sha512:
-                raise CatalogChecksumMismatchError(file.filename)
+        with await self._downloaded_pack(file, url) as content:
             return await self._create_from_pack(
                 community_id=community_id,
                 name=name,
@@ -325,6 +329,30 @@ class CreateServerFromModpack:
                 accept_eula=accept_eula,
                 installed_by=installed_by,
             )
+
+    async def _downloaded_pack(self, file: CatalogFile, url: str) -> BinaryIO:
+        """``file``, downloaded from ``url`` to a temporary file and checked."""
+
+        content = tempfile.TemporaryFile()
+        try:
+            with refuse_full_temp_dir(_CREATION, "downloading the pack"):
+                try:
+                    await self.catalog.download_file_to(
+                        url, content, max_bytes=self.max_upload_bytes
+                    )
+                except CatalogProjectNotFoundError as exc:
+                    # The CDN answered 404: the catalog names a file it does not hold.
+                    raise CatalogUpstreamFailedError(str(exc)) from exc
+                digest = await hexdigest_off_loop(content, "sha512")
+            if digest != file.sha512:
+                raise CatalogChecksumMismatchError(file.filename)
+        except BaseException:
+            # The close flushes what is still buffered, and on a full disk fails as
+            # the write did.
+            with suppress(OSError):
+                content.close()
+            raise
+        return content
 
     async def _checked_config(
         self, community_id: CommunityId, name: str, memory_limit_mb: int | None
@@ -392,13 +420,14 @@ class CreateServerFromModpack:
         )
         urls = {file.path: download_url(file.urls) for file in index.files}
         with ArchiveSpill() as spill:
-            await run_archive_validation(
-                spill.fill,
-                "modpack.zip",  # route to the zip branch
-                content,
-                max_bytes=self.max_unpacked_bytes,
-                max_entries=self.max_entries,
-            )
+            with refuse_full_temp_dir(_CREATION, "spilling the archive's members"):
+                await run_archive_validation(
+                    spill.fill,
+                    "modpack.zip",  # route to the zip branch
+                    content,
+                    max_bytes=self.max_unpacked_bytes,
+                    max_entries=self.max_entries,
+                )
             return await self._create_from(
                 community_id=community_id,
                 name=name,
@@ -483,7 +512,13 @@ class CreateServerFromModpack:
         fetched = [file for file in downloads if file.path not in skipped]
         deadline = time.monotonic() + self.time_limit_seconds
         written = await self._fetch(
-            fetched, urls=urls, jars=jars, loader=loader, spill=spill, deadline=deadline
+            fetched,
+            listed=set(matches),
+            urls=urls,
+            jars=jars,
+            loader=loader,
+            spill=spill,
+            deadline=deadline,
         )
         for jar in jars.values():
             jar.side = _side(project_of(jar.sha512), jar.entry) or jar.manifest.side
@@ -501,6 +536,8 @@ class CreateServerFromModpack:
                     writes.append((path, member))
             elif working_set_present(enabled=True, side=row_jar.side):
                 writes.append((path, row_jar.member or row_jar.sha256))
+        with refuse_full_temp_dir(_CREATION, "spilling the pack's server.properties"):
+            writes = await run_archive_validation(_with_defaults, spill, writes)
         # The keys the publish writes, and the server's first start, must not
         # take the pack's server.properties past 4 MiB, judged before the row, as
         # the import judges it, with the password it gets.
@@ -528,7 +565,7 @@ class CreateServerFromModpack:
                 lock=lock,
             )
 
-        async def after_creation(server: Server, lock: HeldLifecycleLock) -> Server:
+        async def add_rows(server: Server, lock: HeldLifecycleLock) -> Server:
             if not jars:
                 return server
             if time.monotonic() > deadline:
@@ -568,7 +605,7 @@ class CreateServerFromModpack:
             accept_eula=accept_eula,
             new_server_defaults=True,
             populate=populate,
-            after_creation=after_creation,
+            add_plugin_rows=add_rows,
         )
         return ModpackCreation(
             server=server,
@@ -608,6 +645,7 @@ class CreateServerFromModpack:
         self,
         files: list[MrpackFile],
         *,
+        listed: set[str],
         urls: dict[str, str],
         jars: dict[str, _Jar],
         loader: str,
@@ -619,7 +657,9 @@ class CreateServerFromModpack:
         A jar is written to the cache and its manifest read; any other file is
         added to ``spill``, and returned by its path. Each download is checked
         against its SHA-512, and the bytes received are counted against
-        :attr:`max_download_bytes`, as their declared sizes are first.
+        :attr:`max_download_bytes`, as their declared sizes are first. A jar is taken
+        from the cache only if Modrinth lists its SHA-512, one of ``listed``: another
+        may be a community's own upload, which knowing its hash gives no right to.
         """
 
         if sum(file.size for file in files) > self.max_download_bytes:
@@ -632,19 +672,28 @@ class CreateServerFromModpack:
             jar = jars.get(file.path)
             try:
                 if jar is not None:
-                    content, jar.sha256 = await _resolve_sha512_content(
-                        uow=self.create_server.uow,
-                        catalog=self.catalog,
-                        cache=self.cache,
-                        file=CatalogFile(
-                            url=urls[file.path],
-                            filename=jar.filename,
-                            size=file.size,
-                            sha512=file.sha512,
-                            primary=True,
-                        ),
-                        rewrite=True,
+                    source = CatalogFile(
+                        url=urls[file.path],
+                        filename=jar.filename,
+                        size=file.size,
+                        sha512=file.sha512,
+                        primary=True,
                     )
+                    if file.sha512 in listed:
+                        content, jar.sha256 = await _resolve_sha512_content(
+                            uow=self.create_server.uow,
+                            catalog=self.catalog,
+                            cache=self.cache,
+                            file=source,
+                            rewrite=True,
+                        )
+                    else:
+                        content, jar.sha256 = await _download_sha512_content(
+                            catalog=self.catalog,
+                            cache=self.cache,
+                            file=source,
+                            rewrite=True,
+                        )
                 else:
                     content = await self.catalog.download_file(urls[file.path])
                     digest = await asyncio.to_thread(hashlib.sha512, content)
@@ -663,9 +712,10 @@ class CreateServerFromModpack:
             elif file.path == _PROPERTIES and len(content) > MAX_EDIT_BYTES:
                 raise FileTooLargeError(str(len(content)))
             else:
-                written[file.path] = await asyncio.to_thread(
-                    spill.add, file.path, content
-                )
+                with refuse_full_temp_dir(_CREATION, "spilling a downloaded file"):
+                    written[file.path] = await asyncio.to_thread(
+                        spill.add, file.path, content
+                    )
         for jar in jars.values():
             if jar.member is None:
                 continue
@@ -731,8 +781,9 @@ class SearchModpacks:
 class GetModpackProject:
     """A modpack project and every version of it.
 
-    A version for a loader no server type runs is listed too, so the user sees
-    it; a creation from it is refused as for an uploaded pack.
+    A version none of whose loaders is Fabric or Forge, the loaders a pack can
+    make a server of, is listed too, so the user sees it; a creation from it
+    is refused as for an uploaded pack.
     """
 
     catalog: CatalogProvider
@@ -828,6 +879,23 @@ def _sha512(spill: ArchiveSpill, member: SpilledMember) -> str:
     return hasher.hexdigest()
 
 
+def _with_defaults(
+    spill: ArchiveSpill, writes: list[tuple[str, SpilledMember | str]]
+) -> list[tuple[str, SpilledMember | str]]:
+    """``writes``, a root ``server.properties`` with a new server's defaults.
+
+    The publish writes it over the file :class:`CreateServer` seeds. It is read whole,
+    at most 4 MiB, so this runs on the archive pool.
+    """
+
+    return [
+        (path, spill.add(path, with_new_server_defaults(spill.read(source))))
+        if path == _PROPERTIES and isinstance(source, SpilledMember)
+        else (path, source)
+        for path, source in writes
+    ]
+
+
 def _row(
     jar: _Jar,
     *,
@@ -868,10 +936,13 @@ def _row(
         updated_at=now,
         mod_identifier=jar.manifest.mod_identifier or None,
         provides=jar.manifest.provides,
+        aliases=jar.manifest.aliases,
         provided_versions=jar.manifest.provided_versions,
         dependencies=jar.manifest.dependencies,
         mc_versions=jar.manifest.mc_versions,
         side=jar.side,
+        mod_sides=jar.manifest.mod_sides,
+        manifest_parser=jar.manifest.parser,
         catalog_dependencies=[]
         if match is None
         else _stored_dependencies(match, projects),

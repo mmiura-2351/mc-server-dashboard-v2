@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Guard: the CI image pins follow the images ``compose.yaml`` deploys (#2905).
+"""Guard: the CI image pins follow the images ``compose.yaml`` deploys.
 
-CI runs PostgreSQL and SeaweedFS from digest pins that no Dependabot ecosystem
-watches, so they are re-pinned by hand in the Dependabot PR that moves the
-matching ``compose.yaml`` image (docs/dev/DEPENDENCIES.md Section 6). A
-documented-only step was missed once already: ``api.yml`` kept testing
-SeaweedFS 4.41 against a 4.42 deployment and nothing reported it (#2904).
+CI runs PostgreSQL and SeaweedFS from digest pins that no Dependabot ecosystem watches,
+so they are re-pinned by hand in the Dependabot PR that moves the matching
+``compose.yaml`` image (docs/dev/DEPENDENCIES.md Section 6). A missed re-pin leaves CI
+testing a version the deployment does not run.
 
 The CI side pins by digest and ``compose.yaml`` by tag, and resolving a digest
 needs the network, so this compares the tag recorded in the comment above each
@@ -285,9 +284,9 @@ def _self_test() -> int:
     expect("clean postgres", tree(), "postgres", [])
     expect("clean seaweedfs", tree(), "chrislusf/seaweedfs", [])
 
-    # The #3057 shape: Dependabot moved compose.yaml and nothing else. The
-    # message names the pin comment and the digest line, so the person holding
-    # the Dependabot PR knows exactly what to re-pin.
+    # Dependabot moved compose.yaml and nothing else. The message names the pin comment
+    # and the digest line, so the person holding the Dependabot PR knows exactly what to
+    # re-pin.
     bumped = tree(compose=compose.replace("seaweedfs:4.45", "seaweedfs:4.47"))
     expect(
         "compose bumped, CI untouched",

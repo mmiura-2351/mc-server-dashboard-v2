@@ -1,6 +1,6 @@
 // @vitest-environment node
 // DOM-free contract test: the Console tab appends the selected key as a
-// transcript line under the failed command (issue #2450).
+// transcript line under the failed command.
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../api/client.ts";
 import { consoleCommandErrorPresentation } from "./serverConsoleErrorPresentation.ts";
@@ -28,13 +28,13 @@ describe("consoleCommandErrorPresentation", () => {
       "serverDetail.console.error.commandDropped",
     ],
     [
-      // A symlinked or oversized server.properties (issue #3347).
+      // One that is no regular file, or is oversized.
       "names a server.properties the host refuses to read",
       new ApiError(409, { reason: "server_properties_unreadable" }),
       "serverDetail.console.error.serverPropertiesUnreadable",
     ],
     [
-      // Not run at all (issue #3305), so not the RCON-failure line.
+      // Not run at all, so not the RCON-failure line.
       "names a command the busy host did not run in time",
       new ApiError(409, { reason: "command_expired" }),
       "serverDetail.console.error.commandExpired",

@@ -14,11 +14,11 @@ registration's database work runs through the real sink.
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import datetime as dt
 import os
 import uuid
 from collections.abc import AsyncIterator
+from typing import Any
 
 import pytest
 
@@ -36,7 +36,6 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import WorkingSetTornError
-from mc_server_dashboard_api.servers.domain.jar_provisioner import ProvisionedJar
 from mc_server_dashboard_api.servers.domain.value_objects import WorkerId
 from mcsd.controlplane.v1 import control_plane_pb2 as pb
 from tests.fleet.fakes import FakeClock, FakeServerStateSink
@@ -56,7 +55,7 @@ from tests.integration.test_observed_state_status_events import (  # noqa: F401
     _write_running_intent,
     world,
 )
-from tests.servers.fakes import FakeControlPlane, FakeJarProvisioner
+from tests.servers.fakes import FakeControlPlane
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 
@@ -112,35 +111,23 @@ async def harness(world: _World) -> AsyncIterator[_Harness]:  # noqa: F811
             await h.servicer.drain_teardowns()
 
 
-class _MarkingJarProvisioner(FakeJarProvisioner):
-    """The Worker's registration marks the server torn while its JAR is ensured.
+class _MarkingPlacement(FakeControlPlane):
+    """The Worker's registration marks the server torn while a start is placed.
 
     The mark runs through the real sink, as a registration runs it, after the
-    start has read the row and before its flip.
+    start's last read of the row and before its flip.
     """
 
     def __init__(self, sink: ServersServerStateSink, server: Server) -> None:
-        super().__init__()
+        super().__init__(place_to=WorkerId(_OTHER_WORKER))
         self._sink = sink
         self._server = server
 
-    async def ensure(
-        self,
-        *,
-        server_type: str,
-        version: str,
-        known_key: str | None,
-        known_source: str | None = None,
-    ) -> ProvisionedJar:
+    async def place(self, **placement: Any) -> Any:
         await self._sink.mark_torn_working_sets(
             worker_id=_WORKER_ID, server_ids=[str(self._server.id.value)]
         )
-        return await super().ensure(
-            server_type=server_type,
-            version=version,
-            known_key=known_key,
-            known_source=known_source,
-        )
+        return await super().place(**placement)
 
 
 async def _register(
@@ -237,19 +224,16 @@ async def test_a_mark_written_during_a_start_refuses_its_placement(
     world: _World,  # noqa: F811
     path: str,
 ) -> None:
-    # The mark commits after the start has read the row and before its flip: the user's
-    # start and the reconciler's placement of a desired-running orphan alike place and
-    # dispatch nothing, and the mark stands.
+    # The mark commits after the start's last read of the row and before its flip: the
+    # user's start and the reconciler's placement of a desired-running orphan alike
+    # place and dispatch nothing, and the mark stands.
     server = await world.server("unassigned")
     if path == "place_and_start":
         async with world.uow() as uow:
             await _write_running_intent(uow, server)
             await uow.commit()
-    cp = FakeControlPlane(place_to=WorkerId(_OTHER_WORKER))
-    start = dataclasses.replace(
-        world.start_server(cp),
-        jar_provisioner=_MarkingJarProvisioner(world.sink(), server),
-    )
+    cp = _MarkingPlacement(world.sink(), server)
+    start = world.start_server(cp)
     run = start if path == "__call__" else start.place_and_start
 
     with pytest.raises(WorkingSetTornError) as excinfo:

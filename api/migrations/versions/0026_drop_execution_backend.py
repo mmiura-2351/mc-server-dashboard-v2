@@ -1,8 +1,7 @@
 """servers: drop ``execution_backend`` column
 
-Container is the only backend; host_process was removed in issue #781.
-This migration asserts no host_process rows exist (a safety check), drops the
-``ck_server_execution_backend`` CHECK constraint, then drops the column itself.
+Drops the column, since ``container`` is the only backend. The upgrade refuses to
+run while a ``host_process`` row exists.
 
 Revision ID: 0026_drop_execution_backend
 Revises: 0025_remove_server_type_spigot

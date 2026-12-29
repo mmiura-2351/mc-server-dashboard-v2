@@ -43,6 +43,8 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     PluginId,
     PluginSource,
     ServerPlugin,
+    before_change,
+    row_before_change,
 )
 from mc_server_dashboard_api.servers.domain.plugin_repository import PluginRepository
 from mc_server_dashboard_api.servers.domain.repositories import ServerRepository
@@ -100,7 +102,7 @@ def server(community_id: CommunityId, *, name: str = "srv") -> Server:
         mc_edition="java",
         mc_version="1.21.1",
         server_type=ServerType.VANILLA,
-        config={"properties": {"motd": "original"}},
+        config={"motd": "original"},
         desired_state=DesiredState.RUNNING,
         observed_state=ObservedState.CRASHED,
         observed_at=_NOW,
@@ -248,14 +250,14 @@ class ServerRepositoryContract:
             await tx.commit()
 
         item.name = ServerName("changed-locally")
-        item.config["properties"]["motd"] = "changed-locally"
+        item.config["motd"] = "changed-locally"
         assert item.backup_retention is not None
         item.backup_retention["nested"]["keep"] = 99
         async with server_repository_harness.open() as tx:
             stored = await tx.repository.get_by_id(item.id)
         assert stored is not None
         assert stored.name == ServerName("srv")
-        assert stored.config == {"properties": {"motd": "original"}}
+        assert stored.config == {"motd": "original"}
         assert stored.backup_retention == {"nested": {"keep": 2}}
 
     @pytest.mark.parametrize(
@@ -310,14 +312,14 @@ class ServerRepositoryContract:
                 )
         assert loaded is not None
         loaded.name = ServerName("changed-locally")
-        loaded.config["properties"]["motd"] = "changed-locally"
+        loaded.config["motd"] = "changed-locally"
         assert loaded.backup_retention is not None
         loaded.backup_retention["nested"]["keep"] = 99
         async with server_repository_harness.open() as tx:
             stored = await tx.repository.get_by_id(item.id)
         assert stored is not None
         assert stored.name == ServerName("srv")
-        assert stored.config == {"properties": {"motd": "original"}}
+        assert stored.config == {"motd": "original"}
         assert stored.backup_retention == {"nested": {"keep": 2}}
 
     async def test_update_keeps_the_delivered_jar_the_row_holds_when_it_writes(
@@ -370,7 +372,7 @@ class ServerRepositoryContract:
             await tx.commit()
         changed = deepcopy(item)
         changed.name = ServerName("renamed")
-        changed.config = {"properties": {"motd": "edited"}}
+        changed.config = {"motd": "edited"}
         changed.game_port = 25566
         changed.bedrock_port = 19133
         changed.slug = f"renamed-{uuid.uuid4().hex[:12]}"
@@ -386,13 +388,13 @@ class ServerRepositoryContract:
         async with server_repository_harness.open() as tx:
             await tx.repository.update(changed)
             await tx.commit()
-        changed.config["properties"]["motd"] = "changed-locally"
+        changed.config["motd"] = "changed-locally"
         async with server_repository_harness.open() as tx:
             stored = await tx.repository.get_by_id(item.id)
         assert stored is not None
         assert (stored.name, stored.config, stored.game_port, stored.bedrock_port) == (
             ServerName("renamed"),
-            {"properties": {"motd": "edited"}},
+            {"motd": "edited"},
             25566,
             19133,
         )
@@ -437,6 +439,24 @@ class ServerRepositoryContract:
         assert ended.creation_incomplete is False
         assert replace(ended, creation_incomplete=True) == stored
 
+    async def test_the_restore_mark_is_written_apart_from_the_rest_of_the_row(
+        self,
+        server_repository_harness: RepositoryHarness[ServerRepository],
+        contract_community_id: CommunityId,
+    ) -> None:
+        item = server(contract_community_id)
+        async with server_repository_harness.open() as tx:
+            await tx.repository.add(item)
+            await tx.commit()
+        for incomplete in (True, False):
+            async with server_repository_harness.open() as tx:
+                await tx.repository.set_restore_incomplete(item.id, incomplete)
+                await tx.commit()
+            async with server_repository_harness.open() as tx:
+                stored = await tx.repository.get_by_id(item.id)
+            assert stored is not None
+            assert stored.restore_incomplete is incomplete
+
     async def test_ending_one_creation_leaves_another_unfinished(
         self,
         server_repository_harness: RepositoryHarness[ServerRepository],
@@ -475,7 +495,7 @@ class ServerRepositoryContract:
         changed = deepcopy(item)
         changed.desired_state = DesiredState.STOPPED
         changed.assigned_worker_id = None
-        changed.config = {"properties": {"motd": "resolved"}}
+        changed.config = {"motd": "resolved"}
         changed.updated_at = _LATER
         changed.name = ServerName("stale-name")
         changed.observed_state = ObservedState.UNKNOWN
@@ -488,7 +508,7 @@ class ServerRepositoryContract:
                 write_config=True,
             )
             await tx.commit()
-        changed.config["properties"]["motd"] = "changed-locally"
+        changed.config["motd"] = "changed-locally"
         async with server_repository_harness.open() as tx:
             assert not await tx.repository.update_lifecycle(
                 changed,
@@ -501,7 +521,7 @@ class ServerRepositoryContract:
         assert (stored.desired_state, stored.assigned_worker_id, stored.config) == (
             DesiredState.STOPPED,
             None,
-            {"properties": {"motd": "resolved"}},
+            {"motd": "resolved"},
         )
         assert stored.updated_at == _LATER
         assert (stored.name, stored.observed_state, stored.observed_at) == (
@@ -573,7 +593,7 @@ class ServerRepositoryContract:
             await tx.commit()
         changed = deepcopy(item)
         changed.desired_state = DesiredState.STOPPED
-        changed.config = {"properties": {"motd": "read before an edit"}}
+        changed.config = {"motd": "read before an edit"}
         changed.updated_at = _LATER
         async with server_repository_harness.open() as tx:
             assert await tx.repository.update_lifecycle(
@@ -2023,6 +2043,65 @@ class PluginRepositoryContract:
         )
         assert stored.dependencies == [{"mod_identifier": "dep", "required": True}]
         assert stored.catalog_dependencies == [{"project_id": "cdep", "required": True}]
+
+    async def test_an_owed_change_keeps_the_row_before_it(
+        self,
+        plugin_repository_harness: RepositoryHarness[PluginRepository],
+        contract_server_id: ServerId,
+    ) -> None:
+        old = plugin(contract_server_id)
+        item = replace(old, rel_path="mods/b.jar", sha256="c" * 64, updated_at=_LATER)
+        item.previous = before_change(item, old)
+        async with plugin_repository_harness.open() as tx:
+            await tx.repository.add(item)
+            await tx.commit()
+        async with plugin_repository_harness.open() as tx:
+            stored = await tx.repository.get_by_id(item.server_id, item.id)
+            assert stored is not None
+            assert row_before_change(stored) == old
+            assert {"b" * 64, "c" * 64} <= await tx.repository.all_sha256s()
+            assert item.server_id in await tx.repository.servers_with_owed_changes()
+            stored.previous = None
+            await tx.repository.update(stored)
+            await tx.commit()
+        async with plugin_repository_harness.open() as tx:
+            assert "b" * 64 not in await tx.repository.all_sha256s()
+            owing = await tx.repository.servers_with_owed_changes()
+            assert item.server_id not in owing
+
+    async def test_facts_are_written_only_to_the_row_they_were_read_for(
+        self,
+        plugin_repository_harness: RepositoryHarness[PluginRepository],
+        contract_server_id: ServerId,
+    ) -> None:
+        item = plugin(contract_server_id)
+        async with plugin_repository_harness.open() as tx:
+            await tx.repository.add(item)
+            await tx.commit()
+            stale = await tx.repository.servers_with_facts_not_by("new")
+            assert contract_server_id in stale
+        read = replace(item, mod_identifier="m", manifest_parser="new", side="client")
+        owing = replace(item, previous=before_change(item, None))
+
+        for row, written in [
+            (replace(item, sha256="c" * 64), False),
+            (replace(item, checksum_sha512="c" * 128), False),
+            (owing, False),
+            (item, True),
+        ]:
+            async with plugin_repository_harness.open() as tx:
+                await tx.repository.update(row)
+                await tx.repository.update_manifest_facts(read)
+                await tx.commit()
+            async with plugin_repository_harness.open() as tx:
+                stored = await tx.repository.get_by_id(item.server_id, item.id)
+                stale = await tx.repository.servers_with_facts_not_by("new")
+            assert stored == (
+                replace(row, mod_identifier="m", manifest_parser="new")
+                if written
+                else row
+            )
+            assert (contract_server_id in stale) is not written
 
     async def test_update_detaches_nested_metadata_and_missing_update_is_noop(
         self,

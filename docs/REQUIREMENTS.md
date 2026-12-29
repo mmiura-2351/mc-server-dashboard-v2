@@ -88,7 +88,7 @@ but not built.
   including the EULA acceptance flow, port management (free-port discovery and
   auto-assignment), force stop on the HTTP API, and sanitized start-failure
   categories.
-- Server types vanilla, paper, fabric, and forge (FR-VER-1).
+- Server types vanilla, paper, fabric, forge, and neoforge (FR-VER-1).
 - One execution backend: **container (Docker)**.
 - Worker registration, liveness, and server assignment.
 - Pluggable authoritative storage (fs / remote-fs / object) on the API side.
@@ -517,8 +517,9 @@ the snapshot and gives up what that snapshot would have saved.
 - FR-VER-1: The system lists supported Minecraft versions and server types and
   resolves the appropriate downloadable JAR. The catalogued (resolvable) server
   types are **vanilla** (Mojang version manifest), **paper** (PaperMC API),
-  **fabric** (meta.fabricmc.net — the generated server launcher JAR), and
-  **forge** (the Forge Maven + promotions feed).
+  **fabric** (meta.fabricmc.net — the generated server launcher JAR),
+  **forge** (the Forge Maven + promotions feed), and **neoforge** (the NeoForge
+  Maven).
 
   **vanilla** lists the releases from 1.2.5 on, the first with a server download.
 
@@ -530,10 +531,21 @@ the snapshot and gives up what that snapshot would have saved.
   Forge has published from 1.5.2 on, the first with an installer, except
   `1.7.10_pre4`, which has no promoted build. It picks the recommended (fallback
   latest) Forge build per MC version from the promotions feed.
+
+  **neoforge** resolves to the NeoForge *installer* JAR
+  (`maven.neoforged.net/.../neoforge-<v>-installer.jar`) in the same way, under
+  the `neoforge-argsfile` launch mode (FR-EXE), which launches through the args
+  file under `libraries/net/neoforged/neoforge/` and has no legacy-jar launch.
+  The catalog lists every MC version NeoForge has published a release or
+  `-beta` build for, from 1.20.2 on, read from the build versions in NeoForge's
+  `maven-metadata.xml`; snapshot and April Fools builds are skipped. It picks
+  the newest release build of the MC version, or its newest `-beta` build when
+  it has no release. MC 1.20.1, a separate NeoForge artifact, is not offered.
 - FR-VER-2: JAR retrieval uses external APIs (official manifests, etc.) behind an
-  adapter with retry and cache fallback. Vanilla (SHA-1), Paper (SHA-256), and
-  Forge (SHA-1, from the installer's sibling `.sha1`) publish a checksum that is
-  verified on download; the Fabric meta API publishes no digest for its generated
+  adapter with retry and cache fallback. Vanilla (SHA-1), Paper (SHA-256),
+  Forge (SHA-1, from the installer's sibling `.sha1`), and NeoForge (SHA-256,
+  from the installer's sibling `.sha256`) publish a checksum that is verified
+  on download; the Fabric meta API publishes no digest for its generated
   launcher JAR, so that download is stored unverified but still content-addressed
   by its own SHA-256.
 - FR-VER-3: Retrieved JARs are persisted through the Storage Port and reused

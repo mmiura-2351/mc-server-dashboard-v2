@@ -30,6 +30,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from mc_server_dashboard_api.app import create_app
+from mc_server_dashboard_api.fleet.adapters import grpc_server
 from mc_server_dashboard_api.fleet.adapters.registry import InMemoryWorkerRegistry
 from mcsd.controlplane.v1 import control_plane_pb2 as pb
 from mcsd.controlplane.v1.control_plane_pb2_grpc import WorkerServiceStub
@@ -229,8 +230,13 @@ async def _observed(
 
 @pytest.mark.usefixtures("control_plane_env")
 def test_graceful_api_restart_keeps_a_crashed_server_crashed(
-    grpc_ports: list[int],
+    grpc_ports: list[int], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # A teardown cut short by the shutdown's budget moves no stamp. While the Worker
+    # is away, the release then still waits a full grace, from the start of the next
+    # process's listener. Here the teardown's own write is checked, so a slow one is
+    # waited for.
+    monkeypatch.setattr(grpc_server, "_TEARDOWN_DRAIN_SECONDS", 30.0)
     worker = uuid.uuid4()
     held, stopping, control = asyncio.run(_seed(worker))
     crash = asyncio.run(_observed(held))

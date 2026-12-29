@@ -13,6 +13,7 @@ so the reconciler can converge the row from what the Worker then reports.
 
 from __future__ import annotations
 
+import datetime as dt
 import logging
 from dataclasses import dataclass
 
@@ -28,13 +29,16 @@ class ResetUnverifiableObservedStates:
 
     uow: UnitOfWork
     clock: Clock
+    # When the reset ran, or ``None`` until it has. A server that still reads
+    # ``unknown`` as of then or earlier has not been reported since the API started.
+    reset_at: dt.datetime | None = None
 
     async def __call__(self) -> int:
+        now = self.clock.now()
         async with self.uow as uow:
-            count = await uow.servers.reset_unverifiable_observed_states(
-                self.clock.now()
-            )
+            count = await uow.servers.reset_unverifiable_observed_states(now)
             await uow.commit()
+        self.reset_at = now
         if count:
             _LOG.info(
                 "reset unverifiable observed state on startup",

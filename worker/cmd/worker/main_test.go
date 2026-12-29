@@ -51,6 +51,46 @@ func TestControlPlaneKeepaliveMatchesServerContract(t *testing.T) {
 	}
 }
 
+// TestAnAttemptAfterAFailedOneConnectsAtOnce pins that the session loop's backoff is
+// the only one: an attempt made right after a failed one tries the API itself. On a
+// connection kept from the failed attempt it would fail with that attempt's error
+// until gRPC's own backoff ran out, 1 s after the first failure and up to 120 s
+// after later ones.
+func TestAnAttemptAfterAFailedOneConnectsAtOnce(t *testing.T) {
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := lis.Addr().String()
+	_ = lis.Close()
+	dialer, err := newSessionDialer(
+		config.APIConfig{GRPCEndpoint: addr, Credential: "test-credential", TLS: config.TLSConfig{Insecure: true}},
+		clock.System{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := dialer.Dial(ctx); err == nil {
+		t.Fatal("Dial() with the API down = nil, want an error")
+	}
+
+	if lis, err = net.Listen("tcp", addr); err != nil {
+		t.Fatal(err)
+	}
+	server := grpc.NewServer()
+	controlplanev1.RegisterWorkerServiceServer(server, newRegistrationRecorder())
+	go func() { _ = server.Serve(lis) }()
+	t.Cleanup(server.Stop)
+	transport, err := dialer.Dial(ctx)
+	if err != nil {
+		t.Fatalf("Dial() once the API listens = %v, want a session", err)
+	}
+	if err := transport.Close(); err != nil {
+		t.Errorf("Close() = %v", err)
+	}
+}
+
 // TestMainFailsFastOnMissingConfig verifies the wiring surfaces a fatal config
 // error at boot when required keys are absent (CONFIGURATION.md Section 2): main
 // exits 1 and says why. The child sees no MCD_WORKER_* variable, so Load sees

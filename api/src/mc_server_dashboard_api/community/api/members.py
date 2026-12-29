@@ -61,12 +61,12 @@ router = APIRouter(route_class=RequestBodyLimitRoute)
 
 
 class AddMemberRequest(BaseModel):
-    """Identify the user to add by *exactly one* of id or exact username.
+    """Identify the user to add by *exactly one* of id or username
+    (whole name, any case).
 
-    ``user_id`` is the original contract; ``username`` (issue #355) lets a
-    community owner who lacks the platform-admin user listing name the account
-    directly. Supplying both or neither is a 422 validation error, so the caller
-    must choose one unambiguous identifier.
+    ``username`` lets a community owner who lacks the platform-admin user listing
+    name the account directly. Supplying both or neither is a 422 validation error,
+    so the caller must choose one unambiguous identifier.
     """
 
     user_id: str | None = Field(default=None, min_length=1)
@@ -121,7 +121,7 @@ class MemberResponse(BaseModel):
     ``username`` is ``null`` only when the id does not resolve in the identity
     store — unreachable in normal operation given the ``ON DELETE CASCADE`` FK
     from ``membership`` to ``user`` (DATABASE.md Section 5); it is a defensive
-    fallback so a UI client always receives the member row (issue #78).
+    fallback so a UI client always receives the member row.
     """
 
     membership_id: str

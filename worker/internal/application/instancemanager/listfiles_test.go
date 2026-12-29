@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"testing"
 
@@ -29,6 +30,33 @@ func listNames(t *testing.T, res session.CommandResult) []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// The order is the API's at-rest listing's: by code point, folders and files mixed.
+func TestListFilesSortsByName(t *testing.T) {
+	m := newManager(t, &fakeDriver{}, nil)
+	want := []string{"Zoo.txt", "cache", "help.yml", "plugins", "server.properties", "world", "world_nether", "é.txt", "\uffee.txt", "\U0001f600.txt"}
+	dirs := []string{"cache", "plugins", "world", "world_nether"}
+	for _, i := range []int{4, 9, 0, 7, 2, 5, 8, 1, 6, 3} {
+		rel := want[i]
+		if slices.Contains(dirs, rel) {
+			rel += "/file"
+		}
+		writeWorkingFile(t, m, s1, rel, nil)
+	}
+	res := m.Handle(context.Background(), session.Command{
+		CommandID: "c1", ServerID: s1, Kind: "ListFiles", Path: ".",
+	})
+	if !res.Success || res.FileListing == nil {
+		t.Fatalf("ListFiles result = %+v, want success with a listing", res)
+	}
+	var got []string
+	for _, e := range res.FileListing.Entries {
+		got = append(got, e.Name)
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("entries = %q, want %q", got, want)
+	}
 }
 
 func TestListFilesReturnsEntries(t *testing.T) {
@@ -275,8 +303,8 @@ func TestListFilesBoundedWithTruncationMarker(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	// One more entry than the cap so the listing is clipped and flagged.
-	for i := 0; i < MaxDirEntries+1; i++ {
+	// Past the cap, and past a second read batch, so the listing is clipped.
+	for i := 0; i < 2*MaxDirEntries+1; i++ {
 		f := filepath.Join(dir, fmt.Sprintf("f%05d", i))
 		if err := os.WriteFile(f, nil, 0o640); err != nil {
 			t.Fatalf("seed %d: %v", i, err)
@@ -293,5 +321,10 @@ func TestListFilesBoundedWithTruncationMarker(t *testing.T) {
 	}
 	if !res.FileListing.Truncated {
 		t.Fatal("Truncated not set on an over-cap listing")
+	}
+	for i, e := range res.FileListing.Entries {
+		if want := fmt.Sprintf("f%05d", i); e.Name != want {
+			t.Fatalf("entry %d = %q, want %q (the clip keeps the first names)", i, e.Name, want)
+		}
 	}
 }

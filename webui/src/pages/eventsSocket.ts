@@ -16,8 +16,8 @@
  * The token rides the `Sec-WebSocket-Protocol` header as
  * `["access_token", "<jwt>"]`: browsers cannot set `Authorization` on a
  * WebSocket upgrade, and putting the JWT in a query parameter leaks it into
- * access logs (#1596). The API echoes `access_token` as the accepted
- * subprotocol (RFC 6455 compliant).
+ * access logs. The API echoes `access_token` as the accepted subprotocol (RFC
+ * 6455 compliant).
  *
  * This module carries no React or TanStack Query: the wrappers supply callbacks
  * so a hook can patch the query cache without entangling this core.
@@ -32,16 +32,17 @@ import {
 
 /**
  * The close code the API sends when the access token a socket was opened with
- * expires (WEBUI_SPEC.md 2.6, #1862). Reconnecting with that token would only
- * fail the handshake, so the session is refreshed before reconnecting.
+ * expires (WEBUI_SPEC.md 2.6). Reconnecting with that token would only fail the
+ * handshake, so the session is refreshed before reconnecting.
  */
 export const TOKEN_EXPIRED_CLOSE_CODE = 4419;
 
 /**
  * The close code the API sends when a mid-stream re-check no longer accepts the
- * token a socket was opened with — its account was deactivated or deleted
- * (WEBUI_SPEC.md 2.6, #3227). The remedy is the same refresh: it is what turns
- * a rejected session into a logout instead of an endless reconnect loop.
+ * token a socket was opened with, for example because its account was
+ * deactivated or deleted (WEBUI_SPEC.md 2.6). The remedy is the same refresh:
+ * it is what turns a rejected session into a logout instead of an endless
+ * reconnect loop.
  */
 export const UNAUTHENTICATED_CLOSE_CODE = 4401;
 
@@ -50,16 +51,16 @@ export const UNAUTHENTICATED_CLOSE_CODE = 4401;
  * longer allowed to read the stream's resource (4403: a permission or grant
  * revoked) or the resource gone for them (4404: removed from the community, or
  * the server or community deleted) — WEBUI_SPEC.md 2.6. Neither is an auth
- * problem a refresh could fix, and every reconnect would only be refused at
- * the handshake, so the client stops and reports the lost access (#3313).
+ * problem a refresh could fix, and every reconnect would only be refused at the
+ * handshake, so the client stops and reports the lost access.
  */
 const ACCESS_LOST_CLOSE_CODES: ReadonlySet<number> = new Set([4403, 4404]);
 
 /**
  * Consecutive failed handshakes after which the client probes REST. A refused
  * handshake reaches the browser as a bare 1006, indistinguishable from a
- * network failure; the probe's status tells them apart (#3313). Not on every
- * failure: a network outage would otherwise add a REST call to each retry.
+ * network failure; the probe's status tells them apart. Not on every failure: a
+ * network outage would otherwise add a REST call to each retry.
  */
 const HANDSHAKE_FAILURES_BEFORE_PROBE = 3;
 
@@ -73,12 +74,11 @@ const MAX_DELAY_MS = 30000;
 
 /**
  * The reconnect delay for a given consecutive-failure count: an exponential
- * step capped at {@link MAX_DELAY_MS}, then full jitter in `[0, step]` so a
+ * step capped at {@link MAX_DELAY_MS}, then full jitter in `[0, step)` so a
  * fleet of clients does not reconnect in lockstep after a shared outage.
  *
  * `attempt` is 1-based (the first reconnect is attempt 1). `random` is injected
- * for deterministic tests; it defaults to `Math.random` and must return a value
- * in `[0, 1)`.
+ * for deterministic tests and must return a value in `[0, 1)`.
  */
 export function backoffDelayMs(attempt: number, random: () => number): number {
   const step = Math.min(BASE_DELAY_MS * 2 ** (attempt - 1), MAX_DELAY_MS);
@@ -219,8 +219,8 @@ export class EventsSocketClient {
       return;
     }
     // Anything else — a network loss, a failed handshake, or the API's 1013
-    // (Try Again Later, its database could not answer a check) — retries on
-    // the backoff.
+    // (Try Again Later, its database could not answer) — retries on the
+    // backoff.
     this.scheduleReconnect();
     if (!opened) {
       this.handshakeFailures += 1;
@@ -232,10 +232,10 @@ export class EventsSocketClient {
   }
 
   // Repeated failed handshakes: a refused one looks exactly like a network
-  // failure, so ask REST what the socket's gate decides (#3313). The backoff
-  // keeps running meanwhile. A 401 never reaches here as such: the API client
-  // runs the shared refresh on it, which rotates the token (reconnect-on-rotate)
-  // or hard-logs-out (which closes this client). A `false` or a 403 / 404 means
+  // failure, so ask REST what the socket's gate decides. The backoff keeps
+  // running meanwhile. A 401 never reaches here as such: the API client runs
+  // the shared refresh on it, which rotates the token (reconnect-on-rotate) or
+  // hard-logs-out (which closes this client). A `false` or a 403 / 404 means
   // every handshake will be refused. A `true`, a network error or a 5xx says
   // the handshake failures were the network's or the API's, so the backoff goes
   // on. An answer that lands after a later handshake opened describes access as
@@ -263,17 +263,16 @@ export class EventsSocketClient {
     this.callbacks.onAccessLost();
   }
 
-  // The API closed a socket because its token expired or is no longer
-  // accepted (deactivated or deleted account): refresh through the
-  // shared single-flight path (the one the API client retries 401s through)
-  // before reconnecting. A refresh that rotates the token reconnects via
-  // reconnect-on-rotate, usually before this resumes. One that fails retries on
-  // the backoff (each attempt refreshes again, never offering the expired
-  // token); an auth-definitive failure hard-logs-out, which closes this client.
-  // The refresh is scoped to the session the expired token belonged to, so one
-  // that session outlives never logs a newer session out (#3224). No epoch
-  // re-check is needed before reconnecting: `connect` reads the current token,
-  // which only the current session can have set.
+  // The API closed a socket because its token expired or is no longer accepted:
+  // refresh through the shared single-flight path (the one the API client
+  // retries 401s through) before reconnecting. A refresh that rotates the token
+  // reconnects via reconnect-on-rotate, usually before this resumes. One that
+  // fails retries on the backoff (each attempt refreshes again, never offering
+  // the expired token); an auth-definitive failure hard-logs-out, which closes
+  // this client. The refresh is scoped to the session the expired token
+  // belonged to, so one that session outlives never logs a newer session out.
+  // No epoch re-check is needed before reconnecting: `connect` reads the
+  // current token, which only the current session can have set.
   private async refreshThenReconnect(): Promise<void> {
     const refresh = getRefresher();
     const refreshed = refresh !== null && (await refresh(getAuthEpoch()));
@@ -301,8 +300,9 @@ export class EventsSocketClient {
 
   // A refresh rotated the access token: the live socket still carries the old
   // one and the API will close it when that token expires, so reconnect now
-  // with the fresh token (reconnect-on-rotate, WEBUI_SPEC.md 7.1). A pending backoff is
-  // collapsed so the new token is used immediately rather than after the wait.
+  // with the fresh token (reconnect-on-rotate, WEBUI_SPEC.md 7.1). A pending
+  // backoff is collapsed so the new token is used immediately rather than after
+  // the wait.
   private onRotation(): void {
     if (this.stopped || getAccessToken() === this.connectedToken) {
       return;
@@ -319,7 +319,7 @@ export class EventsSocketClient {
   private teardownSocket(): void {
     if (this.socket !== null) {
       // Drop our handlers first so the deliberate close does not re-enter the
-      // reconnect loop, then close.
+      // reconnect loop.
       this.socket.onopen = null;
       this.socket.onmessage = null;
       this.socket.onclose = null;

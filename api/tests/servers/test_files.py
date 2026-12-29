@@ -29,6 +29,7 @@ import subprocess
 import tarfile
 import tempfile
 import threading
+import time
 import tracemalloc
 import uuid
 import zipfile
@@ -40,11 +41,12 @@ from collections.abc import (
     Callable,
     Iterable,
     Iterator,
+    Sequence,
 )
 from collections.abc import Set as AbstractSet
 from dataclasses import replace
 from pathlib import Path
-from typing import IO, BinaryIO
+from typing import IO, Any, BinaryIO, NoReturn
 
 import pytest
 
@@ -85,6 +87,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
+    ArchiveTooLargeError,
     CommandDispatchError,
     FileAlreadyExistsError,
     FileTooLargeError,
@@ -99,6 +102,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
 )
 from mc_server_dashboard_api.servers.domain.file_store import (
     ArchiveTally,
+    ExportEntry,
     FileEntry,
     FileEntryKind,
     FileStore,
@@ -364,6 +368,7 @@ class FakeFileStore(FileStore):
         rel_path: str,
         content: bytes | BinaryIO,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         if self.bad_path:
             raise InvalidFilePathError(rel_path)
@@ -444,6 +449,7 @@ class FakeFileStore(FileStore):
         server_id: ServerId,
         rel_path: str,
         origin: VersionOrigin | None = None,
+        keep_version: bool = True,
     ) -> None:
         if self.bad_path:
             raise InvalidFilePathError(rel_path)
@@ -568,7 +574,7 @@ class FakeFileStore(FileStore):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        extra: list[tuple[str, bytes]],
+        extra: Sequence[ExportEntry],
     ) -> AsyncIterator[bytes]:
         return self._download_dir_gen(community_id, server_id, rel_path, extra=extra)
 
@@ -578,7 +584,7 @@ class FakeFileStore(FileStore):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        extra: list[tuple[str, bytes]],
+        extra: Sequence[ExportEntry],
         max_members: int,
         max_bytes: int,
     ) -> ArchiveTally:
@@ -593,7 +599,7 @@ class FakeFileStore(FileStore):
         server_id: ServerId,
         rel_path: str,
         *,
-        extra: list[tuple[str, bytes]],
+        extra: Sequence[ExportEntry],
     ) -> AsyncIterator[bytes]:
         # ONE body for both dir-zip streams because production builds them from one:
         # ``StorageFileStoreAdapter.download_dir`` and ``.export_dir`` both return its
@@ -641,6 +647,8 @@ class FakeFileStore(FileStore):
                         child[len(base) + 1 :] if base else child, self.files[key]
                     )
             for arcname, content in extra:
+                # The export of a client-only mod's jar uses the shared fake.
+                assert isinstance(content, bytes)
                 zf.writestr(arcname, content)
         yield buf.getvalue()
 
@@ -3821,20 +3829,20 @@ async def test_a_fault_reading_the_spool_fails_the_extract() -> None:
         assert store.writes == [], fault_on
 
 
-class _FullDisk(io.BytesIO):
-    """A temporary file on a full disk: every write fails with ``ENOSPC``."""
+class _FaultyDisk(io.BytesIO):
+    """A temporary file on a faulty disk: every write fails with ``EIO``."""
 
     def write(self, buffer: Buffer, /) -> int:
-        raise OSError(errno.ENOSPC, "No space left on device")
+        raise OSError(errno.EIO, "Input/output error")
 
 
 async def test_a_fault_writing_the_spill_fails_the_extract(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # The extract decompresses the members into a temporary file of the API's own. A
-    # fault writing it, a full disk say, fails the upload with that fault, as a storage
-    # fault, and writes nothing: it is no fault of the archive's.
-    monkeypatch.setattr(tempfile, "TemporaryFile", _FullDisk)
+    # fault writing it, but for a full disk, fails the upload with that fault, as a
+    # storage fault, and writes nothing: it is no fault of the archive's.
+    monkeypatch.setattr(tempfile, "TemporaryFile", _FaultyDisk)
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     use_case = UploadFile(uow=_stopped_uow(community, server_id), file_store=store)
@@ -3848,7 +3856,7 @@ async def test_a_fault_writing_the_spill_fails_the_extract(
             content=io.BytesIO(_zip_bytes({"a.txt": b"A"})),
             extract=True,
         )
-    assert raised.value.errno == errno.ENOSPC
+    assert raised.value.errno == errno.EIO
     assert store.writes == []
 
 
@@ -4225,6 +4233,46 @@ async def test_upload_extract_over_entry_count_cap_is_too_large() -> None:
             dir_path=".",
             filename="many.zip",
             content=io.BytesIO(archive),
+            extract=True,
+        )
+
+
+@pytest.mark.parametrize(
+    ("records", "extra"),
+    [
+        pytest.param(6, 0, id="more-records-than-the-cap"),
+        pytest.param(5, 2048, id="larger-than-the-cap-admits"),
+    ],
+)
+async def test_upload_extract_refuses_a_zip_directory_before_opening_it(
+    records: int, extra: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Opening a zip builds an entry for each record in its directory. This one is only
+    # a directory, whose end record declares one entry.
+    record = (
+        struct.pack("<4s24xHHH12x", b"PK\x01\x02", 1, extra, 0) + b"a" + b"x" * extra
+    )
+    directory = record * records
+    end = struct.pack("<4s4xHHLLH", b"PK\x05\x06", 1, 1, len(directory), 0, 0)
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    use_case = UploadFile(
+        uow=_stopped_uow(community, server_id),
+        file_store=FakeFileStore(),
+        max_entries=5,
+    )
+
+    def opened(*args: object, **kwargs: object) -> NoReturn:
+        raise AssertionError("ZipFile parsed the directory before the cap")
+
+    monkeypatch.setattr(zipfile, "ZipFile", opened)
+
+    with pytest.raises(ArchiveTooLargeError):
+        await use_case(
+            community_id=CommunityId(community),
+            server_id=ServerId(server_id),
+            dir_path=".",
+            filename="directory.zip",
+            content=io.BytesIO(directory + end),
             extract=True,
         )
 
@@ -5948,7 +5996,44 @@ async def test_search_content_aggregate_scan_cap_sets_truncated() -> None:
     # No matches, but the scan stopped at the aggregate cap -> truncated.
     assert result.paths == []
     assert result.truncated is True
+    assert result.stopped_by == "files"
     assert len(store.read_paths) == 3
+
+
+class _HangingReadFileStore(FakeFileStore):
+    """Answers the reads up to ``b.txt``, whose read never ends."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.dirs["."] = [
+            FileEntry(name=name, kind=FileEntryKind.FILE, size=1)
+            for name in ("a.txt", "b.txt")
+        ]
+        self.files["a.txt"] = b"x"
+
+    async def read_file(self, *, rel_path: str, **kwargs: Any) -> bytes:
+        if rel_path == "b.txt":
+            await asyncio.Event().wait()
+        return await super().read_file(rel_path=rel_path, **kwargs)
+
+
+async def test_a_search_past_its_time_returns_what_it_found() -> None:
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    use_case = SearchFiles(
+        uow=_stopped_uow(community, server_id),
+        file_store=_HangingReadFileStore(),
+        max_seconds=0.05,
+    )
+
+    result = await use_case(
+        community_id=CommunityId(community),
+        server_id=ServerId(server_id),
+        query="x",
+        by="content",
+        max_results=100,
+    )
+
+    assert (result.paths, result.stopped_by) == (["a.txt"], "time")
 
 
 def test_max_search_scanned_is_ten_thousand() -> None:
@@ -5970,6 +6055,28 @@ async def test_search_bounds_results_and_sets_truncated() -> None:
     )
     assert len(result.paths) == 2
     assert result.truncated is True
+    assert result.stopped_by == "results"
+
+
+async def test_a_search_full_at_the_scan_cap_names_the_scan_cap() -> None:
+    # Two matches fill the results, and the cap of two files ends the search before a
+    # third match shows that there are more.
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    use_case = SearchFiles(
+        uow=_stopped_uow(community, server_id),
+        file_store=_search_store(),
+        max_scanned=2,
+    )
+
+    result = await use_case(
+        community_id=CommunityId(community),
+        server_id=ServerId(server_id),
+        query="",
+        by="name",
+        max_results=2,
+    )
+
+    assert (len(result.paths), result.stopped_by) == (2, "files")
 
 
 async def test_search_caps_max_results_at_ceiling() -> None:
@@ -5989,6 +6096,7 @@ async def test_search_caps_max_results_at_ceiling() -> None:
     )
     assert len(result.paths) == 3
     assert result.truncated is False
+    assert result.stopped_by is None
 
 
 async def test_search_invalid_by_is_invalid_path() -> None:
@@ -6295,6 +6403,48 @@ async def test_rollback_root_properties_changing_a_platform_key_is_refused() -> 
         )
     assert excinfo.value.key == "server-port"
     assert store.rollbacks == []
+
+
+# What vanilla leaves of _CURRENT_PROPS at its first start, without most of the user's
+# keys: every key it knows, with its default where the file had none.
+_VANILLA_PROPS = (
+    b"#Minecraft server properties\n#Sat Dec 26 03:37:04 UTC 2026\n"
+    b"enable-rcon=true\nlevel-type=minecraft\\:normal\nmotd=hi\n"
+    b"rcon.password=tok\nrcon.port=25575\nrequire-resource-pack=false\n"
+    b"resource-pack=\nresource-pack-id=\nresource-pack-prompt=\n"
+    b"resource-pack-sha1=\nserver-port=25565\n"
+)
+
+
+async def test_rollback_past_the_first_start_is_allowed() -> None:
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    store = FakeFileStore()
+    store.files["server.properties"] = _VANILLA_PROPS
+    store.versions["server.properties"] = ["v1"]
+    store.version_bytes[("server.properties", "v1")] = _CURRENT_PROPS
+    use_case = RollbackFile(uow=_stopped_uow(community, server_id), file_store=store)
+
+    await use_case(
+        community_id=CommunityId(community),
+        server_id=ServerId(server_id),
+        rel_path="server.properties",
+        version_id="v1",
+    )
+    assert store.rollbacks == [("server.properties", "v1")]
+
+
+async def test_write_of_vanillas_own_properties_is_allowed() -> None:
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    use_case, store, _ = _props_writer(
+        community=community, server_id=server_id, current=_CURRENT_PROPS
+    )
+    await use_case(
+        community_id=CommunityId(community),
+        server_id=ServerId(server_id),
+        rel_path="server.properties",
+        content=_VANILLA_PROPS,
+    )
+    assert store.writes == [("server.properties", _VANILLA_PROPS)]
 
 
 async def test_rollback_root_properties_with_another_rcon_password_is_allowed() -> None:
@@ -6751,6 +6901,32 @@ async def test_extracts_validating_together_leave_the_default_executor_free(
     assert [store.files["a.txt"] for store in stores] == [
         f"archive {n}".encode() for n in range(IN_FLIGHT)
     ]
+
+
+async def test_judging_deeply_nested_targets_leaves_the_event_loop_free() -> None:
+    # The members' paths are taken apart on the archive pool. On the event loop, 126
+    # levels of 4,000 members took it about half a second. The loop's thread is
+    # measured in CPU time, so a loaded host does not count.
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    store = FakeFileStore()
+    store.files["held.txt"] = b"x"
+    archive = _zip_bytes(
+        {"a/" * 126 + str(i): b"" for i in range(4000)} | {"held.txt/x": b""}
+    )
+    use_case = UploadFile(uow=_stopped_uow(community, server_id), file_store=store)
+
+    started = time.thread_time()
+    with pytest.raises(FileAlreadyExistsError):
+        await use_case(
+            community_id=CommunityId(community),
+            server_id=ServerId(server_id),
+            dir_path=".",
+            filename="deep.zip",
+            content=io.BytesIO(archive),
+            extract=True,
+        )
+    assert time.thread_time() - started < 0.2
+    assert store.writes == []
 
 
 async def test_delete_root_properties_over_the_edit_cap_is_allowed(

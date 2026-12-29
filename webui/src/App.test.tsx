@@ -1,18 +1,20 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { useRef } from "react";
-import { useLocation } from "react-router";
+import { type InitialEntry, useLocation, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearAccessToken } from "./auth/tokenStore.ts";
-import { t } from "./i18n/index.ts";
+import { logout, refreshForRetry } from "./auth/session.ts";
+import { clearAccessToken, getAuthEpoch } from "./auth/tokenStore.ts";
+import { setLanguage, t } from "./i18n/index.ts";
+import { ja } from "./i18n/ja.ts";
 import { useActiveCommunity } from "./permissions/ActiveCommunityProvider.tsx";
 import { renderApp } from "./test/render.tsx";
 
 // Suspend the account route indefinitely so the lazy-chunk loading frame is
-// observable: the component throws a never-resolving promise on render, exactly
-// as React.lazy does while its chunk is in flight. Lets the test assert which
+// observable: the component throws a never-resolving promise on render, as
+// React.lazy does while its chunk is in flight. Lets the test assert which
 // boundary catches the suspension — the shell's inner one, not an outer one.
-// (Account is a shell route no other case in this file visits, so the broad
-// module mock does not disturb the dashboard-rendering tests.)
+// (Only that test visits the account route, so the module mock does not disturb
+// the others.)
 vi.mock("./pages/AccountPage.tsx", () => {
   const pending = new Promise<void>(() => {});
   return {
@@ -22,8 +24,9 @@ vi.mock("./pages/AccountPage.tsx", () => {
   };
 });
 
-// The bootstrap refresh decides signed-in vs signed-out. A 200 token response
-// signs in; a 401 signs out; a pending promise keeps it "bootstrapping".
+// The bootstrap session probe decides signed-in vs signed-out. A 200 token
+// response signs in; a 401 signs out; a pending promise keeps it
+// "bootstrapping".
 function tokenResponse(): Response {
   return new Response(
     JSON.stringify({
@@ -41,9 +44,10 @@ function jsonResponse(body: unknown): Response {
   });
 }
 
-// Route the bootstrap refresh and the community list (and its per-community
-// permission fetch) so the shell can resolve an active community. The shell's
-// switcher reads `GET /communities` via the shared ActiveCommunityProvider.
+// Route the bootstrap session probe and the community list (and its
+// per-community permission fetch) so the shell can resolve an active community.
+// The shell's switcher reads `GET /api/communities` via the shared
+// ActiveCommunityProvider.
 function signedInWith(communities: Array<{ id: string; name: string }>) {
   fetchMock.mockImplementation((input: RequestInfo | URL) => {
     const url = typeof input === "string" ? input : input.toString();
@@ -61,15 +65,37 @@ function signedInWith(communities: Array<{ id: string; name: string }>) {
 }
 
 // Surfaces the live URL so the deep-link redirect can be asserted without
-// depending on a guarded page's content (DashboardPage is owned elsewhere).
+// depending on a guarded page's content.
 function LocationProbe() {
-  const { pathname, search } = useLocation();
-  return <span data-testid="url">{`${pathname}${search}`}</span>;
+  const { pathname, search, hash } = useLocation();
+  return <span data-testid="url">{`${pathname}${search}${hash}`}</span>;
+}
+
+// The browser's Back button.
+function BackButton() {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => navigate(-1)}>
+      test back
+    </button>
+  );
+}
+
+// Reports the current history entry and a way back from it.
+function HistoryProbe({
+  onRender,
+}: {
+  onRender: (entry: InitialEntry, go: (delta: number) => void) => void;
+}) {
+  const entry = useLocation();
+  const navigate = useNavigate();
+  onRender(entry, (delta) => navigate(delta));
+  return null;
 }
 
 // A probe that records every (communityId, communities) pair it observes
-// across renders. If the provider exposes a frame where communities are
-// loaded but communityId is still null, this probe captures it (issue #2014).
+// across renders. If the provider exposes a frame where communities are loaded
+// but communityId is still null, this probe captures it.
 function CommunityProbe() {
   const { communityId, communities } = useActiveCommunity();
   const log = useRef<Array<{ id: string | null; len: number | undefined }>>([]);
@@ -87,6 +113,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
   fetchMock.mockReset();
   clearAccessToken();
+  sessionStorage.clear();
 });
 
 afterEach(() => {
@@ -110,16 +137,14 @@ describe("Landing communities error state", () => {
 
     renderAt("/");
 
-    // The error message appears in the Landing content area (the CommunitySwitcher
-    // also shows the error, so multiple elements match — use findAllByText).
+    // Both the Landing content area and the CommunitySwitcher show the error,
+    // so multiple elements match.
     const errors = await screen.findAllByText(t("shell.communitiesError"));
     expect(errors.length).toBeGreaterThanOrEqual(1);
-    // At least one retry button is present.
     const retries = screen.getAllByRole("button", {
       name: t("shell.communitiesRetry"),
     });
     expect(retries.length).toBeGreaterThanOrEqual(1);
-    // The loading indicator must not be showing.
     expect(screen.queryByText(t("auth.loading"))).not.toBeInTheDocument();
   });
 
@@ -145,12 +170,12 @@ describe("Landing communities error state", () => {
 
     renderApp({ path: "/", extras: <LocationProbe /> });
 
-    // Wait for the error state (multiple retry buttons: switcher + landing).
+    // Both the switcher and the Landing content area have a retry button.
     const retryButtons = await screen.findAllByRole("button", {
       name: t("shell.communitiesRetry"),
     });
 
-    // Click the first retry — the second attempt succeeds and redirects to the dashboard.
+    // The second attempt succeeds and redirects to the dashboard.
     fireEvent.click(retryButtons[0]);
 
     await waitFor(() =>
@@ -161,9 +186,8 @@ describe("Landing communities error state", () => {
 
 describe("App route guards", () => {
   it("shows a neutral loading state while the session bootstraps", async () => {
-    // Hold the bootstrap refresh in flight, then release it so the shared
-    // single-flight promise in the session module resolves and does not leak
-    // a pending state into the next test.
+    // Hold the bootstrap probe in flight; it is released below so that no
+    // pending request outlives the test.
     let release: (r: Response) => void = () => {};
     fetchMock.mockImplementation(
       () =>
@@ -198,7 +222,6 @@ describe("App route guards", () => {
         screen.getByRole("button", { name: t("login.submit") }),
       ).toBeInTheDocument(),
     );
-    // The guarded dashboard never renders.
     expect(
       screen.queryByRole("heading", { name: t("page.dashboard") }),
     ).not.toBeInTheDocument();
@@ -237,9 +260,9 @@ describe("App route guards", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("returns to the requested deep link (path + query) after login", async () => {
-    // Bootstrap signed-out, but let /auth/login succeed and the community list
-    // resolve so the shell can render the originally requested route.
+  it("returns to the requested deep link, query and hash included, after login (#5513)", async () => {
+    // Bootstrap signed-out, but let /api/auth/login succeed and the community
+    // list resolve so the shell can render the originally requested route.
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url === "/api/auth/session") {
@@ -254,7 +277,7 @@ describe("App route guards", () => {
       return Promise.resolve(tokenResponse());
     });
 
-    renderAt("/communities/demo/servers/s1?tab=logs");
+    renderAt("/communities/demo/servers/s1?tab=logs#files");
 
     // Bounced to /login with the deep link stashed in router state.
     const button = await screen.findByRole("button", {
@@ -272,9 +295,209 @@ describe("App route guards", () => {
 
     await waitFor(() =>
       expect(screen.getByTestId("url").textContent).toBe(
-        "/communities/demo/servers/s1?tab=logs",
+        "/communities/demo/servers/s1?tab=logs#files",
       ),
     );
+  });
+
+  it("says the session expired and returns to the full URL after login (#5495)", async () => {
+    signedInWith([{ id: "alpha", name: "Alpha" }]);
+    renderAt("/communities/alpha?q=1#part");
+    await screen.findByRole("heading", { name: t("page.dashboard") });
+
+    fetchMock.mockResolvedValueOnce(new Response("", { status: 401 }));
+    await act(() => refreshForRetry(getAuthEpoch()));
+
+    expect(await screen.findByText(t("login.sessionExpired"))).toBeVisible();
+
+    fireEvent.change(screen.getByLabelText(t("auth.fieldUsername")), {
+      target: { value: "alice" },
+    });
+    fireEvent.change(screen.getByLabelText(t("auth.fieldPassword")), {
+      target: { value: "secret" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: t("login.submit") }));
+
+    await screen.findByRole("heading", { name: t("page.dashboard") });
+    expect(screen.getByTestId("url").textContent).toBe(
+      "/communities/alpha?q=1#part",
+    );
+  });
+
+  it("lands on the default page at the sign-in after a logout (#5499)", async () => {
+    signedInWith([
+      { id: "alpha", name: "Alpha" },
+      { id: "beta", name: "Beta" },
+    ]);
+    renderAt("/communities/beta?q=1");
+    await screen.findByRole("heading", { name: t("page.dashboard") });
+
+    await act(() => logout());
+    fireEvent.change(await screen.findByLabelText(t("auth.fieldUsername")), {
+      target: { value: "bob" },
+    });
+    fireEvent.change(screen.getByLabelText(t("auth.fieldPassword")), {
+      target: { value: "secret" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: t("login.submit") }));
+
+    await screen.findByRole("heading", { name: t("page.dashboard") });
+    expect(screen.getByTestId("url").textContent).toBe("/communities/alpha");
+  });
+
+  it("lands on the default page after a logout, a reload and Back (#5522)", async () => {
+    signedInWith([
+      { id: "alpha", name: "Alpha" },
+      { id: "beta", name: "Beta" },
+    ]);
+    let login: InitialEntry = "/login";
+    let back = () => {};
+    const extras = (
+      <>
+        <LocationProbe />
+        <HistoryProbe
+          onRender={(entry, go) => {
+            login = entry;
+            back = () => go(-1);
+          }}
+        />
+      </>
+    );
+    const { unmount } = renderApp({ path: "/communities/beta", extras });
+    await screen.findByRole("heading", { name: t("page.dashboard") });
+    await act(() => logout());
+    await screen.findByLabelText(t("auth.fieldUsername"));
+
+    // A reload keeps the history and its entries' state, and nothing else.
+    unmount();
+    fetchMock.mockResolvedValueOnce(new Response("", { status: 401 }));
+    renderApp({ history: ["/communities/beta", login], extras });
+    await screen.findByLabelText(t("auth.fieldUsername"));
+    await act(async () => back());
+
+    fireEvent.change(await screen.findByLabelText(t("auth.fieldUsername")), {
+      target: { value: "bob" },
+    });
+    fireEvent.change(screen.getByLabelText(t("auth.fieldPassword")), {
+      target: { value: "secret" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: t("login.submit") }));
+    await screen.findByRole("heading", { name: t("page.dashboard") });
+    expect(screen.getByTestId("url").textContent).toBe("/communities/alpha");
+  });
+
+  describe("the return target after a logout, across a reload (#5540)", () => {
+    let entry: InitialEntry = "/";
+    let go = (_delta: number) => {};
+    const extras = (
+      <>
+        <LocationProbe />
+        <HistoryProbe
+          onRender={(current, move) => {
+            entry = current;
+            go = move;
+          }}
+        />
+      </>
+    );
+    async function signIn() {
+      fireEvent.change(await screen.findByLabelText(t("auth.fieldUsername")), {
+        target: { value: "bob" },
+      });
+      fireEvent.change(screen.getByLabelText(t("auth.fieldPassword")), {
+        target: { value: "secret" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: t("login.submit") }));
+      await screen.findByRole("heading", { name: t("page.dashboard") });
+    }
+    // Sign in on Beta's dashboard and out again. Returns the login entry.
+    async function logOutOnBeta() {
+      signedInWith([
+        { id: "alpha", name: "Alpha" },
+        { id: "beta", name: "Beta" },
+      ]);
+      const { unmount } = renderApp({ path: "/communities/beta", extras });
+      await screen.findByRole("heading", { name: t("page.dashboard") });
+      await act(() => logout());
+      await screen.findByLabelText(t("auth.fieldUsername"));
+      return { login: entry, unmount };
+    }
+    // A reload, signed out, in the same tab.
+    function reload(options: Parameters<typeof renderApp>[0]) {
+      fetchMock.mockResolvedValueOnce(new Response("", { status: 401 }));
+      return renderApp({ ...options, extras });
+    }
+
+    it("is the default page after a reload of another page and Back", async () => {
+      const { login, unmount } = await logOutOnBeta();
+      unmount();
+      reload({ history: ["/communities/beta", login, "/register"] });
+      await screen.findByRole("button", { name: t("register.submit") });
+      await act(async () => go(-2));
+      await signIn();
+
+      expect(screen.getByTestId("url").textContent).toBe("/communities/alpha");
+    });
+
+    it("is the page of that link after the login page is loaded again (#5589)", async () => {
+      const { unmount } = await logOutOnBeta();
+      unmount();
+      const fresh = reload({ path: "/communities/beta", newEntry: true });
+      await screen.findByLabelText(t("auth.fieldUsername"));
+      const login = entry;
+      fresh.unmount();
+      reload({ history: [login] });
+      await signIn();
+
+      expect(screen.getByTestId("url").textContent).toBe("/communities/beta");
+    });
+
+    // Stored before the logout: by a link that needed a sign-in, or an expiry.
+    it.each<[string, InitialEntry]>([
+      [
+        "state",
+        {
+          pathname: "/login",
+          state: { from: { pathname: "/communities/beta" } },
+        },
+      ],
+      ["URL", "/login?reason=expired&next=%2Fcommunities%2Fbeta"],
+    ])(
+      "is not the page an earlier login entry holds in its %s (#5589)",
+      async (_where, earlier) => {
+        const { login, unmount } = await logOutOnBeta();
+        unmount();
+        reload({ history: [earlier, login] });
+        await screen.findByLabelText(t("auth.fieldUsername"));
+        await act(async () => go(-1));
+        await signIn();
+
+        expect(screen.getByTestId("url").textContent).toBe(
+          "/communities/alpha",
+        );
+      },
+    );
+
+    it("is the page again once someone has signed in since", async () => {
+      const { login, unmount } = await logOutOnBeta();
+      await signIn();
+      unmount();
+      reload({ history: [login, "/communities/beta"], index: 0 });
+      await screen.findByLabelText(t("auth.fieldUsername"));
+      await act(async () => go(1));
+      await signIn();
+
+      expect(screen.getByTestId("url").textContent).toBe("/communities/beta");
+    });
+
+    it("is the page of a link opened afresh in the tab", async () => {
+      const { unmount } = await logOutOnBeta();
+      unmount();
+      reload({ path: "/communities/beta", newEntry: true });
+      await signIn();
+
+      expect(screen.getByTestId("url").textContent).toBe("/communities/beta");
+    });
   });
 
   it("keeps the shell mounted while a lazy route chunk loads", async () => {
@@ -311,8 +534,8 @@ describe("App route guards", () => {
       expect(screen.getByTestId("url").textContent).toBe("/communities/alpha"),
     );
 
-    // Parse the render log and verify no frame had communities loaded (len > 0)
-    // while communityId was null — that would be the NoCommunityPage flash.
+    // Verify no frame had communities loaded (len > 0) while communityId was
+    // null — that would be the NoCommunityPage flash.
     const log = JSON.parse(
       screen.getByTestId("community-log").textContent ?? "[]",
     );
@@ -324,7 +547,7 @@ describe("App route guards", () => {
   });
 
   describe("after a community delete from the General tab (#4640)", () => {
-    // An owner who may delete. GET /communities answers `before` until the
+    // An owner who may delete. GET /api/communities answers `before` until the
     // DELETE; the refetch after it is held until the returned `release` is
     // called, a slow list GET.
     function ownerDeleting(
@@ -427,6 +650,242 @@ describe("App route guards", () => {
       expect(
         screen.queryByText(t("community.notFound.title")),
       ).not.toBeInTheDocument();
+    });
+
+    it("does not move a user who left before the delete ended (#5587)", async () => {
+      const alpha = { id: "alpha", name: "Alpha" };
+      const gamma = { id: "gamma", name: "Gamma" };
+      const release = ownerDeleting(
+        [alpha, { id: "beta", name: "Beta" }, gamma],
+        [alpha, gamma],
+      );
+      const answer = fetchMock.getMockImplementation();
+      let endDelete = () => {};
+      const deleteEnds = new Promise<void>((resolve) => {
+        endDelete = resolve;
+      });
+      fetchMock.mockImplementation(async (input, init) => {
+        if (init?.method === "DELETE") await deleteEnds;
+        return answer?.(input, init);
+      });
+      renderApp({
+        history: [
+          "/communities/gamma/settings#general",
+          "/communities/beta/settings#general",
+        ],
+        extras: (
+          <>
+            <LocationProbe />
+            <BackButton />
+            <CommunityProbe />
+          </>
+        ),
+      });
+      await deleteCommunity("Beta");
+      fireEvent.click(screen.getByRole("button", { name: "test back" }));
+      await screen.findByRole("heading", { name: "Gamma" });
+
+      endDelete();
+      await screen.findByText(t("communitySettings.general.deleted"));
+      release();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
+      expect(screen.getByTestId("url").textContent).toBe(
+        "/communities/gamma/settings#general",
+      );
+      expect(screen.getByRole("heading", { name: "Gamma" })).toBeVisible();
+      const seen = JSON.parse(
+        screen.getByTestId("community-log").textContent ?? "[]",
+      );
+      expect(seen.at(-1)).toEqual({ id: "gamma", len: 2 });
+    });
+
+    it("ends a delete as it would have after a language switch, in the new language (#5630)", async () => {
+      const alpha = { id: "alpha", name: "Alpha" };
+      const release = ownerDeleting(
+        [alpha, { id: "beta", name: "Beta" }],
+        [alpha],
+      );
+      const answer = fetchMock.getMockImplementation();
+      let endDelete = () => {};
+      const deleteEnds = new Promise<void>((resolve) => {
+        endDelete = resolve;
+      });
+      fetchMock.mockImplementation(async (input, init) => {
+        if (init?.method === "DELETE") await deleteEnds;
+        return answer?.(input, init);
+      });
+      renderAt("/communities/beta/settings#general");
+      await deleteCommunity("Beta");
+      try {
+        act(() => setLanguage("ja"));
+        await screen.findByRole("tab", {
+          name: ja["communitySettings.tab.general"],
+        });
+
+        endDelete();
+        expect(
+          await screen.findByText(ja["communitySettings.general.deleted"]),
+        ).toBeInTheDocument();
+        release();
+        await waitFor(() =>
+          expect(screen.getByTestId("url").textContent).toBe(
+            "/communities/alpha",
+          ),
+        );
+      } finally {
+        act(() => setLanguage("en"));
+      }
+    });
+
+    it("leaves the page when the list drops the community before its delete ends (#5587)", async () => {
+      const alpha = { id: "alpha", name: "Alpha" };
+      const release = ownerDeleting(
+        [alpha, { id: "beta", name: "Beta" }],
+        [alpha],
+      );
+      const answer = fetchMock.getMockImplementation();
+      let endDelete = () => {};
+      const deleteEnds = new Promise<void>((resolve) => {
+        endDelete = resolve;
+      });
+      // The delete takes effect at once, and its answer is held.
+      fetchMock.mockImplementation(async (input, init) => {
+        const response = await answer?.(input, init);
+        if (init?.method === "DELETE") await deleteEnds;
+        return response;
+      });
+      const { queryClient } = renderApp({
+        path: "/communities/beta/settings#general",
+        extras: <LocationProbe />,
+      });
+      await deleteCommunity("Beta");
+      release();
+      await act(() =>
+        queryClient.refetchQueries({ queryKey: ["communities"], exact: true }),
+      );
+      await screen.findByText(t("community.notFound.title"));
+
+      await act(async () => endDelete());
+      await waitFor(() =>
+        expect(screen.getByTestId("url").textContent).toBe(
+          "/communities/alpha",
+        ),
+      );
+    });
+
+    it("never shows the community as not found on the way out of a delete (#5514)", async () => {
+      const alpha = { id: "alpha", name: "Alpha" };
+      const release = ownerDeleting(
+        [alpha, { id: "beta", name: "Beta" }],
+        [alpha],
+      );
+      renderAt("/communities/beta/settings#general");
+      await screen.findByRole("button", {
+        name: t("communitySettings.general.deleteButton"),
+      });
+      // Every node the page adds, also one gone again before a query runs.
+      const added: string[] = [];
+      const observer = new MutationObserver((records) => {
+        for (const { addedNodes } of records) {
+          for (const node of addedNodes) added.push(node.textContent ?? "");
+        }
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+
+      await deleteCommunity("Beta");
+      await screen.findByRole("heading", { name: t("page.dashboard") });
+      release();
+      observer.disconnect();
+
+      const shown = added.join(" ");
+      expect(shown).toContain(t("communitySettings.general.deleted"));
+      expect(shown).not.toContain(t("community.notFound.title"));
+    });
+
+    it("shows a deleted community as gone on a Back as soon as the delete lands (#5547)", async () => {
+      const release = ownerDeleting(
+        [
+          { id: "alpha", name: "Alpha" },
+          { id: "beta", name: "Beta" },
+        ],
+        [{ id: "alpha", name: "Alpha" }],
+      );
+      renderApp({
+        path: "/communities/beta/settings#general",
+        extras: (
+          <>
+            <LocationProbe />
+            <BackButton />
+          </>
+        ),
+      });
+      // Back in the first task after the message shows, as a popstate is one.
+      const wentBack = new Promise<void>((resolve) => {
+        const observer = new MutationObserver(() => {
+          if (screen.queryByText(t("communitySettings.general.deleted"))) {
+            observer.disconnect();
+            setTimeout(() => {
+              fireEvent.click(
+                screen.getByRole("button", { name: "test back" }),
+              );
+              resolve();
+            });
+          }
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+      });
+      await deleteCommunity("Beta");
+      await act(() => wentBack);
+      release();
+
+      expect(
+        await screen.findByText(t("community.notFound.title")),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", {
+          name: t("communitySettings.general.deleteButton"),
+        }),
+      ).toBeNull();
+    });
+
+    it("shows a deleted community's settings as gone on Back (#5514)", async () => {
+      const alpha = { id: "alpha", name: "Alpha" };
+      const release = ownerDeleting(
+        [alpha, { id: "beta", name: "Beta" }],
+        [alpha],
+      );
+      renderApp({
+        path: "/communities/beta/settings#general",
+        extras: (
+          <>
+            <LocationProbe />
+            <BackButton />
+          </>
+        ),
+      });
+      await deleteCommunity("Beta");
+      await waitFor(() =>
+        expect(screen.getByTestId("url").textContent).toBe(
+          "/communities/alpha",
+        ),
+      );
+      release();
+
+      fireEvent.click(screen.getByRole("button", { name: "test back" }));
+      await waitFor(() =>
+        expect(screen.getByTestId("url").textContent).toBe(
+          "/communities/beta/settings#general",
+        ),
+      );
+      expect(
+        await screen.findByText(t("community.notFound.title")),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", {
+          name: t("communitySettings.general.deleteButton"),
+        }),
+      ).toBeNull();
     });
   });
 

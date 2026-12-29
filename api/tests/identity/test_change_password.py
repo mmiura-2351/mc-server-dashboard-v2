@@ -8,7 +8,10 @@ from dataclasses import replace
 import pytest
 
 from mc_server_dashboard_api.identity.application.change_password import ChangePassword
-from mc_server_dashboard_api.identity.domain.entities import RefreshToken
+from mc_server_dashboard_api.identity.domain.entities import (
+    REVOKED_PASSWORD_CHANGE,
+    RefreshToken,
+)
 from mc_server_dashboard_api.identity.domain.errors import (
     InvalidCredentialsError,
     PasswordPolicyError,
@@ -22,6 +25,7 @@ from mc_server_dashboard_api.identity.domain.value_objects import (
 )
 from tests.identity.fakes import (
     FakeClock,
+    FakeTokenService,
     FakeUnitOfWork,
     FakeUserRepository,
     StubHasher,
@@ -53,6 +57,8 @@ def _use_case(uow: FakeUnitOfWork) -> ChangePassword:
         hasher=StubHasher(),
         clock=FakeClock(_NOW),
         policy=_policy(),
+        tokens=FakeTokenService(),
+        refresh_ttl=dt.timedelta(days=14),
     )
 
 
@@ -106,18 +112,38 @@ async def test_change_password_weak_new_password_raises_policy_error() -> None:
     assert uow.commits == 0
 
 
-async def test_change_password_revokes_all_refresh_tokens() -> None:
+async def test_change_password_ends_every_session_and_starts_a_new_one() -> None:
     user = make_user(password=_CURRENT, now=_NOW)
     uow = FakeUnitOfWork()
     uow.users.seed(user)
     uow.refresh_tokens.seed(_active_token(user.id, suffix="a"))
     uow.refresh_tokens.seed(_active_token(user.id, suffix="b"))
 
-    await _use_case(uow)(user_id=user.id, current_password=_CURRENT, new_password=_NEW)
-
-    assert all(
-        token.revoked_at == _NOW for token in uow.refresh_tokens.by_hash.values()
+    pair = await _use_case(uow)(
+        user_id=user.id, current_password=_CURRENT, new_password=_NEW
     )
+
+    by_hash = uow.refresh_tokens.by_hash
+    new = by_hash.pop(f"hash::{pair.refresh_token}")
+    assert new.is_active(now=_NOW)
+    assert {token.revoked_reason for token in by_hash.values()} == {
+        REVOKED_PASSWORD_CHANGE
+    }
+
+
+async def test_change_password_starts_no_session_for_a_user_just_deactivated() -> None:
+    user = make_user(password=_CURRENT, now=_NOW)
+    user.active = False
+    uow = FakeUnitOfWork()
+    uow.users.seed(user)
+
+    with pytest.raises(InvalidCredentialsError):
+        await _use_case(uow)(
+            user_id=user.id, current_password=_CURRENT, new_password=_NEW
+        )
+
+    assert uow.refresh_tokens.by_hash == {}
+    assert uow.commits == 0
 
 
 class _PasswordChangedDuringHash(StubHasher):
@@ -150,6 +176,8 @@ async def test_change_password_refuses_when_the_hash_changed_after_the_verify() 
         hasher=_PasswordChangedDuringHash(uow.users, user.id),
         clock=FakeClock(_NOW),
         policy=_policy(),
+        tokens=FakeTokenService(),
+        refresh_ttl=dt.timedelta(days=14),
     )
 
     with pytest.raises(InvalidCredentialsError):
@@ -175,7 +203,12 @@ async def test_change_password_hasher_failure_changes_nothing() -> None:
     uow.users.seed(user)
     uow.refresh_tokens.seed(_active_token(user.id, suffix="a"))
     use_case = ChangePassword(
-        uow=uow, hasher=_HashingFails(), clock=FakeClock(_NOW), policy=_policy()
+        uow=uow,
+        hasher=_HashingFails(),
+        clock=FakeClock(_NOW),
+        policy=_policy(),
+        tokens=FakeTokenService(),
+        refresh_ttl=dt.timedelta(days=14),
     )
 
     with pytest.raises(PasswordVerificationUnavailableError):

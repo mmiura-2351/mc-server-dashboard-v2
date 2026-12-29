@@ -37,6 +37,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     BackupStorageUnavailableError,
     LifecycleLockLostError,
     ServerBusyError,
+    StoreNotOwnedError,
 )
 from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
     HeldLifecycleLock,
@@ -60,6 +61,7 @@ from tests.servers.fakes import (
     FakeServerRepository,
     FakeUnitOfWork,
 )
+from tests.store_ownership import FakeStoreOwnership
 
 _NOW = dt.datetime(2026, 6, 9, 12, 0, tzinfo=dt.timezone.utc)
 _COMMUNITY = CommunityId(uuid.uuid4())
@@ -137,6 +139,7 @@ def _wire(
     servers: list[Server],
     backups: list[Backup],
     lifecycle_lock: LifecycleLock = NullLifecycleLock(),
+    ownership: FakeStoreOwnership | None = None,
 ) -> tuple[
     IntegritySweep, FakeUnitOfWork, FakeBackupArchiveStore, RecordingAuditRecorder
 ]:
@@ -152,7 +155,11 @@ def _wire(
         store.archives.add(backup.storage_ref)
     audit = RecordingAuditRecorder()
     sweep = IntegritySweep(
-        uow=uow, backup_store=store, audit=audit, lifecycle_lock=lifecycle_lock
+        uow=uow,
+        backup_store=store,
+        audit=audit,
+        ownership=ownership or FakeStoreOwnership(),
+        lifecycle_lock=lifecycle_lock,
     )
     return sweep, uow, store, audit
 
@@ -173,6 +180,25 @@ async def test_classifies_mixed_backups_into_the_health_column() -> None:
     assert summary.servers_scanned == 1
     assert summary.backups_healthy == 1
     assert summary.backups_quarantined == 1
+
+
+async def test_a_missing_archive_is_no_verdict_once_the_store_is_not_ours() -> None:
+    # A store that goes away mid-pass, as when the fs root's mount drops, answers
+    # NotFound for every later archive.
+    sid = ServerId.new()
+    backup = _backup(sid, "kept", health=BackupHealth.HEALTHY)
+    sweep, uow, store, audit = _wire(
+        servers=[_server(sid)],
+        backups=[backup],
+        ownership=FakeStoreOwnership.foreign(),
+    )
+    store.archives.clear()
+
+    with pytest.raises(StoreNotOwnedError):
+        await sweep()
+
+    assert uow.backups.by_id[backup.id].health is BackupHealth.HEALTHY
+    assert audit.events == []
 
 
 async def test_quarantine_writes_an_audit_entry() -> None:

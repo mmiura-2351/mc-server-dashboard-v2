@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client.ts";
@@ -58,12 +64,9 @@ function server(over: Record<string, unknown> = {}) {
   return { id: "s1", name: "Survival", ...over };
 }
 
-// Route `api.get` by path: the page reads the community, the Groups tab reads
-// the group list, the community server list, (on expand) a group's servers,
-// and (on Look up) a player profile.
 function routeGet(opts: {
   groups?: unknown[];
-  servers?: unknown[];
+  servers?: unknown[] | (() => Promise<unknown>);
   groupServers?: string[];
   lookup?: () => Promise<unknown>;
 }) {
@@ -75,7 +78,9 @@ function routeGet(opts: {
       return Promise.resolve(opts.groups ?? []);
     }
     if (path === `/api/communities/${CID}/servers`) {
-      return Promise.resolve(opts.servers ?? []);
+      return typeof opts.servers === "function"
+        ? opts.servers()
+        : Promise.resolve(opts.servers ?? []);
     }
     if (/\/groups\/[^/]+\/servers$/.test(path)) {
       return Promise.resolve(opts.groupServers ?? []);
@@ -105,7 +110,6 @@ function renderPage() {
   return { ...result, queryClient };
 }
 
-// The Groups tab is not the default; land on the page then switch to it.
 async function openGroupsTab() {
   await screen.findAllByText("Sakura");
   fireEvent.click(
@@ -299,19 +303,41 @@ describe("CommunityGroupsTab", () => {
       action: "create",
       open: "communitySettings.groups.create",
       submit: "communitySettings.groups.createSubmit",
+      status: 409,
+      reason: "group_name_exists",
+      message: "communitySettings.groups.errNameTaken",
     },
     {
       action: "rename",
       open: "communitySettings.groups.rename",
       submit: "communitySettings.groups.renameSubmit",
+      status: 409,
+      reason: "group_name_exists",
+      message: "communitySettings.groups.errNameTaken",
+    },
+    {
+      action: "create",
+      open: "communitySettings.groups.create",
+      submit: "communitySettings.groups.createSubmit",
+      status: 422,
+      reason: "invalid_group_name",
+      message: "communitySettings.groups.errInvalidName",
+    },
+    {
+      action: "rename",
+      open: "communitySettings.groups.rename",
+      submit: "communitySettings.groups.renameSubmit",
+      status: 422,
+      reason: "invalid_group_name",
+      message: "communitySettings.groups.errInvalidName",
     },
   ] as const)(
-    "surfaces a 409 group_name_exists on $action as an inline message",
-    async ({ open, submit }) => {
+    "surfaces a $status $reason on $action as an inline message",
+    async ({ open, submit, status, reason, message }) => {
       routeGet({ groups: [group({ name: "Admins" })] });
-      const conflict = new ApiError(409, { reason: "group_name_exists" });
-      mockApi.post.mockRejectedValue(conflict);
-      mockApi.patch.mockRejectedValue(conflict);
+      const refusal = new ApiError(status, { reason });
+      mockApi.post.mockRejectedValue(refusal);
+      mockApi.patch.mockRejectedValue(refusal);
       renderPage();
       await openGroupsTab();
 
@@ -322,9 +348,7 @@ describe("CommunityGroupsTab", () => {
       );
       fireEvent.click(screen.getByRole("button", { name: t(submit) }));
 
-      expect(
-        await screen.findByText(t("communitySettings.groups.errNameTaken")),
-      ).toBeInTheDocument();
+      expect(await screen.findByText(t(message))).toBeInTheDocument();
       expect(
         screen.queryByText(t("communitySettings.groups.error")),
       ).not.toBeInTheDocument();
@@ -561,6 +585,49 @@ describe("CommunityGroupsTab", () => {
     ).toBe(false);
   });
 
+  it.each(["delete", "rename", "add player", "remove player"] as const)(
+    "says on %s that a group someone else deleted is gone, and drops its row (#5670)",
+    async (action) => {
+      const players = [{ uuid: JEB_UUID, username: "jeb_" }];
+      routeGet({ groups: [group({ players })] });
+      const gone = new ApiError(404, { reason: "not_found" });
+      mockApi.delete.mockRejectedValue(gone);
+      mockApi.patch.mockRejectedValue(gone);
+      mockApi.post.mockRejectedValue(gone);
+      renderPage();
+      await openGroupsTab();
+      const press = async (key: Parameters<typeof t>[0]) =>
+        fireEvent.click(await screen.findByRole("button", { name: t(key) }));
+      if (action === "delete") {
+        await press("communitySettings.groups.delete");
+        routeGet({ groups: [] });
+        await press("communitySettings.groups.deleteConfirm");
+      } else if (action === "rename") {
+        await press("communitySettings.groups.rename");
+        routeGet({ groups: [] });
+        await press("communitySettings.groups.renameSubmit");
+      } else if (action === "add player") {
+        const form = await openAddPlayerForm();
+        fireEvent.change(form.uuid, { target: { value: JEB_UUID } });
+        fireEvent.change(form.username, { target: { value: "jeb_" } });
+        routeGet({ groups: [] });
+        await press("communitySettings.groups.addPlayer");
+      } else {
+        await press("communitySettings.groups.expand");
+        await press("communitySettings.groups.removePlayer");
+        routeGet({ groups: [] });
+        await press("communitySettings.groups.removePlayerConfirm");
+      }
+
+      expect(
+        await screen.findByText(t("communitySettings.groups.gone")),
+      ).toBeInTheDocument();
+      expect(
+        await screen.findByText(t("communitySettings.groups.empty")),
+      ).toBeInTheDocument();
+    },
+  );
+
   it("removes a player with a DELETE after confirmation dialog", async () => {
     routeGet({
       groups: [group({ players: [{ uuid: "uuid-1", username: "steve" }] })],
@@ -581,7 +648,6 @@ describe("CommunityGroupsTab", () => {
       }),
     );
 
-    // The confirm dialog must appear before the DELETE fires.
     fireEvent.click(
       await screen.findByRole("button", {
         name: t("communitySettings.groups.removePlayerConfirm"),
@@ -595,9 +661,9 @@ describe("CommunityGroupsTab", () => {
     });
   });
 
-  // #611: the Players tab renders group.players.length from the attachments
+  // The Players tab renders group.players.length from the attachments
   // (server's-groups) projection, so an add/remove must invalidate that prefix
-  // too, not only the groups list, or the count stays stale until remount.
+  // too, not only the groups list, or the count stays stale.
   it("invalidates the attachments prefix after adding a player", async () => {
     const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
     routeGet({ groups: [group({ players: [] })], groupServers: [] });
@@ -736,6 +802,52 @@ describe("CommunityGroupsTab", () => {
     });
   });
 
+  it.each([
+    { act: "attach", groupServers: [], listed: "Survival" },
+    { act: "detach", groupServers: ["s1", "s2"], listed: "Creative" },
+  ] as const)(
+    "shows an answered $act and frees the buttons before the list is read again (#5615)",
+    async ({ act, groupServers, listed }) => {
+      routeGet({
+        groups: [group()],
+        servers: [
+          server({ id: "s1", name: "Survival" }),
+          server({ id: "s2", name: "Creative" }),
+        ],
+        groupServers: [...groupServers],
+      });
+      mockApi.put.mockResolvedValue(undefined);
+      mockApi.delete.mockResolvedValue(undefined);
+      renderPage();
+      await openGroupsTab();
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: t("communitySettings.groups.expand"),
+        }),
+      );
+      const [first] = await screen.findAllByRole("button", {
+        name: t(`communitySettings.groups.${act}`),
+      });
+      mockApi.get.mockImplementation(() => new Promise(() => {}));
+      fireEvent.click(first);
+
+      const detach = { name: t("communitySettings.groups.detach") };
+      await waitFor(() =>
+        expect(
+          screen
+            .getAllByRole("button", detach)
+            .map((button) => button.closest("li")?.textContent),
+        ).toEqual([expect.stringContaining(listed)]),
+      );
+      expect(screen.getByRole("button", detach)).toBeEnabled();
+      expect(
+        screen.getByRole("button", {
+          name: t("communitySettings.groups.attach"),
+        }),
+      ).toBeEnabled();
+    },
+  );
+
   it("hides create/rename/delete and player/server mutations without group:manage", async () => {
     mockCan = (code: string) => code !== "group:manage";
     routeGet({
@@ -763,7 +875,6 @@ describe("CommunityGroupsTab", () => {
       }),
     ).not.toBeInTheDocument();
 
-    // The read-only detail panel still opens, but offers no mutations.
     fireEvent.click(
       screen.getByRole("button", {
         name: t("communitySettings.groups.expand"),
@@ -784,6 +895,155 @@ describe("CommunityGroupsTab", () => {
         name: t("communitySettings.groups.lookUp"),
       }),
     ).not.toBeInTheDocument();
+  });
+
+  it.each([
+    {
+      why: "the member may not read it",
+      can: (code: string) => code !== "server:read",
+      message: "communitySettings.groups.attachNoRead",
+    },
+    {
+      why: "the request fails",
+      can: () => true,
+      message: "communitySettings.groups.serversLoadError",
+    },
+  ] as const)(
+    "does not say every server has the group when $why (#5434)",
+    async ({ can, message }) => {
+      mockCan = can;
+      routeGet({
+        groups: [group()],
+        servers: () =>
+          Promise.reject(new ApiError(403, { permission: "server:read" })),
+      });
+      renderPage();
+      await openGroupsTab();
+
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: t("communitySettings.groups.expand"),
+        }),
+      );
+      expect(await screen.findByText(t(message))).toBeInTheDocument();
+      expect(
+        screen.queryByText(t("communitySettings.groups.attachEmpty")),
+      ).not.toBeInTheDocument();
+    },
+  );
+
+  // A member without group:manage has no picker to explain a missing name.
+  it.each([
+    {
+      state: "loading",
+      servers: () => new Promise<never>(() => {}),
+      message: "communitySettings.groups.serversLoading",
+    },
+    {
+      state: "failed",
+      servers: () => Promise.reject(new ApiError(500, {})),
+      message: "communitySettings.groups.serverNameLoadError",
+    },
+    {
+      state: "loaded without it",
+      servers: () => Promise.resolve([]),
+      message: "communitySettings.groups.unknownServer",
+    },
+  ] as const)(
+    "labels an attached server when the server list is $state (#5447)",
+    async ({ servers, message }) => {
+      mockCan = (code: string) =>
+        code === "group:read" || code === "server:read";
+      routeGet({ groups: [group()], groupServers: ["s1"], servers });
+      const { queryClient } = renderPage();
+      await openGroupsTab();
+
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: t("communitySettings.groups.expand"),
+        }),
+      );
+      // The card shows the loading text until the attached list's answer has
+      // rendered, which a timer after the answer waits out.
+      await waitFor(() =>
+        expect(
+          queryClient.getQueryData(attachmentsKeys.forGroup(CID, "g1")),
+        ).toEqual(["s1"]),
+      );
+      await act(() => new Promise((resolve) => setTimeout(resolve)));
+      expect(await screen.findByText(t(message))).toBeInTheDocument();
+      if (message !== "communitySettings.groups.unknownServer") {
+        expect(
+          screen.queryByText(t("communitySettings.groups.unknownServer")),
+        ).not.toBeInTheDocument();
+      }
+    },
+  );
+
+  it("calls an attached server unknown without server:read, though the dashboard's read of the list failed (#5447)", async () => {
+    mockCan = (code: string) => code === "group:read";
+    routeGet({ groups: [group()], groupServers: ["s1"] });
+    const { queryClient } = renderPage();
+    // The dashboard reads the same query for every member.
+    await queryClient.prefetchQuery({
+      queryKey: ["communities", CID, "servers"],
+      queryFn: () => Promise.reject(new ApiError(403, {})),
+    });
+    await openGroupsTab();
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: t("communitySettings.groups.expand"),
+      }),
+    );
+    expect(
+      await screen.findByText(t("communitySettings.groups.unknownServer")),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the attached rows and the focus while a failed list is read again (#5447)", async () => {
+    const servers = vi.fn(() => Promise.reject(new ApiError(500, {})));
+    routeGet({ groups: [group()], groupServers: ["s1"], servers });
+    const { queryClient } = renderPage();
+    await openGroupsTab();
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: t("communitySettings.groups.expand"),
+      }),
+    );
+    const failed = await screen.findByText(
+      t("communitySettings.groups.serverNameLoadError"),
+    );
+    const detach = screen.getByRole("button", {
+      name: t("communitySettings.groups.detach"),
+    });
+    detach.focus();
+
+    servers.mockImplementation(() => new Promise<never>(() => {}));
+    act(() => {
+      queryClient.invalidateQueries({
+        queryKey: ["communities", CID, "servers"],
+      });
+    });
+    // The picker says that the list is being read again.
+    await screen.findByText(t("communitySettings.groups.serversLoading"));
+    expect(failed).toBeInTheDocument();
+    expect(detach).toHaveFocus();
+  });
+
+  it("names the attached servers with server:read but without group:manage", async () => {
+    mockCan = (code: string) => code === "group:read" || code === "server:read";
+    routeGet({ groups: [group()], groupServers: ["s1"], servers: [server()] });
+    renderPage();
+    await openGroupsTab();
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: t("communitySettings.groups.expand"),
+      }),
+    );
+    expect(await screen.findByText("Survival")).toBeInTheDocument();
   });
 
   it("shows the denied notice when group:read is absent", async () => {

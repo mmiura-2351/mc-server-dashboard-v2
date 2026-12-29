@@ -219,6 +219,8 @@ same commit. To cut a release:
      no leading zeros) and **fails** the release if it is not;
    - **checks monotonicity** — the tag must sort strictly above the highest
      existing release tag (the first-ever release is allowed);
+   - **checks the commit** — a final tag must be on the commit of its version's
+     highest rc, when it has one. A hotfix has none (Section 5);
    - **picks where the notes start**: the previous final release for a final
      tag, the highest lower tag for an rc, and none when no final release lies
      below the tag.
@@ -339,8 +341,9 @@ next release, cut as Section 4.3 cuts any release. A hotfix branch is the
 exception, for when `main` holds unreleased changes that must not ship yet.
 
 - Only the latest release gets a hotfix, and only until an rc of a later
-  version exists: step 4 of Section 4.3 refuses a tag below the highest one,
-  so `v0.1.1` is refused once `v0.2.0-rc.1` exists.
+  version exists. Step 4 of Section 4.3 then refuses the hotfix's tag:
+  `v0.1.1` is below the highest tag once `v0.2.0-rc.1` exists, and is not on its
+  rc's commit once `v0.1.1-rc.1` exists.
 - A hotfix carries no migration. A fix that needs one ships from `main`.
 - The same fix reaches `main` by a normal PR.
 

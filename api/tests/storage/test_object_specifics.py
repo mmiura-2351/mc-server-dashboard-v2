@@ -18,6 +18,7 @@ import io
 import json
 import logging
 import tarfile
+import threading
 import tracemalloc
 from collections.abc import AsyncGenerator, AsyncIterator, Iterator
 from contextlib import asynccontextmanager
@@ -56,7 +57,11 @@ from mc_server_dashboard_api.storage.domain.errors import (
     RestorePublicationUnknownError,
     StaleGenerationError,
 )
-from mc_server_dashboard_api.storage.domain.port import RESTORE_PUBLISHER, StoredServer
+from mc_server_dashboard_api.storage.domain.port import (
+    RESTORE_PUBLISHER,
+    DirEntry,
+    StoredServer,
+)
 from mc_server_dashboard_api.storage.domain.value_objects import (
     BackupKey,
     CommunityId,
@@ -1079,6 +1084,64 @@ def _plant_in_live_snapshot(
     return key
 
 
+async def test_a_search_view_opens_one_client_and_lists_once() -> None:
+    # A client for each call made a content search of a few thousand files take over a
+    # minute.
+    store = FakeS3Store()
+    opened, listed = 0, 0
+
+    class _Client(FakeS3Client):
+        async def list_objects(self, prefix: str) -> list[S3Object]:
+            nonlocal listed
+            listed += 1
+            return await super().list_objects(prefix)
+
+    @asynccontextmanager
+    async def factory() -> AsyncIterator[S3Client]:
+        nonlocal opened
+        opened += 1
+        yield _Client(store)
+
+    storage = ObjectStorage(client_factory=factory)
+    community, server = new_scope()
+    names = [f"config/d{i}/f.json" for i in range(20)]
+    await _publish(storage, community, server, dict.fromkeys(names, b"x"))
+    opened = listed = 0
+
+    async with storage.open_search_view(community, server) as view:
+        for entry in await view.list_dir(RelPath("config")):
+            path = f"config/{entry.name}"
+            (file,) = await view.list_dir(RelPath(path))
+            assert await view.read_file(RelPath(f"{path}/{file.name}")) == b"x"
+
+    assert (opened, listed) == (1, 1)
+    assert storage._leases == {}
+
+
+async def test_a_search_view_lets_others_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A folder tree of 100,000 files held the event loop for over a second.
+    _, storage = _store_and_storage()
+    community, server = new_scope()
+    await _publish(storage, community, server, {"world/level": b"y"})
+    threads: list[threading.Thread] = []
+    build = object_store_mod._entries_by_dir
+
+    def recording(*args: Any) -> Any:
+        threads.append(threading.current_thread())
+        return build(*args)
+
+    monkeypatch.setattr(object_store_mod, "_entries_by_dir", recording)
+
+    async with storage.open_search_view(community, server) as view:
+        other = asyncio.create_task(asyncio.sleep(0))
+        await view.list_dir(RelPath("world"))
+        await view.list_dir(RelPath("world"))
+        assert other.done()
+
+    assert len(threads) == 1
+    assert threads[0] is not threading.main_thread()
+
+
 async def test_listing_skips_a_legacy_empty_segment_key_with_a_warning(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -2039,3 +2102,43 @@ async def test_the_backup_writer_holds_a_chunk_of_a_member_not_the_member(
         while part := data.read(mib):
             written.update(part)
     assert written.hexdigest() == expected.hexdigest()
+
+
+async def test_a_new_file_cut_off_before_its_put_leaves_no_folder() -> None:
+    # The store stops answering once the empty folder is put at the new file's path,
+    # so the folder stays (``_forget_removed_folder``).
+    backing, faults = FakeS3Store(), Faults()
+    storage = ObjectStorage(faulty_s3_factory(backing, faults))
+    community, server = new_scope()
+    await storage.write_file(community, server, RelPath("dir/keep"), b"k")
+
+    async def cut_off_write() -> None:
+        put = False
+
+        def after_the_folder(op: str, key: str) -> bool:
+            nonlocal put
+            cut_off = put
+            put = put or (op == "put_object" and key.endswith("/"))
+            return cut_off
+
+        faults.when = after_the_folder
+        with pytest.raises(ObjectStoreUnavailableError):
+            await storage.write_file(community, server, RelPath("dir/new"), b"n")
+        faults.clear()
+        assert [key for key in backing.objects if key.endswith("/dir/new/")]
+
+    await cut_off_write()
+
+    keep = DirEntry(name="keep", is_dir=False, size=1)
+    assert await storage.list_dir(community, server, RelPath("dir")) == [keep]
+    assert not await storage.path_exists(community, server, RelPath("dir/new"))
+    source = storage.open_hydrate_source(community, server)
+    assert read_tar(await drain(source)) == {"dir/keep": b"k"}
+
+    await storage.rename_dir(community, server, RelPath("dir"), RelPath("moved"))
+    await cut_off_write()
+    await storage.write_file(community, server, RelPath("dir/new"), b"n")
+
+    assert not [key for key in backing.objects if key.endswith("/")]
+    source = storage.open_hydrate_source(community, server)
+    assert read_tar(await drain(source)) == {"moved/keep": b"k", "dir/new": b"n"}

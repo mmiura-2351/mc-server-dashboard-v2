@@ -11,11 +11,13 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    # Annotation only: control_plane imports this module.
+    # Annotation only: each of these imports this module.
     from mc_server_dashboard_api.servers.domain.control_plane import (
         CommandStatus,
+        NoWorkerState,
         PinnedWorkerState,
     )
+    from mc_server_dashboard_api.servers.domain.plugin import ServerPlugin
 
 
 class ServerError(Exception):
@@ -119,12 +121,26 @@ class WorkingSetSeedFailedError(ServerError):
     ``server_deleted`` says a create or import found that row gone
     after the failure: once its lifecycle lock is lost, a delete can take the
     lock and remove the server, which leaves nothing to open.
+    ``committed`` is false where an operation could not finish the steps an interrupted
+    restore or plugin change left: it is refused before it changed anything of its own.
     """
 
-    def __init__(self, server_id: str, *, server_deleted: bool = False) -> None:
+    def __init__(
+        self, server_id: str, *, server_deleted: bool = False, committed: bool = True
+    ) -> None:
         super().__init__(server_id)
         self.server_id = server_id
         self.server_deleted = server_deleted
+        self.committed = committed
+
+
+class CreationWithoutBedrockPortError(WorkingSetSeedFailedError):
+    """An import or a modpack creation that brings Geyser found no free Bedrock port.
+
+    The row has committed and its creation did not finish, as for the other failures,
+    but creating the server again fails the same way until a port is free. So the edge
+    maps this to 503 ``bedrock_port_range_exhausted``, which says what to do first.
+    """
 
 
 class LaunchFileIsADirectoryError(ServerError):
@@ -179,6 +195,10 @@ class RetiredConfigKeyError(ServerError):
     rather than silently written into ``server.properties`` as a bogus override. The
     exception message carries the offending key. The edge maps this to 422.
     """
+
+
+class ServerConfigChangedError(ServerError):
+    """A config edit started from a config the server no longer has."""
 
 
 class ServerNotStoppedError(ServerError):
@@ -276,9 +296,10 @@ class ServerDeleteIncompleteError(ServerError):
 class StoreNotOwnedError(ServerError):
     """The store's owner marker does not name this database's installation.
 
-    Raised by an operator command's destructive pass, which deletes
-    only while the marker (STORAGE.md Section 4.3) names the installation of the
-    database it was pointed at. The message is the marker check's refusal.
+    Raised by an operator command's pass that deletes or condemns what the store does
+    not hold: it runs only while the marker (STORAGE.md Section 4.3) names the
+    installation of the database it was pointed at. The message is the marker check's
+    refusal.
     """
 
 
@@ -375,10 +396,16 @@ class EulaNotAcceptedError(ServerError):
 class NoEligibleWorkerError(ServerError):
     """Placement found no Worker that can host the server (FR-WRK-3).
 
-    No connected, non-draining Worker has free capacity. A transient fleet-capacity
-    condition rather than a client-state conflict, so the edge maps this to 503
-    ``no_eligible_worker``.
+    ``worker_state`` says why: no Worker takes placements, every one that does is at
+    its server cap, or none has the memory the server declares. A condition of the
+    fleet rather than a client-state conflict, so the edge maps this to 503
+    ``no_eligible_worker``. Waiting clears it only when a Worker is about to connect:
+    a server may declare more memory than any Worker has.
     """
+
+    def __init__(self, server_id: str, *, worker_state: NoWorkerState) -> None:
+        super().__init__(server_id)
+        self.worker_state = worker_state
 
 
 class PinnedWorkerUnavailableError(ServerError):
@@ -544,7 +571,7 @@ class PlatformManagedKeyError(ServerError):
     (:data:`~mc_server_dashboard_api.servers.domain.server_properties.PLATFORM_MANAGED_KEYS`):
     ``server-port`` tracks the DB ``game_port``, the RCON triple is how the control
     plane reaches the server, and the resource-pack keys come from the assignment
-    row. The configuration path already refuses to take them from user input; the
+    row. A create and a settings edit refuse a config that names one; the
     files API refuses the same values by a different route, so a
     hand edit through the file browser cannot set ``rcon.password`` or move the
     bind port behind the DB's back.
@@ -581,6 +608,15 @@ class FileTooLargeError(ServerError):
     Section 7.2), so a read or a write there is bounded to a few MiB. Each upload,
     download from a catalog and archive has a cap of its own, and so has a
     ``server.properties``. The edge maps this to 413.
+    """
+
+
+class ArchiveTooLargeError(FileTooLargeError):
+    """An archive holds more entries, or unpacks to more bytes, than its door takes.
+
+    The archive's own size can be far under the upload's cap, so the files upload's
+    extract maps this to 413 ``archive_too_large``, apart from the upload's own
+    ``file_too_large``. The other doors answer it as any :class:`FileTooLargeError`.
     """
 
 
@@ -638,12 +674,14 @@ class UploadBusyError(ServerError):
 
 
 class InsufficientStorageError(ServerError):
-    """The API's temporary directory filled while an import spilled the archive's
-    members there.
+    """The API's temporary directory filled while an import, a files upload's extract
+    or a creation from a modpack wrote the archive's members there, or the pack's
+    downloads, or while a resource-pack upload wrote a nested or repacked pack.
 
-    The disk or its quota is full (``ENOSPC`` or ``EDQUOT``), before the server
-    row is created, so nothing is left behind. An operator frees space, and the
-    same import then succeeds. The use case logs a WARNING naming the errno and
+    The disk or its quota is full (``ENOSPC`` or ``EDQUOT``), before a server, a server
+    file or a resource pack is stored. A jar that a modpack creation had already
+    downloaded stays in the plugin cache, for its GC. An operator frees space, and the
+    same request then succeeds. The use case logs a WARNING naming the errno and
     the directory; the edge maps this to 507 ``insufficient_storage``.
     """
 
@@ -710,8 +748,8 @@ class FileOriginNotRecordedError(ServerError):
 class ContentDirProtectedError(ServerError):
     """A Files API operation targeted the content directory or a managed jar.
 
-    The content directory (``mods/`` for Fabric/Forge, ``plugins/`` for Paper)
-    itself, and each top-level ``*.jar`` / ``*.jar.disabled`` in it (any case),
+    The content directory (``mods/`` for Fabric/Forge/NeoForge, ``plugins/`` for
+    Paper) itself, and each top-level ``*.jar`` / ``*.jar.disabled`` in it (any case),
     are managed exclusively by the Plugin API; writes, deletes, renames, and
     uploads of them through the Files API are rejected to prevent DB/FS
     divergence. A path below such a name, at any depth, is
@@ -953,7 +991,7 @@ class InvalidModpackIndexError(ServerError):
 
 
 class UnsupportedModpackLoaderError(ServerError):
-    """A ``.mrpack`` asks for a loader the platform runs no server for.
+    """A ``.mrpack`` is not for exactly one of Fabric and Forge.
 
     ``loaders`` are the dependency ids of the pack's index other than
     ``minecraft``, sorted, so the message can name them: none, two, or one other
@@ -1252,13 +1290,26 @@ class PluginCacheBlobNotFoundError(ServerError):
     optimisation there. Every other caller opens a blob a plugin
     row still references, where a miss is a storage-consistency fault (a GC race
     or an external deletion) with no local recovery. The edge answers 409
-    ``plugin_jar_missing`` for it on the client-modpack downloads, which open their
-    first jar before the headers and change nothing, and on enable / disable / side
-    change, which read the jar to reconcile the working set only after the new state is
-    committed: that state stands, the working set holds no file for the plugin, and a
-    repeat is a no-op. Removing the plugin and installing it again is the recovery in
-    both cases.
+    ``plugin_jar_missing`` for it on enable / disable / side change, which read the jar
+    to reconcile the working set only after the new state is committed: that state
+    stands, the working set holds no file for the plugin, and a repeat is a no-op.
+    Removing the plugin and installing it again is the recovery. The client-modpack
+    downloads raise :class:`PluginJarsMissingError` instead.
     """
+
+
+class PluginJarsMissingError(ServerError):
+    """The cache lacks jars that a client-modpack download holds.
+
+    ``plugins`` are the rows whose jars are missing. The edge answers 409
+    ``plugin_jar_missing`` naming them: a download looks for every jar before its
+    headers and changes nothing. Removing each plugin and installing it again restores
+    its jar.
+    """
+
+    def __init__(self, plugins: list[ServerPlugin]) -> None:
+        super().__init__(", ".join(str(plugin.id.value) for plugin in plugins))
+        self.plugins = plugins
 
 
 class PluginCacheStorageUnavailableError(ServerError):

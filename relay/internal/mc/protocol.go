@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -27,14 +28,21 @@ const (
 	// route a connection (RELAY.md Section 7).
 	MaxPreRouteBytes = 1024
 	// MaxStatusResponseBytes bounds a status response read from the trusted
-	// tunnel side. Status responses with a base64 server icon routinely exceed
-	// 1 KiB (~12 KiB for a 64x64 PNG), so the pre-route cap is too tight.
-	MaxStatusResponseBytes = 64 * 1024
+	// tunnel side. It is exactly the largest legal reply, about 96 KiB: the
+	// packet id, a 3-byte length prefix, and a JSON string of maxStringLen
+	// UTF-16 code units at maxUTF8BytesPerUnit each. A large Forge pack's mod
+	// list is mostly 3-byte characters.
+	MaxStatusResponseBytes = 1 + 3 + maxUTF8BytesPerUnit*maxStringLen
 	// maxVarIntBytes is the byte ceiling for a 32-bit VarInt.
 	maxVarIntBytes = 5
+	// maxUTF8BytesPerUnit is the most UTF-8 bytes one UTF-16 code unit takes. A
+	// character outside the BMP is 4 bytes for its two units.
+	maxUTF8BytesPerUnit = 3
+	// The string ceilings below count UTF-16 code units, as the protocol does.
+	//
 	// maxStringLen is the protocol's absolute string ceiling (32767). It bounds
 	// fields with no tighter contextual limit (e.g. the server's Status Response
-	// JSON, itself capped by MaxStatusResponseBytes at the packet level).
+	// JSON).
 	maxStringLen = 32767
 	// maxServerAddressLen bounds the handshake server_address field (the spec
 	// caps it at 255), rejecting a hostile length prefix before allocating.
@@ -88,22 +96,31 @@ func appendVarInt(dst []byte, v int32) []byte {
 	}
 }
 
-// readString reads a VarInt-length-prefixed UTF-8 string from r, rejecting a
-// length prefix above maxLen (the caller's contextual ceiling) before
+// readString reads a VarInt-length-prefixed UTF-8 string from r, rejecting one
+// of more than maxUnits UTF-16 code units (the caller's contextual ceiling). A
+// length prefix, in bytes, that no such string can have is rejected before
 // allocating.
-func readString(r io.Reader, br io.ByteReader, maxLen int) (string, error) {
+func readString(r io.Reader, br io.ByteReader, maxUnits int) (string, error) {
 	length, _, _, err := readVarInt(br)
 	if err != nil {
 		return "", err
 	}
-	if length < 0 || int(length) > maxLen {
+	if length < 0 || int(length) > maxUTF8BytesPerUnit*maxUnits {
 		return "", fmt.Errorf("mc: string length %d out of range", length)
 	}
 	buf := make([]byte, length)
 	if _, err := io.ReadFull(r, buf); err != nil {
 		return "", err
 	}
-	return string(buf), nil
+	s := string(buf)
+	units := 0
+	for _, c := range s {
+		units += utf16.RuneLen(c)
+	}
+	if units > maxUnits {
+		return "", fmt.Errorf("mc: string of %d UTF-16 units out of range", units)
+	}
+	return s, nil
 }
 
 // appendString appends the VarInt-length-prefixed UTF-8 encoding of s to dst.

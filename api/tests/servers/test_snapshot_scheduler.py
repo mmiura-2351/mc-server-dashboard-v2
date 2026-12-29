@@ -31,6 +31,9 @@ from mc_server_dashboard_api.servers.domain.errors import (
     CommandDispatchError,
     ServerNotFoundError,
 )
+from mc_server_dashboard_api.servers.domain.snapshot_cadence import (
+    MAX_OVERRIDE_SECONDS,
+)
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     DesiredState,
@@ -239,6 +242,40 @@ async def test_override_below_default_snapshots_sooner() -> None:
     clock.set(_NOW + dt.timedelta(seconds=700))
     await scheduler.tick()
     assert len(cp.dispatched) == 2
+
+
+@pytest.mark.parametrize(
+    ("override", "clamped"),
+    [
+        pytest.param(60, 300, id="below-floor"),
+        pytest.param(10**12, MAX_OVERRIDE_SECONDS, id="above-maximum"),
+    ],
+)
+async def test_stored_override_out_of_range_snapshots_at_the_clamped_interval(
+    override: int, clamped: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Saved before the operator raised the floor, or before the maximum existed.
+    uow = FakeUnitOfWork()
+    server = _running_server(config={"snapshot_interval_seconds": override})
+    uow.servers.seed(server)
+    cp = FakeControlPlane()
+    clock = FakeClock(_NOW)
+    scheduler = _scheduler(uow, cp, clock)
+    with caplog.at_level(logging.WARNING):
+        await scheduler.tick()
+        clock.set(_NOW + dt.timedelta(seconds=clamped))
+        await scheduler.tick()
+        assert len(cp.dispatched) == 1
+        clock.set(_NOW + dt.timedelta(seconds=2 * clamped - 1))
+        await scheduler.tick()
+        assert len(cp.dispatched) == 1
+        clock.set(_NOW + dt.timedelta(seconds=2 * clamped))
+        await scheduler.tick()
+        assert len(cp.dispatched) == 2
+    # Logged once, not on every tick.
+    [record] = caplog.records
+    assert str(server.id.value) in record.getMessage()
+    assert f"every {clamped} s" in record.getMessage()
 
 
 # The Worker's working_set_absent refusal message

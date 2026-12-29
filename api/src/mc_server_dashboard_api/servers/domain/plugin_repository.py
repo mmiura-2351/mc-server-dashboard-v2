@@ -50,13 +50,13 @@ class PluginRepository(abc.ABC):
     async def enabled_geyser_server_ids(
         self, server_ids: Iterable[ServerId]
     ) -> set[ServerId]:
-        """Return the subset of ``server_ids`` with at least one enabled Geyser copy.
+        """Return the subset of ``server_ids`` with a Geyser copy the server loads.
 
         The batched counterpart to ``list_for_server``: a caller that
         must classify many servers' Bedrock-joinable state at once (the servers list
         response gate) uses this instead of one ``list_for_server`` call per server,
         so listing a community's servers stays a fixed number of queries regardless
-        of how many servers it has. Applies the same enabled-Geyser predicate as the
+        of how many servers it has. Applies the same Geyser predicate as the
         single-server callers (``has_enabled_geyser``).
         """
 
@@ -112,7 +112,32 @@ class PluginRepository(abc.ABC):
 
         The plugin-cache GC's reference set: a cached blob
         whose sha256 is in this set is still referenced by at least one
-        installed plugin and must not be reclaimed.
+        installed plugin and must not be reclaimed. The jar of a row before an owed
+        change (``previous``) is referenced too, as the change can be taken back.
+        """
+
+    @abc.abstractmethod
+    async def servers_with_owed_changes(self) -> set[ServerId]:
+        """Return the servers with a plugin whose change owes its file step.
+
+        Those are the plugins whose ``previous`` is set.
+        """
+
+    @abc.abstractmethod
+    async def servers_with_facts_not_by(self, parser: str) -> set[ServerId]:
+        """Return the servers with a plugin whose ``manifest_parser`` is not ``parser``.
+
+        A ``None`` one is not.
+        """
+
+    @abc.abstractmethod
+    async def update_manifest_facts(self, plugin: ServerPlugin) -> None:
+        """Write the fields a parse of the jar gives, ``side`` left out.
+
+        Those are ``mod_identifier``, ``provides``, ``aliases``, ``provided_versions``,
+        ``dependencies``, ``mc_versions``, ``mod_sides`` and ``manifest_parser``.
+        Nothing is written to a row that by now has another jar, or owes a change
+        (``previous``), or is gone: the caller holds no lock.
         """
 
     @abc.abstractmethod

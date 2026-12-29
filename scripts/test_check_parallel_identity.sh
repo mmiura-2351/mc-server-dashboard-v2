@@ -1,16 +1,13 @@
 #!/usr/bin/env bash
 #
 # test_check_parallel_identity.sh: the gate names its worktree in its own
-# command line (issue #2605).
+# command line.
 #
-# The defect. Killing a backgrounded `git push` leaves the pre-push gate it
-# spawned running, and nothing in the process listing tied that survivor to the
-# worktree it belongs to: `make check` and `scripts/check_parallel.sh` both ran
-# with a bare argv, so `pgrep -f <worktree>` found nothing and the only way to
-# identify a survivor was `readlink /proc/<pid>/cwd`, one pid at a time. The
-# resulting red -- the next gate run in that worktree dying mid-suite -- reads
-# exactly like the #2228 / #2513 timeout flakes, so the diagnostic has to be
-# cheap or nobody performs it (docs/dev/AGENTS.md Section 3).
+# Killing a backgrounded `git push` leaves the pre-push gate it spawned running.
+# The worktree path in the gate's argv is what ties that survivor to its
+# worktree whatever step it is at: a sub-make's argv has no path, so without it
+# `pgrep -f <worktree>` can find nothing, and a survivor is identified by
+# `readlink /proc/<pid>/cwd`, one pid at a time (docs/dev/AGENTS.md Section 3).
 #
 # What is asserted, and why in this shape:
 #
@@ -30,7 +27,7 @@
 # (no backgrounding, no sleeps, no races) and keeps the test off the host's
 # cores.
 #
-# Two isolation details that are load-bearing:
+# Three isolation details that are load-bearing:
 #
 #   * `GIT_*` is unset first. `git push` exports GIT_DIR pointing at the real
 #     repository, and the script derives its log dir from `git rev-parse`; with
@@ -40,8 +37,8 @@
 #   * The stub lives in a different temp dir from the fake worktree used as the
 #     pgrep pattern. Sharing one dir would put the pattern in the stub's own
 #     command line and the match would prove nothing.
-#   * `MCSD_CHECK_LOCK_FILE` points at a temp path. The script now takes a
-#     host-global lock before it does anything (#2513); run inside a gate the
+#   * `MCSD_CHECK_LOCK_FILE` points at a temp path. The script takes a
+#     host-global lock before it does anything; run inside a gate the
 #     nested-invocation guard would skip it, but run standalone while another
 #     gate is live this test would block on the real lock for the length of that
 #     gate. Its own lock file makes it hermetic either way.
@@ -64,7 +61,6 @@ fail_test() { echo "  FAIL: $1"; fail=$((fail + 1)); }
 
 echo "=== check_parallel.sh worktree-identity tests ==="
 
-# ---------------------------------------------------------------------------
 # 1. `make check` hands the worktree path to the orchestrator.
 {
 	recipe="$(cd "$ROOT" && make -n check 2>&1 | grep -F 'check_parallel.sh')"
@@ -74,7 +70,6 @@ echo "=== check_parallel.sh worktree-identity tests ==="
 	esac
 }
 
-# ---------------------------------------------------------------------------
 # 2. A running orchestrator is findable by that path.
 {
 	fake_worktree="$(mktemp -d)"
@@ -127,7 +122,6 @@ STUB
 	fi
 }
 
-# ---------------------------------------------------------------------------
 echo
 echo "Results: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -139,7 +139,7 @@ from tests.servers.fakes import (
     FakeUnitOfWork,
 )
 from tests.storage.fake_s3 import FakeS3Store
-from tests.storage.faulty_s3 import Faults, faulty_s3_factory
+from tests.storage.faulty_s3 import Faults, deletes_a_file, faulty_s3_factory
 from tests.storage.helpers import tar_stream
 
 _NOW = dt.datetime(2026, 10, 10, 12, 0, tzinfo=dt.timezone.utc)
@@ -283,7 +283,7 @@ async def test_rename_interrupted_after_its_copy_answers_a_repeat_conflict() -> 
     rig = _Rig()
     await rig.seed({"notes.txt": b"x"})
     rename = RenameFile(uow=rig.uow, file_store=rig.files)
-    rig.faults.when = lambda op, key: op == "delete_object"
+    rig.faults.when = deletes_a_file
 
     with pytest.raises(ServerFileStorageUnavailableError):
         await rename(**rig.scope, from_path="notes.txt", to_path="renamed.txt")
@@ -741,7 +741,7 @@ class _AccessDenied(ClientError):  # type: ignore[misc]  # botocore is untyped
 async def test_a_toggle_whose_old_name_delete_is_refused_leaves_row_and_files_agreeing(  # noqa: E501
     enable: bool, answered: bool
 ) -> None:
-    """The store refuses every delete with a standing 403 and allows writes, so
+    """The store refuses the delete of a file with a standing 403 and allows writes, so
     the rename copies the jar to its new name and keeps the old one. The refusal is
     read back as an outage is. An enable put the jar at the clean name the server
     loads, so it stands. A disable left it there, so the row goes back to enabled and
@@ -751,7 +751,7 @@ async def test_a_toggle_whose_old_name_delete_is_refused_leaves_row_and_files_ag
     await rig.seed({"eula.txt": b"eula=true\n"})
     act = await _arrange_toggle(rig, enable=enable)
     rig.faults.error = _AccessDenied
-    rig.faults.when = lambda op, key: op == "delete_object"
+    rig.faults.when = deletes_a_file
 
     if answered:
         await act()

@@ -1,5 +1,5 @@
 /**
- * Orders live WS states against the REST reads of a query (#3213).
+ * Orders live WS states against the REST reads of a query.
  *
  * A REST response can land after a WS frame that is newer than the response's
  * read: the cold load racing the subscribe snapshot, or a reopen/gap refetch

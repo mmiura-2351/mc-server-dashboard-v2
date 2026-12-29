@@ -65,7 +65,8 @@ dependencies (the data-plane snapshot route, which reads its own after them, a r
 that declares none, and an upload route sent another content type) a route that requires
 a credential answers its 401 before any of the body is read, and never this 413. So a
 caller without a credential cannot make the API read more than the anonymous limit,
-without a list of public routes to keep.
+plus at most the rest of the one ASGI server message that crosses it, which can join
+several HTTP chunks. No list of public routes has to be kept for that.
 
 **An answer given before the body was read through**, any refusal above or any response
 to a request whose body was not read (a route that declares none, a request no route

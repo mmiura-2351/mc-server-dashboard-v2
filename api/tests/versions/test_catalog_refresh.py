@@ -29,6 +29,7 @@ class _RecordingInvalidator(CacheInvalidator):
             ServerType.PAPER: "https://fill.papermc.io/v3/x",
             ServerType.FABRIC: "https://meta.fabricmc.net/v2/x",
             ServerType.FORGE: "https://maven.minecraftforge.net/x",
+            ServerType.NEOFORGE: "https://maven.neoforged.net/x",
         }
         matched = [url for url in sample.values() if predicate(url)]
         self.cleared_for.extend(matched)
@@ -40,6 +41,7 @@ _PREFIXES = {
     ServerType.PAPER: "https://fill.papermc.io",
     ServerType.FABRIC: "https://meta.fabricmc.net",
     ServerType.FORGE: "https://maven.minecraftforge.net",
+    ServerType.NEOFORGE: "https://maven.neoforged.net",
 }
 
 
@@ -49,7 +51,7 @@ async def test_refresh_all_invalidates_every_type() -> None:
     refresh = CatalogRefresh(invalidator=inv, prefixes=_PREFIXES)
     invalidated = await refresh(server_type=None)
     assert set(invalidated) == set(ServerType)
-    assert len(inv.cleared_for) == 4
+    assert len(inv.cleared_for) == 5
 
 
 @pytest.mark.asyncio

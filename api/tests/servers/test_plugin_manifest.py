@@ -18,6 +18,8 @@ import json
 import logging
 import random
 import struct
+import time
+import tomllib
 import zipfile
 from collections.abc import Callable
 from typing import NoReturn
@@ -179,6 +181,7 @@ class TestFabric:
             "depends": {
                 "fabricloader": ">=0.15.0",
                 "minecraft": "1.20.4",
+                "mixinextras": ">=0.3.2",
                 "java": ">=17",
                 "fabric-api": ">=0.90.0",
             },
@@ -188,6 +191,7 @@ class TestFabric:
         )
         deps = {d["mod_identifier"]: d for d in meta.dependencies}
         assert "fabricloader" not in deps
+        assert "mixinextras" not in deps
         assert "minecraft" not in deps
         assert "java" not in deps
         assert deps["fabric-api"] == {
@@ -393,6 +397,71 @@ versionRange = "[1.0,2.0)"
             "conflict": True,
         }
 
+    @pytest.mark.parametrize(
+        ("filename", "needed"),
+        [
+            ("META-INF/mods.toml", "mandatory = true"),
+            ("META-INF/neoforge.mods.toml", 'type = "required"'),
+        ],
+    )
+    def test_a_client_side_dependency_is_not_required(
+        self, filename: str, needed: str
+    ) -> None:
+        toml = '[[mods]]\nmodId = "m"\nversion = "1.0.0"\n' + "".join(
+            f'[[dependencies.m]]\nmodId = "{side.lower()}lib"\n{needed}\n'
+            f'versionRange = "[1.0,)"\nside = "{side}"\n'
+            for side in ("CLIENT", "SERVER", "BOTH")
+        )
+
+        meta = parse_manifest(_make_jar({filename: toml}), server_type="forge")
+
+        assert {d["mod_identifier"]: d["required"] for d in meta.dependencies} == {
+            "clientlib": False,
+            "serverlib": True,
+            "bothlib": True,
+        }
+
+    def test_a_client_side_incompatibility_is_not_a_conflict(self) -> None:
+        toml = '[[mods]]\nmodId = "m"\nversion = "1.0.0"\n' + "".join(
+            f'[[dependencies.m]]\nmodId = "{side.lower()}lib"\n'
+            f'type = "incompatible"\nside = "{side}"\n'
+            for side in ("CLIENT", "SERVER", "BOTH")
+        )
+
+        meta = parse_manifest(
+            _make_jar({"META-INF/neoforge.mods.toml": toml}), server_type="forge"
+        )
+
+        assert {
+            d["mod_identifier"]: (d["required"], d["conflict"])
+            for d in meta.dependencies
+        } == {
+            "clientlib": (False, False),
+            "serverlib": (False, True),
+            "bothlib": (False, True),
+        }
+
+    def test_the_dependency_type_is_read_in_any_case(self) -> None:
+        types = ("REQUIRED", "OPTIONAL", "Incompatible", "Discouraged")
+        toml = '[[mods]]\nmodId = "m"\nversion = "1.0.0"\n' + "".join(
+            f'[[dependencies.m]]\nmodId = "{kind.lower()}lib"\ntype = "{kind}"\n'
+            for kind in types
+        )
+
+        meta = parse_manifest(
+            _make_jar({"META-INF/neoforge.mods.toml": toml}), server_type="forge"
+        )
+
+        assert {
+            d["mod_identifier"]: (d["required"], d["conflict"])
+            for d in meta.dependencies
+        } == {
+            "requiredlib": (True, False),
+            "optionallib": (False, False),
+            "incompatiblelib": (False, True),
+            "discouragedlib": (False, True),
+        }
+
     def test_optional_dependency_is_not_conflict(self) -> None:
         toml = """
 [[mods]]
@@ -493,6 +562,19 @@ class TestProvidedVersions:
                 },
                 {"mousetweaks": ["2.25.1"]},
                 id="forge-jar-version",
+            ),
+            pytest.param(
+                "neoforge",
+                {
+                    "META-INF/mods.toml": _MOUSETWEAKS_TOML,
+                    "META-INF/MANIFEST.MF": (
+                        "Manifest-Version: 1.0\r\n"
+                        "Implementation-Version: 2.25.1\r\n"
+                        "\r\n"
+                    ),
+                },
+                {"mousetweaks": ["2.25.1"]},
+                id="neoforge-jar-version",
             ),
             # Without an Implementation-Version the version is unknown, not the
             # placeholder, which no range accepts.
@@ -1013,6 +1095,50 @@ class TestInvalidJar:
     def test_unreadable_zip_raises(self, jar: bytes) -> None:
         with pytest.raises(InvalidModJarError):
             parse_manifest(jar, server_type="fabric")
+
+
+class TestManifestCost:
+    @pytest.mark.parametrize(
+        "toml",
+        [
+            pytest.param("a." * 10_000 + "a=1", id="one-dotted-key"),
+            pytest.param(
+                "[" + "a." * 600 + "a]\n" + "".join(f"k{i}=1\n" for i in range(2000)),
+                id="keys-below-a-dotted-header",
+            ),
+            pytest.param("".join(f"[t{i}]\n" for i in range(40_000)), id="too-long"),
+        ],
+    )
+    def test_a_costly_toml_manifest_is_not_parsed(
+        self, toml: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # ``tomllib``'s time and memory grow with the square of a dotted key's parts:
+        # the first manifest took 404 MiB from a jar of 179 bytes.
+        def parsed(raw: str) -> NoReturn:
+            raise AssertionError("a costly manifest was parsed")
+
+        monkeypatch.setattr(tomllib, "loads", parsed)
+        jar = _make_jar({"META-INF/mods.toml": toml})
+
+        assert parse_manifest(jar, server_type="forge") == ParsedManifest.empty()
+
+    def test_a_long_continued_attribute_is_read_in_linear_time(self) -> None:
+        # Joining the lines one by one took about 7 s of CPU for this one.
+        jar = _make_jar(
+            {
+                "META-INF/mods.toml": _MOUSETWEAKS_TOML,
+                "META-INF/MANIFEST.MF": "A: "
+                + "x" * 2**19
+                + "\n"
+                + " a\n" * 2**17
+                + "Implementation-Version: 2.\n 26\n",
+            }
+        )
+
+        started = time.thread_time()
+        manifest = parse_manifest(jar, server_type="forge")
+        assert time.thread_time() - started < 1
+        assert manifest.provided_versions["mousetweaks"] == ["2.26"]
 
 
 class TestZipSafety:

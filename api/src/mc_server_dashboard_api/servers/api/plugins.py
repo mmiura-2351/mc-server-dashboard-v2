@@ -119,6 +119,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     PluginAlreadyExistsError,
     PluginCacheBlobNotFoundError,
     PluginCacheStorageUnavailableError,
+    PluginJarsMissingError,
     PluginNotFoundError,
     PortAlreadyTakenError,
     PortRangeExhaustedError,
@@ -130,6 +131,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerPartlyDeletedError,
     UnsupportedPluginServerTypeError,
     UploadBusyError,
+    WorkingSetSeedFailedError,
 )
 from mc_server_dashboard_api.servers.domain.plugin import (
     PluginId,
@@ -274,13 +276,13 @@ class UpdatePluginRequest(BaseModel):
 
 
 class SetPluginSideRequest(BaseModel):
-    """Manual side override for an installed plugin (issue #1308)."""
+    """Manual side override for an installed plugin."""
 
     side: str
 
 
 class ClientModsResponse(BaseModel):
-    """A server's enabled client-relevant plugins (issue #1308)."""
+    """A server's enabled client-relevant plugins."""
 
     plugins: list[PluginResponse]
 
@@ -306,7 +308,7 @@ class MissingDependencyResponse(BaseModel):
 
 
 class MissingCatalogDependencyResponse(BaseModel):
-    """A required Modrinth catalog dep no installed project covers (issue #1321)."""
+    """A required Modrinth catalog dep no installed project covers."""
 
     mod_id: str
     project_id: str
@@ -320,6 +322,7 @@ class VersionUnsatisfiedResponse(BaseModel):
     depends_on: str
     version_range: str
     present_version: str
+    exclusive_ranges: bool
 
 
 class ConflictResponse(BaseModel):
@@ -334,7 +337,7 @@ class McMismatchResponse(BaseModel):
 
 
 class PluginValidationResponse(BaseModel):
-    """The phase-B dependency/compatibility checklist for a server's plugin set."""
+    """The dependency/compatibility checklist for a server's plugin set."""
 
     missing_deps: list[MissingDependencyResponse]
     missing_catalog_deps: list[MissingCatalogDependencyResponse]
@@ -370,6 +373,7 @@ class PluginValidationResponse(BaseModel):
                     depends_on=f.depends_on,
                     version_range=f.version_range,
                     present_version=f.present_version,
+                    exclusive_ranges=f.exclusive_ranges,
                 )
                 for f in v.version_unsatisfied
             ],
@@ -410,10 +414,14 @@ class ResolutionEntryResponse(BaseModel):
     blocked: bool
     conflicting: bool
     disabled_providers: list[str]
+    client_providers: list[str]
+    server_providers: list[str]
+    out_of_range_providers: list[str]
+    exclusive_ranges: bool
 
 
 class ResolutionPlanResponse(BaseModel):
-    """The dependency-resolution plan plus the phase-B validation checklist."""
+    """The dependency-resolution plan plus the validation checklist."""
 
     entries: list[ResolutionEntryResponse]
     validation: PluginValidationResponse
@@ -442,6 +450,10 @@ class ResolutionPlanResponse(BaseModel):
                     blocked=e.blocked,
                     conflicting=e.conflicting,
                     disabled_providers=list(e.disabled_providers),
+                    client_providers=list(e.client_providers),
+                    server_providers=list(e.server_providers),
+                    out_of_range_providers=list(e.out_of_range_providers),
+                    exclusive_ranges=e.exclusive_ranges,
                 )
                 for e in plan.entries
             ],
@@ -536,25 +548,26 @@ async def install_plugin(
 ) -> PluginResponse:
     """Install a plugin jar via multipart upload (plugin:manage).
 
-    The jar's filename names its file in the server's content directory, so a
-    name no file can carry is 422 ``invalid_filename``: one that is blank,
-    carries a control character, a line or paragraph separator, a lone surrogate
-    or a Unicode noncharacter, contains ``/`` or ``\\``, or is over 246 bytes in
-    UTF-8, which leaves room for the ``.disabled`` a disabled plugin's file
-    carries (issue #3988). The display name is stored stripped, under the
-    resource-pack upload's rule (issue #3957). Stripped, one that is empty or
-    shows as empty (no character outside Unicode ``Cf``, ``Zs``, ``Zl`` and
-    ``Zp``, issue #4002), over 200 characters, or carries a control character, a
-    line or paragraph separator or a lone surrogate is 422
-    ``invalid_display_name``. Both are refused before the upload is read
-    (the API has spooled it by then, issue #3922), the filename first.
+    The jar's filename names its file in the server's content directory, so a name no
+    file can carry is 422 ``invalid_filename``: one that is blank, carries a control
+    character, a line or paragraph separator, a lone surrogate or a Unicode
+    noncharacter, contains ``/`` or ``\\``, or is over 246 bytes in UTF-8, which leaves
+    room for the ``.disabled`` a disabled plugin's file carries. The display name is
+    stored stripped, under the resource-pack upload's rule. Stripped, one that is empty
+    or shows as empty (no character outside Unicode ``Cf``, ``Zs``, ``Zl`` and ``Zp``),
+    over 200 characters, or carries a control character, a line or paragraph separator
+    or a lone surrogate is 422 ``invalid_display_name``. Both are refused before the
+    upload is read (the API has spooled it by then), the filename first.
 
-    **Only a few at a time (issue #3917).** The jar's manifest is read on the
-    small pool the archive uploads validate on. This route and the resource-pack
-    upload admit at most four uploads at a time between them, apart from the
-    archive uploads' four. One past that is 503 ``upload_busy``, refused after
-    the two names are checked and before the upload is read, with nothing
-    installed; sending it again shortly is the remedy.
+    **Only a few at a time.** The jar's manifest is read on the small pool the archive
+    uploads validate on. This route and the resource-pack upload admit at most four
+    uploads at a time between them, apart from the archive uploads' four. One past that
+    is 503 ``upload_busy``, refused after the two names are checked and before the
+    upload is read, with nothing installed; sending it again shortly is the remedy.
+
+    The steps an interrupted backup restore or plugin change left are finished first.
+    When they cannot be, the answer is 503 ``seed_failed``, or 503
+    ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
     """
 
     form = uploaded_form(request, _PluginUploadForm)
@@ -634,6 +647,9 @@ async def install_plugin(
             target_type=ops.TARGET_SERVER,
         )
         raise _conflict("deletion_incomplete") from exc
+    except WorkingSetSeedFailedError as exc:
+        # The steps an interrupted restore or plugin change left could not be run.
+        raise _service_unavailable("seed_failed") from exc
     except ServerBusyError as exc:
         await _record_plugin_failure(
             recorder,
@@ -731,11 +747,11 @@ async def validate_plugins(
     ],
     use_case: Annotated[ValidatePluginSet, Depends(get_validate_plugin_set)],
 ) -> PluginValidationResponse:
-    """Validate the server's installed plugin set (plugin:read, issue #1307).
+    """Validate the server's installed plugin set (plugin:read).
 
-    Returns the phase-B dependency/compatibility checklist (missing required
-    deps, version-unsatisfied deps, conflicts, MC-version mismatch). Read-only:
-    it never mutates the set.
+    Returns the dependency/compatibility checklist (missing required deps,
+    version-unsatisfied deps, conflicts, MC-version mismatch). Read-only: it never
+    mutates the set.
     """
 
     try:
@@ -768,17 +784,28 @@ async def resolve_plugin_dependencies(
         ResolvePluginDependencies, Depends(get_resolve_plugin_dependencies)
     ],
 ) -> ResolutionPlanResponse:
-    """Plan dependency auto-resolution (plugin:read, issue #1309).
+    """Plan dependency auto-resolution (plugin:read).
 
     Computes the transitive closure of the server's required deps. Each entry's
     ``status`` is one of:
 
     * ``already_satisfied`` -- present in range.
-    * ``needs_enable`` -- only disabled plugins provide it, and an enabled plugin
-      or an import requires it; ``disabled_providers`` names them.
+    * ``needs_enable`` -- an enabled plugin or an import requires it, and only
+      disabled plugins provide it, or provide it in range; ``disabled_providers``
+      names the ones to enable.
+    * ``needs_server_side`` -- a plugin on the server or an import requires it, and
+      the copy to use is a ``client`` plugin, which is not on the server;
+      ``client_providers`` names each. Nothing is imported beside it.
+    * ``needs_client_side`` -- the same for a requirer that players load and a
+      ``server`` plugin, which the client modpack leaves out; ``server_providers``
+      names each.
+    * ``needs_other_version`` -- the mod is installed, but only at versions outside
+      the range; ``out_of_range_providers`` names each. Nothing is imported beside it.
     * ``needs_import`` -- a Modrinth project@version to install
       (``will_import``).
-    * ``unresolvable`` -- no Modrinth match.
+    * ``unresolvable`` -- no Modrinth match, or the project is installed and its jar
+      does not provide the dep, or the plugins that require it need different
+      versions and no one copy meets them all (``exclusive_ranges``).
     * ``depth_exceeded`` -- missing at ``depth`` 10 or deeper, so it is
       reported rather than looked up.
 
@@ -818,24 +845,59 @@ async def apply_plugin_resolution(
     use_case: Annotated[ApplyPluginResolution, Depends(get_apply_plugin_resolution)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> ApplyResolutionResponse:
-    """Apply dependency auto-resolution (plugin:manage, issue #1309).
+    """Apply dependency auto-resolution (plugin:manage).
 
-    Installs each non-blocked needs-import dep from Modrinth onto the server via
-    the catalog install path, then re-plans. At-rest gated (409
-    ``server_unsettled`` while the server is running); a per-dep install failure
-    is isolated and reported in ``failed``; a blocked dep (conflicting, or
-    required only by blocked imports) is never installed. A store outage stops
-    the apply with ``503`` ``storage_unavailable`` (issue #3317): each dep it
-    reached is installed whole or taken back, so a repeat plans again from what
-    stands and installs the rest.
+    Installs each non-blocked needs-import dep from Modrinth onto the server via the
+    catalog install path, then re-plans. At-rest gated (409 ``server_unsettled`` while
+    the server is running); a per-dep install failure is isolated and reported in
+    ``failed``; a blocked dep (conflicting, or required only by blocked imports) is
+    never installed. A store outage stops the apply with ``503``
+    ``storage_unavailable``: each dep it reached is installed whole or taken back, so a
+    repeat plans again from what stands and installs the rest.
+
+    The steps an interrupted backup restore or plugin change left are finished first.
+    When they cannot be, the answer is 503 ``seed_failed``, or 503
+    ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
     """
 
-    try:
-        plan, installed, failed = await use_case(
-            community_id=CommunityId(community_id),
-            server_id=ServerId(server_id),
-            applied_by=authorized.user_id.value,
+    committed: list[ServerPlugin] = []
+
+    async def record_success() -> None:
+        await _record_plugin(
+            recorder,
+            ops.PLUGIN_RESOLVE,
+            authorized,
+            community_id,
+            server_id,
+            target_type=ops.TARGET_SERVER,
         )
+
+    async def record_refusal(outcome: Outcome = Outcome.DENIED) -> None:
+        # Not where a dep was installed before the apply stopped: that is a success.
+        if not committed:
+            await _record_plugin_failure(
+                recorder,
+                ops.PLUGIN_RESOLVE,
+                authorized,
+                community_id,
+                server_id,
+                target_type=ops.TARGET_SERVER,
+                outcome=outcome,
+            )
+
+    try:
+        try:
+            plan, installed, failed = await use_case(
+                community_id=CommunityId(community_id),
+                server_id=ServerId(server_id),
+                applied_by=authorized.user_id.value,
+                on_installed=committed.append,
+            )
+        except Exception:
+            # Each dep installed before the apply stopped stays installed.
+            if committed:
+                await record_success()
+            raise
     except ServerNotFoundError as exc:
         raise _not_found() from exc
     except UnsupportedPluginServerTypeError as exc:
@@ -847,71 +909,34 @@ async def apply_plugin_resolution(
         # files routes' answer to the same conflict.
         raise _conflict("destination_exists") from exc
     except ServerFilesUnsettledError as exc:
-        await _record_plugin_failure(
-            recorder,
-            ops.PLUGIN_RESOLVE,
-            authorized,
-            community_id,
-            server_id,
-            target_type=ops.TARGET_SERVER,
-        )
+        await record_refusal()
         raise _conflict("server_unsettled") from exc
     except ServerAssignedError as exc:
         # At rest, but a stop still holds its Worker for the final snapshot,
         # which would publish over the change.
-        await _record_plugin_failure(
-            recorder,
-            ops.PLUGIN_RESOLVE,
-            authorized,
-            community_id,
-            server_id,
-            target_type=ops.TARGET_SERVER,
-        )
+        await record_refusal()
         raise server_assigned() from exc
     except ServerPartlyDeletedError as exc:
-        await _record_plugin_failure(
-            recorder,
-            ops.PLUGIN_RESOLVE,
-            authorized,
-            community_id,
-            server_id,
-            target_type=ops.TARGET_SERVER,
-        )
+        await record_refusal()
         raise _conflict("deletion_incomplete") from exc
+    except WorkingSetSeedFailedError as exc:
+        # The steps an interrupted restore or plugin change left could not be run.
+        raise _service_unavailable("seed_failed") from exc
+    except PortRangeExhaustedError as exc:
+        # One of those steps: a restored Geyser finds no free Bedrock port.
+        raise _service_unavailable("bedrock_port_range_exhausted") from exc
     except ServerBusyError as exc:
-        await _record_plugin_failure(
-            recorder,
-            ops.PLUGIN_RESOLVE,
-            authorized,
-            community_id,
-            server_id,
-            target_type=ops.TARGET_SERVER,
-        )
+        await record_refusal()
         raise _conflict("server_busy") from exc
     except LifecycleLockLostError as exc:
-        await _record_plugin_failure(
-            recorder,
-            ops.PLUGIN_RESOLVE,
-            authorized,
-            community_id,
-            server_id,
-            target_type=ops.TARGET_SERVER,
-            outcome=Outcome.ERROR,
-        )
+        await record_refusal(Outcome.ERROR)
         raise _service_unavailable("lifecycle_lock_lost") from exc
     except (
         PluginCacheStorageUnavailableError,
         ServerFileStorageUnavailableError,
     ) as exc:
         raise _service_unavailable("storage_unavailable") from exc
-    await _record_plugin(
-        recorder,
-        ops.PLUGIN_RESOLVE,
-        authorized,
-        community_id,
-        server_id,
-        target_type=ops.TARGET_SERVER,
-    )
+    await record_success()
     return ApplyResolutionResponse(
         plan=ResolutionPlanResponse.from_plan(plan),
         installed=[PluginResponse.from_plugin(p) for p in installed],
@@ -1017,7 +1042,13 @@ async def update_plugin(
     use_case: Annotated[UpdatePlugin, Depends(get_update_plugin)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> PluginResponse:
-    """Execute a plugin update to a specific version (plugin:manage)."""
+    """Execute a plugin update to a specific version (plugin:manage).
+
+    The steps an interrupted backup restore or plugin change left are finished first.
+    When they cannot be, the answer is 503 ``seed_failed``, or 503
+    ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
+    A plugin that the finished restore does not hold is 404 ``not_found``.
+    """
 
     try:
         plugin = await use_case(
@@ -1068,6 +1099,12 @@ async def update_plugin(
             recorder, ops.PLUGIN_UPDATE, authorized, community_id, plugin_id
         )
         raise _conflict("deletion_incomplete") from exc
+    except WorkingSetSeedFailedError as exc:
+        # The steps an interrupted restore or plugin change left could not be run.
+        raise _service_unavailable("seed_failed") from exc
+    except PortRangeExhaustedError as exc:
+        # One of those steps: a restored Geyser finds no free Bedrock port.
+        raise _service_unavailable("bedrock_port_range_exhausted") from exc
     except ServerBusyError as exc:
         await _record_plugin_failure(
             recorder, ops.PLUGIN_UPDATE, authorized, community_id, plugin_id
@@ -1170,12 +1207,16 @@ async def remove_plugin(
 ) -> None:
     """Remove an installed plugin (plugin:manage).
 
-    The jar is deleted before the plugin's record (issue #3317). A store outage
-    on that delete is read back: when the read-back finds the jar gone the
-    removal finishes and the route answers ``204``; otherwise it answers ``503``
-    ``storage_unavailable`` with the plugin still listed and its jar in place, or
-    already gone when the delete landed and the read-back failed too, so the
-    request is safe to send again.
+    The jar is deleted before the plugin's record. A store outage on that delete is read
+    back: when the read-back finds the jar gone the removal finishes and the route
+    answers ``204``; otherwise it answers ``503`` ``storage_unavailable`` with the
+    plugin still listed and its jar in place, or already gone when the delete landed and
+    the read-back failed too, so the request is safe to send again.
+
+    The steps an interrupted backup restore or plugin change left are finished first.
+    When they cannot be, the answer is 503 ``seed_failed``, or 503
+    ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
+    A plugin that the finished restore does not hold is 404 ``not_found``.
     """
 
     try:
@@ -1205,6 +1246,12 @@ async def remove_plugin(
             recorder, ops.PLUGIN_REMOVE, authorized, community_id, plugin_id
         )
         raise _conflict("deletion_incomplete") from exc
+    except WorkingSetSeedFailedError as exc:
+        # The steps an interrupted restore or plugin change left could not be run.
+        raise _service_unavailable("seed_failed") from exc
+    except PortRangeExhaustedError as exc:
+        # One of those steps: a restored Geyser finds no free Bedrock port.
+        raise _service_unavailable("bedrock_port_range_exhausted") from exc
     except ServerBusyError as exc:
         await _record_plugin_failure(
             recorder, ops.PLUGIN_REMOVE, authorized, community_id, plugin_id
@@ -1249,22 +1296,29 @@ async def enable_plugin(
 ) -> PluginResponse:
     """Enable a disabled plugin (plugin:manage).
 
-    The new state is committed before the working set is reconciled, and taken
-    back when that step fails (issue #4001), so the plugin list stays as it was,
-    unless a store outage struck after the step landed: then the state stands
-    and the route answers as on success (issue #4231). A store outage otherwise
-    answers ``503`` ``storage_unavailable``, and the request is safe to send
-    again (issue #3317), unless it struck the check of the name the jar goes
-    to: the name is checked again, and an entry it refuses as in the way is a
-    ``409`` ``destination_exists`` (issue #4699). A path the store or the
-    member-name rule refuses (issue #4008) is a 422 that names it, such as
-    ``name_too_long``.
-    When that step needs the plugin's jar -- the working-set file is gone -- and
-    the jar is missing from the content-addressed cache too, the route answers
-    ``409`` ``plugin_jar_missing`` (issue #3323) over the committed state: the
-    plugin list shows it, the working set holds no file for the plugin, and
+    The new state is committed before the working set is reconciled, and taken back when
+    that step fails, so the plugin list stays as it was, unless a store outage struck
+    after the step landed: then the state stands and the route answers as on success. A
+    store outage otherwise answers ``503`` ``storage_unavailable``, and the request is
+    safe to send again, unless it struck the check of the name the jar goes to: the name
+    is checked again, and an entry it refuses as in the way is a ``409``
+    ``destination_exists``. A path the store or the member-name rule refuses is a 422
+    that names it, such as ``name_too_long``. When that step needs the plugin's jar --
+    the working-set file is gone -- and the jar is missing from the content-addressed
+    cache too, the route answers ``409`` ``plugin_jar_missing`` over the committed
+    state: the plugin list shows it, the working set holds no file for the plugin, and
     repeating the request is a no-op. Removing the plugin and installing it again
     restores its jar.
+
+    Enabling Geyser allocates the server's Bedrock port when the
+    deployment's Bedrock gate is on, as an install does. With none free the answer is
+    503 ``bedrock_port_range_exhausted``, or 409 ``bedrock_port_taken`` for a concurrent
+    allocation, and nothing is changed.
+
+    The steps an interrupted backup restore or plugin change left are finished first.
+    When they cannot be, the answer is 503 ``seed_failed``, or 503
+    ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
+    A plugin that the finished restore does not hold is 404 ``not_found``.
     """
 
     try:
@@ -1304,6 +1358,16 @@ async def enable_plugin(
             recorder, ops.PLUGIN_ENABLE, authorized, community_id, plugin_id
         )
         raise _conflict("deletion_incomplete") from exc
+    except WorkingSetSeedFailedError as exc:
+        # The steps an interrupted restore or plugin change left could not be run.
+        raise _service_unavailable("seed_failed") from exc
+    except PortRangeExhaustedError as exc:
+        # The Geyser finds no free Bedrock port, or one of those steps does for a
+        # restored one.
+        raise _service_unavailable("bedrock_port_range_exhausted") from exc
+    except PortAlreadyTakenError as exc:
+        # As for an install: a concurrent allocation took the port first.
+        raise _conflict("bedrock_port_taken") from exc
     except ServerBusyError as exc:
         await _record_plugin_failure(
             recorder, ops.PLUGIN_ENABLE, authorized, community_id, plugin_id
@@ -1362,22 +1426,24 @@ async def disable_plugin(
 ) -> PluginResponse:
     """Disable an enabled plugin (plugin:manage).
 
-    The new state is committed before the working set is reconciled, and taken
-    back when that step fails (issue #4001), so the plugin list stays as it was,
-    unless a store outage struck after the step landed: then the state stands
-    and the route answers as on success (issue #4231). A store outage otherwise
-    answers ``503`` ``storage_unavailable``, and the request is safe to send
-    again (issue #3317), unless it struck the check of the name the jar goes
-    to: the name is checked again, and an entry it refuses as in the way is a
-    ``409`` ``destination_exists`` (issue #4699). A path the store or the
-    member-name rule refuses (issue #4008) is a 422 that names it, such as
-    ``name_too_long``.
-    When that step needs the plugin's jar -- the working-set file is gone -- and
-    the jar is missing from the content-addressed cache too, the route answers
-    ``409`` ``plugin_jar_missing`` (issue #3323) over the committed state: the
-    plugin list shows it, the working set holds no file for the plugin, and
+    The new state is committed before the working set is reconciled, and taken back when
+    that step fails, so the plugin list stays as it was, unless a store outage struck
+    after the step landed: then the state stands and the route answers as on success. A
+    store outage otherwise answers ``503`` ``storage_unavailable``, and the request is
+    safe to send again, unless it struck the check of the name the jar goes to: the name
+    is checked again, and an entry it refuses as in the way is a ``409``
+    ``destination_exists``. A path the store or the member-name rule refuses is a 422
+    that names it, such as ``name_too_long``. When that step needs the plugin's jar --
+    the working-set file is gone -- and the jar is missing from the content-addressed
+    cache too, the route answers ``409`` ``plugin_jar_missing`` over the committed
+    state: the plugin list shows it, the working set holds no file for the plugin, and
     repeating the request is a no-op. Removing the plugin and installing it again
     restores its jar.
+
+    The steps an interrupted backup restore or plugin change left are finished first.
+    When they cannot be, the answer is 503 ``seed_failed``, or 503
+    ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
+    A plugin that the finished restore does not hold is 404 ``not_found``.
     """
 
     try:
@@ -1417,6 +1483,12 @@ async def disable_plugin(
             recorder, ops.PLUGIN_DISABLE, authorized, community_id, plugin_id
         )
         raise _conflict("deletion_incomplete") from exc
+    except WorkingSetSeedFailedError as exc:
+        # The steps an interrupted restore or plugin change left could not be run.
+        raise _service_unavailable("seed_failed") from exc
+    except PortRangeExhaustedError as exc:
+        # One of those steps: a restored Geyser finds no free Bedrock port.
+        raise _service_unavailable("bedrock_port_range_exhausted") from exc
     except ServerBusyError as exc:
         await _record_plugin_failure(
             recorder, ops.PLUGIN_DISABLE, authorized, community_id, plugin_id
@@ -1473,27 +1545,34 @@ async def set_plugin_side(
     use_case: Annotated[SetPluginSide, Depends(get_set_plugin_side)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> PluginResponse:
-    """Override an installed plugin's side (plugin:manage, issue #1308).
+    """Override an installed plugin's side (plugin:manage).
 
-    Changing the side re-materializes the working set: a client-only jar is
-    removed from the running server, and a server-relevant jar is materialized
-    from the content-addressed cache. At-rest gated (409 ``server_unsettled``).
+    Changing the side re-materializes the working set: a jar made client-only is removed
+    from it, and a server-relevant jar is materialized from the content-addressed cache.
+    At-rest gated (409 ``server_unsettled``).
 
-    The new side is committed before the working set is reconciled, and taken
-    back when that step fails (issue #4001), so the plugin list stays as it was,
-    unless a store outage struck after the step landed: then the side stands
-    and the route answers as on success (issue #4231). A store outage otherwise
-    answers ``503`` ``storage_unavailable``, and the request is safe to send
-    again (issue #3317), unless it struck the check of the name the jar goes
-    to: the name is checked again, and an entry it refuses as in the way is a
-    ``409`` ``destination_exists`` (issue #4699). A path the store or the
-    member-name rule refuses (issue #4008) is a 422 that names it, such as
-    ``name_too_long``.
-    When the jar to materialize is missing from the cache, the route answers
-    ``409`` ``plugin_jar_missing`` (issue #3323) over the committed side: the
-    plugin list shows it, the working set holds no file for the plugin, and
+    The new side is committed before the working set is reconciled, and taken back when
+    that step fails, so the plugin list stays as it was, unless a store outage struck
+    after the step landed: then the side stands and the route answers as on success. A
+    store outage otherwise answers ``503`` ``storage_unavailable``, and the request is
+    safe to send again, unless it struck the check of the name the jar goes to: the name
+    is checked again, and an entry it refuses as in the way is a ``409``
+    ``destination_exists``. A path the store or the member-name rule refuses is a 422
+    that names it, such as ``name_too_long``. When the jar to materialize is missing
+    from the cache, the route answers ``409`` ``plugin_jar_missing`` over the committed
+    side: the plugin list shows it, the working set holds no file for the plugin, and
     repeating the request is a no-op. Removing the plugin and installing it again
     restores its jar.
+
+    A side that makes the server load Geyser allocates the server's Bedrock port when
+    the deployment's Bedrock gate is on, as an install does. With none free the answer
+    is 503 ``bedrock_port_range_exhausted``, or 409 ``bedrock_port_taken`` for a
+    concurrent allocation, and nothing is changed.
+
+    The steps an interrupted backup restore or plugin change left are finished first.
+    When they cannot be, the answer is 503 ``seed_failed``, or 503
+    ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
+    A plugin that the finished restore does not hold is 404 ``not_found``.
     """
 
     try:
@@ -1535,6 +1614,16 @@ async def set_plugin_side(
             recorder, ops.PLUGIN_SET_SIDE, authorized, community_id, plugin_id
         )
         raise _conflict("deletion_incomplete") from exc
+    except WorkingSetSeedFailedError as exc:
+        # The steps an interrupted restore or plugin change left could not be run.
+        raise _service_unavailable("seed_failed") from exc
+    except PortRangeExhaustedError as exc:
+        # The Geyser finds no free Bedrock port, or one of those steps does for a
+        # restored one.
+        raise _service_unavailable("bedrock_port_range_exhausted") from exc
+    except PortAlreadyTakenError as exc:
+        # As for an install: a concurrent allocation took the port first.
+        raise _conflict("bedrock_port_taken") from exc
     except ServerBusyError as exc:
         await _record_plugin_failure(
             recorder, ops.PLUGIN_SET_SIDE, authorized, community_id, plugin_id
@@ -1586,7 +1675,7 @@ async def list_client_mods(
     ],
     use_case: Annotated[ListClientMods, Depends(get_list_client_mods)],
 ) -> ClientModsResponse:
-    """List a server's enabled client-relevant plugins (plugin:read, issue #1308)."""
+    """List a server's enabled client-relevant plugins (plugin:read)."""
 
     try:
         plugins = await use_case(
@@ -1635,25 +1724,24 @@ async def download_client_modpack(
     ],
     use_case: Annotated[DownloadClientModpack, Depends(get_download_client_modpack)],
 ) -> StreamingResponse:
-    """Download a server's client mods as a zip (plugin:read, issue #1308).
+    """Download a server's client mods as a zip (plugin:read).
 
-    **Probe** (issue #2560): a ``HEAD`` answers with the ``GET``'s status and
-    headers and no body, so a client learns the modpack is available under the
-    same ``plugin:read`` gate without building it. The zip is assembled on the fly
-    from a variable jar set, so its size is not known ahead of the stream: neither
-    the ``GET`` nor the probe declares a ``Content-Length``, and the probe learns
-    existence rather than size.
+    **Probe**: a ``HEAD`` answers with the ``GET``'s status and headers and no body, so
+    a client learns the modpack is available under the same ``plugin:read`` gate without
+    building it. The zip is assembled on the fly from a variable jar set, so its size is
+    not known ahead of the stream: neither the ``GET`` nor the probe declares a
+    ``Content-Length``, and the probe learns existence rather than size.
 
-    A jar the modpack needs that is missing from the content-addressed cache
-    answers ``409`` ``plugin_jar_missing`` (issue #3323), and a cache outage
-    ``503`` ``storage_unavailable`` (issue #3233) -- both for the first jar, which
-    the ``GET`` opens before the headers. Nothing changes either way; removing the
-    plugin and installing it again restores its jar. The probe opens no jar, so it
-    answers neither.
+    Jars the modpack needs that are missing from the content-addressed cache answer
+    ``409`` ``plugin_jar_missing``, whose ``plugins`` member holds the ``id`` and
+    ``display_name`` of each plugin whose jar is missing, and a cache outage ``503``
+    ``storage_unavailable`` -- both before the headers: the ``GET`` looks for every
+    jar first. Nothing changes either way; removing the plugin and installing it again
+    restores its jar. The probe looks for no jar, so it answers neither.
 
-    A later jar missing or unreachable is met with the body already flowing: the
+    A jar that goes missing or unreachable later is met with the body flowing: the
     connection closes before the zip's final chunk, so the client sees an
-    incomplete transfer rather than a complete ``mods.zip`` (issue #3321).
+    incomplete transfer rather than a complete ``mods.zip``.
     """
 
     try:
@@ -1666,16 +1754,13 @@ async def download_client_modpack(
     except UnsupportedPluginServerTypeError as exc:
         raise _unprocessable("unsupported_server_type") from exc
     if request.method != "HEAD":
-        # Begin the zip while a status can still be chosen: the first jar is opened on
-        # the stream's first iteration. An outage on a later jar aborts the download —
-        # the status is committed by then.
+        # Begin the zip while a status can still be chosen: every jar is looked for,
+        # and the first is opened, on the stream's first iteration. An outage on a
+        # later jar aborts the download — the status is committed by then.
         try:
             stream = await started(stream)
-        except PluginCacheBlobNotFoundError as exc:
-            # A plugin row whose cached jar is gone: the same 409
-            # the enable / disable / side routes answer for it. A missing later jar
-            # aborts the transfer, as an outage there does.
-            raise _jar_missing() from exc
+        except PluginJarsMissingError as exc:
+            raise _jars_missing(exc) from exc
         except PluginCacheStorageUnavailableError as exc:
             raise _service_unavailable("storage_unavailable") from exc
     if request.method == "HEAD":
@@ -1746,20 +1831,21 @@ async def download_client_mrpack(
     ],
     use_case: Annotated[DownloadClientMrpack, Depends(get_download_client_mrpack)],
 ) -> StreamingResponse:
-    """Download a server's client mods as a Modrinth modpack (plugin:read, #4990).
+    """Download a server's client mods as a Modrinth modpack (plugin:read).
 
     The mods of ``mods.zip``, as ``<server name>.mrpack``: an index naming the
     Minecraft version and the loader build a start resolves, which lists each
     jar Modrinth hosts for the launcher to download, and embeds the others. A
-    Paper or vanilla server is ``422`` ``unsupported_server_type``.
+    Paper, NeoForge or vanilla server is ``422`` ``unsupported_server_type``.
 
     The ``GET`` begins the pack before the headers, as the ``mods.zip`` download
     does, so these answer a status and no pack: ``502``
     ``catalog_upstream_failed`` when the Modrinth lookup fails, ``503``
-    ``catalog_unavailable`` when the loader version cannot be resolved, and, for
-    the first embedded jar, ``409`` ``plugin_jar_missing`` and ``503``
-    ``storage_unavailable``. A later embedded jar missing or unreachable closes
-    the connection before the pack's final chunk.
+    ``catalog_unavailable`` when the loader version cannot be resolved, ``409``
+    ``plugin_jar_missing`` when the cache lacks an embedded jar, with the
+    ``plugins`` of the ``mods.zip`` download's, and ``503``
+    ``storage_unavailable`` when it is down. An embedded jar that goes missing or
+    unreachable later closes the connection before the pack's final chunk.
 
     **Probe**: a ``HEAD`` answers with the ``GET``'s headers and no body. It
     resolves no loader, looks nothing up and opens no jar. Neither declares a
@@ -1789,8 +1875,8 @@ async def download_client_mrpack(
         raise _bad_gateway("catalog_upstream_failed") from exc
     except CatalogUnavailableError as exc:
         raise _service_unavailable("catalog_unavailable") from exc
-    except PluginCacheBlobNotFoundError as exc:
-        raise _jar_missing() from exc
+    except PluginJarsMissingError as exc:
+        raise _jars_missing(exc) from exc
     except PluginCacheStorageUnavailableError as exc:
         raise _service_unavailable("storage_unavailable") from exc
     return ClosingStreamingResponse(
@@ -1868,6 +1954,22 @@ def _jar_missing() -> ProblemException:
     """
 
     return _conflict("plugin_jar_missing")
+
+
+def _jars_missing(exc: PluginJarsMissingError) -> ProblemException:
+    """:func:`_jar_missing` for a client-modpack download, which names no plugin in
+    its request: ``plugins`` names each one whose jar is missing."""
+
+    return problem(
+        status.HTTP_409_CONFLICT,
+        "plugin_jar_missing",
+        extensions={
+            "plugins": [
+                {"id": str(plugin.id.value), "display_name": plugin.display_name}
+                for plugin in exc.plugins
+            ]
+        },
+    )
 
 
 def _not_found() -> ProblemException:

@@ -479,7 +479,8 @@ resource-pack GC (Section 4.3) run a pass the same way:
     orphan above them for up to two passes.
   - A key whose delete keeps failing still fails in each pass that reaches it.
     One that gets no answer ends that pass with an ERROR from the loop (and, for
-    the JAR pool, a 500 from the manual trigger) until it is fixed or removed.
+    the JAR pool, a `503 storage_unavailable` from the manual trigger) until it is
+    fixed or removed.
   - A store that is down ends each pass at its first delete as before, and the
     key moves on to the next orphan each pass.
   - A pass that walks the whole listing without ending early clears the key.
@@ -924,8 +925,9 @@ paths are not part of this Port.
 | `read_file(community_id, server_id, rel_path, max_bytes=None) -> bytes` | Read one file from `current/` (whole bytes) | `rel_path` is validated against traversal (Section 6). Whole-bytes by design: the small-edit / preview read, and the base64-payload `GET ?path=` route where the bytes *are* the JSON body. A large single-file **download** uses `open_file_stream`. With `max_bytes`, a larger file is `FileTooLargeToReadError`, judged from its size (an fs `fstat` of the opened file, an object `HEAD`) before any of it is read. An object read also counts the bytes its `GET` delivers and refuses past the cap, since a write can replace the object between the two. The `GET ?path=` route passes the 4 MiB edit cap (#5044). |
 | `open_file_stream(community_id, server_id, rel_path) -> ReadStream` | Open a chunked read stream over one file in `current/` | The per-file analogue of `open_hydrate_source`: a large single-file download streams without buffering the whole file in RAM. Same lease contract — the live snapshot is resolved and the active-reader lease taken on the FIRST iteration, released on finish/early-close/error (Section 4.3). `NotFoundError` for a missing file or unpublished snapshot. |
 | `list_dir(community_id, server_id, rel_path) -> [entry]` | Browse a directory in `current/` | Same path validation. |
-| `write_file(community_id, server_id, rel_path, bytes \| BinaryIO, origin=None)` | Edit one file in `current/`, retaining the prior version | Captures the prior content into `versions/` (Section 5) before overwriting, recording `origin` beside it when one is given. The per-file write is atomic (Section 4.4). A binary file is read once, from where it stands to its end, a chunk at a time: fs copies it into the file it stages under `incoming/`, and object uploads it in 8 MiB parts, each read off the event loop. The plugin install hands over its upload's spool so (issue #3365). Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
-| `delete_file(community_id, server_id, rel_path, origin=None)` | Delete one file from `current/`, retaining the prior content | Captures the content into `versions/` (Section 5) **before** removing, so a delete is reversible by rollback exactly like an edit, recording `origin` beside it when one is given. Missing path → `NotFoundError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
+| `open_search_view(community_id, server_id) -> view` | `list_dir` and `read_file` for a file search | Answers as those two do. The object backend holds one client, one lease and one listing of the snapshot for the whole search (issue #5790). |
+| `write_file(community_id, server_id, rel_path, bytes \| BinaryIO, origin=None, keep_version=True)` | Edit one file in `current/`, retaining the prior version | Captures the prior content into `versions/` (Section 5) before overwriting, recording `origin` beside it when one is given; `keep_version=False` captures nothing, for a managed plugin jar. The per-file write is atomic (Section 4.4). A binary file is read once, from where it stands to its end, a chunk at a time: fs copies it into the file it stages under `incoming/`, and object uploads it in 8 MiB parts, each read off the event loop. The plugin install hands over its upload's spool so (issue #3365). Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
+| `delete_file(community_id, server_id, rel_path, origin=None, keep_version=True)` | Delete one file from `current/`, retaining the prior content | Captures the content into `versions/` (Section 5) **before** removing, so a delete is reversible by rollback exactly like an edit, recording `origin` beside it when one is given; `keep_version=False` captures nothing, for a managed plugin jar. Missing path → `NotFoundError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
 | `delete_dir(community_id, server_id, rel_path)` | Recursively delete a directory subtree from `current/` | **No** per-file version capture: file versioning (Section 5) is the fine-grained single-file mechanism, whereas whole-subtree recovery is what backups (Section 3.3) exist for; capturing a version per member of a large subtree would be a storage-amplification bomb. Missing dir → `NotFoundError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). **Not crash-atomic across the subtree:** fs uses `rmtree` (per-member unlinks); object uses a per-object delete loop. A crash mid-op leaves a partially deleted subtree at the advanced generation (Section 4.4 accepted gap). |
 | `rename_file(community_id, server_id, from_path, to_path)` | Rename/move a single file within `current/` | **No** version capture on either side: a rename does not change the content, so retaining versions would waste storage; the caller's content-addressed cache (plugin JARs) or backups cover recovery. Missing source → `NotFoundError`. A file already at the destination is replaced; a directory there → `PathOccupiedError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). Atomic on fs (`rename(2)`); on object backends it is a copy+delete pair — not crash-atomic (Section 4.4). |
 | `rename_dir(community_id, server_id, from_path, to_path)` | Rename/move a directory within `current/` | **No** per-file version capture (same reasoning as `delete_dir`). Missing source dir → `NotFoundError`. Never replaces: any entry already at the destination — a file, or a directory, empty or not — → `PathOccupiedError`, with nothing moved (issue #3030). Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). Atomic on fs (`rename(2)`); on object backends it is a per-object copy+delete loop — not crash-atomic (Section 4.4). |
@@ -1580,8 +1582,8 @@ process that dies between the file's creation and the rename leaves it in
 4.3): at the next startup before the API serves, and on each periodic pass.
 The parent directories that a failed or killed write created stay in
 `current/`, empty. The Files API deletes each of them except the server
-type's content directory itself (`plugins/` on Paper, `mods/` on Fabric and
-Forge; vanilla has none): it refuses to delete or rename that directory
+type's content directory itself (`plugins/` on Paper, `mods/` on Fabric,
+Forge and NeoForge; vanilla has none): it refuses to delete or rename that directory
 (`409 content_dir_protected`). Nothing needs to remove it: the server's
 plugins or mods go there. A live write's staged file is pinned by the same
 in-process lease as a transfer's staging directory, so a pass that overlaps
@@ -1977,8 +1979,21 @@ WARN  displaced recovery tree for unknown/unassigned server found at boot; manua
    declines", below), the slot holds the set that hydrate displaced, not an older tree.
 3. **Recover the world.** Two options:
 
-   - **Repack as a new backup (recommended).** Tar the displaced tree, upload it
-     as a backup to a server (the upload-backup flow, `POST
+   - **Repack as a new backup (recommended).** Archive the displaced tree:
+
+     ```sh
+     tar czf world.tar.gz -C <scratch>/.displaced-<id> \
+       --exclude='./.mcsd_generation*' .
+     ```
+
+     A restore puts the archive's root at the server's root, so the archive holds
+     the tree's contents, not its directory: with the directory in it, the world ends
+     up one level too deep, and the next start generates a new one. The `--exclude`
+     leaves out the Worker's marker, whose name is reserved at the root (Section
+     3.4): with it, the upload is refused with `422 reserved_name`. For a working
+     set copied elsewhere, give its directory to `-C`.
+
+     Then upload `world.tar.gz` as a backup to a server (the upload-backup flow, `POST
      /api/communities/{community_id}/servers/{server_id}/backups/upload`), and restore it
      (`restore_backup`). This brings the world back into the authoritative store
      and into a new or existing server — no manual SSH to the Worker host needed
@@ -2251,7 +2266,8 @@ later refusal logs `start refused: the working set carries a torn verdict` or
 3. **Recover the world,** in one of three ways:
    - repair the archived world offline, then upload it as a backup and restore it
      (`POST /api/communities/{community_id}/servers/{server_id}/backups/upload`, then
-     `restore_backup`);
+     `restore_backup`). Pack it for the upload with the `tar` command in Section 4.6,
+     which leaves out the marker and the verdict: with either, the upload is refused;
    - restore a backup you have verified;
    - accept the store's copy as it stands, and lose what the game wrote since it was
      written. Only a sound copy recovers the server: a damaged world put in the store
@@ -2340,6 +2356,14 @@ snapshot commit and a backup restore replace `current/` without touching
 `versions/`, `rename_file` replaces a file at its destination without a
 capture, and `delete_dir`, `rename_dir` and the delete of a link capture none
 (Section 3.4).
+
+**A managed plugin jar keeps no version** (issue #5925). The plugin and catalog
+operations and the restore's plugin reconcile write and delete a jar with
+`keep_version=False`. A jar is large, the count bound never applied, since each
+version of a plugin tends to have its own file name, and a rollback of one is
+refused `content_dir_protected`. The plugin cache, while a plugin row names the
+jar, and backups cover recovery. The copies kept before this stay under
+`versions/` until the server is deleted.
 
 **Who changed the file, and how (issue #4989).** A version holds the content
 from *before* a change, so its origin is the change that replaced it. An origin
@@ -2754,7 +2778,7 @@ differ**, and `storage.backend` selects between them explicitly. Config: set
 | Key segment length | SeaweedFS's filer refuses a key whose last segment, the object's own name, is over `max_file_name_length` bytes, 255 by default. A segment before the last is not held to it. `compose.yaml` sets it to 1,024 (`WEED_FILER_OPTIONS_MAX_FILE_NAME_LENGTH`, issue #3979), because an escaped byte takes three: a file name the member-name rule admits (Section 6.2) takes up to 765 key bytes, as one of 255 bytes that are not UTF-8 does. At the default, measured on 4.41, 4.53 and 4.55 alike (issue #3979): a last segment of 255 bytes passes and one of 256 fails, counted in bytes, not characters; an earlier segment of 256 bytes passes, and so does one of 845, the longest a 1,024-byte key holds below the 177-byte staging prefix. For a last segment over 255 bytes PutObject answers `400 KeyTooLongError`, CopyObject and CompleteMultipartUpload answer `500 InternalError`, the filer logs `entry name too long`, and nothing is stored, so a restore of such a name answered 503 `storage_unavailable` (the multipart upload fails as `ObjectStoreUnavailableError`). At 1,024, measured on 4.55 with `compose.yaml`'s service (2026-12-08): last segments of 256, 258, 765, 840, 847 and 1,000 bytes store by PutObject, multipart upload and CopyObject, and list and read back unchanged, and the `live-s3` job restores a backup holding a 765-byte one. A store that moves to the setting keeps its keys ([DEPLOYMENT.md Section 5](../dev/DEPLOYMENT.md#a-long-name-in-an-object-key)). |
 | Garbage collection | Orphaned prefixes (from aborted/crashed publishes, or old prefixes after a flip) are reclaimed by a sweep keyed off the live pointer (Section 4.3). |
 | Best for | Decoupling the authoritative store from any host filesystem; durability/scale beyond local disk. |
-| Caveat | No atomic multi-object rename and no real directories — hence the pointer-flip design. List operations are prefix scans. Multi-member at-rest edits (`delete_dir`, `rename_dir`, `rename_file`) are per-object loops, not crash-atomic (Section 4.4 accepted gap). |
+| Caveat | No atomic multi-object rename and no real directories — hence the pointer-flip design. List operations are prefix scans, except a folder's listing, which asks for its level alone (`Delimiter=/`, issue #5791). SeaweedFS goes on listing a folder there after its last key is deleted (seen on 4.57), so the listing asks each folder for one key, or scans the prefix when it has more than 100 folders. Multi-member at-rest edits (`delete_dir`, `rename_dir`, `rename_file`) are per-object loops, not crash-atomic (Section 4.4 accepted gap). |
 
 **Compose deployment.** This is the **default** backend for the
 compose deployment, realized over **SeaweedFS** (Apache-2.0, master/volume,
@@ -2762,16 +2786,14 @@ designed for many small files). The deployment wiring, credentials, opt-out, and
 the live contract tests are in
 [DEPLOYMENT.md Section 5](../dev/DEPLOYMENT.md#5-storage-backend-object-on-seaweedfs-default).
 The app implements its own snapshot/version logic, so S3 versioning / object-lock
-are not required. Orphan multipart reclamation is **defense-in-depth**:
-the startup sweep age-gates uploads via `ListParts` when SeaweedFS omits
-`Initiated` (Section 4.3), and behind it a bucket-level
-`AbortIncompleteMultipartUpload` lifecycle rule reclaims the residual gap the
-sweep cannot age-gate — an upload that crashes after `CreateMultipartUpload` but
-before its first part, which carries no timestamp on a store that omits
-`Initiated`. The rule is applied by a
-one-shot compose service (`seaweedfs-lifecycle`) on startup and self-verifies
-that SeaweedFS honored it (DEPLOYMENT.md Section 5); `weed shell
-s3.clean.uploads` is an optional operator-side cleanup as well.
+are not required. The API's sweep, at startup and then periodically, is what
+reclaims orphan multipart uploads (Section 4.3). On the pinned SeaweedFS that
+includes an upload that crashed before its first part. A one-shot compose service
+(`seaweedfs-lifecycle`) also puts a bucket-level `AbortIncompleteMultipartUpload`
+lifecycle rule in the store on startup and verifies that the store kept it. The
+rule is **stored, not executed**: nothing compose starts runs SeaweedFS's lifecycle
+rules (DEPLOYMENT.md Section 5). `weed shell s3.clean.uploads` is an optional
+operator-side cleanup.
 **Bucket provisioning.**
 SeaweedFS auto-creates the bucket on the first **write**, not on read, so a fresh
 deployment needs no manual bucket setup: every **read** against the not-yet-created
@@ -2784,6 +2806,24 @@ copies every world file into a fresh prefix and uploads members via multipart �
 operating cost/latency scale with **operation count** (files × snapshot
 frequency), not stored size or egress; keep the snapshot interval coarse enough
 that a publish completes well within it.
+
+**A file at a removed folder's path (issue #5822).** SeaweedFS removes an
+emptied folder in the background, a few minutes after its last key is deleted
+(its `EmptyFolderCleaner`). Removing a folder queues the folder above it a
+second time, so a file stored at that folder's path between the two passes was
+deleted as if it were the empty folder. The API had answered success, and
+nothing was logged there. Only the creation of a folder takes a path out of the
+queue. So before `write_file`, `rename_file` or `rename_dir` stores a file at a
+path that holds none, the adapter deletes, puts and deletes an empty `<key>/`.
+The first delete matters: while the emptied folder still stands, the put does
+not count as a creation. That is three small requests for each new file, an
+extract's members included; overwriting a file costs none. An outage or a kill
+between the put and the last delete leaves the empty `<key>/`: listings,
+hydrates and archives pass over it and still show everything else in its parent
+folder, and the next write of the file removes it. Snapshots and restores write
+under a fresh prefix and need none. SeaweedFS does not document this behaviour.
+It was read in the 4.57 source and measured on 4.57, and a `live-s3` test fails
+when the workaround stops working, or when SeaweedFS no longer needs it.
 
 **Supported SeaweedFS version.** The one `compose.yaml` pins for the
 `seaweedfs` service. The `live-s3` job runs the same image, so it is the only
@@ -2952,6 +2992,14 @@ store raises `NotFoundError`, which the servers seam translates to
 then records `UNREADABLE`, as the sweep does for that row, and answers the same
 409. Only a backup row that does not exist answers 404 `not_found`.
 
+**The object backend's local spools.** This backend spools whole archives in the
+API's temp directory while it works: a backup, a restore, a backup health check, a
+delete's final archive, a snapshot publish and a JAR. A spool's name carries the id
+of the process that made it. So the startup sweep removes each one whose process no
+longer runs, whatever its age, before the API serves (issue #5813). An id equal to
+the API's own counts too, since a container restarted in place repeats its process
+ids. The periodic passes leave them alone.
+
 **The fs backup fsck's staging.** The fs `check_backup_health` extracts the
 archive into a new directory in Python's default temp directory (`TMPDIR`,
 normally `/tmp`) of the process that runs it, not into the store's `incoming/`
@@ -2960,9 +3008,9 @@ only its own process's staging under `incoming/`: it would remove the CLI's
 mid-walk, and the regions not yet read would count as absent, so a corrupt
 backup would come back healthy. The directory holds up to the 8 GiB
 decompressed-size cap and is removed when the check ends; a process killed
-during the check leaves it behind, as the object backend leaves its spool.
+during the check leaves it behind.
 SIGTERM and SIGHUP leave it as SIGKILL does, and no sweep reclaims it: the
-store's sweep never looks in temp. Under the bundled compose deployment the CLI
+fs store's sweep never looks in temp. Under the bundled compose deployment the CLI
 runs in the `api` container (`docker compose exec api`, as
 [`DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 5 runs it), whose temp directory
 is `/tmp`: neither the image nor `compose.yaml` sets `TMPDIR`. So the tree stays
@@ -2995,8 +3043,9 @@ Reading every archive is deliberate cost: the sweep is operator-invoked only
 config knob.
 
 **Sweep exit status.** `integrity_sweep_cli` exits 0 when the pass completed, 1
-when the store could not serve an archive read (an outage, below), 2 on a bad
-argument or configuration, with one line, and 3 when the database failed or a
+when the store could not serve an archive read (an outage, below) or the owner
+marker could not be read, 2 on a bad argument or configuration or a store that is
+not this database's (below), with one line, and 3 when the database failed or a
 server's lifecycle lock was lost (DATABASE.md Section 7). The database fails when
 it refuses a connection, at the start or mid-pass, or the driver raises an error
 (SQLAlchemy `DBAPIError`, such as a dropped connection or a terminated backend).
@@ -3008,6 +3057,15 @@ logs the traceback of a 3. Any other error ends in a traceback, and Python exits
 `OSError`s the fs adapter keeps raw, a full disk for one: a refused database
 connect is an `OSError` as well, so the command tells the two apart where it
 connects, not by type.
+
+**The sweep checks whose store it reads.** A store that is not this database's
+holds none of its archives, and neither does an fs root whose mount dropped, so
+every backup would read as missing and be marked `unreadable`, which refuses its
+restore. The sweep therefore runs only while the owner marker (Section 4.3) names
+this database's installation. It checks the marker before the pass and again
+before a missing archive marks its backup, so a store that goes away mid-pass
+stops it. Either way it exits 2. A store the API did not claim (Section 4.3) is
+refused too, until it is claimed.
 
 **Dangling-row repair.** The sweep marks a row with no archive `unreadable` but
 never deletes it. `integrity_sweep_cli --delete-dangling` is the repair (issue
@@ -3352,14 +3410,16 @@ this: the server's own code can already rewrite the `server.jar` in its
 bind-mounted working set ([`SECURITY.md`](SECURITY.md) Section 6).
 
 The version catalog lists/resolves vanilla (Mojang
-manifest), Paper (PaperMC API), fabric (meta.fabricmc.net), and forge (the Forge
-Maven + promotions feed). Forge resolves to
+manifest), Paper (PaperMC API), fabric (meta.fabricmc.net), forge (the Forge
+Maven + promotions feed), and neoforge (the NeoForge Maven). Forge and NeoForge
+resolve to
 the *installer* JAR, injected into the working set at `server.jar` like the other
 types; the worker runs `--installServer` on first start, so the same hydrate
 mechanism serves it. The fabric server launcher JAR has no upstream checksum, so
 it is pooled content-addressed by its own SHA-256 without source-digest
-verification; vanilla (SHA-1), Paper (SHA-256), and forge (SHA-1, the installer's
-sibling `.sha1`) are verified against their published digest before pooling.
+verification; vanilla (SHA-1), Paper (SHA-256), forge (SHA-1, the installer's
+sibling `.sha1`), and neoforge (SHA-256, the installer's sibling `.sha256`) are
+verified against their published digest before pooling.
 
 **Proven-complete gate (FR-DATA-6).** `commit_snapshot` only publishes a staged
 transfer the data plane signalled complete (Section 4.1). The signal is the HTTP
@@ -3645,8 +3705,10 @@ release:
   still proceeds. The deliberate exception is the Worker's
   `working_set_absent` refusal: it holds no working set for the id, so there was
   nothing to capture and the line is INFO, not loss.
-- **The snapshot dispatch timed out, or the HTTP request was cancelled** — the
-  assignment is HELD. The Worker session is healthy and the transfer is still
+- **The snapshot dispatch timed out, or the task waiting on it was cancelled**
+  (the reconciler's at API shutdown, for example; a client that disconnects does
+  not cancel it) — the assignment is HELD. The Worker session is healthy and the
+  transfer is still
   uploading (the control plane has no command-cancel, so abandoning the pending
   result signals nothing to the Worker: it uploads to completion and may publish
   late); releasing would reopen the very race above, whereas an upload that
@@ -3768,12 +3830,10 @@ lifecycle and are backend-specific (not all backends offer cheap clones).
   cleanup routes through the *translated* idempotent abort, so a
   complete-vs-abort race makes that cleanup a no-op and the original error is
   not masked). No in-sweep detection of a live upload is provided; the
-  mitigations are the daily loop cadence, which keeps the sweep cold so overlap
-  with a multipart upload still running after an hour stays rare, and the
-  storage-layer `AbortIncompleteMultipartUpload` bucket lifecycle rule
-  (Section 7.3), the primary defense — it reclaims orphan parts natively with
-  its own generous age, so the sweep's in-process multipart abort is a backstop
-  rather than the mechanism that must catch every orphan within a tight window.
+  mitigation is the daily loop cadence, which keeps the sweep cold so overlap
+  with a multipart upload still running after an hour stays rare. The bucket's
+  `AbortIncompleteMultipartUpload` rule does not take the sweep's place: compose
+  starts nothing that executes it (Section 7.3).
 - **Continuous delta sync** (FR-DATA-5) is not implemented; the streaming Port
   shape leaves room for it.
 

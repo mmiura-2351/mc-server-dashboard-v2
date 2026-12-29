@@ -34,16 +34,25 @@ statistics to ``telemetry.seaweedfs.com`` once 10 GiB are stored. ``weed server`
 refuses the ``-telemetry=false`` that the log suggests; the master-prefixed flag is the
 one it accepts.
 
-Static text parsing, like the other ``compose.yaml`` guards in this suite: the
-api has no YAML dependency. Only the entrypoint's ``exec`` line is read, as the
-argv the shell passes, with a ``#`` comment dropped as the shell drops it. A
-comment that names the flag, on its own line or after the command, therefore
-cannot satisfy the test.
+The store purges its metadata log. The filer logs every metadata change and deletes
+none of it by itself, so the log would grow with every publish. The master runs the
+script in ``WEED_MASTER_MAINTENANCE_SCRIPTS`` every
+``WEED_MASTER_MAINTENANCE_SLEEP_MINUTES``. Without ``-force``, the purge keeps what the
+bucket's lifecycle rules need: their days and one more. DEPLOYMENT.md Section 5,
+"Steady-state prevention", describes it.
+
+Static text parsing, like the other ``compose.yaml`` guards in this suite: the api
+has no YAML dependency. For the flags, only the entrypoint's ``exec`` line is read,
+as the argv the shell passes, with a ``#`` comment dropped as the shell drops it. A
+comment that names the flag, on its own line or after the command, therefore cannot
+satisfy the test.
 """
 
 from __future__ import annotations
 
+import re
 import shlex
+from pathlib import Path
 
 from tests.test_compose_log_forwarding import _compose_service
 
@@ -107,3 +116,22 @@ def test_seaweedfs_runs_weed_as_the_seaweed_user() -> None:
         if not line.strip().startswith("#")
     }
     assert "chown -R seaweed:seaweed /data" in commands
+
+
+def test_seaweedfs_purges_its_metadata_log_and_keeps_what_the_rule_needs() -> None:
+    environment = dict(
+        re.findall(
+            r'^      (WEED_MASTER_MAINTENANCE_\w+): "(.*)"$',
+            _compose_service("seaweedfs"),
+            re.MULTILINE,
+        )
+    )
+    assert float(environment["WEED_MASTER_MAINTENANCE_SLEEP_MINUTES"]) > 0
+    command, *arguments = shlex.split(environment["WEED_MASTER_MAINTENANCE_SCRIPTS"])
+    assert command == "fs.log.purge"
+    assert arguments[:-1] == ["-daysAgo"]  # so no ``-force``
+
+    provisioner = Path(__file__).parents[2] / "scripts/provision_object_lifecycle.py"
+    rule = re.search(r"^DAYS_AFTER_INITIATION = (\d+)$", provisioner.read_text(), re.M)
+    assert rule is not None
+    assert int(arguments[-1]) > int(rule[1]) + 1
