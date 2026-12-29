@@ -22,7 +22,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -ldflags "-X main.version=${VERSION}" -o /
 # The CA certificates are the system roots. The worker verifies a relay tunnel's
 # certificate against them when the relay advertises no CA bundle, and an https
 # transfer URL's when api.tls.ca_file is unset.
-FROM debian:bookworm-20261123-slim AS runtime
+FROM debian:bookworm-20261218-slim AS runtime
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
