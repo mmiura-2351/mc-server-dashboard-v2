@@ -60,7 +60,7 @@ dependencies = [
     "httpx2>=2.16.2,<3",
     # Prometheus metric primitives and text exposition behind the /metrics
     # endpoint (NFR-OBS).
-    "prometheus-client>=0.26.0,<0.27",
+    "prometheus-client>=0.27.0,<0.28",
     # OpenTelemetry SDK meter provider and its Prometheus reader behind FastAPI's
     # native HTTP request metrics: the reader renders the OTel instruments into
     # the same process-owned registry as the metrics above. The SDK is declared
