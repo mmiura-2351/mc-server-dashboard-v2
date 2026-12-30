@@ -358,7 +358,7 @@ async def test_set_retention_survives_a_prune_failure(
     assert record.getMessage() == (
         f"retention prune after policy write failed for server {env.server.id.value}"
     )
-    assert record.exc_info is not None
+    assert record.exc_info
     assert record.exc_info[0] is LifecycleLockLostError
 
 

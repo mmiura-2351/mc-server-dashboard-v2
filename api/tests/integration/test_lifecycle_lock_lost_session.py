@@ -125,7 +125,7 @@ async def test_a_loss_only_the_release_finds_is_logged_and_the_hold_ends_normall
     [warning] = _release_warnings(caplog)
     # The text names what the release met, since a failing unlock on a live
     # session logs the same way.
-    assert warning.exc_info is not None
+    assert warning.exc_info
     assert type(warning.exc_info[1]).__name__ in warning.getMessage()
     async with lock.hold(server_id) as held:
         await held.ensure_held()
