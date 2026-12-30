@@ -35,16 +35,14 @@ that changes files is a companion commit (`SKILL.md`, Companion commits).
   (`docs/dev/DEPENDENCIES.md` Section 6).
 - **Fix:** none here. Report it under Attention.
 
-## `supply-chain-cooldown`: the trailer disagrees with the adopted version
+## `supply-chain-cooldown`: the trailer disagrees with the pinned action
 
 - **Signature:** the status description reads
-  `trailer <old> disagrees with adopted versions ['<new>']`.
-- **Cause:** Dependabot moved the branch to a newer release, and its commit
-  message still names the older one.
-- **Fix** (inferred, not yet observed for this failure): comment
-  `@dependabot recreate` on the pull request. Dependabot then rewrites its
-  commit. Do this before any companion commit, because it discards them. If
-  the status is still red afterwards, leave the pull request open.
+  `<action>: trailer <version> disagrees with adopted versions ['<sha>']`.
+- **Cause:** only on a `github-actions` pull request. The commit message names
+  a version whose tag is not the SHA the workflows pin. For every other
+  ecosystem the gate reads the versions from the manifests.
+- **Fix:** none here. Leave the pull request open.
 
 ## `docker` `/api`: a uv bump fails `check_uv_pins.py`
 
