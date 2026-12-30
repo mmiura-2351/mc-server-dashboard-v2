@@ -11,11 +11,11 @@ release ages out, and re-evaluates daily so PRs unblock themselves.
 
 For a Dependabot PR it:
 
-1. Reads the bumped packages + versions from the Dependabot commit trailer
+1. Reads the bumped packages from the Dependabot commit trailer
    (``updated-dependencies:``) -- one entry per package, so grouped PRs are
    handled -- and the ecosystem from the branch name (``dependabot/<eco>/...``).
-   Validates the target versions against changed manifests read as data at the
-   immutable merge-base and head revisions; a mismatch fails closed.
+   Takes the versions from the changed manifests, read as data at the immutable
+   merge-base and head revisions; a package they do not move fails closed.
 2. Adds newly adopted resolved npm/uv.lock packages, including transitives, and
    looks up each release's publish date in the upstream registry.
 3. Posts a ``supply-chain-cooldown`` commit status on the PR head SHA:
@@ -441,31 +441,39 @@ def _requirement_admits(spec: str, version: str) -> bool:
     return admitted
 
 
-def _pip_requirement_update(name: str, version: str, manifests: list[tuple[str, str, str]]) -> bool:
+def _pip_requirement_versions(name: str, version: str, manifests: list[tuple[str, str, str]]) -> list[str]:
+    """Versions a changed requirement adopts: its raised floors, and the trailer
+    ``version`` when only the new requirement admits it (a widened cap)."""
+    adopted: dict[tuple[int, ...], str] = {}
     for path, before, after in manifests:
         if not path.endswith("/pyproject.toml"):
             continue
         old, new = _pip_requirements(before, name), _pip_requirements(after, name)
-        if old == new:
-            continue
+        old_bounds = {_numeric_version(bound) for previous in old
+                      for bound in re.findall(r"(?:>=|==)\s*(\d+(?:\.\d+)*)", previous)}
         for spec in new - old:
-            if not _requirement_admits(spec, version):
-                continue
-            # A raised floor names the target; a widened cap newly admits it.
-            bounds = {_numeric_version(bound) for bound in re.findall(r"(?:>=|==)\s*(\d+(?:\.\d+)*)", spec)}
-            old_bounds = {_numeric_version(bound) for previous in old
-                          for bound in re.findall(r"(?:>=|==)\s*(\d+(?:\.\d+)*)", previous)}
-            if _numeric_version(version) in bounds - old_bounds or not any(
+            admits = _requirement_admits(spec, version)
+            for bound in re.findall(r"(?:>=|==)\s*(\d+(?:\.\d+)*)", spec):
+                if _numeric_version(bound) not in old_bounds:
+                    adopted.setdefault(_numeric_version(bound), bound)
+            if admits and (_numeric_version(version) in adopted or not any(
                 _requirement_admits(previous, version) for previous in old
-            ):
-                return True
-    return False
+            )):
+                adopted[_numeric_version(version)] = version
+    return list(adopted.values())
 
 
-def validate_updated_dependencies(
+def adopted_dependencies(
     ecosystem: str, packages: list[tuple[str, str]], manifests: list[tuple[str, str, str]]
-) -> None:
-    """Reject trailers that disagree with the changed dependency pins."""
+) -> list[tuple[str, str]]:
+    """The versions the changed manifests adopt for the packages the trailer names.
+
+    The manifests decide, not the trailer: Dependabot can move a branch to a newer
+    release and leave the older version in its commit trailer. A package whose
+    manifests adopt nothing fails closed. An action is pinned to a SHA, which names
+    no release, so its trailer version must resolve to that SHA.
+    """
+    result: list[tuple[str, str]] = []
     for name, version in packages:
         adopted: set[str] = set()
         for path, before, after in manifests:
@@ -474,21 +482,30 @@ def validate_updated_dependencies(
             old = _manifest_pins(ecosystem, before, name)
             new = _manifest_pins(ecosystem, after, name)
             adopted.update(value for key, value in new.items() if old.get(key) != value)
-        if not adopted and ecosystem == "pip" and _pip_requirement_update(name, version, manifests):
+        if ecosystem == "github-actions":
+            _validate_action(name, version, adopted)
+            adopted = {version}
+        elif not adopted and ecosystem == "pip":
+            adopted = set(_pip_requirement_versions(name, version, manifests))
+        if not adopted:
+            raise CooldownError(f"{name}: the changed manifests adopt no new version")
+        result.extend((name, value) for value in sorted(adopted))
+    return result
+
+
+def _validate_action(name: str, version: str, adopted: set[str]) -> None:
+    """Reject a trailer version that is not the release the workflows pin."""
+    if len(adopted) == 1 and adopted.intersection(_github_tag_candidates(version)):
+        return
+    target = version
+    for tag in _github_tag_candidates(version):
+        try:
+            target = _gh_json(f"repos/{name}/commits/{urllib.parse.quote(tag, safe='')}")["sha"]
+            break
+        except subprocess.CalledProcessError:
             continue
-        target = version.removeprefix("v") if ecosystem == "gomod" else version
-        if ecosystem == "github-actions" and not adopted.intersection(_github_tag_candidates(version)):
-            for tag in _github_tag_candidates(version):
-                try:
-                    target = _gh_json(f"repos/{name}/commits/{urllib.parse.quote(tag, safe='')}")["sha"]
-                    break
-                except subprocess.CalledProcessError:
-                    continue
-        if adopted != {target} and not (
-            ecosystem == "github-actions" and len(adopted) == 1 and
-            adopted.intersection(_github_tag_candidates(version))
-        ):
-            raise CooldownError(f"{name}: trailer {version} disagrees with adopted versions {sorted(adopted)}")
+    if adopted != {target}:
+        raise CooldownError(f"{name}: trailer {version} disagrees with adopted versions {sorted(adopted)}")
 
 
 def _lockfile_packages(ecosystem: str, text: str) -> set[tuple[str, str, str]]:
@@ -745,7 +762,7 @@ def _evaluate_head(
         raise CooldownError(f"PR #{pr}: no updated-dependencies trailer found")
 
     manifests = _pr_manifests(repo, pr, meta, ecosystem)
-    validate_updated_dependencies(ecosystem, packages, manifests)
+    packages = adopted_dependencies(ecosystem, packages, manifests)
     if ecosystem == "pip":
         packages = [(re.sub(r"[-_.]+", "-", name).lower(), version) for name, version in packages]
     packages = list(dict.fromkeys([*packages, *newly_resolved_dependencies(ecosystem, manifests)]))
@@ -1056,13 +1073,15 @@ def _self_test() -> int:  # noqa: C901 -- a flat table of independent assertions
     check("human PR status posted", [(s, st) for s, st, _ in posted], [("cafe1234", "success")])
 
     def validation_case(label: str, eco: str, packages: list[tuple[str, str]],
-                        manifests: list[tuple[str, str, str]], allowed: bool) -> None:
+                        manifests: list[tuple[str, str, str]],
+                        expected: bool | list[tuple[str, str]]) -> None:
+        """``True`` expects the trailer's own versions, ``False`` a block."""
+        got: bool | list[tuple[str, str]]
         try:
-            validate_updated_dependencies(eco, packages, manifests)
-            got = True
+            got = adopted_dependencies(eco, packages, manifests)
         except CooldownError:
             got = False
-        check(label, got, allowed)
+        check(label, got, packages if expected is True else expected)
 
     validation_case("matching grouped docker", "docker", [("astral-sh/uv", "0.13.1"), ("python", "3.13-slim")],
                     [("api/Dockerfile", "FROM ghcr.io/astral-sh/uv:0.12.17\nFROM python:3.12-slim\n",
@@ -1084,20 +1103,23 @@ def _self_test() -> int:  # noqa: C901 -- a flat table of independent assertions
     validation_case("pip regenerated lock", "pip", [("mypy", "2.4.0")],
                     [("api/uv.lock", lock_before, lock_after)], True)
     validation_case("pip stale regenerated lock", "pip", [("mypy", "2.3.0")],
-                    [("api/uv.lock", lock_before, lock_after)], False)
+                    [("api/uv.lock", lock_before, lock_after)], [("mypy", "2.4.0")])
     validation_case("pip raised floor", "pip", [("some_pkg", "2.4.0")],
                     [("api/pyproject.toml", '[project]\ndependencies = ["Some-Pkg[extra]>=2.1.0,<3"]',
                       '[project]\ndependencies = ["Some-Pkg[extra]>=2.4.0,<3"]')], True)
+    validation_case("pip stale raised floor without lock movement", "pip", [("mypy", "2.3.0")],
+                    [("api/pyproject.toml", '[dependency-groups]\ndev = ["mypy>=2.1.0,<3"]',
+                      '[dependency-groups]\ndev = ["mypy>=2.4.0,<3"]')], [("mypy", "2.4.0")])
     validation_case("gomod grouped module", "gomod", [("golang.org/x/sys", "0.49.0")],
                     [("worker/go.mod", "require (\n golang.org/x/sys v0.48.0 // indirect\n)",
                       "require (\n golang.org/x/sys v0.49.0 // indirect\n)")], True)
     validation_case("gomod standalone module", "gomod", [("golang.org/x/sys", "v0.49.0")],
                     [("worker/go.mod", "require golang.org/x/sys v0.48.0\n",
-                      "require golang.org/x/sys v0.49.0\n")], True)
+                      "require golang.org/x/sys v0.49.0\n")], [("golang.org/x/sys", "0.49.0")])
     validation_case("pip lock disagreement cannot fall back to broad requirement", "pip", [("mypy", "2.3.0")],
                     [("api/uv.lock", lock_before, lock_after),
                      ("api/pyproject.toml", '[dependency-groups]\ndev = ["mypy>=2.1.0,<2.3"]',
-                      '[dependency-groups]\ndev = ["mypy>=2.1.0,<2.5"]')], False)
+                      '[dependency-groups]\ndev = ["mypy>=2.1.0,<2.5"]')], [("mypy", "2.4.0")])
     validation_case("unsupported pip constraint fails closed", "pip", [("mypy", "2.4.0rc1")],
                     [("api/pyproject.toml", '[dependency-groups]\ndev = ["mypy>=2.1.0,<2.4"]',
                       '[dependency-groups]\ndev = ["mypy>=2.1.0,<2.5"]')], False)
@@ -1280,7 +1302,8 @@ def _self_test() -> int:  # noqa: C901 -- a flat table of independent assertions
         check("unknown ecosystem security status", [(sha, state) for sha, state, _ in posted], [("head", "success")])
         branch = "dependabot/docker/api/docker-group"
         for label, trailer_version, security, incomplete, paginate, date, expected in (
-            ("stale eligible trailer", "0.12.23", False, False, False, "2026-10-15", "failure"),
+            ("stale trailer, fresh adopted version", "0.12.23", False, False, False, "2026-10-15", "failure"),
+            ("stale trailer, aged adopted version", "0.12.23", False, False, False, "2026-10-22", "success"),
             ("matching fresh target plus regeneration commit", "0.13.1", False, False, False, "2026-10-15", "failure"),
             ("matching aged target plus regeneration commit", "0.13.1", False, False, False, "2026-10-22", "success"),
             ("security bypass before manifest reads", "0.12.23", True, False, False, "2026-10-15", "success"),
@@ -1300,13 +1323,12 @@ def _self_test() -> int:  # noqa: C901 -- a flat table of independent assertions
             elif not incomplete:
                 check(label + " immutable head", "repos/owner/repo/contents/api/Dockerfile?ref=head" in requests, True)
                 check(label + " immutable base", "repos/owner/repo/contents/api/Dockerfile?ref=merge-base" in requests, True)
-                check(label + " registry targets", lookups,
-                      [("ghcr.io/astral-sh/uv", "0.13.1")] if trailer_version == "0.13.1" else [])
+                check(label + " registry targets", lookups, [("ghcr.io/astral-sh/uv", "0.13.1")])
         incomplete = paginate = security = False
         for branch, trailer_version, date, expected in (
             ("dependabot/uv/api/ruff-0.17.1", "0.17.1", "2026-10-15", "failure"),
             ("dependabot/uv/api/ruff-0.17.1", "0.17.1", "2026-10-22", "success"),
-            ("dependabot/uv/api/ruff-0.17.0", "0.17.0", "2026-10-22", "failure"),
+            ("dependabot/uv/api/ruff-0.17.0", "0.17.0", "2026-10-22", "success"),
             ("dependabot/pip/api/ruff-0.17.1", "0.17.1", "2026-10-22", "success"),
         ):
             posted.clear()
@@ -1322,7 +1344,7 @@ def _self_test() -> int:  # noqa: C901 -- a flat table of independent assertions
                 for revision in ("merge-base", "head"):
                     check(label + f" reads {path} at {revision}",
                           f"repos/owner/repo/contents/{path}?ref={revision}" in requests, True)
-            check(label + " registry targets", lookups, [("ruff", "0.17.1")] if trailer_version == "0.17.1" else [])
+            check(label + " registry targets", lookups, [("ruff", "0.17.1")])
 
         for branch, filename, before, after in (
             ("dependabot/npm_and_yarn/webui/group", "webui/package-lock.json",
