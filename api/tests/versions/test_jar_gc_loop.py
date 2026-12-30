@@ -68,5 +68,5 @@ async def test_a_refused_pass_is_logged_as_an_error_with_the_reason(
 
     (record,) = caplog.records
     assert record.levelno == logging.ERROR
-    assert record.exc_info is not None
+    assert record.exc_info
     assert reason in logging.Formatter().formatException(record.exc_info)

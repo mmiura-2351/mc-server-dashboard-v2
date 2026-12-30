@@ -617,7 +617,7 @@ class TestDeleteResourcePack:
         assert pack.id not in uow.resource_packs.packs
         # The warning carries the store error, so the orphan is diagnosable.
         record = next(r for r in caplog.records if r.levelno == logging.WARNING)
-        assert record.exc_info is not None
+        assert record.exc_info
         assert isinstance(record.exc_info[1], RuntimeError)
         assert "S3 unavailable" in str(record.exc_info[1])
 

@@ -641,7 +641,7 @@ class _ThreadRecordingHashlib:
     def __init__(self) -> None:
         self.calls: list[tuple[str, int]] = []
 
-    def new(self, name: str) -> hashlib._Hash:
+    def new(self, name: str) -> object:
         self.calls.append((name, threading.get_ident()))
         return hashlib.new(name)
 

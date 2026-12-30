@@ -487,8 +487,8 @@ class _Aioboto3S3Client:
             try:
                 while True:
                     page = await self._client.list_objects_v2(**request)
-                    entry: dict[str, Any]
-                    for entry in page.get("Contents", []):
+                    contents: list[dict[str, Any]] = page.get("Contents", [])
+                    for entry in contents:
                         if folder_keys or not entry["Key"].endswith("/"):
                             return entry
                     if not page.get("IsTruncated"):

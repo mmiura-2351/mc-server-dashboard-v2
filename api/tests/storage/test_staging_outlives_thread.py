@@ -1066,7 +1066,7 @@ def _assert_removal_fault_logged(
         "incoming/, elsewhere it stays until removed"
     ]
     assert len(faults) == 1
-    assert faults[0].exc_info is not None
+    assert faults[0].exc_info
     assert isinstance(faults[0].exc_info[1], OSError)
 
 
