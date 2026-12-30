@@ -67,9 +67,10 @@ most public-incident timelines.
 - It is also enforced at **merge time** as a backstop to the opening-side
   `cooldown` setting. The `supply-chain-cooldown` workflow
   (`.github/workflows/supply-chain-cooldown.yml`, driving
-  `scripts/supply_chain_cooldown.py`) reads each Dependabot PR's bumped packages
-  from its commit trailer and validates those targets against the changed
-  manifests at the PR's immutable merge-base and head revisions. For npm
+  `scripts/supply_chain_cooldown.py`) reads the names of each Dependabot PR's
+  bumped packages from its commit trailer, and the versions the PR adopts for
+  them from the changed manifests at its immutable merge-base and head
+  revisions. For npm
   `package-lock.json` and Python `uv.lock` changes, it also compares the resolved
   package sets at those revisions and checks every newly adopted external
   version, including transitive packages absent from the trailer. Root and local
@@ -78,22 +79,24 @@ most public-incident timelines.
   names. Newly adopted sources must be identifiable as public npm or PyPI
   releases; npm tarball URLs must match the declared package name and version
   before a release can be checked or deduplicated. Unsupported or missing
-  sources fail closed. Other ecosystems retain the validated trailer checks.
+  sources fail closed. Other ecosystems check only the packages the trailer names.
   It then looks up each release's publish date
   in the upstream registry (PyPI, npm, `proxy.golang.org`, GitHub Releases for actions and
   `ghcr.io` images, Docker Hub for Docker Hub images), and posts a
   `supply-chain-cooldown` commit status: `failure` (plus a `supply-chain-cooldown`
   label) while any release is younger than 7 days, `success` once it ages out.
-  Stale trailers, missing manifest evidence, and unsupported formats fail closed;
+  Missing manifest evidence and unsupported formats fail closed;
   unrecognized Dependabot ecosystem branches also fail closed. Native `uv`
   branches use the same Python manifest, `uv.lock`, and PyPI checks as `pip`.
   Security updates retain the exemption in Section 4 regardless of ecosystem.
-  A stale trailer must be corrected before its PR can pass. The gate reads head
-  manifests through the GitHub API as data, without checking out or executing
-  head code. For pip requirement-only updates it checks the changed numeric
-  version bounds, allowing a widened upper bound without requiring `uv.lock`
-  movement; a changed resolved pin must match the trailer. Actions pinned to a
-  SHA are checked against the target tag's commit, rather than its comment.
+  The versions in the trailer do not decide, because Dependabot can move a branch
+  to a newer release and leave the older version in its commit message. The gate
+  reads head manifests through the GitHub API as data, without checking out or
+  executing head code. For pip requirement-only updates, which do not move
+  `uv.lock`, it checks a raised floor, and the trailer's version when a widened
+  upper bound newly admits it. An action is pinned to a SHA, which names no
+  release, so the trailer's version must resolve to that SHA; a trailer that
+  names another version fails closed.
   The trailer names a container image without its registry host, so the gate
   recovers the host from the changed head manifest's `FROM` / `image:` reference.
   A daily schedule re-runs it so releases unblock after aging out with no new commit.
