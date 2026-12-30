@@ -3061,7 +3061,7 @@ async def test_start_compensation_failure_preserves_both_errors(
     assert cp.decremented == []
     # Both the compensation error and the original dispatch failure are logged.
     record = next(r for r in caplog.records if r.levelno == logging.ERROR)
-    assert record.exc_info is not None
+    assert record.exc_info
     assert isinstance(record.exc_info[1], RuntimeError)
     assert "boom" in record.getMessage()
 
@@ -9987,7 +9987,7 @@ async def test_a_failed_write_of_the_refusal_keeps_the_refusal_s_answer(
     assert stored.final_snapshot_refusal is None
     [failed] = [r for r in caplog.records if _REFUSAL_WRITE_FAILED in r.getMessage()]
     assert failed.levelno == logging.WARNING
-    assert failed.exc_info is not None
+    assert failed.exc_info
     assert isinstance(failed.exc_info[1], DatabaseOutageError)
     assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
     if entry.startswith("direct"):

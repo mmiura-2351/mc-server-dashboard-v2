@@ -1951,7 +1951,7 @@ async def test_a_catalog_jar_is_hashed_and_parsed_off_the_event_loop(
         threads.append(threading.current_thread().name)
         return ParsedManifest.empty()
 
-    def digest(content: bytes) -> hashlib._Hash:
+    def digest(content: bytes) -> object:
         hash_threads.append(threading.get_ident())
         return hashlib.new(algorithm, content)
 

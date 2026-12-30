@@ -268,7 +268,7 @@ async def test_a_lost_lock_skips_that_server_and_the_pass_goes_on(
         and "lost" in record.getMessage()
         and str(lost.id.value) in record.getMessage()
         # With the traceback of the loss.
-        and record.exc_info is not None
+        and record.exc_info
         and record.exc_info[0] is LifecycleLockLostError
         for record in caplog.records
     )
@@ -295,7 +295,7 @@ def _ended_with_a_warning(caplog: pytest.LogCaptureFixture, *, what: str) -> boo
         record.levelno == logging.WARNING
         and f"could not read {what}" in record.getMessage()
         and "DatabaseOutageError" in record.getMessage()
-        and record.exc_info is not None
+        and record.exc_info
         and record.exc_info[0] is DatabaseOutageError
         for record in caplog.records
     )

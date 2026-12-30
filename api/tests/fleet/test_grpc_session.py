@@ -3177,7 +3177,7 @@ async def test_a_report_held_through_an_outage_is_applied_in_order(
         assert sink.attempts == {_SERVER_A: 3, _SERVER_B: 1}
         started = _logged(caplog, _HOLD_STARTED)
         assert [r.levelno for r in started] == [logging.WARNING]
-        assert started[0].exc_info is not None
+        assert started[0].exc_info
         assert started[0].exc_info[0] is ConnectionRefusedError
         assert [r.levelno for r in _logged(caplog, _HOLD_HANDLED)] == [logging.INFO]
         await call.done_writing()
@@ -4330,7 +4330,7 @@ async def test_a_first_attempt_that_fails_after_its_hold_started_logs_why(
             r
             for r in caplog.records
             if r.name == _GRPC_SERVER_LOGGER
-            and r.exc_info is not None
+            and r.exc_info
             and isinstance(r.exc_info[1], DatabaseTimeoutError)
         ]
         assert len(failures) == 1

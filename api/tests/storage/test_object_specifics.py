@@ -1782,7 +1782,7 @@ async def test_copy_cleanup_failure_keeps_the_original_error(
 
     assert _snapshot_keys(store, community, server) == copied
     [record] = [r for r in caplog.records if r.name == object_store_mod.__name__]
-    assert record.exc_info is not None
+    assert record.exc_info
     assert isinstance(record.exc_info[1], ObjectStoreUnavailableError)
 
 
