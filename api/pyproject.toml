@@ -68,7 +68,7 @@ dependencies = [
     # pull in the OTLP exporter this deployment never uses. The exporter requires
     # the matching SDK minor, so the two move together.
     "opentelemetry-sdk>=1.46.1,<2",
-    "opentelemetry-exporter-prometheus>=0.66b2,<0.67",
+    "opentelemetry-exporter-prometheus>=0.67b1,<0.68",
     # Cron-expression engine behind the scheduler's NextRunCalculator Port:
     # validates 5-field expressions and computes the next occurrence with
     # Debian-cron DST semantics. Only servers/adapters/ imports it; the
