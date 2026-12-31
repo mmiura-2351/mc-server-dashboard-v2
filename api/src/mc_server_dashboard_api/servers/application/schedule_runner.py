@@ -65,10 +65,11 @@ Missed runs: a non-``backup`` occurrence executes only while it is at most
 one is recorded as SKIPPED and advances: a stop that was due hours ago must not stop
 tonight's players. An occurrence that came due after the previous tick began is never
 stale: no outage delayed it. The ticks that came while an earlier run of its own server
-was in flight do not count, one whose poll failed included, so an occurrence is never
-stale for the time it waited for its own server, however long; nor for a wait for a
-slot of the cap below. A ``backup`` has no cut-off: however late, it fires once, and
-advancing past the present coalesces every missed occurrence into that one catch-up.
+was in flight do not count, nor do the ticks right after them whose poll failed, so an
+occurrence is never stale for the time it waited for its own server, however long; nor
+for a wait for a slot of the cap below. A ``backup`` has no cut-off: however late, it
+fires once, and advancing past the present coalesces every missed occurrence into that
+one catch-up.
 
 Concurrency: a tick does not wait for the runs it starts. It hands each server's due
 schedules, then its due backup retries, to a task of that server's own, and returns. A
@@ -727,8 +728,9 @@ class RunScheduleTick:
         default_factory=dict, repr=False
     )
     # The servers whose task was running when the previous tick began, each with when
-    # the tick that started that task began. The previous tick could not run what they
-    # had due, even if its poll failed, so it does not count for the stale rule.
+    # the tick that started that task began; while polls fail, those of the ticks before
+    # stay too. Those ticks could not run what the servers had due, so they do not
+    # count for the stale rule.
     _busy_at_last_tick: dict[ServerId, dt.datetime] = field(
         default_factory=dict, repr=False
     )
@@ -741,10 +743,12 @@ class RunScheduleTick:
         now = self.clock.now()
         prev_tick_at = self._last_tick_at
         self._last_tick_at = now
-        busy_at_prev_tick = self._busy_at_last_tick
-        self._busy_at_last_tick = {
+        busy = {
             server_id: started for server_id, (_lane, started) in self._lanes.items()
         }
+        waited = self._busy_at_last_tick
+        # Until a poll returns: a tick whose poll fails runs nothing either.
+        self._busy_at_last_tick = waited | busy
         # First the records earlier ticks owe: one that commits advances its schedule
         # from when it ran, so the poll below lists it again only for an occurrence that
         # came due meanwhile.
@@ -790,6 +794,7 @@ class RunScheduleTick:
             # list_due may have quarantined a corrupt row (disabled it), so commit:
             # rolled back, it would be quarantined again every tick.
             await self.uow.commit()
+        self._busy_at_last_tick = busy
         # Nothing awaits from here until the server tasks are started. A task claims and
         # records under the lock the poll held, so the poll saw what a task changed, or
         # that task is still running and its server is passed over. A task that ended in
@@ -818,7 +823,7 @@ class RunScheduleTick:
                 continue
             # Since when an occurrence of this server is not stale: the ticks that came
             # while its earlier runs were in flight do not count.
-            since = busy_at_prev_tick.get(server_id, prev_tick_at)
+            since = waited.get(server_id, prev_tick_at)
             lane = asyncio.create_task(
                 self._run_lane(by_server[server_id], retries[server_id], now, since)
             )
@@ -1570,8 +1575,8 @@ class RunScheduleTick:
 
         An occurrence that came due after ``prev_tick_at`` had no earlier tick to run
         in: no outage delayed it, so it is never stale. For a server whose earlier run
-        was still in flight when the previous tick began, ``prev_tick_at`` is when the
-        tick that started that run began.
+        was in flight when the previous tick began, or a tick before it with only failed
+        polls since, ``prev_tick_at`` is when the tick that started that run began.
         """
 
         if schedule.next_run_at is None:

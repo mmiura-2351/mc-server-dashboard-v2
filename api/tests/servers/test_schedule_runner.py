@@ -5849,12 +5849,18 @@ async def test_a_failed_poll_during_its_servers_run_does_not_make_a_wait_stale()
     await RunScheduleTick.tick(env.runner)
     assert _rows(env, command) == []
 
-    # The backup ends seven minutes in, past the late-run grace of the command.
+    # The backup ends seven minutes in, past the late-run grace of the command, and
+    # the first tick after it fails its poll too.
     ended = _NOW + dt.timedelta(minutes=7)
     assert ended - due > LATE_RUN_GRACE
     env.clock.set(ended)
     store.release.set()
     await env.runner.wait_for_runs()
+    poll.down = True
+    with pytest.raises(RuntimeError):
+        await RunScheduleTick.tick(env.runner)
+    poll.down = False
+    env.clock.set(ended + _TICK)
     await RunScheduleTick.tick(env.runner)
     await env.runner.wait_for_runs()
 
