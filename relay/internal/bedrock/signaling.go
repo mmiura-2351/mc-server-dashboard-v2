@@ -44,9 +44,15 @@ const (
 	signalingMaxInFlight = 64
 )
 
-// errAnswerTooLarge fails a join answer over signalingMaxAnswer: a cut answer
-// is never passed on.
-var errAnswerTooLarge = errors.New("join answer over the size limit")
+// Errors that fail an answer from the server, which the player then gets as
+// a 502. A cut answer, one the relay cannot rewrite, and a protocol switch are
+// never passed on.
+var (
+	errAnswerTooLarge = errors.New("join answer over the size limit")
+	errAnswerEncoded  = errors.New("join answer has a content encoding")
+	errAnswerEmpty    = errors.New("join answer is empty")
+	errProtocolSwitch = errors.New("server switched protocols")
+)
 
 // signaling serves NetherNet's HTTP signaling on a tunnel's bedrock_port/tcp.
 // It passes only the two join requests on to the server, one QUIC stream per
@@ -111,16 +117,32 @@ func (s *signaling) close() {
 
 // joinRequest reports whether r is one of the two NetherNet join requests the
 // relay passes on, and whether it is the POST whose answer carries the
-// candidates.
+// candidates. It reads the path as sent, so an escaped form of a route, which
+// the server would decode, does not pass.
 func joinRequest(r *http.Request) (pass, offer bool) {
-	if r.Method == http.MethodGet && r.URL.Path == "/v1/join" {
+	path := r.URL.EscapedPath()
+	if r.Method == http.MethodGet && path == "/v1/join" {
 		return true, false
 	}
 	if r.Method == http.MethodPost {
-		id, ok := strings.CutPrefix(r.URL.Path, "/v1/join/")
-		return ok && id != "" && !strings.Contains(id, "/"), true
+		id, ok := strings.CutPrefix(path, "/v1/join/")
+		return ok && networkID(id), true
 	}
 	return false, false
+}
+
+// networkID reports whether id is one path segment of unreserved characters
+// (RFC 3986 Section 2.3), and not a dot-segment.
+func networkID(id string) bool {
+	if id == "" || id == "." || id == ".." {
+		return false
+	}
+	for _, c := range id {
+		if !strings.ContainsRune("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~", c) {
+			return false
+		}
+	}
+	return true
 }
 
 // ServeHTTP answers anything but the two join requests itself, refuses a body
@@ -182,10 +204,21 @@ func (s *signaling) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			pr.SetXForwarded()
 			// An encoded answer could not be rewritten.
 			pr.Out.Header.Del("Accept-Encoding")
+			// No request turns into a raw connection: the upgrade the
+			// player asked for is not passed on.
+			pr.Out.Header.Del("Connection")
+			pr.Out.Header.Del("Upgrade")
 		},
 		Transport: s.transport,
 		ModifyResponse: func(resp *http.Response) error {
-			if !offer || resp.StatusCode != http.StatusOK {
+			// No upgrade was asked for, so this is refused, and the error
+			// closes the stream.
+			if resp.StatusCode == http.StatusSwitchingProtocols {
+				return errProtocolSwitch
+			}
+			// Every success answer to the offer is rewritten, so the
+			// server's own candidates never reach the player.
+			if !offer || resp.StatusCode < 200 || resp.StatusCode > 299 {
 				return nil
 			}
 			return s.rewriteAnswer(resp, addrs)
@@ -199,8 +232,12 @@ func (s *signaling) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // rewriteAnswer replaces the candidates of a join answer with the relay's
-// public addresses.
+// public addresses. An answer it cannot rewrite, encoded or empty, fails.
 func (s *signaling) rewriteAnswer(resp *http.Response, addrs []netip.Addr) error {
+	if len(resp.Header.Values("Content-Encoding")) > 0 {
+		_ = resp.Body.Close()
+		return errAnswerEncoded
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, signalingMaxAnswer+1))
 	_ = resp.Body.Close()
 	if err != nil {
@@ -208,6 +245,9 @@ func (s *signaling) rewriteAnswer(resp *http.Response, addrs []netip.Addr) error
 	}
 	if len(body) > signalingMaxAnswer {
 		return errAnswerTooLarge
+	}
+	if len(body) == 0 {
+		return errAnswerEmpty
 	}
 	body = replaceCandidates(body, addrs, s.port)
 	resp.Body = io.NopCloser(bytes.NewReader(body))
@@ -220,7 +260,8 @@ func (s *signaling) rewriteAnswer(resp *http.Response, addrs []netip.Addr) error
 // replaceCandidates removes every a=candidate line of an SDP answer and
 // writes one server-reflexive candidate per address on port where the first
 // removed line stood (before a=end-of-candidates, or at the end, if the answer
-// had no candidate). Every other byte is kept, line ends included, and no
+// had no candidate). Every other byte is kept, line ends included, except a
+// CRLF that ends the server's last line when the relay's lines follow it. No
 // empty line is added: CloudburstMC/Network notes that libwebrtc rejects a
 // description that ends in one. The line is the one Geyser writes itself when
 // it is configured with a relay.
@@ -248,6 +289,9 @@ func replaceCandidates(sdp []byte, addrs []netip.Addr, port int) []byte {
 		out = append(out, line...)
 	}
 	if !written {
+		if len(out) > 0 && out[len(out)-1] != '\n' {
+			out = append(out, '\r', '\n')
+		}
 		out = append(out, lines.Bytes()...)
 	}
 	return out

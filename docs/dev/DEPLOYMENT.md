@@ -4446,9 +4446,11 @@ record — see below) and needs these additional steps:
    NetherNet join answer, so it must hold the addresses players reach the relay
    at. An HTTP(S) proxy (e.g. Cloudflare orange-cloud) must NOT be enabled on
    either record — it won't pass Minecraft's TCP or Bedrock's UDP. Without the
-   apex record, Bedrock clients must connect by raw IP; the hostname fails with
-   Bedrock's "Server address is not correctly formatted" (its message for a
-   hostname it can't resolve).
+   apex record the relay knows no public address, so every NetherNet join
+   offer gets `503` and those clients cannot join, by hostname or by raw IP. A
+   RakNet client can still join by raw IP; the hostname fails with Bedrock's
+   "Server address is not correctly formatted" (its message for a hostname it
+   can't resolve).
 2. Set `MCD_API_RELAY__BEDROCK_ENABLED=true` in `.env` (see `.env.example`) —
    this single flag also gates the relay's own Bedrock listener (see the
    Bedrock caveat in [Section 9](#9-upgrade)).

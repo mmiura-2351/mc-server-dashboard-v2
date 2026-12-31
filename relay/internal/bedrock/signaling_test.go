@@ -1,7 +1,9 @@
 package bedrock
 
 import (
+	"bufio"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -260,6 +262,10 @@ func TestSignalingRefusesOtherRequestsWithoutStream(t *testing.T) {
 	}{
 		{"another path", http.MethodGet, "/v1/status", nil, http.StatusNotFound},
 		{"another method", http.MethodPut, "/v1/join", nil, http.StatusNotFound},
+		// Only the two routes as written pass, not a form the server would
+		// decode or resolve to one.
+		{"an escaped path", http.MethodGet, "/v1/%6aoin", nil, http.StatusNotFound},
+		{"a dot-segment id", http.MethodPost, "/v1/join/..", nil, http.StatusNotFound},
 		{"a body over 8 KiB with a length", http.MethodPost, "/v1/join/12345", bytes.NewReader(oversized), http.StatusRequestEntityTooLarge},
 		// A reader of unknown length makes the client send the body chunked.
 		{"a body over 8 KiB without a length", http.MethodPost, "/v1/join/12345", io.MultiReader(bytes.NewReader(oversized)), http.StatusRequestEntityTooLarge},
@@ -328,5 +334,94 @@ func TestSignalingConnectionOverPerAddressCapClosed(t *testing.T) {
 	var ne net.Error
 	if errors.As(err, &ne) && ne.Timeout() {
 		t.Fatalf("over-cap connection was left open: %v", err)
+	}
+}
+
+func TestSignalingNeverSwitchesProtocols(t *testing.T) {
+	// A server that switches protocols, asked to or not, and reports whether
+	// it was asked.
+	asked := make(chan string, 1)
+	geyser := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked <- r.Header.Get("Upgrade")
+		conn, brw, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = brw.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: raw\r\n\r\n")
+		_ = brw.Flush()
+	})
+	_, port, _ := runSignalingTunnel(t, ipcaps.NewIPCaps(0, 0, 0, nil, nil), noPublicAddrs(), geyser)
+
+	c, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = c.Close() }()
+	if _, err := io.WriteString(c, "GET /v1/join HTTP/1.1\r\nHost: relay.test\r\nConnection: Upgrade\r\nUpgrade: raw\r\n\r\n"); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	_ = c.SetReadDeadline(time.Now().Add(starvationBudget))
+	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+	if err != nil {
+		t.Fatalf("read answer: %v", err)
+	}
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Errorf("status = %d, want 502", resp.StatusCode)
+	}
+	if got := <-asked; got != "" {
+		t.Errorf("the server was asked to switch to %q", got)
+	}
+}
+
+func TestSignalingNeverPassesTheServersCandidates(t *testing.T) {
+	lookup := &scriptedLookup{addrs: []netip.Addr{netip.MustParseAddr("203.0.113.7")}}
+	geyser := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		switch strings.TrimPrefix(r.URL.Path, "/v1/join/") {
+		case "created":
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, testAnswer)
+		case "gzip":
+			w.Header().Set("Content-Encoding", "gzip")
+			gz := gzip.NewWriter(w)
+			_, _ = io.WriteString(gz, testAnswer)
+			_ = gz.Close()
+		case "empty":
+			w.WriteHeader(http.StatusNoContent)
+		}
+	})
+	base, port, _ := runSignalingTunnel(t, ipcaps.NewIPCaps(0, 0, 0, nil, nil), lookup.publicAddrs(), geyser)
+	relayLine := srflx(80000000, 1694498815, "203.0.113.7", port, "0.0.0.0")
+
+	// Every success answer is rewritten, and one that cannot be is refused.
+	cases := []struct {
+		id   string
+		want int
+	}{
+		{"created", http.StatusCreated},
+		{"empty", http.StatusBadGateway},
+		{"gzip", http.StatusBadGateway},
+	}
+	for _, tc := range cases {
+		resp, body := postOffer(t, base+"/v1/join/"+tc.id)
+		if resp.StatusCode != tc.want {
+			t.Errorf("%s: status = %d, want %d", tc.id, resp.StatusCode, tc.want)
+		}
+		if strings.Contains(body, "typ host") {
+			t.Errorf("%s: the server's candidates reached the player: %q", tc.id, body)
+		}
+		if tc.want == http.StatusCreated && !strings.Contains(body, relayLine) {
+			t.Errorf("%s: answer does not name the relay: %q", tc.id, body)
+		}
+	}
+}
+
+func TestReplaceCandidatesEndsTheServersLastLine(t *testing.T) {
+	// An answer with no candidate and no final line end.
+	got := string(replaceCandidates([]byte("v=0\r\na=mid:0"), []netip.Addr{netip.MustParseAddr("203.0.113.7")}, 19132))
+	want := "v=0\r\na=mid:0\r\n" + srflx(80000000, 1694498815, "203.0.113.7", 19132, "0.0.0.0")
+	if got != want {
+		t.Errorf("answer = %q, want %q", got, want)
 	}
 }

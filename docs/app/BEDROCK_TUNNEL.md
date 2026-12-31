@@ -293,8 +293,11 @@ QUIC connection:
   (`worker/internal/adapters/bedrocktunnel/bedrocktunnel.go`).
 - **Two routes.** Only `GET /v1/join` (the server's status) and
   `POST /v1/join/<id>` (the offer, whose answer carries the server's network
-  candidates) are passed on. The relay answers anything else itself (404),
-  and no stream is opened for it (Section 8).
+  candidates) are passed on. The relay matches the path as the player sent
+  it, so an escaped form such as `/v1/%6aoin` does not pass, and `<id>` must
+  be one segment of letters, digits, `-`, `.`, `_` or `~`, and not `.` or
+  `..`. A query is passed on as sent. The relay answers anything else itself
+  (404), and no stream is opened for it (Section 8).
 - **The player's address.** The relay removes any `X-Forwarded-For`,
   `X-Forwarded-Host` and `X-Forwarded-Proto` header the player sent and sets
   them from the connection, so `X-Forwarded-For` is the player's own address.
@@ -302,10 +305,13 @@ QUIC connection:
   it sees the Worker's address (Section 11).
 - **No compression.** The relay removes the player's `Accept-Encoding` and asks
   for none itself, so the answer arrives as plain text it can rewrite.
-- **The join answer names the relay.** In a `200` answer to the `POST`, every
-  line that starts with `a=candidate:` is removed, and one server-reflexive
-  candidate per public address of the relay is written where the first one
-  stood:
+- **No protocol switch.** The relay removes the player's `Connection` and
+  `Upgrade` headers, and answers a server's `101` with `502`, closing the
+  stream, so no request turns into a raw connection.
+- **The join answer names the relay.** In every `2xx` answer to the `POST`,
+  every line that starts with `a=candidate:` is removed, and one
+  server-reflexive candidate per public address of the relay is written where
+  the first one stood, or after the last line when there was none:
 
   ```
   a=candidate:80000000 1 UDP 1694498815 <address> <bedrock_port> typ srflx raddr 0.0.0.0 rport 0
@@ -313,11 +319,14 @@ QUIC connection:
 
   For an IPv6 address the `raddr` is `::`. Each further address raises the
   foundation by 1 and lowers the priority by 256. Every other byte of the
-  answer is kept, CRLF line ends included, and no empty line is added:
+  answer is kept, CRLF line ends included, except a CRLF that ends the
+  server's last line when the relay's line follows it. No empty line is added:
   CloudburstMC/Network, the NetherNet library Geyser uses, notes that a
   trailing empty line makes libwebrtc reject the whole description. The relay
   sets `Content-Length` again. The line is the one Geyser writes itself when it
-  is configured with a relay.
+  is configured with a relay. A `2xx` answer the relay cannot rewrite, with a
+  `Content-Encoding` or with no body, gets `502` instead, so the server's own
+  candidates never reach the player.
 - **The public address.** The relay resolves `relay.base_domain`, the name it
   learns from the API on `Register` and the name players reach it at
   (`relay/internal/bedrock/publicaddr.go`). It uses a result for 30 s, keeps
@@ -478,8 +487,10 @@ runs third-party code. Its limits (`relay/internal/bedrock/signaling.go`):
   `bedrock.new_flows_per_ip_per_second` how many it opens per second. A
   connection over either is closed before a byte is read. Rejections share
   `relay_ipcaps_rejections_total{listener="bedrock",kind}` with the UDP caps.
-- **Two routes, checked first.** A request for any other path or method is
-  answered `404` by the relay and opens no stream.
+- **Two routes, checked first.** A request for any other path or method,
+  matched on the path as sent (Section 5.1), is answered `404` by the relay
+  and opens no stream. An upgrade the player asks for is not passed on, and a
+  server's `101` gets `502`.
 - **Request size.** A body over 8 KiB, the limit Geyser applies itself, is
   answered `413` and opens no stream: a declared `Content-Length` is checked
   first, and a body without one is read into a bounded buffer before any
