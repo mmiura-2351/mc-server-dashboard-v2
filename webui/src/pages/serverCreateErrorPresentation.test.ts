@@ -100,16 +100,21 @@ describe("serverImportErrorPresentation", () => {
     },
   );
 
-  // A 413 with no problem body is a proxy's cap, not the API's.
+  // A 413 with no problem body is a proxy's cap, not the API's. The import's
+  // own names the jar cap only for an archive from elsewhere, the one source
+  // held to it.
   it.each([
-    ["file_too_large", "serverCreate.import.tooLarge"],
-    [undefined, "common.uploadRefusedByProxy"],
-  ] as const)("answers a 413 with reason %s (#5752)", (reason, key) => {
-    expect(serverImportErrorPresentation(413, reason)).toEqual({
-      target: "toast",
-      key,
-    });
-  });
+    ["file_too_large", "export", "serverCreate.import.tooLarge"],
+    ["file_too_large", "elsewhere", "serverCreate.import.tooLargeElsewhere"],
+    [undefined, "elsewhere", "common.uploadRefusedByProxy"],
+  ] as const)(
+    "answers a 413 with reason %s for an archive of source %s (#5752)",
+    (reason, source, key) => {
+      expect(
+        serverImportErrorPresentation(413, reason, undefined, true, source),
+      ).toEqual({ target: "toast", key });
+    },
+  );
 
   it("names the lapsed session for a 413 refused for want of a credential", () => {
     expect(

@@ -5,6 +5,7 @@ import { api } from "../api/client.ts";
 import type { components } from "../api/schema";
 import { useCurrentUser } from "../auth/useCurrentUser.ts";
 import { ActionButton } from "../components/ActionControl.tsx";
+import { PageTitle } from "../components/PageTitle.tsx";
 import {
   getLanguage,
   type Language,
@@ -193,9 +194,9 @@ export function AppShell() {
   return (
     <div className="shell">
       <aside className="sidebar">
-        <Link className="brand" to={LANDING_PATH} aria-label={t("shell.brand")}>
+        <Link className="brand" to={LANDING_PATH} aria-label={t("app.title")}>
           <span className="cube" aria-hidden="true" />
-          <span className="label">{t("shell.brand")}</span>
+          <span className="label">{t("app.title")}</span>
         </Link>
         <nav className="nav-group">
           <div className="nav-label">{t("nav.community")}</div>
@@ -252,6 +253,7 @@ export function AppShell() {
           <Suspense
             fallback={
               <div className="auth-wrap" role="status">
+                <PageTitle />
                 {t("auth.loading")}
               </div>
             }

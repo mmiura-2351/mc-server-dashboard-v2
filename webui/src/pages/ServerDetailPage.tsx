@@ -32,6 +32,7 @@ import { FieldError, fieldErrorProps } from "../components/FieldError.tsx";
 import { isComposing } from "../components/isComposing.ts";
 import { Modal, topmostDialog } from "../components/Modal.tsx";
 import { MotdEditor } from "../components/MotdEditor.tsx";
+import { CommunityPageTitle, PageTitle } from "../components/PageTitle.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { useServerToast } from "../components/useServerToast.ts";
 import { shortId } from "../format.ts";
@@ -125,6 +126,11 @@ function pluginTabLabelKey(serverType: string): TranslationKey {
   return isModLoader(serverType)
     ? "serverDetail.tab.mods"
     : "serverDetail.tab.plugins";
+}
+
+/** The label key of the tab `name` on a server of the type `serverType`. */
+function tabLabelKey(name: Tab, serverType: string): TranslationKey {
+  return name === "plugins" ? pluginTabLabelKey(serverType) : TAB_LABEL[name];
 }
 
 /**
@@ -235,24 +241,40 @@ function Loaded({
   if (notFound) {
     return (
       <div className="empty">
+        <PageTitle page={t("serverDetail.notFound.title")} />
         <div className="big">{t("serverDetail.notFound.title")}</div>
         <p className="sub">{t("serverDetail.notFound.body")}</p>
       </div>
     );
   }
   if (queryState.kind === "pending") {
-    return <p className="sub">{t("serverDetail.loading")}</p>;
+    return (
+      <>
+        <CommunityPageTitle communityId={communityId} />
+        <p className="sub">{t("serverDetail.loading")}</p>
+      </>
+    );
   }
   // As on the dashboard: a refresh does not help a member without
   // `server:read`.
   if (query.error instanceof ApiError && query.error.status === 403) {
-    return <p className="sub">{t("serverDetail.noRead")}</p>;
+    return (
+      <>
+        <CommunityPageTitle communityId={communityId} />
+        <p className="sub">{t("serverDetail.noRead")}</p>
+      </>
+    );
   }
   // Any other error only when there is nothing to show: a failed refetch keeps
   // `data`, so the cached page keeps rendering, and the degraded pill already
   // says that live updates are down.
   if (queryState.kind === "error") {
-    return <p className="field-error">{t("serverDetail.loadError")}</p>;
+    return (
+      <>
+        <CommunityPageTitle communityId={communityId} />
+        <p className="field-error">{t("serverDetail.loadError")}</p>
+      </>
+    );
   }
 
   const server = queryState.data;
@@ -262,6 +284,13 @@ function Loaded({
     : TABS;
   return (
     <>
+      <CommunityPageTitle
+        communityId={communityId}
+        page={server.name}
+        tab={
+          tab === TABS[0] ? undefined : t(tabLabelKey(tab, server.server_type))
+        }
+      />
       <Header
         server={server}
         communityId={communityId}
@@ -287,11 +316,7 @@ function Loaded({
               handleTabKeyDown(e, visibleTabs, tab, setTab, "sd")
             }
           >
-            {t(
-              name === "plugins"
-                ? pluginTabLabelKey(server.server_type)
-                : TAB_LABEL[name],
-            )}
+            {t(tabLabelKey(name, server.server_type))}
           </button>
         ))}
       </div>

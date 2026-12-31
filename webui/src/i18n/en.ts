@@ -1,9 +1,8 @@
 // English dictionary (shipped). Japanese (`ja.ts`) is a sibling object with the
 // same keys; see WEBUI_SPEC.md Section 7.5.
 export const en = {
-  "app.title": "mc-server-dashboard",
+  "app.title": "MC Dashboard",
 
-  "shell.brand": "MC Dashboard",
   "shell.account": "Account",
   "shell.switchCommunity": "Switch community",
   "shell.noCommunity": "No community",
@@ -1680,24 +1679,45 @@ export const en = {
   "serverCreate.import.sourceExport": "An export from this system",
   "serverCreate.import.sourceElsewhere":
     "A server folder or world from elsewhere",
+  // What the tab says of an export: a lead and a list under the source choice,
+  // and hints under the name field and the file picker. Its config and backup
+  // retention carry over, and a config value this instance refuses is dropped
+  // to its default. The schedules it carries come over disabled; an export
+  // made without schedule:read carries none.
+  "serverCreate.import.lead":
+    "Upload a ZIP exported from another instance. Its files, settings, backup retention and EULA acceptance carry over.",
+  "serverCreate.import.schedulesOff":
+    "Schedules arrive turned off. Turn on the ones you want in the Schedules tab.",
+  "serverCreate.import.settingDefault":
+    "A setting this instance does not allow, such as a memory limit over its maximum, takes this instance's default.",
+  // The export names its source server; the import takes the name typed.
+  "serverCreate.import.nameHint": "Replaces the name in the export.",
   // The import's caps. Its descriptor is a member too, so a server of 10,000
   // files is one past the 10,000-member cap, and its bytes count toward the 8
-  // GiB. Its config and backup retention carry over, and a config value this
-  // instance refuses is dropped to its default. The schedules it carries come
-  // over disabled; an export made without schedule:read carries none.
-  "serverCreate.import.hint":
-    "Upload a ZIP exported from another instance. The name below applies; the source server's EULA acceptance carries over with its files. Its settings and scheduled-backup retention carry over too, except a setting this instance does not allow, such as a memory limit over its maximum, which takes this instance's default. Any schedules it carries come over turned off: turn on the ones you want in the Schedules tab. The server's files, with the archive's export_metadata.json, may total up to 8 GiB, and must number fewer than 10,000.",
+  // GiB.
+  "serverCreate.import.fileHint": "Up to 8 GiB and fewer than 10,000 files.",
   // An archive with no export_metadata.json: a world is written under world/.
+  "serverCreate.import.leadElsewhere":
+    "Upload a ZIP of a server folder (it holds server.properties) or of a world (it holds level.dat). Either may sit at the top of the ZIP or inside its one top-level folder.",
+  "serverCreate.import.worldFolder":
+    "A world goes into the server's world/ folder.",
+  "serverCreate.import.filesCarryOver":
+    "The folder's files carry over, eula.txt included.",
+  "serverCreate.import.pluginsListed":
+    "Jars in mods/ or plugins/ are listed in the Plugins tab.",
   // Its jars get plugin rows, each read whole, so each is held to the plugin
-  // cap. Folder entries count toward the 10,000. A field left to detect is
-  // detected: the type from a server folder's names, the version from its
-  // world's level.dat.
-  "serverCreate.import.hintElsewhere":
-    "Upload a ZIP of a server folder, which holds server.properties, or of a world, which holds level.dat. The server's type is detected from a server folder's files (Forge, Fabric, Paper or vanilla), and its version from its world's level.dat. When either cannot be detected or should be another, choose the type, and then its version if need be. The folder or world may sit at the top of the ZIP or inside its one top-level folder; a world is placed in the server's world/ folder. The name below applies; the folder's files carry over, its eula.txt included, and the jars in its mods/ or plugins/ folder are listed in the Plugins tab. The ZIP may hold up to 10,000 entries, folders included, and its files may total up to 8 GiB, each jar in mods/ or plugins/ up to 512 MiB.",
+  // cap. Folder entries count toward the 10,000.
+  "serverCreate.import.fileHintElsewhere":
+    "Up to 8 GiB of files and 10,000 entries, folders included. Each jar in mods/ or plugins/ up to 512 MiB.",
   // The first type card and version option of an archive from elsewhere: the
   // field is not sent, and the API detects it.
   "serverCreate.import.detect": "Detect from the archive",
   "serverCreate.import.detectSub": "From its files and its world",
+  // Under the type and version pickers. A field left to detect is detected:
+  // the type from a server folder's names, the version from its world's
+  // level.dat.
+  "serverCreate.import.detectHint":
+    "The type is detected from the folder's files (Forge, Fabric, Paper or vanilla), the version from the world's level.dat. Choose here when either cannot be detected or should be another.",
   "serverCreate.import.fileLabel": "Archive (.zip)",
   "serverCreate.import.submit": "Import server",
   "serverCreate.import.importing": "Importing…",
@@ -1709,7 +1729,7 @@ export const en = {
   "serverCreate.import.error.descriptor_present":
     "That archive is an export from this system, which names its own type and version. Choose “An export from this system” and import again. Nothing was created.",
   "serverCreate.import.error.missing_server_type":
-    "The server type of that archive could not be detected: a world does not say what ran it, and a server folder's files may not tell its type. Choose “A server folder or world from elsewhere”, pick its type, and import again. Nothing was created.",
+    "The server type of that archive could not be detected, so nothing was created. Choose “A server folder or world from elsewhere”, pick its type and import again. A world does not say what ran it, and a folder's files may not tell.",
   "serverCreate.import.error.missing_mc_version":
     "The version of that archive could not be detected from its world's level.dat. Pick the server's type, then its version, and import again. Nothing was created.",
   // A version the catalog does not offer for the type: one an export names, or
@@ -1757,17 +1777,20 @@ export const en = {
   // 503 bedrock_port_range_exhausted: left as by seed_failed, by a Geyser that
   // found every Bedrock port in use.
   "serverCreate.import.error.bedrock_port_range_exhausted":
-    "The server was created, but it is incomplete: it has Geyser, and no Bedrock port is free for it. First remove Geyser from a server that does not need it, or ask a platform administrator to widen the Bedrock port range. Then delete this server and import it again.",
+    "The server was created but is incomplete: it has Geyser and no Bedrock port is free. First remove Geyser from a server that does not need it, or have a platform administrator widen the range. Then delete this server and import it again.",
   // 503 seed_failed with no server_id: a delete removed the server before the
   // import finished, so there is nothing to open or delete.
   "serverCreate.import.error.seed_failed_deleted":
     "The server was created, but it was deleted before the import finished, so nothing is left. Import it again.",
   "serverCreate.import.error.noAnswer":
     "No answer came back, so the import may still be running: a large archive can take several minutes. Check the server list before you try again.",
-  // A server folder or world from elsewhere has its jars read whole, so each is
-  // held to the plugin cap.
+  // The caps of the source chosen. A server folder or world from elsewhere has
+  // its jars read whole, so each is held to the plugin cap, and its folders
+  // count toward the 10,000.
   "serverCreate.import.tooLarge":
-    "That archive is too large to import. An import takes a server whose files, with the archive's export_metadata.json, total at most 8 GiB and number fewer than 10,000, and whose server.properties stays at most 4 MiB with the new server's port and RCON settings written to it. A server folder or world from elsewhere may also hold no jar over 512 MiB in its mods/ or plugins/ folder.",
+    "That archive is over a limit, so nothing was created. Limits: 8 GiB of files, fewer than 10,000 files, and 4 MiB for server.properties once the new port and RCON settings are written.",
+  "serverCreate.import.tooLargeElsewhere":
+    "That archive is over a limit, so nothing was created. Limits: 8 GiB of files, 10,000 entries counting folders, 4 MiB for server.properties once the new port and RCON settings are written, and 512 MiB per jar in mods/ or plugins/.",
   // Modpack tab. The server takes the pack's type and version; the loader build
   // it runs is the one the platform resolves.
   "serverCreate.modpack.heading": "Create from a Modrinth modpack",

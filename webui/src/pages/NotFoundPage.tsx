@@ -1,4 +1,5 @@
 import { Link } from "react-router";
+import { PageTitle } from "../components/PageTitle.tsx";
 import { t } from "../i18n/index.ts";
 import { LANDING_PATH } from "../routes.ts";
 
@@ -10,6 +11,7 @@ import { LANDING_PATH } from "../routes.ts";
 export function NotFoundPage() {
   return (
     <div className="empty">
+      <PageTitle page={t("page.notFound")} />
       <h1 className="big">{t("page.notFound")}</h1>
       <p className="sub">{t("notFound.body")}</p>
       <Link className="btn primary" to={LANDING_PATH}>

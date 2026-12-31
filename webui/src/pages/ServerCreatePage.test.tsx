@@ -1239,10 +1239,62 @@ describe("import tab", () => {
     fireEvent.click(await screen.findByText(t("serverCreate.tab.import")));
 
     expect(
-      await screen.findByText(/EULA acceptance carries over with its files/),
+      await screen.findByText(/and EULA acceptance carry over\./),
     ).toBeInTheDocument();
     expect(screen.queryByText(/never carried over/)).toBeNull();
-    expect(ja["serverCreate.import.hint"]).not.toContain("引き継がれません");
+    expect(ja["serverCreate.import.lead"]).not.toContain("引き継がれません");
+  });
+
+  // The tab says what to upload in one lead and at most three facts as a list;
+  // every other helper text sits under the field it concerns.
+  it("shows one lead, one short list, and each other hint under its field", async () => {
+    renderPage();
+    fireEvent.click(await screen.findByText(t("serverCreate.tab.import")));
+    const form = (
+      await screen.findByText(t("serverCreate.import.heading"))
+    ).closest("form") as HTMLFormElement;
+    const fieldOf = (label: string) =>
+      screen.getByLabelText(label).closest(".field");
+    const expectLeadListAndFieldHints = () => {
+      for (const hint of form.querySelectorAll(".hint")) {
+        expect(hint.closest(".field"), hint.textContent ?? "").not.toBeNull();
+      }
+      expect(form.querySelectorAll("p")).toHaveLength(1);
+      expect(form.querySelectorAll("ul").length).toBeLessThanOrEqual(1);
+      expect(form.querySelectorAll("li").length).toBeLessThanOrEqual(3);
+    };
+
+    expectLeadListAndFieldHints();
+    expect(fieldOf(t("serverCreate.nameLabel"))).toHaveTextContent(
+      t("serverCreate.import.nameHint"),
+    );
+    expect(fieldOf(t("serverCreate.import.fileLabel"))).toHaveTextContent(
+      t("serverCreate.import.fileHint"),
+    );
+
+    // An archive from elsewhere: detection is explained under the type and
+    // version pickers, before the name field.
+    fireEvent.click(
+      screen.getByLabelText(t("serverCreate.import.sourceElsewhere")),
+    );
+    fireEvent.click(await screen.findByText(t("serverCreate.type.paper")));
+    const version = await screen.findByLabelText(
+      t("serverCreate.versionLabel"),
+    );
+    expectLeadListAndFieldHints();
+    const detectHint = screen.getByText(t("serverCreate.import.detectHint"));
+    expect(
+      version.compareDocumentPosition(detectHint) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      detectHint.compareDocumentPosition(
+        fieldOf(t("serverCreate.nameLabel")) as Element,
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(fieldOf(t("serverCreate.import.fileLabel"))).toHaveTextContent(
+      t("serverCreate.import.fileHintElsewhere"),
+    );
   });
 
   it("blocks the import of a name over 100 characters (#3915)", async () => {

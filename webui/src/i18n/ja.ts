@@ -6,9 +6,8 @@ import type { TranslationKey } from "./index.ts";
 // polite desu/masu form, labels as concise noun phrases; technical terms (RCON,
 // JAR, Worker, EULA, ZIP, UUID, MiB) kept as-is.
 export const ja: Record<TranslationKey, string> = {
-  "app.title": "mc-server-dashboard",
+  "app.title": "MC Dashboard",
 
-  "shell.brand": "MC Dashboard",
   "shell.account": "アカウント",
   "shell.switchCommunity": "コミュニティを切り替え",
   "shell.noCommunity": "コミュニティなし",
@@ -1308,12 +1307,29 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.import.sourceExport": "このシステムのエクスポート",
   "serverCreate.import.sourceElsewhere":
     "他の場所のサーバーフォルダーまたはワールド",
-  "serverCreate.import.hint":
-    "別のインスタンスからエクスポートしたZIPをアップロードします。下記の名前が適用されます。元のサーバーのEULAへの同意は、そのファイルとともに引き継がれます。設定と定期バックアップの保持も引き継がれます。ただし、上限を超えるメモリ制限など、このインスタンスで許可されない設定は、このインスタンスの既定値になります。アーカイブに含まれるスケジュールは無効の状態で引き継がれます。必要なものをスケジュールタブで有効にしてください。サーバーのファイルは、アーカイブの export_metadata.json を含めて合計 8 GiB まで、数は 10,000 未満である必要があります。",
-  "serverCreate.import.hintElsewhere":
-    "server.properties を含むサーバーフォルダー、または level.dat を含むワールドのZIPをアップロードします。サーバーの種類はサーバーフォルダーのファイルから（Forge、Fabric、Paper、Vanilla）、バージョンはワールドの level.dat から判別します。判別できない場合や、別の種類やバージョンでインポートする場合は、種類を選び、必要ならバージョンも選んでください。フォルダーやワールドはZIPの最上位に置くことも、ZIP内のただ1つの最上位フォルダーに入れることもできます。ワールドはサーバーの world/ フォルダーに配置されます。下記の名前が適用され、フォルダーのファイルは eula.txt も含めて引き継がれます。mods/ または plugins/ フォルダーのJARは「プラグイン」タブに表示されます。ZIPのエントリはフォルダーを含めて 10,000 個まで、ファイルは合計 8 GiB まで、mods/ または plugins/ の各JARは 512 MiB までです。",
+  "serverCreate.import.lead":
+    "別のインスタンスからエクスポートしたZIPをアップロードします。ファイル、設定、バックアップの保持設定、EULAへの同意が引き継がれます。",
+  "serverCreate.import.schedulesOff":
+    "スケジュールは無効の状態で引き継がれます。必要なものをスケジュールタブで有効にしてください。",
+  "serverCreate.import.settingDefault":
+    "上限を超えるメモリ制限など、このインスタンスで許可されない設定は、このインスタンスの既定値になります。",
+  "serverCreate.import.nameHint": "エクスポート元の名前の代わりに使われます。",
+  "serverCreate.import.fileHint":
+    "ファイルは合計 8 GiB まで、10,000 個未満です。",
+  "serverCreate.import.leadElsewhere":
+    "サーバーフォルダー（server.properties を含む）かワールド（level.dat を含む）のZIPをアップロードします。どちらもZIPの最上位か、ただ1つの最上位フォルダーの中に置いてください。",
+  "serverCreate.import.worldFolder":
+    "ワールドはサーバーの world/ フォルダーに置かれます。",
+  "serverCreate.import.filesCarryOver":
+    "フォルダーのファイルは eula.txt も含めて引き継がれます。",
+  "serverCreate.import.pluginsListed":
+    "mods/ と plugins/ のJARは「プラグイン」タブに表示されます。",
+  "serverCreate.import.fileHintElsewhere":
+    "ファイルは合計 8 GiB まで、エントリはフォルダーを含めて 10,000 個までです。mods/ と plugins/ の各JARは 512 MiB までです。",
   "serverCreate.import.detect": "アーカイブから判別",
   "serverCreate.import.detectSub": "ファイルとワールドから",
+  "serverCreate.import.detectHint":
+    "種類はフォルダーのファイル（Forge、Fabric、Paper、Vanilla）、バージョンはワールドの level.dat から判別します。判別できないときや変えたいときは、ここで選んでください。",
   "serverCreate.import.fileLabel": "アーカイブ（.zip）",
   "serverCreate.import.submit": "サーバーをインポート",
   "serverCreate.import.importing": "インポートしています…",
@@ -1323,7 +1339,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.import.error.descriptor_present":
     "そのアーカイブはこのシステムのエクスポートで、種類とバージョンを自身で指定しています。「このシステムのエクスポート」を選択して、もう一度インポートしてください。サーバーは作成されていません。",
   "serverCreate.import.error.missing_server_type":
-    "そのアーカイブからサーバーの種類を判別できませんでした。ワールドには、どのサーバーで動いていたかの情報がありません。また、サーバーフォルダーのファイルから種類がわからない場合もあります。「他の場所のサーバーフォルダーまたはワールド」を選択し、種類を選んでから、もう一度インポートしてください。サーバーは作成されていません。",
+    "そのアーカイブからサーバーの種類を判別できなかったため、サーバーは作成されていません。「他の場所のサーバーフォルダーまたはワールド」で種類を選び、もう一度インポートしてください。ワールドには動いていたサーバーの情報がなく、フォルダーのファイルからも判別できないことがあります。",
   "serverCreate.import.error.missing_mc_version":
     "そのアーカイブのワールドの level.dat からバージョンを判別できませんでした。サーバーの種類を選び、続けてバージョンを選んでから、もう一度インポートしてください。サーバーは作成されていません。",
   "serverCreate.import.error.unknown_version":
@@ -1349,13 +1365,15 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.import.error.seed_failed":
     "サーバーは作成されましたが、インポートが完了しなかったため、サーバーは不完全です。サーバーを削除してから、もう一度インポートしてください。",
   "serverCreate.import.error.bedrock_port_range_exhausted":
-    "サーバーは作成されましたが、不完全です。Geyser が入っていますが、空いている Bedrock ポートがありません。まず、不要なサーバーから Geyser を削除するか、プラットフォーム管理者に Bedrock ポート範囲の拡大を依頼してください。その後、このサーバーを削除してから、もう一度インポートしてください。",
+    "サーバーは作成されましたが不完全です。Geyser 用の Bedrock ポートに空きがありません。まず Geyser が不要なサーバーから Geyser を削除するか、プラットフォーム管理者に範囲の拡大を依頼してください。次に、このサーバーを削除して再度インポートしてください。",
   "serverCreate.import.error.seed_failed_deleted":
     "サーバーは作成されましたが、インポートが完了する前に削除されたため、何も残っていません。もう一度インポートしてください。",
   "serverCreate.import.error.noAnswer":
     "応答がなかったため、インポートはまだ実行中の可能性があります。大きなアーカイブでは数分かかることがあります。もう一度試す前に、サーバー一覧を確認してください。",
   "serverCreate.import.tooLarge":
-    "そのアーカイブはインポートするには大きすぎます。インポートできるのは、ファイルの合計がアーカイブの export_metadata.json を含めて 8 GiB 以下、ファイル数が 10,000 未満、server.properties が新しいサーバーのポートと RCON の設定を書き込んでも 4 MiB 以下のサーバーです。他の場所のサーバーフォルダーやワールドでは、mods/ または plugins/ フォルダーの各JARも 512 MiB 以下である必要があります。",
+    "上限を超えているため、サーバーは作成されていません。上限: ファイル合計 8 GiB・10,000 個未満、server.properties 4 MiB（ポートと RCON の設定込み）。",
+  "serverCreate.import.tooLargeElsewhere":
+    "上限を超えているため、サーバーは作成されていません。上限: ファイル合計 8 GiB、フォルダー込みで 10,000 エントリ、server.properties 4 MiB（ポートと RCON の設定込み）、mods/ と plugins/ の各JAR 512 MiB。",
   "serverCreate.modpack.heading": "Modrinth のモッドパックから作成",
   "serverCreate.modpack.hint":
     "サーバーには、パックの Minecraft バージョン、ローダー（Fabric または Forge）、Mod、その他のファイルが使われます。パックまたは Modrinth がクライアント専用としている Mod は、記録されますが配置されません。サーバーが実行するローダーのビルドはこのダッシュボードが決めるもので、パックが指定するビルドと異なる場合があります。",

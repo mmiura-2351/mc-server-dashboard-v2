@@ -39,6 +39,21 @@ describe("dictionaries", () => {
     expect(en["serverDetail.forceStop.dialogBody"]).toContain("30 seconds");
     expect(ja["serverDetail.forceStop.dialogBody"]).toContain("30秒");
   });
+
+  // The Import ZIP tab's texts: what it shows before the user submits
+  // stays within about two lines of the form at 768 px, and the messages it
+  // answers a submit with within 240 and 140 characters.
+  it("keeps the Import ZIP tab's texts short", () => {
+    const shownAfter = /^serverCreate\.import\.(error\.|tooLarge|noFile$)/;
+    const keys = (Object.keys(en) as (keyof typeof en)[]).filter((key) =>
+      key.startsWith("serverCreate.import."),
+    );
+    for (const key of keys) {
+      const [enMax, jaMax] = shownAfter.test(key) ? [240, 140] : [200, 120];
+      expect(Array.from(en[key]).length, key).toBeLessThanOrEqual(enMax);
+      expect(Array.from(ja[key]).length, key).toBeLessThanOrEqual(jaMax);
+    }
+  });
 });
 
 describe("t() interpolation", () => {
@@ -96,7 +111,7 @@ describe("language detection and override", () => {
 
   it("defaults to English without an override or ja browser", () => {
     expect(getLanguage()).toBe("en");
-    expect(t("app.title")).toBe("mc-server-dashboard");
+    expect(t("app.title")).toBe("MC Dashboard");
     expect(t("shell.account")).toBe("Account");
   });
 

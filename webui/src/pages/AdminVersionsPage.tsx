@@ -8,6 +8,7 @@ import { useState } from "react";
 import { ApiError, api } from "../api/client.ts";
 import { apiPath } from "../api/path.ts";
 import { ActionButton } from "../components/ActionControl.tsx";
+import { PageTitle } from "../components/PageTitle.tsx";
 import { SimpleConfirmDialog } from "../components/SimpleConfirmDialog.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { humanizeBytes } from "../format.ts";
@@ -30,6 +31,7 @@ export function AdminVersionsPage() {
     <div className="admin-versions">
       <div className="page-head">
         <div>
+          <PageTitle page={t("page.adminVersions")} />
           <h1>{t("page.adminVersions")}</h1>
           <div className="sub">{t("admin.versions.subtitle")}</div>
         </div>

@@ -22,6 +22,7 @@ import { useCurrentUser } from "../auth/useCurrentUser.ts";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
 import { FilePicker } from "../components/FilePicker.tsx";
 import { Modal } from "../components/Modal.tsx";
+import { PageTitle } from "../components/PageTitle.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { UploadProgressList } from "../components/UploadProgress.tsx";
 import { trackUpload } from "../components/useUploadProgress.ts";
@@ -137,6 +138,7 @@ export function ResourcePacksPage() {
     <div className="resource-packs">
       <div className="page-head">
         <div>
+          <PageTitle page={t("page.resourcePacks")} />
           <h1>{t("page.resourcePacks")}</h1>
           <div className="sub">{t("resourcePacks.subtitle")}</div>
         </div>

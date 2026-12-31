@@ -3,6 +3,7 @@ import { type RefObject, useState } from "react";
 import { Link, useParams } from "react-router";
 import { ApiError, api } from "../api/client.ts";
 import { apiPath } from "../api/path.ts";
+import { CommunityPageTitle, PageTitle } from "../components/PageTitle.tsx";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import { useActiveCommunity } from "../permissions/ActiveCommunityProvider.tsx";
 import { type Can, useCan } from "../permissions/useCan.ts";
@@ -67,6 +68,7 @@ function Community({ communityId }: { communityId: string }) {
 function NotFound() {
   return (
     <div className="empty">
+      <PageTitle page={t("community.notFound.title")} />
       <div className="big">{t("community.notFound.title")}</div>
       <p className="sub">{t("community.notFound.body")}</p>
     </div>
@@ -122,17 +124,38 @@ function Loaded({
     return <NotFound />;
   }
   if (queryState.kind === "pending") {
-    return <p className="sub">{t("communitySettings.loading")}</p>;
+    return (
+      <>
+        <CommunityPageTitle
+          communityId={communityId}
+          page={t("nav.settings")}
+        />
+        <p className="sub">{t("communitySettings.loading")}</p>
+      </>
+    );
   }
   // Any other error only when there is nothing to show: a failed refetch keeps
   // `data`, so the cached page keeps rendering.
   if (queryState.kind === "error") {
-    return <p className="field-error">{t("communitySettings.loadError")}</p>;
+    return (
+      <>
+        <CommunityPageTitle
+          communityId={communityId}
+          page={t("nav.settings")}
+        />
+        <p className="field-error">{t("communitySettings.loadError")}</p>
+      </>
+    );
   }
 
   const community = queryState.data;
   return (
     <>
+      <CommunityPageTitle
+        communityId={communityId}
+        page={t("nav.settings")}
+        tab={tab === TABS[0] ? undefined : t(TAB_LABEL[tab])}
+      />
       <div className="page-head">
         <div>
           <div className="breadcrumbs">

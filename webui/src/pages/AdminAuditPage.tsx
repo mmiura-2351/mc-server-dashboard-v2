@@ -2,6 +2,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { adminCommunitiesPickerKey } from "../api/adminQueryKeys.ts";
 import { api } from "../api/client.ts";
+import { PageTitle } from "../components/PageTitle.tsx";
 import { QueryStatus } from "../components/QueryStatus.tsx";
 import { t } from "../i18n/index.ts";
 import { classifyQueryResult } from "../queryState.ts";
@@ -135,6 +136,7 @@ export function AdminAuditPage() {
   return (
     <section className="admin-audit audit">
       <div className="page-head">
+        <PageTitle page={t("page.adminAudit")} />
         <h1>{t("page.adminAudit")}</h1>
       </div>
 
