@@ -1,9 +1,8 @@
 // English dictionary (shipped). Japanese (`ja.ts`) is a sibling object with the
 // same keys; see WEBUI_SPEC.md Section 7.5.
 export const en = {
-  "app.title": "mc-server-dashboard",
+  "app.title": "MC Dashboard",
 
-  "shell.brand": "MC Dashboard",
   "shell.account": "Account",
   "shell.switchCommunity": "Switch community",
   "shell.noCommunity": "No community",

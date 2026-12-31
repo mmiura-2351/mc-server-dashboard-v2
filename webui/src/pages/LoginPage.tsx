@@ -9,6 +9,7 @@ import {
   type FormError,
   fieldErrorProps,
 } from "../components/FieldError.tsx";
+import { PageTitle } from "../components/PageTitle.tsx";
 import { PasswordInput } from "../components/PasswordInput.tsx";
 import { t } from "../i18n/index.ts";
 import { postLoginPath, safeNextPath } from "../routes.ts";
@@ -74,10 +75,11 @@ export function LoginPage() {
   return (
     <div className="auth-wrap">
       <form className="card auth-card" method="post" onSubmit={onSubmit}>
+        <PageTitle page={t("login.submit")} />
         <h1 className="visually-hidden">{t("app.title")}</h1>
         <div className="brand">
           <span className="cube" aria-hidden="true" />
-          {t("shell.brand")}
+          {t("app.title")}
         </div>
         {expired ? (
           <div className="notice" role="status">

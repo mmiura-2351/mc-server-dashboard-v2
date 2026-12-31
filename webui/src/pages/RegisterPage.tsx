@@ -7,6 +7,7 @@ import { useSession } from "../auth/SessionProvider.tsx";
 import { accessTokenFromBody } from "../auth/session.ts";
 import { ActionButton } from "../components/ActionControl.tsx";
 import { FieldError, fieldErrorProps } from "../components/FieldError.tsx";
+import { PageTitle } from "../components/PageTitle.tsx";
 import { PasswordInput } from "../components/PasswordInput.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { type TranslationKey, t } from "../i18n/index.ts";
@@ -178,10 +179,11 @@ export function RegisterPage() {
         onSubmit={onSubmit}
         noValidate
       >
+        <PageTitle page={t("register.submit")} />
         <h1 className="visually-hidden">{t("app.title")}</h1>
         <div className="brand">
           <span className="cube" aria-hidden="true" />
-          {t("shell.brand")}
+          {t("app.title")}
         </div>
         <div className="field">
           <label htmlFor="register-username">{t("auth.fieldUsername")}</label>

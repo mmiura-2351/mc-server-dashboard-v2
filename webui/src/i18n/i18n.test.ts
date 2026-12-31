@@ -99,7 +99,7 @@ describe("language detection and override", () => {
 
   it("defaults to English without an override or ja browser", () => {
     expect(getLanguage()).toBe("en");
-    expect(t("app.title")).toBe("mc-server-dashboard");
+    expect(t("app.title")).toBe("MC Dashboard");
     expect(t("shell.account")).toBe("Account");
   });
 

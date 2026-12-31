@@ -12,6 +12,7 @@ import { tabLoggedOutAt } from "./auth/loggedOutTab.ts";
 import { useSession } from "./auth/SessionProvider.tsx";
 import { useCurrentUser } from "./auth/useCurrentUser.ts";
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
+import { PageTitle } from "./components/PageTitle.tsx";
 import { ToastProvider } from "./components/Toast.tsx";
 import { getLanguage, subscribeLanguage, t } from "./i18n/index.ts";
 import { lazyRetry } from "./lazyRetry.ts";
@@ -100,6 +101,7 @@ const ServerDetailPage = lazyRetry(() =>
 function SessionLoading() {
   return (
     <div className="auth-wrap" role="status">
+      <PageTitle />
       {t("auth.loading")}
     </div>
   );
@@ -180,6 +182,7 @@ function RequireAdmin() {
   if (data?.is_platform_admin !== true) {
     return (
       <div className="page-head" role="alert">
+        <PageTitle page={t("admin.denied.title")} />
         <h1>{t("admin.denied.title")}</h1>
         <div className="sub">{t("admin.denied.body")}</div>
       </div>
@@ -206,6 +209,7 @@ function Landing() {
   if (communitiesError && communities === undefined) {
     return (
       <div className="auth-wrap" role="alert">
+        <PageTitle />
         <div style={{ textAlign: "center" }}>
           <p>{t("shell.communitiesError")}</p>
           <button
