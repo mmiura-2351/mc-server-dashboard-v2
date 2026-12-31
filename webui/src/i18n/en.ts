@@ -720,13 +720,15 @@ export const en = {
     "This notice clears once a platform administrator clears the hold.",
   // A server whose creation has not finished. Another client can read the flag
   // while the creation is still running, so the banner covers that too. The
-  // lead is also Start's reason (a dashboard card's tooltip), and both
-  // Exports'.
+  // lead and the action are also Start's reason (a dashboard card's tooltip),
+  // and both Exports'.
   "serverDetail.creationIncomplete.title": "Creation did not finish",
   "serverDetail.creationIncomplete.body.lead":
-    "This server's creation or import failed, was interrupted, or is still running, so it cannot be started or exported. If this does not clear shortly, delete the server and create or import it again.",
+    "This server's creation or import failed, was interrupted, or is still running. Until it finishes, the server cannot be started or exported.",
+  "serverDetail.creationIncomplete.body.action":
+    "If this does not clear shortly, delete the server and create or import it again.",
   "serverDetail.creationIncomplete.body.files":
-    "Until it finishes, its files may be incomplete, and each scheduled start of it is recorded as a failure.",
+    "Until then, its files may be incomplete, and each scheduled start of it is recorded as a failure.",
   // The release of a held server without its final snapshot. Its own dialog,
   // never the force-stop one: it names what the release gives up (WEBUI_SPEC.md
   // 2.3).

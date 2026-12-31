@@ -2291,7 +2291,7 @@ describe("ServerDetailPage a server whose creation did not finish (#4068)", () =
     const start = screen.getByRole("button", { name: t("serverDetail.start") });
     expect(start).toBeDisabled();
     expect(start).toHaveAccessibleDescription(
-      t("serverDetail.creationIncomplete.body.lead"),
+      `${t("serverDetail.creationIncomplete.body.lead")} ${t("serverDetail.creationIncomplete.body.action")}`,
     );
   });
 
@@ -2309,7 +2309,7 @@ describe("ServerDetailPage a server whose creation did not finish (#4068)", () =
     renderPage();
 
     await screen.findByText("survival");
-    const body = t("serverDetail.creationIncomplete.body.lead");
+    const body = `${t("serverDetail.creationIncomplete.body.lead")} ${t("serverDetail.creationIncomplete.body.action")}`;
     expect(body).toMatch(/cannot be started or exported/);
     const header = screen.getByRole("button", {
       name: t("serverDetail.export"),

@@ -786,7 +786,8 @@ function Header({
               {t("serverDetail.creationIncomplete.title")}
             </div>
             <div id={creationNoticeId}>
-              {t("serverDetail.creationIncomplete.body.lead")}
+              <div>{t("serverDetail.creationIncomplete.body.lead")}</div>
+              <div>{t("serverDetail.creationIncomplete.body.action")}</div>
             </div>
             <NoticeDetails
               items={[t("serverDetail.creationIncomplete.body.files")]}

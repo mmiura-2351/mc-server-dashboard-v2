@@ -519,9 +519,11 @@ export const ja: Record<TranslationKey, string> = {
     "この表示は、プラットフォーム管理者が保留を解除すると消えます。",
   "serverDetail.creationIncomplete.title": "作成が完了していません",
   "serverDetail.creationIncomplete.body.lead":
-    "このサーバーの作成またはインポートが失敗したか、中断されたか、まだ処理中のため、起動もエクスポートもできません。しばらくしても表示が消えない場合は、サーバーを削除してから、作成またはインポートをやり直してください。",
+    "このサーバーの作成またはインポートが失敗したか、中断されたか、まだ処理中です。完了するまで、サーバーは起動もエクスポートもできません。",
+  "serverDetail.creationIncomplete.body.action":
+    "しばらくしても表示が消えない場合は、サーバーを削除してから、作成またはインポートをやり直してください。",
   "serverDetail.creationIncomplete.body.files":
-    "完了するまではファイルが揃っていない可能性があり、スケジュールによる起動は毎回失敗として記録されます。",
+    "それまではファイルが揃っていない可能性があり、スケジュールによる起動は毎回失敗として記録されます。",
   "serverDetail.release.button": "保存せずに切り離す…",
   "serverDetail.release.dialogTitle":
     "最終スナップショットを取らずにこのサーバーを切り離しますか？",

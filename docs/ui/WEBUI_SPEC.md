@@ -197,17 +197,16 @@ Its confirmation must say the three things the release gives up:
 
 The confirmation is its own dialog, never the force-stop one and never an
 entry of the Stop menu (Section 6.4; #4057): title "Release this server
-without its final save?"; body "The server's host has not saved this
-server's latest world. If you release it now, changes since the last
-snapshot can be lost: they are gone if the server next starts on another
-host. A start on the same host replaces them if its files are edited or
-restored first, or if a change to the server's player groups made since it
-last started is not yet written to its files, because the start writes that
-change first. If that host finds those files damaged, it keeps them instead
-and does not start the server until a platform administrator has recovered
-the world. A copy of the server may still be running on that host, so
-starting it elsewhere could run the same world twice. This cannot be undone.";
-confirm (danger) "Release without saving"; Cancel has the default focus.
+without its final save?"; body the lead "This cannot be undone. The host has
+not saved this server's latest world, so changes since the last snapshot can
+be lost.", then three list items: "If the server next starts on another host,
+those changes are gone. A copy may still be running on the old host, so the
+same world could run twice."; "If it starts on the same host, they are
+replaced when its files were edited or restored first, or when a player-group
+change made since the last start is not yet written to its files."; "If that
+host finds the files damaged, it keeps them and does not start the server
+until a platform administrator has recovered the world."; confirm (danger)
+"Release without saving"; Cancel has the default focus.
 
 **A server whose delete did not finish.** A delete packs the server's working
 set into the `final.tar.gz` it keeps, removes the rest, and then deletes the
@@ -1322,6 +1321,11 @@ MC Dashboard`).
   running server's Create backup stays offered: it takes the snapshot path.
   One rule in `serverState.ts`, `atRestWriteRefusal`, decides it for every
   surface.
+- Each header notice below but the held one opens with its lead: what
+  happened, what it blocks and what to do. What the next start loses stays in
+  view too. The rest, such as why, a rare path, a timing or when the notice
+  clears, is in a "Details" disclosure inside the notice, closed at first: a
+  native disclosure, which the keyboard opens too.
 - A server whose creation has not finished (`creation_incomplete`, Section
   2.3) shows a banner in the header to every reader, titled "Creation did not
   finish" (#4068). The flag is set while a create or import is still writing
@@ -1330,11 +1334,11 @@ MC Dashboard`).
   the server cannot be started or exported until it finishes, that each
   scheduled start of it is recorded as a failure, and, if the banner does not
   clear shortly, to delete the server and create or import it again. Start
-  shows disabled with the banner as its reason (on a dashboard card, as the
-  button's tooltip), since the API refuses it first
+  shows disabled with the banner's lead and what to do as its reason (on a
+  dashboard card, as the button's tooltip), since the API refuses it first
   (`409 creation_incomplete`), whatever the intent and the assignment. Both
-  Exports (the header's and the danger zone's) show disabled with the banner
-  as their reason too, since the API refuses the export the same way (#4069).
+  Exports (the header's and the danger zone's) show disabled with the same
+  reason too, since the API refuses the export the same way (#4069).
   The `{creation_incomplete: false}` status frame that ends the creation, the
   snapshot and every server read keep it current (Section 2.6), so the banner
   and the hold clear as the creation ends.
@@ -1385,8 +1389,9 @@ MC Dashboard`).
   the latest files, and what loses the changes since the last snapshot: a start
   on another Worker, or a start on that same Worker after an edit or restore of
   the files, or while a player-group change made since the server last started
-  is still owed, because the start writes it to the store first and the Worker
-  then hydrates over the files it holds (#4311). It also says that a Worker
+  is still owed (#4311). The start writes that change to the store first and
+  the Worker then hydrates over the files it holds; the notice does not say
+  why. It also says that a Worker
   that finds those files damaged keeps them instead and does not start the
   server until a platform administrator has recovered the world (#3204). It
   does not hold Start. There
@@ -2976,6 +2981,9 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   can end the drain. The dashboard's quick actions show the same messages.
 - Destructive operations (delete server/community/user/backup-restore) use
   typed-confirm dialogs.
+- A confirmation of more than a sentence or two, such as the release without
+  saving, the force stop and the drain, opens with what cannot be undone or
+  what may be lost, then gives its cases as list items. It shows them all.
 
 ### 7.5 i18n & theming
 - All strings through a `t('key')` dictionary; English and Japanese are
