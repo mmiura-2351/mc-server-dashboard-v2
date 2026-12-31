@@ -4480,10 +4480,10 @@ restart when the certificate is renewed. Geyser needs no setting either way.
    Bedrock players join at (e.g. `mc.example.com`). A certificate for
    `*.<base_domain>` alone does not cover it: a wildcard does not match the
    apex, so the certificate must list `<base_domain>` as a name of its own,
-   beside the wildcard if one certificate serves both. Take it from a
-   CA that players' devices trust, such as Let's Encrypt; a self-signed
-   certificate does not verify there. It covers players who join by the name,
-   not by IP address.
+   beside the wildcard if one certificate serves both. Mojang's guide asks
+   for a valid server certificate, and GeyserMC's page on HTTPS for NetherNet
+   recommends Let's Encrypt; which CAs the Bedrock client trusts has not been
+   checked here. It covers players who join by the name, not by IP address.
 2. **Put the files in `MCD_RELAY_TLS_DIR`**, the directory the relay mounts
    read-only at `/etc/mcsd`: the full-chain certificate (certbot's
    `fullchain.pem`, not the leaf alone) and its key. The relay runs as uid

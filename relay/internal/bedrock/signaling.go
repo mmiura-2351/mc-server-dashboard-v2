@@ -321,9 +321,9 @@ const tlsRecordHandshake = 0x16
 // sniffListener hands out each signaling connection once its first byte has
 // arrived: as TLS with tlsConf when the byte starts a TLS handshake, as plain
 // HTTP otherwise. Without tlsConf a TLS handshake is closed unanswered, as
-// Geyser closes one, so a client that tries HTTPS first falls back to HTTP.
-// Each first byte is awaited in a goroutine of its own, for at most
-// signalingTimeout, so a connection that sends nothing holds up no other.
+// Geyser closes one. Each first byte is awaited in a goroutine of its own, for
+// at most signalingTimeout, so a connection that sends nothing holds up no
+// other.
 type sniffListener struct {
 	net.Listener
 	tlsConf *tls.Config
