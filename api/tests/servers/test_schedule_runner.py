@@ -5772,7 +5772,7 @@ async def test_a_servers_own_schedule_waits_for_its_held_run_and_is_not_stale() 
     assert _rows(env, command) == []
 
     # The backup ends seven minutes in, past the late-run grace of the command, and
-    # five more of its occurrences have passed: it runs once, late.
+    # more of its occurrences have passed meanwhile: it runs once, late.
     ended = _NOW + dt.timedelta(minutes=7)
     assert ended - due > LATE_RUN_GRACE
     clock.set(ended)
