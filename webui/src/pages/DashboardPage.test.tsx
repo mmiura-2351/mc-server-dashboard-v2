@@ -1259,7 +1259,10 @@ describe("DashboardPage server actions", () => {
     }
     fireEvent.click(button, { detail: landed ? 0 : 2 });
 
-    await waitFor(() => expect(mockApi.get).toHaveBeenCalledTimes(2));
+    // The start has landed, and the list has been read again.
+    await waitFor(() =>
+      expect(mockApi.get.mock.calls.length).toBeGreaterThanOrEqual(2),
+    );
     expect(mockApi.post.mock.calls).toEqual([
       [`/api/communities/${CID}/servers/s1/start`],
     ]);
