@@ -334,9 +334,9 @@ type sniffListener struct {
 	stop    sync.Once
 
 	mu sync.Mutex
-	// waiting holds the connections whose first byte has not arrived, so
-	// Close can close them; nil once closed.
-	waiting map[net.Conn]struct{}
+	// open holds every accepted connection until it closes; nil once the
+	// listener is closed.
+	open map[*sniffedConn]struct{}
 }
 
 type acceptResult struct {
@@ -350,7 +350,7 @@ func newSniffListener(inner net.Listener, tlsConf *tls.Config) *sniffListener {
 		tlsConf:  tlsConf,
 		results:  make(chan acceptResult),
 		done:     make(chan struct{}),
-		waiting:  make(map[net.Conn]struct{}),
+		open:     make(map[*sniffedConn]struct{}),
 	}
 }
 
@@ -366,38 +366,42 @@ func (l *sniffListener) Accept() (net.Conn, error) {
 	}
 }
 
-// Close closes the inner listener and every connection still waiting for its
-// first byte.
+// Close closes the inner listener and every connection it accepted, the
+// ones still waiting for their first byte included. It closes each TCP
+// connection itself, under any TLS, so a TLS close_notify, which can wait 5 s
+// for a peer that reads nothing, never holds up the close of a tunnel.
 func (l *sniffListener) Close() error {
 	err := l.Listener.Close()
 	l.stop.Do(func() {
 		close(l.done)
 		l.mu.Lock()
-		defer l.mu.Unlock()
-		for c := range l.waiting {
-			_ = c.Close()
+		open := l.open
+		l.open = nil
+		l.mu.Unlock()
+		for c := range open {
+			_ = c.Conn.Close()
 		}
-		l.waiting = nil
 	})
 	return err
 }
 
 func (l *sniffListener) acceptLoop() {
 	for {
-		c, err := l.Listener.Accept()
+		raw, err := l.Listener.Accept()
 		if err != nil {
 			if !l.deliver(acceptResult{err: err}) {
 				return
 			}
 			continue
 		}
+		c := &sniffedConn{Conn: raw, l: l}
 		l.mu.Lock()
-		if l.waiting == nil {
+		if l.open == nil {
 			l.mu.Unlock()
-			_ = c.Close()
+			_ = raw.Close()
 			return
 		}
-		l.waiting[c] = struct{}{}
+		l.open[c] = struct{}{}
 		l.mu.Unlock()
 		go l.sniff(c)
 	}
@@ -413,26 +417,19 @@ func (l *sniffListener) deliver(r acceptResult) bool {
 	}
 }
 
-func (l *sniffListener) sniff(c net.Conn) {
+func (l *sniffListener) sniff(c *sniffedConn) {
 	var first [1]byte
 	_ = c.SetReadDeadline(time.Now().Add(signalingTimeout))
-	_, err := io.ReadFull(c, first[:])
+	_, err := io.ReadFull(c.Conn, first[:])
 	_ = c.SetReadDeadline(time.Time{})
-
-	l.mu.Lock()
-	closed := l.waiting == nil
-	delete(l.waiting, c)
-	l.mu.Unlock()
-	if closed {
-		return // Close has closed c.
-	}
 	if err != nil || (first[0] == tlsRecordHandshake && l.tlsConf == nil) {
 		_ = c.Close()
 		return
 	}
-	var conn net.Conn = &sniffedConn{Conn: c, r: io.MultiReader(bytes.NewReader(first[:]), c)}
+	c.r = io.MultiReader(bytes.NewReader(first[:]), c.Conn)
+	var conn net.Conn = c
 	if first[0] == tlsRecordHandshake {
-		conn = tls.Server(conn, l.tlsConf)
+		conn = tls.Server(c, l.tlsConf)
 	}
 	if !l.deliver(acceptResult{conn: conn}) {
 		_ = c.Close()
@@ -443,9 +440,17 @@ func (l *sniffListener) sniff(c net.Conn) {
 type sniffedConn struct {
 	net.Conn
 	r io.Reader
+	l *sniffListener
 }
 
 func (c *sniffedConn) Read(p []byte) (int, error) { return c.r.Read(p) }
+
+func (c *sniffedConn) Close() error {
+	c.l.mu.Lock()
+	delete(c.l.open, c)
+	c.l.mu.Unlock()
+	return c.Conn.Close()
+}
 
 // capListener admits a signaling connection only within the per-address caps
 // of its tunnel, and closes one over them before reading a byte.
