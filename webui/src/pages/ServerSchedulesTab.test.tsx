@@ -452,6 +452,56 @@ describe("ServerSchedulesTab create/edit dialog", () => {
     expect(JSON.parse(createCalls()[0][1].body).only_when_running).toBeNull();
   });
 
+  it("leaves the create dialog opened next, and its name, as they were at a cancelled create's answer", async () => {
+    routeGet({ schedules: [] });
+    routePost();
+    const preview = mockApi.post.getMockImplementation() as (
+      path: string,
+    ) => Promise<unknown>;
+    let answer = () => {};
+    mockApi.post.mockImplementation((path: string) =>
+      path.includes("/preview")
+        ? preview(path)
+        : new Promise((resolve) => {
+            answer = () => resolve(schedule({ name: "first" }));
+          }),
+    );
+    renderTab(canFor(ALL_CODES));
+    const open = async () =>
+      fireEvent.click(
+        await screen.findByRole("button", { name: t("schedules.create") }),
+      );
+    const name = () => screen.getByLabelText(t("schedules.dialog.nameLabel"));
+    const listReads = () =>
+      mockApi.get.mock.calls.filter(([path]) =>
+        String(path).endsWith("/schedules"),
+      ).length;
+    await open();
+    fireEvent.change(name(), { target: { value: "first" } });
+    fireEvent.change(screen.getByLabelText(t("schedules.dialog.actionLabel")), {
+      target: { value: "start" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("schedules.dialog.create") }),
+    );
+    await waitFor(() =>
+      expect(
+        mockApi.post.mock.calls.some(
+          ([path]) => !String(path).includes("/preview"),
+        ),
+      ).toBe(true),
+    );
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    await open();
+    fireEvent.change(name(), { target: { value: "second" } });
+    const reads = listReads();
+
+    await act(async () => answer());
+    expect(await screen.findByText(t("schedules.created"))).toBeInTheDocument();
+    await waitFor(() => expect(listReads()).toBeGreaterThan(reads));
+    expect(name()).toHaveValue("second");
+  });
+
   it("edits a backup schedule's only-while-running option from its stored value", async () => {
     routeGet({ schedules: [schedule({ only_when_running: false })] });
     routePost();

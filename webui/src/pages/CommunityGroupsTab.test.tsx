@@ -134,6 +134,12 @@ async function openAddPlayerForm() {
 
 const JEB_UUID = "853c80ef-3c37-49fd-aa49-938b674adae6";
 
+function groupReads() {
+  return mockApi.get.mock.calls.filter(
+    ([path]) => path === `/api/communities/${CID}/groups`,
+  ).length;
+}
+
 describe("CommunityGroupsTab", () => {
   beforeEach(() => {
     setAccessToken("tok-1");
@@ -263,6 +269,119 @@ describe("CommunityGroupsTab", () => {
         `/api/communities/${CID}/groups/g1`,
       );
     });
+  });
+
+  it("leaves the create dialog opened next, and its name, as they were at a cancelled create's answer", async () => {
+    routeGet({ groups: [] });
+    let answer = () => {};
+    mockApi.post.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = () => resolve(group({ name: "Mods" }));
+      }),
+    );
+    renderPage();
+    await openGroupsTab();
+    const open = async () =>
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: t("communitySettings.groups.create"),
+        }),
+      );
+    const name = () =>
+      screen.getByLabelText(t("communitySettings.groups.nameLabel"));
+    await open();
+    fireEvent.change(name(), { target: { value: "Mods" } });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("communitySettings.groups.createSubmit"),
+      }),
+    );
+    await waitFor(() => expect(mockApi.post).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    await open();
+    fireEvent.change(name(), { target: { value: "Builders" } });
+    const reads = groupReads();
+
+    await act(async () => answer());
+    expect(
+      await screen.findByText(t("communitySettings.groups.created")),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(groupReads()).toBeGreaterThan(reads));
+    expect(name()).toHaveValue("Builders");
+  });
+
+  it("leaves the rename dialog opened next, and its name, as they were at a cancelled rename's answer", async () => {
+    routeGet({
+      groups: [group({ name: "Admins" }), group({ id: "g2", name: "Guests" })],
+    });
+    let answer = () => {};
+    mockApi.patch.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = () => resolve(group({ name: "Owners" }));
+      }),
+    );
+    renderPage();
+    await openGroupsTab();
+    const renames = await screen.findAllByRole("button", {
+      name: t("communitySettings.groups.rename"),
+    });
+    const name = () =>
+      screen.getByLabelText(t("communitySettings.groups.nameLabel"));
+    fireEvent.click(renames[0]);
+    fireEvent.change(name(), { target: { value: "Owners" } });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("communitySettings.groups.renameSubmit"),
+      }),
+    );
+    await waitFor(() => expect(mockApi.patch).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    fireEvent.click(renames[1]);
+    fireEvent.change(name(), { target: { value: "Visitors" } });
+    const reads = groupReads();
+
+    await act(async () => answer());
+    expect(
+      await screen.findByText(t("communitySettings.groups.renamed")),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(groupReads()).toBeGreaterThan(reads));
+    expect(name()).toHaveValue("Visitors");
+  });
+
+  it("leaves the delete dialog opened next as it was at a cancelled delete's answer", async () => {
+    routeGet({
+      groups: [group({ name: "Admins" }), group({ id: "g2", name: "Guests" })],
+    });
+    let answer = () => {};
+    mockApi.delete.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = () => resolve(undefined);
+      }),
+    );
+    renderPage();
+    await openGroupsTab();
+    const deletes = await screen.findAllByRole("button", {
+      name: t("communitySettings.groups.delete"),
+    });
+    fireEvent.click(deletes[0]);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("communitySettings.groups.deleteConfirm"),
+      }),
+    );
+    await waitFor(() => expect(mockApi.delete).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    fireEvent.click(deletes[1]);
+    const reads = groupReads();
+
+    await act(async () => answer());
+    expect(
+      await screen.findByText(t("communitySettings.groups.deleted")),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(groupReads()).toBeGreaterThan(reads));
+    expect(
+      screen.getByText(t("communitySettings.groups.deleteDialogBody")),
+    ).toBeInTheDocument();
   });
 
   it("adds a player with a POST carrying {uuid, username}", async () => {

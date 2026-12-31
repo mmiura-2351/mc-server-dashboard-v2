@@ -432,6 +432,55 @@ describe("ServerResourcePackSection — assign flow", () => {
     );
   });
 
+  it("leaves the assign dialog opened next, and its prompt, as they were at a cancelled assign's answer", async () => {
+    routeGet({ assignment: null });
+    let answer = () => {};
+    mockApi.post.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = () => resolve(ASSIGNMENT);
+      }),
+    );
+    await openSettings();
+    const open = async () =>
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: t("serverDetail.resourcePack.assign"),
+        }),
+      );
+    // The text input inside the dialog, not one of the settings form's.
+    const prompt = () =>
+      screen
+        .getByRole("dialog")
+        .querySelector('input[type="text"]') as HTMLInputElement;
+    const assignmentReads = () =>
+      mockApi.get.mock.calls.filter(([path]) =>
+        String(path).endsWith("/resource-pack"),
+      ).length;
+    await open();
+    fireEvent.change(await screen.findByRole("combobox"), {
+      target: { value: PACK.id },
+    });
+    fireEvent.change(prompt(), { target: { value: "First" } });
+    fireEvent.click(dialogSubmit());
+    await waitFor(() => expect(mockApi.post).toHaveBeenCalled());
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: t("common.cancel"),
+      }),
+    );
+    await open();
+    await screen.findByRole("combobox");
+    fireEvent.change(prompt(), { target: { value: "Second" } });
+    const reads = assignmentReads();
+
+    await act(async () => answer());
+    expect(
+      await screen.findByText(t("serverDetail.resourcePack.assigned")),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(assignmentReads()).toBeGreaterThan(reads));
+    expect(prompt()).toHaveValue("Second");
+  });
+
   it("shows the empty message when no packs are available", async () => {
     routeGet({ assignment: null, packs: [] });
     await openSettings();
