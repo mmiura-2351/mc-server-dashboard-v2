@@ -1231,7 +1231,7 @@ const networkReadTimeout = 10 * time.Second
 // the Geyser options the Bedrock tunnel needs (docs/app/BEDROCK.md Section 2).
 // Geyser reads a GEYSER_* variable over its config file, and a server without
 // Geyser reads none. With no servers network it is empty: the driver publishes no
-// Bedrock port then, so no tunnel reaches Geyser.
+// Bedrock port then.
 //
 // The trusted proxy is the Worker's own address on the servers network, not the
 // network's subnet: every container there runs third-party code, and could

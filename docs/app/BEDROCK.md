@@ -66,6 +66,30 @@ pinning, no bundling:
   supported fallback. Geyser auto-detects an installed Floodgate at runtime
   (`auth-type: FLOODGATE`) — no manual configuration is needed on either plugin.
 
+The Worker owns five of Geyser's options. It sets them as environment variables
+on every server container it attaches to the servers network
+(`driver.container.network`, `CONFIGURATION.md` Section 6.3, which the shipped
+Compose file sets). Geyser 2.13.0-b1360 or later, the build they were run with,
+reads them over its config file, so the server's own Geyser config cannot
+change them:
+
+| Variable | Value | Why |
+|---|---|---|
+| `GEYSER_BEDROCK_TRANSPORT` | `nethernet` | Geyser's default. It overrides a leftover `both` or `raknet`: the tunnel carries one UDP port, and `both` needs two. |
+| `GEYSER_BEDROCK_WEBRTC_PORT` | `0` | Geyser's default: WebRTC on the Bedrock port, the one the tunnel carries. |
+| `GEYSER_BEDROCK_SIGNALING_STUN_DISCOVERY` | `false` | The relay replaces every address in Geyser's join answer with its own, so Geyser need not ask public STUN servers for one at every start. |
+| `GEYSER_ADVANCED_BEDROCK_SIGNALING_TRUSTED_PROXIES` | the Worker's address on the servers network | Geyser reads the player's address from the `X-Forwarded-For` header the relay sets, and does not apply its per-address connection limit to the Worker. |
+| `GEYSER_ADVANCED_BEDROCK_PREFER_SIGNALING_PROXY_ADDRESS` | `true` | Geyser uses that address for the player's session too, and not the Worker's. |
+
+The Worker reads its address at each container create: its own interface
+address inside the subnets Docker lists for the servers network. It names that
+address and not the subnet, because every container on the network runs
+third-party code and could otherwise forge a player's address to another
+server's Geyser. If the address cannot be read, the Worker logs a warning and
+leaves out the last two options: joins still work, and Geyser takes the
+Worker's address for every Bedrock player. A Worker with no servers network
+sets none of the five.
+
 The deployment-wide Bedrock gate (`relay.enabled` AND `relay.bedrock_enabled`,
 `GET /api/meta` `bedrock_enabled`) must also be on, or Geyser detection
 allocates nothing (`CONFIGURATION.md` Section 5.13). See
@@ -94,13 +118,15 @@ next to the Java `join_hostname` badge (see `../ui/WEBUI_SPEC.md`).
 
 ## 4. Known limitations
 
-- **The server does not see the real client IP.** Geyser and the server see
-  the Worker's forwarder address, not the Bedrock player's real IP — per-client
-  IP bans/rate-limits/logs are not accurate for Bedrock players. Real-IP
-  passthrough (PROXY protocol v2, minding its interaction with RakNet's
-  connection cookie) is not provided. The relay's own UDP ingress rate-limiting
-  (`BEDROCK_TUNNEL.md` Section 8) does see the true client address — only the
-  *server's* view is affected.
+- **Only a NetherNet player's own address reaches Geyser.** The relay sets
+  `X-Forwarded-For` on each NetherNet join request, and Geyser 2.13.0-b1360 or
+  later takes the player's address from it, because the Worker names itself
+  Geyser's trusted proxy (Section 2). A player who joins over RakNet still shows
+  as the Worker's forwarder address, to Geyser and the server, so per-client IP
+  bans/rate-limits/logs are not accurate for them: passthrough for RakNet (PROXY
+  protocol v2, minding its interaction with RakNet's connection cookie) is not
+  provided. The relay's own ingress rate-limiting (`BEDROCK_TUNNEL.md`
+  Section 8) sees the true client address either way.
 - **Floodgate's auth model does not cover Bedrock players in moderation
   tooling keyed on Java identity.** Bedrock players join without a Java
   account (a Floodgate-prefixed username and a Floodgate UUID). Any
