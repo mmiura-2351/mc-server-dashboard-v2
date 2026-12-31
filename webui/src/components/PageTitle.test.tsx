@@ -281,7 +281,7 @@ it("follows a language switch without a reload", async () => {
   );
 });
 
-// The page a navigation leaves, and the title it shows first.
+// Navigates to `to`, as a link on the page would.
 function GoTo({ to }: { to: string }) {
   const navigate = useNavigate();
   return (
@@ -297,6 +297,7 @@ it.each<{
   title: string;
   session?: "held";
   admin?: false;
+  // The page shown before the navigation to `path`, and its title.
   from?: [string, string];
 }>([
   {

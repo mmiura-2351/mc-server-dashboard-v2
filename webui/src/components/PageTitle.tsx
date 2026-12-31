@@ -3,9 +3,9 @@ import { useActiveCommunity } from "../permissions/ActiveCommunityProvider.tsx";
 
 /**
  * The browser tab's title, `<page>[ · <tab>][ · <community>] — <app>`
- * (WEBUI_SPEC.md Section 5). A part left out is not shown, so the shortest
- * title is the app name. React places the `<title>` in the document's head;
- * every state of every page renders exactly one.
+ * (WEBUI_SPEC.md Section 5). A part not given is left out, so the shortest
+ * title is the app name. React moves the `<title>` into the document's head:
+ * render one at a time, as the browser shows only the first.
  */
 export function PageTitle({
   page,
