@@ -1076,7 +1076,7 @@ bar, like an org switcher). Admin pages appear only for platform admins.
    ([`DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 11 lists what it leaves
    behind). The tab explains the source chosen in one lead under the source
    choice and a list of at most three facts under the lead; every other fact
-   sits in a hint under the field it concerns, and none is said twice (#5966).
+   sits in a hint under the field it concerns (#5966).
    For an export the lead says to upload a ZIP exported from another instance
    and that its files, settings, backup retention and EULA acceptance carry
    over. The list says that its schedules come over turned off, to be turned
@@ -1100,10 +1100,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
    files (Forge, Fabric, Paper or vanilla) and the version from the world's
    `level.dat`, and to choose there when either is not detected or should be
    another. The file picker's hint names the limits: 8 GiB of files, 10,000
-   entries, folders included, and 512 MiB a jar in `mods/` or `plugins/`. No
-   text the tab shows before an import is sent is over 200 characters in
-   English or 120 in Japanese, and no message it answers one with is over 240
-   or 140 (#5966). A 422 `descriptor_present` says to choose "An export from this
+   entries, folders included, and 512 MiB a jar in `mods/` or `plugins/`. The
+   tab's own texts stay within 200 characters in English and 120 in Japanese
+   before an import is sent, and its own messages within 240 and 140 after
+   (#5966). A 422 `descriptor_present` says to choose "An export from this
    system", a 422 `missing_server_type` that the type could not be detected and
    to choose "A server folder or world from elsewhere" and pick it, a 422
    `missing_mc_version` that the version could not be detected from the
