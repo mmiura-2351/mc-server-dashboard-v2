@@ -474,9 +474,12 @@ derivation above and this section.
 
 ## 11. Out of scope / future work
 
-- **Real-client-IP passthrough** -- not provided. Geyser and the server see
-  the Worker's forwarder IP, so per-client IP moderation on the server side
-  does not work for Bedrock players (`BEDROCK.md` Section 4). The relay's own
+- **Real-client-IP passthrough for RakNet** -- not provided. A NetherNet
+  player's own address does reach Geyser: the relay sets `X-Forwarded-For` on
+  each join request, and the Worker names its own address as Geyser's trusted
+  proxy, which Geyser 2.13.0-b1360 or later reads (`BEDROCK.md` Sections 2 and
+  4). A RakNet player still shows as the Worker's forwarder IP, so per-client
+  IP moderation on the server side does not work for them. The relay's own
   ingress caps (Section 8) do see the true client address.
 - **Volumetric DDoS protection** -- not provided; the ingress caps are hygiene
   only, matching the Java listeners' posture (RELAY.md Section 11).

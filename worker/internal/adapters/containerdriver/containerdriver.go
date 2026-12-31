@@ -44,6 +44,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -272,6 +273,10 @@ type Driver struct {
 	runAsUID int
 	runAsGID int
 	chownAt  func(dirFd int, name string, uid, gid int) error
+	// interfaceAddrs lists the Worker's own interface addresses
+	// (net.InterfaceAddrs; a test seam), which geyserEnv matches against the
+	// servers network's subnets.
+	interfaceAddrs func() ([]net.Addr, error)
 	// logConfig is the bounded json-file log every container gets.
 	logConfig *LogConfig
 	// conflictPoll and conflictDeadline bound the wait-for-name-free loop.
@@ -387,6 +392,7 @@ func New(docker dockerAPI, images *ImageSelector, openControl controlFunc, opts 
 		runAsUID:                   runAsUID,
 		runAsGID:                   runAsGID,
 		chownAt:                    chownAtNoFollow,
+		interfaceAddrs:             net.InterfaceAddrs,
 		logConfig:                  &LogConfig{Type: "json-file", Config: map[string]string{"max-size": logMaxSize, "max-file": strconv.Itoa(logMaxFile)}},
 		conflictPoll:               conflictPoll,
 		conflictDeadline:           conflictDeadline,
@@ -1168,7 +1174,8 @@ const (
 // run-as user with no capabilities and no-new-privileges, under a task limit on a
 // read-only root filesystem with a tmpfs /tmp, and first hands the
 // bind-mounted working set to that user, so the server can write its world, logs
-// and config. It then creates through createContainer.
+// and config. It gives the container Geyser's tunnel settings (geyserEnv), then
+// creates through createContainer.
 //
 // The hand-over runs before EVERY create rather than once at hydrate because the
 // working set gains Worker-owned entries in between: a hydrate or restore writes
@@ -1212,7 +1219,77 @@ func (d *Driver) createServerContainer(ctx context.Context, spec execution.Insta
 	create.ReadonlyRootfs = true
 	create.Tmpfs = containerTmpfs
 	create.LogConfig = d.logConfig
+	create.Env = d.geyserEnv(ctx, spec.ServerID)
 	return d.createContainer(ctx, create)
+}
+
+// networkReadTimeout bounds geyserEnv's read of the servers network's subnets,
+// at the scale of the create that follows it.
+const networkReadTimeout = 10 * time.Second
+
+// geyserEnv is the environment of a server container on the servers network:
+// the Geyser options the Bedrock tunnel needs (docs/app/BEDROCK.md Section 2).
+// Geyser reads a GEYSER_* variable over its config file, and a server without
+// Geyser reads none. With no servers network it is empty: the driver publishes no
+// Bedrock port then. The transport is left as the server's Geyser config sets
+// it, so a server set to `both` keeps answering RakNet.
+//
+// The trusted proxy is the Worker's own address on the servers network, not the
+// network's subnet: every container there runs third-party code, and could
+// otherwise forge a player's address to another server's Geyser. When the
+// address cannot be read, the two proxy options are left out and the create goes
+// on: Geyser then takes the Worker's address for every Bedrock player, and joins
+// still work.
+func (d *Driver) geyserEnv(ctx context.Context, serverID string) []string {
+	if d.network == "" {
+		return nil
+	}
+	env := []string{
+		"GEYSER_BEDROCK_WEBRTC_PORT=0",
+		"GEYSER_BEDROCK_SIGNALING_STUN_DISCOVERY=false",
+	}
+	addrs, err := d.addressesOnNetwork(ctx)
+	if err != nil {
+		d.logger.Warn("Geyser's trusted proxy is not set: Geyser takes the Worker's address for Bedrock players",
+			"server_id", serverID, "network", d.network, "err", err)
+		return env
+	}
+	return append(env,
+		"GEYSER_ADVANCED_BEDROCK_SIGNALING_TRUSTED_PROXIES="+strings.Join(addrs, ","),
+		"GEYSER_ADVANCED_BEDROCK_PREFER_SIGNALING_PROXY_ADDRESS=true")
+}
+
+// addressesOnNetwork returns the Worker's own addresses on the servers network:
+// those of its interface addresses that lie in the subnets Docker lists for the
+// network. A Worker on the host finds the network's bridge gateway there.
+func (d *Driver) addressesOnNetwork(ctx context.Context) ([]string, error) {
+	readCtx, cancel := context.WithTimeout(ctx, networkReadTimeout)
+	defer cancel()
+	subnets, err := d.docker.NetworkSubnets(readCtx, d.network)
+	if err != nil {
+		return nil, fmt.Errorf("read the subnets of the network: %w", err)
+	}
+	local, err := d.interfaceAddrs()
+	if err != nil {
+		return nil, fmt.Errorf("list the Worker's interface addresses: %w", err)
+	}
+	var addrs []string
+	for _, subnet := range subnets {
+		for _, a := range local {
+			ipNet, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip, ok := netip.AddrFromSlice(ipNet.IP)
+			if ok && subnet.Contains(ip.Unmap()) {
+				addrs = append(addrs, ip.Unmap().String())
+			}
+		}
+	}
+	if len(addrs) == 0 {
+		return nil, fmt.Errorf("no interface address of the Worker is in the network's subnets %v", subnets)
+	}
+	return addrs, nil
 }
 
 // classifyStartError wraps a create/start failure with a sanitized execution

@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -185,6 +186,8 @@ type fakeDocker struct {
 	// stats is returned by Stats; statsErr forces a Stats error.
 	stats    ContainerStats
 	statsErr error
+	// subnets is what NetworkSubnets returns for any network.
+	subnets []netip.Prefix
 }
 
 // inspectStep is one scripted Inspect result for the wait-for-name-free loop.
@@ -223,6 +226,12 @@ func (f *fakeDocker) Stats(_ context.Context, _ string) (ContainerStats, error) 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.stats, f.statsErr
+}
+
+func (f *fakeDocker) NetworkSubnets(context.Context, string) ([]netip.Prefix, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.subnets, nil
 }
 
 func (f *fakeDocker) Create(ctx context.Context, spec CreateSpec) (string, error) {

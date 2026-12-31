@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -88,6 +90,8 @@ type forgeFakeDocker struct {
 	// container has exited, just before the stream ends, as the daemon does with
 	// the last lines it flushes.
 	logTrails map[string]string
+	// subnets is what NetworkSubnets returns for any network.
+	subnets []netip.Prefix
 }
 
 // logStall is where a stalled log follow blocks.
@@ -127,6 +131,12 @@ func (f *forgeFakeDocker) Create(_ context.Context, spec CreateSpec) (string, er
 }
 
 func (f *forgeFakeDocker) ImagePull(_ context.Context, _ string) error { return nil }
+
+func (f *forgeFakeDocker) NetworkSubnets(context.Context, string) ([]netip.Prefix, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.subnets, nil
+}
 
 func (f *forgeFakeDocker) Start(ctx context.Context, id string) error {
 	f.mu.Lock()
@@ -1026,6 +1036,8 @@ func TestForgeInstallRetrySucceeds(t *testing.T) {
 
 // The Forge install container, first attempt and retry, joins the configured
 // servers network, as the launch container does, rather than the default bridge.
+// Each of the three carries Geyser's tunnel settings, and leaves the transport as
+// the server's Geyser config sets it.
 func TestForgeInstallContainersJoinTheServersNetwork(t *testing.T) {
 	prev := installRetryBackoff
 	installRetryBackoff = []time.Duration{time.Millisecond, time.Millisecond}
@@ -1033,6 +1045,7 @@ func TestForgeInstallContainersJoinTheServersNetwork(t *testing.T) {
 
 	dir := t.TempDir()
 	docker := newForgeFakeDocker()
+	docker.subnets = []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")}
 	installID := "mcsd-s1-install"
 	docker.waitGates[installID] = make(chan waitResult, 2)
 	docker.waitGates[installID] <- waitResult{code: 1}
@@ -1053,6 +1066,15 @@ func TestForgeInstallContainersJoinTheServersNetwork(t *testing.T) {
 		ConflictDeadline:     100 * time.Millisecond,
 		Network:              "mcsd-servers",
 	})
+	d.interfaceAddrs = func() ([]net.Addr, error) {
+		return []net.Addr{&net.IPNet{IP: net.ParseIP("198.51.100.3"), Mask: net.CIDRMask(24, 32)}}, nil
+	}
+	wantEnv := []string{
+		"GEYSER_BEDROCK_WEBRTC_PORT=0",
+		"GEYSER_BEDROCK_SIGNALING_STUN_DISCOVERY=false",
+		"GEYSER_ADVANCED_BEDROCK_SIGNALING_TRUSTED_PROXIES=198.51.100.3",
+		"GEYSER_ADVANCED_BEDROCK_PREFER_SIGNALING_PROXY_ADDRESS=true",
+	}
 
 	inst, err := d.Start(context.Background(), forgeSpec(dir))
 	if err != nil {
@@ -1069,6 +1091,12 @@ func TestForgeInstallContainersJoinTheServersNetwork(t *testing.T) {
 	for _, s := range specs {
 		if s.Network != "mcsd-servers" {
 			t.Errorf("%s: Network = %q, want mcsd-servers", s.Name, s.Network)
+		}
+		if !slices.Equal(s.Env, wantEnv) {
+			t.Errorf("%s: Env = %q, want %q", s.Name, s.Env, wantEnv)
+		}
+		if slices.ContainsFunc(s.Env, func(e string) bool { return strings.HasPrefix(e, "GEYSER_BEDROCK_TRANSPORT=") }) {
+			t.Errorf("%s: Env sets GEYSER_BEDROCK_TRANSPORT, want the server's own transport left alone", s.Name)
 		}
 	}
 

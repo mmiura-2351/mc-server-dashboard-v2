@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -277,6 +278,54 @@ func TestEngineClientCreateEncodesNetwork(t *testing.T) {
 	}
 	if _, ok := body.NetworkingConfig.EndpointsConfig["mcsd-servers"]; !ok {
 		t.Fatalf("EndpointsConfig = %v, want an mcsd-servers endpoint", body.NetworkingConfig.EndpointsConfig)
+	}
+}
+
+// Geyser trusts the Worker's own address on the servers network for the player's
+// address: the one of the Worker's addresses that lies in the subnet the daemon
+// lists for that network, and not the subnet, which every server container on
+// it shares. The create request carries it as a top-level Env entry.
+func TestServerContainerTrustsTheWorkersOwnAddressOnTheServersNetwork(t *testing.T) {
+	d := startFakeDaemon(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1.43/containers/json":
+			_ = json.NewEncoder(w).Encode([]any{})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1.43/networks/mcsd-servers":
+			_, _ = io.WriteString(w, `{"Name":"mcsd-servers","IPAM":{"Driver":"default","Config":[{"Subnet":"198.51.100.0/24","Gateway":"198.51.100.1"}]}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/v1.43/containers/create":
+			_ = json.NewEncoder(w).Encode(map[string]string{"Id": "abc123"})
+		default:
+			http.Error(w, "unexpected request", http.StatusInternalServerError)
+		}
+	})
+	driver := New(d.client(t), images(), nil, Options{WorkerID: "w1", Network: "mcsd-servers", RunAsUID: testRunAsUID, RunAsGID: testRunAsGID})
+	driver.chownAt = (&chownRecorder{}).chownAt
+	driver.interfaceAddrs = func() ([]net.Addr, error) {
+		return []net.Addr{
+			&net.IPNet{IP: net.ParseIP("127.0.0.1"), Mask: net.CIDRMask(8, 32)},
+			&net.IPNet{IP: net.ParseIP("192.0.2.5"), Mask: net.CIDRMask(24, 32)},
+			&net.IPNet{IP: net.ParseIP("198.51.100.3"), Mask: net.CIDRMask(24, 32)},
+		}, nil
+	}
+
+	if _, err := driver.createServerContainer(context.Background(), specIn(t.TempDir()),
+		CreateSpec{Name: "mcsd-s1", Image: "img", Network: "mcsd-servers"}); err != nil {
+		t.Fatalf("createServerContainer: %v", err)
+	}
+
+	var body struct {
+		Env []string `json:"Env"`
+	}
+	create := d.requests[len(d.requests)-1]
+	if create.path != "/v1.43/containers/create" {
+		t.Fatalf("last request = %s %s, want the create", create.method, create.path)
+	}
+	if err := json.Unmarshal([]byte(create.body), &body); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	const want = "GEYSER_ADVANCED_BEDROCK_SIGNALING_TRUSTED_PROXIES=198.51.100.3"
+	if !slices.Contains(body.Env, want) {
+		t.Fatalf("create Env = %q, want it to hold %s", body.Env, want)
 	}
 }
 
