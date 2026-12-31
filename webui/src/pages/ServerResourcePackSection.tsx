@@ -226,7 +226,6 @@ export function ServerResourcePackSection({
           initialPrompt={assignment?.resource_pack_prompt ?? undefined}
           supportsRequirePrompt={supportsRequirePrompt}
           onSuccess={() => {
-            setAssignOpen(false);
             showToast(t("serverDetail.resourcePack.assigned"), "success");
             refresh();
           }}
@@ -416,6 +415,7 @@ function AssignDialog({
   initialRequire?: boolean;
   initialPrompt?: string;
   supportsRequirePrompt: boolean;
+  /** The pack was assigned, whether or not this dialog is still open. */
   onSuccess: () => void;
   onClose: () => void;
 }) {
@@ -452,7 +452,6 @@ function AssignDialog({
     onSuccess,
     onError: (error) => {
       if (onForbidden(error)) {
-        onClose();
         return;
       }
       if (error instanceof ApiError && error.reason === "seed_failed") {
@@ -492,7 +491,18 @@ function AssignDialog({
             type="button"
             className="btn primary"
             disabled={!selectable || assign.isPending}
-            onClick={() => assign.mutate()}
+            // The callbacks of a `mutate` call do not run once this dialog has
+            // closed, so an answer leaves the one opened since alone.
+            onClick={() =>
+              assign.mutate(undefined, {
+                onSuccess: onClose,
+                onError: (error) => {
+                  if (error instanceof ApiError && error.status === 403) {
+                    onClose();
+                  }
+                },
+              })
+            }
           >
             {t("serverDetail.resourcePack.assignDialog.submit")}
           </button>
