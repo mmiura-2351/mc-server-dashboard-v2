@@ -221,8 +221,9 @@ func (s *signaling) rewriteAnswer(resp *http.Response, addrs []netip.Addr) error
 // writes one server-reflexive candidate per address on port where the first
 // removed line stood (before a=end-of-candidates, or at the end, if the answer
 // had no candidate). Every other byte is kept, line ends included, and no
-// empty line is added: libwebrtc rejects a description that ends in one. The
-// line is the one Geyser writes itself when it is configured with a relay.
+// empty line is added: CloudburstMC/Network notes that libwebrtc rejects a
+// description that ends in one. The line is the one Geyser writes itself when
+// it is configured with a relay.
 func replaceCandidates(sdp []byte, addrs []netip.Addr, port int) []byte {
 	var lines bytes.Buffer
 	for i, a := range addrs {
