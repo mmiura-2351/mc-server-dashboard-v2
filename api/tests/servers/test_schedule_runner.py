@@ -275,9 +275,9 @@ def _env(
         backup_retry_delay=backup_retry_delay,
         warning_grace=warning_grace,
         # Fires after any successful backup action, isolated so its failure never
-        # fails the run.
+        # fails the run. Its own unit of work over the same rows, as in the app.
         prune_backups=PruneScheduledBackups(
-            uow=uow,
+            uow=FakeUnitOfWork(servers=uow.servers, backups=uow.backups),
             backup_store=store,
             audit=audit,
         ),
@@ -5681,17 +5681,41 @@ class _FailsOnceThenHangs(_HangingArchiveStore):
         )
 
 
-@pytest.mark.parametrize("held", ["occurrence", "retry"])
+@dataclass(frozen=True)
+class _HangingPrune(PruneScheduledBackups):
+    """Waits for ``release`` once called, as a prune whose store stalls."""
+
+    entered: asyncio.Event = field(default_factory=asyncio.Event)
+    release: asyncio.Event = field(default_factory=asyncio.Event)
+
+    async def __call__(
+        self, *, community_id: CommunityId, server_id: ServerId
+    ) -> list[Backup]:
+        self.entered.set()
+        await self.release.wait()
+        return []
+
+
+@pytest.mark.parametrize("held", ["occurrence", "retry", "prune"])
 async def test_other_servers_schedules_start_on_time_while_one_servers_run_is_held(
     held: str,
 ) -> None:
     clock = FakeClock(_NOW)
-    store = _FailsOnceThenHangs() if held == "retry" else _HangingArchiveStore("write")
+    hanging = (
+        _FailsOnceThenHangs() if held == "retry" else _HangingArchiveStore("write")
+    )
+    store = FakeBackupArchiveStore() if held == "prune" else hanging
     env = _env(
         clock=clock,
         backup_store=store,
         control_plane=FakeControlPlane(place_to=_WORKER),
     )
+    # Where A's run is held: in its archive write, in the archive write of the retry
+    # of an occurrence that failed, or in the retention prune after its backup.
+    hold: _HangingArchiveStore | _HangingPrune = hanging
+    if held == "prune":
+        hold = _HangingPrune(uow=env.uow, backup_store=store, audit=env.audit)
+        env.runner.prune_backups = hold
     a = _stopped_server()
     b1 = _running_server()
     b2 = _stopped_server()
@@ -5704,7 +5728,7 @@ async def test_other_servers_schedules_start_on_time_while_one_servers_run_is_he
     )
     # When A's run begins to be held: its occurrence now, or the retry of an
     # occurrence that failed now.
-    held_at = _NOW if held == "occurrence" else _NOW + env.runner.backup_retry_delay
+    held_at = _NOW + env.runner.backup_retry_delay if held == "retry" else _NOW
     due = held_at + dt.timedelta(minutes=1)
     command = _schedule(
         b1, action=ScheduleAction.COMMAND, command="say hi", next_run_at=due
@@ -5720,11 +5744,11 @@ async def test_other_servers_schedules_start_on_time_while_one_servers_run_is_he
         await _until(lambda: bool(_runs(env, backup)))
         assert _runs(env, backup) == [ScheduleRunOutcome.FAILURE]
         clock.set(held_at)
-    await asyncio.wait_for(store.entered.wait(), 5)
+    await asyncio.wait_for(hold.entered.wait(), 5)
     held_rows = _runs(env, backup)
 
-    # A's backup is held in its archive write. B's schedules come due a minute
-    # into it, and several minutes of it are still to come.
+    # A's run is held. B's schedules come due a minute into it, and several minutes
+    # of it are still to come.
     clock.set(due)
     await _until(lambda: all(_runs(env, s) for s in (command, restart, start)))
 
@@ -5734,10 +5758,12 @@ async def test_other_servers_schedules_start_on_time_while_one_servers_run_is_he
         ScheduleAction.START: [due],
     }
     assert _runs(env, backup) == held_rows
-    store.release.set()
+    hold.release.set()
     async with asyncio.timeout(5):
         await drain_schedule_loop(loop, stopping, drain_seconds=_LONG_DRAIN)
-    assert _runs(env, backup) == [*held_rows, ScheduleRunOutcome.SUCCESS]
+    # A held prune comes after its backup's record.
+    ended = held_rows if held == "prune" else [*held_rows, ScheduleRunOutcome.SUCCESS]
+    assert _runs(env, backup) == ended
 
 
 async def test_a_servers_own_schedule_waits_for_its_held_run_and_is_not_stale() -> None:

@@ -713,9 +713,13 @@ class RunScheduleTick:
     _warned: set[tuple[ScheduleId, dt.datetime, int]] = field(default_factory=set)
     # When the previous tick began: an occurrence that came due after it is not stale.
     _last_tick_at: dt.datetime | None = field(default=None, repr=False)
-    # Serializes every use of ``uow`` and ``prune_backups``, by the tick and by the
-    # server tasks, as a unit of work holds one session at a time.
+    # Serializes every use of ``uow``, by the tick and by the server tasks, as a unit of
+    # work holds one session at a time.
     _bookkeeping_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
+    # Serializes the retention prunes, as ``prune_backups`` holds one unit of work of
+    # its own. Apart from the bookkeeping lock: a prune that stalls holds up the next
+    # prune, and so the server that one is for, but no other server's runs.
+    _prune_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
     # Per server, the task running what a tick found due for it, and when that tick
     # began. A tick starts none for a server that has one: its schedules stay due, and
     # a later tick polls them again.
@@ -1038,8 +1042,7 @@ class RunScheduleTick:
             )
         if recorded and not ran.retry and schedule.action is ScheduleAction.BACKUP:
             self._reschedule_retry(schedule.id, ran.result, ran.finished_at)
-        async with self._bookkeeping_lock:
-            await self._prune_after_backup(schedule, ran.result)
+        await self._prune_after_backup(schedule, ran.result)
         return recorded
 
     def _owe(self, ran: _Ran) -> None:
@@ -1290,15 +1293,16 @@ class RunScheduleTick:
             or result.community_id is None
         ):
             return
-        try:
-            await self.prune_backups(
-                community_id=result.community_id, server_id=schedule.server_id
-            )
-        except Exception:  # noqa: BLE001 - prune must not fail the backup run
-            _LOG.exception(
-                "retention prune after schedule %s failed; continuing",
-                schedule.id.value,
-            )
+        async with self._prune_lock:
+            try:
+                await self.prune_backups(
+                    community_id=result.community_id, server_id=schedule.server_id
+                )
+            except Exception:  # noqa: BLE001 - prune must not fail the backup run
+                _LOG.exception(
+                    "retention prune after schedule %s failed; continuing",
+                    schedule.id.value,
+                )
 
     async def send_warnings(self) -> None:
         """Broadcast due player warnings for still-upcoming stop/restart runs.
