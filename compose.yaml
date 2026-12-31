@@ -13,10 +13,10 @@
 #   relay     — the game ingress relay; gated behind the `relay` compose profile
 #               (opt-in). Accepts player TCP on :25565, and the Worker dial-back on
 #               :25665 (TLS). Requires a wildcard DNS record and TLS material — see
-#               docs/dev/DEPLOYMENT.md "Relay". Also carries Bedrock (RakNet/UDP):
-#               the Worker's QUIC tunnel on :25675/udp plus the client-facing
-#               per-server UDP window 19132-19231/udp — see docs/app/BEDROCK.md and
-#               docs/app/BEDROCK_TUNNEL.md.
+#               docs/dev/DEPLOYMENT.md "Relay". Also carries Bedrock: the
+#               Worker's QUIC tunnel on :25675/udp plus the client-facing
+#               per-server window 19132-19231, on UDP and TCP — see
+#               docs/app/BEDROCK.md and docs/app/BEDROCK_TUNNEL.md.
 #   cloudflared — Cloudflare Tunnel for HTTPS access without opening inbound ports;
 #               gated behind the `tunnel` compose profile (opt-in). The tunnel is
 #               configured in the Cloudflare Zero Trust dashboard; only the tunnel
@@ -854,13 +854,15 @@ services:
       # control port only, so this one stays published on every interface and
       # its residual is recorded in docs/app/SECURITY.md Section 6.
       - "25675:25675/udp"
-      # Client-facing per-server Bedrock UDP window (docs/app/BEDROCK.md):
-      # matches the API's ports.bedrock_range_start..end default
+      # Client-facing per-server Bedrock window (docs/app/BEDROCK.md), on UDP
+      # and on TCP: matches the API's ports.bedrock_range_start..end default
       # (CONFIGURATION.md Section 5.8). Bedrock players connect directly to a
-      # port in this window; the relay binds one port from it per live
-      # Bedrock tunnel (BEDROCK_TUNNEL.md Section 3). Same publish-vs-bind
-      # caveat as above.
+      # port in this window: NetherNet's signaling on TCP, then its packets on
+      # UDP. The relay binds one port from it, on both, per live Bedrock
+      # tunnel (BEDROCK_TUNNEL.md Section 3). Same publish-vs-bind caveat as
+      # above.
       - "19132-19231:19132-19231/udp"
+      - "19132-19231:19132-19231/tcp"
     depends_on:
       api:
         condition: service_healthy
