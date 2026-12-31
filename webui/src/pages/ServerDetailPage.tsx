@@ -2535,9 +2535,11 @@ function ConfigEditor({
   return (
     <div className="field config-editor">
       <span>{t("serverDetail.settings.config")}</span>
-      <span className="field-hint">
-        {t("serverDetail.settings.configHint")}
-      </span>
+      <ul className="field-hint hint-list">
+        <li>{t("serverDetail.settings.configHintTyped")}</li>
+        <li>{t("serverDetail.settings.configHintWritten")}</li>
+        <li>{t("serverDetail.settings.configHintManaged")}</li>
+      </ul>
       {rows.map((row, i) => {
         const motd = row.key.trim() === MOTD_KEY;
         return (

@@ -21,13 +21,10 @@ describe("dictionaries", () => {
   });
 
   // Retention keeps a scheduled backup marked Damaged only behind the others,
-  // and one of unknown size only behind those. Each hint names both, in the
-  // words the backups table shows them with.
-  it.each([
-    "backups.retention.keepLastHint",
-    "backups.retention.tieredHint",
-    "schedules.dialog.retentionKeepLastHint",
-  ] as const)("%s names both backups that rank behind", (key) => {
+  // and one of unknown size only behind those. The one line every pruning mode
+  // shows names both, in the words the backups table shows them with.
+  it("the retention line names both backups that rank behind", () => {
+    const key = "backups.retention.damagedAndUnknownHint";
     for (const dictionary of [en, ja]) {
       expect(dictionary[key]).toContain(
         dictionary["backups.health.quarantined"],

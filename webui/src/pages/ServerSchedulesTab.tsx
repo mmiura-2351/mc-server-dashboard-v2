@@ -1535,6 +1535,11 @@ function ScheduleDialog({
                 : "schedules.dialog.retentionKeepAllHint",
             )}
           </p>
+          {retentionMode === "keepLast" && (
+            <p className="sub hint-secondary">
+              {t("backups.retention.damagedAndUnknownHint")}
+            </p>
+          )}
           <div className={confirmPrune ? "field" : undefined}>
             {/* A live region, mounted while the step shows and empty while
                 nothing is asked, so a line that changes once the step is up

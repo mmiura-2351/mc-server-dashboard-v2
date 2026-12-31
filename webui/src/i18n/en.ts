@@ -706,8 +706,13 @@ export const en = {
   "serverDetail.settings.configValue": "Value",
   "serverDetail.settings.configAdd": "Add override",
   "serverDetail.settings.configRemove": "Remove",
-  "serverDetail.settings.configHint":
-    "Values are saved as the text you type, without spaces before or after it, except in motd and level-name. Saving a change to them while the server is stopped writes all of them into server.properties, over a different value the file holds for the same key, such as one the console's /whitelist wrote. The platform manages the port, RCON and resource pack keys, so they cannot be set here.",
+  // The overrides hint, shown as a list.
+  "serverDetail.settings.configHintTyped":
+    "Values are saved as typed, without spaces around them (motd and level-name keep theirs).",
+  "serverDetail.settings.configHintWritten":
+    "Saving a change here while the server is stopped writes every value into server.properties, over what the file holds for the same key.",
+  "serverDetail.settings.configHintManaged":
+    "The platform manages the port, RCON and resource pack keys, so they cannot be set here.",
   // Per-server memory limit. A blank field saves no limit of its own: it runs
   // under the operator's max when one is set, and with no limit otherwise,
   // whatever the operator default (that applies only at create). The
@@ -933,10 +938,12 @@ export const en = {
   "backups.retention.monthlyLabel": "Monthly",
   "backups.retention.hint":
     "Applies only to scheduled backups — manual, uploaded, and event backups are never auto-deleted.",
-  "backups.retention.keepLastHint":
-    "Applies only to scheduled backups — manual, uploaded, and event backups are never auto-deleted. Scheduled backups marked Damaged rank behind the others: such a backup is kept only when the backups ranked ahead of it are too few to reach the number to keep. One of unknown size, Damaged or not, ranks behind all of them, so it never displaces another backup. It is not deleted automatically while its size stays unknown, but you can still delete it by hand.",
   "backups.retention.tieredHint":
-    "Keeps one scheduled backup for each of the most recent days, weeks, and months that have one, up to the numbers you set, and prunes the other scheduled backups. A day, week, or month without a scheduled backup does not count, so a pause in backups does not remove the older ones. Each period keeps its newest backup, but one marked Damaged ranks behind the others: such a backup is kept only when its period has no backup ranked ahead of it. One of unknown size, Damaged or not, ranks behind all of them, so it never displaces another backup in its period. It is not deleted automatically while its size stays unknown, but you can still delete it by hand.",
+    "Keeps the newest scheduled backup of each of the most recent days, weeks and months that have one, up to the numbers you set, and deletes the others. A period with no backup does not count.",
+  // Under the hint of every mode that prunes, here and in the schedule dialog.
+  // It names both labels as the backups table shows them.
+  "backups.retention.damagedAndUnknownHint":
+    "A backup marked Damaged is kept only when no other backup can take its place. One of unknown size never takes another backup's place and is not deleted automatically; you can delete it by hand.",
   "backups.retention.save": "Save retention",
   "backups.retention.saved": "Retention policy saved.",
   "backups.retention.cleared": "Retention policy cleared.",
@@ -1140,7 +1147,7 @@ export const en = {
   // keep the last N (prefilled 7) or opt out to keep all. The hint follows the
   // choice.
   "schedules.dialog.retentionKeepLastHint":
-    "This server has no retention policy yet. Creating the schedule sets one that keeps the last N scheduled backups and deletes the other scheduled backups, existing ones included. Scheduled backups marked Damaged rank behind the others: such a backup is kept only when the backups ranked ahead of it are too few to reach N. One of unknown size, Damaged or not, ranks behind all of them, so it never displaces another backup. It is not deleted automatically while its size stays unknown, but you can still delete it by hand. Manual, uploaded and event backups are never deleted.",
+    "This server has no retention policy, so creating the schedule sets one: scheduled backups beyond the last N are deleted, existing ones included. Manual, uploaded and event backups are never deleted.",
   "schedules.dialog.retentionKeepAllHint":
     "This server has no retention policy, so every scheduled backup is kept until it is deleted or a policy is set on the Backups tab.",
   // Keep-last N prunes at once: the count of existing scheduled backups it
@@ -1217,7 +1224,7 @@ export const en = {
   // Files tab (WEBUI_SPEC.md 6.6).
   "files.denied": "You do not have permission to view this server's files.",
   "files.runningNotice":
-    "While the server is running, file edits apply to it immediately. Uploading, downloading, creating folders, renaming, moving, deleting, extracting, pasting and rolling back require the server to be stopped.",
+    "While the server is running, file edits apply to it immediately. Uploading, downloading, creating folders, renaming, moving, deleting, extracting, pasting and rolling back need the server stopped.",
   "files.root": "/",
   "files.loading": "Loading…",
   // A stop holds the server, and the tab has not read this during its run.
@@ -1269,8 +1276,13 @@ export const en = {
   "files.history.loading": "Loading versions…",
   "files.history.error": "Could not load version history.",
   "files.history.empty": "No prior versions retained yet.",
-  "files.history.hint":
-    "Each row is one change to the file: when it was made, who made it, and the content from just before it. Rolling back to a row undoes that change and every later one. Who created the file, and who wrote the oldest kept content, are not shown. Only the most recent versions are kept (10 by default); older ones are discarded.",
+  // The drawer's hint, shown as a list.
+  "files.history.hintRows":
+    "Each row is one change to the file: when it was made, who made it, and the content from just before it.",
+  "files.history.hintRollback":
+    "Rolling back to a row undoes that change and every later one.",
+  "files.history.hintKept":
+    "Only the most recent versions are kept, 10 by default. Who created the file, and who wrote the oldest kept content, are not shown.",
   "files.history.notRecorded": "Not recorded",
   "files.history.rollback": "Roll back",
   "files.history.close": "Close",
@@ -2372,8 +2384,14 @@ export const en = {
   "admin.communities.deleteNeedsEmpty": "Delete its servers first.",
   "admin.communities.servers": "View servers",
   "admin.communities.serversTitle": "Servers in {name}",
-  "admin.communities.serversHint":
-    "You see each server's name and state only. Stop a server, wait until it is stopped and released, then delete it. Once no server is left, delete the community. A deleted server's latest backup and final archive stay in storage.",
+  "admin.communities.serversHint": "You see each server's name and state only.",
+  // The cleanup, a numbered list under the hint.
+  "admin.communities.serversStepStop":
+    "Stop a server, and wait until it is stopped and released.",
+  "admin.communities.serversStepDelete":
+    "Delete it. Its latest backup and final archive stay in storage.",
+  "admin.communities.serversStepCommunity":
+    "Once no server is left, delete the community.",
   "admin.communities.serversLoading": "Loading servers…",
   "admin.communities.serversLoadError": "Could not load the servers.",
   "admin.communities.serversEmpty":
@@ -2862,8 +2880,13 @@ export const en = {
   "serverDetail.worker.option": "{id} ({status}, {load} servers)",
   // The pinned Worker when /workers does not list it.
   "serverDetail.worker.notConnected": "{id} (not connected)",
-  "serverDetail.worker.hint":
-    "Automatic lets the system choose a Worker at each start. A server pinned to a Worker starts only there: while that Worker is not connected, draining or full, its start is refused. Only platform administrators see this setting.",
+  // The card's hint, shown as a list.
+  "serverDetail.worker.hintAutomatic":
+    "Automatic lets the system choose a Worker at each start.",
+  "serverDetail.worker.hintPinned":
+    "A server pinned to a Worker starts only there, and its start is refused while that Worker is not connected, draining or full.",
+  "serverDetail.worker.hintAdmins":
+    "Only platform administrators see this setting.",
   "serverDetail.worker.apply": "Apply",
   "serverDetail.worker.saved": "Worker setting saved.",
   "serverDetail.worker.notAtRest": "Stop the server to change its Worker.",
