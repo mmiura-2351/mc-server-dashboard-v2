@@ -416,16 +416,35 @@ function installLoader(serverType: string): string {
   return serverType === "neoforge" ? "NeoForge" : "Forge";
 }
 
-/** The reasons specific enough to say what the operator should do. */
+/**
+ * The reasons specific enough to say what the operator should do: a lead, then
+ * the list items under it.
+ */
 const CRASH_REASON_MESSAGE = {
-  forge_install_out_of_memory:
-    "serverDetail.crashReason.forgeInstallOutOfMemory",
-  forge_install_java_incompatible:
-    "serverDetail.crashReason.forgeInstallJavaIncompatible",
+  forge_install_out_of_memory: {
+    lead: "serverDetail.crashReason.forgeInstallOutOfMemory",
+    items: [],
+  },
+  forge_install_java_incompatible: {
+    lead: "serverDetail.crashReason.forgeInstallJavaIncompatible.lead",
+    items: [
+      "serverDetail.crashReason.forgeInstallJavaIncompatible.askAdmin",
+      "serverDetail.crashReason.forgeInstallJavaIncompatible.recreate",
+    ],
+  },
   // Crashes of the server process itself.
-  java_incompatible: "serverDetail.crashReason.javaIncompatible",
-  out_of_memory: "serverDetail.crashReason.outOfMemory",
-} as const satisfies Record<string, TranslationKey>;
+  java_incompatible: {
+    lead: "serverDetail.crashReason.javaIncompatible.lead",
+    items: [
+      "serverDetail.crashReason.javaIncompatible.askAdmin",
+      "serverDetail.crashReason.javaIncompatible.version",
+    ],
+  },
+  out_of_memory: { lead: "serverDetail.crashReason.outOfMemory", items: [] },
+} as const satisfies Record<
+  string,
+  { lead: TranslationKey; items: readonly TranslationKey[] }
+>;
 type SpecificCrashReason = keyof typeof CRASH_REASON_MESSAGE;
 
 /** The reasons of a failed final snapshot worded for the operator. */
@@ -434,6 +453,24 @@ const SNAPSHOT_FAILURE_REASON = {
   not_connected: "serverDetail.snapshotFailed.reason.notConnected",
   not_sent: "serverDetail.snapshotFailed.reason.notSent",
 } as const satisfies Record<string, TranslationKey>;
+
+/**
+ * The rest of a header notice, behind a disclosure that is closed at first, so
+ * the notice shows its lead and what to do. A native disclosure, so the
+ * keyboard opens it too.
+ */
+function NoticeDetails({ items }: { items: readonly string[] }) {
+  return (
+    <details className="notice-details">
+      <summary>{t("common.details")}</summary>
+      <ul className="notice-items">
+        {items.map((item) => (
+          <li key={item}>{item}</li>
+        ))}
+      </ul>
+    </details>
+  );
+}
 
 /** The words of a failed final snapshot's reason: any other status as it is. */
 function snapshotFailureReason(reason: string): string {
@@ -464,6 +501,10 @@ function Header({
   // into the server, so a reload explains it too.
   const crashDetail = server.crash_detail ?? "";
   const crashReason = server.crash_reason ?? "";
+  const crashMessage =
+    crashReason in CRASH_REASON_MESSAGE
+      ? CRASH_REASON_MESSAGE[crashReason as SpecificCrashReason]
+      : null;
   const loader = installLoader(server.server_type);
   // A crash under a running intent that the reconciler leaves crashed, as the
   // next attempt fails the same way. The API decides it, by the reconciler's
@@ -489,6 +530,7 @@ function Header({
   // The stop is still held, and its final snapshot keeps meeting the end of the
   // host's session: the save-failed notice says so instead.
   const sessionEnded = server.final_snapshot_failure === "session_ended";
+  const failedWorker = shortId(server.final_snapshot_failed_worker_id ?? "");
   // A refusal recorded beside the session ends, before or after them, keeps the
   // server held when another stop finds its host away, which the session-end
   // notice gives as a way out. So the refusal's notice and its release stand
@@ -548,11 +590,16 @@ function Header({
                 {crashDetail}
               </div>
             )}
-            {crashReason in CRASH_REASON_MESSAGE && (
+            {crashMessage !== null && (
               <div>
-                {t(CRASH_REASON_MESSAGE[crashReason as SpecificCrashReason], {
-                  loader,
-                })}
+                {t(crashMessage.lead, { loader })}
+                {crashMessage.items.length > 0 && (
+                  <ul className="notice-items">
+                    {crashMessage.items.map((key) => (
+                      <li key={key}>{t(key, { loader })}</li>
+                    ))}
+                  </ul>
+                )}
               </div>
             )}
             <div>
@@ -620,17 +667,65 @@ function Header({
                   : "serverDetail.snapshotFailed.title",
               )}
             </div>
-            <div>
-              {t(
-                sessionEnded
-                  ? "serverDetail.snapshotFailed.sessionEnded.body"
-                  : "serverDetail.snapshotFailed.body",
-                {
-                  reason: snapshotFailureReason(server.final_snapshot_failure),
-                  worker: shortId(server.final_snapshot_failed_worker_id ?? ""),
-                },
-              )}
-            </div>
+            {sessionEnded ? (
+              <>
+                <div>
+                  {t("serverDetail.snapshotFailed.sessionEnded.body.lead", {
+                    worker: failedWorker,
+                  })}
+                </div>
+                <div>
+                  {t("serverDetail.snapshotFailed.sessionEnded.body.action", {
+                    worker: failedWorker,
+                  })}
+                </div>
+                {/* With the host away, the stop the line above offers releases
+                    the server without the save, so that stays in view too. */}
+                <div>
+                  {t(
+                    "serverDetail.snapshotFailed.sessionEnded.body.offlineStop",
+                  )}
+                </div>
+                <NoticeDetails
+                  items={[
+                    t("serverDetail.snapshotFailed.sessionEnded.body.files", {
+                      worker: failedWorker,
+                    }),
+                    t(
+                      "serverDetail.snapshotFailed.sessionEnded.body.offlineWait",
+                    ),
+                    t("serverDetail.snapshotFailed.sessionEnded.body.clears"),
+                  ]}
+                />
+              </>
+            ) : (
+              <>
+                <div>
+                  {t("serverDetail.snapshotFailed.body.lead", {
+                    reason: snapshotFailureReason(
+                      server.final_snapshot_failure,
+                    ),
+                  })}
+                </div>
+                <div>
+                  {t("serverDetail.snapshotFailed.body.files", {
+                    worker: failedWorker,
+                  })}
+                </div>
+                {/* What loses the changes stays in view: only the rare path
+                    and when the notice clears wait behind Details. */}
+                <ul className="notice-items">
+                  <li>{t("serverDetail.snapshotFailed.body.otherHost")}</li>
+                  <li>{t("serverDetail.unsavedChanges.sameHost")}</li>
+                </ul>
+                <NoticeDetails
+                  items={[
+                    t("serverDetail.unsavedChanges.damagedFiles"),
+                    t("serverDetail.snapshotFailed.body.clears"),
+                  ]}
+                />
+              </>
+            )}
           </div>
         )}
         {/* Every snapshot is refused until the operator recovers (STORAGE.md
@@ -641,7 +736,9 @@ function Header({
             <div className="working-set-notice-title">
               {t("serverDetail.workingSet.incomplete.title")}
             </div>
-            <div>{t("serverDetail.workingSet.incomplete.body")}</div>
+            <div>{t("serverDetail.workingSet.incomplete.body.lead")}</div>
+            <div>{t("serverDetail.workingSet.incomplete.body.recover")}</div>
+            <div>{t("serverDetail.workingSet.incomplete.body.loss")}</div>
             <ul className="working-set-notice-files">
               {(incomplete.directories ?? []).map((entry) => (
                 <li key={entry.directory}>
@@ -652,6 +749,12 @@ function Header({
             {incomplete.truncated && (
               <div>{t("serverDetail.workingSet.incomplete.truncated")}</div>
             )}
+            <NoticeDetails
+              items={[
+                t("serverDetail.workingSet.incomplete.body.why"),
+                t("serverDetail.workingSet.incomplete.body.clears"),
+              ]}
+            />
           </div>
         )}
         {corrupt && (
@@ -659,7 +762,11 @@ function Header({
             <div className="working-set-notice-title">
               {t("serverDetail.workingSet.corrupt.title")}
             </div>
-            <div>{t("serverDetail.workingSet.corrupt.body")}</div>
+            <div>{t("serverDetail.workingSet.corrupt.body.lead")}</div>
+            <div>{t("serverDetail.workingSet.corrupt.body.recover")}</div>
+            <NoticeDetails
+              items={[t("serverDetail.workingSet.corrupt.body.clears")]}
+            />
           </div>
         )}
         {/* Only a platform administrator's clear takes it down, which the
@@ -670,10 +777,13 @@ function Header({
               {t("serverDetail.workingSetTorn.title")}
             </div>
             <div>
-              {t("serverDetail.workingSetTorn.body", {
+              {t("serverDetail.workingSetTorn.body.lead", {
                 worker: shortId(tornWorker),
               })}
             </div>
+            <NoticeDetails
+              items={[t("serverDetail.workingSetTorn.body.clears")]}
+            />
           </div>
         )}
         {/* Another client can read the flag while the creation still runs, so
@@ -685,8 +795,12 @@ function Header({
               {t("serverDetail.creationIncomplete.title")}
             </div>
             <div id={creationNoticeId}>
-              {t("serverDetail.creationIncomplete.body")}
+              <div>{t("serverDetail.creationIncomplete.body.lead")}</div>
+              <div>{t("serverDetail.creationIncomplete.body.action")}</div>
             </div>
+            <NoticeDetails
+              items={[t("serverDetail.creationIncomplete.body.files")]}
+            />
           </div>
         )}
         <div className="sub">
@@ -1037,7 +1151,12 @@ function ReleaseControl({
           </>
         }
       >
-        <p>{t("serverDetail.release.dialogBody")}</p>
+        <p>{t("serverDetail.release.dialogBody.lead")}</p>
+        <ul className="dialog-items">
+          <li>{t("serverDetail.release.dialogBody.otherHost")}</li>
+          <li>{t("serverDetail.unsavedChanges.sameHost")}</li>
+          <li>{t("serverDetail.unsavedChanges.damagedFiles")}</li>
+        </ul>
       </Modal>
     </>
   );
@@ -1107,7 +1226,11 @@ function StopControl({
           </>
         }
       >
-        <p>{t("serverDetail.forceStop.dialogBody")}</p>
+        <p>{t("serverDetail.forceStop.dialogBody.lead")}</p>
+        <ul className="dialog-items">
+          <li>{t("serverDetail.forceStop.dialogBody.skips")}</li>
+          <li>{t("serverDetail.forceStop.dialogBody.kill")}</li>
+        </ul>
       </Modal>
     </span>
   );

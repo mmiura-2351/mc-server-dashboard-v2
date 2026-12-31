@@ -23,7 +23,7 @@ import { Popover } from "../components/Popover.tsx";
 import { ResizableTable } from "../components/ResizableColumns.tsx";
 import { useServerToast } from "../components/useServerToast.ts";
 import { shortId } from "../format.ts";
-import { type TranslationKey, t } from "../i18n/index.ts";
+import { t } from "../i18n/index.ts";
 import { motdOverride } from "../motd.ts";
 import { useActiveCommunity } from "../permissions/ActiveCommunityProvider.tsx";
 import { type Can, useCan } from "../permissions/useCan.ts";
@@ -1002,12 +1002,12 @@ function EulaModal({
   );
 }
 
-// A lifecycle action a server's row offers. `reasonKey` says why the API would
+// A lifecycle action a server's row offers. `reason` says why the API would
 // refuse it, and the action then shows disabled with that reason. Only Start
 // has one.
 interface Offered {
   action: LifecycleAction;
-  reasonKey: TranslationKey | null;
+  reason: string | null;
 }
 
 // The lifecycle actions the server page's header shows for this server
@@ -1031,13 +1031,15 @@ function offeredActions(
     if (refusal !== "invalid_transition") {
       offered.push({
         action: "start",
-        reasonKey:
+        reason:
           refusal === "creation_incomplete"
-            ? "serverDetail.creationIncomplete.body"
+            ? `${t("serverDetail.creationIncomplete.body.lead")}\n${t("serverDetail.creationIncomplete.body.action")}`
             : refusal === "transition_conflict"
-              ? snapshotRefusal === null
-                ? "serverDetail.startAwaitsRelease"
-                : heldNoticeKey(snapshotRefusal)
+              ? t(
+                  snapshotRefusal === null
+                    ? "serverDetail.startAwaitsRelease"
+                    : heldNoticeKey(snapshotRefusal),
+                )
               : null,
       });
     }
@@ -1047,7 +1049,7 @@ function offeredActions(
       can(`server:${action}`, { serverId: server.id }) &&
       actionApplies(action, state, desired, assigned)
     ) {
-      offered.push({ action, reasonKey: null });
+      offered.push({ action, reason: null });
     }
   }
   return offered;
@@ -1102,7 +1104,7 @@ function ServerActions({
   // intent arrives before the server is placed. Its action stays, held, so the
   // button and its focus stay until the request settles.
   if (offered.length === 0 && pending !== null) {
-    offered.push({ action: pending, reasonKey: null });
+    offered.push({ action: pending, reason: null });
   }
   const hasMenu = offered.length > 1;
   const empty = offered.length === 0;
@@ -1134,7 +1136,7 @@ function ServerActions({
   }
   const [first, ...rest] = offered;
   const text = actionText(first.action, state, server.name);
-  const unavailable = pending !== null || first.reasonKey !== null;
+  const unavailable = pending !== null || first.reason !== null;
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: the focus here is only tracked, to move it when the control that has it goes; the buttons are the controls.
     <div
@@ -1164,8 +1166,8 @@ function ServerActions({
         className={`btn sm${first.action === "start" ? " success" : ""}`}
         aria-disabled={unavailable || undefined}
         aria-label={text.name}
-        aria-describedby={first.reasonKey === null ? undefined : reasonId}
-        title={first.reasonKey === null ? undefined : t(first.reasonKey)}
+        aria-describedby={first.reason === null ? undefined : reasonId}
+        title={first.reason ?? undefined}
         onClick={() => {
           const now = Date.now();
           if (unavailable || now - lastRun.current < REPEAT_MS) {
@@ -1177,9 +1179,9 @@ function ServerActions({
       >
         {text.label}
       </button>
-      {first.reasonKey !== null && (
+      {first.reason !== null && (
         <span id={reasonId} className="visually-hidden">
-          {t(first.reasonKey)}
+          {first.reason}
         </span>
       )}
       {hasMenu && (

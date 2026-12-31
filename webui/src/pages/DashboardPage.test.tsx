@@ -1759,9 +1759,9 @@ describe("DashboardPage live status", () => {
 
     const start = screen.getByRole("button", { name: actionName("start") });
     expect(start).toHaveAttribute("aria-disabled", "true");
-    expect(start).toHaveAccessibleDescription(
-      t("serverDetail.creationIncomplete.body"),
-    );
+    const reason = `${t("serverDetail.creationIncomplete.body.lead")}\n${t("serverDetail.creationIncomplete.body.action")}`;
+    expect(start).toHaveAccessibleDescription(reason);
+    expect(start).toHaveAttribute("title", reason);
 
     act(() => {
       const socket = MockWebSocket.last();
@@ -1775,9 +1775,7 @@ describe("DashboardPage live status", () => {
     });
 
     await waitFor(() => expect(start).not.toHaveAttribute("aria-disabled"));
-    expect(start).not.toHaveAccessibleDescription(
-      t("serverDetail.creationIncomplete.body"),
-    );
+    expect(start).not.toHaveAccessibleDescription(reason);
     // Patched in place: no second list fetch.
     expect(mockApi.get).toHaveBeenCalledTimes(1);
   });

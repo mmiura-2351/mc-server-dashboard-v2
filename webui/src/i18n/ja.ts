@@ -110,6 +110,7 @@ export const ja: Record<TranslationKey, string> = {
 
   "common.cancel": "キャンセル",
   "common.close": "閉じる",
+  "common.details": "詳細",
   "common.toastRepeated": "{count} 回発生",
   "common.toastMore": "他 {count} 件",
   "common.toastDropped": "古いエラー {count} 件は表示されていません",
@@ -364,10 +365,18 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.crashBanner.viewConsole": "コンソールを表示",
   "serverDetail.crashReason.forgeInstallOutOfMemory":
     "{loader} インストーラーがメモリ不足で終了しました。サーバーを停止し、設定でメモリ上限を引き上げてから、もう一度起動してください。",
-  "serverDetail.crashReason.forgeInstallJavaIncompatible":
-    "このサーバーの Minecraft バージョンに対して選択される Java では {loader} インストーラーを実行できません（この {loader} ビルドが必要とするバージョンより古い Java です）。再起動しても解決しません。プラットフォーム管理者に、この Minecraft バージョン用の Java イメージ設定の確認を依頼するか、別の Minecraft / {loader} バージョンでサーバーを作り直してください。",
-  "serverDetail.crashReason.javaIncompatible":
-    "このサーバーの Minecraft バージョンに対して選択される Java ではサーバーを実行できません（より新しい Java が必要です）。サーバーが報告した場合は、必要なバージョンが上のクラッシュ理由に記載されています。サーバーを停止し、プラットフォーム管理者にこの Minecraft バージョン用の Java イメージ設定の確認を依頼してください。",
+  "serverDetail.crashReason.forgeInstallJavaIncompatible.lead":
+    "このサーバーの Minecraft バージョンに対して選択される Java では {loader} インストーラーを実行できません（この {loader} ビルドが必要とするバージョンより古い Java です）。再起動しても解決しません。",
+  "serverDetail.crashReason.forgeInstallJavaIncompatible.askAdmin":
+    "プラットフォーム管理者に、この Minecraft バージョン用の Java イメージ設定の確認を依頼してください。",
+  "serverDetail.crashReason.forgeInstallJavaIncompatible.recreate":
+    "または、別の Minecraft / {loader} バージョンでサーバーを作り直してください。",
+  "serverDetail.crashReason.javaIncompatible.lead":
+    "このサーバーの Minecraft バージョンに対して選択される Java ではサーバーを実行できません（より新しい Java が必要です）。",
+  "serverDetail.crashReason.javaIncompatible.askAdmin":
+    "サーバーを停止し、プラットフォーム管理者にこの Minecraft バージョン用の Java イメージ設定の確認を依頼してください。",
+  "serverDetail.crashReason.javaIncompatible.version":
+    "サーバーが報告した場合は、必要なバージョンが上のクラッシュ理由に記載されています。",
   "serverDetail.crashReason.outOfMemory":
     "サーバーがメモリ不足になり、システムによって停止されました。再発を防ぐには、サーバーを停止し、設定でメモリ上限を引き上げてから、もう一度起動してください。",
   "serverDetail.installLog.view": "インストールログを表示",
@@ -443,8 +452,12 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.stopGraceful": "停止（通常）",
   "serverDetail.stopForce": "強制停止",
   "serverDetail.forceStop.dialogTitle": "サーバーを強制停止しますか？",
-  "serverDetail.forceStop.dialogBody":
-    "強制停止は、保存とコンソールの停止コマンドを省略します。サーバープロセスに終了を要求し、約30秒以内に終了しなければ強制終了します。未保存のデータ（チャンク、プレイヤーの進行状況）が失われる可能性があります。",
+  "serverDetail.forceStop.dialogBody.lead":
+    "未保存のデータ（チャンク、プレイヤーの進行状況）が失われる可能性があります。",
+  "serverDetail.forceStop.dialogBody.skips":
+    "強制停止は、保存とコンソールの停止コマンドを省略します。",
+  "serverDetail.forceStop.dialogBody.kill":
+    "サーバープロセスに終了を要求し、約30秒以内に終了しなければ強制終了します。",
   "serverDetail.forceStop.confirm": "強制停止",
   "serverDetail.held.busy":
     "サーバーホストがこのサーバーの別の処理で使用中のため、最終スナップショットをまだ取れていません。最終スナップショットは自動で再試行されます。成功するまで、このサーバーの起動・編集・バックアップ・削除はできません。",
@@ -452,8 +465,18 @@ export const ja: Record<TranslationKey, string> = {
     "サーバーホストが停止と最終スナップショットを完了できませんでした。自動で再試行されます。成功するまで、このサーバーの起動・編集・バックアップ・削除はできません。",
   "serverDetail.snapshotFailed.title":
     "最終スナップショットの保存を確認できませんでした",
-  "serverDetail.snapshotFailed.body":
-    "このサーバーが最後に停止したとき、最新のワールドの保存を確認できませんでした。理由: {reason}。最新のファイルはホスト {worker} に残っています。サーバーが別のホストで起動したとき、前回のスナップショット以降の変更は失われます。ホスト {worker} で起動した場合も、起動前にファイルが編集・復元されていたときは、その変更は置き換えられて失われます。前回の起動以降に行ったプレイヤーグループの変更がまだファイルに反映されていない場合も同じです。起動時に、まずその変更がファイルに書き込まれるためです。ただし、ホスト {worker} がそのファイルの破損を検出した場合は、ファイルをそのまま保持し、プラットフォーム管理者がワールドを復旧するまでサーバーを起動しません。この表示は、サーバーが再び稼働するか、スナップショットが成功すると消えます。",
+  "serverDetail.snapshotFailed.body.lead":
+    "このサーバーが最後に停止したとき、最新のワールドの保存を確認できませんでした。理由: {reason}。",
+  "serverDetail.snapshotFailed.body.files":
+    "最新のファイルはホスト {worker} に残っています。",
+  "serverDetail.snapshotFailed.body.otherHost":
+    "サーバーが別のホストで起動すると、前回のスナップショット以降の変更は失われます。",
+  "serverDetail.snapshotFailed.body.clears":
+    "この表示は、サーバーが再び稼働するか、スナップショットが成功すると消えます。",
+  "serverDetail.unsavedChanges.sameHost":
+    "元のホストで起動しても、先にファイルを編集・復元していたときは、その変更は置き換えられます。前回の起動以降のプレイヤーグループの変更がまだファイルに書かれていないときも同じです。",
+  "serverDetail.unsavedChanges.damagedFiles":
+    "元のホストがファイルの破損を検出した場合は、ファイルを保持し、プラットフォーム管理者がワールドを復旧するまでサーバーを起動しません。",
   "serverDetail.snapshotFailed.reason.transferFailed":
     "ホストは、スナップショットがストレージに届いたことを確認できませんでした (transfer_failed)",
   "serverDetail.snapshotFailed.reason.notConnected":
@@ -463,30 +486,60 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.snapshotFailed.reason.other": "ホストが {status} を返しました",
   "serverDetail.snapshotFailed.sessionEnded.title":
     "最終スナップショットの失敗が続いています",
-  "serverDetail.snapshotFailed.sessionEnded.body":
-    "ホスト {worker} は、このサーバーの最終スナップショットを取るたびにダッシュボードとの接続が切れているため、最新のワールドはまだ保存されていません。最新のファイルはホストに残っており、サーバーはこのホストから切り離されないままです。スナップショットが成功するまで、このサーバーの起動・編集・バックアップ・削除はできません。最終スナップショットはホストが接続している間に自動で再試行され、もう一度停止するとすぐに再試行されます。ホスト {worker} を確認してください。スナップショットの取得中に接続が切れています。ホストをオフラインにした場合は、ホストが戻らないまま再調整の待ち時間（既定で約11分）が過ぎたとき、またはホストから受け取り済みのデータの保存が終わった後にもう一度停止したときに、スナップショットなしで切り離されます。この表示は、スナップショットが成功するか、サーバーが切り離されると消えます。",
+  "serverDetail.snapshotFailed.sessionEnded.body.lead":
+    "ホスト {worker} は、このサーバーの最終スナップショットの取得中に接続が切れ続けており、最新のワールドはまだ保存されていません。成功するまで、起動・編集・バックアップ・削除はできません。",
+  "serverDetail.snapshotFailed.sessionEnded.body.action":
+    "ホスト {worker} を確認してください。最終スナップショットはホストの接続中に自動で再試行され、もう一度停止するとすぐに再試行されます。",
+  "serverDetail.snapshotFailed.sessionEnded.body.files":
+    "最新のファイルはホスト {worker} に残っており、サーバーはこのホストから切り離されないままです。",
+  "serverDetail.snapshotFailed.sessionEnded.body.offlineWait":
+    "ホストをオフラインにした場合は、ホストが戻らないまま再調整の待ち時間（既定で約11分）が過ぎると、スナップショットなしで切り離されます。",
+  "serverDetail.snapshotFailed.sessionEnded.body.offlineStop":
+    "ホストがオフラインの間は、もう一度停止すると、ホストから受け取り済みのデータの保存が終わった後、再試行ではなくスナップショットなしで切り離されます。",
+  "serverDetail.snapshotFailed.sessionEnded.body.clears":
+    "この表示は、スナップショットが成功するか、サーバーが切り離されると消えます。",
   "serverDetail.workingSet.incomplete.title":
     "スナップショットが拒否されています: リージョンファイルが欠けています",
-  "serverDetail.workingSet.incomplete.body":
-    "このサーバーの最新のスナップショットは保存されていません。サーバーホスト上のワールドから、保存済みのコピーにあるリージョンファイルの一部（下に一覧があります）がなくなっており、このまま保存するとワールドのその部分が失われるためです。保存済みのコピーは変わっておらず、解消されるまでスナップショットは毎回拒否されます。復旧するには、サーバーを停止してください。ファイルが誤って失われた場合は、バックアップを復元してください。意図して削除した場合は、ファイルタブで同じファイルを削除してください。次の起動では保存済みのコピーが読み込まれるため、最後に成功したスナップショット以降の変更は失われます。この表示は、スナップショットが成功すると消えます。",
+  "serverDetail.workingSet.incomplete.body.lead":
+    "このサーバーの最新のスナップショットは保存されていません。ホスト上のワールドに、保存済みのコピーにあるリージョンファイルの一部（下に一覧があります）がありません。解消されるまでスナップショットは毎回拒否されます。",
+  "serverDetail.workingSet.incomplete.body.recover":
+    "復旧するには、サーバーを停止してください。ファイルが誤って失われた場合はバックアップを復元し、意図して削除した場合はファイルタブで同じファイルを削除してください。",
+  "serverDetail.workingSet.incomplete.body.loss":
+    "次の起動では保存済みのコピーが読み込まれるため、最後に成功したスナップショット以降の変更は失われます。",
+  "serverDetail.workingSet.incomplete.body.why":
+    "このまま保存するとワールドのその部分が失われます。保存済みのコピーは変わっていません。",
+  "serverDetail.workingSet.incomplete.body.clears":
+    "この表示は、スナップショットが成功すると消えます。",
   "serverDetail.workingSet.incomplete.truncated":
     "一覧は省略されています。実際にはこれより多くのファイルが欠けています。",
   "serverDetail.workingSet.corrupt.title":
     "最新のスナップショットが拒否されました: リージョンファイルが破損していました",
-  "serverDetail.workingSet.corrupt.body":
-    "このサーバーの最新のスナップショットは保存されていません。リージョンチェックで、サーバーのワールドに破損したリージョンファイルが見つかったためです。破損したリージョンファイルがあるワールドのスナップショットは拒否されます。ワールドがまだ復旧されていない場合は、サーバーを停止してください。その後プラットフォーム管理者がワールドを復旧すると、サーバーを再び起動できます。この表示はスナップショットが成功すると消えるため、ワールドの復旧後も残っていることがあります。",
+  "serverDetail.workingSet.corrupt.body.lead":
+    "このサーバーの最新のスナップショットは保存されていません。リージョンチェックで、ワールドに破損したリージョンファイルが見つかったためです。破損したリージョンファイルがあるワールドのスナップショットは拒否されます。",
+  "serverDetail.workingSet.corrupt.body.recover":
+    "ワールドがまだ復旧されていない場合は、サーバーを停止してください。その後プラットフォーム管理者がワールドを復旧すると、サーバーを再び起動できます。",
+  "serverDetail.workingSet.corrupt.body.clears":
+    "この表示はスナップショットが成功すると消えるため、ワールドの復旧後も残っていることがあります。",
   "serverDetail.workingSetTorn.title":
     "起動できません: ワールドの破損が見つかりました",
-  "serverDetail.workingSetTorn.body":
-    "リージョンチェックで、ホスト {worker} 上のこのサーバーのワールドに破損したリージョンファイルが見つかりました。プラットフォーム管理者がワールドを復旧するまで、このサーバーはどのホストでも起動できません。この表示は、管理者が保留を解除すると消えます。",
+  "serverDetail.workingSetTorn.body.lead":
+    "リージョンチェックで、ホスト {worker} 上のこのサーバーのワールドに破損したリージョンファイルが見つかりました。プラットフォーム管理者がワールドを復旧するまで、このサーバーはどのホストでも起動できません。",
+  "serverDetail.workingSetTorn.body.clears":
+    "この表示は、プラットフォーム管理者が保留を解除すると消えます。",
   "serverDetail.creationIncomplete.title": "作成が完了していません",
-  "serverDetail.creationIncomplete.body":
-    "このサーバーの作成またはインポートが失敗したか、中断されたか、まだ処理中のため、ファイルが揃っていない可能性があります。完了するまでサーバーは起動もエクスポートもできず、スケジュールによる起動は毎回失敗として記録されます。しばらくしても表示が消えない場合は、サーバーを削除してから、作成またはインポートをやり直してください。",
+  "serverDetail.creationIncomplete.body.lead":
+    "このサーバーの作成またはインポートが失敗したか、中断されたか、まだ処理中です。完了するまで、サーバーは起動もエクスポートもできません。",
+  "serverDetail.creationIncomplete.body.action":
+    "しばらくしても表示が消えない場合は、サーバーを削除してから、作成またはインポートをやり直してください。",
+  "serverDetail.creationIncomplete.body.files":
+    "それまではファイルが揃っていない可能性があり、スケジュールによる起動は毎回失敗として記録されます。",
   "serverDetail.release.button": "保存せずに切り離す…",
   "serverDetail.release.dialogTitle":
     "最終スナップショットを取らずにこのサーバーを切り離しますか？",
-  "serverDetail.release.dialogBody":
-    "サーバーホストはこのサーバーの最新のワールドをまだ保存していません。いま切り離すと、前回のスナップショット以降の変更が失われる可能性があります。次にサーバーが別のホストで起動したとき、その変更は失われます。元のホストで起動した場合も、先にファイルが編集・復元されていたときは、その変更は置き換えられて失われます。前回の起動以降に行ったプレイヤーグループの変更がまだファイルに反映されていない場合も同じです。起動時に、まずその変更がファイルに書き込まれるためです。ただし、元のホストがそのファイルの破損を検出した場合は、ファイルをそのまま保持し、プラットフォーム管理者がワールドを復旧するまでサーバーを起動しません。元のホストでサーバーのコピーがまだ動いている可能性があり、別のホストで起動すると同じワールドが2つ同時に動く恐れがあります。この操作は取り消せません。",
+  "serverDetail.release.dialogBody.lead":
+    "この操作は取り消せません。ホストはこのサーバーの最新のワールドをまだ保存しておらず、前回のスナップショット以降の変更が失われる可能性があります。",
+  "serverDetail.release.dialogBody.otherHost":
+    "次に別のホストで起動すると、その変更は失われます。元のホストでコピーがまだ動いていると、同じワールドが2つ同時に動く恐れがあります。",
   "serverDetail.release.confirm": "保存せずに切り離す",
   "serverDetail.release.error.notHeld":
     "このサーバーはもう最終スナップショット待ちで保留されていないため、何も切り離していません。その間に最終スナップショットが成功した可能性があります。",
@@ -646,8 +699,10 @@ export const ja: Record<TranslationKey, string> = {
   "backups.health.quarantinedTitle":
     "このバックアップのデータは破損していることが判明しています。復元するとワールドが壊れる可能性があります。",
   "backups.health.unreadable": "読み取り不能",
-  "backups.health.unreadableTitle":
-    "このバックアップは復元できません。バックアップファイルをストレージから読み出せなかったか、その中にサーバーが起動に使えないファイルが含まれています。次に管理者がバックアップの整合性チェックを実行したときに再検査されます。",
+  "backups.health.unreadableTitle.lead":
+    "このバックアップは復元できません。バックアップファイルをストレージから読み出せなかったか、その中にサーバーが起動に使えないファイルが含まれています。",
+  "backups.health.unreadableTitle.recheck":
+    "次に管理者がバックアップの整合性チェックを実行したときに再検査されます。",
   "backups.health.unknown": "未検証",
   "backups.health.unknownTitle":
     "このバックアップは検査されていないため、状態は不明です。",
@@ -2047,8 +2102,12 @@ export const ja: Record<TranslationKey, string> = {
   "admin.workers.drained": "Workerをドレインしました。",
   "admin.workers.drainedCount":
     "Workerをドレインしました。{count} 台のサーバーを停止対象としてマークしました — 各サーバーが停止済み・未割り当てになるまでこのWorkerを接続したままにしてください。",
-  "admin.workers.drainDialogConvergenceWarning":
-    "停止と最終スナップショットは、Workerが接続している間のみ実行されます。このWorkerに割り当てられていたすべてのサーバーが停止済み・未割り当てになるまで、このWorkerを起動したままにしてください。早期に停止すると、それらのサーバーは最終スナップショットを取れなくなります。各サーバーが停止したかどうかはサーバー一覧で確認してください。",
+  "admin.workers.drainDialogConvergenceWarning.lead":
+    "各サーバーが停止済み・未割り当てになる前にこのWorkerを停止すると、それらのサーバーは最終スナップショットを取れず、前回のスナップショット以降の変更が失われる可能性があります。",
+  "admin.workers.drainDialogConvergenceWarning.connected":
+    "停止と最終スナップショットは、Workerが接続している間のみ実行されます。",
+  "admin.workers.drainDialogConvergenceWarning.keepUp":
+    "このWorkerに割り当てられていたすべてのサーバーが停止済み・未割り当てになるまで、このWorkerを起動したままにしてください。各サーバーが停止したかどうかはサーバー一覧で確認してください。",
   "admin.workers.undrained": "Workerのドレインを解除しました。",
   "admin.workers.drainError": "Workerをドレインできませんでした。",
   "admin.workers.undrainError": "Workerのドレインを解除できませんでした。",
