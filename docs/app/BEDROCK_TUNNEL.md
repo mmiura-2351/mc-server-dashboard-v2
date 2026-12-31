@@ -325,9 +325,9 @@ QUIC connection:
   before the next. Once the result has expired, a tunnel bind or a join looks
   the name up again. The relay logs `bedrock public address` with the
   addresses at the first success and at every change. While no address is
-  known -- before the first `Register`, or before a lookup has succeeded -- a
-  join gets `503` and no stream is opened, so the player never gets the
-  server's own candidates.
+  known -- before the first `Register`, or before a lookup has succeeded --
+  the `POST` gets `503` and no stream is opened, so the player never gets the
+  server's own candidates. The `GET` carries no candidates and is passed on.
 
 The relay names the address, and not Geyser, so that a change of the relay's
 address is followed without restarting servers: the next join after the

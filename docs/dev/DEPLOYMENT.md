@@ -4523,10 +4523,7 @@ Bedrock client. Verify those manually against a live deployment:
    curl -sS -i http://<host>:<port>/v1/join
    ```
 
-   A `200` answer comes from Geyser through the relay. A `502` means the
-   tunnel is up but nothing answers on the server's Bedrock port over TCP: its
-   Geyser does not serve NetherNet signaling. No answer at all means the
-   window is closed on TCP or the tunnel is down.
+   A `200` answer comes from Geyser through the relay.
 5. Join from a real Bedrock client: add a server at `<host>:<port>` (the
    reported `bedrock_address`/`bedrock_port`; no SRV record, the port must be
    typed). Expect Floodgate auth (no Java account) and, on an older Java
