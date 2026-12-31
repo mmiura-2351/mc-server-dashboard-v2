@@ -41,7 +41,7 @@ import (
 // ALPN is the QUIC application-layer protocol negotiated with the relay's
 // Bedrock tunnel listener (docs/app/BEDROCK_TUNNEL.md Section 4); it must
 // match relay/internal/bedrock.ALPN exactly.
-const ALPN = "mcsd-bedrock/1"
+const ALPN = "mcsd-bedrock/2"
 
 // geyserPort is Geyser's constant in-container RakNet port
 // (docs/app/BEDROCK_TUNNEL.md Section 2): every server's container listens
@@ -414,7 +414,7 @@ func (m *Manager) dialHost(serverID string) string {
 	return m.gameBindIP
 }
 
-// tlsConfig builds the relay-dial TLS config: ALPN mcsd-bedrock/1, and a
+// tlsConfig builds the relay-dial TLS config: ALPN mcsd-bedrock/2, and a
 // custom root pool when caPEM is non-empty (otherwise system roots — a public
 // CA), mirroring worker/internal/adapters/tunnel.Dialer.tlsConfig.
 func tlsConfig(caPEM string) (*tls.Config, error) {

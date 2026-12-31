@@ -273,11 +273,13 @@ func TestBedrockDatagramsInAndOut(t *testing.T) {
 	}
 }
 
-// TestBedrockOversizedDatagramDropMetric asserts an oversized ingress datagram
-// increments datagrams_dropped_total{in,oversized}.
+// TestBedrockOversizedDatagramDropMetric asserts the datagram budget: a
+// 1232-byte ingress datagram is forwarded whole, and a 1233-byte one is dropped
+// and increments datagrams_dropped_total{in,oversized}. The sizes are literals,
+// not maxDatagramPayload, so the test pins the budget itself.
 func TestBedrockOversizedDatagramDropMetric(t *testing.T) {
 	m, reg := newBedrockMetrics(t)
-	server, _ := quicConnPair(t)
+	server, client := quicConnPair(t)
 	caps := ipcaps.NewIPCaps(0, 0, 0, nil, nil)
 	_, dialAddr, stop := runInstrumentedTunnel(t, server, caps, m)
 	defer stop()
@@ -288,7 +290,22 @@ func TestBedrockOversizedDatagramDropMetric(t *testing.T) {
 	}
 	defer func() { _ = fakeClient.Close() }()
 
-	oversized := make([]byte, maxDatagramPayload+1)
+	largest := make([]byte, 1232)
+	largest[0] = 0x84
+	if _, err := fakeClient.WriteTo(largest, dialAddr); err != nil {
+		t.Fatalf("WriteTo: %v", err)
+	}
+	rctx, rcancel := context.WithTimeout(context.Background(), starvationBudget)
+	defer rcancel()
+	frame, err := client.ReceiveDatagram(rctx)
+	if err != nil {
+		t.Fatalf("a 1232-byte datagram was not forwarded: %v", err)
+	}
+	if got := len(frame) - FlowIDSize; got != len(largest) {
+		t.Errorf("forwarded payload = %d bytes, want %d", got, len(largest))
+	}
+
+	oversized := make([]byte, 1233)
 	oversized[0] = 0x84
 	if _, err := fakeClient.WriteTo(oversized, dialAddr); err != nil {
 		t.Fatalf("WriteTo: %v", err)

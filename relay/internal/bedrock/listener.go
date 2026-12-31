@@ -28,17 +28,17 @@ import (
 // ALPN is the QUIC application-layer protocol the Bedrock tunnel listener
 // negotiates, distinguishing it on the wire from any other QUIC service that
 // might share the relay's tunnel certificate (docs/app/BEDROCK_TUNNEL.md).
-const ALPN = "mcsd-bedrock/1"
+// Version 2 adds the signaling streams: a peer that offers another version
+// fails at the dial.
+const ALPN = "mcsd-bedrock/2"
 
-// maxDatagramPayload is the RakNet-payload budget the relay is willing to
-// forward in one QUIC DATAGRAM. It is deliberately conservative -- well under
-// quic-go's initial per-datagram estimate and under RakNet's own commonly used
-// "safe" MTU tier -- so RakNet's own MTU discovery (the client<->relay leg,
-// which the relay does not participate in) converges on a size the
-// relay<->Worker QUIC leg can always carry. See docs/app/BEDROCK_TUNNEL.md
-// "Datagram MTU" for the full rationale; do not change without updating that
-// doc.
-const maxDatagramPayload = 1200
+// maxDatagramPayload is the largest client datagram the relay forwards in one
+// QUIC DATAGRAM: 1280, the IPv6 minimum MTU, less the IPv6 and UDP headers.
+// With the 4-byte flow id the frame is 1236 bytes, under the 1243 that
+// quic-go accepts on a fresh connection over a path of at least 1340 bytes.
+// See docs/app/BEDROCK_TUNNEL.md "Datagram MTU"; do not change without
+// updating that doc.
+const maxDatagramPayload = 1232
 
 // maxIdleTimeout is the explicit QUIC idle timeout the listener applies to
 // every tunnel connection (quic.Config.MaxIdleTimeout; the effective timeout

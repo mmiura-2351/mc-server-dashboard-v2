@@ -3,6 +3,7 @@ package bedrock
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"log/slog"
@@ -151,6 +152,22 @@ func TestListenerHandshakeAccept(t *testing.T) {
 	call := validator.lastCall()
 	if call.serverID != "srv-1" || call.bedrockPort != 0 || call.token != "tok" {
 		t.Errorf("ValidateBedrockTunnel called with %+v, want {srv-1 0 tok}", call)
+	}
+}
+
+// TestListenerRefusesPreviousALPN pins the protocol version: a Worker that
+// still offers mcsd-bedrock/1 fails at the dial, before any handshake stream.
+func TestListenerRefusesPreviousALPN(t *testing.T) {
+	ln, stop := newTestListener(t, &fakeValidator{valid: true})
+	defer stop()
+
+	ctx, cancel := context.WithTimeout(context.Background(), starvationBudget)
+	defer cancel()
+	tlsConf := &tls.Config{NextProtos: []string{"mcsd-bedrock/1"}, InsecureSkipVerify: true, MinVersion: tls.VersionTLS13} //nolint:gosec
+	conn, err := quic.DialAddr(ctx, ln.Addr().String(), tlsConf, &quic.Config{EnableDatagrams: true, HandshakeIdleTimeout: starvationBudget})
+	if err == nil {
+		_ = conn.CloseWithError(0, "test done")
+		t.Fatal("a dial offering mcsd-bedrock/1 succeeded, want it refused")
 	}
 }
 
