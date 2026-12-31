@@ -224,6 +224,13 @@ export const ja: Record<TranslationKey, string> = {
   "dashboard.startCrashed": "再起動",
   "dashboard.stop": "停止",
   "dashboard.restart": "再起動",
+
+  "dashboard.startServer": "{name} を起動",
+  "dashboard.startCrashedServer": "{name} を再起動",
+  "dashboard.stopServer": "{name} を停止",
+  "dashboard.restartServer": "{name} を再起動",
+  "dashboard.moreActions": "{name} のその他の操作",
+
   "dashboard.view.label": "サーバー一覧の表示",
   "dashboard.view.cards": "カード",
   "dashboard.view.table": "テーブル",

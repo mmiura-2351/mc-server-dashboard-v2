@@ -1064,8 +1064,41 @@ MC Dashboard`).
   `servers` frames of a server created or deleted elsewhere); on WS
   loss fall back to 10s polling of `GET …/servers` with a "live degraded"
   indicator.
-- Quick actions on card: start / stop / restart (permission-scoped). Several
-  rows can fail at once, so each action's toast names its server (7.4).
+- Quick actions on each server, in the cards and in the table: one labelled
+  button, plus a "More actions" (`⋯`) menu button when more applies. The
+  actions are the lifecycle actions the server page's header shows for the
+  server (6.4), among those the user may use (7.3): an action that does not
+  apply is not drawn. The first, in the order Start, Stop, Restart, is the
+  button, and the rest are the menu's; with nothing left for the menu there is
+  no menu button, and with no action at all the server shows none. So a
+  stopped server shows Start (labelled Restart when it crashed), a running one
+  Stop with Restart in the menu, and a starting or restarting one, or one
+  crashed under a running intent, Stop alone. A server whose start is held
+  (stopping, stopped but not yet released, or whose creation has not finished)
+  shows Start disabled with its reason, and what else applies in the menu: Stop
+  while a Worker is still assigned and the server reads no transitional state
+  (6.4). Two controls never share a label.
+  - Each control's accessible name holds its action and the server's name
+    ("Stop survival", "More actions for survival"). The disabled Start stays
+    focusable, and its reason is its accessible description and its tooltip.
+  - The menu is the server page's Stop menu pattern (6.4): Tab reaches the
+    button, then the menu button; Enter, Space or ArrowDown opens the menu on
+    its first item, and Escape closes it onto the menu button. After an action
+    the focus stays on a control of the same row: the button keeps it when it
+    turns from Start into Stop, stays while its request is in flight, and
+    takes it when the menu button goes. When the button goes too, as for a
+    user who may only stop a server that is now stopping, the server's name
+    takes it.
+  - The button drops an activation within 500 ms of the row's last action,
+    from the button or from its menu. So a double click or a second Enter on
+    Start sends one start, and no stop once the button has turned into Stop,
+    and a quick Enter after Restart from the menu, which hands the focus to
+    Stop, sends no stop. The rest of a double or triple click on a menu item
+    is dropped, since the closed menu no longer covers what lay under it, as
+    the button of the row below; the next click that starts a new count gets
+    through.
+  - Several rows can fail at once, so each action's toast names its server
+    (7.4).
 - Empty state → CTA to the create wizard.
 - A member without `server:read`, whom the API refuses the list (403), sees
   "You do not have permission to view this community's servers." in its place
@@ -1289,8 +1322,9 @@ MC Dashboard`).
   start until the release (`409 transition_conflict`). So under a stopped
   intent with a Worker still assigned, whatever the server reads (stopping,
   still running in a drain's grace window, or at rest), Start shows disabled
-  with "Waiting for the stop to finish and release the server…" (on a dashboard
-  card, as the button's tooltip) until the release frame frees it. The reason
+  with "Waiting for the stop to finish and release the server…" (on the
+  dashboard, as the button's description and tooltip, 6.2) until the release
+  frame frees it. The reason
   holds whether the release is pending on a final snapshot, a re-sent stop, or
   a Worker that has gone offline. `webui/src/pages/startGuard.json` lists the
   API's answer for every (desired, observed, assigned) row, and the Web UI and
@@ -1303,8 +1337,8 @@ MC Dashboard`).
   needs a running intent and an assigned Worker: it is hidden under a stopped
   intent even while the process still runs (a drain's grace window), and
   whenever no Worker is assigned, since the API refuses it in both cases
-  (`409 invalid_transition`). The dashboard card quick actions follow the same
-  rules and disable them.
+  (`409 invalid_transition`). The dashboard's quick actions follow the same
+  rules, and hide an action that does not apply as this header does (6.2).
 - Delete (the Settings tab's danger zone, 6.9) needs no Worker assigned, for
   the same reason as Start: the API refuses a delete until the release
   (`409 server_assigned`). While a Worker is assigned, Delete shows disabled
@@ -1338,8 +1372,8 @@ MC Dashboard`).
   the server cannot be started or exported until it finishes, that each
   scheduled start of it is recorded as a failure, and, if the banner does not
   clear shortly, to delete the server and create or import it again. Start
-  shows disabled with the banner as its reason (on a dashboard card, as the
-  button's tooltip), since the API refuses it first
+  shows disabled with the banner as its reason (on the dashboard, as the
+  button's description and tooltip), since the API refuses it first
   (`409 creation_incomplete`), whatever the intent and the assignment. Both
   Exports (the header's and the danger zone's) show disabled with the banner
   as their reason too, since the API refuses the export the same way (#4069).
@@ -1359,8 +1393,8 @@ MC Dashboard`).
   retried automatically." for `unavailable`, which covers both refusals. Each
   ends "Until it succeeds, the server cannot be started, edited, backed up or
   deleted."
-  Start names the notice as its reason (on a dashboard card, as the button's
-  tooltip). The at-rest writes and Delete name the refusal in place of the
+  Start names the notice as its reason (on the dashboard, as the button's
+  description and tooltip). The at-rest writes and Delete name the refusal in place of the
   neutral release reason, for example "The server's host could not complete
   the stop and its final save, so the server stays held. This is retried
   automatically; wait for it to succeed, then try again." Stop stays offered,

@@ -1469,10 +1469,10 @@ export function ServerFilesTab({
       ) {
         return;
       }
-      // Nor while the context menu or the stop menu is open: its keys are the
-      // menu's. Only these two count, so no other menu in the page can switch
-      // the shortcuts off.
-      if (document.querySelector(".file-context-menu, .stop-menu") !== null) {
+      // Nor while the context menu or a menu button's menu, as Stop's, is
+      // open: its keys are the menu's. Only these two count, so no other menu
+      // in the page can switch the shortcuts off.
+      if (document.querySelector(".file-context-menu, .menu-panel") !== null) {
         return;
       }
 
