@@ -1305,9 +1305,9 @@ describe("DashboardPage server actions", () => {
   });
 
   // A menu item's click closes the menu under the pointer, and the rest of a
-  // double click lands on what lay under the item: in the table, the button of
-  // the row below. It is dropped.
-  it("sends nothing for the rest of a double click on a menu item", async () => {
+  // double or triple click lands on what lay under the item: in the table, the
+  // button of the row below. It is dropped, and the next click gets through.
+  it("sends nothing for the rest of a triple click on a menu item, and lets the next click through", async () => {
     mockApi.get.mockResolvedValue([
       server({ id: "s1", name: "survival" }),
       server({
@@ -1337,11 +1337,18 @@ describe("DashboardPage server actions", () => {
     });
     fireEvent.click(below, { detail: 2 });
     fireEvent.dblClick(below, { detail: 2 });
+    fireEvent.click(below, { detail: 3 });
 
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
     expect(mockApi.post.mock.calls).toEqual([
       [`/api/communities/${CID}/servers/s1/restart`],
     ]);
+    fireEvent.click(below, { detail: 1 });
+    await waitFor(() =>
+      expect(mockApi.post).toHaveBeenLastCalledWith(
+        `/api/communities/${CID}/servers/s2/start`,
+      ),
+    );
   });
 });
 

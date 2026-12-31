@@ -13,17 +13,16 @@ import { topmostDialog } from "./Modal.tsx";
 import { clampPopoverOffset, VIEWPORT_MARGIN } from "./Popover.tsx";
 
 // An item's click closes the menu under the pointer, so the rest of a double
-// click on the item, its second click and its dblclick, would land on whatever
-// lay under it, as the button of the row below. Both carry a click count of 2
-// or more: they are dropped before any handler sees them, up to the dblclick or
-// a click that starts a new count.
-function dropRestOfDoubleClick() {
+// or triple click on the item, its further clicks and its dblclick, would land
+// on whatever lay under it, as the button of the row below. Each carries a
+// click count of 2 or more: they are dropped before any handler sees them, up
+// to a click that starts a new count, or the keyboard's, which counts none.
+function dropRestOfMultiClick() {
   const drop = (event: MouseEvent) => {
     if (event.detail >= 2) {
       event.preventDefault();
       event.stopPropagation();
-    }
-    if (event.detail < 2 || event.type === "dblclick") {
+    } else {
       document.removeEventListener("click", drop, true);
       document.removeEventListener("dblclick", drop, true);
     }
@@ -271,7 +270,7 @@ export function MenuButton({
                 // A click from the pointer counts its clicks; the keyboard's,
                 // zero.
                 if (event.detail > 0) {
-                  dropRestOfDoubleClick();
+                  dropRestOfMultiClick();
                 }
                 activate(item);
               }}

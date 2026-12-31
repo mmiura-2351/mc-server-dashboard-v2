@@ -1071,9 +1071,14 @@ bar, like an org switcher). Admin pages appear only for platform admins.
     takes it when the menu button goes. When the button goes too, as for a
     user who may only stop a server that is now stopping, the server's name
     takes it.
-  - The button drops a second activation within 500 ms of the one it ran, so
-    a double click or a second Enter on Start sends one start, and no stop
-    once the button has turned into Stop.
+  - The button drops an activation within 500 ms of the row's last action,
+    from the button or from its menu. So a double click or a second Enter on
+    Start sends one start, and no stop once the button has turned into Stop,
+    and a quick Enter after Restart from the menu, which hands the focus to
+    Stop, sends no stop. The rest of a double or triple click on a menu item
+    is dropped, since the closed menu no longer covers what lay under it, as
+    the button of the row below; the next click that starts a new count gets
+    through.
   - Several rows can fail at once, so each action's toast names its server
     (7.4).
 - Empty state → CTA to the create wizard.
