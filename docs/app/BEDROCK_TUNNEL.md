@@ -296,8 +296,12 @@ QUIC connection:
   candidates) are passed on. The relay matches the path as the player sent
   it, so an escaped form such as `/v1/%6aoin` does not pass, and `<id>` must
   be one segment of letters, digits, `-`, `.`, `_` or `~`, and not `.` or
-  `..`. A query is passed on as sent. The relay answers anything else itself
-  (404), and no stream is opened for it (Section 8).
+  `..`. A query is passed on as sent when Go's `httputil.ReverseProxy` can
+  parse it. One it cannot, such as one with a `;` or a malformed `%` escape,
+  is rebuilt: the parameters it cannot parse are dropped, and the rest are
+  sorted by name and escaped again, so `?b=2&a=%zz&c=1;d=2` reaches the server
+  as `?b=2`. The relay answers anything else itself (404), and no stream is
+  opened for it (Section 8).
 - **The player's address.** The relay removes any `X-Forwarded-For`,
   `X-Forwarded-Host` and `X-Forwarded-Proto` header the player sent and sets
   them from the connection, so `X-Forwarded-For` is the player's own address.
