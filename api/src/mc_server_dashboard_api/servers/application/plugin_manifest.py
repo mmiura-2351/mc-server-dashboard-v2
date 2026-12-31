@@ -850,9 +850,9 @@ _PAPER_FALSE = frozenset({"false", "f", "no", "n", "0", "off"})
 def _paper_server_dependencies(data: dict[str, object]) -> list[dict[str, object]]:
     """The entries under ``dependencies.server`` of a ``paper-plugin.yml``, in order.
 
-    Paper's check for a missing dependency reads only an entry's ``required``, which
-    is true when it is not given (``DependencyConfiguration``). An entry that is not
-    a block mapping is not read.
+    Paper's default plugin loading checks only an entry's ``required`` for a missing
+    dependency, and it is true when not given (``DependencyConfiguration``). An entry
+    that is not a block mapping is not read.
     ``dependencies.bootstrap`` is not read: Paper checks it only for a plugin with a
     ``bootstrapper``, and only the plugins that have one meet it.
     """
