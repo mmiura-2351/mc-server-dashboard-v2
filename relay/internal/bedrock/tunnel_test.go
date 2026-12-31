@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -36,7 +37,7 @@ func runTunnel(t *testing.T, server *quic.Conn, caps *ipcaps.IPCaps) (*net.UDPAd
 // the session-reporting tests.
 func runTunnelRec(t *testing.T, server *quic.Conn, caps *ipcaps.IPCaps, serverID string, sessions SessionRecorder) (*net.UDPAddr, func()) {
 	t.Helper()
-	tun, err := bind(0, serverID, server, caps, sessions, nil, testLogger())
+	tun, err := bind(0, serverID, server, caps, ipcaps.NewIPCaps(0, 0, 0, nil, nil), nil, sessions, nil, testLogger())
 	if err != nil {
 		t.Fatalf("bind: %v", err)
 	}
@@ -91,21 +92,26 @@ func TestBindUnbindLifecycle(t *testing.T) {
 // relies on: an external close() call -- exactly what Listener.bindOrTakeover
 // does to a stale tunnel it is displacing -- must force-close the QUIC
 // connection, unblock run()'s pumps so the goroutine it runs in actually
-// returns (no leak), and release the UDP port so a new bind on the same port
-// succeeds immediately after. It also exercises close's idempotency: run()'s
+// returns (no leak), and release the port on UDP and on TCP so a new bind on
+// the same port succeeds immediately after. It also exercises close's idempotency: run()'s
 // own teardown calls close() again once pumpQUICToUDP unblocks, which must be a
 // harmless no-op (no double-close panic/error).
 func TestTunnelCloseUnblocksRunAndFreesPort(t *testing.T) {
 	server, client := quicConnPair(t)
 	caps := ipcaps.NewIPCaps(0, 0, 0, nil, nil)
 
-	tun, err := bind(0, testServerID, server, caps, noopRecorder{}, nil, testLogger())
+	tun, err := bind(0, testServerID, server, caps, ipcaps.NewIPCaps(0, 0, 0, nil, nil), nil, noopRecorder{}, nil, testLogger())
 	if err != nil {
 		t.Fatalf("bind: %v", err)
 	}
 	udpAddr, ok := tun.Addr().(*net.UDPAddr)
 	if !ok {
 		t.Fatalf("Addr() = %T, want *net.UDPAddr", tun.Addr())
+	}
+	tcpAddr := fmt.Sprintf(":%d", udpAddr.Port)
+	if ln, err := net.Listen("tcp", tcpAddr); err == nil {
+		_ = ln.Close()
+		t.Fatal("expected the port to be bound on TCP while the tunnel is live")
 	}
 
 	runDone := make(chan struct{})
@@ -129,13 +135,18 @@ func TestTunnelCloseUnblocksRunAndFreesPort(t *testing.T) {
 		t.Fatal("expected the QUIC connection to be closed after close()")
 	}
 
-	// The UDP socket must be released, not just the QUIC connection.
-	ln, err := net.ListenPacket("udp", udpAddr.String())
-	if err != nil {
-		t.Errorf("expected the port to be free after close(): %v", err)
-		return
+	// The port must be released on UDP and on TCP, not just the QUIC
+	// connection.
+	if ln, err := net.ListenPacket("udp", udpAddr.String()); err != nil {
+		t.Errorf("expected the port to be free on UDP after close(): %v", err)
+	} else {
+		_ = ln.Close()
 	}
-	_ = ln.Close()
+	if ln, err := net.Listen("tcp", tcpAddr); err != nil {
+		t.Errorf("expected the port to be free on TCP after close(): %v", err)
+	} else {
+		_ = ln.Close()
+	}
 }
 
 func TestPumpFramingRoundTrip(t *testing.T) {
@@ -431,7 +442,7 @@ func TestReaderDoesNotStallWhenSendQueueFull(t *testing.T) {
 	// Disable the per-IP caps so many distinct 127.0.0.1 source ports (one flow
 	// each) are admitted; only the reader's non-blocking behaviour is under test.
 	caps := ipcaps.NewIPCaps(0, 0, 0, nil, nil)
-	tun, err := bind(0, testServerID, server, caps, noopRecorder{}, nil, testLogger())
+	tun, err := bind(0, testServerID, server, caps, ipcaps.NewIPCaps(0, 0, 0, nil, nil), nil, noopRecorder{}, nil, testLogger())
 	if err != nil {
 		t.Fatalf("bind: %v", err)
 	}
@@ -501,7 +512,7 @@ func TestReaderDoesNotStallWhenSendQueueFull(t *testing.T) {
 func TestFlowEvictionRacesPumps(t *testing.T) {
 	server, client := quicConnPair(t)
 	caps := ipcaps.NewIPCaps(100, 0, -1, nil, nil)
-	tun, err := bind(0, testServerID, server, caps, noopRecorder{}, nil, testLogger())
+	tun, err := bind(0, testServerID, server, caps, ipcaps.NewIPCaps(0, 0, 0, nil, nil), nil, noopRecorder{}, nil, testLogger())
 	if err != nil {
 		t.Fatalf("bind: %v", err)
 	}

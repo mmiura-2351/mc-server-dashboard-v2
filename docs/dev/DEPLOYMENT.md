@@ -2489,6 +2489,17 @@ for any new code is in place before the worker starts emitting it.
 > The disk space comes back when the automatic vacuum next runs, not at the
 > deletion.
 
+> **Upgrading past issue #5866: update Geyser, upgrade the relay and every
+> Worker together, and open the Bedrock window on TCP.** Only when the Bedrock
+> gate is on. Update Geyser on every Bedrock server to 2.13.0-b1360 or later
+> first. The tunnel protocol is now `mcsd-bedrock/2`: a relay and a Worker on
+> different versions refuse each other, and Bedrock stays down until both are
+> upgraded. The relay now also publishes `19132-19231/tcp`: allow it inbound
+> beside the UDP rule. The relay tells players its public address by resolving
+> `relay.base_domain`: after the upgrade, check that the relay's log line with
+> its Bedrock public address (`bedrock public address`, written when the first
+> tunnel binds) shows the address players reach.
+
 **Automated path:** `make update` (`scripts/update.sh`) resolves the ref to
 deploy, refuses it when it would roll the stack back ("Rolling back a release"
 below), runs the preflight against it, moves the checkout there, detects which
@@ -2891,12 +2902,13 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > from the same `MCD_API_RELAY__BEDROCK_ENABLED` flag the API reads (see
 > `.env.example`), so operators toggle Bedrock in one place for both services. A
 > Java-only / Bedrock-off relay binds neither the Bedrock tunnel port
-> (`25675/udp`) nor the per-server `19132-19231/udp` window, so it cannot fail
-> to start on a host-port conflict there. `compose.yaml` does, however,
-> *publish* both Bedrock UDP port entries unconditionally (Compose has no clean
-> per-port conditional syntax on a single service) — if a host already has
-> something else bound to `25675/udp` or a port in `19132-19231/udp`, the relay
-> container can fail Docker's own port allocation even with Bedrock disabled;
+> (`25675/udp`) nor the per-server `19132-19231` window (UDP and TCP), so it
+> cannot fail to start on a host-port conflict there. `compose.yaml` does,
+> however, *publish* the Bedrock port entries unconditionally (Compose has no
+> clean per-port conditional syntax on a single service) — if a host already
+> has something else bound to `25675/udp` or a port in `19132-19231` on UDP or
+> TCP, the relay container can fail Docker's own port allocation even with
+> Bedrock disabled;
 > free the conflicting port or move the relay to a host without one. See
 > [`../app/RELAY.md`](../app/RELAY.md) Section 13 and
 > [`../app/BEDROCK_TUNNEL.md`](../app/BEDROCK_TUNNEL.md) Section 9 for the
@@ -2949,10 +2961,10 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 
 > **Caveat — the relay's Worker dial-back port binds to loopback by
 > default.** `compose.yaml` publishes the relay's `25665` on
-> `${RELAY_CONTROL_BIND_IP:-127.0.0.1}`, not on every interface. The three
-> other relay publications — `25565`, `25675/udp` and `19132-19231/udp` — are
-> on every interface. The loopback bind closes a path that network segmentation
-> does not: a port published with no host IP is DNATed from every interface, so
+> `${RELAY_CONTROL_BIND_IP:-127.0.0.1}`, not on every interface. The other
+> relay publications — `25565`, `25675/udp` and `19132-19231` on UDP and TCP —
+> are on every interface. The loopback bind closes a path that network
+> segmentation does not: a port published with no host IP is DNATed from every interface, so
 > a plugin in a Minecraft container would reach the dial-back tunnel through the
 > bridge gateway even though the MC containers are off `mcsd`
 > ([`../app/SECURITY.md`](../app/SECURITY.md) Section 6).
@@ -4251,8 +4263,8 @@ relay advertises an empty CA bundle and Workers fall back to their system roots.
    ([`../app/SECURITY.md`](../app/SECURITY.md) Section 6). Only a worker on
    another host needs the port off loopback — see
    [Section 8](#the-relay-tunnel-port-for-a-cross-host-worker). The
-   three player-facing / Bedrock publications (`25565`, `25675/udp`,
-   `19132-19231/udp`) are on every interface either way.
+   player-facing / Bedrock publications (`25565`, `25675/udp`,
+   `19132-19231` on UDP and TCP) are on every interface either way.
 
 3. Rebuild and bring the stack up:
 
@@ -4407,7 +4419,7 @@ relay control surface is active.
 | 25565 | TCP | inbound | player game connections |
 | 25665 | TCP | host-local (loopback) by default | Worker dial-back (TLS tunnel). Published on `${RELAY_CONTROL_BIND_IP:-127.0.0.1}`, so the in-compose worker (which dials `relay:25665` over `mcsd`) needs nothing inbound here. Open it — and set both `RELAY_CONTROL_BIND_IP` and `MCD_RELAY_TUNNEL_PUBLIC_ENDPOINT` — only for a worker on another host (Section 8) |
 | 25675 | UDP | inbound | Worker's Bedrock QUIC tunnel dial-back (`bedrock.tunnel_listen`) — only when the Bedrock gate is on |
-| 19132-19231 | UDP | inbound | Bedrock player connections (`ports.bedrock_range_start..end` default window) — only when the Bedrock gate is on |
+| 19132-19231 | UDP and TCP | inbound | Bedrock player connections (`ports.bedrock_range_start..end` default window): game traffic on UDP, NetherNet's join signaling on TCP — only when the Bedrock gate is on |
 | 50051 | TCP | internal (`mcsd` and `mcsd-tunnel` only — not `mcsd-servers`) | gRPC control plane (not published) |
 | 9090 | TCP | internal (`mcsd` and `mcsd-tunnel` only — not `mcsd-servers`) | API Prometheus exposition (not published; off unless `MCD_API_METRICS__ENABLED=true` — see Section 8) |
 | 9090 | TCP | relay-local (loopback) | Relay Prometheus exposition + `/healthz` (off unless `MCD_RELAY_METRICS_ENABLED=true`; binds `127.0.0.1` by default, RELAY.md Section 13). Same port number as the API's, above: distinct containers under compose, but a collision if both run natively on this host |
@@ -4415,8 +4427,8 @@ relay control surface is active.
 ### Bedrock (Geyser)
 
 Bedrock-edition players can join through the same relay, over a separate QUIC
-tunnel and per-server UDP ingress (see `docs/app/BEDROCK.md` for the feature
-overview and `docs/app/BEDROCK_TUNNEL.md` for the wire-level design). It builds
+tunnel and per-server ingress on UDP and TCP (see `docs/app/BEDROCK.md` for
+the feature overview and `docs/app/BEDROCK_TUNNEL.md` for the wire-level design). It builds
 on the relay setup above (same tunnel TLS material; DNS needs one extra
 record — see below) and needs these additional steps:
 
@@ -4429,18 +4441,22 @@ record — see below) and needs these additional steps:
 
    The relay's wildcard `*.<base_domain>` covers Java's `<slug>.<base_domain>`
    join hostnames, but Bedrock's join address is the bare `<base_domain>`
-   (routed by UDP port, no slug), and a wildcard does not match the apex. An
-   HTTP(S) proxy (e.g. Cloudflare orange-cloud) must NOT be enabled on either
-   record — it won't pass Minecraft's TCP or Bedrock's UDP. Without the apex
-   record, Bedrock clients must connect by raw IP; the hostname fails with
-   Bedrock's "Server address is not correctly formatted" (its message for a
-   hostname it can't resolve).
+   (routed by port, no slug), and a wildcard does not match the apex. The
+   relay also resolves this record itself and names its addresses in every
+   NetherNet join answer, so it must hold the addresses players reach the relay
+   at. An HTTP(S) proxy (e.g. Cloudflare orange-cloud) must NOT be enabled on
+   either record — it won't pass Minecraft's TCP or Bedrock's UDP. Without the
+   apex record the relay knows no public address, so every NetherNet join
+   offer gets `503` and those clients cannot join, by hostname or by raw IP. A
+   RakNet client can still join by raw IP; the hostname fails with Bedrock's
+   "Server address is not correctly formatted" (its message for a hostname it
+   can't resolve).
 2. Set `MCD_API_RELAY__BEDROCK_ENABLED=true` in `.env` (see `.env.example`) —
    this single flag also gates the relay's own Bedrock listener (see the
    Bedrock caveat in [Section 9](#9-upgrade)).
 3. Open the two additional firewall rows above on the relay host: the Bedrock
-   QUIC tunnel port (25675/udp) and the client-facing UDP window
-   (19132-19231/udp, `compose.yaml`'s relay service already publishes both).
+   QUIC tunnel port (25675/udp) and the client-facing window (19132-19231 on
+   UDP and TCP, `compose.yaml`'s relay service already publishes both).
 4. Rebuild and bring the stack up (`docker compose up -d --build`), same as
    [Enabling the relay profile](#enabling-the-relay-profile).
 
@@ -4502,6 +4518,14 @@ Bedrock client. Verify those manually against a live deployment:
 
    A reply starting with byte `1c` is an Unconnected Pong — Geyser is up and
    reachable through the relay.
+
+   Then check NetherNet's signaling on the same port, over TCP:
+
+   ```sh
+   curl -sS -i http://<host>:<port>/v1/join
+   ```
+
+   A `200` answer comes from Geyser through the relay.
 5. Join from a real Bedrock client: add a server at `<host>:<port>` (the
    reported `bedrock_address`/`bedrock_port`; no SRV record, the port must be
    typed). Expect Floodgate auth (no Java account) and, on an older Java

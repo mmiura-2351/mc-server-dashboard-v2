@@ -3,22 +3,30 @@
 // Unlike mcsd.controlplane.v1 (Worker<->API) and mcsd.relay.v1 (relay<->API),
 // this package is NOT served over gRPC. It is exchanged directly on a QUIC
 // connection the Worker dials to the relay's Bedrock tunnel listener
-// (docs/app/BEDROCK_TUNNEL.md): after the QUIC/TLS handshake completes, the
-// Worker opens the first bidirectional stream and writes a TunnelHello; the
-// relay answers on the same stream with a TunnelHelloAck, then closes the
-// stream. Bulk RakNet traffic afterward rides QUIC DATAGRAM frames (RFC
-// 9221), not streams — see the datagram wire format below.
+// (docs/app/BEDROCK_TUNNEL.md) with ALPN mcsd-bedrock/2: after the QUIC/TLS
+// handshake completes, the Worker opens the first bidirectional stream and
+// writes a TunnelHello; the relay answers on the same stream with a
+// TunnelHelloAck, then closes the stream. Client packets afterward ride QUIC
+// DATAGRAM frames (RFC 9221) -- see the datagram wire format below -- and each
+// later stream, which only the relay opens, carries one NetherNet signaling
+// request.
 //
-// Stream wire format: each message (in either direction) is a 4-byte
-// big-endian length prefix followed by that many bytes of protobuf-marshaled
-// message data. This is the ONLY message exchanged on the stream in each
-// direction; the stream is closed immediately after (both sides), so no
-// further framing state is needed.
+// Handshake stream wire format: each message (in either direction) is a
+// 4-byte big-endian length prefix followed by that many bytes of
+// protobuf-marshaled message data. This is the ONLY message exchanged on the
+// stream in each direction; the stream is closed immediately after (both
+// sides), so no further framing state is needed.
 //
-// Datagram wire format (the actual RakNet traffic, once TunnelHelloAck.accepted
-// is true): every QUIC DATAGRAM frame (RFC 9221) on the connection, in either
-// direction, is a 4-byte big-endian flow id followed by an opaque RakNet
-// payload -- neither this package nor the relay parses RakNet itself. The
+// Signaling streams: once TunnelHelloAck.accepted is true, the relay opens one
+// bidirectional stream per HTTP request a player sends to the public port on
+// TCP. The stream carries that request and its answer as plain HTTP/1.1
+// bytes, with no framing of this package; the Worker copies it to the
+// server's Bedrock port on TCP.
+//
+// Datagram wire format (the client packets, once TunnelHelloAck.accepted is
+// true): every QUIC DATAGRAM frame (RFC 9221) on the connection, in either
+// direction, is a 4-byte big-endian flow id followed by an opaque client
+// payload -- neither this package nor the relay parses it. The
 // RELAY assigns flow ids, one per distinct Bedrock client source address
 // (ip:port) seen on the bound bedrock_port, for the life of that client's
 // idle window; the Worker does not mint flow ids, it only echoes back the flow
@@ -72,8 +80,8 @@ type TunnelHello struct {
 	// the Worker forwards over this tunnel. Matches
 	// mcsd.controlplane.v1.OpenBedrockTunnel.server_id.
 	ServerId string `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
-	// bedrock_port is the public UDP port the relay binds and routes to this
-	// connection. Matches mcsd.controlplane.v1.OpenBedrockTunnel.bedrock_port.
+	// bedrock_port is the public port the relay binds, on UDP and on TCP, and
+	// routes to this connection. Matches mcsd.controlplane.v1.OpenBedrockTunnel.bedrock_port.
 	BedrockPort uint32 `protobuf:"varint,2,opt,name=bedrock_port,json=bedrockPort,proto3" json:"bedrock_port,omitempty"`
 	// token is the credential the API minted and the relay validates via
 	// ValidateBedrockTunnel. Matches mcsd.controlplane.v1.OpenBedrockTunnel.token.
@@ -136,11 +144,11 @@ func (x *TunnelHello) GetToken() string {
 // TunnelHelloAck is the relay's reply on the same stream.
 type TunnelHelloAck struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// accepted is true when the relay has bound the public UDP port for the
-	// declared bedrock_port and datagram forwarding is live. A tunnel already
-	// bound to that port is displaced. The Worker may then exchange RakNet
-	// datagrams (see the datagram wire format at the top of this file) until the
-	// QUIC connection closes.
+	// accepted is true when the relay has bound the public port, on UDP and on
+	// TCP, for the declared bedrock_port and forwarding is live. A tunnel already
+	// bound to that port is displaced. The Worker may then exchange datagrams and
+	// accept signaling streams (see the wire formats at the top of this file)
+	// until the QUIC connection closes.
 	Accepted bool `protobuf:"varint,1,opt,name=accepted,proto3" json:"accepted,omitempty"`
 	// reject_reason explains a refusal (invalid credential, a failed bind, etc.);
 	// empty when accepted is true. After a rejecting ack the relay waits a

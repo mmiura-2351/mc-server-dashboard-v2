@@ -738,21 +738,24 @@ ports. Two cases:
   opens `api:8000` to every Minecraft container on the host.
 - **The relay publishes its player ports on every interface; only the Worker
   dial-back is bind-scoped.** With the `relay` profile active,
-  `compose.yaml` publishes `25565/tcp`, `25675/udp` and `19132-19231/udp` with
-  **no host IP**, and `25665/tcp` on `${RELAY_CONTROL_BIND_IP:-127.0.0.1}`. So on
-  any relay-enabled deployment a Minecraft container reaches the three
-  no-host-IP publications via the bridge gateway — `25565` always, the two UDP
-  sets only when `MCD_RELAY_BEDROCK_ENABLED=true`, since the relay publishes
-  those unconditionally but binds them only under that flag (a probe against an
+  `compose.yaml` publishes `25565/tcp`, `25675/udp`, `19132-19231/udp` and
+  `19132-19231/tcp` with **no host IP**, and `25665/tcp` on
+  `${RELAY_CONTROL_BIND_IP:-127.0.0.1}`. So on any relay-enabled deployment a
+  Minecraft container reaches the no-host-IP publications via the bridge
+  gateway — `25565` always, the Bedrock sets only when
+  `MCD_RELAY_BEDROCK_ENABLED=true`, since the relay publishes those
+  unconditionally but binds them only under that flag (a probe against an
   unbound one gets a refusal, not a service).
 
-  **`25565` and the Bedrock UDP sets reaching a plugin is accepted, not
+  **`25565` and the Bedrock window reaching a plugin is accepted, not
   scheduled.** They are the product: a relay that players cannot reach relays
   nothing, and Docker's DNAT does not distinguish a packet from a Minecraft
   container from one off the internet. What a plugin gains there is what any
-  internet client already has — the relay's own player listener, behind its
-  per-IP hygiene caps ([`RELAY.md`](RELAY.md) Section 11) — not a control-plane
-  surface. `25675/udp` is the Bedrock **Worker** dial-back and by that argument
+  internet client already has — the relay's own player listeners, behind
+  their per-IP hygiene caps ([`RELAY.md`](RELAY.md) Section 11) — not a
+  control-plane surface. On the window's TCP side that listener is HTTP the
+  relay parses before any login, NetherNet's signaling, limited to two routes
+  and bounded sizes ([`BEDROCK_TUNNEL.md`](BEDROCK_TUNNEL.md) Section 8). `25675/udp` is the Bedrock **Worker** dial-back and by that argument
   would be bind-scoped like `25665`; it is not, because the bind variable is a
   single one, scoped to the Java control port by decision. It is a recorded
   residual: reachable from a Minecraft container whenever the Bedrock gate is
@@ -1271,7 +1274,8 @@ security model, and the following remain true:
   listener but the S3 gateway answers with no credential, and `18333`'s IAM RPCs
   mint an identity the gateway itself then accepts.
 - **A member of `mcsd` terminates internet traffic.** `relay` accepts arbitrary
-  inbound connections — players on `25565` and `19132-19231/udp`, Worker
+  inbound connections — players on `25565` and `19132-19231` (UDP, and HTTP
+  signaling on TCP), Worker
   dial-back tunnels on `25665` and `25675/udp`. Compromising it puts an attacker
   on `mcsd`, with the unauthenticated storage surface above in reach.
   `cloudflared`, which terminates the public tunnel, is not on `mcsd` (issue
@@ -1286,8 +1290,8 @@ security model, and the following remain true:
   default (see "What an MC container can reach" above).
 - **Host-published ports bypass the split entirely.** See the note at the end of
   "What an MC container can reach": publishing the API off loopback, and the
-  relay's `25565` / `25675/udp` / `19132-19231/udp`, are reachable from every
-  Minecraft container on the host. The bind default on the relay's `25665`
+  relay's `25565` / `25675/udp` / `19132-19231` (UDP and TCP), are reachable
+  from every Minecraft container on the host. The bind default on the relay's `25665`
   removes that one port from the list; it does not change the mechanism for the
   rest.
 - **A running server keeps the network it was started on.** An MC container is

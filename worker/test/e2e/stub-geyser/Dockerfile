@@ -1,7 +1,8 @@
 # Stub "Geyser" image for the Bedrock relay e2e: a
-# minimal RakNet Unconnected Ping/Pong responder on :19132/udp standing in for
-# Geyser inside a Minecraft server container (worker/test/e2e/stub-geyser/main.go
-# doc comment has the wire-format detail). It needs no JRE, no JAR, and no
+# minimal RakNet Unconnected Ping/Pong responder on :19132/udp and a NetherNet
+# join responder on :19132/tcp, standing in for Geyser inside a Minecraft server
+# container (worker/test/e2e/stub-geyser/main.go doc comment has the
+# wire-format detail). It needs no JRE, no JAR, and no
 # Modrinth/GeyserMC download.
 #
 # Multi-stage: build the static binary with the fixture's Go toolchain. Its

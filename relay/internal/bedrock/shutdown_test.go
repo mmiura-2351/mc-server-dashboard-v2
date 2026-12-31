@@ -85,7 +85,7 @@ func TestListenerDrainBlocksUntilBedrockSessionEndReachesReporter(t *testing.T) 
 	gate := &gatedRecorder{inner: reporter, endEntered: make(chan string, 1), release: make(chan struct{})}
 	validator := &fakeValidator{valid: true}
 	newCaps := func() *ipcaps.IPCaps { return ipcaps.NewIPCaps(0, 0, 0, nil, nil) }
-	ln, err := NewListener("127.0.0.1:0", selfSignedTLS(t), validator, ipcaps.NewIPCaps(0, 0, 0, nil, nil), newCaps, gate, nil, testLogger())
+	ln, err := NewListener("127.0.0.1:0", selfSignedTLS(t), validator, ipcaps.NewIPCaps(0, 0, 0, nil, nil), newCaps, noPublicAddrs(), gate, nil, testLogger())
 	if err != nil {
 		t.Fatalf("NewListener: %v", err)
 	}
@@ -98,7 +98,7 @@ func TestListenerDrainBlocksUntilBedrockSessionEndReachesReporter(t *testing.T) 
 
 	// A Worker dials out and binds a tunnel on a concrete port (BedrockPort 0
 	// would be OS-assigned and unknowable to the client below).
-	port := freeUDPPort(t)
+	port := freePort(t)
 	conn, ack := doHandshake(t, ln, &bedrocktunnelv1.TunnelHello{ServerId: "srv-1", BedrockPort: port, Token: "tok"})
 	if !ack.GetAccepted() {
 		t.Fatalf("handshake rejected: %q", ack.GetRejectReason())
@@ -183,7 +183,7 @@ func TestListenerDrainBlocksUntilBedrockSessionEndReachesReporter(t *testing.T) 
 func TestTunnelRunJoinsIdleSweepBeforeReturning(t *testing.T) {
 	server, _ := quicConnPair(t)
 	gate := &gatedRecorder{inner: noopRecorder{}, endEntered: make(chan string, 1), release: make(chan struct{})}
-	tun, err := bind(0, testServerID, server, ipcaps.NewIPCaps(0, 0, 0, nil, nil), gate, nil, testLogger())
+	tun, err := bind(0, testServerID, server, ipcaps.NewIPCaps(0, 0, 0, nil, nil), ipcaps.NewIPCaps(0, 0, 0, nil, nil), nil, gate, nil, testLogger())
 	if err != nil {
 		t.Fatalf("bind: %v", err)
 	}

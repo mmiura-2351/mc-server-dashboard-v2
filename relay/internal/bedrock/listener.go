@@ -1,11 +1,14 @@
-// Package bedrock implements the relay's Bedrock (RakNet/UDP) tunnel: a QUIC
-// listener that authenticates a Worker's outbound dial-out (the Bedrock
-// analogue of the Java tunnel listener in relay/internal/tunnel), binds a
-// per-server public UDP port on acceptance, and pumps RakNet datagrams both
-// directions over QUIC DATAGRAM frames (RFC 9221). The relay stays a thin
-// forwarder -- it never parses RakNet -- and holds no state beyond a live
-// tunnel's flow table; the authenticated dial-out IS the registration, so
-// there is no separate server table. See docs/app/BEDROCK_TUNNEL.md.
+// Package bedrock implements the relay's Bedrock tunnel: a QUIC listener that
+// authenticates a Worker's outbound dial-out (the Bedrock analogue of the Java
+// tunnel listener in relay/internal/tunnel), binds a per-server public port on
+// UDP and TCP on acceptance, pumps client datagrams both directions over QUIC
+// DATAGRAM frames (RFC 9221), and carries NetherNet's HTTP signaling over QUIC
+// streams. The datagrams are forwarded without being parsed. Of the signaling
+// the relay reads only the two join requests, and it writes its public
+// address into each join answer. It holds no state beyond a live tunnel's
+// flow table and a short-lived cache of its public address; the authenticated
+// dial-out IS the registration, so there is no separate server table. See
+// docs/app/BEDROCK_TUNNEL.md.
 package bedrock
 
 import (
@@ -28,17 +31,17 @@ import (
 // ALPN is the QUIC application-layer protocol the Bedrock tunnel listener
 // negotiates, distinguishing it on the wire from any other QUIC service that
 // might share the relay's tunnel certificate (docs/app/BEDROCK_TUNNEL.md).
-const ALPN = "mcsd-bedrock/1"
+// Version 2 adds the signaling streams: a peer that offers another version
+// fails at the dial.
+const ALPN = "mcsd-bedrock/2"
 
-// maxDatagramPayload is the RakNet-payload budget the relay is willing to
-// forward in one QUIC DATAGRAM. It is deliberately conservative -- well under
-// quic-go's initial per-datagram estimate and under RakNet's own commonly used
-// "safe" MTU tier -- so RakNet's own MTU discovery (the client<->relay leg,
-// which the relay does not participate in) converges on a size the
-// relay<->Worker QUIC leg can always carry. See docs/app/BEDROCK_TUNNEL.md
-// "Datagram MTU" for the full rationale; do not change without updating that
-// doc.
-const maxDatagramPayload = 1200
+// maxDatagramPayload is the largest client datagram the relay forwards in one
+// QUIC DATAGRAM: 1280, the IPv6 minimum MTU, less the IPv6 and UDP headers.
+// With the 4-byte flow id the frame is 1236 bytes, under the 1243 that
+// quic-go accepts on a fresh connection over a path of at least 1340 bytes.
+// See docs/app/BEDROCK_TUNNEL.md "Datagram MTU"; do not change without
+// updating that doc.
+const maxDatagramPayload = 1232
 
 // maxIdleTimeout is the explicit QUIC idle timeout the listener applies to
 // every tunnel connection (quic.Config.MaxIdleTimeout; the effective timeout
@@ -83,6 +86,7 @@ type Listener struct {
 	validator Validator
 	caps      *ipcaps.IPCaps
 	newIPCaps func() *ipcaps.IPCaps
+	public    *PublicAddrs
 	sessions  SessionRecorder
 	metrics   *metrics.Metrics
 	logger    *slog.Logger
@@ -113,18 +117,19 @@ type Listener struct {
 // enabled unconditionally here via quic.Config (a TLS-level setting would not
 // apply). caps bounds concurrent unauthenticated handshake windows per source
 // IP, as on the TCP tunnel listener; only its connection cap is used. newIPCaps
-// builds a fresh per-server IPCaps for each accepted Tunnel (the public UDP
-// ingress hygiene caps); its lifetime matches the Tunnel's. sessions records
-// promoted Bedrock flows as game_session rows; it is the same reporter the Java
-// game listener uses. m is the shared relay metrics handle; a nil handle is a
-// safe no-op.
-func NewListener(addr string, tlsConf *tls.Config, validator Validator, caps *ipcaps.IPCaps, newIPCaps func() *ipcaps.IPCaps, sessions SessionRecorder, m *metrics.Metrics, logger *slog.Logger) (*Listener, error) {
+// builds the per-server IPCaps of each accepted Tunnel, one for its UDP flows
+// and one for its signaling connections (the public ingress hygiene caps);
+// their lifetime matches the Tunnel's. public names the relay's public address
+// in each join answer. sessions records promoted Bedrock flows as game_session
+// rows; it is the same reporter the Java game listener uses. m is the shared
+// relay metrics handle; a nil handle is a safe no-op.
+func NewListener(addr string, tlsConf *tls.Config, validator Validator, caps *ipcaps.IPCaps, newIPCaps func() *ipcaps.IPCaps, public *PublicAddrs, sessions SessionRecorder, m *metrics.Metrics, logger *slog.Logger) (*Listener, error) {
 	quicConf := &quic.Config{EnableDatagrams: true, MaxIdleTimeout: maxIdleTimeout}
 	ln, err := quic.ListenAddr(addr, tlsConf, quicConf)
 	if err != nil {
 		return nil, err
 	}
-	return &Listener{ln: ln, validator: validator, caps: caps, newIPCaps: newIPCaps, sessions: sessions, metrics: m, logger: logger, handshakeDeadline: handshakeDeadline, tunnels: make(map[uint32]*Tunnel)}, nil
+	return &Listener{ln: ln, validator: validator, caps: caps, newIPCaps: newIPCaps, public: public, sessions: sessions, metrics: m, logger: logger, handshakeDeadline: handshakeDeadline, tunnels: make(map[uint32]*Tunnel)}, nil
 }
 
 // Addr returns the listener's bound address.
@@ -209,6 +214,9 @@ func (l *Listener) handle(ctx context.Context, conn *quic.Conn) {
 	}
 
 	l.logger.Info("bedrock tunnel bound", "server_id", hello.GetServerId(), "bedrock_port", hello.GetBedrockPort())
+	// Resolve the public address now, not at the first join, so the relay
+	// logs it as soon as a tunnel binds.
+	go l.public.Get()
 	tun.run(ctx) // blocks until the connection closes or ctx is cancelled; unbinds on return
 	l.unregister(hello.GetBedrockPort(), tun)
 }
@@ -257,7 +265,7 @@ func (l *Listener) handshake(ctx context.Context, conn *quic.Conn) (*Tunnel, *be
 		return nil, nil
 	}
 
-	tun, err := l.bindOrTakeover(hello.GetBedrockPort(), hello.GetServerId(), conn, l.newIPCaps())
+	tun, err := l.bindOrTakeover(hello.GetBedrockPort(), hello.GetServerId(), conn, l.newIPCaps(), l.newIPCaps())
 	if err != nil {
 		l.logger.Warn("bedrock: bind failed", "bedrock_port", hello.GetBedrockPort(), "error", err)
 		l.metrics.BedrockTunnelRejected(metrics.BedrockRejectBindFailed)
@@ -283,12 +291,12 @@ func (l *Listener) handshake(ctx context.Context, conn *quic.Conn) (*Tunnel, *be
 // reaches here only after passing ValidateBedrockTunnel, so displacing a stale
 // connection is not a new auth surface, and only the live tunnels index is
 // consulted -- no server table. The whole displace-then-bind-then-register
-// sequence (including bind's OS-level ListenPacket) runs under l.mu, so l.mu
+// sequence (including bind's OS-level binds) runs under l.mu, so l.mu
 // serializes any two concurrent hellos for the same port: they never reach the
 // OS-level bind at once. The second blocks on l.mu, then when it proceeds it
 // sees the first's tunnel as the current occupant and displaces it in turn --
 // one takeover after another, never both binding the port simultaneously.
-func (l *Listener) bindOrTakeover(bedrockPort uint32, serverID string, conn *quic.Conn, caps *ipcaps.IPCaps) (*Tunnel, error) {
+func (l *Listener) bindOrTakeover(bedrockPort uint32, serverID string, conn *quic.Conn, caps, signalingCaps *ipcaps.IPCaps) (*Tunnel, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
@@ -297,12 +305,12 @@ func (l *Listener) bindOrTakeover(bedrockPort uint32, serverID string, conn *qui
 		// close is idempotent (sync.Once), so this races harmlessly with old's own
 		// natural teardown. It also unblocks old's pumps (closed UDP socket, closed
 		// QUIC connection), so its run() returns. It must run before bind below so
-		// the UDP port is free to rebind.
+		// the port is free to rebind on UDP and TCP.
 		old.close("displaced by new connection")
 		displaced = true
 	}
 
-	tun, err := bind(bedrockPort, serverID, conn, caps, l.sessions, l.metrics, l.logger)
+	tun, err := bind(bedrockPort, serverID, conn, caps, signalingCaps, l.public, l.sessions, l.metrics, l.logger)
 	if err != nil {
 		delete(l.tunnels, bedrockPort)
 		return nil, err

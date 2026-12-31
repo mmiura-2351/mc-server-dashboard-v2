@@ -834,11 +834,14 @@ taken. A delete frees the server's port for reuse. The allocator skips port
 update request that asks for it explicitly is refused with 409 like a taken
 port.
 
-The API also tracks each server's public Bedrock **UDP** port
-(`server.bedrock_port`), allocated from a dedicated window — an
-independent namespace from the TCP game-port range (TCP and UDP ports do not
-collide) — when the server loads a Geyser plugin and the Bedrock deployment gate
-is on (`relay.enabled` + `relay.bedrock_enabled`, Section 5.13).
+The API also tracks each server's public Bedrock port
+(`server.bedrock_port`), allocated from a dedicated window when the server
+loads a Geyser plugin and the Bedrock deployment gate is on (`relay.enabled` +
+`relay.bedrock_enabled`, Section 5.13). The relay binds a Bedrock port on UDP
+and on TCP, so the window excludes the relay's own binds (`relay.game_port`,
+`relay.tunnel_port`, `relay.bedrock_tunnel_port`), and on a host that runs both
+the relay and a Worker it must not overlap the game-port range: a game port is
+published on the same host on TCP. The defaults do not overlap.
 The default window starts at Bedrock's conventional port 19132 so the first
 allocation lands there. Geyser uninstall, a backup restore that leaves no
 Geyser, and server delete free the port.
@@ -847,8 +850,8 @@ Geyser, and server delete free the port.
 |---|---|---|---|
 | `ports.range_start` | `25565` | | Lowest assignable game port (inclusive). Must be `1..65535`. |
 | `ports.range_end` | `25664` | | Highest assignable game port (inclusive). Must be `1..65535` and `>=` `range_start`. |
-| `ports.bedrock_range_start` | `19132` | | Lowest assignable Bedrock UDP port (inclusive). Must be `1..65535`. |
-| `ports.bedrock_range_end` | `19231` | | Highest assignable Bedrock UDP port (inclusive). Must be `1..65535` and `>=` `bedrock_range_start`. |
+| `ports.bedrock_range_start` | `19132` | | Lowest assignable Bedrock port (inclusive), bound by the relay on UDP and TCP. Must be `1..65535`. |
+| `ports.bedrock_range_end` | `19231` | | Highest assignable Bedrock port (inclusive). Must be `1..65535` and `>=` `bedrock_range_start`. |
 
 ### 5.9 Server memory limits
 
@@ -1003,10 +1006,10 @@ missing, per the secret-blank rule above).
 | `relay.enabled` | `false` | | Master switch: serve `RelayService`, expose `join_hostname`, and run the prune loop ([`RELAY.md`](RELAY.md) Section 9). |
 | `relay.credential` | *required when enabled* | secret | Shared credential the relay must present (`authorization: Bearer <credential>` metadata) to authenticate its gRPC calls (REQUIREMENTS.md NFR-SEC-1). A **separate** credential from `control.worker_credential` so relay and Worker credentials rotate independently ([`RELAY.md`](RELAY.md) Section 6). Printable ASCII characters only, like `control.worker_credential`. |
 | `relay.base_domain` | *required when enabled* | | Routing domain (e.g. `mc.example.com`); used to build `join_hostname` (`<slug>.<base_domain>`) and returned to the relay on `Register` ([`RELAY.md`](RELAY.md) Sections 3, 6). Must be a hostname alone, with no scheme, port or wildcard; a leading or trailing dot is dropped. |
-| `relay.game_port` | `25565` | | The relay container's published game-listener host port ([`RELAY.md`](RELAY.md) Section 13): the port players join on (fixed at 25565 to keep joins port-less). When the relay is enabled the allocator excludes any of these relay ports that fall inside the assignable game-port range so a server is never assigned a port the relay already holds on the host. Must be 1..65535. |
+| `relay.game_port` | `25565` | | The relay container's published game-listener host port ([`RELAY.md`](RELAY.md) Section 13): the port players join on (fixed at 25565 to keep joins port-less). When the relay is enabled the allocator excludes any of these relay ports that fall inside the assignable game-port range, and, with the Bedrock gate on, inside the Bedrock window, so a server is never assigned a port the relay already holds on the host. Must be 1..65535. |
 | `relay.tunnel_port` | `25665` | | The relay container's published tunnel-listener host port ([`RELAY.md`](RELAY.md) Section 13): the Worker dial-back tunnel endpoint. When the relay is enabled the allocator excludes it like `relay.game_port`. Must be 1..65535. |
-| `relay.bedrock_enabled` | `false` | | Bedrock ingress capability. With `relay.enabled`, a server is Bedrock-joinable while it loads a Geyser: a copy that is enabled and whose side is not `client` (issue #5867). Such a copy -- via an install, a catalog install, an enable, a side change, a ZIP import, a modpack or a backup restore -- allocates the server's `bedrock_port` from the dedicated UDP window (Section 5.8), and so does the API's start for a server without one. Server responses surface `bedrock_address` / `bedrock_port`, and a start opens the tunnel, only while the server is joinable: with every copy disabled or client-only the port stays allocated, but the fields go null and no tunnel opens. `GET /api/meta` reports the combined gate as `bedrock_enabled`. Off: nothing is allocated, the fields stay null, and no tunnel opens for a port allocated earlier. |
-| `relay.bedrock_tunnel_port` | `25675` | | The relay container's published Bedrock tunnel (QUIC) **UDP** listener host port. When the Bedrock gate is on, the allocator excludes it from the assignable Bedrock window like `relay.game_port` / `relay.tunnel_port`. Must be 1..65535. |
+| `relay.bedrock_enabled` | `false` | | Bedrock ingress capability. With `relay.enabled`, a server is Bedrock-joinable while it loads a Geyser: a copy that is enabled and whose side is not `client` (issue #5867). Such a copy -- via an install, a catalog install, an enable, a side change, a ZIP import, a modpack or a backup restore -- allocates the server's `bedrock_port` from the dedicated window (Section 5.8), and so does the API's start for a server without one. Server responses surface `bedrock_address` / `bedrock_port`, and a start opens the tunnel, only while the server is joinable: with every copy disabled or client-only the port stays allocated, but the fields go null and no tunnel opens. `GET /api/meta` reports the combined gate as `bedrock_enabled`. Off: nothing is allocated, the fields stay null, and no tunnel opens for a port allocated earlier. |
+| `relay.bedrock_tunnel_port` | `25675` | | The relay container's published Bedrock tunnel (QUIC) **UDP** listener host port. When the Bedrock gate is on, the allocator excludes it from the assignable Bedrock window, with `relay.game_port` / `relay.tunnel_port`. Must be 1..65535. |
 | `relay.session_retention_days` | `90` | | `game_session` prune window in days ([`RELAY.md`](RELAY.md) Section 8). The prune runs hourly, the first time after a random delay of up to 600 seconds from startup. Must be positive. |
 
 ### 5.14 General scheduler

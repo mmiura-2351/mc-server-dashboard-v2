@@ -109,8 +109,9 @@ public IP lives (naturally the API host, which is already public because
 Workers dial into it).
 
 The relay is **stateless** in the REQUIREMENTS.md Section 3 sense: its only state
-is in-flight TCP sessions and a short-lived status cache. Restarting it drops
-active player connections (players reconnect) and loses nothing else.
+is in-flight sessions and tunnels and two short-lived caches, of server status
+and of its own public address (BEDROCK_TUNNEL.md Section 5.1). Restarting it
+drops active player connections (players reconnect) and loses nothing else.
 
 ---
 
@@ -574,6 +575,14 @@ see `docs/dev/DEPLOYMENT.md`
   the hello: a revoked token refuses the next dial but ends no bound tunnel,
   and the Worker closes a stopped server's tunnel itself (BEDROCK_TUNNEL.md
   Section 3).
+- **Bedrock signaling** is plain HTTP on each bound Bedrock port's TCP side,
+  unauthenticated like the game listener, and read before any login: the relay
+  parses the request, passes on only `GET /v1/join` and `POST /v1/join/<id>`,
+  and rewrites the candidate lines of the join answer, which comes from a
+  server container that runs third-party code. Mitigations: those two routes
+  only, an 8 KiB body cap checked before a stream opens, a 64 KiB answer cap,
+  30 s timeouts, at most 64 requests in flight per tunnel, and the per-IP
+  connection and rate caps of the Bedrock port (BEDROCK_TUNNEL.md Section 8).
 - **Relay↔API** matches the Worker posture: server-side TLS on the gRPC
   listener + a dedicated shared secret (`relay.credential`), constant-time
   compared (NFR-SEC-1). mTLS is reserved, not implemented, on this channel as
@@ -583,7 +592,9 @@ see `docs/dev/DEPLOYMENT.md`
   never holds key material.
 - **PII**: player IPs exist in exactly two places — relay memory (in-flight)
   and the `game_session` table (retention-pruned, permission-gated). The
-  relay logs IPs at debug level only.
+  relay logs IPs at debug level only, and passes one on only for Bedrock: the
+  player's own address, in the `X-Forwarded-For` header of each signaling
+  request to the server's Geyser (BEDROCK_TUNNEL.md Section 5.1).
 
 ---
 
@@ -638,10 +649,10 @@ config, wiring at the edge.
 | `tunnel.public_endpoint` | — (required) | `host:port` advertised to Workers via `Register` → `TunnelDial`. No scheme, and a port from 1 to 65535. |
 | `tunnel.tls.cert_file` / `tunnel.tls.key_file` | — (required) | Tunnel listener TLS material. Self-signed is fine: the matching CA PEM travels `Register` → API → `TunnelDial` → Worker verification. |
 | `tunnel.tls.advertised_ca_file` | — (derive from `cert_file`) | CA bundle advertised to Workers for verifying the tunnel cert. Unset → derive from `cert_file` (self-signed). `system` → advertise empty (Workers use system roots; for a publicly-issued cert). A path → advertise that PEM. |
-| `bedrock.enabled` | `false` | Master switch for the Bedrock QUIC/UDP tunnel listener. Off by default so a Java-only relay neither binds nor requires the Bedrock UDP ports below. Wired from the same operator setting as the API's `relay.bedrock_enabled`, via `MCD_RELAY_BEDROCK_ENABLED` (compose sets it from `MCD_API_RELAY__BEDROCK_ENABLED`). |
+| `bedrock.enabled` | `false` | Master switch for the Bedrock QUIC/UDP tunnel listener. Off by default so a Java-only relay neither binds nor requires the Bedrock ports below. Wired from the same operator setting as the API's `relay.bedrock_enabled`, via `MCD_RELAY_BEDROCK_ENABLED` (compose sets it from `MCD_API_RELAY__BEDROCK_ENABLED`). |
 | `bedrock.tunnel_listen` | `:25675` | Bedrock QUIC tunnel listener (RFC 9221 DATAGRAM) — see [`BEDROCK_TUNNEL.md`](BEDROCK_TUNNEL.md). Reuses `tunnel.tls.{cert_file,key_file}` with a distinct ALPN; no separate cert/key config. Bound only when `bedrock.enabled` is true. |
 | `bedrock.tunnel_max_conns_per_ip` | `64` | Per-IP concurrent cap on unauthenticated handshake windows on the Bedrock QUIC listener, mirroring `tunnel.max_conns_per_ip` (Section 11) — see `BEDROCK_TUNNEL.md` Section 8. |
-| `bedrock.max_flows_per_ip` / `bedrock.new_flows_per_ip_per_second` | `32` / `10` | Hygiene caps on a bound Bedrock `bedrock_port`, same posture as `game.max_conns_per_ip` / `game.joins_per_ip_per_second` — see `BEDROCK_TUNNEL.md` Section 8. |
+| `bedrock.max_flows_per_ip` / `bedrock.new_flows_per_ip_per_second` | `32` / `10` | Hygiene caps on a bound Bedrock `bedrock_port`, applied separately to its UDP flows and to its signaling connections on TCP, same posture as `game.max_conns_per_ip` / `game.joins_per_ip_per_second` — see `BEDROCK_TUNNEL.md` Section 8. |
 | `metrics.enabled` | `false` | Master switch for the Prometheus `/metrics` + `/healthz` HTTP endpoint (Section 13). Off by default: the relay is an edge process, so observability is opt-in. Via `MCD_RELAY_METRICS_ENABLED`. A metrics-bind failure is non-fatal (logged, relay keeps serving) — unlike the game/tunnel binds. |
 | `metrics.listen` | `127.0.0.1:9090` | Metrics/health listener address. Loopback by default so the endpoint is never exposed on the public interface without an explicit choice. Via `MCD_RELAY_METRICS_LISTEN`. |
 | `log.level` / `log.format` | as Worker | Standard logging keys. As on the Worker, every log line the relay writes goes through the handler and no control character is written raw ([`CONFIGURATION.md`](CONFIGURATION.md) Section 6.4): its own records, the standard `log` package's (as `WARN` records), grpc-go's (errors only unless `GRPC_GO_LOG_SEVERITY_LEVEL` asks for more), the metrics server's own errors as `ERROR` records, and the error it exits on (`relay failed`). |
@@ -654,8 +665,8 @@ A blank (empty or whitespace-only) value of a required key or of
 the command.
 
 **Compose**: the `relay` service (image `mcsd-relay:dev`) joins the
-`mcsd` network and publishes `25565/tcp`, `25675/udp` and `19132-19231/udp` on
-every interface and `25665/tcp` on `${RELAY_CONTROL_BIND_IP:-127.0.0.1}`
+`mcsd` network and publishes `25565/tcp`, `25675/udp` and `19132-19231` (UDP
+and TCP) on every interface and `25665/tcp` on `${RELAY_CONTROL_BIND_IP:-127.0.0.1}`
 ([`SECURITY.md`](SECURITY.md) Section 6); like the object-store profile,
 it is gated behind the `relay` compose profile so default bring-up does not start
 it (DEPLOYMENT.md Section 12).
@@ -779,8 +790,8 @@ for *new* joins); relay-mediated status pings with a 5 s cache (Section 7).
   (`relay_bedrock_udp_datagrams_total{direction}`,
   `relay_bedrock_datagrams_dropped_total{direction,reason}`), tunnel
   open/reject outcomes (`relay_bedrock_tunnels_opened_total`,
-  `relay_bedrock_tunnels_rejected_total{reason}`), UDP bind failures
-  (`relay_bedrock_bind_failures_total`), and the shared per-IP cap rejections
+  `relay_bedrock_tunnels_rejected_total{reason}`), port bind failures on UDP
+  or TCP (`relay_bedrock_bind_failures_total`), and the shared per-IP cap rejections
   reused with `listener="bedrock"`. All labels are bounded enums — no
   per-client-IP/source-address label.
 - **Graceful drain on shutdown** — restart drops in-flight *player* sessions

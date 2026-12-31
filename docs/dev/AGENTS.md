@@ -109,8 +109,8 @@ rebuild ships.
     dump of the live one carries the live installation id and is not
     refused at all.
   - alternate host ports. `API_HTTP_PORT` (live: 8000) is a variable; the
-    `relay` profile's `25565`, `25665`, `25675/udp` and `19132-19231/udp` are
-    literals in `compose.yaml` and need an override file. MC server game ports
+    `relay` profile's `25565`, `25665`, `25675/udp` and `19132-19231` (UDP
+    and TCP) are literals in `compose.yaml` and need an override file. MC server game ports
     are published by the worker at runtime from the API's configured range.
   - its own `MCSD_TUNNEL_SUBNET_PREFIX` (issue #4533). The `tunnel` network
     has a fixed subnet, `10.61.47.0/29` unless the variable moves it, and a

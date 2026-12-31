@@ -1,10 +1,12 @@
 // Package bedrocktunnel implements the Worker side of the Bedrock relay QUIC
 // tunnel (docs/app/BEDROCK_TUNNEL.md): for one
 // Bedrock-enabled server it dials the relay's Bedrock tunnel QUIC listener
-// outbound, authenticates with the OpenBedrockTunnel command's token, and
-// pumps RakNet datagrams both directions between the relay and the
-// container's Geyser port (docker network, :19132/udp — the same host the
-// TCP tunnel resolves via dialHost, worker/internal/adapters/tunnel/tunnel.go).
+// outbound, authenticates with the OpenBedrockTunnel command's token, pumps
+// client datagrams both directions between the relay and the container's
+// Geyser port (docker network, :19132/udp — the same host the TCP tunnel
+// resolves via dialHost, worker/internal/adapters/tunnel/tunnel.go), and
+// copies each QUIC stream the relay opens, one NetherNet signaling request, to
+// the same port on TCP.
 //
 // One Manager serves the whole Worker; it owns at most one live-or-reconnecting
 // tunnel per server. Open is idempotent for a repeated command carrying the
@@ -25,6 +27,7 @@ import (
 	"crypto/x509"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"log/slog"
 	"math/rand/v2"
 	"net"
@@ -41,9 +44,9 @@ import (
 // ALPN is the QUIC application-layer protocol negotiated with the relay's
 // Bedrock tunnel listener (docs/app/BEDROCK_TUNNEL.md Section 4); it must
 // match relay/internal/bedrock.ALPN exactly.
-const ALPN = "mcsd-bedrock/1"
+const ALPN = "mcsd-bedrock/2"
 
-// geyserPort is Geyser's constant in-container RakNet port
+// geyserPort is Geyser's constant in-container Bedrock port, on UDP and on TCP
 // (docs/app/BEDROCK_TUNNEL.md Section 2): every server's container listens
 // here regardless of its public bedrock_port, since each server has its own
 // container.
@@ -135,6 +138,9 @@ type Manager struct {
 	// port for one flow; injectable so tests point flows at a fake local
 	// listener instead of a real container.
 	dialUDP func(ctx context.Context, addr string) (net.Conn, error)
+	// dialTCP connects one signaling stream to the target container's Geyser
+	// port.
+	dialTCP func(ctx context.Context, addr string) (net.Conn, error)
 	// afterFunc creates a timer channel for backoff delays; injectable so
 	// tests verify delay behavior without wall-clock waits. Defaults to
 	// time.After.
@@ -187,6 +193,10 @@ func New(baseCtx context.Context, gameBindIP string, gameHost func(serverID stri
 	m.dialUDP = func(ctx context.Context, addr string) (net.Conn, error) {
 		var d net.Dialer
 		return d.DialContext(ctx, "udp", addr)
+	}
+	m.dialTCP = func(ctx context.Context, addr string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "tcp", addr)
 	}
 	m.afterFunc = time.After
 	m.minStableDuration = defaultMinStableDuration
@@ -348,10 +358,10 @@ func (m *Manager) dialAndHandshake(ctx context.Context, spec Spec, tlsCfg *tls.C
 	return conn, nil
 }
 
-// pump exchanges RakNet datagrams over conn until ctx is cancelled or the
-// connection drops. Flow state (the per-flow local UDP sockets) is entirely
-// local to this call and is discarded when it returns: a redial starts a
-// fresh flow registry, since flow ids are connection-scoped
+// pump exchanges datagrams, and copies signaling streams, over conn until ctx
+// is cancelled or the connection drops. Flow state (the per-flow local UDP
+// sockets) is entirely local to this call and is discarded when it returns: a
+// redial starts a fresh flow registry, since flow ids are connection-scoped
 // (docs/app/BEDROCK_TUNNEL.md Section 5).
 func (m *Manager) pump(ctx context.Context, conn *quic.Conn, spec Spec) {
 	target := net.JoinHostPort(m.dialHost(spec.ServerID), geyserPort)
@@ -374,6 +384,10 @@ func (m *Manager) pump(ctx context.Context, conn *quic.Conn, spec Spec) {
 		}
 		cancel()
 	}()
+
+	var streams sync.WaitGroup
+	streams.Go(func() { m.acceptStreams(pumpCtx, conn, target) })
+	defer streams.Wait()
 
 	for {
 		data, err := conn.ReceiveDatagram(pumpCtx)
@@ -399,6 +413,40 @@ func (m *Manager) pump(ctx context.Context, conn *quic.Conn, spec Spec) {
 	_ = conn.CloseWithError(0, "worker closing")
 }
 
+// acceptStreams copies each stream the relay opens on conn to target on TCP,
+// until ctx is cancelled or the connection closes. Each stream carries one
+// NetherNet signaling request and its answer (docs/app/BEDROCK_TUNNEL.md
+// Section 5).
+func (m *Manager) acceptStreams(ctx context.Context, conn *quic.Conn, target string) {
+	for {
+		st, err := conn.AcceptStream(ctx)
+		if err != nil {
+			return
+		}
+		go m.copyStream(ctx, st, target)
+	}
+}
+
+// copyStream connects st to target and copies both ways. When either
+// direction ends, both are closed: the relay closes the stream once it has
+// read the answer, and the server closes the connection once it has written
+// it.
+func (m *Manager) copyStream(ctx context.Context, st *quic.Stream, target string) {
+	defer st.CancelRead(0)
+	defer func() { _ = st.Close() }()
+	c, err := m.dialTCP(ctx, target)
+	if err != nil {
+		m.logger.Debug("bedrock tunnel: signaling connect to container failed", "target", target, "error", err)
+		st.CancelWrite(0)
+		return
+	}
+	defer func() { _ = c.Close() }()
+	done := make(chan struct{}, 2)
+	go func() { _, _ = io.Copy(c, st); done <- struct{}{} }()
+	go func() { _, _ = io.Copy(st, c); done <- struct{}{} }()
+	<-done
+}
+
 // dialHost picks the host to reach serverID's Geyser port at, mirroring
 // worker/internal/adapters/tunnel.Dialer.dialHost exactly so the TCP tunnel
 // and the Bedrock tunnel can never target different hosts for the same
@@ -414,7 +462,7 @@ func (m *Manager) dialHost(serverID string) string {
 	return m.gameBindIP
 }
 
-// tlsConfig builds the relay-dial TLS config: ALPN mcsd-bedrock/1, and a
+// tlsConfig builds the relay-dial TLS config: ALPN mcsd-bedrock/2, and a
 // custom root pool when caPEM is non-empty (otherwise system roots — a public
 // CA), mirroring worker/internal/adapters/tunnel.Dialer.tlsConfig.
 func tlsConfig(caPEM string) (*tls.Config, error) {

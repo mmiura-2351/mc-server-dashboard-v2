@@ -8,7 +8,7 @@
 > worker-NAT-hidden. It covers what a user/operator needs to know — how
 > Bedrock gets enabled on a server, how players find it, and the known
 > limitations. For the network design (the QUIC datagram tunnel, the UDP
-> ingress, flow demultiplexing, framing), see
+> and TCP ingress, flow demultiplexing, framing, signaling), see
 > [`BEDROCK_TUNNEL.md`](BEDROCK_TUNNEL.md); this document does not repeat that
 > material. For the Java path the Bedrock tunnel rides alongside, see
 > [`RELAY.md`](RELAY.md). For settings, see
@@ -75,9 +75,9 @@ allocates nothing (`CONFIGURATION.md` Section 5.13). See
 
 RakNet has no SNI equivalent and Bedrock has no SRV record, so the relay
 cannot route Bedrock the way it routes Java (by hostname read off the wire,
-`RELAY.md` Section 3). The only viable discriminator is the destination UDP
-port, so each Bedrock-enabled server gets its own public UDP port from a
-dedicated window (`ports.bedrock_range_start..end`, default `19132..19231`,
+`RELAY.md` Section 3). The only viable discriminator is the destination
+port, so each Bedrock-enabled server gets its own public port, on UDP and TCP,
+from a dedicated window (`ports.bedrock_range_start..end`, default `19132..19231`,
 `CONFIGURATION.md` Section 5.8).
 
 A server's Bedrock address is therefore **`<base_domain>:<bedrock_port>`** —
@@ -117,9 +117,9 @@ next to the Java `join_hostname` badge (see `../ui/WEBUI_SPEC.md`).
   (NeoForge `neoforge.mods.toml` `modId`, a descriptor the manifest parsers of
   the `neoforge` and `forge` types read) — or the Modrinth project id
   (`is_geyser_plugin`), so a hostile locally-uploaded jar that merely declares
-  one of those identities self-allocates a Bedrock UDP port once loaded and,
+  one of those identities self-allocates a Bedrock port once loaded and,
   once the server is running, opens a relay tunnel to its container port — both
   only while the deployment gate (`relay.enabled` AND `relay.bedrock_enabled`,
   Section 2) is on. Accepted without a code guard: uploading any plugin already
   grants in-container code execution, and the gate bounds the exposure to a
-  single inbound public UDP port on the uploader's own container.
+  single inbound public port, on UDP and TCP, on the uploader's own container.

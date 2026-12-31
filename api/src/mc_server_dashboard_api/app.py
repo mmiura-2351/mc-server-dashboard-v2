@@ -58,6 +58,7 @@ from mc_server_dashboard_api.dataplane.api import transfers
 from mc_server_dashboard_api.dataplane.api.condition_order import ConditionWriteOrder
 from mc_server_dashboard_api.dataplane.api.uploads import SnapshotUploads
 from mc_server_dashboard_api.dependencies import (
+    build_bedrock_port_range,
     build_brute_force_config,
     build_registration_config,
     has_body_credential,
@@ -294,7 +295,6 @@ from mc_server_dashboard_api.servers.application.warn_missing_ports import (
 from mc_server_dashboard_api.servers.domain.errors import (
     LifecycleLockLostError,
 )
-from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.store_capacity import StoreCapacity
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId as ServersCommunityId,
@@ -938,13 +938,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # gate is on, allocate bedrock_port for every server that already
         # loads a Geyser but has no port (it got the Geyser while the gate
         # was off). Idempotent and runs once at startup.
-        bedrock_range: PortRange | None = None
-        if settings.relay.enabled and settings.relay.bedrock_enabled:
-            bedrock_range = PortRange(
-                start=settings.ports.bedrock_range_start,
-                end=settings.ports.bedrock_range_end,
-                reserved=frozenset({settings.relay.bedrock_tunnel_port}),
-            )
+        bedrock_range = build_bedrock_port_range(settings)
+        if bedrock_range is not None:
             await SweepBedrockPorts(
                 uow=ServersUnitOfWork(create_session_factory(engine)),
                 port_range=bedrock_range,

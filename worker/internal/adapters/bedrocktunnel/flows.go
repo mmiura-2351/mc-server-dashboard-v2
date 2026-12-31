@@ -18,8 +18,8 @@ import (
 const flowIdleTimeout = 60 * time.Second
 const flowSweepInterval = 15 * time.Second
 
-// udpReadBufferSize is sized generously above the relay's 1200-byte RakNet
-// payload budget so a Geyser reply is read in full (docs/app/BEDROCK_TUNNEL.md
+// udpReadBufferSize is sized generously above the relay's 1232-byte
+// datagram budget so a Geyser reply is read in full (docs/app/BEDROCK_TUNNEL.md
 // Section 6).
 const udpReadBufferSize = 2048
 
