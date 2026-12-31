@@ -101,6 +101,20 @@ next to the Java `join_hostname` badge (see `../ui/WEBUI_SPEC.md`).
   connection cookie) is not provided. The relay's own UDP ingress rate-limiting
   (`BEDROCK_TUNNEL.md` Section 8) does see the true client address — only the
   *server's* view is affected.
+- **Without a signaling certificate, players confirm each server once.**
+  Geyser signs each NetherNet join answer with a key it creates for the
+  server. Mojang's NetherNet onboarding guide (Section 5.2) says that a client
+  that reached the join signaling over plain HTTP asks the player to confirm
+  that key the first time it sees it, and that one that reached it over TLS
+  with a valid server certificate accepts it without asking. The relay serves
+  the signaling over HTTPS when the operator gives it a certificate for the
+  bare `<base_domain>` (`../dev/DEPLOYMENT.md` "Bedrock (Geyser)"). Geyser
+  needs no setting for it and keeps signing. The certificate names the
+  domain, so it does not cover a player who adds the server by IP address.
+  Without one, the relay closes a TLS hello unanswered, as Geyser itself
+  does, so a client that tries HTTPS first goes on as it would against Geyser
+  directly. Neither the prompt nor that fallback has been checked with a
+  retail Bedrock client.
 - **Floodgate's auth model does not cover Bedrock players in moderation
   tooling keyed on Java identity.** Bedrock players join without a Java
   account (a Floodgate-prefixed username and a Floodgate UUID). Any

@@ -575,7 +575,9 @@ see `docs/dev/DEPLOYMENT.md`
   the hello: a revoked token refuses the next dial but ends no bound tunnel,
   and the Worker closes a stopped server's tunnel itself (BEDROCK_TUNNEL.md
   Section 3).
-- **Bedrock signaling** is plain HTTP on each bound Bedrock port's TCP side,
+- **Bedrock signaling** is HTTP on each bound Bedrock port's TCP side, and
+  HTTPS on the same port when the relay has a signaling certificate (the
+  relay ends the TLS). It is
   unauthenticated like the game listener, and read before any login: the relay
   parses the request, passes on only `GET /v1/join` and `POST /v1/join/<id>`,
   and rewrites the candidate lines of the join answer, which comes from a
@@ -653,12 +655,14 @@ config, wiring at the edge.
 | `bedrock.tunnel_listen` | `:25675` | Bedrock QUIC tunnel listener (RFC 9221 DATAGRAM) — see [`BEDROCK_TUNNEL.md`](BEDROCK_TUNNEL.md). Reuses `tunnel.tls.{cert_file,key_file}` with a distinct ALPN; no separate cert/key config. Bound only when `bedrock.enabled` is true. |
 | `bedrock.tunnel_max_conns_per_ip` | `64` | Per-IP concurrent cap on unauthenticated handshake windows on the Bedrock QUIC listener, mirroring `tunnel.max_conns_per_ip` (Section 11) — see `BEDROCK_TUNNEL.md` Section 8. |
 | `bedrock.max_flows_per_ip` / `bedrock.new_flows_per_ip_per_second` | `32` / `10` | Hygiene caps on a bound Bedrock `bedrock_port`, applied separately to its UDP flows and to its signaling connections on TCP, same posture as `game.max_conns_per_ip` / `game.joins_per_ip_per_second` — see `BEDROCK_TUNNEL.md` Section 8. |
+| `bedrock.signaling_tls.cert_file` / `bedrock.signaling_tls.key_file` | — (optional) | Certificate, with its chain, and key for NetherNet signaling over HTTPS on each bound Bedrock port, beside plain HTTP on the same port. It must name the bare `relay.base_domain`, which Bedrock players join at. Set both or neither: one alone fails validation. With `bedrock.enabled`, a file that does not load, or a key that does not match the certificate, stops the relay at start. A TLS handshake loads the files again once the modification time of either has changed; files that do not load leave the last good certificate in use, with an error logged. Unset: plain HTTP only, and a TLS hello is closed. Via `MCD_RELAY_BEDROCK_SIGNALING_TLS_CERT_FILE` / `MCD_RELAY_BEDROCK_SIGNALING_TLS_KEY_FILE` — see `BEDROCK_TUNNEL.md` Section 5.1. |
 | `metrics.enabled` | `false` | Master switch for the Prometheus `/metrics` + `/healthz` HTTP endpoint (Section 13). Off by default: the relay is an edge process, so observability is opt-in. Via `MCD_RELAY_METRICS_ENABLED`. A metrics-bind failure is non-fatal (logged, relay keeps serving) — unlike the game/tunnel binds. |
 | `metrics.listen` | `127.0.0.1:9090` | Metrics/health listener address. Loopback by default so the endpoint is never exposed on the public interface without an explicit choice. Via `MCD_RELAY_METRICS_LISTEN`. |
 | `log.level` / `log.format` | as Worker | Standard logging keys. As on the Worker, every log line the relay writes goes through the handler and no control character is written raw ([`CONFIGURATION.md`](CONFIGURATION.md) Section 6.4): its own records, the standard `log` package's (as `WARN` records), grpc-go's (errors only unless `GRPC_GO_LOG_SEVERITY_LEVEL` asks for more), the metrics server's own errors as `ERROR` records, and the error it exits on (`relay failed`). |
 
-A blank (empty or whitespace-only) value of a required key or of
-`api.tls.ca_file` counts as unset, per the secret-blank rule of
+A blank (empty or whitespace-only) value of a required key, of
+`api.tls.ca_file` or of a `bedrock.signaling_tls` file counts as unset, per
+the secret-blank rule of
 [`CONFIGURATION.md`](CONFIGURATION.md) Section 3.
 
 **Worker: no relay configuration.** Everything a `TunnelDial` needs arrives in

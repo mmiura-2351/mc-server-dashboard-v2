@@ -98,7 +98,8 @@ type TunnelConfig struct {
 // BedrockConfig is the Bedrock tunnel QUIC listener surface
 // (docs/app/BEDROCK_TUNNEL.md). The listener reuses the tunnel listener's TLS
 // certificate (TunnelConfig.TLS) -- a distinct ALPN distinguishes the two on
-// the wire -- so there is no separate cert/key pair here.
+// the wire -- so there is no separate cert/key pair for it here; SignalingTLS
+// is the players' side.
 type BedrockConfig struct {
 	// Enabled toggles the Bedrock QUIC/UDP tunnel listener (default false). Off by
 	// default so a Java-only relay neither binds nor requires the Bedrock UDP

@@ -4466,6 +4466,79 @@ Spigot build on Modrinth) on a Paper
 server through the normal plugin flow is what allocates its `bedrock_port` and
 opens the tunnel on start (`docs/app/BEDROCK.md` "Activation").
 
+#### HTTPS for NetherNet signaling (optional certificate)
+
+By Mojang's NetherNet guide, a client that reaches the join signaling over
+plain HTTP asks the player to trust each server the first time, and one that
+reaches it over HTTPS with a valid certificate does not
+(`docs/app/BEDROCK.md` Section 4). With no certificate, the default, the
+relay serves the signaling as plain HTTP and closes a TLS hello unanswered.
+With one, it serves HTTPS and plain HTTP on the same port, and needs no
+restart when the certificate is renewed. Geyser needs no setting either way.
+
+1. **Get a certificate that names `<base_domain>` itself**, the bare name
+   Bedrock players join at (e.g. `mc.example.com`). A certificate for
+   `*.<base_domain>` alone does not cover it: a wildcard does not match the
+   apex, so the certificate must list `<base_domain>` as a name of its own,
+   beside the wildcard if one certificate serves both. Take it from a
+   CA that players' devices trust, such as Let's Encrypt; a self-signed
+   certificate does not verify there. It covers players who join by the name,
+   not by IP address.
+2. **Put the files in `MCD_RELAY_TLS_DIR`**, the directory the relay mounts
+   read-only at `/etc/mcsd`: the full-chain certificate (certbot's
+   `fullchain.pem`, not the leaf alone) and its key. The relay runs as uid
+   10001, which must be able to read both, and to traverse the directory
+   (see "TLS material" above). For example:
+
+   ```sh
+   install -m 644 fullchain.pem /etc/mcsd/relay/signaling-cert.pem
+   install -o 10001 -m 600 privkey.pem /etc/mcsd/relay/signaling-key.pem
+   ```
+
+3. **Name them in `.env`**, as paths inside the container:
+
+   ```sh
+   MCD_RELAY_BEDROCK_SIGNALING_TLS_CERT_FILE=/etc/mcsd/signaling-cert.pem
+   MCD_RELAY_BEDROCK_SIGNALING_TLS_KEY_FILE=/etc/mcsd/signaling-key.pem
+   ```
+
+   Set both or neither. One alone stops the relay at start, and so does a
+   file it cannot read or a key that does not match the certificate. Bring
+   the stack up again (`docker compose up -d`). The relay logs
+   `bedrock signaling certificate loaded` with the certificate's names and
+   expiry.
+4. **Check from outside**, with the server running (`<port>` is its
+   `bedrock_port`):
+
+   ```sh
+   curl -sS -i https://<base_domain>:<port>/v1/join
+   ```
+
+   A `200` with no certificate error means the certificate verifies for
+   `<base_domain>` and Geyser answered through the relay.
+
+**Renewal.** At each new HTTPS connection the relay checks the modification
+time of both files, and loads them again once either has changed; the tunnels
+and players stay connected. Write each renewed file beside the old one, then
+rename it over the old one, so the relay never reads a half-written file (a
+certbot `--deploy-hook` script can run these):
+
+```sh
+install -m 644 fullchain.pem /etc/mcsd/relay/signaling-cert.pem.new
+install -o 10001 -m 600 privkey.pem /etc/mcsd/relay/signaling-key.pem.new
+mv /etc/mcsd/relay/signaling-key.pem.new /etc/mcsd/relay/signaling-key.pem
+mv /etc/mcsd/relay/signaling-cert.pem.new /etc/mcsd/relay/signaling-cert.pem
+```
+
+A connection between the two renames finds a pair that does not match: the
+relay keeps the certificate it has and logs `cannot load the changed signaling
+certificate; keeping the last one`, then loads the new pair at the next
+connection after the second rename. The same error with no
+`bedrock signaling certificate loaded` after it means the renewed files do not
+load, and the old certificate stays in use until it expires. The expiry in
+the last `bedrock signaling certificate loaded` line shows which certificate
+the relay serves.
+
 #### UDP receive buffer (`net.core.rmem_max`)
 
 For a Bedrock-enabled relay expecting load, raise the host's maximum UDP socket

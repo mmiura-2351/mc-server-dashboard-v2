@@ -52,9 +52,9 @@ binary:
   TCP only while that server's tunnel is live, that Bedrock clients connect to.
 - A **flow table** mapping Bedrock client source addresses to compact flow ids,
   so one QUIC connection can multiplex many clients.
-- **NetherNet signaling** on the port's TCP side: the relay serves HTTP there
-  and passes the two join requests on to Geyser, one QUIC stream each
-  (Section 5.1).
+- **NetherNet signaling** on the port's TCP side: the relay serves HTTP there,
+  and HTTPS too when it has a certificate, and passes the two join requests
+  on to Geyser, one QUIC stream each (Section 5.1).
 
 The UDP side is a **thin forwarder**: the relay never parses a client packet
 and moves opaque datagrams in both directions. The TCP side is not: before any
@@ -284,6 +284,27 @@ NetherNet's signaling is HTTP on the server's Bedrock port, over TCP. The
 relay serves it on each bound `bedrock_port` and carries it on the tunnel's
 QUIC connection:
 
+- **HTTP and HTTPS on one port.** The relay reads the first byte of each
+  connection. `0x16`, the first byte of a TLS ClientHello, starts TLS with the
+  relay's signaling certificate (`bedrock.signaling_tls`, Section 9); any
+  other byte starts plain HTTP. Without a certificate a connection that starts
+  with `0x16` is closed unanswered, as Geyser closes one, and plain HTTP works
+  alone. Each first byte is awaited apart, for at most 30 s, so a connection
+  that sends nothing holds up no other. The relay ends the TLS: the request
+  on the stream is plain HTTP either way, and its `X-Forwarded-Proto` says
+  which one the player used. The relay offers no ALPN protocol, so HTTPS is
+  HTTP/1.1.
+- **The certificate** comes from two files, loaded at start, where a file
+  that does not load or a key that does not match stops the relay
+  (`relay/internal/bedrock/signalingcert.go`). One copy serves every tunnel. A
+  TLS handshake checks the modification time of both files and loads them
+  again once either one has changed, so a renewal is served without a restart
+  and with every tunnel left bound. Files that do not load, such as a pair
+  caught between the renaming of the two files, leave the last good
+  certificate in use and log `cannot load the changed signaling certificate;
+  keeping the last one`; they are tried again at their next change. Geyser
+  needs no setting for it: it keeps signing its join answers (`BEDROCK.md`
+  Section 4).
 - **One stream per request.** For each request it passes on, the relay opens
   one bidirectional stream (`relay/internal/bedrock/signaling.go`), writes the
   request as plain HTTP/1.1 with `Connection: close`, and reads the answer. The
@@ -501,9 +522,10 @@ runs third-party code. Its limits (`relay/internal/bedrock/signaling.go`):
   stream is opened. Request headers are capped by Go's
   `http.Server.MaxHeaderBytes` at 8 KiB (Go reads 4 KiB more before it
   refuses).
-- **Time.** Reading a request, the exchange with Geyser, and writing the
-  answer are each bounded by 30 s, and an idle connection between requests is
-  closed after 30 s, Geyser's own idle timeout.
+- **Time.** The first byte of a connection, a TLS handshake, reading a
+  request, the exchange with Geyser, and writing the answer are each bounded
+  by 30 s, and an idle connection between requests is closed after 30 s,
+  Geyser's own idle timeout.
 - **Answer size.** The relay reads at most 64 KiB of a join answer to rewrite
   it; a larger answer gets `502`, never a cut one. Answer headers are capped
   at 8 KiB.
@@ -549,6 +571,7 @@ rules and RELAY.md Section 13 for the sibling Java-path keys):
 | `bedrock.tunnel_max_conns_per_ip` | `64` | Per-IP concurrent cap on unauthenticated handshake windows on the QUIC listener (Section 8), mirroring `tunnel.max_conns_per_ip` on the TCP tunnel listener. |
 | `bedrock.max_flows_per_ip` | `32` | Per-IP concurrent-flow cap on a bound `bedrock_port` (Section 8), and, separately, the cap on concurrent signaling connections on its TCP side. |
 | `bedrock.new_flows_per_ip_per_second` | `10` | Per-IP new-flow rate cap on a bound `bedrock_port` (Section 8), and, separately, the rate cap on new signaling connections on its TCP side. |
+| `bedrock.signaling_tls.cert_file` / `bedrock.signaling_tls.key_file` | unset | Optional certificate, with its chain, and key for signaling over HTTPS (Section 5.1). Both or neither. It must name the bare `relay.base_domain`. Unset: plain HTTP only. |
 
 `bedrock.tunnel_listen`'s default (`:25675`) intentionally matches the
 API-side `relay.bedrock_tunnel_port` default (`25675`, `CONFIGURATION.md`

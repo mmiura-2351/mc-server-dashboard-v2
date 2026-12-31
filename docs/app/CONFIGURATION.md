@@ -999,7 +999,10 @@ serves `RelayService` on the gRPC listener (`server.grpc_port`) alongside
 `WorkerService`, exposes `join_hostname` on server responses, and runs the
 session prune loop. `relay.credential` and `relay.base_domain` are both
 required when enabled, enforced fail-fast at the edge (a blank value is treated as
-missing, per the secret-blank rule above).
+missing, per the secret-blank rule above). The relay binary's own settings,
+among them the optional certificate for Bedrock's NetherNet signaling over
+HTTPS, which must name the bare `relay.base_domain`, are in
+[`RELAY.md`](RELAY.md) Section 13.
 
 | Key | Default | Secret | Meaning |
 |---|---|---|---|

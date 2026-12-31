@@ -753,9 +753,9 @@ ports. Two cases:
   container from one off the internet. What a plugin gains there is what any
   internet client already has — the relay's own player listeners, behind
   their per-IP hygiene caps ([`RELAY.md`](RELAY.md) Section 11) — not a
-  control-plane surface. On the window's TCP side that listener is HTTP the
-  relay parses before any login, NetherNet's signaling, limited to two routes
-  and bounded sizes ([`BEDROCK_TUNNEL.md`](BEDROCK_TUNNEL.md) Section 8). `25675/udp` is the Bedrock **Worker** dial-back and by that argument
+  control-plane surface. On the window's TCP side that listener is HTTP, or
+  HTTPS that the relay ends itself, which the relay parses before any login:
+  NetherNet's signaling, limited to two routes and bounded sizes ([`BEDROCK_TUNNEL.md`](BEDROCK_TUNNEL.md) Section 8). `25675/udp` is the Bedrock **Worker** dial-back and by that argument
   would be bind-scoped like `25665`; it is not, because the bind variable is a
   single one, scoped to the Java control port by decision. It is a recorded
   residual: reachable from a Minecraft container whenever the Bedrock gate is
@@ -1275,9 +1275,12 @@ security model, and the following remain true:
   mint an identity the gateway itself then accepts.
 - **A member of `mcsd` terminates internet traffic.** `relay` accepts arbitrary
   inbound connections — players on `25565` and `19132-19231` (UDP, and HTTP
-  signaling on TCP), Worker
+  or HTTPS signaling on TCP), Worker
   dial-back tunnels on `25665` and `25675/udp`. Compromising it puts an attacker
-  on `mcsd`, with the unauthenticated storage surface above in reach.
+  on `mcsd`, with the unauthenticated storage surface above in reach. A relay
+  given the optional Bedrock signaling certificate also holds that
+  certificate's private key, for the bare `<base_domain>`, so a compromise of
+  the relay exposes the key too.
   `cloudflared`, which terminates the public tunnel, is not on `mcsd` (issue
   #4533): compromising it reaches the api's listeners on `mcsd-tunnel`, and
   Docker drops its packets to any other bridge, as it does an MC container's. Segmentation raises the bar

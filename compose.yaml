@@ -818,6 +818,13 @@ services:
       # Default false, so a Java-only relay neither binds nor requires the
       # Bedrock UDP ports below.
       MCD_RELAY_BEDROCK_ENABLED: "${MCD_API_RELAY__BEDROCK_ENABLED:-false}"
+      # Optional certificate for NetherNet signaling over HTTPS on the Bedrock
+      # window's TCP side: paths inside the container, under the /etc/mcsd
+      # mount below. Both empty (the default) keeps signaling plain HTTP; one
+      # without the other stops the relay. See docs/dev/DEPLOYMENT.md
+      # "Bedrock (Geyser)".
+      MCD_RELAY_BEDROCK_SIGNALING_TLS_CERT_FILE: "${MCD_RELAY_BEDROCK_SIGNALING_TLS_CERT_FILE:-}"
+      MCD_RELAY_BEDROCK_SIGNALING_TLS_KEY_FILE: "${MCD_RELAY_BEDROCK_SIGNALING_TLS_KEY_FILE:-}"
       # Log verbosity and format (RELAY.md Section 13), forwarded like the api's
       # and the worker's; same flat key spelling as the worker's.
       MCD_RELAY_LOG_LEVEL: "${MCD_RELAY_LOG_LEVEL:-info}"
@@ -826,7 +833,10 @@ services:
       # Mount the tunnel TLS material (self-signed or CA-issued) from the host.
       # Generate once: see docs/dev/DEPLOYMENT.md "Relay — TLS material".
       # The operator sets MCD_RELAY_TLS_DIR in .env to the host directory that
-      # contains tunnel-cert.pem and tunnel-key.pem.
+      # contains tunnel-cert.pem and tunnel-key.pem, and the optional Bedrock
+      # signaling certificate and key. The directory is mounted, not single
+      # files, so a signaling certificate renamed into it is seen without a
+      # restart.
       - "${MCD_RELAY_TLS_DIR:-/etc/mcsd/relay}:/etc/mcsd:ro"
     ports:
       - "25565:25565"    # game listener (players join here)
