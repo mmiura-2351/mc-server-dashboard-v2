@@ -245,7 +245,10 @@ func TestSignalingFollowsPublicAddressChange(t *testing.T) {
 }
 
 func TestSignalingRefusesOtherRequestsWithoutStream(t *testing.T) {
-	base, _, streams := runSignalingTunnel(t, ipcaps.NewIPCaps(0, 0, 0, nil, nil), noPublicAddrs(), fakeGeyser)
+	// A known public address, so a join that got past the checks would open a
+	// stream.
+	lookup := &scriptedLookup{addrs: []netip.Addr{netip.MustParseAddr("203.0.113.7")}}
+	base, _, streams := runSignalingTunnel(t, ipcaps.NewIPCaps(0, 0, 0, nil, nil), lookup.publicAddrs(), fakeGeyser)
 
 	oversized := bytes.Repeat([]byte{'a'}, signalingMaxBody+1)
 	cases := []struct {
