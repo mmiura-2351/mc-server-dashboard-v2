@@ -1171,10 +1171,13 @@ button.link:focus-visible {
   border-bottom-color: var(--accent, var(--green));
 }
 .stop-control {
+  display: inline-flex;
+}
+.menu-button {
   position: relative;
   display: inline-flex;
 }
-.stop-menu {
+.menu-panel {
   position: absolute;
   top: 100%;
   left: 0;

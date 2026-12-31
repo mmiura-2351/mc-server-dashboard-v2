@@ -30,7 +30,8 @@ import { ActionButton } from "../components/ActionControl.tsx";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
 import { FieldError, fieldErrorProps } from "../components/FieldError.tsx";
 import { isComposing } from "../components/isComposing.ts";
-import { Modal, topmostDialog } from "../components/Modal.tsx";
+import { MenuButton } from "../components/MenuButton.tsx";
+import { Modal } from "../components/Modal.tsx";
 import { MotdEditor } from "../components/MotdEditor.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { useServerToast } from "../components/useServerToast.ts";
@@ -1017,13 +1018,8 @@ function ReleaseControl({
   );
 }
 
-// Stop with a graceful/force choice (WEBUI_SPEC.md 6.4). The bare button stops
-// gracefully; the caret toggles a small menu whose entries pick the mode.
-//
-// The menu follows the WAI-ARIA menu-button keyboard pattern: a roving tabindex
-// (only the active item is tabbable), arrow keys / Home / End move focus,
-// type-ahead jumps to the next item by first letter, Enter/Space activates, and
-// Escape closes and returns focus to the trigger.
+// Stop with a graceful/force choice (WEBUI_SPEC.md 6.4). The button opens a
+// small menu whose entries pick the mode; force asks for confirmation first.
 function StopControl({
   disabled,
   onStop,
@@ -1031,192 +1027,28 @@ function StopControl({
   disabled: boolean;
   onStop: (force: boolean) => void;
 }) {
-  const [open, setOpen] = useState(false);
   const [confirmForce, setConfirmForce] = useState(false);
-  // Index of the focused menu item while open; drives the roving tabindex.
-  const [active, setActive] = useState(0);
-  const ref = useRef<HTMLSpanElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
-
-  const menu = [
-    { labelKey: "serverDetail.stopGraceful", force: false, extra: "" },
-    { labelKey: "serverDetail.stopForce", force: true, extra: " danger" },
-  ] as const;
-
-  const close = () => {
-    setOpen(false);
-    triggerRef.current?.focus();
-  };
-  const activate = (force: boolean) => {
-    setOpen(false);
-    if (force) {
-      setConfirmForce(true);
-    } else {
-      triggerRef.current?.focus();
-      onStop(false);
-    }
-  };
-
-  // Move focus to the menu item once open/active settles, so opening with a key
-  // lands focus on the right entry and arrow keys keep DOM focus in step.
-  useLayoutEffect(() => {
-    if (open) {
-      itemRefs.current[active]?.focus();
-    }
-  }, [open, active]);
-
-  // Close the menu on a click outside it or on Escape, with document listeners
-  // attached only while open. Escape returns focus to the trigger so keyboard
-  // users are not stranded; the per-item handler below also catches it, and
-  // marks it handled without stopping its propagation, so this is the
-  // fallback for an Escape pressed while focus is outside the menu.
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const onClick = (event: MouseEvent) => {
-      if (!ref.current?.contains(event.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      // Escape under an open modal closes the modal, not this menu. One that
-      // cancels an IME conversion is the IME's.
-      if (
-        event.key === "Escape" &&
-        topmostDialog() === null &&
-        !isComposing(event)
-      ) {
-        // Handled, so the Files tab's listener leaves the Escape alone even
-        // when it runs once the menu has closed.
-        event.preventDefault();
-        setOpen(false);
-        triggerRef.current?.focus();
-      }
-    };
-    document.addEventListener("click", onClick);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("click", onClick);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
-
-  // Open from the trigger via the keyboard: Enter/Space/Down focus the first
-  // item, Up focuses the last (WAI-ARIA menu-button pattern).
-  const onTriggerKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    if (
-      event.key === "Enter" ||
-      event.key === " " ||
-      event.key === "ArrowDown"
-    ) {
-      event.preventDefault();
-      setActive(0);
-      setOpen(true);
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      setActive(menu.length - 1);
-      setOpen(true);
-    }
-  };
-
-  const onItemKeyDown = (
-    event: KeyboardEvent<HTMLButtonElement>,
-    i: number,
-  ) => {
-    // A key the IME is composing with is the IME's.
-    if (isComposing(event.nativeEvent)) {
-      return;
-    }
-    switch (event.key) {
-      case "ArrowDown":
-        event.preventDefault();
-        setActive((i + 1) % menu.length);
-        break;
-      case "ArrowUp":
-        event.preventDefault();
-        setActive((i - 1 + menu.length) % menu.length);
-        break;
-      case "Home":
-        event.preventDefault();
-        setActive(0);
-        break;
-      case "End":
-        event.preventDefault();
-        setActive(menu.length - 1);
-        break;
-      case "Escape":
-        event.preventDefault();
-        close();
-        break;
-      case "Enter":
-      case " ":
-        event.preventDefault();
-        activate(menu[i].force);
-        break;
-      default: {
-        // Type-ahead: jump to the next item whose label starts with the key. A
-        // letter with Ctrl, Meta or Alt is the browser's shortcut, as Ctrl+F's
-        // find.
-        if (
-          event.key.length !== 1 ||
-          event.ctrlKey ||
-          event.metaKey ||
-          event.altKey
-        ) {
-          return;
-        }
-        const key = event.key.toLowerCase();
-        const match = menu.findIndex((m) =>
-          t(m.labelKey).toLowerCase().startsWith(key),
-        );
-        if (match !== -1) {
-          event.preventDefault();
-          setActive(match);
-        }
-      }
-    }
-  };
 
   return (
-    <span className="stop-control" ref={ref}>
-      <ActionButton
-        ref={triggerRef}
-        type="button"
+    <span className="stop-control">
+      <MenuButton
+        triggerRef={triggerRef}
+        label={`${t("serverDetail.stop")} ▾`}
         className="btn"
         disabled={disabled}
-        onClick={() => {
-          setActive(0);
-          setOpen((v) => !v);
-        }}
-        onKeyDown={onTriggerKeyDown}
-        aria-haspopup="menu"
-        aria-expanded={open}
-      >
-        {t("serverDetail.stop")} ▾
-      </ActionButton>
-      {open && (
-        <span className="stop-menu" role="menu">
-          {menu.map((item, i) => (
-            <button
-              key={item.labelKey}
-              ref={(el) => {
-                itemRefs.current[i] = el;
-              }}
-              type="button"
-              role="menuitem"
-              tabIndex={active === i ? 0 : -1}
-              className={`btn sm${item.extra}`}
-              disabled={disabled}
-              onClick={() => activate(item.force)}
-              onKeyDown={(event) => onItemKeyDown(event, i)}
-            >
-              {t(item.labelKey)}
-            </button>
-          ))}
-        </span>
-      )}
+        items={[
+          {
+            label: t("serverDetail.stopGraceful"),
+            onSelect: () => onStop(false),
+          },
+          {
+            label: t("serverDetail.stopForce"),
+            className: "danger",
+            onSelect: () => setConfirmForce(true),
+          },
+        ]}
+      />
       <Modal
         open={confirmForce}
         title={t("serverDetail.forceStop.dialogTitle")}
