@@ -105,35 +105,33 @@ func TestSignalingServesHTTPSAndHTTPOnOnePort(t *testing.T) {
 	}
 }
 
-func TestSignalingServesARenewedCertificateWithoutRestart(t *testing.T) {
-	certFile, keyFile, _, cert := loadSignalingCert(t)
-	base, port, streams := runSignalingTunnel(t, ipcaps.NewIPCaps(0, 0, 0, nil, nil), noPublicAddrs(), cert.TLSConfig(), fakeGeyser)
-
-	// presented makes a fresh handshake and returns the serial of the
-	// certificate the relay presents.
-	presented := func() int64 {
-		t.Helper()
-		conn, err := tls.DialWithDialer(&net.Dialer{Timeout: starvationBudget}, "tcp", fmt.Sprintf("127.0.0.1:%d", port),
-			&tls.Config{ServerName: signalingName, InsecureSkipVerify: true}) //nolint:gosec // the serial is the subject here
-		if err != nil {
-			t.Fatalf("handshake: %v", err)
-		}
-		defer func() { _ = conn.Close() }()
-		return conn.ConnectionState().PeerCertificates[0].SerialNumber.Int64()
+// presentedSerial makes a fresh handshake with the relay's signaling port
+// and returns the serial of the certificate it presents.
+func presentedSerial(t *testing.T, port int) int64 {
+	t.Helper()
+	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: starvationBudget}, "tcp", fmt.Sprintf("127.0.0.1:%d", port),
+		&tls.Config{ServerName: signalingName, InsecureSkipVerify: true}) //nolint:gosec // the serial is the subject here
+	if err != nil {
+		t.Fatalf("handshake: %v", err)
 	}
-	if got := presented(); got != 1 {
-		t.Fatalf("serial before the renewal = %d, want 1", got)
-	}
+	defer func() { _ = conn.Close() }()
+	return conn.ConnectionState().PeerCertificates[0].SerialNumber.Int64()
+}
 
-	// The renewal is written beside the files and renamed over them, later
-	// than the first.
+// renewSignalingCert writes a certificate with serial beside the files, its
+// key with keyMode, and renames both over the files, later than the first.
+func renewSignalingCert(t *testing.T, certFile, keyFile string, serial int64, keyMode os.FileMode) {
+	t.Helper()
 	old, err := os.Stat(certFile)
 	if err != nil {
 		t.Fatal(err)
 	}
 	later := old.ModTime().Add(time.Second)
 	newCert, newKey := certFile+".new", keyFile+".new"
-	writeSignalingCert(t, newCert, newKey, 2)
+	writeSignalingCert(t, newCert, newKey, serial)
+	if err := os.Chmod(newKey, keyMode); err != nil {
+		t.Fatal(err)
+	}
 	for _, pair := range [][2]string{{newKey, keyFile}, {newCert, certFile}} {
 		if err := os.Chtimes(pair[0], later, later); err != nil {
 			t.Fatal(err)
@@ -142,8 +140,18 @@ func TestSignalingServesARenewedCertificateWithoutRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
 
-	if got := presented(); got != 2 {
+func TestSignalingServesARenewedCertificateWithoutRestart(t *testing.T) {
+	certFile, keyFile, _, cert := loadSignalingCert(t)
+	base, port, streams := runSignalingTunnel(t, ipcaps.NewIPCaps(0, 0, 0, nil, nil), noPublicAddrs(), cert.TLSConfig(), fakeGeyser)
+	if got := presentedSerial(t, port); got != 1 {
+		t.Fatalf("serial before the renewal = %d, want 1", got)
+	}
+
+	renewSignalingCert(t, certFile, keyFile, 2, 0o600)
+
+	if got := presentedSerial(t, port); got != 2 {
 		t.Errorf("serial after the renewal = %d, want 2", got)
 	}
 	// The same tunnel still passes requests on.
@@ -154,6 +162,28 @@ func TestSignalingServesARenewedCertificateWithoutRestart(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || streams.opened.Load() != 1 {
 		t.Errorf("after the renewal: status %d with %d streams, want 200 with 1", resp.StatusCode, streams.opened.Load())
+	}
+}
+
+func TestSignalingLoadsARenewalOnceItsKeyIsReadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads through any mode bits")
+	}
+	certFile, keyFile, _, cert := loadSignalingCert(t)
+	_, port, _ := runSignalingTunnel(t, ipcaps.NewIPCaps(0, 0, 0, nil, nil), noPublicAddrs(), cert.TLSConfig(), fakeGeyser)
+
+	// A renewal whose key the relay cannot read keeps the first certificate.
+	renewSignalingCert(t, certFile, keyFile, 2, 0)
+	if got := presentedSerial(t, port); got != 1 {
+		t.Fatalf("serial with an unreadable key = %d, want 1", got)
+	}
+
+	// A permission fix changes no modification time.
+	if err := os.Chmod(keyFile, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := presentedSerial(t, port); got != 2 {
+		t.Errorf("serial once the key is readable = %d, want 2", got)
 	}
 }
 
