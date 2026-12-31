@@ -1469,10 +1469,10 @@ export function ServerFilesTab({
       ) {
         return;
       }
-      // Nor while the context menu or the stop menu is open: its keys are the
-      // menu's. Only these two count, so no other menu in the page can switch
-      // the shortcuts off.
-      if (document.querySelector(".file-context-menu, .stop-menu") !== null) {
+      // Nor while the context menu or a menu button's menu, as Stop's, is
+      // open: its keys are the menu's. Only these two count, so no other menu
+      // in the page can switch the shortcuts off.
+      if (document.querySelector(".file-context-menu, .menu-panel") !== null) {
         return;
       }
 
@@ -3711,7 +3711,11 @@ function HistoryDrawer({
         </button>
       }
     >
-      <p className="field-hint">{t("files.history.hint")}</p>
+      <ul className="field-hint hint-list">
+        <li>{t("files.history.hintRows")}</li>
+        <li>{t("files.history.hintRollback")}</li>
+        <li>{t("files.history.hintKept")}</li>
+      </ul>
       {historyState.kind === "pending" ? (
         <p className="sub">{t("files.history.loading")}</p>
       ) : /* Error only when there is nothing to show: a failed background

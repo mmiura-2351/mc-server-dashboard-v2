@@ -382,6 +382,11 @@ function CommunityServersDialog({
         }
       >
         <p className="sub">{t("admin.communities.serversHint")}</p>
+        <ol className="sub hint-list">
+          <li>{t("admin.communities.serversStepStop")}</li>
+          <li>{t("admin.communities.serversStepDelete")}</li>
+          <li>{t("admin.communities.serversStepCommunity")}</li>
+        </ol>
         {serversState.kind === "pending" ? (
           <p className="sub" role="status">
             {t("admin.communities.serversLoading")}

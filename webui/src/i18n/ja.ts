@@ -2,8 +2,8 @@ import type { TranslationKey } from "./index.ts";
 
 // Japanese dictionary. Mirrors the key order of en.ts, whose comments explain
 // the keys. Typed as `Record<TranslationKey, string>` so a missing or extra key
-// fails typecheck (WEBUI_SPEC.md Section 7.5). Register: operations-console
-// short form (da/dearu mixed with concise noun phrases); technical terms (RCON,
+// fails typecheck (WEBUI_SPEC.md Section 7.5). Register: sentences in the
+// polite desu/masu form, labels as concise noun phrases; technical terms (RCON,
 // JAR, Worker, EULA, ZIP, UUID, MiB) kept as-is.
 export const ja: Record<TranslationKey, string> = {
   "app.title": "MC Dashboard",
@@ -224,6 +224,13 @@ export const ja: Record<TranslationKey, string> = {
   "dashboard.startCrashed": "再起動",
   "dashboard.stop": "停止",
   "dashboard.restart": "再起動",
+
+  "dashboard.startServer": "{name} を起動",
+  "dashboard.startCrashedServer": "{name} を再起動",
+  "dashboard.stopServer": "{name} を停止",
+  "dashboard.restartServer": "{name} を再起動",
+  "dashboard.moreActions": "{name} のその他の操作",
+
   "dashboard.view.label": "サーバー一覧の表示",
   "dashboard.view.cards": "カード",
   "dashboard.view.table": "テーブル",
@@ -497,8 +504,12 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.settings.configValue": "値",
   "serverDetail.settings.configAdd": "上書きを追加",
   "serverDetail.settings.configRemove": "削除",
-  "serverDetail.settings.configHint":
-    "値は入力したとおりの文字列で保存されます（motd と level-name 以外は前後の空白を除きます）。サーバー停止中にこれらを変更して保存すると、すべての値が server.properties に書き込まれ、同じキーのファイル上の別の値（コンソールの /whitelist が書いた値など）は上書きされます。ポート、RCON、リソースパックのキーはプラットフォームが管理しているため、ここでは設定できません。",
+  "serverDetail.settings.configHintTyped":
+    "値は入力したとおりに保存されます（motd と level-name 以外は前後の空白を除きます）。",
+  "serverDetail.settings.configHintWritten":
+    "サーバー停止中にここを変更して保存すると、すべての値が server.properties に書き込まれ、同じキーのファイル上の値は上書きされます。",
+  "serverDetail.settings.configHintManaged":
+    "ポート、RCON、リソースパックのキーはプラットフォームが管理するため、ここでは設定できません。",
   "serverDetail.settings.memoryLimit": "メモリ上限（MiB）",
   "serverDetail.settings.memoryLimitPlaceholderNoLimit": "上限なし",
   "serverDetail.settings.memoryLimitHintNoLimit":
@@ -657,10 +668,10 @@ export const ja: Record<TranslationKey, string> = {
   "backups.retention.monthlyLabel": "月次",
   "backups.retention.hint":
     "定期バックアップにのみ適用されます。手動・アップロード・イベントのバックアップが自動削除されることはありません。",
-  "backups.retention.keepLastHint":
-    "定期バックアップにのみ適用されます。手動・アップロード・イベントのバックアップが自動削除されることはありません。「破損」と表示された定期バックアップはほかより後回しになり、優先されるバックアップだけでは保持件数に届かない場合にのみ保持されます。サイズが「不明」の定期バックアップは「破損」かどうかにかかわらず、さらにその後になるため、ほかのバックアップを押しのけることはありません。また、サイズが「不明」のあいだは自動では削除されませんが、自分で削除することはできます。",
   "backups.retention.tieredHint":
-    "定期バックアップがある日・週・月を新しい順に設定した数まで数え、それぞれ1件ずつ保持します。それ以外の定期バックアップは削除されます。定期バックアップがない日・週・月は数えないため、バックアップが途切れても、それ以前のものが古いという理由だけで削除されることはありません。各期間で保持するのは最新のものですが、「破損」と表示されたものはほかより後回しになり、その期間に優先されるバックアップがない場合にのみ保持されます。サイズが「不明」のものは「破損」かどうかにかかわらず、さらにその後になるため、同じ期間のほかのバックアップを押しのけることはありません。また、サイズが「不明」のあいだは自動では削除されませんが、自分で削除することはできます。",
+    "定期バックアップがある日・週・月を新しい順に設定した数まで数え、それぞれ最新の1件を保持します。それ以外の定期バックアップは削除されます。バックアップがない日・週・月は数えません。",
+  "backups.retention.damagedAndUnknownHint":
+    "「破損」のバックアップは、代わりになるバックアップがほかにないときだけ保持されます。サイズが「不明」のバックアップは、ほかのバックアップの枠を取らず、自動では削除されません（手動では削除できます）。",
   "backups.retention.save": "保持設定を保存",
   "backups.retention.saved": "保持ポリシーを保存しました。",
   "backups.retention.cleared": "保持ポリシーを解除しました。",
@@ -830,7 +841,7 @@ export const ja: Record<TranslationKey, string> = {
   "schedules.dialog.onlyWhenRunningHint":
     "予定時刻にサーバーが停止している場合、バックアップを取らずに実行を「スキップ」として記録します。",
   "schedules.dialog.retentionKeepLastHint":
-    "このサーバーにはまだ保持ポリシーがありません。スケジュールを作成すると、定期バックアップを最新のN件だけ保持するポリシーが設定され、それ以外の定期バックアップは既存のものも含めて削除されます。「破損」と表示された定期バックアップはほかより後回しになり、優先されるバックアップだけではN件に届かない場合にのみ保持されます。サイズが「不明」の定期バックアップは「破損」かどうかにかかわらず、さらにその後になるため、ほかのバックアップを押しのけることはありません。また、サイズが「不明」のあいだは自動では削除されませんが、自分で削除することはできます。手動・アップロード・イベントのバックアップが削除されることはありません。",
+    "このサーバーには保持ポリシーがないため、スケジュールの作成と同時に設定されます。最新のN件を超える定期バックアップは、既存のものも含めて削除されます。手動・アップロード・イベントのバックアップは削除されません。",
   "schedules.dialog.retentionKeepAllHint":
     "このサーバーには保持ポリシーがないため、定期バックアップは削除するか「バックアップ」タブでポリシーを設定するまで、すべて保持されます。",
   "schedules.dialog.retentionPrune":
@@ -953,8 +964,12 @@ export const ja: Record<TranslationKey, string> = {
   "files.history.loading": "バージョンを読み込んでいます…",
   "files.history.error": "バージョン履歴を読み込めませんでした。",
   "files.history.empty": "以前のバージョンはまだ保存されていません。",
-  "files.history.hint":
-    "各行はファイルへの1回の変更で、変更した日時と人、変更直前の内容を示します。ある行にロールバックすると、その変更とそれ以降の変更がすべて取り消されます。ファイルを作成した人と、保持されている最も古い内容を書いた人は表示されません。最新のバージョンのみが保持され（既定で10件）、古いものは破棄されます。",
+  "files.history.hintRows":
+    "各行はファイルへの1回の変更で、変更した日時と人、変更直前の内容を示します。",
+  "files.history.hintRollback":
+    "ある行にロールバックすると、その変更とそれ以降の変更がすべて取り消されます。",
+  "files.history.hintKept":
+    "保持されるのは最新のバージョンだけです（既定で10件）。ファイルを作成した人と、保持されている最も古い内容を書いた人は表示されません。",
   "files.history.notRecorded": "記録なし",
   "files.history.rollback": "ロールバック",
   "files.history.close": "閉じる",
@@ -1957,7 +1972,13 @@ export const ja: Record<TranslationKey, string> = {
   "admin.communities.servers": "サーバーを表示",
   "admin.communities.serversTitle": "{name} のサーバー",
   "admin.communities.serversHint":
-    "表示されるのは各サーバーの名前と状態だけです。サーバーを停止し、停止して Worker から切り離されたら削除します。サーバーがなくなったらコミュニティを削除します。削除したサーバーの最新のバックアップと最終アーカイブはストレージに残ります。",
+    "表示されるのは各サーバーの名前と状態だけです。",
+  "admin.communities.serversStepStop":
+    "サーバーを停止し、停止して Worker から切り離されるまで待ちます。",
+  "admin.communities.serversStepDelete":
+    "サーバーを削除します。最新のバックアップと最終アーカイブはストレージに残ります。",
+  "admin.communities.serversStepCommunity":
+    "サーバーがなくなったら、コミュニティを削除します。",
   "admin.communities.serversLoading": "サーバーを読み込んでいます…",
   "admin.communities.serversLoadError": "サーバーを読み込めませんでした。",
   "admin.communities.serversEmpty":
@@ -2401,8 +2422,12 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.worker.automatic": "自動",
   "serverDetail.worker.option": "{id}（{status}、サーバー {load}）",
   "serverDetail.worker.notConnected": "{id}（未接続）",
-  "serverDetail.worker.hint":
-    "「自動」では、起動のたびにシステムがWorkerを選びます。Workerを指定したサーバーはそのWorkerでのみ起動し、そのWorkerが未接続・ドレイン中・空きなしの間は起動が拒否されます。この設定はプラットフォーム管理者にのみ表示されます。",
+  "serverDetail.worker.hintAutomatic":
+    "「自動」では、起動のたびにシステムがWorkerを選びます。",
+  "serverDetail.worker.hintPinned":
+    "Workerを指定したサーバーはそのWorkerでのみ起動し、そのWorkerが未接続・ドレイン中・空きなしの間は起動が拒否されます。",
+  "serverDetail.worker.hintAdmins":
+    "この設定はプラットフォーム管理者にのみ表示されます。",
   "serverDetail.worker.apply": "適用",
   "serverDetail.worker.saved": "Workerの設定を保存しました。",
   "serverDetail.worker.notAtRest":

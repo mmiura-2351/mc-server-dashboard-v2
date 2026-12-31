@@ -165,8 +165,12 @@ function WorkerPin({
             </option>
           ))}
         </select>
-        <span className="field-hint">{t("serverDetail.worker.hint")}</span>
       </label>
+      <ul className="field-hint hint-list">
+        <li>{t("serverDetail.worker.hintAutomatic")}</li>
+        <li>{t("serverDetail.worker.hintPinned")}</li>
+        <li>{t("serverDetail.worker.hintAdmins")}</li>
+      </ul>
       {holdReason !== null && (
         <p className="field-hint" id={heldId}>
           {t(holdReason)}
