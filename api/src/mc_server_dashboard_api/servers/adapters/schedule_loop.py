@@ -9,18 +9,21 @@ runner decide which schedules are due. A failure inside one tick is logged and
 the loop continues — one bad tick must not stop the scheduler for the whole
 fleet.
 
-The player warnings (:meth:`RunScheduleTick.send_warnings`) run on the same cadence in a
-task of their own. A tick awaits its actions, and a scheduled backup, stop or start can
-take minutes, so a warning pass after them would broadcast another server's warning
-late, or let its send window pass. The task stops with the loop: it takes no pass once
-``stopping`` is set, and is cancelled when the loop ends.
+A tick does not wait for the runs it starts, so a scheduled backup, stop or start that
+takes minutes delays neither the next tick nor another server's schedules. The player
+warnings (:meth:`RunScheduleTick.send_warnings`) run on the same cadence in a task of
+their own, so a tick that waits for the database, or for the bookkeeping of the runs in
+flight, does not delay another server's warning or let its send window pass either. The
+task stops with the loop: it takes no pass once ``stopping`` is set, and is cancelled
+when the loop ends.
 
 Shutdown drains the loop: :func:`drain_schedule_loop` sets ``stopping``, after which the
-loop takes no further tick, and waits up to ``drain_seconds`` for the tick in flight, so
-a scheduled backup that finishes in time leaves its archive, its row and its run record.
-A tick still running after the drain is cancelled, with one WARNING line. The backup it
-cancels deletes the archive it wrote unless its row's COMMIT was sent
-(``CreateBackup``), and its occurrence, unrecorded, runs again on the next boot.
+loop takes no further tick, and waits up to ``drain_seconds`` for the runs in flight,
+those still waiting for a slot included, so a scheduled backup that finishes in time
+leaves its archive, its row and its run record. The runs still going after the drain
+are cancelled, with one WARNING line. A backup it cancels deletes the archive it wrote
+unless its row's COMMIT was sent (``CreateBackup``), and its occurrence, unrecorded,
+runs again on the next boot.
 """
 
 from __future__ import annotations
@@ -40,7 +43,8 @@ async def run_schedule_loop(
 ) -> None:
     """Run ``runner.tick()`` every ``tick_seconds`` until ``stopping`` is set.
 
-    And ``runner.send_warnings()`` on the same cadence, in a task of its own.
+    And ``runner.send_warnings()`` on the same cadence, in a task of its own. Once
+    ``stopping`` is set, wait for the runs the ticks started; a cancel cancels them.
     """
 
     warnings = asyncio.create_task(
@@ -48,6 +52,13 @@ async def run_schedule_loop(
     )
     try:
         await _every(runner.tick, "tick", tick_seconds, stopping)
+        # No further tick is taken. The runs the ticks started go on, and the drain
+        # waits for them here.
+        await runner.wait_for_runs()
+    except asyncio.CancelledError:
+        # A drain that ran out cancels the loop, mid-tick or while it waits for runs.
+        await runner.cancel_runs()
+        raise
     finally:
         # Not awaited, so the loop ends in the turn its stop wakes it, as the
         # drain's default of 0 needs.
@@ -80,9 +91,9 @@ async def _every(
 async def drain_schedule_loop(
     loop: asyncio.Task[None], stopping: asyncio.Event, *, drain_seconds: float
 ) -> None:
-    """Stop ``loop`` ticking, then give its tick in flight ``drain_seconds``.
+    """Stop ``loop`` ticking, then give its runs in flight ``drain_seconds``.
 
-    A tick still running after that is cancelled. Returns once the loop has
+    The runs still going after that are cancelled. Returns once the loop has
     ended.
     """
 
@@ -93,7 +104,7 @@ async def drain_schedule_loop(
         _LOG.info("schedule runner drained")
     else:
         _LOG.warning(
-            "schedule runner drain timed out after %s s; cancelling its tick",
+            "schedule runner drain timed out after %s s; cancelling its runs",
             drain_seconds,
         )
         loop.cancel()

@@ -1020,8 +1020,8 @@ the poll cadence; the schedules themselves are per-server rows.
 
 | Key | Default | Secret | Meaning |
 |---|---|---|---|
-| `schedule.tick_seconds` | `20` | | Loop resolution of the scheduler runner: how often it wakes to poll `next_run_at` over enabled schedules. Fine because a schedule can fire as often as every minute (the domain interval floor), and it must stay well under the runner's fixed 300 s late-run grace so an on-time occurrence is never judged stale. Must be positive and at most 300 (the grace itself): a coarser tick would render every non-backup occurrence perpetually stale, never executed. Player warnings on stop/restart schedules key off this cadence too, in a pass of their own beside the tick, so a long scheduled action on any server (a backup, or a stop's final snapshot) does not delay them. Their send grace is derived as max(60 s, `tick_seconds`), so a warning fires at worst one tick late, always strictly before the action, unless a warning pass itself runs long on a Worker slow to answer, or the server is mid-transition at the warn instant (a restart in flight): that warning goes out once the server runs again within the grace. A warning offset smaller than the tick may be skipped entirely — logged, never silent. |
-| `schedule.shutdown_drain_seconds` | `0` | | How long an API shutdown waits for the scheduler's tick in flight, a scheduled backup for one, before it cancels it (issue #4109; see below). The default, `0`, cancels at once; must not be negative. A non-zero drain needs the api service to have a `stop_grace_period` in `compose.yaml` above the drain, the 5 s a cancelled backup may spend deleting its archive, and the teardown; the bundled `compose.yaml` deliberately sets none, so Docker kills the API 10 s after the stop (see "The shutdown budget" below, and [`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 9). A kill mid-drain runs no cleanup. A test fails if the default and the 5 s ever reach the api's grace. |
+| `schedule.tick_seconds` | `20` | | Loop resolution of the scheduler runner: how often it wakes to poll `next_run_at` over enabled schedules. Fine because a schedule can fire as often as every minute (the domain interval floor). Must be positive and at most 300, the runner's fixed late-run grace. A non-backup occurrence more than 300 s late is skipped, as a `skipped` run with the detail `occurrence too stale`, only on the first tick after a start of the API, or when it came due before the previous tick began. One that waited for an earlier run of its own server, or for a free slot of the cap on long runs, is not stale, however long it waited. The cap of 300 keeps the first tick, one `tick_seconds` after the start, from skipping an occurrence that came due while the API was already up. Player warnings on stop/restart schedules key off this cadence too, in a pass of their own beside the tick, so a long scheduled action on any server (a backup, or a stop's final snapshot) does not delay them. Their send grace is derived as max(60 s, `tick_seconds`), so a warning fires at worst one tick late, always strictly before the action, unless a warning pass itself runs long on a Worker slow to answer, or the server is mid-transition at the warn instant (a restart in flight): that warning goes out once the server runs again within the grace. A warning offset smaller than the tick may be skipped entirely — logged, never silent. |
+| `schedule.shutdown_drain_seconds` | `0` | | How long an API shutdown waits for the scheduled runs in flight, a backup for one, before it cancels them (issue #4109; see below). The default, `0`, cancels at once; must not be negative. A non-zero drain needs the api service to have a `stop_grace_period` in `compose.yaml` above the drain, the 5 s a cancelled backup may spend deleting its archive, and the teardown; the bundled `compose.yaml` deliberately sets none, so Docker kills the API 10 s after the stop (see "The shutdown budget" below, and [`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 9). A kill mid-drain runs no cleanup. A test fails if the default and the 5 s ever reach the api's grace. |
 
 **Schedules of one server due in the same tick** (issue #4806). A server's
 due schedules run one after the other. A `command` or `backup` runs before a
@@ -1032,6 +1032,15 @@ first, then restart. The order covers one tick only. A start, stop or restart
 returns with the server starting or stopped, so a backup that comes due at a
 later tick, while the server is still starting from a restart, is recorded as
 a `skipped` run with the detail `server transitional`, and is not notified.
+
+**A long run holds only its own server** (issue #5947). The runner polls every
+`schedule.tick_seconds` whether or not earlier runs have ended. A server's due
+schedules run one after the other; while they run, that server's later
+schedules wait, and run when they end. The occurrences of a frequent schedule
+that pass meanwhile run once, late, with one run row. Other servers' schedules
+start at their own time. At most 4 starts, stops, restarts and backups, a
+backup's retry included, are in flight at once across all servers, and a fifth
+waits for one to end. A `command` does not count.
 
 **A backup of a server that has not changed** (issue #4083). The store
 generation moves when a publish (a snapshot or a restore) or an at-rest
@@ -1118,16 +1127,17 @@ and one whose crash the reconciler does not restart.
 
 **An API shutdown during a scheduled run** (issue #4109). The shutdown first
 stops the runner taking ticks, then waits up to `schedule.shutdown_drain_seconds`
-for the tick in flight, while the database, the storage and the Worker sessions
-are still up. By default the drain is 0, so the tick in flight is cancelled at
-once. The tick still runs what its poll found due, a server's later schedules
-and a due backup retry included; only the next tick is not taken. One INFO line
-marks the start of the drain and one its end. A run that finishes in time is
-recorded as usual: a backup leaves its archive, its row and its run. A tick
-still running when the drain runs out is cancelled, with one WARNING line. Its
-run is not recorded, so the occurrence is due again on the next boot: a backup
-runs once more, and any other action only within the 300 s late-run grace. A
-backup it cancels leaves no row unless its row's COMMIT was already sent:
+for the runs in flight, while the database, the storage and the Worker sessions
+are still up. By default the drain is 0, so the runs in flight are cancelled at
+once. Every run a tick has started goes on, a server's later schedules, a due
+backup retry and a run waiting for a slot included; no further tick is taken.
+One INFO line marks the start of the drain and one its end. A run that finishes
+in time is recorded as usual: a backup leaves its archive, its row and its run.
+The runs still going when the drain runs out are cancelled, with one WARNING
+line. A cancelled run is not recorded, so the occurrence is due again on the
+next boot: a backup runs once more, and any other action only within the 300 s
+late-run grace. A backup the drain cancels leaves no row unless its row's
+COMMIT was already sent:
 
 - Before the COMMIT is sent, the backup deletes the archive it wrote, in a
   delete shielded from any later cancellation and bounded at 5 s. A delete that

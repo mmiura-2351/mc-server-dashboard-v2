@@ -185,6 +185,14 @@ async def _allow(_code: str) -> bool:
     return True
 
 
+class _SettledRunner(RunScheduleTick):
+    """The runner, each tick awaited to the end of the runs it started."""
+
+    async def tick(self) -> None:
+        await super().tick()
+        await self.wait_for_runs()
+
+
 class _World:
     def __init__(self, engine: AsyncEngine) -> None:
         self.engine = engine
@@ -257,7 +265,7 @@ class _World:
     def runner(
         self, execute: _Execute, uow: SqlAlchemyUnitOfWork | None = None
     ) -> RunScheduleTick:
-        return RunScheduleTick(
+        return _SettledRunner(
             uow=uow or SqlAlchemyUnitOfWork(self.factory),
             make_execute=lambda: cast(ExecuteScheduleAction, execute),
             send_command=None,  # type: ignore[arg-type]  # no warnings here
@@ -486,3 +494,64 @@ async def test_one_schedules_failure_keeps_the_others_work(
         assert await world.scalar(runs, id=kept.value) == 1
         assert await world.scalar(advanced, now=_NOW, id=kept.value) is True
     assert [str(failing.value) in r.getMessage() for r in _errors(caplog)] == [True]
+
+
+# The tick does not wait for the runs it starts, so its poll and a run's claim
+# and record meet on the runner's one unit of work.
+
+
+def _unsettled(world: _World, execute: _Execute) -> RunScheduleTick:
+    settled = world.runner(execute)
+    return RunScheduleTick(
+        **{
+            name: getattr(settled, name)
+            for name in settled.__dataclass_fields__
+            if not name.startswith("_")
+        }
+    )
+
+
+async def test_a_tick_polls_and_records_while_another_servers_run_is_held(
+    engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    world = _World(engine)
+    held_server = await world.seed_server()
+    other_server = await world.seed_server()
+    later = _NOW + dt.timedelta(minutes=1)
+    held = await world.seed_schedule(held_server, command="held")
+    other = await world.seed_schedule(other_server, command="say hi", due=later)
+    pause = _Pause()
+    execute = _Execute(world.community_id)
+
+    async def _hold_the_held_one() -> None:
+        if execute.dispatched[-1] == "held":
+            await pause.hold()
+
+    execute.on_dispatch = _hold_the_held_one
+    runner = _unsettled(world, execute)
+
+    await runner.tick()
+    await asyncio.wait_for(pause.reached.wait(), 5)
+    world.clock.set(later)
+    await runner.tick()
+    async with asyncio.timeout(5):
+        while not await world.scalar(
+            "SELECT count(*) FROM schedule_run WHERE schedule_id = :id",
+            id=other.value,
+        ):
+            await asyncio.sleep(0.02)
+
+    assert execute.dispatched == ["held", "say hi"]
+    assert not await world.scalar(
+        "SELECT count(*) FROM schedule_run WHERE schedule_id = :id", id=held.value
+    )
+    pause.resume.set()
+    async with asyncio.timeout(5):
+        await runner.wait_for_runs()
+    assert (
+        await world.scalar(
+            "SELECT count(*) FROM schedule_run WHERE schedule_id = :id", id=held.value
+        )
+        == 1
+    )
+    assert _errors(caplog) == []

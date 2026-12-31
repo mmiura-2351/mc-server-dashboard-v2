@@ -1,7 +1,7 @@
 """The schedule loop's shutdown drain.
 
-On shutdown the loop takes no further tick, the tick in flight gets up to the
-drain to finish, and only a tick still running after it is cancelled. Driven
+On shutdown the loop takes no further tick, the runs in flight get up to the
+drain to finish, and only the runs still going after it are cancelled. Driven
 with a fake runner and real waits of a few hundredths of a second.
 """
 
@@ -25,27 +25,33 @@ _LONG = 3600.0
 
 
 class _Runner:
-    """Counts its ticks; with ``hold`` set, each tick waits for ``release``.
+    """Counts its ticks; with ``hold`` set, its first tick starts a run that waits
+    for ``release``.
 
-    Each tick yields to the event loop once, as a real one does, so a loop that
-    keeps ticking after its stop cannot starve the tests' own timeouts.
+    A tick does not wait for the run it starts, as a real one does not. Each tick
+    yields to the event loop once, as a real one does, so a loop that keeps
+    ticking after its stop cannot starve the tests' own timeouts.
     """
 
     def __init__(self, *, hold: bool = False) -> None:
         self._hold = hold
+        self._run: asyncio.Task[None] | None = None
         self.started = 0
         self.finished = 0
         self.cancelled = 0
-        self.in_tick = asyncio.Event()
+        self.in_run = asyncio.Event()
         self.release = asyncio.Event()
 
     async def tick(self) -> None:
         self.started += 1
-        self.in_tick.set()
         await asyncio.sleep(0)
+        if self._hold and self._run is None:
+            self._run = asyncio.create_task(self._held())
+
+    async def _held(self) -> None:
+        self.in_run.set()
         try:
-            if self._hold:
-                await self.release.wait()
+            await self.release.wait()
         except asyncio.CancelledError:
             self.cancelled += 1
             raise
@@ -53,6 +59,15 @@ class _Runner:
 
     async def send_warnings(self) -> None:
         await asyncio.sleep(0)
+
+    async def wait_for_runs(self) -> None:
+        if self._run is not None:
+            await asyncio.wait({self._run})
+
+    async def cancel_runs(self) -> None:
+        if self._run is not None:
+            self._run.cancel()
+        await self.wait_for_runs()
 
 
 def _start(
@@ -104,31 +119,33 @@ async def test_an_idle_loop_with_no_drain_ends_without_a_cancel(
     assert [level for level, _ in _drain_lines(caplog)] == [logging.INFO] * 2
 
 
-async def test_a_loop_stopped_mid_tick_takes_no_tick_after_it() -> None:
+async def test_a_loop_stopped_mid_run_takes_no_tick_after_it() -> None:
     runner = _Runner(hold=True)
     loop, stopping = _start(runner, tick_seconds=0.01)
-    await asyncio.wait_for(runner.in_tick.wait(), 5)
+    await asyncio.wait_for(runner.in_run.wait(), 5)
 
     drain = asyncio.create_task(
         drain_schedule_loop(loop, stopping, drain_seconds=_LONG)
     )
-    # Several cadences pass while the tick is held.
+    # Several cadences pass while the run is held.
+    await asyncio.sleep(0.05)
+    ticks = runner.started
     await asyncio.sleep(0.05)
     runner.release.set()
     async with asyncio.timeout(5):
         await drain
     await asyncio.sleep(0.05)
 
-    assert (runner.started, runner.finished) == (1, 1)
+    assert (runner.started, runner.finished) == (ticks, 1)
 
 
-async def test_a_drain_lets_the_tick_in_flight_finish(
+async def test_a_drain_lets_the_run_in_flight_finish(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level(logging.INFO)
     runner = _Runner(hold=True)
     loop, stopping = _start(runner, tick_seconds=0.01)
-    await asyncio.wait_for(runner.in_tick.wait(), 5)
+    await asyncio.wait_for(runner.in_run.wait(), 5)
 
     drain = asyncio.create_task(
         drain_schedule_loop(loop, stopping, drain_seconds=_LONG)
@@ -143,13 +160,13 @@ async def test_a_drain_lets_the_tick_in_flight_finish(
     assert [level for level, _ in _drain_lines(caplog)] == [logging.INFO] * 2
 
 
-async def test_a_drain_that_runs_out_cancels_the_tick_in_flight(
+async def test_a_drain_that_runs_out_cancels_the_run_in_flight(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level(logging.INFO)
     runner = _Runner(hold=True)
     loop, stopping = _start(runner, tick_seconds=0.01)
-    await asyncio.wait_for(runner.in_tick.wait(), 5)
+    await asyncio.wait_for(runner.in_run.wait(), 5)
 
     async with asyncio.timeout(5):
         await drain_schedule_loop(loop, stopping, drain_seconds=0.05)
