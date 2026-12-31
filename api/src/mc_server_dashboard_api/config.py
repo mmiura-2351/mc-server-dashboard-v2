@@ -571,12 +571,15 @@ class ScheduleSettings(_Section):
     Schedules themselves (cron / interval, per-server) live in the ``schedule``
     table; this only tunes how often the runner *wakes* to poll ``next_run_at``.
     ``tick_seconds`` is the loop resolution — a schedule can fire as often as
-    every minute (the domain interval floor, matching cron's granularity), and
-    it must stay well under
-    the runner's fixed late-run grace (``LATE_RUN_GRACE``, 300 s) so an on-time
-    occurrence is never judged stale; it defaults to twenty seconds. Capped at
-    that grace: a coarser tick would land every non-backup occurrence beyond
-    the grace before the loop ever saw it — perpetually stale, never executed.
+    every minute (the domain interval floor, matching cron's granularity); it
+    defaults to twenty seconds. Capped at the runner's fixed late-run grace
+    (``LATE_RUN_GRACE``, 300 s). A non-backup occurrence later than the grace is
+    skipped as stale only on the first tick after the API starts, or when it
+    came due before the previous tick began; one that waited for an earlier run
+    of its own server, or for a free slot of the cap on long runs, is never
+    stale. The first tick comes one ``tick_seconds`` after the start, so a
+    coarser tick would skip there an occurrence that came due while the API was
+    already up.
 
     Player warnings on stop/restart schedules key off this cadence too, in a pass
     of their own beside the tick, so a long scheduled action on any server does
@@ -590,8 +593,8 @@ class ScheduleSettings(_Section):
     mid-transition when the grace runs out or the occurrence comes. A step whose
     offset is smaller than the tick can be skipped entirely — logged, never silent.
 
-    ``shutdown_drain_seconds`` is how long an API shutdown waits for the tick
-    in flight, a scheduled backup for one, before it cancels it. The default,
+    ``shutdown_drain_seconds`` is how long an API shutdown waits for the runs
+    in flight, a scheduled backup for one, before it cancels them. The default,
     zero, cancels at once: the api service has no ``stop_grace_period`` in
     ``compose.yaml``, so Docker kills it 10 s after the stop. A non-zero drain
     needs a grace above the drain, the backup's cleanup bound and the teardown, or

@@ -14,7 +14,9 @@ each order against a real delete on another connection:
   it then cascades away was recorded and audited.
 
 The retry path goes through the same claim and record, and one schedule's
-failure leaves the other schedules' work in the same tick committed.
+failure leaves the other schedules' work in the same tick committed. A tick does
+not wait for the runs it starts, so its poll can come while a run records: the
+record still commits whole.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (a real PostgreSQL); skipped
 otherwise (TESTING.md Section 5).
@@ -63,7 +65,7 @@ from mc_server_dashboard_api.servers.domain.schedule import (
 )
 from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, ServerId
 from tests.audit.fakes import RecordingAuditRecorder
-from tests.integration.races import await_settled, race_database
+from tests.integration.races import SETTLE_TIMEOUT, await_settled, race_database
 from tests.servers.fakes import FakeClock, FakeServerNotifier
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
@@ -185,6 +187,14 @@ async def _allow(_code: str) -> bool:
     return True
 
 
+class _SettledRunner(RunScheduleTick):
+    """The runner, each tick awaited to the end of the runs it started."""
+
+    async def tick(self) -> None:
+        await super().tick()
+        await self.wait_for_runs()
+
+
 class _World:
     def __init__(self, engine: AsyncEngine) -> None:
         self.engine = engine
@@ -257,7 +267,7 @@ class _World:
     def runner(
         self, execute: _Execute, uow: SqlAlchemyUnitOfWork | None = None
     ) -> RunScheduleTick:
-        return RunScheduleTick(
+        return _SettledRunner(
             uow=uow or SqlAlchemyUnitOfWork(self.factory),
             make_execute=lambda: cast(ExecuteScheduleAction, execute),
             send_command=None,  # type: ignore[arg-type]  # no warnings here
@@ -486,3 +496,39 @@ async def test_one_schedules_failure_keeps_the_others_work(
         assert await world.scalar(runs, id=kept.value) == 1
         assert await world.scalar(advanced, now=_NOW, id=kept.value) is True
     assert [str(failing.value) in r.getMessage() for r in _errors(caplog)] == [True]
+
+
+# The tick does not wait for the runs it starts, so its poll and a run's record
+# meet on the runner's one unit of work.
+
+
+async def test_a_tick_that_polls_while_a_run_records_leaves_the_record_whole(
+    engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    world = _World(engine)
+    server_id = await world.seed_server()
+    schedule_id = await world.seed_schedule(server_id)
+    pause = _Pause()
+    runner = world.runner(
+        _Execute(world.community_id), _UnitOfWork(world.factory, pause_run_add=pause)
+    )
+
+    # The run's record holds its row lock, mid-transaction, while a tick polls.
+    # Each is the loop's own tick, which does not wait for the runs it starts.
+    await RunScheduleTick.tick(runner)
+    await asyncio.wait_for(pause.reached.wait(), SETTLE_TIMEOUT)
+    polling = asyncio.create_task(RunScheduleTick.tick(runner))
+    await asyncio.sleep(0.2)
+    pause.resume.set()
+    try:
+        async with asyncio.timeout(SETTLE_TIMEOUT):
+            await polling
+            await runner.wait_for_runs()
+    finally:
+        await runner.cancel_runs()
+
+    runs = "SELECT count(*) FROM schedule_run WHERE schedule_id = :id"
+    advanced = "SELECT next_run_at > :now FROM schedule WHERE id = :id"
+    assert await world.scalar(runs, id=schedule_id.value) == 1
+    assert await world.scalar(advanced, now=_NOW, id=schedule_id.value) is True
+    assert _errors(caplog) == []

@@ -1,11 +1,12 @@
 """The lifespan shutdown drains the schedule loop.
 
 These drive the real ``create_app`` lifespan with the control plane on, so the
-schedule loop runs, over a runner whose tick the test holds open: the tick in
+schedule loop runs, over a runner whose run the test holds open: the run in
 flight when the shutdown begins gets ``schedule.shutdown_drain_seconds`` to
 finish, and is cancelled once that runs out. Each test sets the drain itself,
 so neither depends on the default (0, which cancels at once). The loop's
-cadence is cut to a hundredth of a second so the first tick starts at once.
+cadence is cut to a hundredth of a second so the first tick, which starts the
+run, comes at once.
 """
 
 from __future__ import annotations
@@ -30,27 +31,33 @@ _STARTUP_BOUND = 60
 # A shutdown with a drain no longer than ``_DRAIN_SECONDS`` takes milliseconds
 # when nothing is wrong.
 _SHUTDOWN_BOUND = 10
-# Ample for the held tick the first test releases after 0.2 s, and short enough
+# Ample for the held run the first test releases after 0.2 s, and short enough
 # that a loop which never sees its stop is cancelled well inside the bounds.
 _DRAIN_SECONDS = "5"
 
 
 class _HeldRunner:
-    """A runner whose tick waits for ``release``.
+    """A runner whose first tick starts a run that waits for ``release``.
 
-    Each tick yields to the event loop once, as a real one does, so a loop that
-    keeps ticking after its stop cannot starve the test's own timeouts.
+    A tick does not wait for the run it starts, as a real one does not. Each tick
+    yields to the event loop once, as a real one does, so a loop that keeps
+    ticking after its stop cannot starve the test's own timeouts.
     """
 
     def __init__(self) -> None:
-        self.in_tick = asyncio.Event()
+        self._run: asyncio.Task[None] | None = None
+        self.in_run = asyncio.Event()
         self.release = asyncio.Event()
         self.finished = 0
         self.cancelled = 0
 
     async def tick(self) -> None:
-        self.in_tick.set()
         await asyncio.sleep(0)
+        if self._run is None:
+            self._run = asyncio.create_task(self._held())
+
+    async def _held(self) -> None:
+        self.in_run.set()
         try:
             await self.release.wait()
         except asyncio.CancelledError:
@@ -60,6 +67,15 @@ class _HeldRunner:
 
     async def send_warnings(self) -> None:
         await asyncio.sleep(0)
+
+    async def wait_for_runs(self) -> None:
+        if self._run is not None:
+            await asyncio.wait({self._run})
+
+    async def cancel_runs(self) -> None:
+        if self._run is not None:
+            self._run.cancel()
+        await self.wait_for_runs()
 
 
 async def _drained(self: SqlAlchemyWorkerDrainStore) -> frozenset[WorkerId]:
@@ -99,11 +115,11 @@ class _App:
         async with app.router.lifespan_context(app):
             await self._leave.wait()
 
-    async def start_mid_tick(self) -> asyncio.Task[None]:
-        """Start the app and wait for its first tick to begin."""
+    async def start_mid_run(self) -> asyncio.Task[None]:
+        """Start the app and wait for the run its first tick starts to begin."""
 
         self.serving = asyncio.create_task(self._serve())
-        await asyncio.wait_for(self._runner.in_tick.wait(), _STARTUP_BOUND)
+        await asyncio.wait_for(self._runner.in_run.wait(), _STARTUP_BOUND)
         return self.serving
 
     def begin_shutdown(self) -> None:
@@ -115,7 +131,7 @@ class _App:
         It never cancels the lifespan. A lifespan cancelled mid-teardown leaves
         its gRPC server running, and at the session's end pytest then waits for
         a thread that server keeps alive, past every timeout. So once the bound
-        passes, this releases the held tick instead: that ends a drain still
+        passes, this releases the held run instead: that ends a drain still
         waiting on it, and ``_DRAIN_SECONDS`` ends one whose loop never sees its
         stop.
         """
@@ -138,14 +154,14 @@ async def app(runner: _HeldRunner) -> AsyncIterator[_App]:
         await served.finish()
 
 
-async def test_a_shutdown_lets_the_scheduled_tick_in_flight_finish(
+async def test_a_shutdown_lets_the_scheduled_run_in_flight_finish(
     runner: _HeldRunner, app: _App, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("MCD_API_SCHEDULE__SHUTDOWN_DRAIN_SECONDS", _DRAIN_SECONDS)
-    serving = await app.start_mid_tick()
+    serving = await app.start_mid_run()
 
     app.begin_shutdown()
-    # The shutdown has begun, and the tick is still running.
+    # The shutdown has begun, and the run is still going.
     await asyncio.sleep(0.2)
     assert not serving.done()
     runner.release.set()
@@ -156,11 +172,11 @@ async def test_a_shutdown_lets_the_scheduled_tick_in_flight_finish(
     assert (runner.finished, runner.cancelled) == (1, 0)
 
 
-async def test_a_shutdown_cancels_the_scheduled_tick_once_its_drain_runs_out(
+async def test_a_shutdown_cancels_the_scheduled_run_once_its_drain_runs_out(
     runner: _HeldRunner, app: _App, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("MCD_API_SCHEDULE__SHUTDOWN_DRAIN_SECONDS", "0")
-    serving = await app.start_mid_tick()
+    serving = await app.start_mid_run()
 
     app.begin_shutdown()
     await app.finish()

@@ -61,21 +61,29 @@ pending retry with it only when that retry is already due, since it would meet t
 hold; a retry not yet due stays armed for its own time.
 
 Missed runs: a non-``backup`` occurrence executes only while it is at most
-:data:`LATE_RUN_GRACE` past its due instant. A staler one is recorded as SKIPPED and
-advances: a stop that was due hours ago must not stop tonight's players. An occurrence
-that came due after the previous tick began is never stale: a long-running sibling
-delayed it, not an outage. A ``backup`` has no cut-off: however late, it fires once, and
-advancing past the present coalesces every missed occurrence into that one catch-up.
+:data:`LATE_RUN_GRACE` past its due instant at the tick that starts its run. A staler
+one is recorded as SKIPPED and advances: a stop that was due hours ago must not stop
+tonight's players. An occurrence that came due after the previous tick began is never
+stale: no outage delayed it. Nor is one that came due while an earlier run of its own
+server was in flight, however late that run ends; nor one that waited for a slot of the
+cap below. One that came due after that run ended is judged as any other. A ``backup``
+has no cut-off: however late, it fires once, and advancing past the present coalesces
+every missed occurrence into that one catch-up.
 
-Concurrency: due schedules run concurrently, grouped by server so those of one server
-stay serial, with at most :data:`_MAX_CONCURRENT_RUNS` groups at a time. Each run gets
-its own :class:`ExecuteScheduleAction` from ``make_execute``, so tasks never share a
-unit of work's session. Within a group, a ``command`` or ``backup`` runs before a
-``start``, ``stop`` or ``restart``, whichever came due first; each rank keeps the poll's
-``(next_run_at, id)`` order. Those three return with the server starting or stopped,
-where a command or backup may be skipped. The order holds only within one poll: a backup
-that comes due in a later tick, while the server is still starting, is skipped ``server
-transitional``.
+Concurrency: a tick does not wait for the runs it starts. It hands each server's due
+schedules, then its due backup retries, to a task of that server's own, and returns. A
+server whose task is still running is passed over: its schedules stay due, and the
+first tick after the task ends polls them again. So the runs of one server stay serial,
+and a run that takes minutes holds only its own server's later schedules. At most
+:data:`_MAX_CONCURRENT_RUNS` starts, stops, restarts and backups, a backup retry
+included, run at once across all servers and ticks; a ``command`` takes no slot. Each
+run gets its own :class:`ExecuteScheduleAction` from ``make_execute``, so tasks never
+share a unit of work's session. Within one task, a ``command`` or ``backup`` runs before
+a ``start``, ``stop`` or ``restart``, whichever came due first; each rank keeps the
+poll's ``(next_run_at, id)`` order. Those three return with the server starting or
+stopped, where a command or backup may be skipped. The order holds only within one poll:
+a backup that comes due in a later tick, while the server is still starting, is skipped
+``server transitional``.
 
 Backup retry: a failed ``backup`` occurrence arms one in-memory retry
 :data:`_BACKUP_RETRY_DELAY` later, unless it failed with :class:`BackupCorruptError` or
@@ -146,6 +154,7 @@ import logging
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 
 from mc_server_dashboard_api.audit.domain.events import AuditEvent, Outcome
 from mc_server_dashboard_api.audit.domain.operations import (
@@ -240,8 +249,9 @@ _STORAGE_LOW = "storage low"
 # that an occurrence an outage missed does not fire hours late.
 LATE_RUN_GRACE = dt.timedelta(seconds=300)
 
-# How many servers' due schedules run concurrently within one tick. The schedules of one
-# server are serial.
+# How many starts, stops, restarts and backups, a backup retry included, run at once
+# across all servers and ticks. A command takes no slot. The runs of one server are
+# serial.
 _MAX_CONCURRENT_RUNS = 4
 
 # The floor of the warning-send grace: how late a due player warning may still broadcast
@@ -703,9 +713,28 @@ class RunScheduleTick:
     _warned: set[tuple[ScheduleId, dt.datetime, int]] = field(default_factory=set)
     # When the previous tick began: an occurrence that came due after it is not stale.
     _last_tick_at: dt.datetime | None = field(default=None, repr=False)
-    # Serializes the server-group tasks' use of ``uow`` and ``prune_backups``, as a unit
-    # of work holds one session at a time.
+    # Serializes every use of ``uow``, by the tick and by the server tasks, as a unit of
+    # work holds one session at a time.
     _bookkeeping_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
+    # Serializes the retention prunes, as ``prune_backups`` holds one unit of work of
+    # its own. Apart from the bookkeeping lock: a prune that stalls holds up the next
+    # prune, and so the server that one is for, but no other server's runs.
+    _prune_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
+    # Per server, the task running what a tick found due for it, and when that tick
+    # began. A tick starts none for a server that has one: its schedules stay due, and
+    # a later tick polls them again.
+    _lanes: dict[ServerId, tuple[asyncio.Task[None], dt.datetime]] = field(
+        default_factory=dict, repr=False
+    )
+    # Per server, its last task that ended: when the tick that started it began, and
+    # when it ended. What came due in between waited for it, so is not stale.
+    _last_lane: dict[ServerId, tuple[dt.datetime, dt.datetime]] = field(
+        default_factory=dict, repr=False
+    )
+    # Caps the starts, stops, restarts and backups in flight, across ticks.
+    _long_runs: asyncio.Semaphore = field(
+        default_factory=lambda: asyncio.Semaphore(_MAX_CONCURRENT_RUNS), repr=False
+    )
 
     async def tick(self) -> None:
         now = self.clock.now()
@@ -718,7 +747,11 @@ class RunScheduleTick:
             await self._record_owed(ran, warned_at)
         for schedule_id in list(self._taken_retry):
             await self._settle_taken_retry(schedule_id)
-        async with self.uow:
+        # The backup retries that have come due, by their schedule's server, and those
+        # of a schedule deleted since, which has none.
+        retries: dict[ServerId, list[ScheduleId]] = defaultdict(list)
+        orphaned: list[ScheduleId] = []
+        async with self._bookkeeping_lock, self.uow:
             due = await self.uow.schedules.list_due(now)
             # A schedule deleted between ticks never reaches the claim or the record
             # that forget it, so look up each one still notifying or deferred. The due
@@ -734,18 +767,35 @@ class RunScheduleTick:
                 }
                 if await self.uow.schedules.get_ref(schedule_id) is None
             ]
+            handled = {schedule.id for schedule in due}
+            # Each backup retry that has come due, but not beside an occurrence of its
+            # schedule that is due too, nor while its schedule's record is owed.
+            for schedule_id, (retry_at, _skip_id) in list(self._backup_retry.items()):
+                if (
+                    schedule_id in handled
+                    or schedule_id in self._owed
+                    or retry_at > now
+                ):
+                    continue
+                ref = await self.uow.schedules.get_ref(schedule_id)
+                if ref is None:
+                    orphaned.append(schedule_id)
+                else:
+                    retries[ref.server_id].append(schedule_id)
             # list_due may have quarantined a corrupt row (disabled it), so commit:
             # rolled back, it would be quarantined again every tick.
             await self.uow.commit()
+        # Nothing awaits from here until the server tasks are started. A task claims and
+        # records under the lock the poll held, so the poll saw what a task changed, or
+        # that task is still running and its server is passed over. A task that ended in
+        # an await here would be started again from a poll that is out of date.
         for schedule_id in gone:
             self._notifying.pop(schedule_id, None)
             self._deferred.pop(schedule_id, None)
             self._skip_notified.discard(schedule_id)
-        handled: set[ScheduleId] = set()
 
         by_server: dict[ServerId, list[Schedule]] = defaultdict(list)
         for schedule in due:
-            handled.add(schedule.id)
             if schedule.id in self._owed:
                 # It ran already: only its record is retried, never the run.
                 continue
@@ -756,47 +806,109 @@ class RunScheduleTick:
         for group in by_server.values():
             group.sort(key=lambda schedule: schedule.action in lifecycle)
 
-        sem = asyncio.Semaphore(_MAX_CONCURRENT_RUNS)
-
-        async def _run_server_group(schedules: list[Schedule]) -> None:
-            async with sem:
-                for schedule in schedules:
-                    try:
-                        await self._run_due(schedule, now, prev_tick_at)
-                    except Exception:  # noqa: BLE001 - one schedule must not stop the tick
-                        _LOG.exception(
-                            "schedule %s failed this tick; continuing",
-                            schedule.id.value,
-                        )
-
-        await asyncio.gather(
-            *(_run_server_group(group) for group in by_server.values())
-        )
-
-        # Fire each backup retry that has come due, but not beside an occurrence of its
-        # schedule handled above.
-        for schedule_id, (retry_at, skip_id) in list(self._backup_retry.items()):
-            if schedule_id in handled or schedule_id in self._owed or retry_at > now:
+        for server_id in [*by_server, *(s for s in retries if s not in by_server)]:
+            if server_id in self._lanes:
+                # Its earlier runs are still in flight. What is due stays due, for the
+                # first tick after they end.
                 continue
-            try:
-                await self._run_retry(schedule_id, retry_at, skip_id)
-            except Exception:  # noqa: BLE001 - one schedule must not stop the tick
-                _LOG.exception(
-                    "schedule %s retry failed; continuing", schedule_id.value
+            lane = asyncio.create_task(
+                self._run_lane(
+                    by_server[server_id],
+                    retries[server_id],
+                    now,
+                    prev_tick_at,
+                    self._last_lane.get(server_id),
                 )
-        # Drop the sent-state of past occurrences, so it stays bounded. Here rather than
-        # in the warning pass, which runs beside the tick: pruned there, an occurrence
-        # still waiting for its run would read its sent steps as missed.
-        self._warned = {key for key in self._warned if key[1] > now}
+            )
+            self._lanes[server_id] = (lane, now)
+            lane.add_done_callback(partial(self._lane_ended, server_id))
+        # Drop the sent-state of past occurrences, so it stays bounded, but not of one
+        # still due: it waits for its run, which would read its sent steps as missed.
+        # Here rather than in the warning pass, which runs beside the tick.
+        waiting = {(schedule.id, schedule.next_run_at) for schedule in due}
+        self._warned = {
+            key for key in self._warned if key[1] > now or key[:2] in waiting
+        }
+        # The retry of a schedule deleted since: its claim logs the delete and drops it.
+        for schedule_id in orphaned:
+            await self._retry(schedule_id)
+
+    def _lane_ended(self, server_id: ServerId, _lane: asyncio.Task[None]) -> None:
+        _lane, started = self._lanes.pop(server_id)
+        self._last_lane[server_id] = (started, self.clock.now())
+
+    async def _run_lane(
+        self,
+        schedules: list[Schedule],
+        retries: list[ScheduleId],
+        now: dt.datetime,
+        prev_tick_at: dt.datetime | None,
+        waited: tuple[dt.datetime, dt.datetime] | None,
+    ) -> None:
+        """Run one server's due schedules, then its due backup retries, in order.
+
+        A start, stop, restart, backup or retry waits for a slot of the cap on long
+        runs; a command does not.
+        """
+
+        for schedule in schedules:
+            try:
+                if schedule.action is ScheduleAction.COMMAND:
+                    await self._run_due(schedule, now, prev_tick_at, waited)
+                else:
+                    async with self._long_runs:
+                        await self._run_due(schedule, now, prev_tick_at, waited)
+            except Exception:  # noqa: BLE001 - one schedule must not stop the others
+                _LOG.exception(
+                    "schedule %s failed this tick; continuing", schedule.id.value
+                )
+        for schedule_id in retries:
+            async with self._long_runs:
+                await self._retry(schedule_id)
+
+    async def _retry(self, schedule_id: ScheduleId) -> None:
+        """Run the schedule's pending backup retry, as it stands now.
+
+        Read here rather than at the poll: a later tick drops the retry of a schedule
+        deleted while it waited for its slot.
+        """
+
+        pending = self._backup_retry.get(schedule_id)
+        if pending is None:
+            return
+        try:
+            await self._run_retry(schedule_id, *pending)
+        except Exception:  # noqa: BLE001 - one schedule must not stop the others
+            _LOG.exception("schedule %s retry failed; continuing", schedule_id.value)
+
+    async def wait_for_runs(self) -> None:
+        """Wait for the runs in flight to end.
+
+        Returns at once, without yielding, when there are none.
+        """
+
+        if self._lanes:
+            await asyncio.wait([lane for lane, _started in self._lanes.values()])
+
+    async def cancel_runs(self) -> None:
+        """Cancel the runs in flight, and wait for them to end.
+
+        A cancelled backup deletes the archive it wrote before it ends.
+        """
+
+        for lane, _started in self._lanes.values():
+            lane.cancel()
+        await self.wait_for_runs()
 
     async def _run_due(
         self,
         schedule: Schedule,
         now: dt.datetime,
         prev_tick_at: dt.datetime | None,
+        waited: tuple[dt.datetime, dt.datetime] | None,
     ) -> None:
         if schedule.action is not ScheduleAction.BACKUP and self._is_stale(
-            schedule, now, prev_tick_at
+            schedule, now, prev_tick_at, waited
         ):
             # Recorded as SKIPPED and advanced, with last_run_at unchanged.
             stale_now = self.clock.now()
@@ -897,7 +1009,7 @@ class RunScheduleTick:
 
         retry, skip_id = self._taken_retry[schedule_id]
         try:
-            async with self.uow:
+            async with self._bookkeeping_lock, self.uow:
                 runs = await self.uow.schedule_runs.list_for_schedule(schedule_id)
         except Exception:  # noqa: BLE001 - still unknown; the next tick looks again
             _LOG.debug(
@@ -931,8 +1043,7 @@ class RunScheduleTick:
             )
         if recorded and not ran.retry and schedule.action is ScheduleAction.BACKUP:
             self._reschedule_retry(schedule.id, ran.result, ran.finished_at)
-        async with self._bookkeeping_lock:
-            await self._prune_after_backup(schedule, ran.result)
+        await self._prune_after_backup(schedule, ran.result)
         return recorded
 
     def _owe(self, ran: _Ran) -> None:
@@ -1004,7 +1115,8 @@ class RunScheduleTick:
         skip_id: ScheduleRunId | None,
     ) -> None:
         try:
-            schedule = await self._claim(schedule_id, "backup retry")
+            async with self._bookkeeping_lock:
+                schedule = await self._claim(schedule_id, "backup retry")
         except Exception:  # noqa: BLE001 - a claim that raises attempted nothing
             # Nothing was attempted, so the retry stays armed for the next tick. Only
             # its first failing tick warns: a poll on a database that is down logs that
@@ -1182,15 +1294,16 @@ class RunScheduleTick:
             or result.community_id is None
         ):
             return
-        try:
-            await self.prune_backups(
-                community_id=result.community_id, server_id=schedule.server_id
-            )
-        except Exception:  # noqa: BLE001 - prune must not fail the backup run
-            _LOG.exception(
-                "retention prune after schedule %s failed; continuing",
-                schedule.id.value,
-            )
+        async with self._prune_lock:
+            try:
+                await self.prune_backups(
+                    community_id=result.community_id, server_id=schedule.server_id
+                )
+            except Exception:  # noqa: BLE001 - prune must not fail the backup run
+                _LOG.exception(
+                    "retention prune after schedule %s failed; continuing",
+                    schedule.id.value,
+                )
 
     async def send_warnings(self) -> None:
         """Broadcast due player warnings for still-upcoming stop/restart runs.
@@ -1453,16 +1566,20 @@ class RunScheduleTick:
         schedule: Schedule,
         now: dt.datetime,
         prev_tick_at: dt.datetime | None,
+        waited: tuple[dt.datetime, dt.datetime] | None,
     ) -> bool:
         """Whether the due occurrence is too old to still execute (non-backup).
 
         An occurrence that came due after ``prev_tick_at`` had no earlier tick to run
-        in: a long-running sibling delayed it, not an outage, so it is never stale.
+        in: no outage delayed it, so it is never stale. Nor is one that came due within
+        ``waited``, while its server's last task was in flight: it waited for that task.
         """
 
         if schedule.next_run_at is None:
             return False
         if now - schedule.next_run_at <= LATE_RUN_GRACE:
+            return False
+        if waited is not None and waited[0] < schedule.next_run_at <= waited[1]:
             return False
         if prev_tick_at is not None and schedule.next_run_at > prev_tick_at:
             return False

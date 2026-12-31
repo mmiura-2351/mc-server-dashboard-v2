@@ -2597,11 +2597,11 @@ kills it 10 s after the stop. The stop goes through these steps, in this order
    sets no shutdown timeout. Meanwhile the API is up but unreachable (the Web UI,
    the health check, the data plane), and the scheduler still takes ticks.
 2. The lifespan shutdown stops the scheduler taking ticks and waits up to
-   `schedule.shutdown_drain_seconds` for the tick in flight, every run that
-   tick has already started or queued included. With the default of `0` it
+   `schedule.shutdown_drain_seconds` for the scheduled runs in flight, those
+   waiting for a slot included. With the default of `0` it
    does not wait. A backup that ends in time is recorded as usual. One INFO line
    marks the start of the drain and one its end.
-3. A tick still going when the drain runs out is cancelled, with one WARNING
+3. The runs still going when the drain runs out are cancelled, with one WARNING
    line. A backup cancelled before its row's COMMIT leaves no row, and spends up
    to 5 s deleting the archive it wrote; its occurrence runs again on the next
    boot. A backup that had already failed for another reason and was deleting
