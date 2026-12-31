@@ -1044,7 +1044,7 @@ func TestForgeInstallContainersJoinTheServersNetwork(t *testing.T) {
 
 	dir := t.TempDir()
 	docker := newForgeFakeDocker()
-	docker.subnets = []netip.Prefix{netip.MustParsePrefix("172.18.0.0/16")}
+	docker.subnets = []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")}
 	installID := "mcsd-s1-install"
 	docker.waitGates[installID] = make(chan waitResult, 2)
 	docker.waitGates[installID] <- waitResult{code: 1}
@@ -1066,13 +1066,13 @@ func TestForgeInstallContainersJoinTheServersNetwork(t *testing.T) {
 		Network:              "mcsd-servers",
 	})
 	d.interfaceAddrs = func() ([]net.Addr, error) {
-		return []net.Addr{&net.IPNet{IP: net.ParseIP("172.18.0.3"), Mask: net.CIDRMask(16, 32)}}, nil
+		return []net.Addr{&net.IPNet{IP: net.ParseIP("198.51.100.3"), Mask: net.CIDRMask(24, 32)}}, nil
 	}
 	wantEnv := []string{
 		"GEYSER_BEDROCK_TRANSPORT=nethernet",
 		"GEYSER_BEDROCK_WEBRTC_PORT=0",
 		"GEYSER_BEDROCK_SIGNALING_STUN_DISCOVERY=false",
-		"GEYSER_ADVANCED_BEDROCK_SIGNALING_TRUSTED_PROXIES=172.18.0.3",
+		"GEYSER_ADVANCED_BEDROCK_SIGNALING_TRUSTED_PROXIES=198.51.100.3",
 		"GEYSER_ADVANCED_BEDROCK_PREFER_SIGNALING_PROXY_ADDRESS=true",
 	}
 

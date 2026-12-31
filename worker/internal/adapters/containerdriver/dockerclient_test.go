@@ -291,7 +291,7 @@ func TestServerContainerTrustsTheWorkersOwnAddressOnTheServersNetwork(t *testing
 		case r.Method == http.MethodGet && r.URL.Path == "/v1.43/containers/json":
 			_ = json.NewEncoder(w).Encode([]any{})
 		case r.Method == http.MethodGet && r.URL.Path == "/v1.43/networks/mcsd-servers":
-			_, _ = io.WriteString(w, `{"Name":"mcsd-servers","IPAM":{"Driver":"default","Config":[{"Subnet":"172.18.0.0/16","Gateway":"172.18.0.1"}]}}`)
+			_, _ = io.WriteString(w, `{"Name":"mcsd-servers","IPAM":{"Driver":"default","Config":[{"Subnet":"198.51.100.0/24","Gateway":"198.51.100.1"}]}}`)
 		case r.Method == http.MethodPost && r.URL.Path == "/v1.43/containers/create":
 			_ = json.NewEncoder(w).Encode(map[string]string{"Id": "abc123"})
 		default:
@@ -303,8 +303,8 @@ func TestServerContainerTrustsTheWorkersOwnAddressOnTheServersNetwork(t *testing
 	driver.interfaceAddrs = func() ([]net.Addr, error) {
 		return []net.Addr{
 			&net.IPNet{IP: net.ParseIP("127.0.0.1"), Mask: net.CIDRMask(8, 32)},
-			&net.IPNet{IP: net.ParseIP("10.0.0.5"), Mask: net.CIDRMask(24, 32)},
-			&net.IPNet{IP: net.ParseIP("172.18.0.3"), Mask: net.CIDRMask(16, 32)},
+			&net.IPNet{IP: net.ParseIP("192.0.2.5"), Mask: net.CIDRMask(24, 32)},
+			&net.IPNet{IP: net.ParseIP("198.51.100.3"), Mask: net.CIDRMask(24, 32)},
 		}, nil
 	}
 
@@ -323,7 +323,7 @@ func TestServerContainerTrustsTheWorkersOwnAddressOnTheServersNetwork(t *testing
 	if err := json.Unmarshal([]byte(create.body), &body); err != nil {
 		t.Fatalf("decode body: %v", err)
 	}
-	const want = "GEYSER_ADVANCED_BEDROCK_SIGNALING_TRUSTED_PROXIES=172.18.0.3"
+	const want = "GEYSER_ADVANCED_BEDROCK_SIGNALING_TRUSTED_PROXIES=198.51.100.3"
 	if !slices.Contains(body.Env, want) {
 		t.Fatalf("create Env = %q, want it to hold %s", body.Env, want)
 	}
