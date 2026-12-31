@@ -98,7 +98,7 @@ func TestListenerDrainBlocksUntilBedrockSessionEndReachesReporter(t *testing.T) 
 
 	// A Worker dials out and binds a tunnel on a concrete port (BedrockPort 0
 	// would be OS-assigned and unknowable to the client below).
-	port := freeUDPPort(t)
+	port := freePort(t)
 	conn, ack := doHandshake(t, ln, &bedrocktunnelv1.TunnelHello{ServerId: "srv-1", BedrockPort: port, Token: "tok"})
 	if !ack.GetAccepted() {
 		t.Fatalf("handshake rejected: %q", ack.GetRejectReason())

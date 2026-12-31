@@ -3,6 +3,7 @@ package bedrock
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -104,6 +105,31 @@ type Tunnel struct {
 	closeOnce sync.Once
 }
 
+// listenAttempts bounds how many OS-assigned ports a bind to port 0 tries:
+// the port UDP gets may be taken on TCP, by an outbound connection's local
+// port for one.
+const listenAttempts = 8
+
+// listenPort binds port on UDP and on TCP. A port taken on either fails at
+// once, with neither left bound; port 0 takes the first OS-assigned port free
+// on both.
+func listenPort(port uint32) (net.PacketConn, net.Listener, error) {
+	for attempt := 1; ; attempt++ {
+		udpConn, err := net.ListenPacket("udp", fmt.Sprintf(":%d", port))
+		if err != nil {
+			return nil, nil, err
+		}
+		tcpLn, err := net.Listen("tcp", fmt.Sprintf(":%d", udpConn.LocalAddr().(*net.UDPAddr).Port))
+		if err == nil {
+			return udpConn, tcpLn, nil
+		}
+		_ = udpConn.Close()
+		if port != 0 || attempt == listenAttempts || !errors.Is(err, syscall.EADDRINUSE) {
+			return nil, nil, err
+		}
+	}
+}
+
 // bind opens the public port for bedrockPort on UDP and on TCP and wires both
 // to quicConn. caps bounds the UDP flows and signalingCaps the TCP
 // connections of each source address. A bind failure on either (most likely
@@ -112,20 +138,12 @@ type Tunnel struct {
 // -- docs/app/BEDROCK_TUNNEL.md) is returned as-is for the caller to treat as
 // a handshake rejection, with neither port left bound.
 func bind(bedrockPort uint32, serverID string, quicConn *quic.Conn, caps, signalingCaps *ipcaps.IPCaps, public *PublicAddrs, sessions SessionRecorder, m *metrics.Metrics, logger *slog.Logger) (*Tunnel, error) {
-	udpConn, err := net.ListenPacket("udp", fmt.Sprintf(":%d", bedrockPort))
+	udpConn, tcpLn, err := listenPort(bedrockPort)
 	if err != nil {
 		m.BedrockBindFailure()
 		return nil, err
 	}
-	// TCP takes the port UDP got: bedrockPort itself, or the OS-assigned one
-	// when bedrockPort is 0.
 	port := udpConn.LocalAddr().(*net.UDPAddr).Port
-	tcpLn, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
-	if err != nil {
-		_ = udpConn.Close()
-		m.BedrockBindFailure()
-		return nil, err
-	}
 	if uc, ok := udpConn.(*net.UDPConn); ok {
 		setUDPRecvBuffer(uc, logger)
 	}

@@ -256,19 +256,22 @@ func TestListenerHandshakeRejectOnBindConflict(t *testing.T) {
 	}
 }
 
-// freeUDPPort grabs an OS-assigned loopback UDP port and releases it
+// freePort grabs an OS-assigned port free on UDP and on TCP and releases it
 // immediately so a test can declare a concrete bedrock_port for two
 // successive hellos (needed for takeover: BedrockPort 0 would give each
 // hello its own OS-assigned port, never colliding). Carries the same small
 // TOCTOU risk as any "bind to :0, close, reuse" idiom.
-func freeUDPPort(t *testing.T) uint32 {
+func freePort(t *testing.T) uint32 {
 	t.Helper()
-	probe, err := net.ListenPacket("udp", "127.0.0.1:0")
+	udpConn, tcpLn, err := listenPort(0)
 	if err != nil {
-		t.Fatalf("ListenPacket: %v", err)
+		t.Fatalf("listenPort: %v", err)
 	}
-	port := uint32(probe.LocalAddr().(*net.UDPAddr).Port)
-	if err := probe.Close(); err != nil {
+	port := uint32(udpConn.LocalAddr().(*net.UDPAddr).Port)
+	if err := udpConn.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if err := tcpLn.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
 	return port
@@ -311,7 +314,7 @@ func TestListenerTakeoverDisplacesStaleConnection(t *testing.T) {
 	ln, stop := newTestListener(t, validator)
 	defer stop()
 
-	port := freeUDPPort(t)
+	port := freePort(t)
 	hello := &bedrocktunnelv1.TunnelHello{ServerId: "srv-1", BedrockPort: port, Token: "tok"}
 
 	oldConn, oldAck := doHandshake(t, ln, hello)
@@ -359,7 +362,7 @@ func TestListenerInvalidHelloDoesNotDisplace(t *testing.T) {
 	ln, stop := newTestListener(t, validator)
 	defer stop()
 
-	port := freeUDPPort(t)
+	port := freePort(t)
 	goodHello := &bedrocktunnelv1.TunnelHello{ServerId: "srv-1", BedrockPort: port, Token: "tok"}
 	oldConn, oldAck := doHandshake(t, ln, goodHello)
 	if !oldAck.GetAccepted() {
