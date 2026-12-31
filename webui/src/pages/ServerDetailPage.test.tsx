@@ -773,7 +773,7 @@ describe("ServerDetailPage lifecycle controls", () => {
     );
 
     expect(
-      screen.getByText(t("serverDetail.forceStop.dialogBody")),
+      screen.getByText(t("serverDetail.forceStop.dialogBody.lead")),
     ).toBeInTheDocument();
     expect(mockApi.post).not.toHaveBeenCalled();
 
@@ -801,13 +801,13 @@ describe("ServerDetailPage lifecycle controls", () => {
     );
 
     expect(
-      screen.getByText(t("serverDetail.forceStop.dialogBody")),
+      screen.getByText(t("serverDetail.forceStop.dialogBody.lead")),
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
 
     expect(
-      screen.queryByText(t("serverDetail.forceStop.dialogBody")),
+      screen.queryByText(t("serverDetail.forceStop.dialogBody.lead")),
     ).not.toBeInTheDocument();
     expect(mockApi.post).not.toHaveBeenCalled();
   });
@@ -1054,7 +1054,7 @@ describe("ServerDetailPage lifecycle controls", () => {
       await openWith("ArrowUp"); // focuses Force stop
       fireEvent.keyDown(items()[1], { key: "Enter" });
       expect(
-        screen.getByText(t("serverDetail.forceStop.dialogBody")),
+        screen.getByText(t("serverDetail.forceStop.dialogBody.lead")),
       ).toBeInTheDocument();
       fireEvent.click(
         screen.getByRole("button", {
@@ -1374,22 +1374,22 @@ describe("ServerDetailPage a server whose final snapshot failed (#3977)", () => 
     [
       "en",
       "transfer_failed",
-      /transfer_failed.*Host 9d4adc8c still holds.*start on host 9d4adc8c .*player groups.*If host 9d4adc8c finds those files damaged, it keeps them.*platform administrator has recovered the world/,
+      /transfer_failed.*Host 9d4adc8c still holds.*starts on another host.*If it starts on the same host.*player-group change.*If that host finds the files damaged, it keeps them.*platform administrator has recovered the world/,
     ],
     [
       "en",
       "invalid_state",
-      /invalid_state.*Host 9d4adc8c still holds.*start on host 9d4adc8c .*player groups.*If host 9d4adc8c finds those files damaged, it keeps them.*platform administrator has recovered the world/,
+      /invalid_state.*Host 9d4adc8c still holds.*starts on another host.*If it starts on the same host.*player-group change.*If that host finds the files damaged, it keeps them.*platform administrator has recovered the world/,
     ],
     [
       "ja",
       "transfer_failed",
-      /transfer_failed.*ホスト 9d4adc8c に残っています.*ホスト 9d4adc8c で起動した場合も.*プレイヤーグループ.*ホスト 9d4adc8c がそのファイルの破損を検出した場合は、ファイルをそのまま保持し.*プラットフォーム管理者がワールドを復旧するまで/,
+      /transfer_failed.*ホスト 9d4adc8c に残っています.*別のホストで起動すると.*元のホストで起動しても.*プレイヤーグループ.*元のホストがファイルの破損を検出した場合は、ファイルを保持し.*プラットフォーム管理者がワールドを復旧するまで/,
     ],
     [
       "ja",
       "invalid_state",
-      /invalid_state.*ホスト 9d4adc8c に残っています.*ホスト 9d4adc8c で起動した場合も.*プレイヤーグループ.*ホスト 9d4adc8c がそのファイルの破損を検出した場合は、ファイルをそのまま保持し.*プラットフォーム管理者がワールドを復旧するまで/,
+      /invalid_state.*ホスト 9d4adc8c に残っています.*別のホストで起動すると.*元のホストで起動しても.*プレイヤーグループ.*元のホストがファイルの破損を検出した場合は、ファイルを保持し.*プラットフォーム管理者がワールドを復旧するまで/,
     ],
   ] as const)(
     "names the reason, the Worker that holds the working set, and a start there that loses it (%s, %s)",
@@ -1400,7 +1400,9 @@ describe("ServerDetailPage a server whose final snapshot failed (#3977)", () => 
         renderPage();
         await screen.findByText("survival");
         expect(notice()).toBeInTheDocument();
-        expect(screen.getByText(body)).toBeInTheDocument();
+        expect(notice()?.closest(".snapshot-failed-notice")).toHaveTextContent(
+          body,
+        );
       } finally {
         act(() => {
           setLanguage("en");
@@ -1449,13 +1451,13 @@ describe("ServerDetailPage a server whose final snapshot failed (#3977)", () => 
       "en",
       "session_ended",
       "serverDetail.snapshotFailed.sessionEnded.title",
-      /^Host 9d4adc8c lost its connection.*Check host 9d4adc8c/,
+      /Host 9d4adc8c keeps losing its connection.*Check host 9d4adc8c/,
     ],
     [
       "ja",
       "session_ended",
       "serverDetail.snapshotFailed.sessionEnded.title",
-      /^ホスト 9d4adc8c は.*ホスト 9d4adc8c を確認してください/,
+      /ホスト 9d4adc8c は.*ホスト 9d4adc8c を確認してください/,
     ],
     [
       "en",
@@ -1480,8 +1482,15 @@ describe("ServerDetailPage a server whose final snapshot failed (#3977)", () => 
       try {
         renderPage();
         await screen.findByText("survival");
-        expect(screen.getByText(t(title))).toBeInTheDocument();
-        expect(screen.getByText(body)).toBeInTheDocument();
+        const shown = screen
+          .getByText(t(title))
+          .closest(".snapshot-failed-notice");
+        expect(shown).toHaveTextContent(body);
+        // What happened and what to do stay in view; the rest waits behind a
+        // disclosure that is closed at first.
+        const details = shown?.querySelector("details");
+        expect(details).not.toHaveAttribute("open");
+        expect(details).not.toHaveTextContent(body);
       } finally {
         act(() => {
           setLanguage("en");
@@ -1664,7 +1673,7 @@ describe("ServerDetailPage a server held by a refused final snapshot (#4057)", (
     ).toBeInTheDocument();
     const dialog = await openRelease();
     expect(
-      within(dialog).getByText(t("serverDetail.release.dialogBody")),
+      within(dialog).getByText(t("serverDetail.release.dialogBody.lead")),
     ).toBeInTheDocument();
     expect(
       within(dialog).getByRole("button", { name: t("common.cancel") }),
@@ -1712,16 +1721,18 @@ describe("ServerDetailPage a server held by a refused final snapshot (#4057)", (
 
     const dialog = await openRelease();
     expect(
-      within(dialog).getByText(t("serverDetail.release.dialogBody")),
+      within(dialog).getByText(t("serverDetail.release.dialogBody.lead")),
     ).toBeInTheDocument();
-    // A start on that same Worker loses the progression too while a
-    // player-group change is owed, unless that Worker finds the files damaged
-    // and keeps them.
-    expect(
-      within(dialog).getByText(
-        /start on the same host .*player groups.*If that host finds those files damaged, it keeps them/,
-      ),
-    ).toBeInTheDocument();
+    // A start on another Worker loses the progression, and so does a start on
+    // that same Worker while a player-group change is owed, unless that Worker
+    // finds the files damaged and keeps them.
+    for (const key of [
+      "serverDetail.release.dialogBody.otherHost",
+      "serverDetail.unsavedChanges.sameHost",
+      "serverDetail.unsavedChanges.damagedFiles",
+    ] as const) {
+      expect(within(dialog).getByText(t(key))).toBeInTheDocument();
+    }
     // Cancel takes the default focus: the confirm gives up the progression
     // since the last snapshot, and cannot be undone.
     expect(
@@ -1750,7 +1761,7 @@ describe("ServerDetailPage a server held by a refused final snapshot (#4057)", (
 
     const dialog = await openRelease();
     expect(
-      within(dialog).queryByText(t("serverDetail.forceStop.dialogBody")),
+      within(dialog).queryByText(t("serverDetail.forceStop.dialogBody.lead")),
     ).not.toBeInTheDocument();
     expect(
       within(dialog).queryByRole("button", {
@@ -1773,7 +1784,7 @@ describe("ServerDetailPage a server held by a refused final snapshot (#4057)", (
       within(dialog).getByRole("button", { name: t("common.cancel") }),
     );
     expect(
-      screen.queryByText(t("serverDetail.release.dialogBody")),
+      screen.queryByText(t("serverDetail.release.dialogBody.lead")),
     ).not.toBeInTheDocument();
     expect(mockApi.post).not.toHaveBeenCalled();
   });
@@ -2020,25 +2031,25 @@ describe("ServerDetailPage a server whose snapshots are refused (#900)", () => {
       "en",
       "incomplete",
       "Snapshots are refused: region files are missing",
-      /stop the server\. If the files were lost by accident, restore a backup\. If you removed them on purpose, delete the same files in the Files tab\..*This notice clears once a snapshot succeeds\./,
+      /stop the server\. Then restore a backup if the files were lost by accident, or delete the same files in the Files tab if you removed them on purpose\..*This notice clears once a snapshot succeeds\./,
     ],
     [
       "ja",
       "incomplete",
       "スナップショットが拒否されています: リージョンファイルが欠けています",
-      /サーバーを停止してください。.*誤って失われた場合は、バックアップを復元してください。意図して削除した場合は、ファイルタブで同じファイルを削除してください。.*スナップショットが成功すると消えます。/,
+      /サーバーを停止してください。.*誤って失われた場合はバックアップを復元し、意図して削除した場合はファイルタブで同じファイルを削除してください。.*スナップショットが成功すると消えます。/,
     ],
     [
       "en",
       "corrupt",
       "The latest snapshot was refused: region files were damaged",
-      "The latest snapshot of this server was not saved, because a region check found damaged region files in the server's world. Snapshots of a world with damaged region files are refused. If the world has not been recovered yet, stop the server: a platform administrator then recovers the world, after which the server can start again. This notice clears once a snapshot succeeds, so it can still show after the world is recovered.",
+      /not saved, because a region check found damaged region files in its world\. Snapshots of a world with damaged region files are refused\..*If the world has not been recovered yet, stop the server: a platform administrator then recovers the world, after which the server can start again\..*This notice clears once a snapshot succeeds, so it can still show after the world is recovered\./,
     ],
     [
       "ja",
       "corrupt",
       "最新のスナップショットが拒否されました: リージョンファイルが破損していました",
-      "このサーバーの最新のスナップショットは保存されていません。リージョンチェックで、サーバーのワールドに破損したリージョンファイルが見つかったためです。破損したリージョンファイルがあるワールドのスナップショットは拒否されます。ワールドがまだ復旧されていない場合は、サーバーを停止してください。その後プラットフォーム管理者がワールドを復旧すると、サーバーを再び起動できます。この表示はスナップショットが成功すると消えるため、ワールドの復旧後も残っていることがあります。",
+      /保存されていません。リージョンチェックで、ワールドに破損したリージョンファイルが見つかったためです。破損したリージョンファイルがあるワールドのスナップショットは拒否されます。.*ワールドがまだ復旧されていない場合は、サーバーを停止してください。その後プラットフォーム管理者がワールドを復旧すると、サーバーを再び起動できます。.*この表示はスナップショットが成功すると消えるため、ワールドの復旧後も残っていることがあります。/,
     ],
   ] as const)(
     "shows the notice with its recovery (%s, %s)",
@@ -2050,8 +2061,9 @@ describe("ServerDetailPage a server whose snapshots are refused (#900)", () => {
       try {
         renderPage();
         await screen.findByText("survival");
-        expect(screen.getByText(title)).toBeInTheDocument();
-        expect(screen.getByText(body)).toBeInTheDocument();
+        expect(
+          screen.getByText(title).closest(".working-set-notice"),
+        ).toHaveTextContent(body);
       } finally {
         act(() => {
           setLanguage("en");
@@ -2156,7 +2168,12 @@ describe("ServerDetailPage a server whose world a host holds damaged (#3204)", (
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        `A region check found damaged region files in this server's world on host ${shortId("worker-b")}. The server cannot be started on any host until a platform administrator has recovered the world. This notice clears once they clear the hold.`,
+        `A region check found damaged region files in this server's world on host ${shortId("worker-b")}. The server cannot be started on any host until a platform administrator has recovered the world.`,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "This notice clears once a platform administrator clears the hold.",
       ),
     ).toBeInTheDocument();
     try {
@@ -2168,7 +2185,12 @@ describe("ServerDetailPage a server whose world a host holds damaged (#3204)", (
       ).toBeInTheDocument();
       expect(
         screen.getByText(
-          `リージョンチェックで、ホスト ${shortId("worker-b")} 上のこのサーバーのワールドに破損したリージョンファイルが見つかりました。プラットフォーム管理者がワールドを復旧するまで、このサーバーはどのホストでも起動できません。この表示は、管理者が保留を解除すると消えます。`,
+          `リージョンチェックで、ホスト ${shortId("worker-b")} 上のこのサーバーのワールドに破損したリージョンファイルが見つかりました。プラットフォーム管理者がワールドを復旧するまで、このサーバーはどのホストでも起動できません。`,
+        ),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "この表示は、プラットフォーム管理者が保留を解除すると消えます。",
         ),
       ).toBeInTheDocument();
     } finally {
@@ -2234,10 +2256,12 @@ describe("ServerDetailPage a server whose creation did not finish (#4068)", () =
     expect(
       screen.getByText(t("serverDetail.creationIncomplete.title")),
     ).toBeInTheDocument();
-    const body = t("serverDetail.creationIncomplete.body");
-    expect(screen.getByText(body)).toBeInTheDocument();
-    expect(body).toMatch(/still running/);
-    expect(body).toMatch(/scheduled start of it is recorded as a failure/);
+    const lead = t("serverDetail.creationIncomplete.body.lead");
+    expect(screen.getByText(lead)).toBeInTheDocument();
+    expect(lead).toMatch(/still running/);
+    expect(t("serverDetail.creationIncomplete.body.files")).toMatch(
+      /scheduled start of it is recorded as a failure/,
+    );
     expect(t("serverDetail.creationIncomplete.title")).toBe(
       "Creation did not finish",
     );
@@ -2267,7 +2291,7 @@ describe("ServerDetailPage a server whose creation did not finish (#4068)", () =
     const start = screen.getByRole("button", { name: t("serverDetail.start") });
     expect(start).toBeDisabled();
     expect(start).toHaveAccessibleDescription(
-      t("serverDetail.creationIncomplete.body"),
+      t("serverDetail.creationIncomplete.body.lead"),
     );
   });
 
@@ -2285,7 +2309,7 @@ describe("ServerDetailPage a server whose creation did not finish (#4068)", () =
     renderPage();
 
     await screen.findByText("survival");
-    const body = t("serverDetail.creationIncomplete.body");
+    const body = t("serverDetail.creationIncomplete.body.lead");
     expect(body).toMatch(/cannot be started or exported/);
     const header = screen.getByRole("button", {
       name: t("serverDetail.export"),
@@ -5435,10 +5459,10 @@ describe("ServerDetailPage Overview live streams", () => {
     ],
     [
       "forge_install_java_incompatible",
-      "serverDetail.crashReason.forgeInstallJavaIncompatible",
+      "serverDetail.crashReason.forgeInstallJavaIncompatible.lead",
     ],
     // Crashes of the server process itself.
-    ["java_incompatible", "serverDetail.crashReason.javaIncompatible"],
+    ["java_incompatible", "serverDetail.crashReason.javaIncompatible.lead"],
     ["out_of_memory", "serverDetail.crashReason.outOfMemory"],
   ] as const)("explains a %s crash", async (reason, key) => {
     await crashWithReason(reason);
@@ -5532,7 +5556,7 @@ describe("ServerDetailPage Overview live streams", () => {
     await screen.findByText("survival");
 
     const explanation = screen.getByText(
-      t("serverDetail.crashReason.forgeInstallJavaIncompatible", {
+      t("serverDetail.crashReason.forgeInstallJavaIncompatible.lead", {
         loader: "NeoForge",
       }),
     );
@@ -5579,7 +5603,7 @@ describe("ServerDetailPage Overview live streams", () => {
 
       expect(
         screen.getByText(
-          t("serverDetail.crashReason.forgeInstallJavaIncompatible", {
+          t("serverDetail.crashReason.forgeInstallJavaIncompatible.lead", {
             loader: "Forge",
           }),
         ),

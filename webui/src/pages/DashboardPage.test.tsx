@@ -1394,7 +1394,7 @@ describe("DashboardPage live status", () => {
     const start = screen.getByRole("button", { name: t("dashboard.start") });
     expect(start).toBeDisabled();
     expect(start).toHaveAccessibleDescription(
-      t("serverDetail.creationIncomplete.body"),
+      t("serverDetail.creationIncomplete.body.lead"),
     );
 
     act(() => {
@@ -1416,7 +1416,7 @@ describe("DashboardPage live status", () => {
     expect(
       screen.getByRole("button", { name: t("dashboard.start") }),
     ).not.toHaveAccessibleDescription(
-      t("serverDetail.creationIncomplete.body"),
+      t("serverDetail.creationIncomplete.body.lead"),
     );
     // Patched in place: no second list fetch.
     expect(mockApi.get).toHaveBeenCalledTimes(1);

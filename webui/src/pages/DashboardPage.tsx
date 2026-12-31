@@ -1035,7 +1035,7 @@ function Action({ action, server, state, pending, can, onRun }: ActionProps) {
       disabled={disabled}
       title={
         refusal === "creation_incomplete"
-          ? t("serverDetail.creationIncomplete.body")
+          ? t("serverDetail.creationIncomplete.body.lead")
           : refusal === "transition_conflict"
             ? t(
                 snapshotRefusal === null

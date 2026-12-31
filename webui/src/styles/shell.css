@@ -1125,9 +1125,16 @@ body.col-resizing {
 .creation-notice-title {
   font-weight: 600;
 }
-.working-set-notice-files {
+.working-set-notice-files,
+.notice-items,
+.dialog-items {
   margin: var(--space-1) 0;
   padding-left: var(--space-4);
+}
+/* The rest of a header notice: closed at first, opened from its summary. */
+.notice-details summary {
+  cursor: pointer;
+  width: fit-content;
 }
 .install-log-view {
   margin: 4px 0 0;

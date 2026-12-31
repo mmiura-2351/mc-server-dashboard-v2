@@ -285,16 +285,23 @@ function Loaded({
           </>
         }
       >
+        {/* A confirmation opens with what may be lost. */}
+        {!isDraining && (
+          <div className="notice warning">
+            <div>{t("admin.workers.drainDialogConvergenceWarning.lead")}</div>
+            <ul className="dialog-items">
+              <li>
+                {t("admin.workers.drainDialogConvergenceWarning.connected")}
+              </li>
+              <li>{t("admin.workers.drainDialogConvergenceWarning.keepUp")}</li>
+            </ul>
+          </div>
+        )}
         <p>
           {isDraining
             ? t("admin.workers.undrainDialogBody")
             : t("admin.workers.drainDialogBody")}
         </p>
-        {!isDraining && (
-          <p className="notice warning">
-            {t("admin.workers.drainDialogConvergenceWarning")}
-          </p>
-        )}
       </Modal>
     </>
   );

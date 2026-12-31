@@ -271,7 +271,8 @@ describe("admin workers page", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows convergence warning in the drain confirm dialog", async () => {
+  // A confirmation opens with what may be lost.
+  it("opens the drain confirm dialog with the convergence warning", async () => {
     signedIn();
 
     renderApp({ path: "/admin/workers" });
@@ -280,9 +281,22 @@ describe("admin workers page", () => {
       await screen.findByRole("button", { name: t("admin.workers.drain") }),
     );
 
+    const dialog = await screen.findByRole("dialog", {
+      name: t("admin.workers.drainDialogTitle"),
+    });
     expect(
-      await screen.findByText(t("admin.workers.drainDialogConvergenceWarning")),
-    ).toBeInTheDocument();
+      dialog
+        .querySelector(".modal-body")
+        ?.textContent?.startsWith(
+          t("admin.workers.drainDialogConvergenceWarning.lead"),
+        ),
+    ).toBe(true);
+    for (const key of [
+      "admin.workers.drainDialogConvergenceWarning.connected",
+      "admin.workers.drainDialogConvergenceWarning.keepUp",
+    ] as const) {
+      expect(within(dialog).getByText(t(key))).toBeInTheDocument();
+    }
   });
 
   it("surfaces servers_stopped count in the success toast after drain", async () => {

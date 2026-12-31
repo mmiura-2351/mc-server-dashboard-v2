@@ -112,6 +112,8 @@ export const en = {
   // UX primitives (WEBUI_SPEC.md Section 7.4)
   "common.cancel": "Cancel",
   "common.close": "Close",
+  // The disclosure that holds the rest of a notice: closed at first.
+  "common.details": "Details",
   "common.toastRepeated": "Raised {count} times",
   // The marker on the toast stack for errors its cap dropped: shown, and read
   // out.
@@ -515,12 +517,20 @@ export const en = {
   // `{loader}` is the server's loader, Forge or NeoForge.
   "serverDetail.crashReason.forgeInstallOutOfMemory":
     "The {loader} installer ran out of memory. Stop the server, raise its memory limit in Settings, then start it again.",
-  "serverDetail.crashReason.forgeInstallJavaIncompatible":
-    "The {loader} installer cannot run on the Java version this server's Minecraft version selects: it is older than this {loader} build needs. Restarting will not help. Ask a platform administrator to check the Java image configured for this Minecraft version, or recreate the server with a different Minecraft or {loader} version.",
+  "serverDetail.crashReason.forgeInstallJavaIncompatible.lead":
+    "The {loader} installer cannot run on the Java version this server's Minecraft version selects: it is older than this {loader} build needs. Restarting will not help.",
+  "serverDetail.crashReason.forgeInstallJavaIncompatible.askAdmin":
+    "Ask a platform administrator to check the Java image configured for this Minecraft version.",
+  "serverDetail.crashReason.forgeInstallJavaIncompatible.recreate":
+    "Or recreate the server with a different Minecraft or {loader} version.",
   // A crash of the server process the Worker classified. The Java the server
   // needs, when it said, is in the crash reason shown above.
-  "serverDetail.crashReason.javaIncompatible":
-    "The server cannot run on the Java version this server's Minecraft version selects: it needs a newer Java. The crash reason above names the version when the server reported it. Stop the server and ask a platform administrator to check the Java image configured for this Minecraft version.",
+  "serverDetail.crashReason.javaIncompatible.lead":
+    "The server cannot run on the Java version this server's Minecraft version selects: it needs a newer Java.",
+  "serverDetail.crashReason.javaIncompatible.askAdmin":
+    "Stop the server and ask a platform administrator to check the Java image configured for this Minecraft version.",
+  "serverDetail.crashReason.javaIncompatible.version":
+    "The crash reason above names the version when the server reported it.",
   "serverDetail.crashReason.outOfMemory":
     "The server ran out of memory and was stopped by the system. To keep this from happening again, stop the server, raise its memory limit in Settings, then start it again.",
   "serverDetail.installLog.view": "View install log",
@@ -605,8 +615,12 @@ export const en = {
   "serverDetail.stopGraceful": "Stop (graceful)",
   "serverDetail.stopForce": "Force stop",
   "serverDetail.forceStop.dialogTitle": "Force stop server?",
-  "serverDetail.forceStop.dialogBody":
-    "Force stop skips the save and the console stop command. It tells the server process to shut down, and kills it if it has not exited within about 30 seconds. Unsaved data (chunks, player progress) may be lost.",
+  "serverDetail.forceStop.dialogBody.lead":
+    "Unsaved data (chunks, player progress) may be lost.",
+  "serverDetail.forceStop.dialogBody.skips":
+    "Force stop skips the save and the console stop command.",
+  "serverDetail.forceStop.dialogBody.kill":
+    "It tells the server process to shut down, and kills it if it has not exited within about 30 seconds.",
   "serverDetail.forceStop.confirm": "Force Stop",
   // A stop's Worker refused the final snapshot BUSY or UNAVAILABLE and holds
   // the server until a retry succeeds: the notice in place of the release wait
@@ -622,8 +636,19 @@ export const en = {
   // save failed: storage may still have taken the upload, so neither the title
   // nor a reason says so.
   "serverDetail.snapshotFailed.title": "The final save could not be confirmed",
-  "serverDetail.snapshotFailed.body":
-    "When this server last stopped, its latest world could not be confirmed as saved. Reason: {reason}. Host {worker} still holds the latest files. Changes since the last snapshot are lost if the server starts on another host. A start on host {worker} replaces them if its files are edited or restored before it starts, or if a change to the server's player groups made since it last started is not yet written to its files, because the start writes that change first. If host {worker} finds those files damaged, it keeps them instead and does not start the server until a platform administrator has recovered the world. This notice clears once the server runs again or a snapshot of it succeeds.",
+  "serverDetail.snapshotFailed.body.lead":
+    "When this server last stopped, its latest world could not be confirmed as saved. Reason: {reason}. Host {worker} still holds the latest files.",
+  "serverDetail.snapshotFailed.body.otherHost":
+    "Changes since the last snapshot are lost if the server starts on another host.",
+  "serverDetail.snapshotFailed.body.clears":
+    "This notice clears once the server runs again or a snapshot of it succeeds.",
+  // What becomes of the changes since the last snapshot when the server starts
+  // on the host that holds them: the notice above and the release dialog below
+  // both name it.
+  "serverDetail.unsavedChanges.sameHost":
+    "If it starts on the same host, they are replaced when its files were edited or restored first, or when a player-group change made since the last start is not yet written to its files.",
+  "serverDetail.unsavedChanges.damagedFiles":
+    "If that host finds the files damaged, it keeps them and does not start the server until a platform administrator has recovered the world.",
   "serverDetail.snapshotFailed.reason.transferFailed":
     "the host could not confirm that the save reached storage (transfer_failed)",
   "serverDetail.snapshotFailed.reason.notConnected":
@@ -636,16 +661,34 @@ export const en = {
   // giving up the save takes. {worker} is the host's short id.
   "serverDetail.snapshotFailed.sessionEnded.title":
     "The final save keeps failing",
-  "serverDetail.snapshotFailed.sessionEnded.body":
-    "Host {worker} lost its connection to the dashboard during each of the last few attempts at this server's final save, so the latest world is not saved yet. The host still holds the latest files, and the server stays with it: until a save succeeds, the server cannot be started, edited, backed up or deleted. The save is retried automatically while the host is connected, and stopping the server again retries it at once. Check host {worker}: its connection ends while it takes the save. If the host is taken offline instead, the server is released without the save once the host has been away for the reconcile wait (about 11 minutes by default), or when someone stops it again once the dashboard has finished storing what the host already sent. This notice clears once a save succeeds or the server is released.",
+  "serverDetail.snapshotFailed.sessionEnded.body.lead":
+    "Host {worker} keeps losing its connection during this server's final save, so the latest world is not saved yet. Until a save succeeds, the server cannot be started, edited, backed up or deleted.",
+  "serverDetail.snapshotFailed.sessionEnded.body.action":
+    "Check host {worker}. The save is retried while the host is connected, and stopping the server again retries it at once.",
+  "serverDetail.snapshotFailed.sessionEnded.body.files":
+    "Host {worker} still holds the latest files, and the server stays with it.",
+  "serverDetail.snapshotFailed.sessionEnded.body.offlineWait":
+    "If the host is taken offline, the server is released without the save once the host has been away for the reconcile wait (about 11 minutes by default).",
+  "serverDetail.snapshotFailed.sessionEnded.body.offlineStop":
+    "With the host offline, stopping the server again also releases it without the save, once the dashboard has finished storing what the host already sent.",
+  "serverDetail.snapshotFailed.sessionEnded.body.clears":
+    "This notice clears once a save succeeds or the server is released.",
   // The data plane refused the server's last snapshot because the host's world
   // lost some region files the saved copy has. The recovery is STORAGE.md
   // Section 4.5's; the page lists the names below the body. The API takes the
   // notice down, so it says what does.
   "serverDetail.workingSet.incomplete.title":
     "Snapshots are refused: region files are missing",
-  "serverDetail.workingSet.incomplete.body":
-    "The latest snapshot of this server was not saved. The world on the server's host no longer has some region files that the saved copy has, listed below, and saving it would lose those parts of the world. The saved copy is unchanged, and each snapshot is refused until this is resolved. To recover, stop the server. If the files were lost by accident, restore a backup. If you removed them on purpose, delete the same files in the Files tab. The next start then loads the saved copy, so changes since the last successful snapshot are lost. This notice clears once a snapshot succeeds.",
+  "serverDetail.workingSet.incomplete.body.lead":
+    "The latest snapshot of this server was not saved: the world on its host is missing region files that the saved copy has, listed below. Each snapshot is refused until this is resolved.",
+  "serverDetail.workingSet.incomplete.body.recover":
+    "To recover, stop the server. Then restore a backup if the files were lost by accident, or delete the same files in the Files tab if you removed them on purpose.",
+  "serverDetail.workingSet.incomplete.body.loss":
+    "The next start then loads the saved copy, so changes since the last successful snapshot are lost.",
+  "serverDetail.workingSet.incomplete.body.why":
+    "Saving the world as it is would lose those parts of it. The saved copy is unchanged.",
+  "serverDetail.workingSet.incomplete.body.clears":
+    "This notice clears once a snapshot succeeds.",
   "serverDetail.workingSet.incomplete.truncated":
     "The list is shortened: more files are missing than it shows.",
   // The last snapshot was refused because a region check found damaged region
@@ -657,8 +700,12 @@ export const en = {
   // what holds both before and after the recovery.
   "serverDetail.workingSet.corrupt.title":
     "The latest snapshot was refused: region files were damaged",
-  "serverDetail.workingSet.corrupt.body":
-    "The latest snapshot of this server was not saved, because a region check found damaged region files in the server's world. Snapshots of a world with damaged region files are refused. If the world has not been recovered yet, stop the server: a platform administrator then recovers the world, after which the server can start again. This notice clears once a snapshot succeeds, so it can still show after the world is recovered.",
+  "serverDetail.workingSet.corrupt.body.lead":
+    "The latest snapshot of this server was not saved, because a region check found damaged region files in its world. Snapshots of a world with damaged region files are refused.",
+  "serverDetail.workingSet.corrupt.body.recover":
+    "If the world has not been recovered yet, stop the server: a platform administrator then recovers the world, after which the server can start again.",
+  "serverDetail.workingSet.corrupt.body.clears":
+    "This notice clears once a snapshot succeeds, so it can still show after the world is recovered.",
   // A region check on a host found damaged region files in the server's world
   // at rest. No start is sent to any host until a platform administrator has
   // recovered the world (STORAGE.md Section 4.7) and cleared the hold, which
@@ -667,23 +714,29 @@ export const en = {
   // that it is damaged now.
   "serverDetail.workingSetTorn.title":
     "Cannot start: the world was found damaged",
-  "serverDetail.workingSetTorn.body":
-    "A region check found damaged region files in this server's world on host {worker}. The server cannot be started on any host until a platform administrator has recovered the world. This notice clears once they clear the hold.",
+  "serverDetail.workingSetTorn.body.lead":
+    "A region check found damaged region files in this server's world on host {worker}. The server cannot be started on any host until a platform administrator has recovered the world.",
+  "serverDetail.workingSetTorn.body.clears":
+    "This notice clears once a platform administrator clears the hold.",
   // A server whose creation has not finished. Another client can read the flag
   // while the creation is still running, so the banner covers that too. The
-  // body is also Start's reason (a dashboard card's tooltip), and both
+  // lead is also Start's reason (a dashboard card's tooltip), and both
   // Exports'.
   "serverDetail.creationIncomplete.title": "Creation did not finish",
-  "serverDetail.creationIncomplete.body":
-    "This server's creation or import failed, was interrupted, or is still running, so its files may be incomplete. Until it finishes, the server cannot be started or exported, and each scheduled start of it is recorded as a failure. If this does not clear shortly, delete the server and create or import it again.",
+  "serverDetail.creationIncomplete.body.lead":
+    "This server's creation or import failed, was interrupted, or is still running, so it cannot be started or exported. If this does not clear shortly, delete the server and create or import it again.",
+  "serverDetail.creationIncomplete.body.files":
+    "Until it finishes, its files may be incomplete, and each scheduled start of it is recorded as a failure.",
   // The release of a held server without its final snapshot. Its own dialog,
   // never the force-stop one: it names what the release gives up (WEBUI_SPEC.md
   // 2.3).
   "serverDetail.release.button": "Release without saving…",
   "serverDetail.release.dialogTitle":
     "Release this server without its final save?",
-  "serverDetail.release.dialogBody":
-    "The server's host has not saved this server's latest world. If you release it now, changes since the last snapshot can be lost: they are gone if the server next starts on another host. A start on the same host replaces them if its files are edited or restored first, or if a change to the server's player groups made since it last started is not yet written to its files, because the start writes that change first. If that host finds those files damaged, it keeps them instead and does not start the server until a platform administrator has recovered the world. A copy of the server may still be running on that host, so starting it elsewhere could run the same world twice. This cannot be undone.",
+  "serverDetail.release.dialogBody.lead":
+    "This cannot be undone. The host has not saved this server's latest world, so changes since the last snapshot can be lost.",
+  "serverDetail.release.dialogBody.otherHost":
+    "If the server next starts on another host, those changes are gone. A copy may still be running on the old host, so the same world could run twice.",
   "serverDetail.release.confirm": "Release without saving",
   // 409 invalid_transition: neither a refusal nor session ends hold the server
   // any more.
@@ -907,8 +960,10 @@ export const en = {
   // Unreadable: nothing can restore it. Its archive does not read back, or it
   // holds a file no restore takes, such as a server.properties past 4 MiB.
   "backups.health.unreadable": "Unreadable",
-  "backups.health.unreadableTitle":
-    "This backup cannot be restored: its file could not be read back from storage, or it holds a file a server cannot start with. It is re-checked the next time an administrator runs the backup integrity check.",
+  "backups.health.unreadableTitle.lead":
+    "This backup cannot be restored: its file could not be read back from storage, or it holds a file a server cannot start with.",
+  "backups.health.unreadableTitle.recheck":
+    "It is re-checked the next time an administrator runs the backup integrity check.",
   "backups.health.unknown": "Unverified",
   "backups.health.unknownTitle":
     "This backup has not been checked, so its condition is unknown.",
@@ -2453,8 +2508,12 @@ export const en = {
   // "Worker draining. 3 servers marked — keep this worker connected until each is stopped and unassigned."
   "admin.workers.drainedCount":
     "Worker draining. {count} servers marked — keep this worker connected until each is stopped and unassigned.",
-  "admin.workers.drainDialogConvergenceWarning":
-    "Stops and final snapshots only run while the worker stays connected. Keep this worker up until every server that was assigned to it shows as stopped and unassigned — shutting it down early leaves those servers without a final snapshot. Check each server in the server list to confirm it has stopped.",
+  "admin.workers.drainDialogConvergenceWarning.lead":
+    "Shutting this worker down before each of its servers has stopped leaves them without a final snapshot, so changes since their last snapshot can be lost.",
+  "admin.workers.drainDialogConvergenceWarning.connected":
+    "Stops and final snapshots only run while the worker stays connected.",
+  "admin.workers.drainDialogConvergenceWarning.keepUp":
+    "Keep this worker up until every server that was assigned to it shows as stopped and unassigned. Check each server in the server list to confirm it has stopped.",
   "admin.workers.undrained": "Worker undrained.",
   "admin.workers.drainError": "Could not drain the worker.",
   "admin.workers.undrainError": "Could not undrain the worker.",

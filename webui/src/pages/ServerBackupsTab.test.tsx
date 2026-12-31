@@ -315,7 +315,10 @@ describe("ServerBackupsTab condition badge (#745)", () => {
 
     const badge = await screen.findByText(t("backups.health.unreadable"));
     // The hover title carries the remedy, which differs from a damaged world's.
-    expect(badge).toHaveAttribute("title", t("backups.health.unreadableTitle"));
+    expect(badge).toHaveAttribute(
+      "title",
+      `${t("backups.health.unreadableTitle.lead")}\n${t("backups.health.unreadableTitle.recheck")}`,
+    );
     expect(
       screen.queryByText(t("backups.health.quarantined")),
     ).not.toBeInTheDocument();

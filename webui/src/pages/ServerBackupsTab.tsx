@@ -567,25 +567,33 @@ export function ServerBackupsTab({
 // quiet. Each badge carries a plain-language hover title; no internal jargon
 // leaks. Unreadable is kept apart from quarantined because the remedy differs:
 // a damaged world can still be force-restored, an unreadable backup cannot.
+// A title of more than one part shows each on its own line, the lead first.
 const HEALTH_BADGES: Record<
   string,
-  { className: string; label: TranslationKey; title: TranslationKey }
+  {
+    className: string;
+    label: TranslationKey;
+    title: readonly TranslationKey[];
+  }
 > = {
   quarantined: {
     className: "health-quarantined",
     label: "backups.health.quarantined",
-    title: "backups.health.quarantinedTitle",
+    title: ["backups.health.quarantinedTitle"],
   },
   unreadable: {
     className: "health-unreadable",
     label: "backups.health.unreadable",
-    title: "backups.health.unreadableTitle",
+    title: [
+      "backups.health.unreadableTitle.lead",
+      "backups.health.unreadableTitle.recheck",
+    ],
   },
 };
 const UNKNOWN_BADGE = {
   className: "health-unknown",
   label: "backups.health.unknown",
-  title: "backups.health.unknownTitle",
+  title: ["backups.health.unknownTitle"],
 } as const;
 
 function HealthBadge({ health }: { health: string }) {
@@ -594,7 +602,10 @@ function HealthBadge({ health }: { health: string }) {
   }
   const badge = HEALTH_BADGES[health] ?? UNKNOWN_BADGE;
   return (
-    <span className={`badge ${badge.className}`} title={t(badge.title)}>
+    <span
+      className={`badge ${badge.className}`}
+      title={badge.title.map((key) => t(key)).join("\n")}
+    >
       {t(badge.label)}
     </span>
   );

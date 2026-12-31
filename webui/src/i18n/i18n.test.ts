@@ -5,6 +5,7 @@ import {
   initLanguage,
   setLanguage,
   subscribeLanguage,
+  type TranslationKey,
   t,
 } from "./index.ts";
 import { ja } from "./ja.ts";
@@ -39,8 +40,62 @@ describe("dictionaries", () => {
   // A forced stop asks the server to shut down and kills it only after the
   // Worker's idle window (containerdriver.go `defaultStopTimeout`).
   it("the force-stop dialog names the 30 seconds before the kill", () => {
-    expect(en["serverDetail.forceStop.dialogBody"]).toContain("30 seconds");
-    expect(ja["serverDetail.forceStop.dialogBody"]).toContain("30秒");
+    expect(en["serverDetail.forceStop.dialogBody.kill"]).toContain(
+      "30 seconds",
+    );
+    expect(ja["serverDetail.forceStop.dialogBody.kill"]).toContain("30秒");
+  });
+});
+
+// The server notices and confirmations that ran to several lines: each is a
+// lead, then list items or detail, every part its own key under the text's
+// key, the lead first.
+describe("notices and confirmations in parts", () => {
+  const texts = [
+    "serverDetail.snapshotFailed.sessionEnded.body",
+    "serverDetail.release.dialogBody",
+    "serverDetail.snapshotFailed.body",
+    "serverDetail.workingSet.incomplete.body",
+    "serverDetail.workingSet.corrupt.body",
+    "serverDetail.crashReason.forgeInstallJavaIncompatible",
+    "serverDetail.creationIncomplete.body",
+    "admin.workers.drainDialogConvergenceWarning",
+    "serverDetail.crashReason.javaIncompatible",
+    "serverDetail.workingSetTorn.body",
+    "serverDetail.forceStop.dialogBody",
+    "backups.health.unreadableTitle",
+  ];
+  // The release dialog and the snapshot-failed notice share these parts.
+  const shared = "serverDetail.unsavedChanges";
+
+  // A text's own key, or the keys of its parts, in dictionary order.
+  const parts = (text: string) =>
+    (Object.keys(en) as TranslationKey[]).filter(
+      (key) => key === text || key.startsWith(`${text}.`),
+    );
+
+  it.each(texts)("%s is a lead, then list items or detail", (text) => {
+    const keys = parts(text);
+    expect(keys[0]).toBe(`${text}.lead`);
+    expect(keys.length).toBeGreaterThan(1);
+  });
+
+  it.each([
+    "serverDetail.release.dialogBody",
+    "serverDetail.forceStop.dialogBody",
+    "admin.workers.drainDialogConvergenceWarning",
+  ])("%s opens with what cannot be undone or may be lost", (text) => {
+    const [lead] = parts(text);
+    expect(en[lead].split(/(?<=\.) /)[0]).toMatch(/cannot be undone|lost/);
+    expect(ja[lead].split("。")[0]).toMatch(/取り消せません|失われ/);
+  });
+
+  // About two lines of a full-width form at 768 px.
+  it("keeps each lead and list item within 200 characters, 120 in Japanese", () => {
+    for (const key of [...texts.flatMap(parts), ...parts(shared)]) {
+      expect(Array.from(en[key]).length, key).toBeLessThanOrEqual(200);
+      expect(Array.from(ja[key]).length, key).toBeLessThanOrEqual(120);
+    }
   });
 });
 
