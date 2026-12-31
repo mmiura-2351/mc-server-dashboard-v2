@@ -779,9 +779,9 @@ class RunScheduleTick:
             # rolled back, it would be quarantined again every tick.
             await self.uow.commit()
         # Nothing awaits from here until the server tasks are started. A task claims and
-        # records under the poll's lock, so the poll saw what a task changed, or that
-        # task is still running and its server is passed over. A task that ended in an
-        # await here would be started again from a poll that is out of date.
+        # records under the lock the poll held, so the poll saw what a task changed, or
+        # that task is still running and its server is passed over. A task that ended in
+        # an await here would be started again from a poll that is out of date.
         for schedule_id in gone:
             self._notifying.pop(schedule_id, None)
             self._deferred.pop(schedule_id, None)
