@@ -1655,7 +1655,7 @@ describe("modpack tab (#4987)", () => {
   }
 
   // Under the heading, one lead says what the server gets from the pack, and
-  // a list under it holds the two caveats (#5967).
+  // a list under it holds the two caveats.
   it("says what the server gets in one lead, and lists the two caveats under it", async () => {
     renderPage(`/communities/${CID}/servers/new#modpack`);
     const lead = (await screen.findByText(t("serverCreate.modpack.heading")))
