@@ -1578,6 +1578,74 @@ class TestPaperMcMismatch:
         assert result.mc_mismatch == []
 
 
+def _paper_plugin(paper_plugin_yml: str) -> ServerPlugin:
+    """The row an upload of a jar with ``paper_plugin_yml`` records, read by the real
+    parser."""
+
+    meta = parse_manifest(
+        _jar({"paper-plugin.yml": paper_plugin_yml}), server_type="paper"
+    )
+    return _plugin(
+        mod_identifier=meta.mod_identifier,
+        mc_versions=meta.mc_versions,
+        dependencies=meta.dependencies,
+    )
+
+
+class TestPaperPluginDependencies:
+    # Paper reads a paper plugin's dependencies from ``dependencies.server``, and takes
+    # an entry without ``required`` for a required one.
+
+    @pytest.mark.parametrize(
+        "required", ["      required: true\n", ""], ids=["required", "default"]
+    )
+    def test_a_required_server_dependency_absent_is_flagged(
+        self, required: str
+    ) -> None:
+        plugin = _paper_plugin(
+            """\
+name: Shop
+version: 1.0.0
+main: example.shop.Shop
+api-version: '1.21'
+dependencies:
+  server:
+    Vault:
+      load: BEFORE
+"""
+            + required
+        )
+        result = validate_plugin_set(
+            server_type="paper", mc_version="1.21.4", plugins=[plugin]
+        )
+
+        assert [(f.mod_id, f.depends_on) for f in result.missing_deps] == [
+            ("Shop", "Vault")
+        ]
+
+    def test_an_optional_server_dependency_absent_is_not_flagged(self) -> None:
+        # Paper does not read ``depend``, a ``plugin.yml`` key, in a paper-plugin.yml.
+        plugin = _paper_plugin(
+            """\
+name: Shop
+version: 1.0.0
+main: example.shop.Shop
+api-version: '1.21'
+depend: [Vault]
+dependencies:
+  server:
+    Vault:
+      load: BEFORE
+      required: false
+"""
+        )
+        result = validate_plugin_set(
+            server_type="paper", mc_version="1.21.4", plugins=[plugin]
+        )
+
+        assert result.missing_deps == []
+
+
 class TestFullyValidSet:
     def test_no_findings(self) -> None:
         sodium = _plugin(
