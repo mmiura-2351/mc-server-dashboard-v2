@@ -1092,28 +1092,36 @@ MC Dashboard`).
    archive's files and plugin rows, and the source server's `config` settings,
    backup retention policy and schedules, not its resource-pack assignment
    ([`DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 11 lists what it leaves
-   behind). The tab's hint for an export says so: the settings and the
-   scheduled-backup retention carry over, except a setting this deployment
-   does not allow, such as a memory limit over its maximum, which takes the
-   deployment's default, and any schedules the archive carries come over
-   turned off (#4988); an export made without `schedule:read` carries none.
-   It names the import's limits too: the
-   server's files, with the archive's `export_metadata.json`, may total up to
-   8 GiB and must number fewer than 10,000. For an archive from elsewhere the
+   behind). The tab explains the source chosen in one lead under the source
+   choice and a list of at most three facts under the lead; every other fact
+   sits in a hint under the field it concerns (#5966).
+   For an export the lead says to upload a ZIP exported from another instance
+   and that its files, settings, backup retention and EULA acceptance carry
+   over. The list says that its schedules come over turned off, to be turned
+   on in the Schedules tab, and that a setting this deployment does not
+   allow, such as a memory limit over its maximum, takes the deployment's
+   default (#4988); an export made without `schedule:read` carries no
+   schedules. The name field's hint says the name typed replaces the
+   export's, and the file picker's names the limits: 8 GiB, and fewer than
+   10,000 files. For an archive from elsewhere the
    form shows the create wizard's type cards and version select, each led by
    "Detect from the archive", which is where both start: the type cards by a
    card of that name, and a chosen type's version select by an option of it.
    The request sends a type or version picked as `server_type` or
    `mc_version`, and one left to detect not at all, so the API detects it
-   (#4988); an export's sends neither. Its hint names the two layouts, a
+   (#4988); an export's sends neither. Its lead names the two layouts, a
    server folder holding `server.properties` and a world holding `level.dat`,
-   at the ZIP's top or in its one top-level folder, says the type is detected
-   from a server folder's files (Forge, Fabric, Paper or vanilla) and the
-   version from its world's `level.dat`, and that the type, then its version
-   if need be, may be chosen when either is not detected or should be
-   another, says a world goes under `world/` and the jars of `mods/` or
-   `plugins/` are listed in the Plugins tab, and names the limits: 10,000
-   entries, folders included, 8 GiB of files, and 512 MiB a jar. A 422 `descriptor_present` says to choose "An export from this
+   at the ZIP's top or in its one top-level folder. Its list says a world goes
+   under `world/`, the folder's files carry over, `eula.txt` included, and the
+   jars of `mods/` or `plugins/` are listed in the Plugins tab. A hint under
+   the type and version pickers says the type is detected from the folder's
+   files (Forge, Fabric, Paper or vanilla) and the version from the world's
+   `level.dat`, and to choose there when either is not detected or should be
+   another. The file picker's hint names the limits: 8 GiB of files, 10,000
+   entries, folders included, and 512 MiB a jar in `mods/` or `plugins/`. The
+   tab's own texts stay within 200 characters in English and 120 in Japanese
+   before an import is sent, and its own messages within 240 and 140 after
+   (#5966). A 422 `descriptor_present` says to choose "An export from this
    system", a 422 `missing_server_type` that the type could not be detected and
    to choose "A server folder or world from elsewhere" and pick it, a 422
    `missing_mc_version` that the version could not be detected from the
@@ -1123,10 +1131,10 @@ MC Dashboard`).
    elsewhere, to pick its type and a version, and a 422
    `unrecognized_archive_layout` that the archive holds neither layout; each
    says nothing was created. An import answering 413
-   `file_too_large` created nothing; its message names those limits, the
-   4 MiB one on `server.properties` with the server's port and RCON settings
-   written to it (#5115) and, for an archive from elsewhere, the 512 MiB one
-   on a jar (#4988). An import
+   `file_too_large` created nothing; its message says so and names the limits
+   of the source chosen, those its file picker's hint names (#4988, #5966),
+   and the 4 MiB one on `server.properties` with the server's port and RCON
+   settings written to it (#5115). An import
    answering 503 `upload_busy` (too many archive uploads being checked at
    once, #3912) created nothing; its message asks the user to try again
    shortly. An import that no answer came back for (a lost connection, or a
