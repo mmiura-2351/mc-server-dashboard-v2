@@ -383,6 +383,104 @@ test("the Files context menu on the last row opens clear of a toast at 390 px wi
   await expectLastRowMenuClearOfToasts(page, request, 390, 844);
 });
 
+// A 64-character username, the most the API accepts, in a History drawer row
+// leaves both of the row's buttons inside the dialog, which does not scroll
+// sideways, in either UI language. The browser answers the listing, the file
+// and its history, so the server needs none of them. "W" is the widest Latin
+// letter. Of the file operations, a rollback has the longest label in English
+// and an upload in Japanese.
+test("a History row with a 64-character username fits the dialog", async ({
+  page,
+  request,
+}) => {
+  const { owner, communityId, serverId } = await setupServer(request);
+  const username = "W".repeat(64);
+  await page.route(
+    (url) => url.pathname.endsWith(`/servers/${serverId}/files`),
+    (route) =>
+      route.fulfill({
+        json:
+          new URL(route.request().url()).searchParams.get("list") === "true"
+            ? {
+                path: "",
+                truncated: false,
+                entries: [{ name: "a.txt", kind: "file", size: 3 }],
+              }
+            : { path: "a.txt", content_base64: "aGkK" },
+      }),
+  );
+  const origin = {
+    size: 3,
+    changed_by: "0b6f3c1e-1111-4222-8333-944455556666",
+    changed_by_username: username,
+  };
+  await page.route(
+    (url) => url.pathname.endsWith(`/servers/${serverId}/files/history`),
+    (route) =>
+      route.fulfill({
+        json: {
+          path: "a.txt",
+          versions: [
+            {
+              version_id: "01750939200000000000-b2c3d4e5",
+              operation: "file:rollback",
+              ...origin,
+            },
+            {
+              version_id: "01750852800000000000-a1b2c3d4",
+              operation: "file:upload",
+              ...origin,
+            },
+          ],
+        },
+      }),
+  );
+
+  await signIn(page, owner.username, owner.password);
+  for (const width of [1280, 768]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const [language, tab, history, title] of [
+      ["en", "Files", "History", "Version history"],
+      ["ja", "ファイル", "履歴", "バージョン履歴"],
+    ]) {
+      await page.evaluate(
+        (lang) => localStorage.setItem("mcsd.lang", lang),
+        language,
+      );
+      await page.goto(`/communities/${communityId}/servers/${serverId}`);
+      await page.getByRole("tab", { name: tab }).click();
+      await page.locator(".file-name", { hasText: "a.txt" }).click();
+      await page.getByRole("button", { name: history, exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: title });
+      await expect(dialog.locator(".files-history-row")).toHaveCount(2);
+      const fit = await dialog.evaluate((d) => {
+        const body = d.querySelector(".modal-body") as HTMLElement;
+        const box = body.getBoundingClientRect();
+        const right = box.left + body.clientWidth;
+        return {
+          scrollWidth: body.scrollWidth,
+          clientWidth: body.clientWidth,
+          // Both buttons of each row: two rows, with the rollback permission.
+          buttons: d.querySelectorAll(".files-history-row .btn").length,
+          outside: Array.from(
+            d.querySelectorAll(".files-history-row .btn"),
+            (b) => ({ name: b.textContent, r: b.getBoundingClientRect() }),
+          )
+            .filter(({ r }) => r.left < box.left || r.right > right)
+            .map(({ name }) => name),
+        };
+      });
+      // Soft, so one run measures every width and language.
+      const at = `${width}px ${language}`;
+      expect.soft(fit.buttons, `${at} buttons`).toBe(4);
+      expect
+        .soft(fit.scrollWidth, `${at} dialog body`)
+        .toBeLessThanOrEqual(fit.clientWidth);
+      expect.soft(fit.outside, `${at} buttons outside`).toEqual([]);
+    }
+  }
+});
+
 test.describe("file browser drag-and-drop upload", () => {
   test.skip(
     !HAS_WORKER,
