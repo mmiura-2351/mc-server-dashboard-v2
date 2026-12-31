@@ -637,7 +637,9 @@ export const en = {
   // nor a reason says so.
   "serverDetail.snapshotFailed.title": "The final save could not be confirmed",
   "serverDetail.snapshotFailed.body.lead":
-    "When this server last stopped, its latest world could not be confirmed as saved. Reason: {reason}. Host {worker} still holds the latest files.",
+    "When this server last stopped, its latest world could not be confirmed as saved. Reason: {reason}.",
+  "serverDetail.snapshotFailed.body.files":
+    "Host {worker} still holds the latest files.",
   "serverDetail.snapshotFailed.body.otherHost":
     "Changes since the last snapshot are lost if the server starts on another host.",
   "serverDetail.snapshotFailed.body.clears":
@@ -2511,7 +2513,7 @@ export const en = {
   "admin.workers.drainedCount":
     "Worker draining. {count} servers marked — keep this worker connected until each is stopped and unassigned.",
   "admin.workers.drainDialogConvergenceWarning.lead":
-    "Shutting this worker down before each of its servers has stopped leaves them without a final snapshot, so changes since their last snapshot can be lost.",
+    "Shutting this worker down before each of its servers is stopped and unassigned leaves them without a final snapshot, so changes since their last snapshot can be lost.",
   "admin.workers.drainDialogConvergenceWarning.connected":
     "Stops and final snapshots only run while the worker stays connected.",
   "admin.workers.drainDialogConvergenceWarning.keepUp":

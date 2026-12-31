@@ -678,6 +678,13 @@ function Header({
                     worker: failedWorker,
                   })}
                 </div>
+                {/* With the host away, the stop the line above offers releases
+                    the server without the save, so that stays in view too. */}
+                <div>
+                  {t(
+                    "serverDetail.snapshotFailed.sessionEnded.body.offlineStop",
+                  )}
+                </div>
                 <NoticeDetails
                   items={[
                     t("serverDetail.snapshotFailed.sessionEnded.body.files", {
@@ -685,9 +692,6 @@ function Header({
                     }),
                     t(
                       "serverDetail.snapshotFailed.sessionEnded.body.offlineWait",
-                    ),
-                    t(
-                      "serverDetail.snapshotFailed.sessionEnded.body.offlineStop",
                     ),
                     t("serverDetail.snapshotFailed.sessionEnded.body.clears"),
                   ]}
@@ -700,6 +704,10 @@ function Header({
                     reason: snapshotFailureReason(
                       server.final_snapshot_failure,
                     ),
+                  })}
+                </div>
+                <div>
+                  {t("serverDetail.snapshotFailed.body.files", {
                     worker: failedWorker,
                   })}
                 </div>

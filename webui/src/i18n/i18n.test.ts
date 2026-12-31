@@ -90,11 +90,34 @@ describe("notices and confirmations in parts", () => {
     expect(ja[lead].split("。")[0]).toMatch(/取り消せません|失われ/);
   });
 
+  // A part as the page shows it at its longest: each placeholder filled with
+  // its longest real value. A host's short id is the first 8 characters of its
+  // UUID, the loader is Forge or NeoForge, and a reason is one of the worded
+  // reasons of a final save that could not be confirmed.
+  const filled = (
+    dictionary: Record<TranslationKey, string>,
+    key: TranslationKey,
+  ) => {
+    const [reason] = parts("serverDetail.snapshotFailed.reason")
+      .map((reasonKey) => dictionary[reasonKey])
+      .sort((a, b) => Array.from(b).length - Array.from(a).length);
+    return dictionary[key]
+      .replaceAll("{worker}", "9d4adc8c")
+      .replaceAll("{loader}", "NeoForge")
+      .replaceAll("{reason}", reason);
+  };
+
   // About two lines of a full-width form at 768 px.
   it("keeps each lead and list item within 200 characters, 120 in Japanese", () => {
     for (const key of [...texts.flatMap(parts), ...parts(shared)]) {
-      expect(Array.from(en[key]).length, key).toBeLessThanOrEqual(200);
-      expect(Array.from(ja[key]).length, key).toBeLessThanOrEqual(120);
+      for (const [dictionary, max] of [
+        [en, 200],
+        [ja, 120],
+      ] as const) {
+        const text = filled(dictionary, key);
+        expect(text, key).not.toMatch(/\{\w+\}/);
+        expect(Array.from(text).length, key).toBeLessThanOrEqual(max);
+      }
     }
   });
 });

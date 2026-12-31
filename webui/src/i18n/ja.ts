@@ -459,13 +459,15 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.snapshotFailed.title":
     "最終スナップショットの保存を確認できませんでした",
   "serverDetail.snapshotFailed.body.lead":
-    "このサーバーが最後に停止したとき、最新のワールドの保存を確認できませんでした。理由: {reason}。最新のファイルはホスト {worker} に残っています。",
+    "このサーバーが最後に停止したとき、最新のワールドの保存を確認できませんでした。理由: {reason}。",
+  "serverDetail.snapshotFailed.body.files":
+    "最新のファイルはホスト {worker} に残っています。",
   "serverDetail.snapshotFailed.body.otherHost":
     "サーバーが別のホストで起動すると、前回のスナップショット以降の変更は失われます。",
   "serverDetail.snapshotFailed.body.clears":
     "この表示は、サーバーが再び稼働するか、スナップショットが成功すると消えます。",
   "serverDetail.unsavedChanges.sameHost":
-    "元のホストで起動しても、先にファイルを編集・復元していたときや、前回の起動以降のプレイヤーグループの変更がまだファイルに書かれていないときは、その変更は置き換えられます。",
+    "元のホストで起動しても、先にファイルを編集・復元していたときは、その変更は置き換えられます。前回の起動以降のプレイヤーグループの変更がまだファイルに書かれていないときも同じです。",
   "serverDetail.unsavedChanges.damagedFiles":
     "元のホストがファイルの破損を検出した場合は、ファイルを保持し、プラットフォーム管理者がワールドを復旧するまでサーバーを起動しません。",
   "serverDetail.snapshotFailed.reason.transferFailed":
@@ -2057,7 +2059,7 @@ export const ja: Record<TranslationKey, string> = {
   "admin.workers.drainedCount":
     "Workerをドレインしました。{count} 台のサーバーを停止対象としてマークしました — 各サーバーが停止済み・未割り当てになるまでこのWorkerを接続したままにしてください。",
   "admin.workers.drainDialogConvergenceWarning.lead":
-    "各サーバーが停止する前にこのWorkerを停止すると、それらのサーバーは最終スナップショットを取れず、前回のスナップショット以降の変更が失われる可能性があります。",
+    "各サーバーが停止済み・未割り当てになる前にこのWorkerを停止すると、それらのサーバーは最終スナップショットを取れず、前回のスナップショット以降の変更が失われる可能性があります。",
   "admin.workers.drainDialogConvergenceWarning.connected":
     "停止と最終スナップショットは、Workerが接続している間のみ実行されます。",
   "admin.workers.drainDialogConvergenceWarning.keepUp":

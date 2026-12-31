@@ -1499,6 +1499,29 @@ describe("ServerDetailPage a server whose final snapshot failed (#3977)", () => 
     },
   );
 
+  // Stop stays offered while the host is away, and there it releases the
+  // server without the save instead of retrying it, so the notice keeps that
+  // in view beside the line that offers the stop.
+  it("keeps in view what another stop does while the host is offline", async () => {
+    mockApi.get.mockResolvedValue(
+      server({
+        observed_state: "stopped",
+        desired_state: "stopped",
+        assigned_worker_id: "9d4adc8c-99f8-43bf-8ebf-dd1104d6fd10",
+        final_snapshot_failure: "session_ended",
+        final_snapshot_failed_worker_id: "9d4adc8c-99f8-43bf-8ebf-dd1104d6fd10",
+      }),
+    );
+    renderPage();
+    await screen.findByText("survival");
+
+    const offlineStop = screen.getByText(
+      t("serverDetail.snapshotFailed.sessionEnded.body.offlineStop"),
+    );
+    expect(offlineStop.closest(".snapshot-failed-notice")).not.toBeNull();
+    expect(offlineStop.closest("details")).toBeNull();
+  });
+
   it("shows no notice for a server with no failure recorded", async () => {
     mockApi.get.mockResolvedValue(failed(null));
     renderPage();

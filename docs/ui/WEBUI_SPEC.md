@@ -1323,9 +1323,12 @@ MC Dashboard`).
   surface.
 - Each header notice below but the held one opens with its lead: what
   happened, what it blocks and what to do. What the next start loses stays in
-  view too. The rest, such as why, a rare path, a timing or when the notice
-  clears, is in a "Details" disclosure inside the notice, closed at first: a
-  native disclosure, which the keyboard opens too.
+  view too, and so does a fact that changes the outcome of an action the
+  notice shows in view: another stop, which the final-save notice offers as a
+  retry, releases the server without the save while its host is offline. The
+  rest, such as why, a rare path, a timing or when the notice clears, is in a
+  "Details" disclosure inside the notice, closed at first: a native
+  disclosure, which the keyboard opens too.
 - A server whose creation has not finished (`creation_incomplete`, Section
   2.3) shows a banner in the header to every reader, titled "Creation did not
   finish" (#4068). The flag is set while a create or import is still writing
