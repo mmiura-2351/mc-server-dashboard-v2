@@ -11,8 +11,10 @@
  * where they are no race: `invalid_transition` on a start, and
  * `server_not_running` on a restart.
  *
- * A 503 with a recognized `reason` gets its own message too. All other errors
- * fall back to the generic action-failed toast.
+ * A 503 with a recognized `reason` gets its own message too. A start, stop or
+ * restart that no answer came back for, such as one the tunnel cut off with its
+ * own 524, says that the action may still be running: the API runs it to its
+ * end. All other errors fall back to the generic action-failed toast.
  *
  * 403 is intentionally NOT handled here: it carries a side effect (refetching
  * capabilities) that lives in `useOnForbidden`. Callers run that glue first and
@@ -27,6 +29,7 @@
 import { ApiError } from "../api/client.ts";
 import type { TranslationKey } from "../i18n/index.ts";
 import type { FinalSnapshotRefusal } from "./serverState.ts";
+import { gotNoAnswer } from "./unanswered.ts";
 
 // The lifecycle verb the failed request asked for.
 export type LifecycleAction = "start" | "stop" | "restart";
@@ -413,6 +416,10 @@ export function lifecycleErrorMessage(
   action?: LifecycleAction,
   refusal?: FinalSnapshotRefusal | null,
 ): TranslationKey {
+  const problem = error instanceof ApiError ? error : undefined;
+  if (action !== undefined && gotNoAnswer(problem?.status, problem?.reason)) {
+    return "dashboard.lifecycle.noAnswer";
+  }
   if (error instanceof ApiError && error.status === 409) {
     if (
       error.reason === "pinned_worker_unavailable" &&
