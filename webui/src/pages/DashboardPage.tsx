@@ -14,6 +14,7 @@ import { ActionButton } from "../components/ActionControl.tsx";
 import { isComposing } from "../components/isComposing.ts";
 import { Modal } from "../components/Modal.tsx";
 import { MotdText } from "../components/MotdText.tsx";
+import { CommunityPageTitle, PageTitle } from "../components/PageTitle.tsx";
 import { Popover } from "../components/Popover.tsx";
 import { ResizableTable } from "../components/ResizableColumns.tsx";
 import { useServerToast } from "../components/useServerToast.ts";
@@ -220,6 +221,7 @@ export function DashboardPage() {
   if (communities === undefined) {
     return (
       <DashboardChrome>
+        <PageTitle page={t("page.dashboard")} />
         <p className="sub">{t("dashboard.loading")}</p>
       </DashboardChrome>
     );
@@ -229,6 +231,7 @@ export function DashboardPage() {
   if (cid === undefined || !communities.some((c) => c.id === cid)) {
     return (
       <DashboardChrome>
+        <PageTitle page={t("community.notFound.title")} />
         <div className="empty">
           <div className="big">{t("community.notFound.title")}</div>
           <p className="sub">{t("community.notFound.body")}</p>
@@ -238,7 +241,12 @@ export function DashboardPage() {
   }
   // Keyed by the community, so a question about a start in one is not asked over
   // another.
-  return <Loaded key={cid} communityId={cid} />;
+  return (
+    <>
+      <CommunityPageTitle communityId={cid} page={t("page.dashboard")} />
+      <Loaded key={cid} communityId={cid} />
+    </>
+  );
 }
 
 function DashboardChrome({

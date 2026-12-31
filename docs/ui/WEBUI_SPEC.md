@@ -1016,6 +1016,24 @@ version catalog refresh, JAR pool stats/GC, global backup statistics.
 Navigation model: **community is the primary scope** (switcher in the top
 bar, like an org switcher). Admin pages appear only for platform admins.
 
+Page titles: each page names itself in the browser tab as
+`<page>[ · <tab>][ · <community>] — MC Dashboard`, the most specific part
+first, because a narrow tab cuts off the end (`survival · Console · Example —
+MC Dashboard`).
+- `<page>` is the text of the page's `<h1>`, so on a server's page the server's
+  name. Community settings, whose `<h1>` is the community's name, uses its nav
+  label, and the sign-in and register pages, whose `<h1>` is the hidden app
+  name, use the label of their submit button.
+- `<tab>` names the open tab only when it is not the page's default one.
+- `<community>` names the community of a `/communities/:cid` page.
+- A part still loading is left out, so the shortest title is `MC Dashboard`. No
+  title shows an id. A server or community that is not found, and the admin
+  area for a user who is not a platform administrator, take their notice as
+  `<page>` with no other part, as in `Server not found — MC Dashboard`.
+- The parts come from the dictionary or from loaded data, so a language switch
+  changes the title (Section 7.5). The static title in `index.html` is
+  `MC Dashboard`, for the moment before the script runs.
+
 ## 6. Screen specs
 
 ### 6.1 Login / Register

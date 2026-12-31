@@ -12,6 +12,7 @@ import {
   type FormError,
   fieldErrorProps,
 } from "../components/FieldError.tsx";
+import { PageTitle } from "../components/PageTitle.tsx";
 import { PasswordInput } from "../components/PasswordInput.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { type TranslationKey, t } from "../i18n/index.ts";
@@ -99,6 +100,7 @@ export function AccountPage() {
   if (userState.kind === "pending") {
     return (
       <div className="account">
+        <PageTitle page={t("page.account")} />
         <p className="sub">{t("account.loading")}</p>
       </div>
     );
@@ -108,6 +110,7 @@ export function AccountPage() {
   if (userState.kind === "error") {
     return (
       <div className="account">
+        <PageTitle page={t("page.account")} />
         <p className="sub">{t("account.loadError")}</p>
       </div>
     );
@@ -147,6 +150,7 @@ function Loaded({
     <div className="account">
       <div className="page-head">
         <div>
+          <PageTitle page={t("page.account")} />
           <h1>{t("page.account")}</h1>
           <div className="sub">{t("account.subtitle")}</div>
         </div>
