@@ -15,7 +15,15 @@ import {
   useLocation,
   useNavigate,
 } from "react-router";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import { ApiError } from "../api/client.ts";
 import { setAccessToken } from "../auth/tokenStore.ts";
 import { ToastProvider } from "../components/Toast.tsx";
@@ -90,6 +98,22 @@ function server(overrides: Record<string, unknown> = {}) {
 // either language.
 function aboutServer(name: string, message: string): string {
   return `${name}: ${message}`;
+}
+
+// A lifecycle control's accessible name, which names its server, in the active
+// language.
+function actionName(
+  action: "start" | "startCrashed" | "stop" | "restart",
+  name = "survival",
+): string {
+  return t(`dashboard.${action}Server`, { name });
+}
+
+// The card of the server of that name, or its table row.
+function rowOf(name: string): HTMLElement {
+  return screen
+    .getByRole("link", { name })
+    .closest(".server-card, tr") as HTMLElement;
 }
 
 // The page derives its community from the URL `:cid`, so mount it under a
@@ -311,35 +335,137 @@ describe("DashboardPage permission-gated actions", () => {
 
     await screen.findByText("survival");
     expect(
-      screen.getByRole("button", { name: t("dashboard.stop") }),
+      screen.getByRole("button", { name: actionName("stop") }),
     ).toBeInTheDocument();
+    // Restart would go in the menu: with nothing left for it, there is none.
     expect(
-      screen.queryByRole("button", { name: t("dashboard.restart") }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: t("dashboard.start") }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("disables an action that does not apply to the current state", async () => {
-    // Stopped server: stop does not apply even though it is permitted.
-    mockApi.get.mockResolvedValue([
-      server({
-        observed_state: "stopped",
-        desired_state: "stopped",
-        assigned_worker_id: null,
+      screen.queryByRole("button", {
+        name: t("dashboard.moreActions", { name: "survival" }),
       }),
-    ]);
-    renderPage();
-
-    await screen.findByText("survival");
+    ).not.toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: t("dashboard.start") }),
-    ).toBeEnabled();
-    expect(
-      screen.getByRole("button", { name: t("dashboard.stop") }),
-    ).toBeDisabled();
+      screen.queryByRole("button", { name: actionName("start") }),
+    ).not.toBeInTheDocument();
   });
+
+  // A server shows the first action that applies as its button and the rest in
+  // a menu, in the cards and in the table. An action that does not apply is not
+  // drawn, so no two controls carry the same label: a crashed server's Start
+  // reads Restart, and Restart does not apply to it.
+  it.each(["cards", "table"] as const)(
+    "shows each state's button and menu, and no label twice, in the %s view",
+    async (view) => {
+      const states = [
+        // [name, server, button, held, menu]
+        [
+          "stopped",
+          {
+            observed_state: "stopped",
+            desired_state: "stopped",
+            assigned_worker_id: null,
+          },
+          "dashboard.start",
+          false,
+          [],
+        ],
+        [
+          "crashed-then-stopped",
+          {
+            observed_state: "crashed",
+            desired_state: "stopped",
+            assigned_worker_id: null,
+          },
+          "dashboard.startCrashed",
+          false,
+          [],
+        ],
+        [
+          "running",
+          { observed_state: "running" },
+          "dashboard.stop",
+          false,
+          ["dashboard.restart"],
+        ],
+        [
+          "starting",
+          { observed_state: "starting" },
+          "dashboard.stop",
+          false,
+          [],
+        ],
+        [
+          "restarting",
+          { observed_state: "restarting" },
+          "dashboard.stop",
+          false,
+          [],
+        ],
+        [
+          "crashed-set-to-run",
+          { observed_state: "crashed" },
+          "dashboard.stop",
+          false,
+          [],
+        ],
+        [
+          "stopping",
+          { observed_state: "stopping", desired_state: "stopped" },
+          "dashboard.start",
+          true,
+          [],
+        ],
+        [
+          "not-yet-released",
+          { observed_state: "stopped", desired_state: "stopped" },
+          "dashboard.start",
+          true,
+          ["dashboard.stop"],
+        ],
+        [
+          "creating",
+          {
+            observed_state: "stopped",
+            desired_state: "stopped",
+            assigned_worker_id: null,
+            creation_incomplete: true,
+          },
+          "dashboard.start",
+          true,
+          [],
+        ],
+      ] as const;
+      mockApi.get.mockResolvedValue(
+        states.map(([name, fields], i) =>
+          server({ id: `s${i}`, name, ...fields }),
+        ),
+      );
+      localStorage.setItem("mcsd.dashboard.viewMode", view);
+      renderPage();
+      await screen.findByText("creating");
+
+      for (const [name, , button, held, menu] of states) {
+        const row = rowOf(name);
+        const controls = within(row).getAllByRole("button");
+        expect(
+          controls.map((control) => control.textContent),
+          name,
+        ).toEqual(menu.length > 0 ? [t(button), "⋯"] : [t(button)]);
+        expect(controls[0].getAttribute("aria-disabled") === "true", name).toBe(
+          held,
+        );
+        if (menu.length > 0) {
+          fireEvent.click(controls[1]);
+          const items = within(row)
+            .getAllByRole("menuitem")
+            .map((item) => item.textContent);
+          expect(items, name).toEqual(menu.map((key) => t(key)));
+          const labels = [controls[0].textContent, ...items];
+          expect(new Set(labels).size, name).toBe(labels.length);
+          fireEvent.click(controls[1]);
+        }
+      }
+    },
+  );
 });
 
 describe("DashboardPage lifecycle actions", () => {
@@ -355,7 +481,7 @@ describe("DashboardPage lifecycle actions", () => {
     renderPage();
 
     await screen.findByText("survival");
-    fireEvent.click(screen.getByRole("button", { name: t("dashboard.start") }));
+    fireEvent.click(screen.getByRole("button", { name: actionName("start") }));
 
     await waitFor(() =>
       expect(mockApi.post).toHaveBeenCalledWith(
@@ -382,13 +508,13 @@ describe("DashboardPage lifecycle actions", () => {
     renderPage();
 
     await screen.findByText("survival");
-    const start = screen.getByRole("button", { name: t("dashboard.start") });
+    const start = screen.getByRole("button", { name: actionName("start") });
     fireEvent.click(start);
     const accept = await screen.findByRole("button", {
       name: t("serverDetail.eulaDialog.accept"),
     });
     // The refused start has released the controls.
-    await waitFor(() => expect(start).toBeEnabled());
+    await waitFor(() => expect(start).not.toHaveAttribute("aria-disabled"));
     fireEvent.click(accept);
 
     await waitFor(() =>
@@ -396,7 +522,7 @@ describe("DashboardPage lifecycle actions", () => {
         `/api/communities/${CID}/servers/s1/start?accept_eula=true`,
       ),
     );
-    await waitFor(() => expect(start).toBeDisabled());
+    await waitFor(() => expect(start).toHaveAttribute("aria-disabled", "true"));
   });
 
   // The optimistic "starting" takes the row out of a "stopped" filter while the
@@ -427,7 +553,7 @@ describe("DashboardPage lifecycle actions", () => {
         screen.getByRole("button", { name: t(`dashboard.view.${view}`) }),
       );
       fireEvent.click(
-        screen.getByRole("button", { name: t("dashboard.start") }),
+        screen.getByRole("button", { name: actionName("start") }),
       );
       await waitFor(() => expect(screen.queryByText("survival")).toBeNull());
       refuse();
@@ -486,7 +612,7 @@ describe("DashboardPage lifecycle actions", () => {
       );
       await screen.findByText("survival");
       fireEvent.click(
-        screen.getByRole("button", { name: t("dashboard.start") }),
+        screen.getByRole("button", { name: actionName("start") }),
       );
       await waitFor(() => expect(mockApi.post).toHaveBeenCalled());
       act(() => void navigate("/communities/c2"));
@@ -522,9 +648,7 @@ describe("DashboardPage lifecycle actions", () => {
         });
       await screen.findByText("survival");
       fireEvent.click(
-        within(
-          screen.getByText("survival").closest(".server-card") as HTMLElement,
-        ).getByRole("button", { name: t("dashboard.start") }),
+        screen.getByRole("button", { name: actionName("start") }),
       );
       await screen.findByRole("dialog");
 
@@ -538,16 +662,11 @@ describe("DashboardPage lifecycle actions", () => {
     });
   });
 
-  // The success-styled button: a crashed server's Start reads "Restart", the
-  // label the restart button carries too.
+  // A crashed server's Start reads "Restart".
   const startButton = (observed: string) =>
-    screen
-      .getAllByRole("button", {
-        name: t(
-          observed === "crashed" ? "dashboard.startCrashed" : "dashboard.start",
-        ),
-      })
-      .find((button) => button.className.includes("success"));
+    screen.getByRole("button", {
+      name: actionName(observed === "crashed" ? "startCrashed" : "start"),
+    });
 
   // The API's start guard reads the intent and the assignment, never the
   // observed state: under a stopped intent it accepts a start while no Worker
@@ -566,7 +685,7 @@ describe("DashboardPage lifecycle actions", () => {
 
       await screen.findByText("survival");
       const start = startButton(observed);
-      expect(start).toBeEnabled();
+      expect(start).not.toHaveAttribute("aria-disabled");
       expect(start).not.toHaveAccessibleDescription(
         t("serverDetail.startAwaitsRelease"),
       );
@@ -587,7 +706,7 @@ describe("DashboardPage lifecycle actions", () => {
 
       await screen.findByText("survival");
       const start = startButton(observed);
-      expect(start).toBeDisabled();
+      expect(start).toHaveAttribute("aria-disabled", "true");
       expect(start).toHaveAccessibleDescription(
         t("serverDetail.startAwaitsRelease"),
       );
@@ -611,7 +730,7 @@ describe("DashboardPage lifecycle actions", () => {
 
       await screen.findByText("survival");
       const start = startButton("stopped");
-      expect(start).toBeDisabled();
+      expect(start).toHaveAttribute("aria-disabled", "true");
       expect(start).toHaveAccessibleDescription(
         t(`serverDetail.held.${refusal}`),
       );
@@ -638,7 +757,12 @@ describe("DashboardPage lifecycle actions", () => {
     renderPage();
 
     await screen.findByText("survival");
-    fireEvent.click(screen.getByRole("button", { name: t("dashboard.stop") }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("dashboard.moreActions", { name: "survival" }),
+      }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: actionName("stop") }));
 
     expect(
       await screen.findByText(
@@ -655,7 +779,7 @@ describe("DashboardPage lifecycle actions", () => {
     renderPage();
 
     await screen.findByText("survival");
-    fireEvent.click(screen.getByRole("button", { name: t("dashboard.stop") }));
+    fireEvent.click(screen.getByRole("button", { name: actionName("stop") }));
 
     expect(
       await screen.findByText(
@@ -678,7 +802,7 @@ describe("DashboardPage lifecycle actions", () => {
     renderPage();
 
     await screen.findByText("survival");
-    fireEvent.click(screen.getByRole("button", { name: t("dashboard.stop") }));
+    fireEvent.click(screen.getByRole("button", { name: actionName("stop") }));
 
     expect(
       await screen.findByText(
@@ -702,7 +826,7 @@ describe("DashboardPage lifecycle actions", () => {
     renderPage();
 
     await screen.findByText("survival");
-    fireEvent.click(screen.getByRole("button", { name: t("dashboard.start") }));
+    fireEvent.click(screen.getByRole("button", { name: actionName("start") }));
 
     expect(
       await screen.findByText(
@@ -728,7 +852,7 @@ describe("DashboardPage lifecycle actions", () => {
     renderPage();
 
     await screen.findByText("survival");
-    fireEvent.click(screen.getByRole("button", { name: t("dashboard.start") }));
+    fireEvent.click(screen.getByRole("button", { name: actionName("start") }));
 
     expect(
       await screen.findByText(
@@ -753,7 +877,7 @@ describe("DashboardPage lifecycle actions", () => {
     renderPage();
 
     await screen.findByText("survival");
-    fireEvent.click(screen.getByRole("button", { name: t("dashboard.start") }));
+    fireEvent.click(screen.getByRole("button", { name: actionName("start") }));
 
     expect(
       await screen.findByText(
@@ -776,7 +900,7 @@ describe("DashboardPage lifecycle actions", () => {
     renderPage();
 
     await screen.findByText("survival");
-    fireEvent.click(screen.getByRole("button", { name: t("dashboard.stop") }));
+    fireEvent.click(screen.getByRole("button", { name: actionName("stop") }));
 
     expect(
       await screen.findByText(
@@ -785,57 +909,10 @@ describe("DashboardPage lifecycle actions", () => {
     ).toBeInTheDocument();
   });
 
-  it("labels the Start button as Restart when the server is crashed", async () => {
-    mockApi.get.mockResolvedValue([
-      server({
-        observed_state: "crashed",
-        desired_state: "stopped",
-        assigned_worker_id: null,
-      }),
-    ]);
-    renderPage();
-
-    await screen.findByText("survival");
-    // Both the start and restart buttons carry the "Restart" label, but only
-    // the start button has the `.success` class. Find the success-styled one
-    // to confirm the start action was relabeled.
-    const restartButtons = screen.getAllByRole("button", {
-      name: t("dashboard.startCrashed"),
-    });
-    const startButton = restartButtons.find((btn) =>
-      btn.className.includes("success"),
-    );
-    expect(startButton).toBeDefined();
-  });
-
-  // The API refuses both start and restart for a crash under a running intent
-  // and the reconciler restarts the server on its own, so only Stop stays
-  // enabled.
-  it("enables only Stop for a server crashed under a running intent", async () => {
-    mockApi.get.mockResolvedValue([
-      server({ observed_state: "crashed", desired_state: "running" }),
-    ]);
-    renderPage();
-
-    await screen.findByText("survival");
-    expect(
-      screen.getByRole("button", { name: t("dashboard.stop") }),
-    ).toBeEnabled();
-    // dashboard.restart and dashboard.startCrashed share one label: both the
-    // restart button and the relabelled start button are held.
-    const restartButtons = screen.getAllByRole("button", {
-      name: t("dashboard.restart"),
-    });
-    expect(restartButtons).toHaveLength(2);
-    for (const button of restartButtons) {
-      expect(button).toBeDisabled();
-    }
-  });
-
   // A drained server keeps running under a stopped intent until stopped; the
   // API's stop converges it now while a Worker is still assigned, and 409s once
   // none is.
-  it("enables Stop under a stopped intent exactly while a worker is assigned", async () => {
+  it("offers Stop under a stopped intent exactly while a worker is assigned", async () => {
     mockApi.get.mockResolvedValue([
       server({
         id: "s1",
@@ -853,23 +930,29 @@ describe("DashboardPage lifecycle actions", () => {
     ]);
     renderPage();
 
-    const alpha = (await screen.findByText("alpha")).closest(
-      ".server-card",
-    ) as HTMLElement;
-    const bravo = screen
-      .getByText("bravo")
-      .closest(".server-card") as HTMLElement;
+    await screen.findByText("alpha");
+    // alpha's Stop is in its menu, beside the held Start.
+    fireEvent.click(
+      within(rowOf("alpha")).getByRole("button", {
+        name: t("dashboard.moreActions", { name: "alpha" }),
+      }),
+    );
     expect(
-      within(alpha).getByRole("button", { name: t("dashboard.stop") }),
+      within(rowOf("alpha")).getByRole("menuitem", {
+        name: actionName("stop", "alpha"),
+      }),
     ).toBeEnabled();
+    // bravo offers no Stop, and so no menu.
     expect(
-      within(bravo).getByRole("button", { name: t("dashboard.stop") }),
-    ).toBeDisabled();
+      within(rowOf("bravo"))
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual([t("dashboard.start")]);
   });
 
   // The API restarts only under a running intent and refuses a stopped one (409
   // invalid_transition) even while the process still runs.
-  it("disables Restart under a stopped intent or with no worker, enables it otherwise", async () => {
+  it("offers Restart only under a running intent with a worker assigned", async () => {
     mockApi.get.mockResolvedValue([
       server({
         id: "s1",
@@ -894,21 +977,24 @@ describe("DashboardPage lifecycle actions", () => {
     ]);
     renderPage();
 
-    const card = async (name: string) =>
-      (await screen.findByText(name)).closest(".server-card") as HTMLElement;
+    await screen.findByText("alpha");
+    const restartIn = (name: string) => {
+      const row = rowOf(name);
+      const menu = within(row).queryByRole("button", {
+        name: t("dashboard.moreActions", { name }),
+      });
+      if (menu !== null) {
+        fireEvent.click(menu);
+      }
+      return within(row).queryByRole("menuitem", {
+        name: actionName("restart", name),
+      });
+    };
     // delta: the API also refuses a restart with no Worker assigned.
     for (const name of ["alpha", "bravo", "delta"]) {
-      expect(
-        within(await card(name)).getByRole("button", {
-          name: t("dashboard.restart"),
-        }),
-      ).toBeDisabled();
+      expect(restartIn(name)).toBeNull();
     }
-    expect(
-      within(await card("charlie")).getByRole("button", {
-        name: t("dashboard.restart"),
-      }),
-    ).toBeEnabled();
+    expect(restartIn("charlie")).toBeEnabled();
   });
 
   it("drives only the clicked row through the optimistic lifecycle", async () => {
@@ -935,9 +1021,10 @@ describe("DashboardPage lifecycle actions", () => {
     const bravo = screen
       .getByText("bravo")
       .closest(".server-card") as HTMLElement;
-    fireEvent.click(
-      within(bravo).getByRole("button", { name: t("dashboard.stop") }),
-    );
+    const bravoStop = within(bravo).getByRole("button", {
+      name: actionName("stop", "bravo"),
+    });
+    fireEvent.click(bravoStop);
 
     expect(
       await within(bravo).findByText(t("dashboard.state.stopping")),
@@ -951,13 +1038,11 @@ describe("DashboardPage lifecycle actions", () => {
         .getQueryData<{ id: string; observed_state: string }[]>(serversKey(CID))
         ?.map((s) => s.observed_state),
     ).toEqual(["running", "stopping"]);
-    expect(
-      within(bravo).getByRole("button", { name: t("dashboard.restart") }),
-    ).toBeDisabled();
+    expect(bravoStop).toHaveAttribute("aria-disabled", "true");
     expect(within(alpha).getByText(t("dashboard.state.running"))).toBeVisible();
     expect(
-      within(alpha).getByRole("button", { name: t("dashboard.stop") }),
-    ).toBeEnabled();
+      within(alpha).getByRole("button", { name: actionName("stop", "alpha") }),
+    ).not.toHaveAttribute("aria-disabled");
 
     // bravo crashes mid-flight: stop applies again, but the open request still
     // holds its buttons.
@@ -970,9 +1055,7 @@ describe("DashboardPage lifecycle actions", () => {
         server_id: "s2",
       });
     });
-    expect(
-      within(bravo).getByRole("button", { name: t("dashboard.stop") }),
-    ).toBeDisabled();
+    expect(bravoStop).toHaveAttribute("aria-disabled", "true");
 
     // Hang the settle refetch so the pill below is the cache, not a reload.
     mockApi.get.mockReturnValue(new Promise(() => {}));
@@ -985,9 +1068,287 @@ describe("DashboardPage lifecycle actions", () => {
     ).toBeInTheDocument();
     // The failed stop does not roll the newer crash back to "running".
     expect(within(bravo).getByText(t("dashboard.state.crashed"))).toBeVisible();
-    expect(
-      within(bravo).getByRole("button", { name: t("dashboard.stop") }),
-    ).toBeEnabled();
+    expect(bravoStop).not.toHaveAttribute("aria-disabled");
+  });
+});
+
+// A server's button and its menu (WEBUI_SPEC.md 6.2).
+describe("DashboardPage server actions", () => {
+  afterEach(() => {
+    act(() => setLanguage("en"));
+  });
+
+  // Tab reaches the button, then the menu button. Enter, Space or ArrowDown
+  // opens the menu on its first item, and Escape closes it onto the menu
+  // button. After each action the focus is on a control of the same row: a
+  // Start that turns into Stop is the same element, it stays while its request
+  // is in flight, and when the menu button goes, the row's button takes the
+  // focus.
+  it.each(["cards", "table"] as const)(
+    "runs from the keyboard and keeps the focus in the row, in the %s view",
+    async (view) => {
+      mockApi.get
+        .mockResolvedValueOnce([
+          server({
+            observed_state: "stopped",
+            desired_state: "stopped",
+            assigned_worker_id: null,
+          }),
+        ])
+        .mockResolvedValue([server({ observed_state: "running" })]);
+      // The start lands when the test says so. The restart stays in flight,
+      // so the row stays restarting.
+      let land = () => {};
+      mockApi.post
+        .mockReturnValueOnce(
+          new Promise((resolve) => {
+            land = () => resolve({});
+          }),
+        )
+        .mockReturnValueOnce(new Promise(() => {}));
+      localStorage.setItem("mcsd.dashboard.viewMode", view);
+      const { queryClient } = renderPage();
+
+      const button = await screen.findByRole("button", {
+        name: actionName("start"),
+      });
+      act(() => MockWebSocket.last().open());
+      button.focus();
+      // Enter on a button clicks it, with no click count.
+      fireEvent.click(button, { detail: 0 });
+      await waitFor(() => expect(mockApi.post).toHaveBeenCalledTimes(1));
+      // The new intent arrives before the server is placed, and nothing
+      // applies to a server starting with no Worker.
+      act(() =>
+        MockWebSocket.last().message({
+          stream: "status",
+          ts: "t",
+          payload: { desired_state: "running" },
+          server_id: "s1",
+        }),
+      );
+      expect(
+        queryClient.getQueryData<{ desired_state: string }[]>(
+          serversKey(CID),
+        )?.[0].desired_state,
+      ).toBe("running");
+      // The query cache notifies its observers on the next task.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(button).toHaveFocus();
+      land();
+      await waitFor(() =>
+        expect(button).toHaveAccessibleName(actionName("stop")),
+      );
+      expect(button).toHaveFocus();
+
+      const menu = within(rowOf("survival")).getByRole("button", {
+        name: t("dashboard.moreActions", { name: "survival" }),
+      });
+      expect(
+        button.compareDocumentPosition(menu) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      for (const key of ["Enter", " ", "ArrowDown"]) {
+        menu.focus();
+        fireEvent.keyDown(menu, { key });
+        const restart = screen.getByRole("menuitem", {
+          name: actionName("restart"),
+        });
+        expect(restart).toHaveFocus();
+        fireEvent.keyDown(restart, { key: "Escape" });
+        expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+        expect(menu).toHaveFocus();
+      }
+
+      fireEvent.keyDown(menu, { key: "Enter" });
+      fireEvent.keyDown(
+        screen.getByRole("menuitem", { name: actionName("restart") }),
+        { key: "Enter" },
+      );
+      await waitFor(() =>
+        expect(mockApi.post).toHaveBeenLastCalledWith(
+          `/api/communities/${CID}/servers/s1/restart`,
+        ),
+      );
+      // Restarting, the server offers Stop alone, and the menu button goes.
+      await waitFor(() => expect(menu).not.toBeInTheDocument());
+      expect(button).toHaveFocus();
+    },
+  );
+
+  it.each(["en", "ja"] as const)(
+    "names each control for its action and its server, and gives a held Start its reason (%s)",
+    async (language) => {
+      setLanguage(language);
+      mockApi.get.mockResolvedValue([
+        server({ id: "s1", name: "survival" }),
+        server({
+          id: "s2",
+          name: "creative",
+          observed_state: "stopped",
+          desired_state: "stopped",
+        }),
+      ]);
+      renderPage();
+      await screen.findByText("creative");
+
+      for (const [name, buttonLabel, menuLabel] of [
+        ["survival", "dashboard.stop", "dashboard.restart"],
+        ["creative", "dashboard.start", "dashboard.stop"],
+      ] as const) {
+        const row = rowOf(name);
+        const [button, menu] = within(row).getAllByRole("button");
+        expect(button).toHaveAccessibleName(
+          expect.stringContaining(t(buttonLabel)),
+        );
+        expect(button).toHaveAccessibleName(expect.stringContaining(name));
+        expect(menu).toHaveAccessibleName(t("dashboard.moreActions", { name }));
+        expect(menu).toHaveAccessibleName(expect.stringContaining(name));
+        expect(menu).toHaveAttribute("aria-haspopup", "menu");
+        expect(menu).toHaveAttribute("aria-expanded", "false");
+        fireEvent.click(menu);
+        expect(menu).toHaveAttribute("aria-expanded", "true");
+        const item = within(row).getByRole("menuitem");
+        expect(item).toHaveAccessibleName(
+          expect.stringContaining(t(menuLabel)),
+        );
+        expect(item).toHaveAccessibleName(expect.stringContaining(name));
+        fireEvent.click(menu);
+      }
+      // The held Start's reason is its description, from text in the page and
+      // not only a tooltip.
+      const start = within(rowOf("creative")).getAllByRole("button")[0];
+      const reason = t("serverDetail.startAwaitsRelease");
+      expect(start).toHaveAccessibleDescription(reason);
+      expect(
+        document.getElementById(start.getAttribute("aria-describedby") ?? ""),
+      ).toHaveTextContent(reason);
+    },
+  );
+
+  // The button under the pointer turns from Start into Stop once the start
+  // lands. A second activation that soon after the first sends nothing.
+  it.each([
+    ["a double click", false],
+    ["Enter pressed twice, the second once the start has landed", true],
+  ])("sends one start and no stop for %s on Start", async (_label, landed) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    mockApi.get
+      .mockResolvedValueOnce([
+        server({
+          observed_state: "stopped",
+          desired_state: "stopped",
+          assigned_worker_id: null,
+        }),
+      ])
+      .mockResolvedValue([server({ observed_state: "running" })]);
+    mockApi.post.mockResolvedValue({});
+    renderPage();
+
+    const button = await screen.findByRole("button", {
+      name: new RegExp(`^${t("dashboard.start")}`),
+    });
+    fireEvent.click(button, { detail: landed ? 0 : 1 });
+    if (landed) {
+      await waitFor(() =>
+        expect(button).toHaveTextContent(t("dashboard.stop")),
+      );
+      vi.setSystemTime(Date.now() + 300);
+    }
+    fireEvent.click(button, { detail: landed ? 0 : 2 });
+
+    // The start has landed, and the list has been read again.
+    await waitFor(() =>
+      expect(mockApi.get.mock.calls.length).toBeGreaterThanOrEqual(2),
+    );
+    expect(mockApi.post.mock.calls).toEqual([
+      [`/api/communities/${CID}/servers/s1/start`],
+    ]);
+  });
+
+  // Restart from the menu leaves Stop alone, and the focus moves to it when the
+  // menu button goes: a second Enter there is dropped as on the button itself.
+  it("sends one restart and no stop for Enter pressed again after Restart from the menu", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    mockApi.get
+      .mockResolvedValueOnce([server({ observed_state: "running" })])
+      .mockResolvedValue([server({ observed_state: "restarting" })]);
+    mockApi.post.mockResolvedValue({});
+    renderPage();
+
+    const menu = await screen.findByRole("button", {
+      name: t("dashboard.moreActions", { name: "survival" }),
+    });
+    const button = screen.getByRole("button", { name: actionName("stop") });
+    menu.focus();
+    fireEvent.keyDown(menu, { key: "Enter" });
+    fireEvent.keyDown(
+      screen.getByRole("menuitem", { name: actionName("restart") }),
+      { key: "Enter" },
+    );
+    await waitFor(() => expect(menu).not.toBeInTheDocument());
+    // The restart has landed, and Stop is available again.
+    await waitFor(() => expect(button).not.toHaveAttribute("aria-disabled"));
+    expect(button).toHaveFocus();
+    vi.setSystemTime(Date.now() + 300);
+    fireEvent.click(button, { detail: 0 });
+
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(mockApi.post.mock.calls).toEqual([
+      [`/api/communities/${CID}/servers/s1/restart`],
+    ]);
+  });
+
+  // A menu item's click closes the menu under the pointer, and the rest of a
+  // double or triple click lands on what lay under the item: in the table, the
+  // button of the row below. It is dropped, and the next click gets through.
+  it("sends nothing for the rest of a triple click on a menu item, and lets the next click through", async () => {
+    mockApi.get.mockResolvedValue([
+      server({ id: "s1", name: "survival" }),
+      server({
+        id: "s2",
+        name: "lobby",
+        observed_state: "crashed",
+        desired_state: "stopped",
+        assigned_worker_id: null,
+      }),
+    ]);
+    mockApi.post.mockReturnValue(new Promise(() => {}));
+    localStorage.setItem("mcsd.dashboard.viewMode", "table");
+    renderPage();
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: t("dashboard.moreActions", { name: "survival" }),
+      }),
+      { detail: 1 },
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: actionName("restart") }),
+      { detail: 1 },
+    );
+    const below = screen.getByRole("button", {
+      name: actionName("startCrashed", "lobby"),
+    });
+    fireEvent.click(below, { detail: 2 });
+    fireEvent.dblClick(below, { detail: 2 });
+    fireEvent.click(below, { detail: 3 });
+
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(mockApi.post.mock.calls).toEqual([
+      [`/api/communities/${CID}/servers/s1/restart`],
+    ]);
+    fireEvent.click(below, { detail: 1 });
+    await waitFor(() =>
+      expect(mockApi.post).toHaveBeenLastCalledWith(
+        `/api/communities/${CID}/servers/s2/start`,
+      ),
+    );
   });
 });
 
@@ -1003,7 +1364,8 @@ describe("DashboardPage lifecycle toasts", () => {
   }
 
   function stopIn(row: HTMLElement): HTMLElement {
-    return within(row).getByRole("button", { name: t("dashboard.stop") });
+    const name = within(row).getByRole("link").textContent ?? "";
+    return within(row).getByRole("button", { name: actionName("stop", name) });
   }
 
   it.each(["en", "ja"] as const)(
@@ -1040,6 +1402,10 @@ describe("DashboardPage lifecycle toasts", () => {
   it.each(["en", "ja"] as const)(
     "collapses the same failure on one server, with a count (%s)",
     async (language) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
       setLanguage(language);
       mockApi.get.mockResolvedValue([
         server({ id: "s1", name: "alpha" }),
@@ -1054,7 +1420,11 @@ describe("DashboardPage lifecycle toasts", () => {
       const message = aboutServer("alpha", t("dashboard.actionFailed"));
       fireEvent.click(stopIn(card("alpha")));
       await screen.findByText(message);
-      await waitFor(() => expect(stopIn(card("alpha"))).toBeEnabled());
+      await waitFor(() =>
+        expect(stopIn(card("alpha"))).not.toHaveAttribute("aria-disabled"),
+      );
+      // A second activation that soon after the first is dropped.
+      vi.setSystemTime(Date.now() + 1000);
       fireEvent.click(stopIn(card("alpha")));
 
       const toast = (await screen.findByText(message)).closest(
@@ -1081,7 +1451,7 @@ describe("DashboardPage lifecycle toasts", () => {
 
     await screen.findAllByText("survival");
     for (const button of screen.getAllByRole("button", {
-      name: t("dashboard.stop"),
+      name: actionName("stop"),
     })) {
       fireEvent.click(button);
     }
@@ -1109,7 +1479,9 @@ describe("DashboardPage lifecycle toasts", () => {
     renderPage();
 
     await screen.findByText("alpha");
-    fireEvent.click(screen.getByRole("button", { name: t("dashboard.start") }));
+    fireEvent.click(
+      screen.getByRole("button", { name: actionName("start", "alpha") }),
+    );
     fireEvent.click(
       await screen.findByRole("button", {
         name: t("serverDetail.eulaDialog.accept"),
@@ -1141,7 +1513,9 @@ describe("DashboardPage lifecycle toasts", () => {
     renderPage();
 
     await screen.findByText("alpha");
-    fireEvent.click(screen.getByRole("button", { name: t("dashboard.start") }));
+    fireEvent.click(
+      screen.getByRole("button", { name: actionName("start", "alpha") }),
+    );
     fireEvent.click(
       await screen.findByRole("button", {
         name: t("serverDetail.eulaDialog.accept"),
@@ -1308,16 +1682,11 @@ describe("DashboardPage live status", () => {
     // The query cache notifies its observers asynchronously.
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: t("dashboard.stop") }),
-      ).toBeEnabled(),
+        screen.getByRole("button", { name: actionName("stop") }),
+      ).not.toHaveAttribute("aria-disabled"),
     );
-    const restartButtons = screen.getAllByRole("button", {
-      name: t("dashboard.restart"),
-    });
-    expect(restartButtons).toHaveLength(2);
-    for (const button of restartButtons) {
-      expect(button).toBeDisabled();
-    }
+    // Start and Restart do not apply to a crash under a running intent.
+    expect(within(rowOf("survival")).getAllByRole("button")).toHaveLength(1);
     // Patched in place: no second list fetch.
     expect(mockApi.get).toHaveBeenCalledTimes(1);
   });
@@ -1336,18 +1705,20 @@ describe("DashboardPage live status", () => {
     renderPage();
     await screen.findByText("survival");
 
-    const start = screen.getByRole("button", { name: t("dashboard.start") });
-    expect(start).toBeDisabled();
+    const start = screen.getByRole("button", { name: actionName("start") });
+    expect(start).toHaveAttribute("aria-disabled", "true");
     expect(start).toHaveAccessibleDescription(
       t("serverDetail.startAwaitsRelease"),
     );
-    // The reason belongs to Start alone.
-    for (const name of [t("dashboard.stop"), t("dashboard.restart")]) {
-      expect(screen.getByRole("button", { name })).not.toHaveAttribute("title");
-    }
-    expect(
-      screen.getByRole("button", { name: t("dashboard.stop") }),
-    ).toBeEnabled();
+    // The reason belongs to Start alone: Stop, in the menu, is offered.
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("dashboard.moreActions", { name: "survival" }),
+      }),
+    );
+    const stop = screen.getByRole("menuitem", { name: actionName("stop") });
+    expect(stop).not.toHaveAccessibleDescription();
+    expect(stop).toBeEnabled();
 
     act(() => {
       const socket = MockWebSocket.last();
@@ -1360,17 +1731,12 @@ describe("DashboardPage live status", () => {
       });
     });
 
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: t("dashboard.start") }),
-      ).toBeEnabled(),
+    await waitFor(() => expect(start).not.toHaveAttribute("aria-disabled"));
+    expect(start).not.toHaveAccessibleDescription(
+      t("serverDetail.startAwaitsRelease"),
     );
-    expect(
-      screen.getByRole("button", { name: t("dashboard.start") }),
-    ).not.toHaveAccessibleDescription(t("serverDetail.startAwaitsRelease"));
-    expect(
-      screen.getByRole("button", { name: t("dashboard.stop") }),
-    ).toBeDisabled();
+    // Released, the server offers no Stop, and so no menu.
+    expect(within(rowOf("survival")).getAllByRole("button")).toEqual([start]);
     expect(screen.getByText(t("dashboard.noWorker"))).toBeInTheDocument();
     // Patched in place: no second list fetch.
     expect(mockApi.get).toHaveBeenCalledTimes(1);
@@ -1391,11 +1757,11 @@ describe("DashboardPage live status", () => {
     renderPage();
     await screen.findByText("survival");
 
-    const start = screen.getByRole("button", { name: t("dashboard.start") });
-    expect(start).toBeDisabled();
-    expect(start).toHaveAccessibleDescription(
-      `${t("serverDetail.creationIncomplete.body.lead")}\n${t("serverDetail.creationIncomplete.body.action")}`,
-    );
+    const start = screen.getByRole("button", { name: actionName("start") });
+    expect(start).toHaveAttribute("aria-disabled", "true");
+    const reason = `${t("serverDetail.creationIncomplete.body.lead")}\n${t("serverDetail.creationIncomplete.body.action")}`;
+    expect(start).toHaveAccessibleDescription(reason);
+    expect(start).toHaveAttribute("title", reason);
 
     act(() => {
       const socket = MockWebSocket.last();
@@ -1408,16 +1774,8 @@ describe("DashboardPage live status", () => {
       });
     });
 
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: t("dashboard.start") }),
-      ).toBeEnabled(),
-    );
-    expect(
-      screen.getByRole("button", { name: t("dashboard.start") }),
-    ).not.toHaveAccessibleDescription(
-      `${t("serverDetail.creationIncomplete.body.lead")}\n${t("serverDetail.creationIncomplete.body.action")}`,
-    );
+    await waitFor(() => expect(start).not.toHaveAttribute("aria-disabled"));
+    expect(start).not.toHaveAccessibleDescription(reason);
     // Patched in place: no second list fetch.
     expect(mockApi.get).toHaveBeenCalledTimes(1);
   });
@@ -1551,7 +1909,7 @@ describe("DashboardPage view toggle (#541)", () => {
     fireEvent.click(
       screen.getByRole("button", { name: t("dashboard.view.table") }),
     );
-    fireEvent.click(screen.getByRole("button", { name: t("dashboard.start") }));
+    fireEvent.click(screen.getByRole("button", { name: actionName("start") }));
 
     await waitFor(() =>
       expect(mockApi.post).toHaveBeenCalledWith(

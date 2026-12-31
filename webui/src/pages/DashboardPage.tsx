@@ -1,17 +1,21 @@
 import { useQuery } from "@tanstack/react-query";
 import {
   type ReactNode,
+  type RefObject,
   useCallback,
   useEffect,
+  useId,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { Link, useParams } from "react-router";
 import { ApiError, api } from "../api/client.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
-import { ActionButton } from "../components/ActionControl.tsx";
 import { isComposing } from "../components/isComposing.ts";
+import { MenuButton } from "../components/MenuButton.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { MotdText } from "../components/MotdText.tsx";
 import { CommunityPageTitle, PageTitle } from "../components/PageTitle.tsx";
@@ -794,12 +798,16 @@ function ServerCard({ server, communityId, can, askEula }: ServerRowProps) {
   );
   // The server's MOTD, formatted, under its name.
   const motd = motdOverride(server.config);
+  const nameRef = useRef<HTMLAnchorElement>(null);
 
   return (
     <div className="card server-card">
       <div className="head">
         <span className="name">
-          <Link to={`${dashboardPath(communityId)}/servers/${server.id}`}>
+          <Link
+            ref={nameRef}
+            to={`${dashboardPath(communityId)}/servers/${server.id}`}
+          >
             {server.name}
           </Link>
         </span>
@@ -826,17 +834,14 @@ function ServerCard({ server, communityId, can, askEula }: ServerRowProps) {
         />
       </div>
       <div className="foot">
-        {(["start", "stop", "restart"] as const).map((action) => (
-          <Action
-            key={action}
-            action={action}
-            server={server}
-            state={state}
-            pending={mutation.isPending}
-            can={can}
-            onRun={(action) => mutation.mutate({ action })}
-          />
-        ))}
+        <ServerActions
+          server={server}
+          state={state}
+          pending={mutation.isPending ? mutation.variables.action : null}
+          can={can}
+          onRun={(action) => mutation.mutate({ action })}
+          nameRef={nameRef}
+        />
         <span className="right" title={server.assigned_worker_id ?? undefined}>
           {server.assigned_worker_id !== null
             ? `${t("dashboard.col.worker")}: ${shortId(server.assigned_worker_id)}`
@@ -880,7 +885,7 @@ function ServerTable({
             </SortableHeader>
             <th>{t("dashboard.col.address")}</th>
             <th>{t("dashboard.col.worker")}</th>
-            <th>{t("dashboard.col.actions")}</th>
+            <th className="actions">{t("dashboard.col.actions")}</th>
           </tr>
         </thead>
         <tbody>
@@ -905,11 +910,15 @@ function ServerRow({ server, communityId, can, askEula }: ServerRowProps) {
     communityId,
     askEula,
   );
+  const nameRef = useRef<HTMLAnchorElement>(null);
 
   return (
     <tr>
       <td>
-        <Link to={`${dashboardPath(communityId)}/servers/${server.id}`}>
+        <Link
+          ref={nameRef}
+          to={`${dashboardPath(communityId)}/servers/${server.id}`}
+        >
           {server.name}
         </Link>
       </td>
@@ -940,18 +949,15 @@ function ServerRow({ server, communityId, can, askEula }: ServerRowProps) {
           ? shortId(server.assigned_worker_id)
           : t("dashboard.noWorker")}
       </td>
-      <td className="row-actions">
-        {(["start", "stop", "restart"] as const).map((action) => (
-          <Action
-            key={action}
-            action={action}
-            server={server}
-            state={state}
-            pending={mutation.isPending}
-            can={can}
-            onRun={(action) => mutation.mutate({ action })}
-          />
-        ))}
+      <td>
+        <ServerActions
+          server={server}
+          state={state}
+          pending={mutation.isPending ? mutation.variables.action : null}
+          can={can}
+          onRun={(action) => mutation.mutate({ action })}
+          nameRef={nameRef}
+        />
       </td>
     </tr>
   );
@@ -996,67 +1002,208 @@ function EulaModal({
   );
 }
 
-interface ActionProps {
+// A lifecycle action a server's row offers. `reason` says why the API would
+// refuse it, and the action then shows disabled with that reason. Only Start
+// has one.
+interface Offered {
   action: LifecycleAction;
-  server: ServerResponse;
-  state: ObservedState;
-  pending: boolean;
-  can: Can;
-  onRun: (action: LifecycleAction) => void;
+  reason: string | null;
 }
 
-// One lifecycle button. Rendered only when permitted (controls render from
-// permissions, WEBUI_SPEC.md 7.3); disabled while a request is in flight or the
-// action does not apply to the current state. Start follows the API's start
-// guard, whatever the server reads, and a Start held by the Worker a stop still
-// holds says so, naming the Worker's refusal of the final snapshot when it
-// holds the server for one. So does a Start held by a creation that has not
-// finished.
-function Action({ action, server, state, pending, can, onRun }: ActionProps) {
-  if (!can(`server:${action}`, { serverId: server.id })) {
-    return null;
-  }
+// The lifecycle actions the server page's header shows for this server
+// (WEBUI_SPEC.md 6.4), in the order Start, Stop, Restart, among those the caller
+// may use (controls render from permissions, WEBUI_SPEC.md 7.3). Start follows
+// the API's start guard, whatever the server reads, and a Start held by the
+// Worker a stop still holds says so, naming the Worker's refusal of the final
+// snapshot when it holds the server for one. So does a Start held by a creation
+// that has not finished.
+function offeredActions(
+  server: ServerResponse,
+  state: ObservedState,
+  can: Can,
+): Offered[] {
   const desired = normalizeState(server.desired_state);
   const assigned = server.assigned_worker_id !== null;
-  const refusal =
-    action === "start"
-      ? startRefusal(desired, assigned, server.creation_incomplete)
-      : null;
-  const applies =
-    action === "start"
-      ? refusal === null
-      : actionApplies(action, state, desired, assigned);
-  const disabled = pending || !applies;
-  const snapshotRefusal = finalSnapshotRefusal(server.final_snapshot_refusal);
-  return (
-    <ActionButton
-      type="button"
-      className={`btn sm${action === "start" ? " success" : ""}`}
-      disabled={disabled}
-      title={
-        refusal === "creation_incomplete"
-          ? `${t("serverDetail.creationIncomplete.body.lead")}\n${t("serverDetail.creationIncomplete.body.action")}`
-          : refusal === "transition_conflict"
-            ? t(
-                snapshotRefusal === null
-                  ? "serverDetail.startAwaitsRelease"
-                  : heldNoticeKey(snapshotRefusal),
-              )
-            : undefined
-      }
-      onClick={() => onRun(action)}
-    >
-      {t(
-        action === "start" && state === "crashed"
-          ? "dashboard.startCrashed"
-          : LABEL_KEY[action],
-      )}
-    </ActionButton>
-  );
+  const offered: Offered[] = [];
+  if (can("server:start", { serverId: server.id })) {
+    const refusal = startRefusal(desired, assigned, server.creation_incomplete);
+    const snapshotRefusal = finalSnapshotRefusal(server.final_snapshot_refusal);
+    if (refusal !== "invalid_transition") {
+      offered.push({
+        action: "start",
+        reason:
+          refusal === "creation_incomplete"
+            ? `${t("serverDetail.creationIncomplete.body.lead")}\n${t("serverDetail.creationIncomplete.body.action")}`
+            : refusal === "transition_conflict"
+              ? t(
+                  snapshotRefusal === null
+                    ? "serverDetail.startAwaitsRelease"
+                    : heldNoticeKey(snapshotRefusal),
+                )
+              : null,
+      });
+    }
+  }
+  for (const action of ["stop", "restart"] as const) {
+    if (
+      can(`server:${action}`, { serverId: server.id }) &&
+      actionApplies(action, state, desired, assigned)
+    ) {
+      offered.push({ action, reason: null });
+    }
+  }
+  return offered;
 }
 
-const LABEL_KEY = {
-  start: "dashboard.start",
-  stop: "dashboard.stop",
-  restart: "dashboard.restart",
-} as const;
+// An action's visible label, and its accessible name, which also names the
+// server so that a list of rows can be told apart.
+function actionText(
+  action: LifecycleAction,
+  state: ObservedState,
+  serverName: string,
+): { label: string; name: string } {
+  const key =
+    action === "start" && state === "crashed" ? "startCrashed" : action;
+  return {
+    label: t(`dashboard.${key}`),
+    name: t(`dashboard.${key}Server`, { name: serverName }),
+  };
+}
+
+// Within this long of the row's last action, from its button or its menu, an
+// activation of the button is dropped. A double click or a second Enter can
+// land before the first one's request shows as pending, which would send it
+// twice, or once the start has landed and the button reads Stop. A menu item
+// hands the focus to the button when the menu button goes, so a second Enter
+// there would stop the server just restarted. 500 ms is Windows' default
+// double-click time.
+const REPEAT_MS = 500;
+
+// A server's lifecycle controls (WEBUI_SPEC.md 6.2): the first action it offers
+// as a labelled button, and the rest in a menu. With nothing left for the menu
+// there is no menu button, and with no action at all, nothing. `pending` is the
+// action of the row's request in flight, and `nameRef` the server's name, which
+// takes the focus when the controls that had it go.
+function ServerActions({
+  server,
+  state,
+  pending,
+  can,
+  onRun,
+  nameRef,
+}: {
+  server: ServerResponse;
+  state: ObservedState;
+  pending: LifecycleAction | null;
+  can: Can;
+  onRun: (action: LifecycleAction) => void;
+  nameRef: RefObject<HTMLAnchorElement | null>;
+}) {
+  const offered = offeredActions(server, state, can);
+  // A request in flight can leave nothing that applies, as a start whose new
+  // intent arrives before the server is placed. Its action stays, held, so the
+  // button and its focus stay until the request settles.
+  if (offered.length === 0 && pending !== null) {
+    offered.push({ action: pending, reason: null });
+  }
+  const hasMenu = offered.length > 1;
+  const empty = offered.length === 0;
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLButtonElement>(null);
+  const lastRun = useRef(Number.NEGATIVE_INFINITY);
+  // Which of the controls has the focus: the button, or the menu (its button
+  // or its items).
+  const focusedOn = useRef<"button" | "menu" | null>(null);
+  const reasonId = useId();
+
+  // The browser leaves the focus on the page body when the control that has it
+  // goes. When the menu button goes, as when its Restart puts the server in a
+  // state nothing else applies to, the focus moves to the row's button; when
+  // the button goes too, as for a user who may only stop a server they just
+  // stopped, to the server's name.
+  useLayoutEffect(() => {
+    if (focusedOn.current === "menu" && !hasMenu) {
+      focusedOn.current = null;
+      (buttonRef.current ?? nameRef.current)?.focus();
+    } else if (focusedOn.current === "button" && empty) {
+      focusedOn.current = null;
+      nameRef.current?.focus();
+    }
+  }, [hasMenu, empty, nameRef]);
+
+  if (empty) {
+    return null;
+  }
+  const [first, ...rest] = offered;
+  const text = actionText(first.action, state, server.name);
+  const unavailable = pending !== null || first.reason !== null;
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: the focus here is only tracked, to move it when the control that has it goes; the buttons are the controls.
+    <div
+      className="server-actions"
+      onFocus={(event) => {
+        focusedOn.current = buttonRef.current?.contains(event.target)
+          ? "button"
+          : "menu";
+      }}
+      onBlur={(event) => {
+        // A window that loses the focus leaves the control the active element.
+        if (
+          !event.currentTarget.contains(event.relatedTarget) &&
+          document.activeElement !== event.target
+        ) {
+          focusedOn.current = null;
+        }
+      }}
+    >
+      {/* One element whatever its action, so a Start that turns into Stop keeps
+          the focus. Never natively disabled: a disabled one still takes the
+          focus, which gives a keyboard its reason and gives the focus somewhere
+          to go when the menu button goes. */}
+      <button
+        ref={buttonRef}
+        type="button"
+        className={`btn sm${first.action === "start" ? " success" : ""}`}
+        aria-disabled={unavailable || undefined}
+        aria-label={text.name}
+        aria-describedby={first.reason === null ? undefined : reasonId}
+        title={first.reason ?? undefined}
+        onClick={() => {
+          const now = Date.now();
+          if (unavailable || now - lastRun.current < REPEAT_MS) {
+            return;
+          }
+          lastRun.current = now;
+          onRun(first.action);
+        }}
+      >
+        {text.label}
+      </button>
+      {first.reason !== null && (
+        <span id={reasonId} className="visually-hidden">
+          {first.reason}
+        </span>
+      )}
+      {hasMenu && (
+        <MenuButton
+          triggerRef={menuRef}
+          label="⋯"
+          ariaLabel={t("dashboard.moreActions", { name: server.name })}
+          className="btn sm"
+          disabled={pending !== null}
+          items={rest.map(({ action }) => {
+            const item = actionText(action, state, server.name);
+            return {
+              label: item.label,
+              ariaLabel: item.name,
+              onSelect: () => {
+                lastRun.current = Date.now();
+                onRun(action);
+              },
+            };
+          })}
+        />
+      )}
+    </div>
+  );
+}

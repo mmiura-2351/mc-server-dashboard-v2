@@ -2544,9 +2544,13 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     renderTab(CAN_COUNT, server({ backup_retention: null }));
 
     await openBackupCreate();
+    // Keep-last N prunes, so the Backups tab's Damaged and unknown-size line
+    // shows under its hint; keep all prunes nothing and shows neither.
+    const line = t("backups.retention.damagedAndUnknownHint");
     expect(
       screen.getByText(t("schedules.dialog.retentionKeepLastHint")),
     ).toBeInTheDocument();
+    expect(screen.getByText(line)).toBeInTheDocument();
     expect(
       screen.queryByText(t("schedules.dialog.retentionKeepAllHint")),
     ).not.toBeInTheDocument();
@@ -2560,5 +2564,6 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     expect(
       screen.queryByText(t("schedules.dialog.retentionKeepLastHint")),
     ).not.toBeInTheDocument();
+    expect(screen.queryByText(line)).not.toBeInTheDocument();
   });
 });

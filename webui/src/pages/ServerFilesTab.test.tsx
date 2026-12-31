@@ -2833,7 +2833,7 @@ describe("ServerFilesTab history + rollback", () => {
     expect(screen.queryByText(VID1)).not.toBeInTheDocument();
     expect(screen.queryByText(VID2)).not.toBeInTheDocument();
 
-    expect(screen.getByText(t("files.history.hint"))).toBeInTheDocument();
+    expect(screen.getByText(t("files.history.hintRows"))).toBeInTheDocument();
     await waitFor(() =>
       expect(mockApi.get).toHaveBeenCalledWith(
         `${FILES_BASE}/history?path=a%20b.txt`,
@@ -2880,8 +2880,12 @@ describe("ServerFilesTab history + rollback", () => {
     const drawer = await screen.findByRole("dialog", {
       name: t("files.history.title"),
     });
-    const [changed, unrecorded] =
-      await within(drawer).findAllByRole("listitem");
+    // The rows, not the hint's list items: each row offers Show changes.
+    const [changed, unrecorded] = (
+      await within(drawer).findAllByRole("button", {
+        name: t("files.history.showChanges"),
+      })
+    ).map((button) => button.closest("li") as HTMLElement);
     expect(within(changed).getByText("alice")).toBeInTheDocument();
     expect(
       within(changed).getByText(t("communitySettings.audit.op.file:write")),
@@ -3499,7 +3503,7 @@ describe("ServerFilesTab history + rollback", () => {
     expect(
       screen.queryByRole("button", { name: t("files.rollback.confirm") }),
     ).not.toBeInTheDocument();
-    expect(screen.getByText(t("files.history.hint"))).toBeInTheDocument();
+    expect(screen.getByText(t("files.history.hintRows"))).toBeInTheDocument();
   });
 
   it("hides the History button without file:history", async () => {
@@ -3694,12 +3698,10 @@ describe("ServerFilesTab history diff view (#4989)", () => {
     const drawer = await screen.findByRole("dialog", {
       name: t("files.history.title"),
     });
-    const rows = await within(drawer).findAllByRole("listitem");
-    fireEvent.click(
-      within(rows[row]).getByRole("button", {
-        name: t("files.history.showChanges"),
-      }),
-    );
+    const showChanges = await within(drawer).findAllByRole("button", {
+      name: t("files.history.showChanges"),
+    });
+    fireEvent.click(showChanges[row]);
     const dialogs = await screen.findAllByRole("dialog");
     return dialogs[dialogs.length - 1];
   }
@@ -3730,9 +3732,9 @@ describe("ServerFilesTab history diff view (#4989)", () => {
       name: t("files.history.title"),
     });
     fireEvent.click(
-      within(within(drawer).getAllByRole("listitem")[0]).getByRole("button", {
+      within(drawer).getAllByRole("button", {
         name: t("files.history.showChanges"),
-      }),
+      })[0],
     );
     const newest = await screen.findByRole("dialog", {
       name: t("files.history.diff.titleToCurrent", {

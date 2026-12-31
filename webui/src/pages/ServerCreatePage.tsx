@@ -26,6 +26,7 @@ import { classifyQueryResult } from "../queryState.ts";
 import { MemoryLimitField, useMemoryLimit } from "./CreateMemoryLimitField.tsx";
 import { ModpackForm } from "./ServerCreateModpack.tsx";
 import {
+  type ImportSource,
   incompleteServerId,
   serverCreateErrorPresentation,
   serverImportErrorPresentation,
@@ -909,10 +910,31 @@ function PortFeedback({ id, state }: { id: string; state: PortState }) {
   );
 }
 
-// Where an imported archive comes from: an export of this system names its own
-// type and version, and an archive from elsewhere is given them, or has them
-// detected from it.
-type ImportSource = "export" | "elsewhere";
+// What the Import ZIP tab says of each source: a lead under the source choice,
+// at most three facts listed under it, and the hint under the file picker. The
+// rest sits under the field it concerns (WEBUI_SPEC.md 6.3).
+const IMPORT_TEXT: Record<
+  ImportSource,
+  { lead: TranslationKey; facts: TranslationKey[]; fileHint: TranslationKey }
+> = {
+  export: {
+    lead: "serverCreate.import.lead",
+    facts: [
+      "serverCreate.import.schedulesOff",
+      "serverCreate.import.settingDefault",
+    ],
+    fileHint: "serverCreate.import.fileHint",
+  },
+  elsewhere: {
+    lead: "serverCreate.import.leadElsewhere",
+    facts: [
+      "serverCreate.import.worldFolder",
+      "serverCreate.import.filesCarryOver",
+      "serverCreate.import.pluginsListed",
+    ],
+    fileHint: "serverCreate.import.fileHintElsewhere",
+  },
+};
 
 function ImportForm({ communityId }: { communityId: string }) {
   const { openServer, openCreated, fieldError } = useCreateOutcome(communityId);
@@ -975,6 +997,7 @@ function ImportForm({ communityId }: { communityId: string }) {
         showToast,
         fieldError(setNameError),
         archiveBody.sent,
+        source,
       );
       const created = incompleteServerId(err);
       if (created !== undefined) {
@@ -1009,16 +1032,22 @@ function ImportForm({ communityId }: { communityId: string }) {
           {t("serverCreate.import.sourceElsewhere")}
         </label>
       </fieldset>
-      <p className="hint">
-        {source === "export"
-          ? t("serverCreate.import.hint")
-          : t("serverCreate.import.hintElsewhere")}
-      </p>
+      <p>{t(IMPORT_TEXT[source].lead)}</p>
+      <ul>
+        {IMPORT_TEXT[source].facts.map((fact) => (
+          <li key={fact}>{t(fact)}</li>
+        ))}
+      </ul>
       {source === "elsewhere" && (
-        <TypeVersionPicker
-          choice={choice}
-          versionSelectId="import-version-select"
-        />
+        <>
+          <TypeVersionPicker
+            choice={choice}
+            versionSelectId="import-version-select"
+          />
+          <div className="field">
+            <div className="hint">{t("serverCreate.import.detectHint")}</div>
+          </div>
+        </>
       )}
       <div className="field">
         <label htmlFor="import-name">{t("serverCreate.nameLabel")}</label>
@@ -1037,11 +1066,13 @@ function ImportForm({ communityId }: { communityId: string }) {
           <FieldError id="import-name-error" as="div" className="error">
             {t("serverCreate.nameTooLong", { max: MAX_NAME_LENGTH })}
           </FieldError>
+        ) : nameError !== undefined ? (
+          <FieldError id="import-name-error" as="div" className="error">
+            {nameError}
+          </FieldError>
         ) : (
-          nameError !== undefined && (
-            <FieldError id="import-name-error" as="div" className="error">
-              {nameError}
-            </FieldError>
+          source === "export" && (
+            <div className="hint">{t("serverCreate.import.nameHint")}</div>
           )
         )}
       </div>
@@ -1055,6 +1086,7 @@ function ImportForm({ communityId }: { communityId: string }) {
           file={file}
           onSelect={setFile}
         />
+        <div className="hint">{t(IMPORT_TEXT[source].fileHint)}</div>
       </div>
       <UploadProgressList />
       <div className="wizard-foot">
@@ -1107,6 +1139,7 @@ function handleImportError(
   showToast: (m: string, k: "error") => void,
   setNameError: (m: string) => void,
   bodySent: boolean,
+  source: ImportSource,
 ): void {
   if (surfaceFieldValidationError(err, setNameError)) {
     return;
@@ -1117,6 +1150,7 @@ function handleImportError(
     problem?.reason,
     problem?.body,
     bodySent,
+    source,
   );
   if (target === "name") {
     setNameError(t(key));

@@ -34,6 +34,11 @@ export interface ImportErrorPresentation {
   key: TranslationKey;
 }
 
+// Where an imported archive comes from: an export of this system names its own
+// type and version, and an archive from elsewhere is given them, or has them
+// detected from it.
+export type ImportSource = "export" | "elsewhere";
+
 export interface ModpackErrorPresentation {
   target: "name" | "toast";
   key: TranslationKey;
@@ -220,13 +225,16 @@ export function serverCreateErrorPresentation(
 /**
  * Select where and how the Import ZIP tab shows a failed import. `status` is
  * undefined when the request got no HTTP answer at all; `body` is the problem
- * body; `bodySent` is false for an upload no progress event reported as whole.
+ * body; `bodySent` is false for an upload no progress event reported as whole;
+ * `source` is what the archive was sent as, whose caps an archive over them is
+ * told.
  */
 export function serverImportErrorPresentation(
   status: number | undefined,
   reason: string | undefined,
   body: unknown = undefined,
   bodySent = true,
+  source: ImportSource = "export",
 ): ImportErrorPresentation {
   // A 413 for a lapsed session the client's one refresh could not mend, not an
   // archive over the cap.
@@ -245,7 +253,13 @@ export function serverImportErrorPresentation(
     return { target: "toast", key: "common.uploadRefusedByProxy" };
   }
   if (status === 413) {
-    return { target: "toast", key: "serverCreate.import.tooLarge" };
+    return {
+      target: "toast",
+      key:
+        source === "export"
+          ? "serverCreate.import.tooLarge"
+          : "serverCreate.import.tooLargeElsewhere",
+    };
   }
   if (seedFailedOnDeletedServer(reason, body)) {
     return {

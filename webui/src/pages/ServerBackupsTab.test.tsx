@@ -1577,22 +1577,25 @@ describe("ServerBackupsTab retention editor (#1843)", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("names Damaged backups in the hint only for a pruning mode", async () => {
-    // Keep-all prunes nothing, so its hint must not say when Damaged backups
-    // are kept; keep-last-N and tiered both do.
+  it("shows the Damaged and unknown-size line under the hint only for a pruning mode", async () => {
+    // Keep-all prunes nothing, so it must not say when Damaged backups are
+    // kept; keep-last-N and tiered both show the line the schedule dialog
+    // shows too.
     routeGet();
     await openBackups();
 
     const mode = await modeSelect();
-    const hint = () =>
-      document.querySelector(".backups-retention-hint")?.textContent ?? "";
-    const damaged = t("backups.health.quarantined");
-    expect(hint()).not.toBe("");
-    expect(hint()).not.toContain(damaged);
+    const line = t("backups.retention.damagedAndUnknownHint");
+    expect(screen.getByText(t("backups.retention.hint"))).toBeInTheDocument();
+    expect(screen.queryByText(line)).not.toBeInTheDocument();
     fireEvent.change(mode, { target: { value: "keepLast" } });
-    expect(hint()).toContain(damaged);
+    expect(screen.getByText(t("backups.retention.hint"))).toBeInTheDocument();
+    expect(screen.getByText(line)).toBeInTheDocument();
     fireEvent.change(mode, { target: { value: "tiered" } });
-    expect(hint()).toContain(damaged);
+    expect(
+      screen.getByText(t("backups.retention.tieredHint")),
+    ).toBeInTheDocument();
+    expect(screen.getByText(line)).toBeInTheDocument();
   });
 
   it("sets a keep-last policy via PUT", async () => {

@@ -912,11 +912,14 @@ function RetentionEditor({
         {t(
           mode === "tiered"
             ? "backups.retention.tieredHint"
-            : mode === "keepLast"
-              ? "backups.retention.keepLastHint"
-              : "backups.retention.hint",
+            : "backups.retention.hint",
         )}
       </p>
+      {mode !== "none" && (
+        <p className="sub backups-retention-hint hint-secondary">
+          {t("backups.retention.damagedAndUnknownHint")}
+        </p>
+      )}
       {error !== null && (
         <FieldError
           id={errorId}
