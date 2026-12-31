@@ -10,6 +10,7 @@ import {
 import { ActionButton } from "./ActionControl.tsx";
 import { isComposing } from "./isComposing.ts";
 import { topmostDialog } from "./Modal.tsx";
+import { clampPopoverOffset, VIEWPORT_MARGIN } from "./Popover.tsx";
 
 export interface MenuButtonItem {
   /** Visible text. Type-ahead matches its first letter. */
@@ -27,7 +28,8 @@ export interface MenuButtonItem {
 // (only the active item is tabbable), arrow keys / Home / End move focus,
 // type-ahead jumps to the next item by first letter, Enter/Space activates, and
 // Escape closes and returns focus to the trigger. Activating an item closes the
-// menu and returns focus to the trigger before the item runs.
+// menu and returns focus to the trigger before the item runs. The menu opens
+// under the trigger, shifted sideways to stay inside the window.
 export function MenuButton({
   triggerRef,
   label,
@@ -46,7 +48,9 @@ export function MenuButton({
   const [open, setOpen] = useState(false);
   // Index of the focused menu item while open; drives the roving tabindex.
   const [active, setActive] = useState(0);
+  const [offset, setOffset] = useState(0);
   const ref = useRef<HTMLSpanElement>(null);
+  const panelRef = useRef<HTMLSpanElement>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   const close = () => {
@@ -57,6 +61,33 @@ export function MenuButton({
     close();
     item.onSelect();
   };
+
+  // Once the menu is laid out, shift it so it does not overflow the window at
+  // either edge, as the Popover does: measured before paint, and again on a
+  // resize while open.
+  useLayoutEffect(() => {
+    if (!open) {
+      return;
+    }
+    const reposition = () => {
+      const wrapper = ref.current;
+      const panel = panelRef.current;
+      if (!wrapper || !panel) {
+        return;
+      }
+      setOffset(
+        clampPopoverOffset(
+          wrapper.getBoundingClientRect().left,
+          panel.offsetWidth,
+          window.innerWidth,
+          VIEWPORT_MARGIN,
+        ),
+      );
+    };
+    reposition();
+    window.addEventListener("resize", reposition);
+    return () => window.removeEventListener("resize", reposition);
+  }, [open]);
 
   // Move focus to the menu item once open/active settles, so opening with a key
   // lands focus on the right entry and arrow keys keep DOM focus in step.
@@ -198,7 +229,12 @@ export function MenuButton({
         {label}
       </ActionButton>
       {open && (
-        <span className="menu-panel" role="menu">
+        <span
+          ref={panelRef}
+          className="menu-panel"
+          role="menu"
+          style={{ left: offset }}
+        >
           {items.map((item, i) => (
             <button
               key={item.label}

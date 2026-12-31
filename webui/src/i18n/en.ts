@@ -253,6 +253,15 @@ export const en = {
   "dashboard.startCrashed": "Restart",
   "dashboard.stop": "Stop",
   "dashboard.restart": "Restart",
+
+  // A server's lifecycle controls on the dashboard, each named for its server
+  // so that a list of them can be told apart (WEBUI_SPEC.md 6.2).
+  "dashboard.startServer": "Start {name}",
+  "dashboard.startCrashedServer": "Restart {name}",
+  "dashboard.stopServer": "Stop {name}",
+  "dashboard.restartServer": "Restart {name}",
+  "dashboard.moreActions": "More actions for {name}",
+
   "dashboard.view.label": "Server list view",
   "dashboard.view.cards": "Cards",
   "dashboard.view.table": "Table",
