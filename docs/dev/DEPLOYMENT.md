@@ -4533,9 +4533,13 @@ mv /etc/mcsd/relay/signaling-cert.pem.new /etc/mcsd/relay/signaling-cert.pem
 A connection between the two renames finds a pair that does not match: the
 relay keeps the certificate it has and logs `cannot load the changed signaling
 certificate; keeping the last one`, then loads the new pair at the next
-connection after the second rename. The same error with no
-`bedrock signaling certificate loaded` after it means the renewed files do not
-load, and the old certificate stays in use until it expires. The expiry in
+connection after the second rename. While the files do not load, the relay
+tries them again at each new connection and logs the error only once per
+change of the files, so a fix that changes no modification time, such as a
+`chmod` or `chown` of the key, is picked up at the next connection without a
+restart. The error with no `bedrock signaling certificate loaded` after it
+means the renewed files still do not load, and the old certificate stays in
+use until it expires. The expiry in
 the last `bedrock signaling certificate loaded` line shows which certificate
 the relay serves.
 

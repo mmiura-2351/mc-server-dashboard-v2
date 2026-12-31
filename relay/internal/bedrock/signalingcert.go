@@ -13,8 +13,10 @@ import (
 // file and a key file. A handshake loads the files again once the modification
 // time of either one has changed, so a renewal copied in is served without a
 // restart. Files that do not load leave the last good certificate in use, and
-// are tried again at their next change. One SignalingCert serves every tunnel.
-// Safe for concurrent use.
+// are tried again at each handshake until they load, so a fix that changes no
+// modification time, such as a chmod, is picked up too; the error is logged
+// once per change of the files. One SignalingCert serves every tunnel. Safe
+// for concurrent use.
 type SignalingCert struct {
 	certFile, keyFile string
 	logger            *slog.Logger
@@ -25,6 +27,8 @@ type SignalingCert struct {
 	// tried, loaded or not; the zero time for a file that could not be
 	// read.
 	certMod, keyMod time.Time
+	// failed is whether the files last tried did not load.
+	failed bool
 }
 
 // LoadSignalingCert loads the certificate and key at once. A file that is
@@ -53,16 +57,21 @@ func (c *SignalingCert) getCertificate(*tls.ClientHelloInfo) (*tls.Certificate, 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	certMod, keyMod := c.modTimes()
-	if certMod.Equal(c.certMod) && keyMod.Equal(c.keyMod) {
+	changed := !certMod.Equal(c.certMod) || !keyMod.Equal(c.keyMod)
+	if !changed && !c.failed {
 		return c.cert, nil
 	}
 	c.certMod, c.keyMod = certMod, keyMod
 	cert, err := tls.LoadX509KeyPair(c.certFile, c.keyFile)
 	if err != nil {
-		c.logger.Error("bedrock: cannot load the changed signaling certificate; keeping the last one",
-			"cert_file", c.certFile, "error", err)
+		if changed {
+			c.logger.Error("bedrock: cannot load the changed signaling certificate; keeping the last one",
+				"cert_file", c.certFile, "error", err)
+		}
+		c.failed = true
 		return c.cert, nil
 	}
+	c.failed = false
 	c.cert = &cert
 	c.logLoaded()
 	return c.cert, nil

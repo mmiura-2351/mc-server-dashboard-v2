@@ -302,7 +302,9 @@ QUIC connection:
   and with every tunnel left bound. Files that do not load, such as a pair
   caught between the renaming of the two files, leave the last good
   certificate in use and log `cannot load the changed signaling certificate;
-  keeping the last one`; they are tried again at their next change. Geyser
+  keeping the last one`, once per change of the files. They are tried again
+  at each handshake until they load, so a fix that changes no modification
+  time, such as a `chmod`, is picked up too. Geyser
   needs no setting for it: it keeps signing its join answers (`BEDROCK.md`
   Section 4).
 - **One stream per request.** For each request it passes on, the relay opens
