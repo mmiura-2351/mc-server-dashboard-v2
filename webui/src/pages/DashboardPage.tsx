@@ -1060,11 +1060,13 @@ function actionText(
   };
 }
 
-// Within this long of the button's last action, a second activation is
-// dropped. A double click or a second Enter can land before the first one's
-// request shows as pending, which would send it twice, or once the start has
-// landed and the button reads Stop. 500 ms is Windows' default double-click
-// time.
+// Within this long of the row's last action, from its button or its menu, an
+// activation of the button is dropped. A double click or a second Enter can
+// land before the first one's request shows as pending, which would send it
+// twice, or once the start has landed and the button reads Stop. A menu item
+// hands the focus to the button when the menu button goes, so a second Enter
+// there would stop the server just restarted. 500 ms is Windows' default
+// double-click time.
 const REPEAT_MS = 500;
 
 // A server's lifecycle controls (WEBUI_SPEC.md 6.2): the first action it offers
@@ -1184,7 +1186,10 @@ function ServerActions({
             return {
               label: item.label,
               ariaLabel: item.name,
-              onSelect: () => onRun(action),
+              onSelect: () => {
+                lastRun.current = Date.now();
+                onRun(action);
+              },
             };
           })}
         />

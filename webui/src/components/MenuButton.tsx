@@ -12,6 +12,26 @@ import { isComposing } from "./isComposing.ts";
 import { topmostDialog } from "./Modal.tsx";
 import { clampPopoverOffset, VIEWPORT_MARGIN } from "./Popover.tsx";
 
+// An item's click closes the menu under the pointer, so the rest of a double
+// click on the item, its second click and its dblclick, would land on whatever
+// lay under it, as the button of the row below. Both carry a click count of 2
+// or more: they are dropped before any handler sees them, up to the dblclick or
+// a click that starts a new count.
+function dropRestOfDoubleClick() {
+  const drop = (event: MouseEvent) => {
+    if (event.detail >= 2) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    if (event.detail < 2 || event.type === "dblclick") {
+      document.removeEventListener("click", drop, true);
+      document.removeEventListener("dblclick", drop, true);
+    }
+  };
+  document.addEventListener("click", drop, true);
+  document.addEventListener("dblclick", drop, true);
+}
+
 export interface MenuButtonItem {
   /** Visible text. Type-ahead matches its first letter. */
   label: string;
@@ -247,7 +267,14 @@ export function MenuButton({
               className={item.className ? `btn sm ${item.className}` : "btn sm"}
               aria-label={item.ariaLabel}
               disabled={disabled}
-              onClick={() => activate(item)}
+              onClick={(event) => {
+                // A click from the pointer counts its clicks; the keyboard's,
+                // zero.
+                if (event.detail > 0) {
+                  dropRestOfDoubleClick();
+                }
+                activate(item);
+              }}
               onKeyDown={(event) => onItemKeyDown(event, i)}
             >
               {item.label}

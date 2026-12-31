@@ -1267,6 +1267,82 @@ describe("DashboardPage server actions", () => {
       [`/api/communities/${CID}/servers/s1/start`],
     ]);
   });
+
+  // Restart from the menu leaves Stop alone, and the focus moves to it when the
+  // menu button goes: a second Enter there is dropped as on the button itself.
+  it("sends one restart and no stop for Enter pressed again after Restart from the menu", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    mockApi.get
+      .mockResolvedValueOnce([server({ observed_state: "running" })])
+      .mockResolvedValue([server({ observed_state: "restarting" })]);
+    mockApi.post.mockResolvedValue({});
+    renderPage();
+
+    const menu = await screen.findByRole("button", {
+      name: t("dashboard.moreActions", { name: "survival" }),
+    });
+    const button = screen.getByRole("button", { name: actionName("stop") });
+    menu.focus();
+    fireEvent.keyDown(menu, { key: "Enter" });
+    fireEvent.keyDown(
+      screen.getByRole("menuitem", { name: actionName("restart") }),
+      { key: "Enter" },
+    );
+    await waitFor(() => expect(menu).not.toBeInTheDocument());
+    // The restart has landed, and Stop is available again.
+    await waitFor(() => expect(button).not.toHaveAttribute("aria-disabled"));
+    expect(button).toHaveFocus();
+    vi.setSystemTime(Date.now() + 300);
+    fireEvent.click(button, { detail: 0 });
+
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(mockApi.post.mock.calls).toEqual([
+      [`/api/communities/${CID}/servers/s1/restart`],
+    ]);
+  });
+
+  // A menu item's click closes the menu under the pointer, and the rest of a
+  // double click lands on what lay under the item: in the table, the button of
+  // the row below. It is dropped.
+  it("sends nothing for the rest of a double click on a menu item", async () => {
+    mockApi.get.mockResolvedValue([
+      server({ id: "s1", name: "survival" }),
+      server({
+        id: "s2",
+        name: "lobby",
+        observed_state: "crashed",
+        desired_state: "stopped",
+        assigned_worker_id: null,
+      }),
+    ]);
+    mockApi.post.mockReturnValue(new Promise(() => {}));
+    localStorage.setItem("mcsd.dashboard.viewMode", "table");
+    renderPage();
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: t("dashboard.moreActions", { name: "survival" }),
+      }),
+      { detail: 1 },
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: actionName("restart") }),
+      { detail: 1 },
+    );
+    const below = screen.getByRole("button", {
+      name: actionName("startCrashed", "lobby"),
+    });
+    fireEvent.click(below, { detail: 2 });
+    fireEvent.dblClick(below, { detail: 2 });
+
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(mockApi.post.mock.calls).toEqual([
+      [`/api/communities/${CID}/servers/s1/restart`],
+    ]);
+  });
 });
 
 // Several rows can fail at once, so a lifecycle toast names its server, and the
