@@ -681,7 +681,7 @@ export const en = {
   "serverDetail.snapshotFailed.sessionEnded.body.offlineWait":
     "If the host is taken offline, the server is released without the save once the host has been away for the reconcile wait (about 11 minutes by default).",
   "serverDetail.snapshotFailed.sessionEnded.body.offlineStop":
-    "With the host offline, stopping the server again also releases it without the save, once the dashboard has finished storing what the host already sent.",
+    "With the host offline, stopping the server again releases it without the save instead, once the dashboard has finished storing what the host already sent.",
   "serverDetail.snapshotFailed.sessionEnded.body.clears":
     "This notice clears once a save succeeds or the server is released.",
   // The data plane refused the server's last snapshot because the host's world

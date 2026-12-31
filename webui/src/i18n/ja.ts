@@ -495,7 +495,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.snapshotFailed.sessionEnded.body.offlineWait":
     "ホストをオフラインにした場合は、ホストが戻らないまま再調整の待ち時間（既定で約11分）が過ぎると、スナップショットなしで切り離されます。",
   "serverDetail.snapshotFailed.sessionEnded.body.offlineStop":
-    "ホストがオフラインの間は、ホストから受け取り済みのデータの保存が終わった後にもう一度停止しても、スナップショットなしで切り離されます。",
+    "ホストがオフラインの間は、もう一度停止すると、ホストから受け取り済みのデータの保存が終わった後、再試行ではなくスナップショットなしで切り離されます。",
   "serverDetail.snapshotFailed.sessionEnded.body.clears":
     "この表示は、スナップショットが成功するか、サーバーが切り離されると消えます。",
   "serverDetail.workingSet.incomplete.title":
