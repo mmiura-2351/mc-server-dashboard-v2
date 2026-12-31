@@ -1382,8 +1382,12 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.import.tooLargeElsewhere":
     "上限を超えているため、サーバーは作成されていません。上限: ファイル合計 8 GiB、フォルダー込みで 10,000 エントリ、server.properties 4 MiB（ポートと RCON の設定込み）、mods/ と plugins/ の各JAR 512 MiB。",
   "serverCreate.modpack.heading": "Modrinth のモッドパックから作成",
-  "serverCreate.modpack.hint":
-    "サーバーには、パックの Minecraft バージョン、ローダー（Fabric または Forge）、Mod、その他のファイルが使われます。パックまたは Modrinth がクライアント専用としている Mod は、記録されますが配置されません。サーバーが実行するローダーのビルドはこのダッシュボードが決めるもので、パックが指定するビルドと異なる場合があります。",
+  "serverCreate.modpack.lead":
+    "サーバーには、パックの Minecraft バージョン、ローダー（Fabric または Forge）、Mod、その他のファイルが使われます。",
+  "serverCreate.modpack.clientOnly":
+    "クライアント専用の Mod は記録だけで、サーバーには入りません。",
+  "serverCreate.modpack.loaderBuild":
+    "ローダーのビルドは、パックの指定と異なる場合があります。",
   "serverCreate.modpack.source": "取得元",
   "serverCreate.modpack.sourceSearch": "Modrinth で検索",
   "serverCreate.modpack.sourceUpload": ".mrpack ファイルをアップロード",
@@ -1403,7 +1407,7 @@ export const ja: Record<TranslationKey, string> = {
     "モッドパックからの作成では、パックのファイルをすべてダウンロードするため、大きなパックでは数分かかることがあります。完了するとサーバー一覧に表示されます。",
   "serverCreate.created": "サーバー「{name}」を作成しました。",
   "serverCreate.modpack.created":
-    "サーバーを作成しました。Mod は {mods} 個で、そのうち {clientOnly} 個はクライアント専用のため配置されていません。パックが指定するローダーは {loader} {loaderVersion} ですが、サーバーはこのダッシュボードが決めるビルドを実行します。",
+    "サーバーを作成しました。Mod {mods} 個のうち {clientOnly} 個はクライアント専用のため入っていません。パックが指定するローダーは {loader} {loaderVersion} です。",
   "serverCreate.modpack.error.noAnswer":
     "応答がなかったため、サーバーはまだ作成中の可能性があります。大きなモッドパックでは数分かかることがあり、完了するとサーバー一覧に表示されます。もう一度試す前に一覧を確認してください。",
   "serverCreate.modpack.error.uploadTooLarge":
@@ -1411,7 +1415,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.modpack.error.uploadFailed":
     "アップロードが完了する前に止まりました。もう一度試す前にサーバー一覧を確認してください。Modrinth にある大きなパックは、代わりに検索から選んでください。その場合はダッシュボードが自らダウンロードします。",
   "serverCreate.modpack.error.file_too_large":
-    "そのモッドパックは大きすぎます。.mrpack は 512 MiB 以下、エントリ数 10,000 以下、展開後 1 GiB 以下で、overrides 内の jar は 512 MiB 以下、server.properties は新しいサーバーのポートと RCON の設定を書き込んでも 4 MiB 以下である必要があります。サーバーは作成されていません。",
+    "上限を超えているため、サーバーは作成されていません。上限: .mrpack 512 MiB・10,000 エントリ・展開後 1 GiB、overrides 内の各 jar 512 MiB、server.properties 4 MiB（ポートと RCON の設定の書き込み後）。",
   "serverCreate.modpack.error.modpack_too_large":
     "そのモッドパックはインストールする内容が多すぎます。インデックスは 2 MiB 以下、ファイル数は 2,000 以下、ダウンロード量は 2 GiB 以下である必要があります。サーバーは作成されていません。",
   "serverCreate.modpack.error.invalid_archive":
@@ -1459,7 +1463,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.modpack.error.seed_failed":
     "サーバーは作成されましたが、モッドパックからの作成が完了しなかったため、サーバーは不完全です。サーバーを削除してから、もう一度作成してください。",
   "serverCreate.modpack.error.bedrock_port_range_exhausted":
-    "サーバーは作成されましたが、不完全です。モッドパックに Geyser が入っていますが、空いている Bedrock ポートがありません。まず、不要なサーバーから Geyser を削除するか、プラットフォーム管理者に Bedrock ポート範囲の拡大を依頼してください。その後、このサーバーを削除してから、もう一度作成してください。",
+    "サーバーは作成されましたが不完全です。Geyser 用の Bedrock ポートに空きがありません。まず Geyser が不要なサーバーから Geyser を削除するか、プラットフォーム管理者に範囲の拡大を依頼してください。次に、このサーバーを削除して再度作成してください。",
 
   "communitySettings.loading": "読み込み中…",
   "communitySettings.loadError":

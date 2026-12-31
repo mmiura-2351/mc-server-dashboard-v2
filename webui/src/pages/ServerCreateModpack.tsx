@@ -209,7 +209,11 @@ export function ModpackForm({ communityId }: { communityId: string }) {
   return (
     <div className="card">
       <h2>{t("serverCreate.modpack.heading")}</h2>
-      <p className="hint">{t("serverCreate.modpack.hint")}</p>
+      <p>{t("serverCreate.modpack.lead")}</p>
+      <ul>
+        <li>{t("serverCreate.modpack.clientOnly")}</li>
+        <li>{t("serverCreate.modpack.loaderBuild")}</li>
+      </ul>
       <div className="field" role="radiogroup" aria-labelledby="modpack-source">
         <span className="group-label" id="modpack-source">
           {t("serverCreate.modpack.source")}

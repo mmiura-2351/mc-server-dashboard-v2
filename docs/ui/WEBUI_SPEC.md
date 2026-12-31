@@ -1197,7 +1197,12 @@ MC Dashboard`).
    create it again.
 4. The "Modpack" tab (`#modpack`, #4987) creates a server from a Modrinth
    modpack, picked from a search of Modrinth or uploaded as a `.mrpack`
-   (Section 2.3). Search: a query box of at most 256 characters, the route's
+   (Section 2.3). Under its heading one lead says what the server gets from
+   the pack: its Minecraft version, its loader (Fabric or Forge), its mods and
+   its other files. A list under the lead says that client-only mods are
+   recorded but not installed, and that the loader build may differ from the
+   one the pack names (#5967). Search: a query box of at most 256
+   characters, the route's
    limit, runs `GET …/modpacks/search`; each result shows its icon, title,
    author, downloads and description as plain text, the title and author
    each in a `<bdi>`. Picking one lists its versions
@@ -1209,8 +1214,14 @@ MC Dashboard`).
    version are the pack's. Create posts `…/servers/modpack/catalog` with the
    project and version, or `…/servers/modpack` with the file, and a note says
    a large pack takes minutes while it runs. On success the wizard opens the
-   server, with a toast of the mods installed, how many of them are
-   client-only and not deployed, and the loader version the pack asked for.
+   server, with a toast of the number of mods, how many of them are
+   client-only and not installed, and the loader version the pack asked for.
+   The toast leaves the loader build to the list: filled with 120 mods, 15 of
+   them client-only, and Fabric's loader 0.16.14, it stays within 100
+   characters, the most a toast that closes by itself has time for (Section
+   7.4). The tab's own texts stay within 200 characters in English and 120 in
+   Japanese before a creation is sent, and its own messages within 240 and
+   140 after (#5967).
    Each refusal has its own message: `unsupported_modpack_loader` names the
    pack's loaders and `modpack_host_not_allowed` the host, and a 413 with no
    problem body, a proxy's cap on the upload, points to the search instead. A
