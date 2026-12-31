@@ -276,8 +276,9 @@ def _env(
         backup_retry_delay=backup_retry_delay,
         warning_grace=warning_grace,
         # Fires after any successful backup action, isolated so its failure never
-        # fails the run. Its own unit of work over the same rows, as in the app.
-        prune_backups=PruneScheduledBackups(
+        # fails the run. One per prune, each with a unit of work of its own over the
+        # same rows, as in the app.
+        make_prune=lambda: PruneScheduledBackups(
             uow=FakeUnitOfWork(servers=uow.servers, backups=uow.backups),
             backup_store=store,
             audit=audit,
@@ -2172,7 +2173,7 @@ async def test_a_retry_whose_record_fails_runs_once_and_is_recorded_later() -> N
     store = FakeBackupArchiveStore(missing=True)  # the occurrence fails
     env = _env(backup_store=store)
     spy = _SpyPrune(uow=env.uow, backup_store=store, audit=env.audit)
-    env.runner.prune_backups = spy
+    env.runner.make_prune = lambda: spy
     schedule = _backup_schedule(env)
     await _tick_at(env, _NOW)  # arms the retry 30 minutes on
     store._missing = False
@@ -2232,7 +2233,7 @@ async def test_a_retry_record_whose_commit_applied_is_written_and_audited_once()
     store = FakeBackupArchiveStore(missing=True)  # the occurrence fails
     env = _env(backup_store=store)
     spy = _SpyPrune(uow=env.uow, backup_store=store, audit=env.audit)
-    env.runner.prune_backups = spy
+    env.runner.make_prune = lambda: spy
     schedule = _backup_schedule(env)
     await _tick_at(env, _NOW)  # arms the retry 30 minutes on
     store._missing = False
@@ -5127,7 +5128,7 @@ async def test_failed_backup_run_does_not_prune() -> None:
         backup_store=FakeBackupArchiveStore(),
         audit=env.audit,
     )
-    env.runner.prune_backups = spy
+    env.runner.make_prune = lambda: spy
     schedule = _schedule(
         server,
         action=ScheduleAction.BACKUP,
@@ -5731,7 +5732,7 @@ async def test_other_servers_schedules_start_on_time_while_one_servers_run_is_he
             audit=env.audit,
             held=a.id,
         )
-        env.runner.prune_backups = hold
+        env.runner.make_prune = lambda: hold
     backup = _schedule(
         a,
         action=ScheduleAction.BACKUP,
@@ -6022,7 +6023,7 @@ async def test_a_tick_recording_an_owed_backup_runs_others_beside_a_held_prune(
         audit=env.audit,
         held=a.id if held == "its own" else z.id,
     )
-    env.runner.prune_backups = hold
+    env.runner.make_prune = lambda: hold
     owed, beside = (
         _schedule(
             server,
@@ -6086,7 +6087,7 @@ async def test_two_prunes_that_overlap_do_not_share_a_session() -> None:
     env = _env(backup_store=store, uow=FakeUnitOfWork(backups=backups))
     # A block entered while another of the same unit of work is open fails, as a
     # second prune on the session of a first would.
-    env.runner.prune_backups = PruneScheduledBackups(
+    env.runner.make_prune = lambda: PruneScheduledBackups(
         uow=SessionTrackingUnitOfWork(servers=env.uow.servers, backups=backups),
         backup_store=store,
         audit=env.audit,
