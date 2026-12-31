@@ -15,6 +15,7 @@ import { ActionButton } from "../components/ActionControl.tsx";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
 import { FieldError, fieldErrorProps } from "../components/FieldError.tsx";
 import { Modal } from "../components/Modal.tsx";
+import { PageTitle } from "../components/PageTitle.tsx";
 import { PasswordInput } from "../components/PasswordInput.tsx";
 import { ResizableTable } from "../components/ResizableColumns.tsx";
 import { useToast } from "../components/Toast.tsx";
@@ -216,6 +217,7 @@ export function AdminUsersPage() {
     <div className="admin-users">
       <div className="page-head">
         <div>
+          <PageTitle page={t("page.adminUsers")} />
           <h1>{t("page.adminUsers")}</h1>
           <div className="sub">
             {total} {t("admin.users.count")}

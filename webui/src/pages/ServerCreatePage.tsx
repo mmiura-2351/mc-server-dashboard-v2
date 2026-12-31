@@ -13,6 +13,7 @@ import { ActionButton } from "../components/ActionControl.tsx";
 import { FieldError, fieldErrorProps } from "../components/FieldError.tsx";
 import { FilePicker } from "../components/FilePicker.tsx";
 import { MotdEditor } from "../components/MotdEditor.tsx";
+import { CommunityPageTitle, PageTitle } from "../components/PageTitle.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { UploadProgressList } from "../components/UploadProgress.tsx";
 import { trackUpload } from "../components/useUploadProgress.ts";
@@ -25,6 +26,7 @@ import { classifyQueryResult } from "../queryState.ts";
 import { MemoryLimitField, useMemoryLimit } from "./CreateMemoryLimitField.tsx";
 import { ModpackForm } from "./ServerCreateModpack.tsx";
 import {
+  type ImportSource,
   incompleteServerId,
   serverCreateErrorPresentation,
   serverImportErrorPresentation,
@@ -106,6 +108,7 @@ export function ServerCreatePage() {
   if (communities === undefined) {
     return (
       <Chrome>
+        <PageTitle page={t("page.serverCreate")} />
         <p className="sub">{t("auth.loading")}</p>
       </Chrome>
     );
@@ -113,6 +116,7 @@ export function ServerCreatePage() {
   if (cid === undefined || !communities.some((c) => c.id === cid)) {
     return (
       <Chrome>
+        <PageTitle page={t("community.notFound.title")} />
         <div className="empty">
           <div className="big">{t("community.notFound.title")}</div>
           <p className="sub">{t("community.notFound.body")}</p>
@@ -123,6 +127,7 @@ export function ServerCreatePage() {
   if (!canCreate) {
     return (
       <Chrome>
+        <CommunityPageTitle communityId={cid} page={t("page.serverCreate")} />
         <p className="field-error">{t("serverCreate.denied")}</p>
       </Chrome>
     );
@@ -153,10 +158,21 @@ function Chrome({ children }: { children: React.ReactNode }) {
 // half-filled fields.
 const TABS = ["new", "import", "modpack"] as const;
 
+const TAB_LABEL: Record<(typeof TABS)[number], TranslationKey> = {
+  new: "serverCreate.tab.new",
+  import: "serverCreate.tab.import",
+  modpack: "serverCreate.tab.modpack",
+};
+
 function Wizard({ communityId }: { communityId: string }) {
   const [tab, setTab] = useTabHash(TABS);
   return (
     <Chrome>
+      <CommunityPageTitle
+        communityId={communityId}
+        page={t("page.serverCreate")}
+        tab={tab === TABS[0] ? undefined : t(TAB_LABEL[tab])}
+      />
       <div className="tabs" role="tablist">
         <button
           id={tabId("sc", "new")}
@@ -894,10 +910,31 @@ function PortFeedback({ id, state }: { id: string; state: PortState }) {
   );
 }
 
-// Where an imported archive comes from: an export of this system names its own
-// type and version, and an archive from elsewhere is given them, or has them
-// detected from it.
-type ImportSource = "export" | "elsewhere";
+// What the Import ZIP tab says of each source: a lead under the source choice,
+// at most three facts listed under it, and the hint under the file picker. The
+// rest sits under the field it concerns (WEBUI_SPEC.md 6.3).
+const IMPORT_TEXT: Record<
+  ImportSource,
+  { lead: TranslationKey; facts: TranslationKey[]; fileHint: TranslationKey }
+> = {
+  export: {
+    lead: "serverCreate.import.lead",
+    facts: [
+      "serverCreate.import.schedulesOff",
+      "serverCreate.import.settingDefault",
+    ],
+    fileHint: "serverCreate.import.fileHint",
+  },
+  elsewhere: {
+    lead: "serverCreate.import.leadElsewhere",
+    facts: [
+      "serverCreate.import.worldFolder",
+      "serverCreate.import.filesCarryOver",
+      "serverCreate.import.pluginsListed",
+    ],
+    fileHint: "serverCreate.import.fileHintElsewhere",
+  },
+};
 
 function ImportForm({ communityId }: { communityId: string }) {
   const { openServer, openCreated, fieldError } = useCreateOutcome(communityId);
@@ -960,6 +997,7 @@ function ImportForm({ communityId }: { communityId: string }) {
         showToast,
         fieldError(setNameError),
         archiveBody.sent,
+        source,
       );
       const created = incompleteServerId(err);
       if (created !== undefined) {
@@ -994,16 +1032,22 @@ function ImportForm({ communityId }: { communityId: string }) {
           {t("serverCreate.import.sourceElsewhere")}
         </label>
       </fieldset>
-      <p className="hint">
-        {source === "export"
-          ? t("serverCreate.import.hint")
-          : t("serverCreate.import.hintElsewhere")}
-      </p>
+      <p>{t(IMPORT_TEXT[source].lead)}</p>
+      <ul>
+        {IMPORT_TEXT[source].facts.map((fact) => (
+          <li key={fact}>{t(fact)}</li>
+        ))}
+      </ul>
       {source === "elsewhere" && (
-        <TypeVersionPicker
-          choice={choice}
-          versionSelectId="import-version-select"
-        />
+        <>
+          <TypeVersionPicker
+            choice={choice}
+            versionSelectId="import-version-select"
+          />
+          <div className="field">
+            <div className="hint">{t("serverCreate.import.detectHint")}</div>
+          </div>
+        </>
       )}
       <div className="field">
         <label htmlFor="import-name">{t("serverCreate.nameLabel")}</label>
@@ -1022,11 +1066,13 @@ function ImportForm({ communityId }: { communityId: string }) {
           <FieldError id="import-name-error" as="div" className="error">
             {t("serverCreate.nameTooLong", { max: MAX_NAME_LENGTH })}
           </FieldError>
+        ) : nameError !== undefined ? (
+          <FieldError id="import-name-error" as="div" className="error">
+            {nameError}
+          </FieldError>
         ) : (
-          nameError !== undefined && (
-            <FieldError id="import-name-error" as="div" className="error">
-              {nameError}
-            </FieldError>
+          source === "export" && (
+            <div className="hint">{t("serverCreate.import.nameHint")}</div>
           )
         )}
       </div>
@@ -1040,6 +1086,7 @@ function ImportForm({ communityId }: { communityId: string }) {
           file={file}
           onSelect={setFile}
         />
+        <div className="hint">{t(IMPORT_TEXT[source].fileHint)}</div>
       </div>
       <UploadProgressList />
       <div className="wizard-foot">
@@ -1092,6 +1139,7 @@ function handleImportError(
   showToast: (m: string, k: "error") => void,
   setNameError: (m: string) => void,
   bodySent: boolean,
+  source: ImportSource,
 ): void {
   if (surfaceFieldValidationError(err, setNameError)) {
     return;
@@ -1102,6 +1150,7 @@ function handleImportError(
     problem?.reason,
     problem?.body,
     bodySent,
+    source,
   );
   if (target === "name") {
     setNameError(t(key));

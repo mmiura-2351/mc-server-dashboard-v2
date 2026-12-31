@@ -21,13 +21,10 @@ describe("dictionaries", () => {
   });
 
   // Retention keeps a scheduled backup marked Damaged only behind the others,
-  // and one of unknown size only behind those. Each hint names both, in the
-  // words the backups table shows them with.
-  it.each([
-    "backups.retention.keepLastHint",
-    "backups.retention.tieredHint",
-    "schedules.dialog.retentionKeepLastHint",
-  ] as const)("%s names both backups that rank behind", (key) => {
+  // and one of unknown size only behind those. The one line every pruning mode
+  // shows names both, in the words the backups table shows them with.
+  it("the retention line names both backups that rank behind", () => {
+    const key = "backups.retention.damagedAndUnknownHint";
     for (const dictionary of [en, ja]) {
       expect(dictionary[key]).toContain(
         dictionary["backups.health.quarantined"],
@@ -41,6 +38,21 @@ describe("dictionaries", () => {
   it("the force-stop dialog names the 30 seconds before the kill", () => {
     expect(en["serverDetail.forceStop.dialogBody"]).toContain("30 seconds");
     expect(ja["serverDetail.forceStop.dialogBody"]).toContain("30秒");
+  });
+
+  // The Import ZIP tab's texts: what it shows before the user submits
+  // stays within about two lines of the form at 768 px, and the messages it
+  // answers a submit with within 240 and 140 characters.
+  it("keeps the Import ZIP tab's texts short", () => {
+    const shownAfter = /^serverCreate\.import\.(error\.|tooLarge|noFile$)/;
+    const keys = (Object.keys(en) as (keyof typeof en)[]).filter((key) =>
+      key.startsWith("serverCreate.import."),
+    );
+    for (const key of keys) {
+      const [enMax, jaMax] = shownAfter.test(key) ? [240, 140] : [200, 120];
+      expect(Array.from(en[key]).length, key).toBeLessThanOrEqual(enMax);
+      expect(Array.from(ja[key]).length, key).toBeLessThanOrEqual(jaMax);
+    }
   });
 });
 
@@ -99,7 +111,7 @@ describe("language detection and override", () => {
 
   it("defaults to English without an override or ja browser", () => {
     expect(getLanguage()).toBe("en");
-    expect(t("app.title")).toBe("mc-server-dashboard");
+    expect(t("app.title")).toBe("MC Dashboard");
     expect(t("shell.account")).toBe("Account");
   });
 

@@ -871,6 +871,19 @@ body.col-resizing {
   color: var(--red);
 }
 
+/* A helper text of several points, one list item each. Inside a `.field` the
+ * column's gap spaces it. */
+.hint-list {
+  padding-left: 1.25em;
+}
+.field .hint-list {
+  margin: 0;
+}
+/* A second line under a hint, for what applies to few users. */
+.hint-secondary {
+  color: var(--text-faint);
+}
+
 /* Force-restore confirmation dialog: the warning and ack row render inside a
  * Modal, which the ancestor-class page scopes (`.account`, `.settings`, …) that
  * style `.field-error` / `.field-inline` do not wrap, so they carry their own

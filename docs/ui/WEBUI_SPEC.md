@@ -1016,6 +1016,24 @@ version catalog refresh, JAR pool stats/GC, global backup statistics.
 Navigation model: **community is the primary scope** (switcher in the top
 bar, like an org switcher). Admin pages appear only for platform admins.
 
+Page titles: each page names itself in the browser tab as
+`<page>[ · <tab>][ · <community>] — MC Dashboard`, the most specific part
+first, because a narrow tab cuts off the end (`survival · Console · Example —
+MC Dashboard`).
+- `<page>` is the text of the page's `<h1>`, so on a server's page the server's
+  name. Community settings, whose `<h1>` is the community's name, uses its nav
+  label, and the sign-in and register pages, whose `<h1>` is the hidden app
+  name, use the label of their submit button.
+- `<tab>` names the open tab only when it is not the page's default one.
+- `<community>` names the community of a `/communities/:cid` page.
+- A part still loading is left out, so the shortest title is `MC Dashboard`. No
+  title shows an id. A server or community that is not found, and the admin
+  area for a user who is not a platform administrator, take their notice as
+  `<page>` with no other part, as in `Server not found — MC Dashboard`.
+- The parts come from the dictionary or from loaded data, so a language switch
+  changes the title (Section 7.5). The static title in `index.html` is
+  `MC Dashboard`, for the moment before the script runs.
+
 ## 6. Screen specs
 
 ### 6.1 Login / Register
@@ -1107,28 +1125,36 @@ bar, like an org switcher). Admin pages appear only for platform admins.
    archive's files and plugin rows, and the source server's `config` settings,
    backup retention policy and schedules, not its resource-pack assignment
    ([`DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 11 lists what it leaves
-   behind). The tab's hint for an export says so: the settings and the
-   scheduled-backup retention carry over, except a setting this deployment
-   does not allow, such as a memory limit over its maximum, which takes the
-   deployment's default, and any schedules the archive carries come over
-   turned off (#4988); an export made without `schedule:read` carries none.
-   It names the import's limits too: the
-   server's files, with the archive's `export_metadata.json`, may total up to
-   8 GiB and must number fewer than 10,000. For an archive from elsewhere the
+   behind). The tab explains the source chosen in one lead under the source
+   choice and a list of at most three facts under the lead; every other fact
+   sits in a hint under the field it concerns (#5966).
+   For an export the lead says to upload a ZIP exported from another instance
+   and that its files, settings, backup retention and EULA acceptance carry
+   over. The list says that its schedules come over turned off, to be turned
+   on in the Schedules tab, and that a setting this deployment does not
+   allow, such as a memory limit over its maximum, takes the deployment's
+   default (#4988); an export made without `schedule:read` carries no
+   schedules. The name field's hint says the name typed replaces the
+   export's, and the file picker's names the limits: 8 GiB, and fewer than
+   10,000 files. For an archive from elsewhere the
    form shows the create wizard's type cards and version select, each led by
    "Detect from the archive", which is where both start: the type cards by a
    card of that name, and a chosen type's version select by an option of it.
    The request sends a type or version picked as `server_type` or
    `mc_version`, and one left to detect not at all, so the API detects it
-   (#4988); an export's sends neither. Its hint names the two layouts, a
+   (#4988); an export's sends neither. Its lead names the two layouts, a
    server folder holding `server.properties` and a world holding `level.dat`,
-   at the ZIP's top or in its one top-level folder, says the type is detected
-   from a server folder's files (Forge, Fabric, Paper or vanilla) and the
-   version from its world's `level.dat`, and that the type, then its version
-   if need be, may be chosen when either is not detected or should be
-   another, says a world goes under `world/` and the jars of `mods/` or
-   `plugins/` are listed in the Plugins tab, and names the limits: 10,000
-   entries, folders included, 8 GiB of files, and 512 MiB a jar. A 422 `descriptor_present` says to choose "An export from this
+   at the ZIP's top or in its one top-level folder. Its list says a world goes
+   under `world/`, the folder's files carry over, `eula.txt` included, and the
+   jars of `mods/` or `plugins/` are listed in the Plugins tab. A hint under
+   the type and version pickers says the type is detected from the folder's
+   files (Forge, Fabric, Paper or vanilla) and the version from the world's
+   `level.dat`, and to choose there when either is not detected or should be
+   another. The file picker's hint names the limits: 8 GiB of files, 10,000
+   entries, folders included, and 512 MiB a jar in `mods/` or `plugins/`. The
+   tab's own texts stay within 200 characters in English and 120 in Japanese
+   before an import is sent, and its own messages within 240 and 140 after
+   (#5966). A 422 `descriptor_present` says to choose "An export from this
    system", a 422 `missing_server_type` that the type could not be detected and
    to choose "A server folder or world from elsewhere" and pick it, a 422
    `missing_mc_version` that the version could not be detected from the
@@ -1138,10 +1164,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
    elsewhere, to pick its type and a version, and a 422
    `unrecognized_archive_layout` that the archive holds neither layout; each
    says nothing was created. An import answering 413
-   `file_too_large` created nothing; its message names those limits, the
-   4 MiB one on `server.properties` with the server's port and RCON settings
-   written to it (#5115) and, for an archive from elsewhere, the 512 MiB one
-   on a jar (#4988). An import
+   `file_too_large` created nothing; its message says so and names the limits
+   of the source chosen, those its file picker's hint names (#4988, #5966),
+   and the 4 MiB one on `server.properties` with the server's port and RCON
+   settings written to it (#5115). An import
    answering 503 `upload_busy` (too many archive uploads being checked at
    once, #3912) created nothing; its message asks the user to try again
    shortly. An import that no answer came back for (a lost connection, or a
@@ -1575,9 +1601,11 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 - History drawer per file: version list → rollback with confirm. Each row is
   a change: its time, who made it (the username, or the shortened id of a user
   who no longer exists) and the operation by its audit label, or "Not
-  recorded" when no origin was recorded. The hint says that rolling back to a
-  row undoes that change and every later one, and that who created the file,
-  or wrote the oldest kept content, is not shown (#4989). Each row's "Show
+  recorded" when no origin was recorded. The hint is a list of three: each row
+  is one change, with its time, who made it and the content from just before
+  it; rolling back to a row undoes that change and every later one; only the
+  most recent versions are kept, 10 by default, and who created the file, or
+  wrote the oldest kept content, is not shown (#4989). Each row's "Show
   changes" opens a line diff from that version to the next newer one, or, on
   the newest row, to the current file the viewer holds. Its title states the
   range, "Changes from <this row's time> to <the next row's time>" or "… to
@@ -1820,23 +1848,26 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   mode is keep-all and a policy exists. Client-side validation mirrors the API
   rule (`keep_last` ≥ 1; tiers each ≥ 0, at least one > 0; each count at most
   10,000, #4519) inline; a server
-  422 `invalid_retention_policy` maps to the same inline error. A hint states
-  the policy prunes **only** scheduled backups (the table's source badge
-  distinguishes the rows); manual / uploaded / event backups are never
-  auto-deleted. The tiered hint says that each count takes the most recent
-  days, weeks or months that hold a scheduled backup, and that one without a
-  backup does not count. In keep-last-N and tiered modes the hint also names the
-  scheduled backups that rank behind the others, and says when one is kept. A
-  backup marked Damaged (`quarantined`) ranks behind the rest: keep-last-N
-  keeps it only when the backups ranked ahead of it are too few to reach the
-  number to keep, and tiered only when its day, week or month has no backup
-  ranked ahead of it. One whose size is unknown, Damaged or not, ranks behind
-  that: a legacy row, usually missing its archive (#4139). It never displaces
-  another backup under keep-last-N, nor under tiered in its own day, week or
-  month. It is not deleted automatically while its size stays
-  unknown, since the store's report that its archive is missing can be false
-  (#4162), and the hint says it can still be deleted by hand.
-  The keep-all hint mentions neither, since nothing is pruned.
+  422 `invalid_retention_policy` maps to the same inline error. In keep-all
+  and keep-last-N modes a hint states the policy prunes **only** scheduled
+  backups (the table's source badge distinguishes the rows); manual /
+  uploaded / event backups are never auto-deleted. The tiered hint says
+  instead that each count keeps the newest scheduled backup of the most recent
+  days, weeks or months that hold one, and that one without a backup does not
+  count. A backup marked Damaged (`quarantined`) ranks behind the rest:
+  keep-last-N keeps it only when the backups ranked ahead of it are too few to
+  reach the number to keep, and tiered only when its day, week or month has no
+  backup ranked ahead of it. One whose size is unknown, Damaged or not, ranks
+  behind that: a legacy row, usually missing its archive (#4139). It never
+  displaces another backup under keep-last-N, nor under tiered in its own day,
+  week or month. It is not deleted automatically while its size stays unknown,
+  since the store's report that its archive is missing can be false (#4162).
+  In keep-last-N and tiered modes a second, dimmer line under the hint says
+  so, naming both as the table labels them: a Damaged backup is kept only when
+  no other backup can take its place, and one of unknown size never takes
+  another's place, is not deleted automatically, and can still be deleted by
+  hand (#5968). The schedule dialog shows the same line (6.13). Keep-all shows
+  no such line, since nothing is pruned.
 - Keep-all warning (#4084): while the server has no retention policy
   (`backup_retention` null) and at least one enabled `backup` schedule
   (`has_enabled_backup_schedule` on the server read, #4167), a warning above
@@ -2144,14 +2175,16 @@ numbers): the UI for the general scheduler.
   retention policy adds a retention select, keep-last-N prefilled with 7
   (editable; a whole number from 1 to 10,000, checked before anything is sent)
   or keep all,
-  with a hint for the choice made. Keep-last-N prunes the server's existing
-  scheduled backups beyond N as soon as it is set, so the step counts them
-  from the backups list (`backup:read`), read since the dialog opened. A
-  scheduled backup of unknown size is not counted, since the prune does not
-  delete it (#4162). A list cached by the Backups tab counts only once read
-  again, and a read that fails makes the count unknown again. When some would
-  be deleted it says how many, and Create waits for an acknowledgement
-  checkbox, asked again
+  with a hint for the choice made. Under the keep-last-N hint, which says that
+  the existing scheduled backups beyond N are deleted too, the Damaged and
+  unknown-size line of the Backups tab shows (6.7). Keep-last-N prunes the
+  server's existing scheduled backups beyond N as soon as it is set, so the
+  step counts them from the backups list (`backup:read`), read since the
+  dialog opened. A scheduled backup of unknown size is not counted, since the
+  prune does not delete it (#4162). A list cached by the Backups tab
+  counts only once read again, and a read that fails makes the count unknown
+  again. When some would be deleted it says how many, and Create waits for an
+  acknowledgement checkbox, asked again
   when the count or N changes, even if the count comes back to one
   confirmed before. While the list loads, a counting line replaces the
   count; without `backup:read` (also from the moment it is revoked during

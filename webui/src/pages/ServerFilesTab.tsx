@@ -3711,7 +3711,11 @@ function HistoryDrawer({
         </button>
       }
     >
-      <p className="field-hint">{t("files.history.hint")}</p>
+      <ul className="field-hint hint-list">
+        <li>{t("files.history.hintRows")}</li>
+        <li>{t("files.history.hintRollback")}</li>
+        <li>{t("files.history.hintKept")}</li>
+      </ul>
       {historyState.kind === "pending" ? (
         <p className="sub">{t("files.history.loading")}</p>
       ) : /* Error only when there is nothing to show: a failed background

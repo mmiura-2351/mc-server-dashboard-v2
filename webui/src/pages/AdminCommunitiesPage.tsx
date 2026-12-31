@@ -22,6 +22,7 @@ import {
   fieldErrorProps,
 } from "../components/FieldError.tsx";
 import { Modal } from "../components/Modal.tsx";
+import { PageTitle } from "../components/PageTitle.tsx";
 import { ResizableTable } from "../components/ResizableColumns.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { useServerToast } from "../components/useServerToast.ts";
@@ -138,6 +139,7 @@ export function AdminCommunitiesPage() {
     <div className="admin-communities">
       <div className="page-head">
         <div>
+          <PageTitle page={t("page.adminCommunities")} />
           <h1>{t("page.adminCommunities")}</h1>
           <div className="sub">{t("admin.communities.subtitle")}</div>
         </div>
@@ -380,6 +382,11 @@ function CommunityServersDialog({
         }
       >
         <p className="sub">{t("admin.communities.serversHint")}</p>
+        <ol className="sub hint-list">
+          <li>{t("admin.communities.serversStepStop")}</li>
+          <li>{t("admin.communities.serversStepDelete")}</li>
+          <li>{t("admin.communities.serversStepCommunity")}</li>
+        </ol>
         {serversState.kind === "pending" ? (
           <p className="sub" role="status">
             {t("admin.communities.serversLoading")}

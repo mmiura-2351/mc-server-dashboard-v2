@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { t } from "../i18n/index.ts";
+import { PageTitle } from "./PageTitle.tsx";
 
 interface Props {
   children: ReactNode;
@@ -32,6 +33,7 @@ export class ErrorBoundary extends Component<Props, State> {
     if (this.state.hasError) {
       return (
         <div className="auth-wrap" role="alert">
+          <PageTitle page={t("errorBoundary.title")} />
           <div style={{ textAlign: "center" }}>
             <h1>{t("errorBoundary.title")}</h1>
             <p>{t("errorBoundary.body")}</p>
