@@ -124,6 +124,19 @@ type BedrockConfig struct {
 	// NewFlowsPerIPPerSecond caps the rate of new flows per source IP on one
 	// bound bedrock_port (default 10).
 	NewFlowsPerIPPerSecond uint32
+	// SignalingTLS is the optional certificate for NetherNet signaling over
+	// HTTPS on each bound bedrock_port's TCP side.
+	SignalingTLS SignalingTLSConfig
+}
+
+// SignalingTLSConfig is the certificate the relay serves NetherNet signaling
+// with over HTTPS (docs/app/BEDROCK_TUNNEL.md Section 5.1). Both empty means
+// plain HTTP only; one without the other fails validation.
+type SignalingTLSConfig struct {
+	// CertFile is the certificate, with its chain.
+	CertFile string
+	// KeyFile is its private key. Secret.
+	KeyFile string
 }
 
 // TunnelTLSConfig is the tunnel listener's server certificate material.
@@ -200,6 +213,10 @@ type fileConfig struct {
 		TunnelMaxConnsPerIP    *uint32 `toml:"tunnel_max_conns_per_ip"`
 		MaxFlowsPerIP          *uint32 `toml:"max_flows_per_ip"`
 		NewFlowsPerIPPerSecond *uint32 `toml:"new_flows_per_ip_per_second"`
+		SignalingTLS           struct {
+			CertFile *string `toml:"cert_file"`
+			KeyFile  *string `toml:"key_file"`
+		} `toml:"signaling_tls"`
 	} `toml:"bedrock"`
 	Metrics struct {
 		Enabled *bool   `toml:"enabled"`
@@ -270,6 +287,8 @@ func Load(path string, getenv func(string) string) (Config, error) {
 		&cfg.Tunnel.PublicEndpoint,
 		&cfg.Tunnel.TLS.CertFile,
 		&cfg.Tunnel.TLS.KeyFile,
+		&cfg.Bedrock.SignalingTLS.CertFile,
+		&cfg.Bedrock.SignalingTLS.KeyFile,
 		&cfg.Metrics.Listen,
 	)
 
@@ -327,6 +346,8 @@ func applyFile(cfg *Config, path string) error {
 	setUint32(&cfg.Bedrock.TunnelMaxConnsPerIP, fc.Bedrock.TunnelMaxConnsPerIP)
 	setUint32(&cfg.Bedrock.MaxFlowsPerIP, fc.Bedrock.MaxFlowsPerIP)
 	setUint32(&cfg.Bedrock.NewFlowsPerIPPerSecond, fc.Bedrock.NewFlowsPerIPPerSecond)
+	setString(&cfg.Bedrock.SignalingTLS.CertFile, fc.Bedrock.SignalingTLS.CertFile)
+	setString(&cfg.Bedrock.SignalingTLS.KeyFile, fc.Bedrock.SignalingTLS.KeyFile)
 	if fc.Metrics.Enabled != nil {
 		cfg.Metrics.Enabled = *fc.Metrics.Enabled
 	}
@@ -388,6 +409,8 @@ func applyEnv(cfg *Config, getenv func(string) string) error {
 	if err := setEnvUint32(&cfg.Bedrock.NewFlowsPerIPPerSecond, getenv, "BEDROCK_NEW_FLOWS_PER_IP_PER_SECOND"); err != nil {
 		return err
 	}
+	setEnvString(&cfg.Bedrock.SignalingTLS.CertFile, getenv, "BEDROCK_SIGNALING_TLS_CERT_FILE")
+	setEnvString(&cfg.Bedrock.SignalingTLS.KeyFile, getenv, "BEDROCK_SIGNALING_TLS_KEY_FILE")
 	if v := getenv(EnvPrefix + "METRICS_ENABLED"); v != "" {
 		b, err := strconv.ParseBool(v)
 		if err != nil {
@@ -438,6 +461,10 @@ func (c Config) validate() error {
 
 	if c.API.TLS.CAFile == "" && !c.API.TLS.Insecure {
 		return fmt.Errorf("config: api.tls.ca_file is required (or set api.tls.insecure=true for a plaintext dev dial)")
+	}
+
+	if (c.Bedrock.SignalingTLS.CertFile == "") != (c.Bedrock.SignalingTLS.KeyFile == "") {
+		return fmt.Errorf("config: bedrock.signaling_tls.cert_file and bedrock.signaling_tls.key_file must be set together, or neither")
 	}
 
 	if c.Game.StatusCacheMaxEntries == 0 {

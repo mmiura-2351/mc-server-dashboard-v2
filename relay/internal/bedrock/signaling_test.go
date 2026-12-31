@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -93,12 +94,12 @@ func (l *streamListener) Addr() net.Addr { return l.conn.LocalAddr() }
 
 // runSignalingTunnel binds a tunnel on an OS-assigned port and runs it, with
 // geyser answering every stream the relay opens on the Worker's side of the
-// connection. It returns the signaling base URL, the bound port, and the
-// stream counter.
-func runSignalingTunnel(t *testing.T, signalingCaps *ipcaps.IPCaps, public *PublicAddrs, geyser http.Handler) (string, int, *streamListener) {
+// connection. signalingTLS is the relay's signaling certificate, or nil. It
+// returns the plain HTTP base URL, the bound port, and the stream counter.
+func runSignalingTunnel(t *testing.T, signalingCaps *ipcaps.IPCaps, public *PublicAddrs, signalingTLS *tls.Config, geyser http.Handler) (string, int, *streamListener) {
 	t.Helper()
 	server, client := quicConnPair(t)
-	tun, err := bind(0, testServerID, server, ipcaps.NewIPCaps(0, 0, 0, nil, nil), signalingCaps, public, noopRecorder{}, nil, testLogger())
+	tun, err := bind(0, testServerID, server, ipcaps.NewIPCaps(0, 0, 0, nil, nil), signalingCaps, public, signalingTLS, noopRecorder{}, nil, testLogger())
 	if err != nil {
 		t.Fatalf("bind: %v", err)
 	}
@@ -182,7 +183,7 @@ func srflx(foundation, priority int, addr string, port int, base string) string 
 
 func TestSignalingJoinAnswerNamesPublicAddresses(t *testing.T) {
 	lookup := &scriptedLookup{addrs: []netip.Addr{netip.MustParseAddr("203.0.113.7"), netip.MustParseAddr("2001:db8::7")}}
-	base, port, _ := runSignalingTunnel(t, ipcaps.NewIPCaps(0, 0, 0, nil, nil), lookup.publicAddrs(), fakeGeyser)
+	base, port, _ := runSignalingTunnel(t, ipcaps.NewIPCaps(0, 0, 0, nil, nil), lookup.publicAddrs(), nil, fakeGeyser)
 
 	resp, body := postOffer(t, base+"/v1/join/12345")
 	if resp.StatusCode != http.StatusOK {
@@ -216,7 +217,7 @@ func TestSignalingJoinAnswerNamesPublicAddresses(t *testing.T) {
 
 func TestSignalingFollowsPublicAddressChange(t *testing.T) {
 	lookup := &scriptedLookup{err: errors.New("no such host"), now: time.Unix(1_800_000_000, 0)}
-	base, port, _ := runSignalingTunnel(t, ipcaps.NewIPCaps(0, 0, 0, nil, nil), lookup.publicAddrs(), fakeGeyser)
+	base, port, _ := runSignalingTunnel(t, ipcaps.NewIPCaps(0, 0, 0, nil, nil), lookup.publicAddrs(), nil, fakeGeyser)
 	url := base + "/v1/join/12345"
 
 	// No address is known yet: the join is refused, and the server's own
@@ -250,7 +251,7 @@ func TestSignalingRefusesOtherRequestsWithoutStream(t *testing.T) {
 	// A known public address, so a join that got past the checks would open a
 	// stream.
 	lookup := &scriptedLookup{addrs: []netip.Addr{netip.MustParseAddr("203.0.113.7")}}
-	base, _, streams := runSignalingTunnel(t, ipcaps.NewIPCaps(0, 0, 0, nil, nil), lookup.publicAddrs(), fakeGeyser)
+	base, _, streams := runSignalingTunnel(t, ipcaps.NewIPCaps(0, 0, 0, nil, nil), lookup.publicAddrs(), nil, fakeGeyser)
 
 	oversized := bytes.Repeat([]byte{'a'}, signalingMaxBody+1)
 	cases := []struct {
@@ -301,7 +302,7 @@ func TestSignalingRefusesOtherRequestsWithoutStream(t *testing.T) {
 
 func TestSignalingConnectionOverPerAddressCapClosed(t *testing.T) {
 	// One signaling connection per source address.
-	_, port, _ := runSignalingTunnel(t, ipcaps.NewIPCaps(1, 0, 0, nil, nil), noPublicAddrs(), fakeGeyser)
+	_, port, _ := runSignalingTunnel(t, ipcaps.NewIPCaps(1, 0, 0, nil, nil), noPublicAddrs(), nil, fakeGeyser)
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
 
 	held, err := net.Dial("tcp", addr)
@@ -351,7 +352,7 @@ func TestSignalingNeverSwitchesProtocols(t *testing.T) {
 		_, _ = brw.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: raw\r\n\r\n")
 		_ = brw.Flush()
 	})
-	_, port, _ := runSignalingTunnel(t, ipcaps.NewIPCaps(0, 0, 0, nil, nil), noPublicAddrs(), geyser)
+	_, port, _ := runSignalingTunnel(t, ipcaps.NewIPCaps(0, 0, 0, nil, nil), noPublicAddrs(), nil, geyser)
 
 	c, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 	if err != nil {
@@ -391,7 +392,7 @@ func TestSignalingNeverPassesTheServersCandidates(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 		}
 	})
-	base, port, _ := runSignalingTunnel(t, ipcaps.NewIPCaps(0, 0, 0, nil, nil), lookup.publicAddrs(), geyser)
+	base, port, _ := runSignalingTunnel(t, ipcaps.NewIPCaps(0, 0, 0, nil, nil), lookup.publicAddrs(), nil, geyser)
 	relayLine := srflx(80000000, 1694498815, "203.0.113.7", port, "0.0.0.0")
 
 	// Every success answer is rewritten, and one that cannot be is refused.

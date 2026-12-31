@@ -86,7 +86,7 @@ func waitForSeries(t *testing.T, reg *prometheus.Registry, name string, labels m
 // tunnel, the loopback dial address, and a stop func (cf. runTunnel).
 func runInstrumentedTunnel(t *testing.T, server *quic.Conn, caps *ipcaps.IPCaps, m *metrics.Metrics) (*Tunnel, *net.UDPAddr, func()) {
 	t.Helper()
-	tun, err := bind(0, testServerID, server, caps, ipcaps.NewIPCaps(0, 0, 0, nil, nil), nil, noopRecorder{}, m, testLogger())
+	tun, err := bind(0, testServerID, server, caps, ipcaps.NewIPCaps(0, 0, 0, nil, nil), nil, nil, noopRecorder{}, m, testLogger())
 	if err != nil {
 		t.Fatalf("bind: %v", err)
 	}
@@ -120,7 +120,7 @@ func TestBedrockActiveTunnelsBindAndTeardown(t *testing.T) {
 	server, _ := quicConnPair(t)
 	caps := ipcaps.NewIPCaps(0, 0, 0, nil, nil)
 
-	tun, err := bind(0, testServerID, server, caps, ipcaps.NewIPCaps(0, 0, 0, nil, nil), nil, noopRecorder{}, m, testLogger())
+	tun, err := bind(0, testServerID, server, caps, ipcaps.NewIPCaps(0, 0, 0, nil, nil), nil, nil, noopRecorder{}, m, testLogger())
 	if err != nil {
 		t.Fatalf("bind: %v", err)
 	}
@@ -142,7 +142,7 @@ func TestBedrockFlowCreateAndEvictTrackGaugeAndCounters(t *testing.T) {
 	server, client := quicConnPair(t)
 	caps := ipcaps.NewIPCaps(0, 0, 0, nil, nil)
 
-	tun, err := bind(0, testServerID, server, caps, ipcaps.NewIPCaps(0, 0, 0, nil, nil), nil, noopRecorder{}, m, testLogger())
+	tun, err := bind(0, testServerID, server, caps, ipcaps.NewIPCaps(0, 0, 0, nil, nil), nil, nil, noopRecorder{}, m, testLogger())
 	if err != nil {
 		t.Fatalf("bind: %v", err)
 	}
@@ -324,7 +324,7 @@ func TestBedrockQueueFullDropMetric(t *testing.T) {
 	m, reg := newBedrockMetrics(t)
 	server, _ := quicConnPair(t)
 	caps := ipcaps.NewIPCaps(0, 0, 0, nil, nil)
-	tun, err := bind(0, testServerID, server, caps, ipcaps.NewIPCaps(0, 0, 0, nil, nil), nil, noopRecorder{}, m, testLogger())
+	tun, err := bind(0, testServerID, server, caps, ipcaps.NewIPCaps(0, 0, 0, nil, nil), nil, nil, noopRecorder{}, m, testLogger())
 	if err != nil {
 		t.Fatalf("bind: %v", err)
 	}
@@ -408,7 +408,7 @@ func TestBedrockQUICSendErrorDropMetric(t *testing.T) {
 	m, reg := newBedrockMetrics(t)
 	server, _ := quicConnPair(t)
 	caps := ipcaps.NewIPCaps(0, 0, 0, nil, nil)
-	tun, err := bind(0, testServerID, server, caps, ipcaps.NewIPCaps(0, 0, 0, nil, nil), nil, noopRecorder{}, m, testLogger())
+	tun, err := bind(0, testServerID, server, caps, ipcaps.NewIPCaps(0, 0, 0, nil, nil), nil, nil, noopRecorder{}, m, testLogger())
 	if err != nil {
 		t.Fatalf("bind: %v", err)
 	}
@@ -473,7 +473,7 @@ func TestBedrockUDPWriteErrorDropMetric(t *testing.T) {
 	m, reg := newBedrockMetrics(t)
 	server, client := quicConnPair(t)
 	caps := ipcaps.NewIPCaps(0, 0, 0, nil, nil)
-	tun, err := bind(0, testServerID, server, caps, ipcaps.NewIPCaps(0, 0, 0, nil, nil), nil, noopRecorder{}, m, testLogger())
+	tun, err := bind(0, testServerID, server, caps, ipcaps.NewIPCaps(0, 0, 0, nil, nil), nil, nil, noopRecorder{}, m, testLogger())
 	if err != nil {
 		t.Fatalf("bind: %v", err)
 	}
@@ -520,7 +520,7 @@ func TestBedrockBindFailureMetric(t *testing.T) {
 	defer func() { _ = occupied.Close() }()
 	port := uint32(occupied.LocalAddr().(*net.UDPAddr).Port)
 
-	if _, err := bind(port, testServerID, server, caps, ipcaps.NewIPCaps(0, 0, 0, nil, nil), nil, noopRecorder{}, m, testLogger()); err == nil {
+	if _, err := bind(port, testServerID, server, caps, ipcaps.NewIPCaps(0, 0, 0, nil, nil), nil, nil, noopRecorder{}, m, testLogger()); err == nil {
 		t.Fatal("bind on an occupied port should fail")
 	}
 	if got := seriesValue(t, reg, "relay_bedrock_bind_failures_total", nil); got != 1 {
@@ -540,7 +540,7 @@ func newInstrumentedListener(t *testing.T, validator Validator, m *metrics.Metri
 func newInstrumentedListenerWithCaps(t *testing.T, validator Validator, preAuthCaps *ipcaps.IPCaps, m *metrics.Metrics) (*Listener, func()) {
 	t.Helper()
 	newCaps := func() *ipcaps.IPCaps { return ipcaps.NewIPCaps(0, 0, 0, nil, nil) }
-	ln, err := NewListener("127.0.0.1:0", selfSignedTLS(t), validator, preAuthCaps, newCaps, noPublicAddrs(), noopRecorder{}, m, testLogger())
+	ln, err := NewListener("127.0.0.1:0", selfSignedTLS(t), validator, preAuthCaps, newCaps, noPublicAddrs(), nil, noopRecorder{}, m, testLogger())
 	if err != nil {
 		t.Fatalf("NewListener: %v", err)
 	}

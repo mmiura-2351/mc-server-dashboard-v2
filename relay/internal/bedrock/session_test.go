@@ -100,7 +100,7 @@ func TestBedrockFlowPromotesToSessionAndEndsOnEviction(t *testing.T) {
 	caps := ipcaps.NewIPCaps(0, 0, 0, nil, nil)
 	rec := &fakeRecorder{}
 
-	tun, err := bind(0, "srv-1", server, caps, ipcaps.NewIPCaps(0, 0, 0, nil, nil), nil, rec, nil, testLogger())
+	tun, err := bind(0, "srv-1", server, caps, ipcaps.NewIPCaps(0, 0, 0, nil, nil), nil, nil, rec, nil, testLogger())
 	if err != nil {
 		t.Fatalf("bind: %v", err)
 	}

@@ -3,6 +3,7 @@ package bedrock
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -54,13 +55,13 @@ var (
 	errProtocolSwitch = errors.New("server switched protocols")
 )
 
-// signaling serves NetherNet's HTTP signaling on a tunnel's bedrock_port/tcp.
-// It passes only the two join requests on to the server, one QUIC stream per
-// request, and writes the relay's public address into each join answer.
+// signaling serves NetherNet's HTTP signaling on a tunnel's bedrock_port/tcp,
+// over TLS too when the relay has a certificate for it. It passes only the two
+// join requests on to the server, one QUIC stream per request, and writes the
+// relay's public address into each join answer.
 type signaling struct {
 	srv       *http.Server
-	tcpLn     net.Listener
-	ln        net.Listener
+	ln        *sniffListener
 	transport *http.Transport
 	port      int
 	public    *PublicAddrs
@@ -70,11 +71,11 @@ type signaling struct {
 
 // newSignaling builds the signaling server for one bound tunnel. caps bounds
 // the connections and the connection rate of each source address; port is
-// the public port the answer's candidates name.
-func newSignaling(tcpLn net.Listener, quicConn *quic.Conn, port int, caps *ipcaps.IPCaps, public *PublicAddrs, m *metrics.Metrics, logger *slog.Logger) *signaling {
+// the public port the answer's candidates name. tlsConf serves a connection
+// that starts a TLS handshake; nil closes such a connection.
+func newSignaling(tcpLn net.Listener, quicConn *quic.Conn, port int, caps *ipcaps.IPCaps, public *PublicAddrs, tlsConf *tls.Config, m *metrics.Metrics, logger *slog.Logger) *signaling {
 	s := &signaling{
-		tcpLn:    tcpLn,
-		ln:       &capListener{Listener: tcpLn, caps: caps, metrics: m},
+		ln:       newSniffListener(&capListener{Listener: tcpLn, caps: caps, metrics: m}, tlsConf),
 		port:     port,
 		public:   public,
 		inflight: make(chan struct{}, signalingMaxInFlight),
@@ -111,7 +112,7 @@ func (s *signaling) serve() {
 // close frees the TCP port at once, whether or not serve has started, and
 // closes every open signaling connection.
 func (s *signaling) close() {
-	_ = s.tcpLn.Close()
+	_ = s.ln.Close()
 	_ = s.srv.Close()
 }
 
@@ -312,6 +313,139 @@ func (c *streamConn) Close() error {
 	c.CancelRead(0)
 	return c.Stream.Close()
 }
+
+// tlsRecordHandshake is the first byte of a TLS ClientHello: the content type
+// of a handshake record. No HTTP request starts with it.
+const tlsRecordHandshake = 0x16
+
+// sniffListener hands out each signaling connection once its first byte has
+// arrived: as TLS with tlsConf when the byte starts a TLS handshake, as plain
+// HTTP otherwise. Without tlsConf a TLS handshake is closed unanswered, as
+// Geyser closes one, so a client that tries HTTPS first falls back to HTTP.
+// Each first byte is awaited in a goroutine of its own, for at most
+// signalingTimeout, so a connection that sends nothing holds up no other.
+type sniffListener struct {
+	net.Listener
+	tlsConf *tls.Config
+
+	start   sync.Once
+	results chan acceptResult
+	done    chan struct{}
+	stop    sync.Once
+
+	mu sync.Mutex
+	// waiting holds the connections whose first byte has not arrived, so
+	// Close can close them; nil once closed.
+	waiting map[net.Conn]struct{}
+}
+
+type acceptResult struct {
+	conn net.Conn
+	err  error
+}
+
+func newSniffListener(inner net.Listener, tlsConf *tls.Config) *sniffListener {
+	return &sniffListener{
+		Listener: inner,
+		tlsConf:  tlsConf,
+		results:  make(chan acceptResult),
+		done:     make(chan struct{}),
+		waiting:  make(map[net.Conn]struct{}),
+	}
+}
+
+// Accept returns the next connection whose first byte has arrived, or the
+// inner listener's error, which http.Server retries when it is temporary.
+func (l *sniffListener) Accept() (net.Conn, error) {
+	l.start.Do(func() { go l.acceptLoop() })
+	select {
+	case r := <-l.results:
+		return r.conn, r.err
+	case <-l.done:
+		return nil, net.ErrClosed
+	}
+}
+
+// Close closes the inner listener and every connection still waiting for its
+// first byte.
+func (l *sniffListener) Close() error {
+	err := l.Listener.Close()
+	l.stop.Do(func() {
+		close(l.done)
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		for c := range l.waiting {
+			_ = c.Close()
+		}
+		l.waiting = nil
+	})
+	return err
+}
+
+func (l *sniffListener) acceptLoop() {
+	for {
+		c, err := l.Listener.Accept()
+		if err != nil {
+			if !l.deliver(acceptResult{err: err}) {
+				return
+			}
+			continue
+		}
+		l.mu.Lock()
+		if l.waiting == nil {
+			l.mu.Unlock()
+			_ = c.Close()
+			return
+		}
+		l.waiting[c] = struct{}{}
+		l.mu.Unlock()
+		go l.sniff(c)
+	}
+}
+
+// deliver hands r to Accept, and reports false once the listener is closed.
+func (l *sniffListener) deliver(r acceptResult) bool {
+	select {
+	case l.results <- r:
+		return true
+	case <-l.done:
+		return false
+	}
+}
+
+func (l *sniffListener) sniff(c net.Conn) {
+	var first [1]byte
+	_ = c.SetReadDeadline(time.Now().Add(signalingTimeout))
+	_, err := io.ReadFull(c, first[:])
+	_ = c.SetReadDeadline(time.Time{})
+
+	l.mu.Lock()
+	closed := l.waiting == nil
+	delete(l.waiting, c)
+	l.mu.Unlock()
+	if closed {
+		return // Close has closed c.
+	}
+	if err != nil || (first[0] == tlsRecordHandshake && l.tlsConf == nil) {
+		_ = c.Close()
+		return
+	}
+	var conn net.Conn = &sniffedConn{Conn: c, r: io.MultiReader(bytes.NewReader(first[:]), c)}
+	if first[0] == tlsRecordHandshake {
+		conn = tls.Server(conn, l.tlsConf)
+	}
+	if !l.deliver(acceptResult{conn: conn}) {
+		_ = c.Close()
+	}
+}
+
+// sniffedConn reads the first byte again before the rest of the connection.
+type sniffedConn struct {
+	net.Conn
+	r io.Reader
+}
+
+func (c *sniffedConn) Read(p []byte) (int, error) { return c.r.Read(p) }
 
 // capListener admits a signaling connection only within the per-address caps
 // of its tunnel, and closes one over them before reading a byte.

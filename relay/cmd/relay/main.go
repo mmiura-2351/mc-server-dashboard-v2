@@ -145,6 +145,17 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	// The optional certificate for NetherNet signaling over HTTPS is loaded
+	// only for a Bedrock relay, and before any listener binds: a file that
+	// does not load stops the relay here.
+	var signalingTLS *tls.Config
+	if cfg.Bedrock.Enabled && cfg.Bedrock.SignalingTLS.CertFile != "" {
+		cert, err := bedrock.LoadSignalingCert(cfg.Bedrock.SignalingTLS.CertFile, cfg.Bedrock.SignalingTLS.KeyFile, logger)
+		if err != nil {
+			return fmt.Errorf("load bedrock signaling TLS cert/key: %w", err)
+		}
+		signalingTLS = cert.TLSConfig()
+	}
 	tunnelLn, err := tunnel.NewListener(cfg.Tunnel.Listen, tunnelTLS, tokens, tunnelCaps, m, logger)
 	if err != nil {
 		return fmt.Errorf("bind tunnel listener %q: %w", cfg.Tunnel.Listen, err)
@@ -176,7 +187,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		// The relay names its public address in each NetherNet join answer by
 		// resolving the base domain players reach it at.
 		public := bedrock.NewPublicAddrs(svc.BaseDomain, logger)
-		bedrockLn, err = bedrock.NewListener(cfg.Bedrock.TunnelListen, bedrockTLS, apiClient, bedrockTunnelCaps, newBedrockIPCaps, public, reporter, m, logger)
+		bedrockLn, err = bedrock.NewListener(cfg.Bedrock.TunnelListen, bedrockTLS, apiClient, bedrockTunnelCaps, newBedrockIPCaps, public, signalingTLS, reporter, m, logger)
 		if err != nil {
 			return fmt.Errorf("bind bedrock tunnel listener %q: %w", cfg.Bedrock.TunnelListen, err)
 		}

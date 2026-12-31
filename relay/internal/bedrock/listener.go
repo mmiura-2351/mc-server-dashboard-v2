@@ -87,9 +87,12 @@ type Listener struct {
 	caps      *ipcaps.IPCaps
 	newIPCaps func() *ipcaps.IPCaps
 	public    *PublicAddrs
-	sessions  SessionRecorder
-	metrics   *metrics.Metrics
-	logger    *slog.Logger
+	// signalingTLS serves each tunnel's signaling over HTTPS as well; nil
+	// serves plain HTTP only.
+	signalingTLS *tls.Config
+	sessions     SessionRecorder
+	metrics      *metrics.Metrics
+	logger       *slog.Logger
 
 	// handshakeDeadline bounds each phase of a dial-out's pre-auth window
 	// (accept the handshake stream, validate, await the peer's stream close).
@@ -120,16 +123,18 @@ type Listener struct {
 // builds the per-server IPCaps of each accepted Tunnel, one for its UDP flows
 // and one for its signaling connections (the public ingress hygiene caps);
 // their lifetime matches the Tunnel's. public names the relay's public address
-// in each join answer. sessions records promoted Bedrock flows as game_session
+// in each join answer. signalingTLS, the relay's optional signaling
+// certificate (SignalingCert.TLSConfig), serves signaling over HTTPS too; nil
+// leaves it plain HTTP. sessions records promoted Bedrock flows as game_session
 // rows; it is the same reporter the Java game listener uses. m is the shared
 // relay metrics handle; a nil handle is a safe no-op.
-func NewListener(addr string, tlsConf *tls.Config, validator Validator, caps *ipcaps.IPCaps, newIPCaps func() *ipcaps.IPCaps, public *PublicAddrs, sessions SessionRecorder, m *metrics.Metrics, logger *slog.Logger) (*Listener, error) {
+func NewListener(addr string, tlsConf *tls.Config, validator Validator, caps *ipcaps.IPCaps, newIPCaps func() *ipcaps.IPCaps, public *PublicAddrs, signalingTLS *tls.Config, sessions SessionRecorder, m *metrics.Metrics, logger *slog.Logger) (*Listener, error) {
 	quicConf := &quic.Config{EnableDatagrams: true, MaxIdleTimeout: maxIdleTimeout}
 	ln, err := quic.ListenAddr(addr, tlsConf, quicConf)
 	if err != nil {
 		return nil, err
 	}
-	return &Listener{ln: ln, validator: validator, caps: caps, newIPCaps: newIPCaps, public: public, sessions: sessions, metrics: m, logger: logger, handshakeDeadline: handshakeDeadline, tunnels: make(map[uint32]*Tunnel)}, nil
+	return &Listener{ln: ln, validator: validator, caps: caps, newIPCaps: newIPCaps, public: public, signalingTLS: signalingTLS, sessions: sessions, metrics: m, logger: logger, handshakeDeadline: handshakeDeadline, tunnels: make(map[uint32]*Tunnel)}, nil
 }
 
 // Addr returns the listener's bound address.
@@ -310,7 +315,7 @@ func (l *Listener) bindOrTakeover(bedrockPort uint32, serverID string, conn *qui
 		displaced = true
 	}
 
-	tun, err := bind(bedrockPort, serverID, conn, caps, signalingCaps, l.public, l.sessions, l.metrics, l.logger)
+	tun, err := bind(bedrockPort, serverID, conn, caps, signalingCaps, l.public, l.signalingTLS, l.sessions, l.metrics, l.logger)
 	if err != nil {
 		delete(l.tunnels, bedrockPort)
 		return nil, err

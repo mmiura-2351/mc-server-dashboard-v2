@@ -135,7 +135,7 @@ func TestServeBedrockTunnelForE2E(t *testing.T) {
 	newIPCaps := func() *ipcaps.IPCaps { return ipcaps.NewIPCaps(0, 0, 0, nil, logger) }
 
 	public := bedrock.NewPublicAddrs(func() string { return bedrockE2EPublicAddr }, logger)
-	ln, err := bedrock.NewListener(addr, tlsConf, stubValidator{bedrockPort: bedrockE2EPort(t)}, preAuthCaps, newIPCaps, public, noopSessionRecorder{}, nil, logger)
+	ln, err := bedrock.NewListener(addr, tlsConf, stubValidator{bedrockPort: bedrockE2EPort(t)}, preAuthCaps, newIPCaps, public, nil, noopSessionRecorder{}, nil, logger)
 	if err != nil {
 		t.Fatalf("bedrock.NewListener(%q): %v", addr, err)
 	}

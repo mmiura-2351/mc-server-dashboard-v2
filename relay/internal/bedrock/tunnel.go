@@ -2,6 +2,7 @@ package bedrock
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -132,12 +133,13 @@ func listenPort(port uint32) (net.PacketConn, net.Listener, error) {
 
 // bind opens the public port for bedrockPort on UDP and on TCP and wires both
 // to quicConn. caps bounds the UDP flows and signalingCaps the TCP
-// connections of each source address. A bind failure on either (most likely
+// connections of each source address. signalingTLS serves signaling over
+// HTTPS as well; nil serves plain HTTP only. A bind failure on either (most likely
 // the port already held by a not-yet-unbound prior connection for the same
 // server, e.g. a Worker redial racing its old QUIC connection's idle timeout
 // -- docs/app/BEDROCK_TUNNEL.md) is returned as-is for the caller to treat as
 // a handshake rejection, with neither port left bound.
-func bind(bedrockPort uint32, serverID string, quicConn *quic.Conn, caps, signalingCaps *ipcaps.IPCaps, public *PublicAddrs, sessions SessionRecorder, m *metrics.Metrics, logger *slog.Logger) (*Tunnel, error) {
+func bind(bedrockPort uint32, serverID string, quicConn *quic.Conn, caps, signalingCaps *ipcaps.IPCaps, public *PublicAddrs, signalingTLS *tls.Config, sessions SessionRecorder, m *metrics.Metrics, logger *slog.Logger) (*Tunnel, error) {
 	udpConn, tcpLn, err := listenPort(bedrockPort)
 	if err != nil {
 		m.BedrockBindFailure()
@@ -149,7 +151,7 @@ func bind(bedrockPort uint32, serverID string, quicConn *quic.Conn, caps, signal
 	}
 	t := &Tunnel{
 		udpConn:       udpConn,
-		signaling:     newSignaling(tcpLn, quicConn, port, signalingCaps, public, m, logger),
+		signaling:     newSignaling(tcpLn, quicConn, port, signalingCaps, public, signalingTLS, m, logger),
 		quicConn:      quicConn,
 		flows:         NewFlowTable(flowIdleTimeout, nil),
 		caps:          caps,
