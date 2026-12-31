@@ -2,12 +2,12 @@
 
 > Status: **Implemented** · Audience: contributors to `relay/`, `worker/`, `proto/`
 >
-> This document is the reference for the **relay-side Bedrock (RakNet/UDP)
-> tunnel**: the QUIC listener that authenticates a Worker's outbound dial-out,
-> the public per-server UDP ingress, the flow table, and the datagram framing
-> that carries RakNet traffic between a Bedrock client and a Worker's Geyser
-> instance. It is a companion to [`RELAY.md`](RELAY.md) (the Java ingress
-> design) and to [`CONTROL_PLANE.md`](CONTROL_PLANE.md) (`OpenBedrockTunnel` /
+> This document is the reference for the **relay-side Bedrock tunnel**: the
+> QUIC listener that authenticates a Worker's outbound dial-out, the public
+> per-server ingress on UDP and TCP, the flow table, the datagram framing that
+> carries client packets between a Bedrock client and a Worker's Geyser
+> instance, and the streams that carry NetherNet's signaling. It is a
+> companion to [`RELAY.md`](RELAY.md) (the Java ingress design) and to [`CONTROL_PLANE.md`](CONTROL_PLANE.md) (`OpenBedrockTunnel` /
 > `CloseBedrockTunnel`). The buf module under
 > [`../../proto/`](../../proto/) (`mcsd.bedrocktunnel.v1`) is the binding
 > contract and this document explains it; where they disagree, the `.proto`
@@ -15,7 +15,7 @@
 >
 > The Worker-side QUIC client (`worker/internal/adapters/bedrocktunnel/`)
 > implements this document's wire contract as the client. For the feature-level
-> overview see [`BEDROCK.md`](BEDROCK.md); for deployment (compose UDP
+> overview see [`BEDROCK.md`](BEDROCK.md); for deployment (compose port
 > exposure, firewall guidance, the manual-verification checklist) see
 > `../dev/DEPLOYMENT.md` "Bedrock (Geyser)". The protocol-level end-to-end
 > suite is `scripts/run_bedrock_e2e.sh` (`.github/workflows/bedrock-e2e.yml`).
@@ -38,43 +38,53 @@
 
 ## 1. Scope
 
-The relay carries Java traffic over TCP (`RELAY.md`). Bedrock (RakNet) is UDP,
-runs its own reliability/congestion control, and must not be tunneled over TCP
--- a TCP carrier would stack a second retransmit/backoff loop under RakNet's
+The relay carries Java traffic over TCP (`RELAY.md`). A Bedrock client reaches
+Geyser over one of two transports: RakNet over UDP, or NetherNet, which is HTTP
+signaling over TCP followed by WebRTC over UDP. Both run their own
+reliability/congestion control on UDP, which must not be tunneled over TCP --
+a TCP carrier would stack a second retransmit/backoff loop under the client's
 own. Bedrock therefore rides a second, independent data path in the relay
 binary:
 
 - A **QUIC listener** (RFC 9221 DATAGRAM) that a Worker dials outbound to open
   a per-server Bedrock tunnel, authenticating with a credential the API minted.
-- A **per-server public UDP port** (`server.bedrock_port`), bound only while
-  that server's tunnel is live, that Bedrock clients connect to.
+- A **per-server public port** (`server.bedrock_port`), bound on UDP and on
+  TCP only while that server's tunnel is live, that Bedrock clients connect to.
 - A **flow table** mapping Bedrock client source addresses to compact flow ids,
   so one QUIC connection can multiplex many clients.
+- **NetherNet signaling** on the port's TCP side: the relay serves HTTP there
+  and passes the two join requests on to Geyser, one QUIC stream each
+  (Section 5.1).
 
-The relay stays a **thin forwarder**: it never parses RakNet, never sees a
-Minecraft protocol byte, and moves opaque datagrams in both directions. Its
-only new state is the live tunnel itself (the bound UDP socket, the QUIC
-connection, and that connection's flow table) -- there is no separate,
-persistent server table; the authenticated QUIC dial-out from the Worker **is**
-the registration.
+The UDP side is a **thin forwarder**: the relay never parses a client packet
+and moves opaque datagrams in both directions. The TCP side is not: before any
+login, the relay reads the player's two join requests, with bounded sizes
+(Section 8), and in each join answer it replaces the candidate addresses with
+its own public address. Its only state is the live tunnel itself (the bound
+sockets, the QUIC connection, and that connection's flow table) and a
+short-lived cache of its public address -- there is no separate, persistent
+server table; the authenticated QUIC dial-out from the Worker **is** the
+registration.
 
 ## 2. Topology
 
 ```
 Bedrock client
-   |  RakNet/UDP -> <base_domain>:<bedrock_port>
+   |  UDP and TCP -> <base_domain>:<bedrock_port>
    v
 RELAY (public):
    - bedrock tunnel QUIC listener (bedrock.tunnel_listen, e.g. :25675/udp)
      -- accepts the Worker's outbound dial, runs the TunnelHello handshake
-   - per-server UDP ingress (server.bedrock_port, bound on acceptance)
-     -- per-client flow table, ipcaps hygiene
-   |  QUIC connection (Worker-initiated, outbound, RFC 9221 DATAGRAM frames)
+   - per-server ingress (server.bedrock_port, bound on acceptance)
+     -- UDP: per-client flow table, ipcaps hygiene
+     -- TCP: NetherNet signaling, GET /v1/join and POST /v1/join/<id> only
+   |  QUIC connection (Worker-initiated, outbound): RFC 9221 DATAGRAM frames
+   |  for client packets, one relay-opened stream per signaling request
    v
 WORKER (NAT-hidden):
-   QUIC client -> UDP to <container>:19132 (docker network)
+   QUIC client -> UDP and TCP to <container>:19132 (docker network)
    v
-MC container: Geyser (+ Floodgate), RakNet :19132 -> local Java server
+MC container: Geyser (+ Floodgate), :19132 on UDP and TCP -> local Java server
 ```
 
 The relay's role mirrors the Java tunnel listener
@@ -94,7 +104,7 @@ talking to that server, multiplexed by flow id).
    a tunnel that was opened before the gate was turned off.
 2. The Worker dials the relay's Bedrock tunnel QUIC listener at
    `relay_endpoint`, verifying the relay's certificate against `tls_ca_pem`
-   (empty means system roots), and negotiates ALPN `mcsd-bedrock/1` (Section
+   (empty means system roots), and negotiates ALPN `mcsd-bedrock/2` (Section
    4).
 3. On the first bidirectional QUIC stream, the Worker sends `TunnelHello
    {server_id, bedrock_port, token}`. The relay calls
@@ -102,16 +112,20 @@ talking to that server, multiplexed by flow id).
    token)` on the API (the relay has no local waiter to match against, unlike
    the per-player Java token -- RELAY.md Section 6 explains why) and answers with
    `TunnelHelloAck {accepted, reject_reason}`.
-4. **Accepted**: the relay binds `net.ListenPacket("udp", ":<bedrock_port>")`
-   and maps it to this QUIC connection -- the bind IS the registration. From
-   here, datagrams pump both directions (Section 5) until the connection
-   closes.
+4. **Accepted**: the relay binds `<bedrock_port>` on UDP
+   (`net.ListenPacket("udp", ":<bedrock_port>")`) and on TCP
+   (`net.Listen("tcp", ":<bedrock_port>")`) and maps both to this QUIC
+   connection -- the bind IS the registration. If either bind fails, the
+   tunnel is refused and neither stays bound. From here, datagrams pump both
+   directions and signaling requests ride streams (Section 5) until the
+   connection closes.
 5. **Rejected** (bad credential, validation RPC failure, or the declared port
    could not be bound for a reason other than a same-server stale connection,
    which is displaced instead -- Section 3.1): the relay closes the QUIC
-   connection. No UDP port is bound.
+   connection. No port is bound.
 6. On server stop (`CloseBedrockTunnel` invalidates the credential API-side)
-   or a QUIC disconnect, the relay unbinds the UDP port. The token is **not**
+   or a QUIC disconnect, the relay unbinds the port, on UDP and on TCP, and
+   closes its open signaling connections. The token is **not**
    single-use (unlike the Java per-player token): the Worker may redial with
    the same credential after a transient QUIC drop, and `ValidateBedrockTunnel`
    accepts a repeated presentation for as long as the tunnel is open
@@ -173,7 +187,7 @@ Worker implementation):
   Worker MUST close the QUIC connection (CONNECTION_CLOSE, e.g. quic-go
   `CloseWithError`) rather than just dropping it. A redial takes the port over
   from a stale connection regardless (Section 3.1), so reconnection does not
-  depend on it -- but an unclosed connection holds its UDP port and goroutines
+  depend on it -- but an unclosed connection holds its port and goroutines
   until either that redial displaces it or the relay notices the connection is
   gone (for a silent drop, the idle timeout), so closing promptly is the
   contract.
@@ -211,9 +225,12 @@ Defined in [`../../proto/`](../../proto/) as `mcsd.bedrocktunnel.v1`
 `relay/`, since this is a Worker<->relay wire contract the API never sees;
 see `proto/README.md`.
 
-- **ALPN**: `mcsd-bedrock/1` -- distinguishes the Bedrock tunnel listener from
+- **ALPN**: `mcsd-bedrock/2` -- distinguishes the Bedrock tunnel listener from
   any other QUIC/TLS service that might share the relay's certificate. The
-  relay negotiates it via `tls.Config.NextProtos`.
+  relay negotiates it via `tls.Config.NextProtos`. Version 2 adds the
+  signaling streams (Section 5.1). Each side offers only its own version, so
+  a relay and a Worker of different versions fail at the dial instead of
+  half-working.
 - **TLS material**: the Bedrock tunnel listener reuses the **same** certificate
   as the Java tunnel listener (`tunnel.tls.cert_file` / `tunnel.tls.key_file`,
   RELAY.md Section 13) -- only the ALPN differs on the wire. This is why
@@ -223,7 +240,7 @@ see `proto/README.md`.
   connecting, each message (in either direction) is framed as a 4-byte
   big-endian length prefix followed by that many bytes of protobuf-marshaled
   message data. `TunnelHello` travels Worker -> relay; `TunnelHelloAck`
-  travels relay -> Worker; this is the only exchange on the stream, and both
+  travels relay -> Worker; this is the only exchange on that stream, and both
   sides close their side of the stream immediately after (see the proto file's
   package doc comment for the full framing note, including the size cap and
   read deadline the relay enforces pre-authentication).
@@ -242,7 +259,7 @@ on the connection, in either direction, is:
 
 ```
 +------------------+---------------------------+
-| flow id (4 bytes,|  RakNet payload (opaque)   |
+| flow id (4 bytes,|  client payload (opaque)  |
 | big-endian)       |                            |
 +------------------+---------------------------+
 ```
@@ -258,57 +275,115 @@ on the connection, in either direction, is:
   fresh flow table and ids restart from zero, so the Worker MUST discard any
   flow-id state it holds when it redials -- an id carried across a reconnect
   would misroute.
-- Neither the relay nor this framing has any awareness of RakNet's own packet
-  structure -- the payload is carried byte-for-byte.
+- Neither the relay nor this framing has any awareness of the client's own
+  packet structure, RakNet or WebRTC -- the payload is carried byte-for-byte.
+
+### 5.1 Signaling streams
+
+NetherNet's signaling is HTTP on the server's Bedrock port, over TCP. The
+relay serves it on each bound `bedrock_port` and carries it on the tunnel's
+QUIC connection:
+
+- **One stream per request.** For each request it passes on, the relay opens
+  one bidirectional stream (`relay/internal/bedrock/signaling.go`), writes the
+  request as plain HTTP/1.1 with `Connection: close`, and reads the answer. The
+  Worker never opens a stream after the handshake. It copies each stream the
+  relay opens to `<container>:19132/tcp`, the host the UDP side reaches, and
+  closes both sides once either direction ends
+  (`worker/internal/adapters/bedrocktunnel/bedrocktunnel.go`).
+- **Two routes.** Only `GET /v1/join` (the server's status) and
+  `POST /v1/join/<id>` (the offer, whose answer carries the server's network
+  candidates) are passed on. The relay answers anything else itself (404),
+  and no stream is opened for it (Section 8).
+- **The player's address.** The relay removes any `X-Forwarded-For`,
+  `X-Forwarded-Host` and `X-Forwarded-Proto` header the player sent and sets
+  them from the connection, so `X-Forwarded-For` is the player's own address.
+  Geyser reads it only from an address it is configured to trust; until then
+  it sees the Worker's address (Section 11).
+- **No compression.** The relay removes the player's `Accept-Encoding` and asks
+  for none itself, so the answer arrives as plain text it can rewrite.
+- **The join answer names the relay.** In a `200` answer to the `POST`, every
+  line that starts with `a=candidate:` is removed, and one server-reflexive
+  candidate per public address of the relay is written where the first one
+  stood:
+
+  ```
+  a=candidate:80000000 1 UDP 1694498815 <address> <bedrock_port> typ srflx raddr 0.0.0.0 rport 0
+  ```
+
+  For an IPv6 address the `raddr` is `::`. Each further address raises the
+  foundation by 1 and lowers the priority by 256. Every other byte of the
+  answer is kept, CRLF line ends included, and no empty line is added:
+  CloudburstMC/Network, the NetherNet library Geyser uses, notes that a
+  trailing empty line makes libwebrtc reject the whole description. The relay
+  sets `Content-Length` again. The line is the one Geyser writes itself when it
+  is configured with a relay.
+- **The public address.** The relay resolves `relay.base_domain`, the name it
+  learns from the API on `Register` and the name players reach it at
+  (`relay/internal/bedrock/publicaddr.go`). It uses a result for 30 s, keeps
+  the last good one when a lookup fails, and waits 30 s after any lookup
+  before the next. Once the result has expired, a tunnel bind or a join looks
+  the name up again. The relay logs `bedrock public address` with the
+  addresses at the first success and at every change. While no address is
+  known -- before the first `Register`, or before a lookup has succeeded -- a
+  join gets `503` and no stream is opened, so the player never gets the
+  server's own candidates.
+
+The relay names the address, and not Geyser, so that a change of the relay's
+address is followed without restarting servers: the next join after the
+cached result expires names the new address. Geyser looks up an advertised
+address once, when its signaling starts, and its `geyser reload` disconnects
+every Bedrock player (both measured on Geyser 2.13.0-b1360).
 
 ## 6. Datagram MTU
 
-`maxDatagramPayload = 1200` bytes (`relay/internal/bedrock/listener.go`) is
-the RakNet-payload budget the relay is willing to forward in one QUIC
-DATAGRAM. A client UDP datagram larger than this is silently dropped (not
-forwarded) rather than fragmented -- RFC 9221 DATAGRAM frames cannot be
-fragmented at all, so "conservative" is the only lever available.
+`maxDatagramPayload = 1232` bytes (`relay/internal/bedrock/listener.go`) is
+the largest client datagram the relay forwards in one QUIC DATAGRAM: 1280, the
+IPv6 minimum MTU, less the 40-byte IPv6 header and the 8-byte UDP header. A
+client UDP datagram larger than this is dropped (not forwarded) and counted
+under `relay_bedrock_datagrams_dropped_total{direction="in",reason="oversized"}`
+rather than fragmented -- RFC 9221 DATAGRAM frames cannot be fragmented at all.
 
 **Rationale:**
 
-- RakNet performs its own MTU discovery against whatever it believes the
-  server is (the relay, from the client's perspective): it pads early
-  handshake packets ("Open Connection Request 1") to a few candidate sizes,
-  commonly around 1492, 1200, and 576 bytes, and falls back to the next
-  smaller candidate whenever a probe gets no reply.
-- The relay does not participate in RakNet, so it cannot rewrite what MTU
-  RakNet settles on -- but it *can* simply decline to forward anything larger
-  than its own budget. A 1492-byte probe silently fails to reach the Worker
-  (dropped at the relay), RakNet retries with the next candidate, and once a
-  probe fits within `maxDatagramPayload` it round-trips and RakNet locks that
-  size in for the rest of the session. 1200 is one of RakNet's own common
-  candidates, so this converges cleanly rather than forcing an arbitrary,
-  off-menu size.
-- 1200 bytes (plus the 4-byte flow id, 1204 total) fits within `quic-go`'s
-  pre-path-MTU-discovery per-datagram limit (~1225 bytes measured on an IPv4
-  loopback connection), so `SendDatagram` does not return
-  `DatagramTooLargeError` even before Path MTU Discovery (RFC 8899, enabled
-  by default) has run its course on a fresh connection. On an IPv6
-  minimum-MTU (1280) path the margin is only a few bytes -- not comfortable
-  -- but a datagram that does not fit is refused at the sender and RakNet's
-  probe-based discovery simply steps down to the next candidate, so the
-  budget degrades gracefully rather than breaking. It is also under the
-  ~1400-1480 byte usable MTU commonly left by VPNs, PPPoE, and mobile
-  carriers on the relay<->Worker leg -- the leg most likely to be
-  constrained, since a home-NAT Worker is the target deployment.
-- Once RakNet has settled on an MTU at or under this budget, it caps its own
-  packet sizes to that value for the rest of the session (fragmenting larger
-  reliable messages itself), so the cap is enforced once at connection time in
-  practice, not per-packet in steady state -- the drop path in
-  `pumpUDPToQueue` is a safety net, not the common case.
+- NetherNet's WebRTC data channels (SCTP over DTLS) send larger packets than
+  RakNet settles on. With a 1200-byte budget, a 100 KB message from a
+  libwebrtc client never arrived: its largest packet was 1217 bytes. With
+  1232, ten clients sending 30 KB each at once were all delivered (measured
+  with Geyser 2.13.0-b1357 and quic-go 0.66).
+- RakNet performs its own MTU discovery: it pads early handshake packets
+  ("Open Connection Request 1") to a few candidate sizes, commonly around
+  1492, 1200, and 576 bytes, and falls back to the next smaller candidate
+  whenever a probe gets no reply. The relay does not participate in RakNet,
+  but a probe over the budget is dropped like any other oversized datagram,
+  so RakNet settles on a candidate within it and caps its own packets to that
+  size for the rest of the session.
+- With the 4-byte flow id, the largest frame is 1236 bytes. quic-go
+  (`v0.67`) accepts a datagram of up to 1243 bytes on a fresh connection over
+  a path whose MTU is at least 1340 bytes, before Path MTU Discovery (RFC
+  8899, on by default) has run, so `SendDatagram` does not return
+  `DatagramTooLargeError` for a full-size frame.
+
+The largest datagram quic-go `v0.67` accepted on the relay<->Worker leg, by
+that link's MTU (measured):
+
+| Link MTU | Largest datagram |
+|---|---|
+| 1500, 1400, 1340 | 1243 from the first second |
+| 1300 | 1163, later 1233; never 1236 |
+| 1280 | at most 1210 |
+
+So a relay<->Worker link with an MTU under about 1340 bytes cannot carry the
+largest client datagrams: the relay's `SendDatagram` refuses them and counts
+them under `reason="quic_send_error"`. A NetherNet client's join can then
+stall, as it did with the 1200-byte budget above.
 
 The gate is enforced on the client-to-Worker direction only (`pumpUDPToQueue`
 drops an oversized client datagram); the Worker-to-client direction is not
 size-checked at the relay -- an oversized Worker frame is refused at the
-Worker's own QUIC datagram-size limit when sending, and post-convergence the
-server side does not produce datagrams above the session's negotiated RakNet
-MTU anyway. The flow table's idle window (`flowIdleTimeout`, Section 7) is an
-unrelated constant. Update this section if the value changes.
+Worker's own QUIC datagram-size limit when sending. The flow table's idle
+window (`flowIdleTimeout`, Section 7) is an unrelated constant. Update this
+section if the value changes.
 
 ## 7. Flow table
 
@@ -393,6 +468,35 @@ bound that governs the `0x80`+ connected/gameplay traffic the relay must forward
 uncapped. An attacker could flood that traffic instead for identical cost, so a
 `0x05`/`0x07`-specific cap would not lower the worst case.
 
+The **TCP side** (NetherNet signaling, Section 5.1) is where the relay reads
+data from players before any login, and answers from a server container that
+runs third-party code. Its limits (`relay/internal/bedrock/signaling.go`):
+
+- **Per-IP caps.** Each tunnel builds a second `ipcaps.IPCaps` from the same
+  two settings as its UDP flows: `bedrock.max_flows_per_ip` bounds the
+  signaling connections one source IP holds at once, and
+  `bedrock.new_flows_per_ip_per_second` how many it opens per second. A
+  connection over either is closed before a byte is read. Rejections share
+  `relay_ipcaps_rejections_total{listener="bedrock",kind}` with the UDP caps.
+- **Two routes, checked first.** A request for any other path or method is
+  answered `404` by the relay and opens no stream.
+- **Request size.** A body over 8 KiB, the limit Geyser applies itself, is
+  answered `413` and opens no stream: a declared `Content-Length` is checked
+  first, and a body without one is read into a bounded buffer before any
+  stream is opened. Request headers are capped by Go's
+  `http.Server.MaxHeaderBytes` at 8 KiB (Go reads 4 KiB more before it
+  refuses).
+- **Time.** Reading a request, the exchange with Geyser, and writing the
+  answer are each bounded by 30 s, and an idle connection between requests is
+  closed after 30 s, Geyser's own idle timeout.
+- **Answer size.** The relay reads at most 64 KiB of a join answer to rewrite
+  it; a larger answer gets `502`, never a cut one. Answer headers are capped
+  at 8 KiB.
+- **Requests in flight.** One tunnel carries at most 64 requests at once,
+  below quic-go's default of 100 incoming streams on the Worker, so the relay
+  never waits for the Worker to allow a stream; a request over that gets
+  `503`.
+
 All of this is hygiene, not volumetric DDoS protection, matching the posture
 RELAY.md already documents for the Java listeners (Section 11 there).
 
@@ -428,14 +532,16 @@ rules and RELAY.md Section 13 for the sibling Java-path keys):
 | `bedrock.enabled` | `false` | Master switch for this listener. Off by default so a Java-only relay neither binds nor requires the Bedrock UDP ports (this listener and the per-tunnel `bedrock_port` window) -- a host-port conflict on either must not take Java joins down. Wired from the same operator setting as the API's `relay.bedrock_enabled`, via `MCD_RELAY_BEDROCK_ENABLED` (compose sets it from `MCD_API_RELAY__BEDROCK_ENABLED`; `docs/dev/DEPLOYMENT.md` covers the compose port-publishing caveat). |
 | `bedrock.tunnel_listen` | `:25675` | The public QUIC/UDP address Workers dial to open a Bedrock tunnel. Reuses `tunnel.tls.{cert_file,key_file}` (Section 4); no separate cert/key configuration. Bound only when `bedrock.enabled` is true. |
 | `bedrock.tunnel_max_conns_per_ip` | `64` | Per-IP concurrent cap on unauthenticated handshake windows on the QUIC listener (Section 8), mirroring `tunnel.max_conns_per_ip` on the TCP tunnel listener. |
-| `bedrock.max_flows_per_ip` | `32` | Per-IP concurrent-flow cap on a bound `bedrock_port` (Section 8). |
-| `bedrock.new_flows_per_ip_per_second` | `10` | Per-IP new-flow rate cap on a bound `bedrock_port` (Section 8). |
+| `bedrock.max_flows_per_ip` | `32` | Per-IP concurrent-flow cap on a bound `bedrock_port` (Section 8), and, separately, the cap on concurrent signaling connections on its TCP side. |
+| `bedrock.new_flows_per_ip_per_second` | `10` | Per-IP new-flow rate cap on a bound `bedrock_port` (Section 8), and, separately, the rate cap on new signaling connections on its TCP side. |
 
 `bedrock.tunnel_listen`'s default (`:25675`) intentionally matches the
 API-side `relay.bedrock_tunnel_port` default (`25675`, `CONFIGURATION.md`
 Section 5.13) -- see Section 10. The QUIC idle
 timeout (15 s, Section 3) is a code constant (`maxIdleTimeout`), not a config
-key.
+key, and so are the signaling limits (Section 8). The public address the join
+answer names takes no key either: the relay resolves the `relay.base_domain`
+it learns on `Register` (Section 5.1).
 
 ## 10. Config-drift decision
 
@@ -484,9 +590,9 @@ derivation above and this section.
   observability is metrics only. Its series ride the same opt-in `/metrics`
   endpoint as the Java path (`metrics.enabled`, RELAY.md Section 13) and are
   enumerated in RELAY.md Section 17: active tunnels/flows gauges, flow lifecycle counters, datagram
-  throughput and drops by reason, tunnel open/reject outcomes, UDP bind
+  throughput and drops by reason, tunnel open/reject outcomes, port bind
   failures, and the shared per-IP cap rejections
   (`relay_ipcaps_rejections_total{listener="bedrock",kind}`) for the new-flow
-  cap. The active-flows gauge decrements on both idle eviction and tunnel
+  and signaling caps. The active-flows gauge decrements on both idle eviction and tunnel
   teardown, so an abandoned flow table does not leak it. Every label is a
   bounded enum -- no per-client-IP/source-address label.
