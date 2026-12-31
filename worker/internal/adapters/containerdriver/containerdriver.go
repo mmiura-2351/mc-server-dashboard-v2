@@ -1231,7 +1231,8 @@ const networkReadTimeout = 10 * time.Second
 // the Geyser options the Bedrock tunnel needs (docs/app/BEDROCK.md Section 2).
 // Geyser reads a GEYSER_* variable over its config file, and a server without
 // Geyser reads none. With no servers network it is empty: the driver publishes no
-// Bedrock port then.
+// Bedrock port then. The transport is left as the server's Geyser config sets
+// it, so a server set to `both` keeps answering RakNet.
 //
 // The trusted proxy is the Worker's own address on the servers network, not the
 // network's subnet: every container there runs third-party code, and could
@@ -1244,7 +1245,6 @@ func (d *Driver) geyserEnv(ctx context.Context, serverID string) []string {
 		return nil
 	}
 	env := []string{
-		"GEYSER_BEDROCK_TRANSPORT=nethernet",
 		"GEYSER_BEDROCK_WEBRTC_PORT=0",
 		"GEYSER_BEDROCK_SIGNALING_STUN_DISCOVERY=false",
 	}

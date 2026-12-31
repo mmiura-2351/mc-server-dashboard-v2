@@ -66,7 +66,7 @@ pinning, no bundling:
   supported fallback. Geyser auto-detects an installed Floodgate at runtime
   (`auth-type: FLOODGATE`) — no manual configuration is needed on either plugin.
 
-The Worker owns five of Geyser's options. It sets them as environment variables
+The Worker owns four of Geyser's options. It sets them as environment variables
 on every server container it attaches to the servers network
 (`driver.container.network`, `CONFIGURATION.md` Section 6.3, which the shipped
 Compose file sets). Geyser 2.13.0-b1360 or later, the build they were run with,
@@ -75,7 +75,6 @@ change them:
 
 | Variable | Value | Why |
 |---|---|---|
-| `GEYSER_BEDROCK_TRANSPORT` | `nethernet` | Geyser's default. It overrides a leftover `both` or `raknet`: the tunnel carries one UDP port, and `both` needs two. |
 | `GEYSER_BEDROCK_WEBRTC_PORT` | `0` | Geyser's default: WebRTC on the Bedrock port, the one the tunnel carries. |
 | `GEYSER_BEDROCK_SIGNALING_STUN_DISCOVERY` | `false` | The relay replaces every address in Geyser's join answer with its own, so Geyser need not ask public STUN servers for one at every start. |
 | `GEYSER_ADVANCED_BEDROCK_SIGNALING_TRUSTED_PROXIES` | the Worker's address on the servers network | Geyser reads the player's address from the `X-Forwarded-For` header the relay sets, and does not apply its per-address connection limit to the Worker. |
@@ -88,7 +87,8 @@ third-party code and could otherwise forge a player's address to another
 server's Geyser. If the address cannot be read, the Worker logs a warning and
 leaves out the last two options: joins still work, and Geyser takes the
 Worker's address for every Bedrock player. A Worker with no servers network
-sets none of the five.
+sets none of the four. The Worker leaves `transport` as the server's Geyser
+config sets it, and the relay carries Geyser's default, `nethernet`.
 
 The deployment-wide Bedrock gate (`relay.enabled` AND `relay.bedrock_enabled`,
 `GET /api/meta` `bedrock_enabled`) must also be on, or Geyser detection

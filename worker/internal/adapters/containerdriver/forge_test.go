@@ -1036,7 +1036,8 @@ func TestForgeInstallRetrySucceeds(t *testing.T) {
 
 // The Forge install container, first attempt and retry, joins the configured
 // servers network, as the launch container does, rather than the default bridge.
-// Each of the three carries Geyser's tunnel settings.
+// Each of the three carries Geyser's tunnel settings, and leaves the transport as
+// the server's Geyser config sets it.
 func TestForgeInstallContainersJoinTheServersNetwork(t *testing.T) {
 	prev := installRetryBackoff
 	installRetryBackoff = []time.Duration{time.Millisecond, time.Millisecond}
@@ -1069,7 +1070,6 @@ func TestForgeInstallContainersJoinTheServersNetwork(t *testing.T) {
 		return []net.Addr{&net.IPNet{IP: net.ParseIP("198.51.100.3"), Mask: net.CIDRMask(24, 32)}}, nil
 	}
 	wantEnv := []string{
-		"GEYSER_BEDROCK_TRANSPORT=nethernet",
 		"GEYSER_BEDROCK_WEBRTC_PORT=0",
 		"GEYSER_BEDROCK_SIGNALING_STUN_DISCOVERY=false",
 		"GEYSER_ADVANCED_BEDROCK_SIGNALING_TRUSTED_PROXIES=198.51.100.3",
@@ -1094,6 +1094,9 @@ func TestForgeInstallContainersJoinTheServersNetwork(t *testing.T) {
 		}
 		if !slices.Equal(s.Env, wantEnv) {
 			t.Errorf("%s: Env = %q, want %q", s.Name, s.Env, wantEnv)
+		}
+		if slices.ContainsFunc(s.Env, func(e string) bool { return strings.HasPrefix(e, "GEYSER_BEDROCK_TRANSPORT=") }) {
+			t.Errorf("%s: Env sets GEYSER_BEDROCK_TRANSPORT, want the server's own transport left alone", s.Name)
 		}
 	}
 
