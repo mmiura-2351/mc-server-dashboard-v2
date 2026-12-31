@@ -5785,6 +5785,56 @@ async def test_a_servers_own_schedule_waits_for_its_held_run_and_is_not_stale() 
         await drain_schedule_loop(loop, stopping, drain_seconds=_LONG_DRAIN)
 
 
+async def test_a_failed_poll_during_its_servers_run_does_not_make_a_wait_stale() -> (
+    None
+):
+    store = _HangingArchiveStore("write")
+    env = _env(backup_store=store)
+    server = _running_server()
+    backup = _schedule(
+        server,
+        action=ScheduleAction.BACKUP,
+        next_run_at=_NOW - dt.timedelta(seconds=10),
+    )
+    due = _NOW + dt.timedelta(seconds=10)
+    command = _schedule(
+        server,
+        action=ScheduleAction.COMMAND,
+        command="say hi",
+        cadence=Cadence.from_interval(60),
+        next_run_at=due,
+    )
+    env.uow.servers.seed(server)
+    for schedule in (backup, command):
+        env.uow.schedules.seed(schedule)
+    poll = _Fails(env.uow.schedules, "list_due")
+
+    # Each is the loop's own tick, which does not wait for the runs it starts.
+    await RunScheduleTick.tick(env.runner)
+    await asyncio.wait_for(store.entered.wait(), 5)
+    # The command comes due during the backup, and the first tick after its due
+    # instant fails its poll; the next passes the busy server over.
+    poll.down = True
+    env.clock.set(_NOW + _TICK)
+    with pytest.raises(RuntimeError):
+        await RunScheduleTick.tick(env.runner)
+    poll.down = False
+    env.clock.set(_NOW + 2 * _TICK)
+    await RunScheduleTick.tick(env.runner)
+    assert _rows(env, command) == []
+
+    # The backup ends seven minutes in, past the late-run grace of the command.
+    ended = _NOW + dt.timedelta(minutes=7)
+    assert ended - due > LATE_RUN_GRACE
+    env.clock.set(ended)
+    store.release.set()
+    await env.runner.wait_for_runs()
+    await RunScheduleTick.tick(env.runner)
+    await env.runner.wait_for_runs()
+
+    assert _rows(env, command) == [(ScheduleRunOutcome.SUCCESS, None)]
+
+
 async def test_long_runs_stay_capped_across_ticks_and_a_command_does_not_wait() -> None:
     from mc_server_dashboard_api.servers.application.schedule_runner import (
         _MAX_CONCURRENT_RUNS,

@@ -64,10 +64,10 @@ Missed runs: a non-``backup`` occurrence executes only while it is at most
 :data:`LATE_RUN_GRACE` past its due instant at the tick that starts its run. A staler
 one is recorded as SKIPPED and advances: a stop that was due hours ago must not stop
 tonight's players. An occurrence that came due after the previous tick began is never
-stale: no outage delayed it. The ticks that passed its server over while an
-earlier run of that server was in flight do not count, so an occurrence that waited for
-its own server is never stale, however long it waited; nor is one that waited for a slot
-of the cap below. A ``backup`` has no cut-off: however late, it fires once, and
+stale: no outage delayed it. The ticks that came while an earlier run of its own server
+was in flight do not count, one whose poll failed included, so an occurrence is never
+stale for the time it waited for its own server, however long; nor for a wait for a
+slot of the cap below. A ``backup`` has no cut-off: however late, it fires once, and
 advancing past the present coalesces every missed occurrence into that one catch-up.
 
 Concurrency: a tick does not wait for the runs it starts. It hands each server's due
@@ -716,12 +716,16 @@ class RunScheduleTick:
     # Serializes every use of ``uow`` and ``prune_backups``, by the tick and by the
     # server tasks, as a unit of work holds one session at a time.
     _bookkeeping_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
-    # Per server, the task running what a tick found due for it. A tick starts none for
-    # a server that has one: its schedules stay due, and a later tick polls them again.
-    _lanes: dict[ServerId, asyncio.Task[None]] = field(default_factory=dict, repr=False)
-    # Per server a tick passed over because its task was still running: when the tick
-    # before the first such one began. What came due since is not stale.
-    _passed_over: dict[ServerId, dt.datetime | None] = field(
+    # Per server, the task running what a tick found due for it, and when that tick
+    # began. A tick starts none for a server that has one: its schedules stay due, and
+    # a later tick polls them again.
+    _lanes: dict[ServerId, tuple[asyncio.Task[None], dt.datetime]] = field(
+        default_factory=dict, repr=False
+    )
+    # The servers whose task was running when the previous tick began, each with when
+    # the tick that started that task began. The previous tick could not run what they
+    # had due, even if its poll failed, so it does not count for the stale rule.
+    _busy_at_last_tick: dict[ServerId, dt.datetime] = field(
         default_factory=dict, repr=False
     )
     # Caps the starts, stops, restarts and backups in flight, across ticks.
@@ -733,6 +737,10 @@ class RunScheduleTick:
         now = self.clock.now()
         prev_tick_at = self._last_tick_at
         self._last_tick_at = now
+        busy_at_prev_tick = self._busy_at_last_tick
+        self._busy_at_last_tick = {
+            server_id: started for server_id, (_lane, started) in self._lanes.items()
+        }
         # First the records earlier ticks owe: one that commits advances its schedule
         # from when it ran, so the poll below lists it again only for an occurrence that
         # came due meanwhile.
@@ -799,20 +807,18 @@ class RunScheduleTick:
         for group in by_server.values():
             group.sort(key=lambda schedule: schedule.action in lifecycle)
 
-        passed_over = self._passed_over
-        self._passed_over = {}
         for server_id in [*by_server, *(s for s in retries if s not in by_server)]:
-            # Since when an occurrence of this server is not stale.
-            since = passed_over.get(server_id, prev_tick_at)
             if server_id in self._lanes:
                 # Its earlier runs are still in flight. What is due stays due, for the
                 # first tick after they end.
-                self._passed_over[server_id] = since
                 continue
+            # Since when an occurrence of this server is not stale: the ticks that came
+            # while its earlier runs were in flight do not count.
+            since = busy_at_prev_tick.get(server_id, prev_tick_at)
             lane = asyncio.create_task(
                 self._run_lane(by_server[server_id], retries[server_id], now, since)
             )
-            self._lanes[server_id] = lane
+            self._lanes[server_id] = (lane, now)
             lane.add_done_callback(partial(self._lane_ended, server_id))
         # Drop the sent-state of past occurrences, so it stays bounded, but not of one
         # still due: it waits for its run, which would read its sent steps as missed.
@@ -878,7 +884,7 @@ class RunScheduleTick:
         """
 
         if self._lanes:
-            await asyncio.wait(self._lanes.values())
+            await asyncio.wait([lane for lane, _started in self._lanes.values()])
 
     async def cancel_runs(self) -> None:
         """Cancel the runs in flight, and wait for them to end.
@@ -886,7 +892,7 @@ class RunScheduleTick:
         A cancelled backup deletes the archive it wrote before it ends.
         """
 
-        for lane in self._lanes.values():
+        for lane, _started in self._lanes.values():
             lane.cancel()
         await self.wait_for_runs()
 
@@ -1559,9 +1565,9 @@ class RunScheduleTick:
         """Whether the due occurrence is too old to still execute (non-backup).
 
         An occurrence that came due after ``prev_tick_at`` had no earlier tick to run
-        in: no outage delayed it, so it is never stale. For a server that ticks passed
-        over while its run was in flight, ``prev_tick_at`` is when the tick before the
-        first of them began.
+        in: no outage delayed it, so it is never stale. For a server whose earlier run
+        was still in flight when the previous tick began, ``prev_tick_at`` is when the
+        tick that started that run began.
         """
 
         if schedule.next_run_at is None:
