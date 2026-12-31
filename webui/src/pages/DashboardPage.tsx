@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import {
   type ReactNode,
+  type RefObject,
   useCallback,
   useEffect,
   useId,
@@ -789,12 +790,16 @@ function ServerCard({ server, communityId, can, askEula }: ServerRowProps) {
   );
   // The server's MOTD, formatted, under its name.
   const motd = motdOverride(server.config);
+  const nameRef = useRef<HTMLAnchorElement>(null);
 
   return (
     <div className="card server-card">
       <div className="head">
         <span className="name">
-          <Link to={`${dashboardPath(communityId)}/servers/${server.id}`}>
+          <Link
+            ref={nameRef}
+            to={`${dashboardPath(communityId)}/servers/${server.id}`}
+          >
             {server.name}
           </Link>
         </span>
@@ -824,9 +829,10 @@ function ServerCard({ server, communityId, can, askEula }: ServerRowProps) {
         <ServerActions
           server={server}
           state={state}
-          pending={mutation.isPending}
+          pending={mutation.isPending ? mutation.variables.action : null}
           can={can}
           onRun={(action) => mutation.mutate({ action })}
+          nameRef={nameRef}
         />
         <span className="right" title={server.assigned_worker_id ?? undefined}>
           {server.assigned_worker_id !== null
@@ -896,11 +902,15 @@ function ServerRow({ server, communityId, can, askEula }: ServerRowProps) {
     communityId,
     askEula,
   );
+  const nameRef = useRef<HTMLAnchorElement>(null);
 
   return (
     <tr>
       <td>
-        <Link to={`${dashboardPath(communityId)}/servers/${server.id}`}>
+        <Link
+          ref={nameRef}
+          to={`${dashboardPath(communityId)}/servers/${server.id}`}
+        >
           {server.name}
         </Link>
       </td>
@@ -935,9 +945,10 @@ function ServerRow({ server, communityId, can, askEula }: ServerRowProps) {
         <ServerActions
           server={server}
           state={state}
-          pending={mutation.isPending}
+          pending={mutation.isPending ? mutation.variables.action : null}
           can={can}
           onRun={(action) => mutation.mutate({ action })}
+          nameRef={nameRef}
         />
       </td>
     </tr>
@@ -1058,51 +1069,70 @@ const REPEAT_MS = 500;
 
 // A server's lifecycle controls (WEBUI_SPEC.md 6.2): the first action it offers
 // as a labelled button, and the rest in a menu. With nothing left for the menu
-// there is no menu button, and with no action at all, nothing.
+// there is no menu button, and with no action at all, nothing. `pending` is the
+// action of the row's request in flight, and `nameRef` the server's name, which
+// takes the focus when the controls that had it go.
 function ServerActions({
   server,
   state,
   pending,
   can,
   onRun,
+  nameRef,
 }: {
   server: ServerResponse;
   state: ObservedState;
-  pending: boolean;
+  pending: LifecycleAction | null;
   can: Can;
   onRun: (action: LifecycleAction) => void;
+  nameRef: RefObject<HTMLAnchorElement | null>;
 }) {
   const offered = offeredActions(server, state, can);
+  // A request in flight can leave nothing that applies, as a start whose new
+  // intent arrives before the server is placed. Its action stays, held, so the
+  // button and its focus stay until the request settles.
+  if (offered.length === 0 && pending !== null) {
+    offered.push({ action: pending, reasonKey: null });
+  }
   const hasMenu = offered.length > 1;
+  const empty = offered.length === 0;
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLButtonElement>(null);
   const lastRun = useRef(Number.NEGATIVE_INFINITY);
-  // Whether the focus is in the menu, its button or its items.
-  const menuFocused = useRef(false);
+  // Which of the controls has the focus: the button, or the menu (its button
+  // or its items).
+  const focusedOn = useRef<"button" | "menu" | null>(null);
   const reasonId = useId();
 
-  // The browser leaves the focus on the page body when the menu button goes,
-  // as when its Restart puts the server in a state nothing else applies to:
-  // it moves to the row's button instead.
+  // The browser leaves the focus on the page body when the control that has it
+  // goes. When the menu button goes, as when its Restart puts the server in a
+  // state nothing else applies to, the focus moves to the row's button; when
+  // the button goes too, as for a user who may only stop a server they just
+  // stopped, to the server's name.
   useLayoutEffect(() => {
-    if (!hasMenu && menuFocused.current) {
-      menuFocused.current = false;
-      buttonRef.current?.focus();
+    if (focusedOn.current === "menu" && !hasMenu) {
+      focusedOn.current = null;
+      (buttonRef.current ?? nameRef.current)?.focus();
+    } else if (focusedOn.current === "button" && empty) {
+      focusedOn.current = null;
+      nameRef.current?.focus();
     }
-  }, [hasMenu]);
+  }, [hasMenu, empty, nameRef]);
 
-  if (offered.length === 0) {
+  if (empty) {
     return null;
   }
   const [first, ...rest] = offered;
   const text = actionText(first.action, state, server.name);
-  const unavailable = pending || first.reasonKey !== null;
+  const unavailable = pending !== null || first.reasonKey !== null;
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: the focus here is only tracked, to move it to the button when the menu button goes; the buttons are the controls.
+    // biome-ignore lint/a11y/noStaticElementInteractions: the focus here is only tracked, to move it when the control that has it goes; the buttons are the controls.
     <div
       className="server-actions"
       onFocus={(event) => {
-        menuFocused.current = !buttonRef.current?.contains(event.target);
+        focusedOn.current = buttonRef.current?.contains(event.target)
+          ? "button"
+          : "menu";
       }}
       onBlur={(event) => {
         // A window that loses the focus leaves the control the active element.
@@ -1110,7 +1140,7 @@ function ServerActions({
           !event.currentTarget.contains(event.relatedTarget) &&
           document.activeElement !== event.target
         ) {
-          menuFocused.current = false;
+          focusedOn.current = null;
         }
       }}
     >
@@ -1148,7 +1178,7 @@ function ServerActions({
           label="⋯"
           ariaLabel={t("dashboard.moreActions", { name: server.name })}
           className="btn sm"
-          disabled={pending}
+          disabled={pending !== null}
           items={rest.map(({ action }) => {
             const item = actionText(action, state, server.name);
             return {

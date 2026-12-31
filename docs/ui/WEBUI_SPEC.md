@@ -1058,7 +1058,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   crashed under a running intent, Stop alone. A server whose start is held
   (stopping, stopped but not yet released, or whose creation has not finished)
   shows Start disabled with its reason, and what else applies in the menu: Stop
-  while a Worker is still assigned. Two controls never share a label.
+  while a Worker is still assigned and the server reads no transitional state
+  (6.4). Two controls never share a label.
   - Each control's accessible name holds its action and the server's name
     ("Stop survival", "More actions for survival"). The disabled Start stays
     focusable, and its reason is its accessible description and its tooltip.
@@ -1066,7 +1067,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
     button, then the menu button; Enter, Space or ArrowDown opens the menu on
     its first item, and Escape closes it onto the menu button. After an action
     the focus stays on a control of the same row: the button keeps it when it
-    turns from Start into Stop, and takes it when the menu button goes.
+    turns from Start into Stop, stays while its request is in flight, and
+    takes it when the menu button goes. When the button goes too, as for a
+    user who may only stop a server that is now stopping, the server's name
+    takes it.
   - The button drops a second activation within 500 ms of the one it ran, so
     a double click or a second Enter on Start sends one start, and no stop
     once the button has turned into Stop.

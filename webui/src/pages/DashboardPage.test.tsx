@@ -1081,8 +1081,9 @@ describe("DashboardPage server actions", () => {
   // Tab reaches the button, then the menu button. Enter, Space or ArrowDown
   // opens the menu on its first item, and Escape closes it onto the menu
   // button. After each action the focus is on a control of the same row: a
-  // Start that turns into Stop is the same element, and when the menu button
-  // goes, the row's button takes the focus.
+  // Start that turns into Stop is the same element, it stays while its request
+  // is in flight, and when the menu button goes, the row's button takes the
+  // focus.
   it.each(["cards", "table"] as const)(
     "runs from the keyboard and keeps the focus in the row, in the %s view",
     async (view) => {
@@ -1095,19 +1096,46 @@ describe("DashboardPage server actions", () => {
           }),
         ])
         .mockResolvedValue([server({ observed_state: "running" })]);
-      // The restart stays in flight, so the row stays restarting.
+      // The start lands when the test says so. The restart stays in flight,
+      // so the row stays restarting.
+      let land = () => {};
       mockApi.post
-        .mockResolvedValueOnce({})
+        .mockReturnValueOnce(
+          new Promise((resolve) => {
+            land = () => resolve({});
+          }),
+        )
         .mockReturnValueOnce(new Promise(() => {}));
       localStorage.setItem("mcsd.dashboard.viewMode", view);
-      renderPage();
+      const { queryClient } = renderPage();
 
       const button = await screen.findByRole("button", {
         name: actionName("start"),
       });
+      act(() => MockWebSocket.last().open());
       button.focus();
       // Enter on a button clicks it, with no click count.
       fireEvent.click(button, { detail: 0 });
+      await waitFor(() => expect(mockApi.post).toHaveBeenCalledTimes(1));
+      // The new intent arrives before the server is placed, and nothing
+      // applies to a server starting with no Worker.
+      act(() =>
+        MockWebSocket.last().message({
+          stream: "status",
+          ts: "t",
+          payload: { desired_state: "running" },
+          server_id: "s1",
+        }),
+      );
+      expect(
+        queryClient.getQueryData<{ desired_state: string }[]>(
+          serversKey(CID),
+        )?.[0].desired_state,
+      ).toBe("running");
+      // The query cache notifies its observers on the next task.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(button).toHaveFocus();
+      land();
       await waitFor(() =>
         expect(button).toHaveAccessibleName(actionName("stop")),
       );
