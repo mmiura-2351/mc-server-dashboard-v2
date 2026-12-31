@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client.ts";
 import type { components } from "../api/schema";
+import { PageTitle } from "../components/PageTitle.tsx";
 import {
   formatDateTime,
   heartbeatAge,
@@ -61,6 +62,7 @@ export function AdminOverviewPage() {
     <div className="admin-overview">
       <div className="page-head">
         <div>
+          <PageTitle page={t("page.adminOverview")} />
           <h1>{t("page.adminOverview")}</h1>
           <div className="sub">{t("admin.overview.subtitle")}</div>
         </div>

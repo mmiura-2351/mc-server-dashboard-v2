@@ -1,5 +1,6 @@
 import { Link } from "react-router";
 import { useCurrentUser } from "../auth/useCurrentUser.ts";
+import { PageTitle } from "../components/PageTitle.tsx";
 import { t } from "../i18n/index.ts";
 
 // Empty state for the landing route when the signed-in account belongs to zero
@@ -12,6 +13,7 @@ export function NoCommunityPage() {
   const isAdmin = useCurrentUser().data?.is_platform_admin === true;
   return (
     <div className="empty">
+      <PageTitle page={t("noCommunity.title")} />
       <h1 className="big">{t("noCommunity.title")}</h1>
       <p className="sub">{t("noCommunity.body")}</p>
       {isAdmin ? (

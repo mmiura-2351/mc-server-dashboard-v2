@@ -6,9 +6,8 @@ import type { TranslationKey } from "./index.ts";
 // short form (da/dearu mixed with concise noun phrases); technical terms (RCON,
 // JAR, Worker, EULA, ZIP, UUID, MiB) kept as-is.
 export const ja: Record<TranslationKey, string> = {
-  "app.title": "mc-server-dashboard",
+  "app.title": "MC Dashboard",
 
-  "shell.brand": "MC Dashboard",
   "shell.account": "アカウント",
   "shell.switchCommunity": "コミュニティを切り替え",
   "shell.noCommunity": "コミュニティなし",

@@ -379,7 +379,7 @@ describe("AppShell community switcher", () => {
 
     renderApp({ path: "/account", extras: <LocationProbe /> });
 
-    const brand = await screen.findByRole("link", { name: t("shell.brand") });
+    const brand = await screen.findByRole("link", { name: t("app.title") });
     expect(brand).toHaveAttribute("href", LANDING_PATH);
 
     fireEvent.click(brand);

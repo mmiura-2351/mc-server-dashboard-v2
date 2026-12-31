@@ -4,6 +4,7 @@ import { api } from "../api/client.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
 import { Modal } from "../components/Modal.tsx";
+import { PageTitle } from "../components/PageTitle.tsx";
 import { useToast } from "../components/Toast.tsx";
 import {
   heartbeatAge,
@@ -70,6 +71,7 @@ export function AdminWorkersPage() {
     <div className="admin-workers">
       <div className="page-head">
         <div>
+          <PageTitle page={t("page.adminWorkers")} />
           <h1>{t("page.adminWorkers")}</h1>
           <div className="sub">{t("admin.workers.subtitle")}</div>
         </div>

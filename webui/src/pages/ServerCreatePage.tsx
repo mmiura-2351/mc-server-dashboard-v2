@@ -13,6 +13,7 @@ import { ActionButton } from "../components/ActionControl.tsx";
 import { FieldError, fieldErrorProps } from "../components/FieldError.tsx";
 import { FilePicker } from "../components/FilePicker.tsx";
 import { MotdEditor } from "../components/MotdEditor.tsx";
+import { CommunityPageTitle, PageTitle } from "../components/PageTitle.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { UploadProgressList } from "../components/UploadProgress.tsx";
 import { trackUpload } from "../components/useUploadProgress.ts";
@@ -106,6 +107,7 @@ export function ServerCreatePage() {
   if (communities === undefined) {
     return (
       <Chrome>
+        <PageTitle page={t("page.serverCreate")} />
         <p className="sub">{t("auth.loading")}</p>
       </Chrome>
     );
@@ -113,6 +115,7 @@ export function ServerCreatePage() {
   if (cid === undefined || !communities.some((c) => c.id === cid)) {
     return (
       <Chrome>
+        <PageTitle page={t("community.notFound.title")} />
         <div className="empty">
           <div className="big">{t("community.notFound.title")}</div>
           <p className="sub">{t("community.notFound.body")}</p>
@@ -123,6 +126,7 @@ export function ServerCreatePage() {
   if (!canCreate) {
     return (
       <Chrome>
+        <CommunityPageTitle communityId={cid} page={t("page.serverCreate")} />
         <p className="field-error">{t("serverCreate.denied")}</p>
       </Chrome>
     );
@@ -153,10 +157,21 @@ function Chrome({ children }: { children: React.ReactNode }) {
 // half-filled fields.
 const TABS = ["new", "import", "modpack"] as const;
 
+const TAB_LABEL: Record<(typeof TABS)[number], TranslationKey> = {
+  new: "serverCreate.tab.new",
+  import: "serverCreate.tab.import",
+  modpack: "serverCreate.tab.modpack",
+};
+
 function Wizard({ communityId }: { communityId: string }) {
   const [tab, setTab] = useTabHash(TABS);
   return (
     <Chrome>
+      <CommunityPageTitle
+        communityId={communityId}
+        page={t("page.serverCreate")}
+        tab={tab === TABS[0] ? undefined : t(TAB_LABEL[tab])}
+      />
       <div className="tabs" role="tablist">
         <button
           id={tabId("sc", "new")}
