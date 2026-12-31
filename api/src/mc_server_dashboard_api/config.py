@@ -734,12 +734,13 @@ class PortsSettings(_Section):
     the conventional Minecraft port. Both must be a valid TCP port (1..65535) and
     ``range_start <= range_end`` (an inverted range admits no assignable port).
 
-    ``bedrock_range_start`` / ``bedrock_range_end`` bound the dedicated **UDP**
+    ``bedrock_range_start`` / ``bedrock_range_end`` bound the dedicated
     window for per-server public Bedrock ports (``server.bedrock_port``),
-    allocated when a server gets a Geyser plugin that it loads. An
-    independent namespace from the TCP game-port range above (TCP and UDP ports
-    do not collide); the default ``19132..19231`` starts at Bedrock's
-    conventional port so the first allocation lands there.
+    allocated when a server gets a Geyser plugin that it loads. The relay binds
+    a Bedrock port on UDP and on TCP, so on a host that runs both the relay and a
+    Worker the window must not overlap the game-port range above; the default
+    ``19132..19231`` starts at Bedrock's conventional port so the first
+    allocation lands there.
     """
 
     range_start: int = Field(default=25565, gt=0, le=65535)
@@ -822,8 +823,9 @@ class RelaySettings(_Section):
     binds (RELAY.md Section 13): the game listener (players join here, fixed at
     25565 to keep joins port-less) and the Worker dial-back tunnel (25665). When
     ``enabled``, the allocator excludes any of these that fall inside the
-    assignable game-port range so a server is never assigned a port the relay
-    already holds on the host; they are otherwise unused here.
+    assignable game-port range, and, with the Bedrock gate on, inside the
+    Bedrock window, so a server is never assigned a port the relay already
+    holds on the host; they are otherwise unused here.
     """
 
     enabled: bool = False
@@ -837,7 +839,7 @@ class RelaySettings(_Section):
     # Bedrock port has no meaning without the relay's UDP ingress path).
     # ``bedrock_tunnel_port`` is the relay container's published Bedrock tunnel
     # (QUIC) UDP listener host port; when the gate is on, the allocator excludes
-    # it from the assignable Bedrock window like the TCP binds above.
+    # it from the assignable Bedrock window, with the TCP binds above.
     bedrock_enabled: bool = False
     bedrock_tunnel_port: int = Field(default=25675, gt=0, le=65535)
     # The prune window for game_session rows (RELAY.md Section 8). A zero window

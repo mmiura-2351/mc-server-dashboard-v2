@@ -46,8 +46,14 @@ from mc_server_dashboard_api.community.domain.value_objects import (
     ResourceRef,
     UserId,
 )
-from mc_server_dashboard_api.config import DatabaseSettings, Settings
+from mc_server_dashboard_api.config import (
+    DatabaseSettings,
+    PortsSettings,
+    RelaySettings,
+    Settings,
+)
 from mc_server_dashboard_api.dependencies import (
+    build_bedrock_port_range,
     get_audit_recorder,
     get_bedrock_joinability,
     get_create_server,
@@ -712,6 +718,20 @@ def test_auto_assign_skips_the_rcon_port() -> None:
     # ports below it held, the next server gets the one above it.
     taken = set(range(25565, RCON_PORT))
     assert pick_lowest_free_port(_wired_game_port_range(), taken=taken) == 25576
+
+
+def test_bedrock_window_skips_the_relays_tcp_binds() -> None:
+    # The Bedrock window is used on TCP too, inside the relay, where its game and
+    # tunnel listeners are bound: a window over both never hands either out.
+    settings = Settings(
+        database=DatabaseSettings(url="postgresql://x/y"),
+        ports=PortsSettings(bedrock_range_start=25565, bedrock_range_end=25666),
+        relay=RelaySettings(enabled=True, bedrock_enabled=True),
+    )
+    window = build_bedrock_port_range(settings)
+    assert window is not None
+    assert pick_lowest_free_port(window, taken=set()) == 25566
+    assert pick_lowest_free_port(window, taken=set(range(25566, 25665))) == 25666
 
 
 def test_create_with_the_rcon_port_is_409() -> None:

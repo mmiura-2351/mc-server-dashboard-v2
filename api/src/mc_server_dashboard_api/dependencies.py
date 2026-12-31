@@ -2245,18 +2245,18 @@ def _port_range(request: Request) -> PortRange:
     return PortRange(start=ports.range_start, end=ports.range_end, reserved=reserved)
 
 
-def _bedrock_port_range(request: Request) -> PortRange | None:
-    """The assignable Bedrock UDP window, or ``None`` when the gate is off.
+def build_bedrock_port_range(settings: Settings) -> PortRange | None:
+    """The assignable Bedrock window, or ``None`` when the gate is off.
 
     The deployment gate is ``relay.enabled`` AND ``relay.bedrock_enabled``: a
-    public Bedrock UDP port only exists on the relay's ingress, so without that
-    path a Geyser install must not allocate one. When on, the relay's Bedrock
-    tunnel UDP listener port is excluded from the window like the relay's TCP
-    binds in :func:`_port_range`; ``PortRange`` ignores it
-    when it falls outside the window.
+    public Bedrock port only exists on the relay's ingress, so without that
+    path a Geyser install must not allocate one. When on, the window excludes
+    every port the relay itself binds: a Bedrock port is bound on UDP and on
+    TCP, so the relay's Bedrock tunnel UDP listener and its game and tunnel TCP
+    listeners are all reserved. ``PortRange`` ignores those that fall outside
+    the window.
     """
 
-    settings = get_settings(request)
     relay = settings.relay
     if not (relay.enabled and relay.bedrock_enabled):
         return None
@@ -2264,8 +2264,14 @@ def _bedrock_port_range(request: Request) -> PortRange | None:
     return PortRange(
         start=ports.bedrock_range_start,
         end=ports.bedrock_range_end,
-        reserved=frozenset({relay.bedrock_tunnel_port}),
+        reserved=frozenset(
+            {relay.bedrock_tunnel_port, relay.game_port, relay.tunnel_port}
+        ),
     )
+
+
+def _bedrock_port_range(request: Request) -> PortRange | None:
+    return build_bedrock_port_range(get_settings(request))
 
 
 def get_check_port(request: Request) -> CheckPort:
