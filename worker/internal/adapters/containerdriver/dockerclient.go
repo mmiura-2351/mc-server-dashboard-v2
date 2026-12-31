@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -94,6 +95,7 @@ type createBody struct {
 	Cmd              []string            `json:"Cmd"`
 	User             string              `json:"User,omitempty"`
 	WorkingDir       string              `json:"WorkingDir"`
+	Env              []string            `json:"Env,omitempty"`
 	Labels           map[string]string   `json:"Labels,omitempty"`
 	ExposedPorts     map[string]struct{} `json:"ExposedPorts,omitempty"`
 	HostConfig       hostConfig          `json:"HostConfig"`
@@ -152,6 +154,7 @@ func (c *EngineClient) Create(ctx context.Context, spec CreateSpec) (string, err
 		Cmd:        spec.Cmd,
 		User:       spec.User,
 		WorkingDir: spec.WorkingDir,
+		Env:        spec.Env,
 		Labels:     spec.Labels,
 		HostConfig: hostConfig{
 			Binds: spec.Binds, CPUShares: spec.CPUShares,
@@ -527,6 +530,29 @@ func (c *EngineClient) Stats(ctx context.Context, id string) (ContainerStats, er
 		return ContainerStats{}, err
 	}
 	return raw.toStats(), nil
+}
+
+// NetworkSubnets returns the subnets in the named network's IPAM configuration.
+func (c *EngineClient) NetworkSubnets(ctx context.Context, name string) ([]netip.Prefix, error) {
+	var resp struct {
+		IPAM struct {
+			Config []struct {
+				Subnet string `json:"Subnet"`
+			} `json:"Config"`
+		} `json:"IPAM"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/networks/"+name, nil, nil, &resp); err != nil {
+		return nil, err
+	}
+	subnets := make([]netip.Prefix, 0, len(resp.IPAM.Config))
+	for _, cfg := range resp.IPAM.Config {
+		subnet, err := netip.ParsePrefix(cfg.Subnet)
+		if err != nil {
+			return nil, fmt.Errorf("containerdriver: network %s: %w", name, err)
+		}
+		subnets = append(subnets, subnet)
+	}
+	return subnets, nil
 }
 
 // statsResponse is the subset of the Engine stats document the driver reads.

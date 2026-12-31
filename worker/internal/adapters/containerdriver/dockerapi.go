@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/netip"
 	"time"
 )
 
@@ -126,6 +127,9 @@ type dockerAPI interface {
 	Logs(ctx context.Context, id string) (io.ReadCloser, error)
 	// Stats reads a one-shot resource sample for a running container (FR-MON-3).
 	Stats(ctx context.Context, id string) (ContainerStats, error)
+	// NetworkSubnets returns the subnets of the named network, as its IPAM
+	// configuration lists them.
+	NetworkSubnets(ctx context.Context, name string) ([]netip.Prefix, error)
 }
 
 // ContainerStats is a one-shot resource sample from the Engine stats endpoint
@@ -147,6 +151,8 @@ type CreateSpec struct {
 	Image      string
 	Cmd        []string
 	WorkingDir string
+	// Env is the container's environment, as KEY=value entries.
+	Env []string
 	// Binds are host:container bind-mount specs.
 	Binds []string
 	// Ports are the container→host port publications.
