@@ -86,9 +86,15 @@ address and not the subnet, because every container on the network runs
 third-party code and could otherwise forge a player's address to another
 server's Geyser. If the address cannot be read, the Worker logs a warning and
 leaves out the last two options: joins still work, and Geyser takes the
-Worker's address for every Bedrock player. A Worker with no servers network
-sets none of the four. The Worker leaves `transport` as the server's Geyser
-config sets it, and the relay carries Geyser's default, `nethernet`.
+Worker's address for every Bedrock player. Geyser then also applies its limit
+of 8 signaling connections per address to the Worker, so every player shares
+that limit. A Worker with no servers network sets none of the four. The Worker
+leaves `transport` as the server's Geyser config sets it, and the relay
+carries Geyser's default, `nethernet`. A server set to `both` keeps only
+RakNet: Geyser logs an ERROR at start because RakNet and NetherNet would share
+the Bedrock port, and the fix it suggests, a different `webrtc-port`, has no
+effect while the Worker sets that variable (measured on Geyser Standalone
+2.13.0-b1360).
 
 The deployment-wide Bedrock gate (`relay.enabled` AND `relay.bedrock_enabled`,
 `GET /api/meta` `bedrock_enabled`) must also be on, or Geyser detection
