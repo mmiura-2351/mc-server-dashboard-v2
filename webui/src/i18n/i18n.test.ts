@@ -42,6 +42,31 @@ describe("dictionaries", () => {
     );
     expect(ja["serverDetail.forceStop.dialogBody.kill"]).toContain("30秒");
   });
+
+  // The Import ZIP and Modpack tabs' texts: what a tab shows before the user
+  // submits stays within about two lines of the form at 768 px, and the
+  // messages it shows after a submit within 240 and 140 characters.
+  it.each([
+    [
+      "Import ZIP",
+      "serverCreate.import.",
+      /^serverCreate\.import\.(error\.|tooLarge|noFile$)/,
+    ],
+    [
+      "Modpack",
+      "serverCreate.modpack.",
+      /^serverCreate\.modpack\.(error\.|created$|running$)/,
+    ],
+  ])("keeps the %s tab's texts short", (_tab, prefix, shownAfter) => {
+    const keys = (Object.keys(en) as (keyof typeof en)[]).filter((key) =>
+      key.startsWith(prefix),
+    );
+    for (const key of keys) {
+      const [enMax, jaMax] = shownAfter.test(key) ? [240, 140] : [200, 120];
+      expect(Array.from(en[key]).length, key).toBeLessThanOrEqual(enMax);
+      expect(Array.from(ja[key]).length, key).toBeLessThanOrEqual(jaMax);
+    }
+  });
 });
 
 // The server notices and confirmations that ran to several lines: each is a
@@ -117,21 +142,6 @@ describe("notices and confirmations in parts", () => {
       }
     }
   });
-
-  // The Import ZIP tab's texts: what it shows before the user submits
-  // stays within about two lines of the form at 768 px, and the messages it
-  // answers a submit with within 240 and 140 characters.
-  it("keeps the Import ZIP tab's texts short", () => {
-    const shownAfter = /^serverCreate\.import\.(error\.|tooLarge|noFile$)/;
-    const keys = (Object.keys(en) as (keyof typeof en)[]).filter((key) =>
-      key.startsWith("serverCreate.import."),
-    );
-    for (const key of keys) {
-      const [enMax, jaMax] = shownAfter.test(key) ? [240, 140] : [200, 120];
-      expect(Array.from(en[key]).length, key).toBeLessThanOrEqual(enMax);
-      expect(Array.from(ja[key]).length, key).toBeLessThanOrEqual(jaMax);
-    }
-  });
 });
 
 describe("t() interpolation", () => {
@@ -154,6 +164,23 @@ describe("t() interpolation", () => {
       "Refreshed catalog: paper",
     );
   });
+
+  // A toast that closes by itself stays 2 s plus 100 ms a character, up to
+  // 12 s (Toast.tsx), so it has time for 100 characters. The Modpack tab's
+  // success toast fits that with a large pack's counts filled in.
+  it.each(["en", "ja"] as const)(
+    "fills the Modpack tab's success toast within 100 characters in %s",
+    (language) => {
+      setLanguage(language);
+      const toast = t("serverCreate.modpack.created", {
+        mods: 120,
+        clientOnly: 15,
+        loader: "fabric",
+        loaderVersion: "0.16.14",
+      });
+      expect(Array.from(toast).length, toast).toBeLessThanOrEqual(100);
+    },
+  );
 
   it("substitutes multiple tokens and stringifies numbers", () => {
     expect(t("admin.versions.gcDone", { bytes: "412.0 MiB", count: 3 })).toBe(

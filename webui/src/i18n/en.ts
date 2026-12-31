@@ -1862,8 +1862,14 @@ export const en = {
   // Modpack tab. The server takes the pack's type and version; the loader build
   // it runs is the one the platform resolves.
   "serverCreate.modpack.heading": "Create from a Modrinth modpack",
-  "serverCreate.modpack.hint":
-    "The server takes the pack's Minecraft version, its loader (Fabric or Forge), its mods and its other files. Mods the pack or Modrinth marks as client-only are recorded but not deployed. The server runs the loader build this dashboard resolves, which can differ from the one the pack names.",
+  "serverCreate.modpack.lead":
+    "The server gets the pack's Minecraft version, loader (Fabric or Forge), mods and other files.",
+  // A mod the pack's env or its Modrinth project marks unsupported on a
+  // server: a plugin row with side client, not deployed.
+  "serverCreate.modpack.clientOnly":
+    "Client-only mods are recorded but not installed.",
+  "serverCreate.modpack.loaderBuild":
+    "The loader build may differ from the one the pack names.",
   "serverCreate.modpack.source": "Source",
   "serverCreate.modpack.sourceSearch": "Search Modrinth",
   "serverCreate.modpack.sourceUpload": "Upload a .mrpack file",
@@ -1883,7 +1889,7 @@ export const en = {
     "Creating a server from a modpack downloads every file of the pack, which can take several minutes for a large one. The server appears in the server list once it is done.",
   "serverCreate.created": "Server “{name}” created.",
   "serverCreate.modpack.created":
-    "Server created with {mods} mods, {clientOnly} of them client-only and not deployed. The pack asks for {loader} {loaderVersion}; the server runs the build this dashboard resolves.",
+    "Server created: {mods} mods, {clientOnly} client-only and not installed. The pack asks for {loader} {loaderVersion}.",
   // No answer came: a lost connection, or a proxy that gave up, such as the
   // tunnel after 125 seconds. The API runs the creation to its end.
   "serverCreate.modpack.error.noAnswer":
@@ -1897,7 +1903,7 @@ export const en = {
   "serverCreate.modpack.error.uploadFailed":
     "The upload stopped before it finished. Check the server list before you try again. For a large pack on Modrinth, pick it from the search instead: the dashboard then downloads it itself.",
   "serverCreate.modpack.error.file_too_large":
-    "That modpack is too large. A .mrpack may be at most 512 MiB, hold at most 10,000 entries and unpack to at most 1 GiB; a jar among its overrides may be at most 512 MiB, and its server.properties at most 4 MiB with the new server's port and RCON settings written to it. Nothing was created.",
+    "That modpack is over a limit, so nothing was created. Limits: 512 MiB for the .mrpack, 10,000 entries, 1 GiB unpacked, 512 MiB per jar in its overrides, and 4 MiB for server.properties once the new port and RCON settings are written.",
   "serverCreate.modpack.error.modpack_too_large":
     "That modpack lists too much to install. Its index may be at most 2 MiB, and list at most 2,000 files and 2 GiB to download. Nothing was created.",
   "serverCreate.modpack.error.invalid_archive":
@@ -1947,7 +1953,7 @@ export const en = {
   "serverCreate.modpack.error.seed_failed":
     "The server was created, but its creation from the modpack did not finish, so the server is incomplete. Delete it and create it again.",
   "serverCreate.modpack.error.bedrock_port_range_exhausted":
-    "The server was created, but it is incomplete: the modpack has Geyser, and no Bedrock port is free for it. First remove Geyser from a server that does not need it, or ask a platform administrator to widen the Bedrock port range. Then delete this server and create it again.",
+    "The server was created but is incomplete: it has Geyser and no Bedrock port is free. First remove Geyser from a server that does not need it, or have a platform administrator widen the range. Then delete this server and create it again.",
 
   // Community settings (WEBUI_SPEC.md 6.10).
   "communitySettings.loading": "Loading…",

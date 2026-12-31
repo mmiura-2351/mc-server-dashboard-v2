@@ -1654,6 +1654,23 @@ describe("modpack tab (#4987)", () => {
     );
   }
 
+  // Under the heading, one lead says what the server gets from the pack, and
+  // a list under it holds the two caveats.
+  it("says what the server gets in one lead, and lists the two caveats under it", async () => {
+    renderPage(`/communities/${CID}/servers/new#modpack`);
+    const lead = (await screen.findByText(t("serverCreate.modpack.heading")))
+      .nextElementSibling as HTMLElement;
+    const list = lead.nextElementSibling as HTMLElement;
+
+    expect(list.tagName).toBe("UL");
+    expect(lead.tagName).toBe("P");
+    expect(lead).toHaveTextContent(t("serverCreate.modpack.lead"));
+    expect(Array.from(list.children, (item) => item.textContent)).toEqual([
+      t("serverCreate.modpack.clientOnly"),
+      t("serverCreate.modpack.loaderBuild"),
+    ]);
+  });
+
   it("lists the packs a search finds, and creates from the picked version", async () => {
     mockApi.post.mockResolvedValue(CREATED);
     await pickFromSearch();
