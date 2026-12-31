@@ -6,7 +6,7 @@
 // standing in for the API's RelayService.ValidateBedrockTunnel. That RPC and
 // the credential it backs are minted by the API-side OpenBedrockTunnel dispatch
 // and are out of scope here; this suite's job is the wire path AFTER a
-// credential is accepted: relay UDP ingress -> QUIC tunnel -> Worker ->
+// credential is accepted: relay UDP and TCP ingress -> QUIC tunnel -> Worker ->
 // container port, mirroring how relay_e2e_test.go covers the Java path's
 // protocol-level behavior without a real API driving it end to end.
 //
@@ -50,12 +50,15 @@ import (
 
 // Shared test fixture. Kept in sync with worker/test/e2e/bedrock_e2e_test.go's
 // matching declarations of the same name (bedrockE2EServerID, bedrockE2EToken,
-// bedrockE2EDefaultBedrockPort, bedrockE2EPort) -- both files are maintained
-// together in the same PR; change one, change both.
+// bedrockE2EDefaultBedrockPort, bedrockE2EPublicAddr, bedrockE2EPort) -- both
+// files are maintained together in the same PR; change one, change both.
 const (
 	bedrockE2EServerID           = "bedrock-e2e-server"
 	bedrockE2EToken              = "bedrock-e2e-token"
 	bedrockE2EDefaultBedrockPort = 19140
+	// bedrockE2EPublicAddr is the relay's public address in the join answer.
+	// An IP literal resolves to itself, so no DNS is involved.
+	bedrockE2EPublicAddr = "192.0.2.10"
 
 	// bedrockE2EMaxServe bounds how long this side keeps the listener up if the
 	// orchestrator never creates the stop file (e.g. it crashed) -- a safety net,
@@ -68,7 +71,7 @@ const (
 // it so the harness can run alongside a live bedrock-enabled relay-profile
 // deployment already holding the default -- the same posture as
 // scripts/run_relay_e2e.sh's port overrides), else the default. The default
-// sits inside the compose-published client window (19132-19231/udp).
+// sits inside the compose-published client window (19132-19231, UDP and TCP).
 func bedrockE2EPort(t *testing.T) uint32 {
 	t.Helper()
 	v := os.Getenv("MCD_BEDROCK_E2E_BEDROCK_PORT")
@@ -131,7 +134,8 @@ func TestServeBedrockTunnelForE2E(t *testing.T) {
 	preAuthCaps := ipcaps.NewIPCaps(0, 0, 0, nil, logger)
 	newIPCaps := func() *ipcaps.IPCaps { return ipcaps.NewIPCaps(0, 0, 0, nil, logger) }
 
-	ln, err := bedrock.NewListener(addr, tlsConf, stubValidator{bedrockPort: bedrockE2EPort(t)}, preAuthCaps, newIPCaps, noopSessionRecorder{}, nil, logger)
+	public := bedrock.NewPublicAddrs(func() string { return bedrockE2EPublicAddr }, logger)
+	ln, err := bedrock.NewListener(addr, tlsConf, stubValidator{bedrockPort: bedrockE2EPort(t)}, preAuthCaps, newIPCaps, public, noopSessionRecorder{}, nil, logger)
 	if err != nil {
 		t.Fatalf("bedrock.NewListener(%q): %v", addr, err)
 	}

@@ -71,20 +71,22 @@ const udpRecvBufferBytes = 4 << 20 // 4 MiB
 // per-flow ping cap already bounds the amplifying ping.
 const sendQueueDepth = 1024
 
-// Tunnel is one bound Bedrock server: a public UDP port mapped to a Worker's
-// authenticated QUIC connection, with a per-client flow table and per-IP abuse
-// caps (docs/app/BEDROCK_TUNNEL.md). The authenticated QUIC dial-out IS the
+// Tunnel is one bound Bedrock server: a public port, on UDP and TCP, mapped to
+// a Worker's authenticated QUIC connection, with a per-client flow table,
+// NetherNet's signaling on the TCP side, and per-IP abuse caps
+// (docs/app/BEDROCK_TUNNEL.md). The authenticated QUIC dial-out IS the
 // registration -- a Tunnel holds no state beyond this live mapping, and there
 // is no separate server table anywhere in the relay.
 type Tunnel struct {
-	udpConn  net.PacketConn
-	quicConn *quic.Conn
-	flows    *FlowTable
-	caps     *ipcaps.IPCaps
-	serverID string
-	sessions SessionRecorder
-	metrics  *metrics.Metrics
-	logger   *slog.Logger
+	udpConn   net.PacketConn
+	signaling *signaling
+	quicConn  *quic.Conn
+	flows     *FlowTable
+	caps      *ipcaps.IPCaps
+	serverID  string
+	sessions  SessionRecorder
+	metrics   *metrics.Metrics
+	logger    *slog.Logger
 
 	// framePool recycles the flow-id-prefixed frame buffers that cross the
 	// reader->sender channel, removing the per-datagram allocation on the ingress
@@ -102,14 +104,25 @@ type Tunnel struct {
 	closeOnce sync.Once
 }
 
-// bind opens the public UDP port for bedrockPort and wires it to quicConn. A
-// bind failure (most likely the port already held by a not-yet-unbound prior
-// connection for the same server, e.g. a Worker redial racing its old QUIC
-// connection's idle timeout -- docs/app/BEDROCK_TUNNEL.md) is returned as-is
-// for the caller to treat as a handshake rejection.
-func bind(bedrockPort uint32, serverID string, quicConn *quic.Conn, caps *ipcaps.IPCaps, sessions SessionRecorder, m *metrics.Metrics, logger *slog.Logger) (*Tunnel, error) {
+// bind opens the public port for bedrockPort on UDP and on TCP and wires both
+// to quicConn. caps bounds the UDP flows and signalingCaps the TCP
+// connections of each source address. A bind failure on either (most likely
+// the port already held by a not-yet-unbound prior connection for the same
+// server, e.g. a Worker redial racing its old QUIC connection's idle timeout
+// -- docs/app/BEDROCK_TUNNEL.md) is returned as-is for the caller to treat as
+// a handshake rejection, with neither port left bound.
+func bind(bedrockPort uint32, serverID string, quicConn *quic.Conn, caps, signalingCaps *ipcaps.IPCaps, public *PublicAddrs, sessions SessionRecorder, m *metrics.Metrics, logger *slog.Logger) (*Tunnel, error) {
 	udpConn, err := net.ListenPacket("udp", fmt.Sprintf(":%d", bedrockPort))
 	if err != nil {
+		m.BedrockBindFailure()
+		return nil, err
+	}
+	// TCP takes the port UDP got: bedrockPort itself, or the OS-assigned one
+	// when bedrockPort is 0.
+	port := udpConn.LocalAddr().(*net.UDPAddr).Port
+	tcpLn, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+	if err != nil {
+		_ = udpConn.Close()
 		m.BedrockBindFailure()
 		return nil, err
 	}
@@ -118,6 +131,7 @@ func bind(bedrockPort uint32, serverID string, quicConn *quic.Conn, caps *ipcaps
 	}
 	t := &Tunnel{
 		udpConn:       udpConn,
+		signaling:     newSignaling(tcpLn, quicConn, port, signalingCaps, public, m, logger),
 		quicConn:      quicConn,
 		flows:         NewFlowTable(flowIdleTimeout, nil),
 		caps:          caps,
@@ -178,9 +192,9 @@ func readUDPRecvBuffer(conn *net.UDPConn) (int, error) {
 // Addr returns the bound public UDP address (test/diagnostic use).
 func (t *Tunnel) Addr() net.Addr { return t.udpConn.LocalAddr() }
 
-// run pumps RakNet datagrams both directions until ctx is cancelled or the
-// QUIC connection closes, then unbinds the UDP port. It blocks; the caller
-// runs it in the accepted connection's own goroutine.
+// run pumps datagrams both directions and serves signaling until ctx is
+// cancelled or the QUIC connection closes, then unbinds the port. It blocks;
+// the caller runs it in the accepted connection's own goroutine.
 func (t *Tunnel) run(ctx context.Context) {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -200,6 +214,12 @@ func (t *Tunnel) run(ctx context.Context) {
 	go func() {
 		defer close(sweepDone)
 		t.sweepLoop(runCtx)
+	}()
+
+	signalingDone := make(chan struct{})
+	go func() {
+		defer close(signalingDone)
+		t.signaling.serve()
 	}()
 
 	// Ingress is split across two goroutines joined by a bounded channel so the
@@ -228,10 +248,11 @@ func (t *Tunnel) run(ctx context.Context) {
 	// close is idempotent: if a takeover already force-closed this tunnel
 	// concurrently, this is a no-op; otherwise it is this tunnel's own natural
 	// teardown, closing the QUIC connection (visible to the Worker immediately
-	// rather than waiting out its idle timeout) and the UDP socket (which unblocks
-	// pumpUDPToQueue's blocking ReadFrom).
+	// rather than waiting out its idle timeout), the UDP socket (which unblocks
+	// pumpUDPToQueue's blocking ReadFrom) and the signaling server.
 	t.close("tunnel closing")
 	udpDone.Wait()
+	<-signalingDone
 
 	// Stop the idle sweep and join it. The sweep Ends the session of every
 	// promoted flow it evicts, and run() returning is what releases the handle
@@ -255,7 +276,7 @@ func (t *Tunnel) run(ctx context.Context) {
 	}
 }
 
-// close force-closes the QUIC connection and unbinds the UDP port. It is
+// close force-closes the QUIC connection and unbinds the port. It is
 // idempotent (sync.Once) and safe to call concurrently, so both this Tunnel's
 // own natural teardown (run, above) and an external takeover of its port by a
 // new connection (Listener.bindOrTakeover) can call it without risking a
@@ -268,9 +289,12 @@ func (t *Tunnel) close(reason string) {
 	})
 }
 
-// unbind closes the bound UDP port.
+// unbind closes the bound port, on UDP and on TCP. It frees both at once, so a
+// takeover can bind the port again right after, even for a tunnel whose run
+// never started.
 func (t *Tunnel) unbind() {
 	_ = t.udpConn.Close()
+	t.signaling.close()
 }
 
 // pumpQUICToUDP reads RakNet datagrams the Worker forwards from the container

@@ -165,7 +165,7 @@ func New(reg prometheus.Registerer, version string) *Metrics {
 		}, []string{"reason"}),
 		bedrockBindFailures: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "relay_bedrock_bind_failures_total",
-			Help: "Public UDP port bind (ListenPacket) failures for Bedrock tunnels.",
+			Help: "Public port bind failures, on UDP or TCP, for Bedrock tunnels.",
 		}),
 		bedrockActiveFlows: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "relay_bedrock_active_flows",
@@ -304,7 +304,7 @@ func (m *Metrics) BedrockTunnelRejected(reason string) {
 	m.bedrockTunnelsRejected.WithLabelValues(reason).Inc()
 }
 
-// BedrockBindFailure records a public UDP port bind (ListenPacket) failure.
+// BedrockBindFailure records a public port bind failure, on UDP or TCP.
 func (m *Metrics) BedrockBindFailure() {
 	if m == nil {
 		return

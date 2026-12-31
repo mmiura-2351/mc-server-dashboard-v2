@@ -167,12 +167,16 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		bedrockTLS.NextProtos = []string{bedrock.ALPN}
 		// Pre-auth handshake-window caps on the QUIC listener itself (mirroring
 		// tunnelCaps above) -- distinct from the per-tunnel caps below, which govern
-		// the public UDP ingress of each bound tunnel.
+		// the public ingress of each bound tunnel: its UDP flows and, from a second
+		// instance, its signaling connections.
 		bedrockTunnelCaps := ipcaps.NewIPCaps(cfg.Bedrock.TunnelMaxConnsPerIP, 0, 0, time.Now, logger)
 		newBedrockIPCaps := func() *ipcaps.IPCaps {
 			return ipcaps.NewIPCaps(cfg.Bedrock.MaxFlowsPerIP, cfg.Bedrock.NewFlowsPerIPPerSecond, 0, time.Now, logger)
 		}
-		bedrockLn, err = bedrock.NewListener(cfg.Bedrock.TunnelListen, bedrockTLS, apiClient, bedrockTunnelCaps, newBedrockIPCaps, reporter, m, logger)
+		// The relay names its public address in each NetherNet join answer by
+		// resolving the base domain players reach it at.
+		public := bedrock.NewPublicAddrs(svc.BaseDomain, logger)
+		bedrockLn, err = bedrock.NewListener(cfg.Bedrock.TunnelListen, bedrockTLS, apiClient, bedrockTunnelCaps, newBedrockIPCaps, public, reporter, m, logger)
 		if err != nil {
 			return fmt.Errorf("bind bedrock tunnel listener %q: %w", cfg.Bedrock.TunnelListen, err)
 		}

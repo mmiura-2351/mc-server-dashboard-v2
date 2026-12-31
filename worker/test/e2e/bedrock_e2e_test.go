@@ -10,16 +10,21 @@
 // user-defined-network path (docs/app/BEDROCK_TUNNEL.md Section 2: the worker
 // reaches Geyser over the docker network exactly as it reaches the Java port).
 //
-// This suite asserts the three things the relay's and the worker's own
+// This suite asserts the things the relay's and the worker's own
 // package-level tests cannot: they fake the OTHER side (relay tests fake the
 // Worker's QUIC client; worker tests fake the relay AND the container's UDP
 // target). Here, a scripted "Bedrock client" -- a plain UDP socket sending a
-// RakNet Unconnected Ping -- proves, over REAL sockets throughout:
+// RakNet Unconnected Ping, and an HTTP client sending NetherNet's join
+// requests -- proves, over REAL sockets throughout:
 //  1. a datagram reaches the container, which the driver started hardened like
 //     every server container, and the reply returns through the same flow
 //     (TestBedrockTunnelEndToEnd's initial round trip),
-//  2. two concurrent clients demux correctly (their pings never cross), and
-//  3. tunnel teardown on server stop unbinds the relay's public UDP port.
+//  2. two concurrent clients demux correctly (their pings never cross),
+//  3. GET /v1/join on the public port's TCP side returns the container's
+//     answer, and the container received the caller's address in
+//     X-Forwarded-For; the answer to POST /v1/join/<id> names the relay's
+//     public address in place of the container's candidate, and
+//  4. tunnel teardown on server stop unbinds the relay's public port.
 //
 // Not proven here (explicitly out of scope): the API's OpenBedrockTunnel
 // dispatch and ValidateBedrockTunnel credential minting (faked by
@@ -38,8 +43,10 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -57,12 +64,13 @@ import (
 // Shared test fixture. Kept in sync with
 // relay/test/e2e/bedrock_relay_e2e_test.go's matching declarations of the same
 // name (bedrockE2EServerID, bedrockE2EToken, bedrockE2EDefaultBedrockPort,
-// bedrockE2EPort) -- both files are maintained together in the same PR; change
-// one, change both.
+// bedrockE2EPublicAddr, bedrockE2EPort) -- both files are maintained together
+// in the same PR; change one, change both.
 const (
 	bedrockE2EServerID           = "bedrock-e2e-server"
 	bedrockE2EToken              = "bedrock-e2e-token"
 	bedrockE2EDefaultBedrockPort = 19140
+	bedrockE2EPublicAddr         = "192.0.2.10"
 )
 
 // bedrockE2EPort returns the public bedrock_port fixture:
@@ -70,7 +78,7 @@ const (
 // it so the harness can run alongside a live bedrock-enabled relay-profile
 // deployment already holding the default -- the same posture as
 // scripts/run_relay_e2e.sh's port overrides), else the default. The default
-// sits inside the compose-published client window (19132-19231/udp).
+// sits inside the compose-published client window (19132-19231, UDP and TCP).
 func bedrockE2EPort(t *testing.T) uint32 {
 	t.Helper()
 	v := os.Getenv("MCD_BEDROCK_E2E_BEDROCK_PORT")
@@ -133,6 +141,27 @@ func pingRelay(relayPublicAddr string, pingTime int64) (int64, error) {
 		return 0, err
 	}
 	return parseUnconnectedPong(buf[:n])
+}
+
+// signalingRequest sends one NetherNet signaling request to the relay's public
+// port and returns the status, the body, and the X-Forwarded-For the stub
+// reported.
+func signalingRequest(method, url string) (status int, body, forwardedFor string, err error) {
+	req, err := http.NewRequest(method, url, strings.NewReader(""))
+	if err != nil {
+		return 0, "", "", err
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, "", "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return 0, "", "", err
+	}
+	return resp.StatusCode, string(data), resp.Header.Get("X-Stub-Forwarded-For"), nil
 }
 
 // pollUntil retries cond every 200ms until it returns true or timeout elapses,
@@ -319,7 +348,31 @@ func TestBedrockTunnelEndToEnd(t *testing.T) {
 		}
 	}
 
-	// 3. Tunnel teardown on server stop unbinds the relay's public UDP port.
+	// 3. NetherNet signaling rides the tunnel to the container's TCP port. The
+	// status request returns the stub's answer, which received this client's
+	// address in X-Forwarded-For.
+	status, body, forwardedFor, err := signalingRequest(http.MethodGet, "http://"+relayPublicAddr+"/v1/join")
+	if err != nil {
+		t.Fatalf("GET /v1/join: %v", err)
+	}
+	if status != http.StatusOK || body != `{"stub":"geyser"}` {
+		t.Fatalf("GET /v1/join = %d %q, want 200 with the stub's status", status, body)
+	}
+	if forwardedFor != "127.0.0.1" {
+		t.Fatalf("stub received X-Forwarded-For %q, want the caller's address 127.0.0.1", forwardedFor)
+	}
+	// The join answer names the relay's public address on the public port, and
+	// not the container's own candidate.
+	status, body, _, err = signalingRequest(http.MethodPost, "http://"+relayPublicAddr+"/v1/join/12345")
+	if err != nil {
+		t.Fatalf("POST /v1/join/12345: %v", err)
+	}
+	wantCandidate := fmt.Sprintf("a=candidate:80000000 1 UDP 1694498815 %s %d typ srflx raddr 0.0.0.0 rport 0\r\n", bedrockE2EPublicAddr, bedrockPort)
+	if status != http.StatusOK || !strings.Contains(body, wantCandidate) || strings.Contains(body, "typ host") {
+		t.Fatalf("POST /v1/join/12345 = %d %q, want 200 naming only %q", status, body, wantCandidate)
+	}
+
+	// 4. Tunnel teardown on server stop unbinds the relay's public port.
 	// Close is what the worker's OpenBedrockTunnel/CloseBedrockTunnel command
 	// handler calls on a server stop (worker/internal/application/instancemanager);
 	// driven directly here since this suite's job is the tunnel/data-path
@@ -332,6 +385,11 @@ func TestBedrockTunnelEndToEnd(t *testing.T) {
 			return false
 		}
 		_ = l.Close()
+		tl, err := net.Listen("tcp", relayPublicAddr)
+		if err != nil {
+			return false
+		}
+		_ = tl.Close()
 		return true
 	})
 }
