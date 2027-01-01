@@ -76,7 +76,9 @@ vi.mock("../permissions/ActiveCommunityProvider.tsx", () => ({
   }),
 }));
 // The detail page reads its capabilities here; the tab alone takes `can`.
-vi.mock("../permissions/useCan.ts", () => ({ useCan: () => allow }));
+vi.mock("../permissions/useCan.ts", () => ({
+  usePermissions: () => ({ status: "loaded", can: allow }),
+}));
 
 // biome-ignore lint/suspicious/noExplicitAny: minimal server fixture for the tab.
 function server(overrides: Record<string, unknown> = {}): any {

@@ -39,7 +39,13 @@ import { useServerToast } from "../components/useServerToast.ts";
 import { shortId } from "../format.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import { MOTD_KEY } from "../motd.ts";
-import { type Can, useCan } from "../permissions/useCan.ts";
+import type { PermissionCode } from "../permissions/catalog.ts";
+import { PermissionsNotLoaded } from "../permissions/PermissionsNotLoaded.tsx";
+import {
+  type Can,
+  type Permissions,
+  usePermissions,
+} from "../permissions/useCan.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
 import { dashboardPath } from "../routes.ts";
@@ -204,7 +210,7 @@ function Loaded({
   communityId: string;
   serverId: string;
 }) {
-  const can = useCan();
+  const permissions = usePermissions();
   // The header's incomplete-creation notice, which Start and both Exports name
   // as their reason.
   const creationNoticeId = useId();
@@ -279,6 +285,17 @@ function Loaded({
   }
 
   const server = queryState.data;
+  // The Files, Backups, Schedules, Plugins and Players tabs are nothing but what
+  // the permission set lets the caller see, so each waits for a loaded set.
+  const gated = (content: (can: Can) => ReactNode) =>
+    permissions.status === "loaded" ? (
+      content(permissions.can)
+    ) : (
+      <PermissionsNotLoaded
+        permissions={permissions}
+        loading={t("auth.loading")}
+      />
+    );
   const hidePlugins = PLUGIN_UNSUPPORTED_TYPES.has(server.server_type);
   const visibleTabs = hidePlugins
     ? TABS.filter((name) => name !== "plugins")
@@ -295,7 +312,7 @@ function Loaded({
       <Header
         server={server}
         communityId={communityId}
-        can={can}
+        permissions={permissions}
         degraded={events.degraded}
         statusDetail={events.statusDetail}
         onOpenConsole={() => setTab("console")}
@@ -335,50 +352,64 @@ function Loaded({
           <Console
             server={server}
             communityId={communityId}
-            can={can}
+            permissions={permissions}
             events={events}
           />
         </TabPanel>
       )}
       {tab === "files" && (
         <TabPanel name="files">
-          <ServerFilesTab server={server} communityId={communityId} can={can} />
+          {gated((can) => (
+            <ServerFilesTab
+              server={server}
+              communityId={communityId}
+              can={can}
+            />
+          ))}
         </TabPanel>
       )}
       {tab === "backups" && (
         <TabPanel name="backups">
-          <ServerBackupsTab
-            server={server}
-            communityId={communityId}
-            can={can}
-          />
+          {gated((can) => (
+            <ServerBackupsTab
+              server={server}
+              communityId={communityId}
+              can={can}
+            />
+          ))}
         </TabPanel>
       )}
       {tab === "schedules" && (
         <TabPanel name="schedules">
-          <ServerSchedulesTab
-            server={server}
-            communityId={communityId}
-            can={can}
-          />
+          {gated((can) => (
+            <ServerSchedulesTab
+              server={server}
+              communityId={communityId}
+              can={can}
+            />
+          ))}
         </TabPanel>
       )}
       {tab === "plugins" && (
         <TabPanel name="plugins">
-          <ServerPluginsTab
-            server={server}
-            communityId={communityId}
-            can={can}
-          />
+          {gated((can) => (
+            <ServerPluginsTab
+              server={server}
+              communityId={communityId}
+              can={can}
+            />
+          ))}
         </TabPanel>
       )}
       {tab === "players" && (
         <TabPanel name="players">
-          <ServerPlayersTab
-            communityId={communityId}
-            serverId={server.id}
-            can={can}
-          />
+          {gated((can) => (
+            <ServerPlayersTab
+              communityId={communityId}
+              serverId={server.id}
+              can={can}
+            />
+          ))}
         </TabPanel>
       )}
       {tab === "settings" && (
@@ -386,7 +417,7 @@ function Loaded({
           <Settings
             server={server}
             communityId={communityId}
-            can={can}
+            permissions={permissions}
             creationNoticeId={creationNoticeId}
             pageMounted={pageMounted}
           />
@@ -482,7 +513,7 @@ function snapshotFailureReason(reason: string): string {
 function Header({
   server,
   communityId,
-  can,
+  permissions,
   degraded,
   statusDetail,
   onOpenConsole,
@@ -490,7 +521,7 @@ function Header({
 }: {
   server: ServerResponse;
   communityId: string;
-  can: Can;
+  permissions: Permissions;
   degraded: boolean;
   statusDetail: string;
   onOpenConsole: () => void;
@@ -618,7 +649,8 @@ function Header({
               </button>
             </div>
             {FORGE_INSTALL_CRASH_REASONS.has(crashReason) &&
-              can("file:read", { serverId: server.id }) && (
+              permissions.status === "loaded" &&
+              permissions.can("file:read", { serverId: server.id }) && (
                 <ForgeInstallLog
                   communityId={communityId}
                   serverId={server.id}
@@ -831,7 +863,7 @@ function Header({
       <Controls
         server={server}
         communityId={communityId}
-        can={can}
+        permissions={permissions}
         heldNoticeId={heldNoticeId}
         creationNoticeId={creationNoticeId}
       />
@@ -842,13 +874,13 @@ function Header({
 function Controls({
   server,
   communityId,
-  can,
+  permissions,
   heldNoticeId,
   creationNoticeId,
 }: {
   server: ServerResponse;
   communityId: string;
-  can: Can;
+  permissions: Permissions;
   // The header's held notice, which Start names as its reason.
   heldNoticeId: string;
   // The header's incomplete-creation notice, Start's reason too.
@@ -858,6 +890,10 @@ function Controls({
   const showServerToast = useServerToast();
   const onForbidden = useOnForbidden();
   const queryClient = useQueryClient();
+  // Each control shows once a loaded permission set allows it.
+  const allows = (code: PermissionCode) =>
+    permissions.status === "loaded" &&
+    permissions.can(code, { serverId: server.id });
   const state = normalizeState(server.observed_state);
   const desired = normalizeState(server.desired_state);
   const assigned = server.assigned_worker_id !== null;
@@ -967,30 +1003,29 @@ function Controls({
   return (
     <>
       <div className="actions">
-        {can("server:start", { serverId: server.id }) &&
+        {allows("server:start") &&
           startRefused === "transition_conflict" &&
           refusal === null && (
             <span className="start-held" id={startHeldId}>
               {t("serverDetail.startAwaitsRelease")}
             </span>
           )}
-        {can("server:start", { serverId: server.id }) &&
-          startRefused !== "invalid_transition" && (
-            <ActionButton
-              type="button"
-              className="btn success"
-              disabled={pending || startRefused !== null}
-              aria-describedby={startReasonId}
-              onClick={() => lifecycle.mutate({ action: "start" })}
-            >
-              {t(
-                state === "crashed"
-                  ? "serverDetail.startCrashed"
-                  : "serverDetail.start",
-              )}
-            </ActionButton>
-          )}
-        {can("server:stop", { serverId: server.id }) &&
+        {allows("server:start") && startRefused !== "invalid_transition" && (
+          <ActionButton
+            type="button"
+            className="btn success"
+            disabled={pending || startRefused !== null}
+            aria-describedby={startReasonId}
+            onClick={() => lifecycle.mutate({ action: "start" })}
+          >
+            {t(
+              state === "crashed"
+                ? "serverDetail.startCrashed"
+                : "serverDetail.start",
+            )}
+          </ActionButton>
+        )}
+        {allows("server:stop") &&
           actionApplies("stop", state, desired, assigned) && (
             <StopControl
               disabled={pending}
@@ -1002,7 +1037,7 @@ function Controls({
               }
             />
           )}
-        {can("server:stop", { serverId: server.id }) &&
+        {allows("server:stop") &&
           releaseWithoutSnapshotApplies(
             state,
             desired,
@@ -1015,7 +1050,7 @@ function Controls({
               onRelease={() => release.mutate()}
             />
           )}
-        {can("server:restart", { serverId: server.id }) &&
+        {allows("server:restart") &&
           actionApplies("restart", state, desired, assigned) && (
             <ActionButton
               type="button"
@@ -1026,7 +1061,7 @@ function Controls({
               {t("serverDetail.restart")}
             </ActionButton>
           )}
-        {can("file:read", { serverId: server.id }) && (
+        {allows("file:read") && (
           <ActionButton
             type="button"
             className="btn"
@@ -1503,12 +1538,12 @@ function LogView({
 function Console({
   server,
   communityId,
-  can,
+  permissions,
   events,
 }: {
   server: ServerResponse;
   communityId: string;
-  can: Can;
+  permissions: Permissions;
   events: ServerEventsState;
 }) {
   const onForbidden = useOnForbidden();
@@ -1524,7 +1559,10 @@ function Console({
   const [historyIndex, setHistoryIndex] = useState(-1);
 
   const running = normalizeState(server.observed_state) === "running";
-  const canCommand = can("server:command", { serverId: server.id });
+  // The command line shows once a loaded permission set allows it.
+  const canCommand =
+    permissions.status === "loaded" &&
+    permissions.can("server:command", { serverId: server.id });
 
   const send = useMutation({
     mutationFn: (line: string) =>
@@ -1900,13 +1938,13 @@ function sameField(
 function Settings({
   server,
   communityId,
-  can,
+  permissions,
   creationNoticeId,
   pageMounted,
 }: {
   server: ServerResponse;
   communityId: string;
-  can: Can;
+  permissions: Permissions;
   // The header's incomplete-creation notice, Export's reason.
   creationNoticeId: string;
   // Whether this server's page is still open, on any of its tabs.
@@ -1955,14 +1993,18 @@ function Settings({
   // only when relay.enabled). In relay mode the game port is hidden and
   // API-managed; in direct mode it stays editable.
   const relayEnabled = server.join_hostname !== null;
-  const canUpdate = can("server:update", { serverId: server.id });
+  // Each control is held, or hidden, until a loaded permission set allows it.
+  const allows = (code: PermissionCode) =>
+    permissions.status === "loaded" &&
+    permissions.can(code, { serverId: server.id });
+  const canUpdate = allows("server:update");
   const memoryLimitOk = memoryLimitValid(memoryLimit, maxMemoryLimitMb);
   const cpuAllocationOk = cpuAllocationValid(cpuAllocation);
   const slugOk = slugValid(slug);
   // An unchanged name is not sent, so a server stored with a longer name can
   // still save its other settings.
   const nameOk = name === server.name || nameFits(name);
-  const canDelete = can("server:delete", { serverId: server.id });
+  const canDelete = allows("server:delete");
   const deleteHeldId = useId();
   // A hold the Worker's refusal of the final snapshot keeps, with no bound,
   // names that refusal.
@@ -1985,7 +2027,7 @@ function Settings({
   // Worker, the server is not at rest, as under a running intent no Worker has
   // taken yet (409 server_not_stopped).
   const deleteHeld = writeRefusal !== null;
-  const canExport = can("file:read", { serverId: server.id });
+  const canExport = allows("file:read");
 
   const onError = (error: unknown) => {
     if (onForbidden(error)) {
@@ -2412,13 +2454,13 @@ function Settings({
       <ServerResourcePackSection
         server={server}
         communityId={communityId}
-        can={can}
+        canUpdate={canUpdate}
       />
 
       <ServerWorkerSection
         server={server}
         communityId={communityId}
-        can={can}
+        canUpdate={canUpdate}
       />
 
       <div className="card danger-zone">

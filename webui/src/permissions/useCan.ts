@@ -1,58 +1,56 @@
 /**
- * Permission hooks (WEBUI_SPEC.md 7.3).
+ * Permission hook (WEBUI_SPEC.md 7.3).
  *
- * `useCan()` returns a `can(code, { serverId? })` resolver bound to the active
- * community's fetched permission set; `useCanCode()` is the component-friendly
- * single-check variant. Both deny while the set is loading or when there is no
- * active community — the UI never invents authority.
+ * `usePermissions()` says where the active community's permission set stands:
+ * still loading, failed to load, or loaded. Only a loaded set carries the
+ * `can(code, { serverId? })` resolver, so no caller can read a denial into a set
+ * that is not known yet.
  */
 
 import { useQuery } from "@tanstack/react-query";
-import { useCallback } from "react";
+import { useMemo } from "react";
 import { useSession } from "../auth/SessionProvider.tsx";
 import { useActiveCommunity } from "./ActiveCommunityProvider.tsx";
 import { capabilitiesKey, fetchCapabilities } from "./capabilities.ts";
 import type { PermissionCode } from "./catalog.ts";
-import {
-  type EffectivePermissions,
-  type ResourceRef,
-  resolvePermission,
-} from "./resolve.ts";
+import { type ResourceRef, resolvePermission } from "./resolve.ts";
 
-const EMPTY: EffectivePermissions = { permissions: [], grants: [] };
+export type Can = (code: PermissionCode, resource?: ResourceRef) => boolean;
+
+export type Permissions =
+  | { status: "loading" }
+  | { status: "failed"; retry: () => void }
+  | { status: "loaded"; can: Can };
 
 /**
- * The active community's effective permission set. Returns the empty set until
- * it loads or when no community is active.
+ * The active community's permission set. Loading also covers no active
+ * community, where nothing is fetched. A failed refetch keeps the set it had.
  */
-function useCapabilities(): EffectivePermissions {
+export function usePermissions(): Permissions {
   const { status } = useSession();
   const { communityId } = useActiveCommunity();
-  const { data } = useQuery({
+  const { data, isError, refetch } = useQuery({
     queryKey: capabilitiesKey(communityId ?? ""),
     queryFn: ({ signal }) => fetchCapabilities(communityId as string, signal),
     enabled: status === "signed-in" && communityId !== null,
   });
-  return data ?? EMPTY;
-}
-
-export type Can = (code: PermissionCode, resource?: ResourceRef) => boolean;
-
-/** A resolver bound to the active community's permission set. */
-export function useCan(): Can {
-  const capabilities = useCapabilities();
-  return useCallback(
-    (code: PermissionCode, resource?: ResourceRef) =>
-      resolvePermission(capabilities, code, resource),
-    [capabilities],
+  const can = useMemo<Can | undefined>(
+    () =>
+      data === undefined
+        ? undefined
+        : (code, resource) => resolvePermission(data, code, resource),
+    [data],
   );
-}
-
-/** Single-check variant for components: `useCanCode("server:start")`. */
-export function useCanCode(
-  code: PermissionCode,
-  resource?: ResourceRef,
-): boolean {
-  const capabilities = useCapabilities();
-  return resolvePermission(capabilities, code, resource);
+  if (can !== undefined) {
+    return { status: "loaded", can };
+  }
+  if (isError) {
+    return {
+      status: "failed",
+      retry: () => {
+        void refetch();
+      },
+    };
+  }
+  return { status: "loading" };
 }

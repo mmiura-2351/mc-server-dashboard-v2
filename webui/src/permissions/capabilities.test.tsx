@@ -10,7 +10,9 @@ import {
   ActiveCommunityProvider,
   useActiveCommunity,
 } from "./ActiveCommunityProvider.tsx";
-import { useCan } from "./useCan.ts";
+import type { PermissionCode } from "./catalog.ts";
+import type { ResourceRef } from "./resolve.ts";
+import { type Permissions, usePermissions } from "./useCan.ts";
 import { useOnForbidden } from "./useOnForbidden.ts";
 
 // The session core is stubbed: these tests exercise the capability layer, not
@@ -55,6 +57,17 @@ function wrap(ui: ReactNode, client: QueryClient) {
   );
 }
 
+// A check's answer once the set is loaded, or the set's status until then.
+function answer(
+  permissions: Permissions,
+  code: PermissionCode,
+  resource?: ResourceRef,
+): string {
+  return permissions.status === "loaded"
+    ? String(permissions.can(code, resource))
+    : permissions.status;
+}
+
 function newClient(): QueryClient {
   return new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -63,13 +76,13 @@ function newClient(): QueryClient {
 
 function CanProbe() {
   const { communityId } = useActiveCommunity();
-  const can = useCan();
+  const permissions = usePermissions();
   return (
     <div>
       <span data-testid="cid">{communityId ?? "none"}</span>
-      <span data-testid="start">{String(can("server:start"))}</span>
+      <span data-testid="start">{answer(permissions, "server:start")}</span>
       <span data-testid="start-s1">
-        {String(can("server:start", { serverId: "s1" }))}
+        {answer(permissions, "server:start", { serverId: "s1" })}
       </span>
     </div>
   );
@@ -142,11 +155,11 @@ describe("can() resolution against the fetched set", () => {
 
 function IsolationSwitcher() {
   const { communityId, setCommunityId } = useActiveCommunity();
-  const can = useCan();
+  const permissions = usePermissions();
   return (
     <div>
       <span data-testid="cid">{communityId ?? "none"}</span>
-      <span data-testid="start">{String(can("server:start"))}</span>
+      <span data-testid="start">{answer(permissions, "server:start")}</span>
       <button type="button" onClick={() => setCommunityId("c2")}>
         to-c2
       </button>
@@ -519,11 +532,11 @@ describe("selection reconciliation when the active community vanishes", () => {
 function ForbiddenProbe() {
   const onForbidden = useOnForbidden();
   const { communityId } = useActiveCommunity();
-  const can = useCan();
+  const permissions = usePermissions();
   return (
     <div>
       <span data-testid="cid">{communityId ?? "none"}</span>
-      <span data-testid="start">{String(can("server:start"))}</span>
+      <span data-testid="start">{answer(permissions, "server:start")}</span>
       <button
         type="button"
         onClick={() =>
