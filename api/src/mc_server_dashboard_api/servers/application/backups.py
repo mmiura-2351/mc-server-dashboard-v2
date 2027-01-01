@@ -1198,12 +1198,13 @@ async def _reconcile_plugins(
        with manifest parsing.
     3. **Shifted** -- DB rows where the file exists but its checksum changed. Updated
        with new checksums and re-parsed manifest metadata. The row keeps its source and
-       project, and takes the catalog version of a catalog install of that project
-       with the restored jar's checksum; with none, it names no version, so the update
-       check offers the project's latest. A jar the plugin cache cannot
-       store leaves its row as it was, less the ``sha256`` that named the old jar. A
-       later restore stores the jar it finds: as a shift, or, for the jar the row's
-       checksum names, as a row with no blob.
+       project. One that recorded its jar's SHA-512 takes the version that a plugin of
+       its project records for the restored jar; with none, it names no version, so the
+       update check offers the project's latest. One that recorded no SHA-512 cannot
+       tell whether its jar changed, and keeps its version. A jar the plugin cache
+       cannot store leaves its row as it was, less the ``sha256`` that named the old
+       jar. A later restore stores the jar it finds: as a shift, or, for the jar the
+       row's checksum names, as a row with no blob.
     4. **Client-only** -- a row the steps above leave ``side == "client"`` holds no
        working-set file, as :class:`SetPluginSide` leaves it: its jar is removed after
        the commit, so the server does not load it. It is removed only when the plugin
@@ -1391,22 +1392,21 @@ async def _reconcile_plugins(
                 changed = True
                 continue
             # Content changed: update checksums and re-parse manifest.
-            # The row's catalog version named the jar it replaced. A catalog install of
-            # the same project with these bytes names the restored one; with none, the
-            # version is not known.
-            recovered = await uow.plugins.find_catalog_provenance_by_sha512(
-                new_checksum
-            )
-            if (
-                recovered is not None
-                and recovered.source is plugin.source
-                and recovered.project_id == plugin.source_project_id
-            ):
-                plugin.source_version_id = recovered.source_version_id
-                plugin.version_number = recovered.version_number
-            else:
-                plugin.source_version_id = None
-                plugin.version_number = None
+            # A row that records its jar's SHA-512 names that jar's version, so other
+            # bytes take the version a plugin of the row's project records for them, or
+            # none. A row that records no SHA-512 cannot tell whether its jar changed,
+            # and keeps its version.
+            if plugin.checksum_sha512 is not None:
+                found = (
+                    None
+                    if plugin.source_project_id is None
+                    else await uow.plugins.find_catalog_version_by_sha512(
+                        new_checksum,
+                        source=plugin.source,
+                        project_id=plugin.source_project_id,
+                    )
+                )
+                plugin.source_version_id, plugin.version_number = found or (None, None)
             plugin.checksum_sha512 = new_checksum
             plugin.size_bytes = len(jar_bytes)
             was_client = plugin.side == "client"

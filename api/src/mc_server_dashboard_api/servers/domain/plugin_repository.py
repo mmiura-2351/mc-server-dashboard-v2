@@ -156,10 +156,19 @@ class PluginRepository(abc.ABC):
         installed anywhere, using the ``ix_server_plugin_checksum_sha512`` index.
         ``source_version_id`` and ``version_number`` are recovered alongside
         so that the update check does not report a spurious update. On ``None`` the
-        ghost is marked provenance-unknown instead of asserting ``local``. The same
-        reconcile reads it for a row whose jar came back with other bytes: a match of
-        the row's own project gives the row its version, and with none the row names
-        no version.
+        caller marks the row provenance-unknown instead of asserting ``local``.
+        """
+
+    @abc.abstractmethod
+    async def find_catalog_version_by_sha512(
+        self, checksum_sha512: str, *, source: PluginSource, project_id: str
+    ) -> tuple[str, str | None] | None:
+        """Return ``(source_version_id, version_number)`` of a jar with this SHA-512.
+
+        The version a plugin of ``source`` and ``project_id``, on any server, records
+        for the jar with ``checksum_sha512``; a row that records no version is not a
+        match. ``None`` when there is none. A backup restore reads it for a row whose
+        jar came back with other bytes.
         """
 
     @abc.abstractmethod
