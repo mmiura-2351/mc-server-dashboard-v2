@@ -49,6 +49,7 @@ from mc_server_dashboard_api.servers.application.lifecycle import (
     is_working_set_absent_refusal,
     record_corrupt_working_set,
 )
+from mc_server_dashboard_api.servers.application.load_server import load_server
 from mc_server_dashboard_api.servers.application.nothing_held import NothingHeld
 from mc_server_dashboard_api.servers.domain.clock import Clock
 from mc_server_dashboard_api.servers.domain.control_plane import (
@@ -348,9 +349,7 @@ class SnapshotServer:
         self, *, community_id: CommunityId, server_id: ServerId
     ) -> Server:
         async with self.uow:
-            server = await self.uow.servers.get_by_id(server_id)
-            if server is None or server.community_id != community_id:
-                raise ServerNotFoundError(str(server_id.value))
+            server = await load_server(self.uow, community_id, server_id)
             if server.assigned_worker_id is None:
                 # No Worker holds the working set; nothing to snapshot.
                 raise ServerNotFoundError(str(server_id.value))

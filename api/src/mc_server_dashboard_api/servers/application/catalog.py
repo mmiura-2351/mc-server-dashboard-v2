@@ -18,6 +18,7 @@ from mc_server_dashboard_api.servers.application.catalog_deps import (
     provided_set,
     provides_dependency,
 )
+from mc_server_dashboard_api.servers.application.load_server import load_server
 from mc_server_dashboard_api.servers.application.plugin_cache import (
     ingest_into_cache,
 )
@@ -54,7 +55,6 @@ from mc_server_dashboard_api.servers.domain.display_name import (
     fitted_display_name,
     fitted_label,
 )
-from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
     CatalogChecksumMismatchError,
     CatalogProjectNotFoundError,
@@ -65,7 +65,6 @@ from mc_server_dashboard_api.servers.domain.errors import (
     PluginNotFoundError,
     ServerFileNotFoundError,
     ServerFilesUnsettledError,
-    ServerNotFoundError,
 )
 from mc_server_dashboard_api.servers.domain.file_store import FileStore
 from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
@@ -102,15 +101,6 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 # (drives validation and resolution) and incompatible (blocks resolution).
 _REQUIRED_DEP_TYPE = "required"
 _INCOMPATIBLE_DEP_TYPE = "incompatible"
-
-
-async def _load(
-    uow: UnitOfWork, community_id: CommunityId, server_id: ServerId
-) -> Server:
-    server = await uow.servers.get_by_id(server_id)
-    if server is None or server.community_id != community_id:
-        raise ServerNotFoundError(str(server_id.value))
-    return server
 
 
 _CATALOG_DEPS_CONCURRENCY = 5  # Max parallel dep-project lookups at ingest.
@@ -354,7 +344,7 @@ class SearchCatalog:
         offset: int = 0,
     ) -> CatalogSearchResponse:
         async with self.uow:
-            server = await _load(self.uow, community_id, server_id)
+            server = await load_server(self.uow, community_id, server_id)
             loader = modrinth_loader_for_server_type(server.server_type)
         return await self.catalog.search(
             query=query,
@@ -380,7 +370,7 @@ class GetCatalogProject:
         project_id_or_slug: str,
     ) -> tuple[CatalogProject, list[CatalogVersion]]:
         async with self.uow:
-            server = await _load(self.uow, community_id, server_id)
+            server = await load_server(self.uow, community_id, server_id)
             loader = modrinth_loader_for_server_type(server.server_type)
         project = await self.catalog.get_project(project_id_or_slug)
         versions = await self.catalog.list_versions(
@@ -427,7 +417,7 @@ class InstallFromCatalog:
 
         # Phase 1: Read server metadata (no lock needed).
         async with self.uow:
-            server = await _load(self.uow, community_id, server_id)
+            server = await load_server(self.uow, community_id, server_id)
 
         content_dir = content_dir_for_server_type(server.server_type)
         loader_type = loader_type_for_server_type(server.server_type)
@@ -498,7 +488,7 @@ class InstallFromCatalog:
         rel_path = f"{content_dir}/{safe_filename}"
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
-                server = await _load(self.uow, community_id, server_id)
+                server = await load_server(self.uow, community_id, server_id)
                 if not server.is_quiescent():
                     raise server.not_quiescent_error(ServerFilesUnsettledError)
                 await refuse_owed_steps(self.uow, server)
@@ -726,7 +716,7 @@ class CheckUpdates:
         server_id: ServerId,
     ) -> list[PluginUpdateInfo]:
         async with self.uow:
-            server = await _load(self.uow, community_id, server_id)
+            server = await load_server(self.uow, community_id, server_id)
             loader = modrinth_loader_for_server_type(server.server_type)
             plugins = await self.uow.plugins.list_catalog_plugins(server_id)
 
@@ -779,7 +769,7 @@ class CheckPluginUpdate:
         plugin_id: PluginId,
     ) -> PluginUpdateInfo:
         async with self.uow:
-            server = await _load(self.uow, community_id, server_id)
+            server = await load_server(self.uow, community_id, server_id)
             plugin = await self.uow.plugins.get_by_id(server_id, plugin_id)
         if plugin is None:
             raise PluginNotFoundError(str(plugin_id.value))
@@ -821,7 +811,7 @@ class UpdatePlugin:
 
         # Phase 1: Read server + plugin metadata (no lock).
         async with self.uow:
-            server = await _load(self.uow, community_id, server_id)
+            server = await load_server(self.uow, community_id, server_id)
             plugin = await self.uow.plugins.get_by_id(server_id, plugin_id)
         if plugin is None:
             raise PluginNotFoundError(str(plugin_id.value))
@@ -882,7 +872,7 @@ class UpdatePlugin:
         new_clean_path = f"{content_dir}/{safe_filename}"
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
-                server = await _load(self.uow, community_id, server_id)
+                server = await load_server(self.uow, community_id, server_id)
                 if not server.is_quiescent():
                     raise server.not_quiescent_error(ServerFilesUnsettledError)
                 await refuse_owed_steps(self.uow, server)
@@ -1034,7 +1024,7 @@ class ListPluginDependencies:
         plugin_id: PluginId,
     ) -> list[PluginDependencyInfo]:
         async with self.uow:
-            await _load(self.uow, community_id, server_id)
+            await load_server(self.uow, community_id, server_id)
             plugin = await self.uow.plugins.get_by_id(server_id, plugin_id)
             all_plugins = await self.uow.plugins.list_for_server(server_id)
         if plugin is None:

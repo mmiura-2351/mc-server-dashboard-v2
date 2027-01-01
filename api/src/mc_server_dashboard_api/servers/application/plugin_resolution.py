@@ -96,6 +96,7 @@ from mc_server_dashboard_api.servers.application.catalog_deps import (
     required_catalog_deps,
     server_side,
 )
+from mc_server_dashboard_api.servers.application.load_server import load_server
 from mc_server_dashboard_api.servers.application.plugin_java import (
     PluginJavaIncompatibleError,
 )
@@ -127,7 +128,6 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidFilePathError,
     PluginAlreadyExistsError,
     PluginJarNameTakenError,
-    ServerNotFoundError,
 )
 from mc_server_dashboard_api.servers.domain.plugin import (
     PluginSide,
@@ -2095,9 +2095,7 @@ async def _load_resolution_inputs(
     """Load (server_type, mc_version, installed plugins) for resolution."""
 
     async with uow:
-        server = await uow.servers.get_by_id(server_id)
-        if server is None or server.community_id != community_id:
-            raise ServerNotFoundError(str(server_id.value))
+        server = await load_server(uow, community_id, server_id)
         plugins = await uow.plugins.list_for_server(server_id)
     return server.server_type.value, server.mc_version, plugins
 

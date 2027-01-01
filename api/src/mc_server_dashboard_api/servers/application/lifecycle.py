@@ -137,6 +137,7 @@ from mc_server_dashboard_api.servers.application.groups import (
     regenerate_pending_group_files,
     render_pending_group_files,
 )
+from mc_server_dashboard_api.servers.application.load_server import load_server
 from mc_server_dashboard_api.servers.application.nothing_held import NothingHeld
 from mc_server_dashboard_api.servers.application.platform_properties import (
     read_assigned_resource_pack,
@@ -201,7 +202,6 @@ from mc_server_dashboard_api.servers.domain.errors import (
     PinnedWorkerUnavailableError,
     ServerCreationIncompleteError,
     ServerFileNotFoundError,
-    ServerNotFoundError,
     ServerNotRunningError,
     ServerPartlyDeletedError,
     SnapshotUploadInFlightError,
@@ -643,15 +643,6 @@ def _reflect_release(server: Server, snapshot: _FinalSnapshot) -> None:
         server.working_set_torn_worker_id = snapshot.torn_worker_id
 
 
-async def _load(
-    uow: UnitOfWork, community_id: CommunityId, server_id: ServerId
-) -> Server:
-    server = await uow.servers.get_by_id(server_id)
-    if server is None or server.community_id != community_id:
-        raise ServerNotFoundError(str(server_id.value))
-    return server
-
-
 def _skips_hydrate(
     held: int | None,
     held_recorded: bool,
@@ -827,7 +818,7 @@ class StartServer:
         # 409 server_busy would say that it exists and that another operation
         # holds it.
         async with self.uow:
-            server = await _load(self.uow, community_id, server_id)
+            server = await load_server(self.uow, community_id, server_id)
             owed = await unfinished(self.uow, server)
         if owed is Unfinished.STEPS:
             await finish_owed_steps(
@@ -1428,7 +1419,7 @@ class StartServer:
         # below sees.
         stop_intent_count = self.stop_intents.current(server_id)
         async with self.uow:
-            server = await _load(self.uow, community_id, server_id)
+            server = await load_server(self.uow, community_id, server_id)
             if (
                 server.desired_state is not DesiredState.RUNNING
                 or server.assigned_worker_id is None
@@ -2097,7 +2088,7 @@ class StartServer:
         Called under the lifecycle lock and inside the unit of work.
         """
 
-        server = await _load(self.uow, community_id, server_id)
+        server = await load_server(self.uow, community_id, server_id)
         owed = await unfinished(self.uow, server)
         if owed is Unfinished.CREATION:
             # A create seed or import that failed or was interrupted: the working set
@@ -2137,7 +2128,7 @@ class StartServer:
     ) -> Server:
         """The server, for the reconciler to place; raises when it must not be."""
 
-        server = await _load(self.uow, community_id, server_id)
+        server = await load_server(self.uow, community_id, server_id)
         if (
             server.desired_state is not DesiredState.RUNNING
             or server.assigned_worker_id is not None
@@ -2505,7 +2496,7 @@ class StopServer:
         # A server of another community is not found before the claim: the claim's 409
         # would say that it exists and is converging.
         async with self.uow:
-            await _load(self.uow, community_id, server_id)
+            await load_server(self.uow, community_id, server_id)
         # Held from before the desired flip to the release, so a stop that finds
         # another stop convergence in flight for the server refuses (409) without
         # flipping, dispatching or releasing anything.
@@ -2547,7 +2538,7 @@ class StopServer:
         owed: str | None = None
         owed_on_connected_worker = False
         async with self.uow:
-            server = await _load(self.uow, community_id, server_id)
+            server = await load_server(self.uow, community_id, server_id)
             if server.desired_state is DesiredState.STOPPED:
                 # Already a stop intent: the convergence the reconciler runs for
                 # this row once its grace lapses, run now.
@@ -3470,7 +3461,7 @@ class StopServer:
         """
 
         async with self.uow:
-            server = await _load(self.uow, community_id, server_id)
+            server = await load_server(self.uow, community_id, server_id)
             if (
                 server.desired_state is not DesiredState.STOPPED
                 or server.assigned_worker_id is None
@@ -3676,7 +3667,7 @@ class StopServer:
 
         # Step A: validate the triple.
         async with self.uow:
-            server = await _load(self.uow, community_id, server_id)
+            server = await load_server(self.uow, community_id, server_id)
             worker_id = server.assigned_worker_id
             if (
                 server.desired_state is not DesiredState.STOPPED
@@ -4304,7 +4295,7 @@ class RestartServer:
         self, *, community_id: CommunityId, server_id: ServerId
     ) -> Server:
         async with self.uow:
-            server = await _load(self.uow, community_id, server_id)
+            server = await load_server(self.uow, community_id, server_id)
             if (
                 server.desired_state is not DesiredState.RUNNING
                 or server.assigned_worker_id is None
@@ -4442,7 +4433,7 @@ class SendServerCommand:
                 reason="console_line_too_long",
             )
         async with self.uow:
-            server = await _load(self.uow, community_id, server_id)
+            server = await load_server(self.uow, community_id, server_id)
             if (
                 server.observed_state is not ObservedState.RUNNING
                 or server.assigned_worker_id is None

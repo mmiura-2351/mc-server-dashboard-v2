@@ -17,6 +17,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from mc_server_dashboard_api.servers.application.load_server import load_server
 from mc_server_dashboard_api.servers.application.platform_properties import (
     assigned_resource_pack,
     read_properties,
@@ -63,7 +64,6 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerConfigChangedError,
     ServerDeleteIncompleteError,
     ServerNameAlreadyExistsError,
-    ServerNotFoundError,
     ServerNotStoppedError,
     ServerPropertiesMissingError,
     SlugAlreadyTakenError,
@@ -695,10 +695,7 @@ class ReadServer:
         self, *, community_id: CommunityId, server_id: ServerId
     ) -> Server:
         async with self.uow:
-            server = await self.uow.servers.get_by_id(server_id)
-        if server is None or server.community_id != community_id:
-            raise ServerNotFoundError(str(server_id.value))
-        return server
+            return await load_server(self.uow, community_id, server_id)
 
 
 @dataclass(frozen=True)
@@ -957,9 +954,7 @@ class UpdateServer:
             raise PortOutOfRangeError(str(game_port))
         # Another community's server is not found before the lock.
         async with self.uow:
-            found = await self.uow.servers.get_by_id(server_id)
-        if found is None or found.community_id != community_id:
-            raise ServerNotFoundError(str(server_id.value))
+            found = await load_server(self.uow, community_id, server_id)
         # Every edit, a no-op PATCH included, requires ``server:update``, so a PATCH
         # cannot leak server detail or act as a state oracle. Checked after existence (a
         # missing server is 404) and before the lock, so a held lock is no 409 to a
@@ -974,9 +969,7 @@ class UpdateServer:
         # cannot flip desired=running in between.
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
-                server = await self.uow.servers.get_by_id(server_id)
-                if server is None or server.community_id != community_id:
-                    raise ServerNotFoundError(str(server_id.value))
+                server = await load_server(self.uow, community_id, server_id)
                 # Restore the system-written JAR keys before the diff, so they do not
                 # appear as "changed". The write leaves them as the row holds them then,
                 # so a start that records its delivered JAR after this read keeps it.
@@ -1295,16 +1288,12 @@ class DeleteServer:
     async def __call__(self, *, community_id: CommunityId, server_id: ServerId) -> None:
         # Another community's server is not found before the lock.
         async with self.uow:
-            found = await self.uow.servers.get_by_id(server_id)
-        if found is None or found.community_id != community_id:
-            raise ServerNotFoundError(str(server_id.value))
+            await load_server(self.uow, community_id, server_id)
         # Held across the at-rest check, the pack and the row-delete commit (class
         # docstring).
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
-                server = await self.uow.servers.get_by_id(server_id)
-                if server is None or server.community_id != community_id:
-                    raise ServerNotFoundError(str(server_id.value))
+                server = await load_server(self.uow, community_id, server_id)
                 if not server.is_at_rest():
                     raise ServerNotStoppedError(str(server_id.value))
                 if server.assigned_worker_id is not None:
@@ -1343,9 +1332,7 @@ class DeleteServer:
                     # The lifecycle lock blocks a start for the whole delete; checked
                     # again so that a running server is not deleted if the lock is a
                     # no-op or was lost.
-                    server = await self.uow.servers.get_by_id(server_id)
-                    if server is None or server.community_id != community_id:
-                        raise ServerNotFoundError(str(server_id.value))
+                    server = await load_server(self.uow, community_id, server_id)
                     if not server.is_at_rest():
                         raise ServerNotStoppedError(str(server_id.value))
                     if server.assigned_worker_id is not None:
