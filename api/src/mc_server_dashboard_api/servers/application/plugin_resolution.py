@@ -69,6 +69,7 @@ import re
 import uuid
 from collections.abc import Callable, Generator, Iterable
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from functools import cmp_to_key
 from typing import Literal
 
@@ -349,18 +350,36 @@ def resolve_dependencies(
     return ResolutionPlan(entries=entries, validation=validation)
 
 
+#: The publish time of a catalog version whose ``date_published`` is not an ISO 8601
+#: time with a UTC offset: earlier than that of any version that has one.
+_UNDATED = datetime.min.replace(tzinfo=UTC)
+
+
+def _published_at(version: CatalogVersion) -> datetime:
+    """When the catalog published ``version``, or :data:`_UNDATED`."""
+
+    try:
+        published = datetime.fromisoformat(version.date_published)
+    except ValueError:
+        return _UNDATED
+    return published if published.tzinfo is not None else _UNDATED
+
+
 def _select_import_version(
     versions: list[CatalogVersion],
     *,
     ranges: Iterable[str],
     range_loader: str,
 ) -> CatalogVersion | None:
-    """The newest catalog version that satisfies every one of ``ranges``.
+    """The catalog version with the highest label that meets every one of ``ranges``.
 
     ``versions`` are already filtered by the server's loader and MC version (the
     catalog ``list_versions`` facets), so only the required ranges are
-    re-checked here, in the depending plugin's loader dialect. The newest
-    ``version_number`` wins; the ``version_id`` breaks ties for determinism.
+    re-checked here, in the depending plugin's loader dialect. The highest
+    ``version_number`` by :func:`compare_versions` wins. Among labels that compare
+    equal, such as builds that differ only in ``+build`` metadata, the latest
+    ``date_published`` wins, and a version without one ranks below every version
+    with one. The ``version_id`` breaks a tie that remains, for determinism.
     ``None`` when no version qualifies.
 
     A range is checked against the catalog's ``version_number`` label, not the
@@ -383,7 +402,7 @@ def _select_import_version(
     version_key = cmp_to_key(compare_versions)
     return max(
         candidates,
-        key=lambda v: (version_key(v.version_number), v.version_id),
+        key=lambda v: (version_key(v.version_number), _published_at(v), v.version_id),
     )
 
 
@@ -431,7 +450,7 @@ class _Found:
     versions: list[CatalogVersion]
 
     def pick(self, ranges: Iterable[str], range_loader: str) -> WillImport | None:
-        """The newest version that satisfies every one of ``ranges``, if any."""
+        """The version :func:`_select_import_version` picks for ``ranges``, if any."""
 
         version = _select_import_version(
             self.versions, ranges=ranges, range_loader=range_loader
