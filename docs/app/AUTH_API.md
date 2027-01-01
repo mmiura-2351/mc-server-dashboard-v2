@@ -490,8 +490,10 @@ the transfer is one no log, browser history or `Referer` ever saw.
   as a Bearer token is rejected, and a grant presented as the cookie is rejected.
   The first is the point: the longer-lived credential must never be loggable.
 - **Scoped to one resource, and to one URL path.** The `Path` is the download's
-  own URL, so the browser attaches it to nothing else — not the mint endpoint's
-  siblings, not another backup. That is containment; the *authorization* is the
+  own URL, so the browser attaches it only to that URL and the paths below it —
+  not another backup. Below an export's URL lies its own mint endpoint,
+  `POST …/export/download-grant`, which authenticates by Bearer alone and
+  ignores the cookie. That is containment; the *authorization* is the
   signed resource claim, checked exactly as a grant's is. The `?path=` of a file
   download is not part of a cookie's `Path`, so two downloads on one server share
   the cookie slot and the second mint replaces the first — the displaced one's
@@ -688,7 +690,8 @@ preflight — is not provided.
 The **download cookie** (Section 3) is the second ambient credential
 and adds no CSRF surface worth mitigating. It carries the same `SameSite=Strict`,
 so the browser never attaches it cross-site, and its `Path` is one download's own
-URL, so it reaches no other route at all. The only request it authorizes is a
+URL, so the only other route it reaches is an export's `POST
+…/export/download-grant`, which ignores it. The only request it authorizes is a
 `GET` that changes nothing: a forced request would make the victim's own browser
 re-download a file the victim was already authorized to read, and — unlike the
 refresh cookie — it can rotate nothing and revoke nothing.

@@ -1414,8 +1414,14 @@ admin; just register it:
 ```sh
 curl -X POST http://localhost:8000/api/users \
   -H 'Content-Type: application/json' \
-  -d '{"username": "admin", "email": "admin@example.com", "password": "<a-strong-password>"}'
+  --data @- <<'EOF'
+{"username": "admin", "email": "admin@example.com", "password": "<a-strong-password>"}
+EOF
 ```
+
+curl reads the body from its standard input (`--data @-`), so the password is
+not on its command line, where the host's process list (`ps`) would show it to
+other local users.
 
 The response carries `"is_platform_admin": true` for this first account. The
 auto-grant is race-safe (concurrent first registrations produce exactly one
@@ -1438,10 +1444,15 @@ promoting an additional admin:
 
 ```sh
 curl -X PUT http://localhost:8000/api/admin/users/<user-id>/platform-admin \
-  -H 'Authorization: Bearer <admin-access-token>' \
+  -H @- \
   -H 'Content-Type: application/json' \
-  -d '{"grant": true}'
+  -d '{"grant": true}' <<'EOF'
+Authorization: Bearer <admin-access-token>
+EOF
 ```
+
+`-H @-` reads the `Authorization` header from standard input (curl 7.55.0 or
+later), so the token stays off the command line too.
 
 ### Accepting the Minecraft EULA on first run
 
@@ -1892,11 +1903,17 @@ To enable:
    variable, not on its command line, so the host's process list (`ps`) does
    not show it to other local users.
 
-4. Rebuild:
+4. Apply the `.env` change:
 
    ```sh
-   docker compose up -d --build
+   docker compose up -d
    ```
+
+   This starts or recreates only the services whose configuration changed.
+   Leave out `--build`: on a stack that `make deploy` or `make update` built,
+   it would rebuild the images without their version, so they report
+   `0.0.0-dev` (Section 4), and recreate the worker on its new image, which
+   bounces every running server.
 
 The browser now reaches the UI over HTTPS at the public hostname, the `Secure`
 cookie is stored, and silent refresh works.
@@ -4274,11 +4291,14 @@ lists, so a line in `.env` alone does not reach the relay.
    three player-facing / Bedrock publications (`25565`, `25675/udp`,
    `19132-19231/udp`) are on every interface either way.
 
-3. Rebuild and bring the stack up:
+3. Bring the stack up:
 
    ```sh
-   docker compose up -d --build
+   docker compose up -d
    ```
+
+   Leave out `--build`, as step 4 of
+   [Cloudflare Tunnel](#cloudflare-tunnel-recommended) explains.
 
 ### Single-host port collision
 
@@ -4462,7 +4482,7 @@ record — see below) and needs these additional steps:
 3. Open the two additional firewall rows above on the relay host: the Bedrock
    QUIC tunnel port (25675/udp) and the client-facing UDP window
    (19132-19231/udp, `compose.yaml`'s relay service already publishes both).
-4. Rebuild and bring the stack up (`docker compose up -d --build`), same as
+4. Bring the stack up (`docker compose up -d`), same as
    [Enabling the relay profile](#enabling-the-relay-profile).
 
 No other configuration is required: installing Geyser (plugin catalog, from

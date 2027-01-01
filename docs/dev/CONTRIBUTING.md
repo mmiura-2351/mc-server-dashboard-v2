@@ -95,7 +95,10 @@ This points `core.hooksPath` at the checked-in `.githooks/`:
 
 - **pre-commit** formats and lints the modules with staged changes.
 - **pre-push** runs the full `make check` (lint + typecheck + test for all
-  modules) — the same gate CI enforces. A push that updates only tags skips
+  modules). CI runs most of it, but no CI job runs the three deploy helper
+  suites in `make scripts-test` (`scripts/test_deploy_preflight.sh`,
+  `test_pg_major_upgrade.sh` and `test_deploy_stamp.sh`); the `Makefile` says
+  why. A push that updates only tags skips
   it: the gate tests the checkout's tree, not the tagged commit
   ([`RELEASING.md`](RELEASING.md) Section 4.3).
 - **post-checkout** keeps the root checkout on `main` (the worktree model,
