@@ -10,9 +10,11 @@ export function scrollWithin(
   const top = Math.min(...rects.map((rect) => rect.top));
   const bottom = Math.max(...rects.map((rect) => rect.bottom));
   const view = scroller.getBoundingClientRect();
+  // Whole pixels, rounded outward: Chromium rounds a fractional scroll
+  // position to the nearest pixel, which can leave half a pixel outside.
   if (top < view.top) {
-    scroller.scrollTop += top - view.top;
+    scroller.scrollTop += Math.floor(top - view.top);
   } else if (bottom > view.bottom) {
-    scroller.scrollTop += bottom - view.bottom;
+    scroller.scrollTop += Math.ceil(bottom - view.bottom);
   }
 }
