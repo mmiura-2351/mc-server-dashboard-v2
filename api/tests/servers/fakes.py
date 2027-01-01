@@ -2699,6 +2699,7 @@ class FakeControlPlane(ControlPlane):
         memory_limit_mb: int | None = None,
         committed_by_worker: dict[WorkerId, CommittedResources] | None = None,
         pinned_worker_id: WorkerId | None = None,
+        preferred_worker_id: WorkerId | None = None,
     ) -> WorkerId | PinnedWorkerState | NoWorkerState:
         # Record the resource-aware placement inputs so a test can assert the use case
         # summed the committed accounting and forwarded the request's memory; the
@@ -2919,12 +2920,14 @@ class PlacementSequenceControlPlane(FakeControlPlane):
         memory_limit_mb: int | None = None,
         committed_by_worker: dict[WorkerId, CommittedResources] | None = None,
         pinned_worker_id: WorkerId | None = None,
+        preferred_worker_id: WorkerId | None = None,
     ) -> WorkerId | PinnedWorkerState | NoWorkerState:
         chosen = await super().place(
             server_id=server_id,
             memory_limit_mb=memory_limit_mb,
             committed_by_worker=committed_by_worker,
             pinned_worker_id=pinned_worker_id,
+            preferred_worker_id=preferred_worker_id,
         )
         if self._next_places:
             self._place_to = self._next_places.pop(0)

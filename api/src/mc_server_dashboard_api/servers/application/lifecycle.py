@@ -2064,7 +2064,10 @@ class StartServer:
         with this server's own memory request, so placement can avoid grossly
         oversubscribing a host's advertised memory.
 
-        A pinned server is placed only on its Worker. Raises
+        A pinned server is placed only on its Worker. An unpinned server whose
+        last stop was released without its final snapshot is placed on the
+        Worker that still holds that stop's working set, when that Worker can
+        take it. Raises
         :class:`NoEligibleWorkerError` when no Worker can take an unpinned
         server, and :class:`PinnedWorkerUnavailableError` when the pinned one
         cannot; neither reserves anything.
@@ -2080,6 +2083,11 @@ class StartServer:
             ),
             committed_by_worker=committed,
             pinned_worker_id=server.pinned_worker_id,
+            preferred_worker_id=(
+                None
+                if server.final_snapshot_failure is None
+                else server.final_snapshot_failure.worker_id
+            ),
         )
         if isinstance(placed, NoWorkerState):
             raise NoEligibleWorkerError(str(server.id.value), worker_state=placed)
