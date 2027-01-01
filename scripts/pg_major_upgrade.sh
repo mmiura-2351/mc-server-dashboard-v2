@@ -378,8 +378,14 @@ if [ "$running_major" -ne "$pg_cluster_major" ]; then
 	die "the running 'db' container is PostgreSQL ${running_major}, but volume '${pg_volume_name}' holds a PostgreSQL ${pg_cluster_major} cluster. The dump must be taken by the major that wrote the cluster -- PostgreSQL ${running_major} ships no ${pg_cluster_major} binary. Bring the db up from the revision that deploys ${pg_cluster_major}${old_revision:+ (${old_revision})} and re-run."
 fi
 
+# The dump, the volume archive and the restore log are copies of the database,
+# password hashes and session data included, so no other local account may read
+# them. The umask covers what this script writes. The archive is written by root
+# in a container under the image's umask, 0644, so the directory's mode is what
+# keeps it private; `install -d -m` sets that mode on an existing directory too.
+umask 077
 out_dir="${MCSD_PG_UPGRADE_DIR:-${repo_root%/*}/mcsd-pg-upgrade-$(date -u +%Y%m%dT%H%M%SZ)}"
-mkdir -p "$out_dir" || die "could not create the artifact directory '${out_dir}'."
+install -d -m 0700 "$out_dir" || die "could not create the artifact directory '${out_dir}' with mode 0700."
 out_dir="$(cd "$out_dir" && pwd)"
 # The sentinel below records this path as a key<TAB>value field, and the
 # recovery block interpolates it into the commands it prints for the operator to
