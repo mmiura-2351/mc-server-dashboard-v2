@@ -7,7 +7,7 @@ import { CommunityPageTitle, PageTitle } from "../components/PageTitle.tsx";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import { useActiveCommunity } from "../permissions/ActiveCommunityProvider.tsx";
 import { PermissionsNotLoaded } from "../permissions/PermissionsNotLoaded.tsx";
-import { type Can, usePermissions } from "../permissions/useCan.ts";
+import { type Permissions, usePermissions } from "../permissions/useCan.ts";
 import { classifyQueryResult } from "../queryState.ts";
 import { dashboardPath } from "../routes.ts";
 import { CommunityAuditTab } from "./CommunityAuditTab.tsx";
@@ -193,22 +193,13 @@ function Loaded({
         // biome-ignore lint/a11y/noNoninteractiveTabindex: a focusable tabpanel is the APG tabs pattern itself; the rule has no role exception (eslint-jsx-a11y exempts role="tabpanel" by default).
         tabIndex={0}
       >
-        {/* Each tab is nothing but what the caller's permissions let them read or
-            manage, so it waits for a loaded set. */}
-        {permissions.status === "loaded" ? (
-          <TabContent
-            tab={tab}
-            communityId={communityId}
-            community={community}
-            can={permissions.can}
-            pageMounted={pageMounted}
-          />
-        ) : (
-          <PermissionsNotLoaded
-            permissions={permissions}
-            loading={t("communitySettings.loading")}
-          />
-        )}
+        <TabContent
+          tab={tab}
+          communityId={communityId}
+          community={community}
+          permissions={permissions}
+          pageMounted={pageMounted}
+        />
       </div>
     </>
   );
@@ -218,15 +209,36 @@ function TabContent({
   tab,
   communityId,
   community,
-  can,
+  permissions,
   pageMounted,
 }: {
   tab: Tab;
   communityId: string;
   community: { id: string; name: string };
-  can: Can;
+  permissions: Permissions;
   pageMounted: RefObject<boolean>;
 }) {
+  // General shows the community whatever the permission set, and holds its
+  // controls until a loaded set allows them. Every other tab is nothing but what
+  // the set lets the caller read or manage, so it waits for a loaded set.
+  if (tab === "general") {
+    return (
+      <CommunityGeneralTab
+        community={community}
+        permissions={permissions}
+        pageMounted={pageMounted}
+      />
+    );
+  }
+  if (permissions.status !== "loaded") {
+    return (
+      <PermissionsNotLoaded
+        permissions={permissions}
+        loading={t("communitySettings.loading")}
+      />
+    );
+  }
+  const { can } = permissions;
   switch (tab) {
     case "members":
       return can("member:read") ? (
@@ -254,13 +266,5 @@ function TabContent({
       );
     case "audit":
       return <CommunityAuditTab communityId={communityId} can={can} />;
-    case "general":
-      return (
-        <CommunityGeneralTab
-          community={community}
-          can={can}
-          pageMounted={pageMounted}
-        />
-      );
   }
 }

@@ -2560,12 +2560,13 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   it loads, its place shows a loading line, and after a failed read "Could not
   load your permissions." with a Retry that reads it again. That place is the
   whole create wizard; the Files, Backups, Schedules, Plugins and Players tabs
-  of the server page; the tab panel of the community settings; and the create
-  hint of an empty dashboard. Each is nothing but what the set lets the caller
-  do or see. Everything else renders as it would with any set: the dashboard's
-  server list, and the server page's header, Overview, Console and Settings.
-  Their controls, the sidebar's Create server link included, stay hidden, or
-  held, until a loaded set allows them. A failed refetch keeps the set already
+  of the server page; the Members, Roles, Grants, Groups and Audit log tabs of
+  the community settings; and the create hint of an empty dashboard. Each is
+  nothing but what the set lets the caller do or see. Everything else renders
+  as it would with any set: the dashboard's server list, the server page's
+  header, Overview, Console and Settings, and the community settings' General
+  tab. Their controls, the sidebar's Create server link included, stay hidden,
+  or held, until a loaded set allows them. A failed refetch keeps the set already
   loaded. The admin area treats the `is_platform_admin` flag the same way:
   after a failed `GET /users/me` it says "Could not load your account." with a
   Retry, and only a loaded user who is not an admin is told the area is for

@@ -217,7 +217,7 @@ describe.each(PAGES)("%s", (_name, path, mounted, denial) => {
   });
 });
 
-it("keeps the dashboard's server list and the server's Overview when the permission read fails", async () => {
+it("keeps the dashboard's server list, the server's Overview and the community's General tab when the permission read fails", async () => {
   serve(() => Promise.resolve(jsonResponse(UNAVAILABLE, 503)));
   renderApp({ path: "/communities/alpha" });
 
@@ -236,4 +236,24 @@ it("keeps the dashboard's server list and the server's Overview when the permiss
   ).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "survival" })).toBeInTheDocument();
   expect(screen.getByText(t("serverDetail.metric.idle"))).toBeInTheDocument();
+
+  // The community's General tab, read-only until a loaded set allows more.
+  fireEvent.click(
+    screen.getByRole("link", { name: new RegExp(t("nav.settings")) }),
+  );
+  fireEvent.click(
+    await screen.findByRole("tab", {
+      name: t("communitySettings.tab.general"),
+    }),
+  );
+  const name = await screen.findByRole("textbox", {
+    name: t("communitySettings.general.nameLabel"),
+  });
+  expect(name).toHaveValue("Alpha");
+  expect(name).toBeDisabled();
+  expect(
+    screen.queryByRole("button", {
+      name: t("communitySettings.general.deleteButton"),
+    }),
+  ).not.toBeInTheDocument();
 });

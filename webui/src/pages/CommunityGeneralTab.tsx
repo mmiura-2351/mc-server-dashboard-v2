@@ -11,7 +11,7 @@ import { FieldError, fieldErrorProps } from "../components/FieldError.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import { useActiveCommunity } from "../permissions/ActiveCommunityProvider.tsx";
-import type { Can } from "../permissions/useCan.ts";
+import type { Permissions } from "../permissions/useCan.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { LANDING_PATH } from "../routes.ts";
 
@@ -33,11 +33,11 @@ function renameErrorMessage(error: unknown): TranslationKey {
 // delete (typed-confirm with the community name, gated `community:delete`).
 export function CommunityGeneralTab({
   community,
-  can,
+  permissions,
   pageMounted,
 }: {
   community: CommunityResponse;
-  can: Can;
+  permissions: Permissions;
   // Whether this community's settings are still open, on any of their tabs.
   pageMounted: RefObject<boolean>;
 }) {
@@ -50,8 +50,11 @@ export function CommunityGeneralTab({
   const [name, setName] = useState(community.name);
   const [confirmOpen, setConfirmOpen] = useState(false);
 
-  const canUpdate = can("community:update");
-  const canDelete = can("community:delete");
+  // Each control is held, or hidden, until a loaded permission set allows it.
+  const canUpdate =
+    permissions.status === "loaded" && permissions.can("community:update");
+  const canDelete =
+    permissions.status === "loaded" && permissions.can("community:delete");
   const nameOk = nameFits(name);
   const nameErrorId = useId();
 
