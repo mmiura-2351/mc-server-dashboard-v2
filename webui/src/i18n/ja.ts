@@ -701,6 +701,10 @@ export const ja: Record<TranslationKey, string> = {
   "backups.col.creator": "作成者",
   "backups.unknownSize": "不明",
   "backups.unknownCreator": "—",
+  "backups.source.manual": "手動",
+  "backups.source.scheduled": "定期",
+  "backups.source.event": "イベント",
+  "backups.source.uploaded": "アップロード",
   "backups.health.quarantined": "破損",
   "backups.health.quarantinedTitle":
     "このバックアップのデータは破損していることが判明しています。復元するとワールドが壊れる可能性があります。",
@@ -842,6 +846,7 @@ export const ja: Record<TranslationKey, string> = {
   "schedules.col.enabled": "有効",
   "schedules.col.lastRun": "前回の実行",
   "schedules.col.nextRun": "次回の実行",
+  "schedules.timesIn": "時刻は {zone} で表示しています。",
   "schedules.action.command": "コマンド送信",
   "schedules.action.start": "起動",
   "schedules.action.stop": "停止",

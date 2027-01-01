@@ -22,8 +22,10 @@ entry or ``Referer`` can leak. Its attributes:
   browser is ever found to classify its download manager's *resume* request as
   cross-site, ``Lax`` is the sufficient fallback: this cookie only ever authorizes
   a ``GET`` of the one resource it names.)
-- **``Path``** = the download's own URL path, so the browser attaches it to
-  nothing else. That is defence in depth, *not* the authorization: the cookie
+- **``Path``** = the download's own URL path, so the browser attaches it only to
+  that path and the paths below it. Below an export's lies one route,
+  ``POST .../export/download-grant``, which ignores the cookie. That is defence
+  in depth, *not* the authorization: the cookie
   names its resource in a signed claim, and ``require_download_access`` verifies
   that claim against the resource actually being fetched. Its authority is one
   resource whatever path a client chooses to send it to.
