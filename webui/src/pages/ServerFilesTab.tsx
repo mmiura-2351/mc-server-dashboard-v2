@@ -1735,7 +1735,7 @@ export function ServerFilesTab({
         setBulkMoving={setBulkMoving}
       />
       <div className="file-nav">
-        <button
+        <ActionButton
           type="button"
           className="btn sm ghost"
           disabled={!canGoBack}
@@ -1743,8 +1743,8 @@ export function ServerFilesTab({
           aria-label={t("files.nav.back")}
         >
           &larr;
-        </button>
-        <button
+        </ActionButton>
+        <ActionButton
           type="button"
           className="btn sm ghost"
           disabled={!canGoForward}
@@ -1752,7 +1752,7 @@ export function ServerFilesTab({
           aria-label={t("files.nav.forward")}
         >
           &rarr;
-        </button>
+        </ActionButton>
         <Crumbs
           dir={dir}
           serverName={server.name}

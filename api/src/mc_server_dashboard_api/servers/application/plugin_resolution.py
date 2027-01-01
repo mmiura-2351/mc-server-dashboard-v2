@@ -96,6 +96,9 @@ from mc_server_dashboard_api.servers.application.catalog_deps import (
     required_catalog_deps,
     server_side,
 )
+from mc_server_dashboard_api.servers.application.plugin_java import (
+    PluginJavaIncompatibleError,
+)
 from mc_server_dashboard_api.servers.application.plugin_validation import (
     PluginValidation,
     _loader_dialect,
@@ -2197,7 +2200,8 @@ class ApplyPluginResolution:
             # Per-dep isolation covers install failures (catalog unreachable,
             # bad/oversized/tampered jar, an id already installed at this path,
             # a jar whose mod id an installed plugin has, something that is not
-            # the dep's jar at its name).
+            # the dep's jar at its name, a jar that needs a newer Java than the
+            # server runs).
             # The lifecycle gate errors (``ServerFilesUnsettledError`` /
             # ``ServerAssignedError`` / ``ServerBusyError``) from the install are
             # NOT swallowed -- they must abort the whole apply with a 409.
@@ -2224,6 +2228,7 @@ class ApplyPluginResolution:
                 FileTooLargeError,
                 PluginAlreadyExistsError,
                 PluginJarNameTakenError,
+                PluginJavaIncompatibleError,
             ) as exc:
                 failed.append(entry.dep_identifier)
                 _LOGGER.warning(
