@@ -897,15 +897,10 @@ class StartServer:
             # known to be on the Worker, not with the recorded key: a start records
             # that before its hydrate, which may fail or be skipped.
             delivered_key = server.config.get(JAR_DELIVERED_CONFIG_FIELD)
-            # A stop released without its final snapshot left the newer working set
-            # on the Worker its record names. Placed there, the start can skip the
-            # hydrate below and run that working set.
             worker_id = await self._place(
                 server,
-                preferred_worker_id=(
-                    None
-                    if server.final_snapshot_failure is None
-                    else server.final_snapshot_failure.worker_id
+                preferred_worker_id=await self._failed_save_worker(
+                    community_id, server
                 ),
             )
             server.desired_state = DesiredState.RUNNING
@@ -2069,6 +2064,32 @@ class StartServer:
             )
             return None
         return stamp.generation
+
+    async def _failed_save_worker(
+        self, community_id: CommunityId, server: Server
+    ) -> WorkerId | None:
+        """The Worker a start should prefer for the newer working set it holds.
+
+        A stop released without its final snapshot left a working set newer than the
+        store's on the Worker its record names. Returns that Worker when a start there
+        would skip the hydrate and run that working set, by the test the skip-hydrate
+        decision uses. Once a store write since, such as a file edit at rest or the
+        owed player-group files a start writes before it places, has moved the store
+        past that working set, a start there would hydrate over it, so this returns
+        ``None`` and the ranking places the server.
+        """
+
+        failure = server.final_snapshot_failure
+        if failure is None:
+            return None
+        store = await self.store_generation.current_stamp(
+            community_id=community_id, server_id=server.id
+        )
+        if not self.control_plane.holds_fresh_working_set(
+            worker_id=failure.worker_id, server_id=server.id, store=store
+        ):
+            return None
+        return failure.worker_id
 
     async def _place(
         self, server: Server, *, preferred_worker_id: WorkerId | None = None

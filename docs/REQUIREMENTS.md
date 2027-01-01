@@ -372,10 +372,12 @@ Requirements:
   CPU soft-ranks because shares oversubscribe. A server whose last stop was
   released without its final snapshot (`final_snapshot_failure`) goes ahead of
   the ranking to the Worker that record names, which holds the working set that
-  snapshot did not capture, when that Worker passes the filters (issue #6268).
-  When that Worker is offline, draining or cannot fit the server, the server is
-  ranked like any other. The placement function is isolated so a richer
-  scheduler can replace it later without changing callers.
+  snapshot did not capture, when that Worker passes the filters and a start
+  there would run that working set without a hydrate (issue #6268). When that
+  Worker is offline, draining or cannot fit the server, or a store write since,
+  such as a file edit at rest, has moved the store past that working set, the
+  server is ranked like any other. The placement function is isolated so a
+  richer scheduler can replace it later without changing callers.
   A platform administrator may pin a server to one Worker (issue #4096); the
   default is automatic placement. A pinned server is placed only on that
   Worker: when it is not connected, is draining, or fails the capacity or
