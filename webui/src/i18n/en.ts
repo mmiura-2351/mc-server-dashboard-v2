@@ -1776,8 +1776,12 @@ export const en = {
     "A world goes into the server's world/ folder.",
   "serverCreate.import.filesCarryOver":
     "The folder's files carry over, eula.txt included.",
+  // {tab} is the content tab's label on the server page of the type picked:
+  // Mods or Plugins. While the type is left to detect, the list names both.
   "serverCreate.import.pluginsListed":
-    "Jars in mods/ or plugins/ are listed in the Plugins tab.",
+    "Jars in mods/ or plugins/ are listed in the {tab} tab.",
+  "serverCreate.import.pluginsListedEither":
+    "Jars in mods/ or plugins/ are listed in the {mods} or {plugins} tab.",
   // Its jars get plugin rows, each read whole, so each is held to the plugin
   // cap. Folder entries count toward the 10,000.
   "serverCreate.import.fileHintElsewhere":

@@ -1149,7 +1149,11 @@ MC Dashboard`).
    server folder holding `server.properties` and a world holding `level.dat`,
    at the ZIP's top or in its one top-level folder. Its list says a world goes
    under `world/`, the folder's files carry over, `eula.txt` included, and the
-   jars of `mods/` or `plugins/` are listed in the Plugins tab. A hint under
+   jars of `mods/` or `plugins/` are listed in the content tab the server page
+   shows for the type picked (6.14): Mods for Fabric, Forge and NeoForge,
+   Plugins for Paper. While the type is left to detect, that item names both
+   tabs; for vanilla, whose page has neither, the list leaves it out (#6090).
+   A hint under
    the type and version pickers says the type is detected from the folder's
    files (Forge, Fabric, Paper or vanilla) and the version from the world's
    `level.dat`, and to choose there when either is not detected or should be
@@ -2304,7 +2308,7 @@ backend support; the tab body also self-guards with an "unsupported" notice).
 - Installed list (`GET …/plugins`): a table of name (with an "update available"
   badge when a newer catalog version exists, from `GET …/plugins/updates`),
   version, source badge (`modrinth` / `local`), status pill
-  (enabled / disabled), size, and — for mod loaders only — a **Side** column
+  (enabled / disabled), size, and — for mod loaders only — a **Runs on** column
   (`both` / `server` / `client`), editable with `plugin:manage`
   (`POST …/plugins/{id}/side`). A side picked there is sent by an **Apply**
   button, which the row shows while the pick differs from the saved side: an
@@ -2340,10 +2344,10 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   line. An enabled plugin's dependency that only disabled plugins provide reads
   as installed but disabled (#4744). One that only plugins with side `client`
   provide reads as missing, unless the plugin that needs it is `client` too
-  (#5456); its **Side** control puts the jar on the server. **Resolve** (`POST …/plugins/resolve` →
+  (#5456); its **Runs on** control puts the jar on the server. **Resolve** (`POST …/plugins/resolve` →
   `…/resolve/apply`) plans and then auto-imports the missing Modrinth
   dependencies; its dialog names, apart, each disabled plugin to enable, each `client`
-  plugin to set to `server` or `both`, and each plugin to update or replace
+  plugin to set to **Both**, and each plugin to update or replace
   because its version is outside a required range.
   The checklist makes no catalog request, so it knows a catalog dependency's
   slug only when a plugin on the server stored it at install, and a catalog

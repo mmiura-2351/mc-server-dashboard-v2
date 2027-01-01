@@ -1389,7 +1389,9 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.import.filesCarryOver":
     "フォルダーのファイルは eula.txt も含めて引き継がれます。",
   "serverCreate.import.pluginsListed":
-    "mods/ と plugins/ のJARは「プラグイン」タブに表示されます。",
+    "mods/ と plugins/ のJARは「{tab}」タブに表示されます。",
+  "serverCreate.import.pluginsListedEither":
+    "mods/ と plugins/ のJARは「{mods}」タブか「{plugins}」タブに表示されます。",
   "serverCreate.import.fileHintElsewhere":
     "ファイルは合計 8 GiB まで、エントリはフォルダーを含めて 10,000 個までです。mods/ と plugins/ の各JARは 512 MiB までです。",
   "serverCreate.import.detect": "アーカイブから判別",
