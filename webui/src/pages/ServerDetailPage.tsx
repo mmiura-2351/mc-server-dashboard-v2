@@ -39,7 +39,8 @@ import { useServerToast } from "../components/useServerToast.ts";
 import { shortId } from "../format.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import { MOTD_KEY } from "../motd.ts";
-import { type Can, useCan } from "../permissions/useCan.ts";
+import { PermissionsNotLoaded } from "../permissions/PermissionsNotLoaded.tsx";
+import { type Can, usePermissions } from "../permissions/useCan.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
 import { dashboardPath } from "../routes.ts";
@@ -204,7 +205,7 @@ function Loaded({
   communityId: string;
   serverId: string;
 }) {
-  const can = useCan();
+  const permissions = usePermissions();
   // The header's incomplete-creation notice, which Start and both Exports name
   // as their reason.
   const creationNoticeId = useId();
@@ -277,6 +278,20 @@ function Loaded({
       </>
     );
   }
+  // The controls, and what each tab says the caller may see, render from the
+  // permission set.
+  if (permissions.status !== "loaded") {
+    return (
+      <>
+        <CommunityPageTitle communityId={communityId} />
+        <PermissionsNotLoaded
+          permissions={permissions}
+          loading={t("serverDetail.loading")}
+        />
+      </>
+    );
+  }
+  const { can } = permissions;
 
   const server = queryState.data;
   const hidePlugins = PLUGIN_UNSUPPORTED_TYPES.has(server.server_type);

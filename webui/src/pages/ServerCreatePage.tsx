@@ -20,7 +20,8 @@ import { trackUpload } from "../components/useUploadProgress.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import { MOTD_KEY } from "../motd.ts";
 import { useActiveCommunity } from "../permissions/ActiveCommunityProvider.tsx";
-import { useCanCode } from "../permissions/useCan.ts";
+import { PermissionsNotLoaded } from "../permissions/PermissionsNotLoaded.tsx";
+import { usePermissions } from "../permissions/useCan.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
 import { MemoryLimitField, useMemoryLimit } from "./CreateMemoryLimitField.tsx";
@@ -102,7 +103,7 @@ export function ServerCreatePage() {
   // community, so the `server:create` capability resolves for this cid.
   const { cid } = useParams();
   const { communities } = useActiveCommunity();
-  const canCreate = useCanCode("server:create");
+  const permissions = usePermissions();
 
   // Membership still loading: hold the chrome rather than flash a not-found.
   if (communities === undefined) {
@@ -124,7 +125,18 @@ export function ServerCreatePage() {
       </Chrome>
     );
   }
-  if (!canCreate) {
+  if (permissions.status !== "loaded") {
+    return (
+      <Chrome>
+        <CommunityPageTitle communityId={cid} page={t("page.serverCreate")} />
+        <PermissionsNotLoaded
+          permissions={permissions}
+          loading={t("auth.loading")}
+        />
+      </Chrome>
+    );
+  }
+  if (!permissions.can("server:create")) {
     return (
       <Chrome>
         <CommunityPageTitle communityId={cid} page={t("page.serverCreate")} />

@@ -26,7 +26,8 @@ import { shortId } from "../format.ts";
 import { t } from "../i18n/index.ts";
 import { motdOverride } from "../motd.ts";
 import { useActiveCommunity } from "../permissions/ActiveCommunityProvider.tsx";
-import { type Can, useCan } from "../permissions/useCan.ts";
+import { PermissionsNotLoaded } from "../permissions/PermissionsNotLoaded.tsx";
+import { type Can, usePermissions } from "../permissions/useCan.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
 import { dashboardPath } from "../routes.ts";
@@ -313,7 +314,7 @@ function ViewToggle({
 }
 
 function Loaded({ communityId }: { communityId: string }) {
-  const can = useCan();
+  const permissions = usePermissions();
   const degraded = useCommunityEvents(communityId);
   const [view, setView] = useViewMode();
   const [sort, setSort] = useSortPref();
@@ -399,6 +400,19 @@ function Loaded({ communityId }: { communityId: string }) {
       </DashboardChrome>
     );
   }
+  // The controls, and the empty state's create hint, render from the permission
+  // set.
+  if (permissions.status !== "loaded") {
+    return (
+      <DashboardChrome>
+        <PermissionsNotLoaded
+          permissions={permissions}
+          loading={t("dashboard.loading")}
+        />
+      </DashboardChrome>
+    );
+  }
+  const { can } = permissions;
 
   if (servers.length === 0) {
     return (

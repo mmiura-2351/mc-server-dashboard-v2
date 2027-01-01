@@ -66,7 +66,7 @@ vi.mock("../permissions/ActiveCommunityProvider.tsx", () => ({
   }),
 }));
 vi.mock("../permissions/useCan.ts", () => ({
-  useCan: () => mockCan,
+  usePermissions: () => ({ status: "loaded", can: mockCan }),
 }));
 
 function server(overrides: Record<string, unknown> = {}) {

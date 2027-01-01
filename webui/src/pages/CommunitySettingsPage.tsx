@@ -6,7 +6,8 @@ import { apiPath } from "../api/path.ts";
 import { CommunityPageTitle, PageTitle } from "../components/PageTitle.tsx";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import { useActiveCommunity } from "../permissions/ActiveCommunityProvider.tsx";
-import { type Can, useCan } from "../permissions/useCan.ts";
+import { PermissionsNotLoaded } from "../permissions/PermissionsNotLoaded.tsx";
+import { type Can, usePermissions } from "../permissions/useCan.ts";
 import { classifyQueryResult } from "../queryState.ts";
 import { dashboardPath } from "../routes.ts";
 import { CommunityAuditTab } from "./CommunityAuditTab.tsx";
@@ -82,7 +83,7 @@ function Loaded({
   communityId: string;
   pageMounted: RefObject<boolean>;
 }) {
-  const can = useCan();
+  const permissions = usePermissions();
   const { communities, communitiesError } = useActiveCommunity();
   // Active tab lives in the URL hash so Back walks the tab history; #members is
   // the default and keeps a clean URL.
@@ -147,6 +148,22 @@ function Loaded({
       </>
     );
   }
+  // Each tab renders from its own permissions.
+  if (permissions.status !== "loaded") {
+    return (
+      <>
+        <CommunityPageTitle
+          communityId={communityId}
+          page={t("nav.settings")}
+        />
+        <PermissionsNotLoaded
+          permissions={permissions}
+          loading={t("communitySettings.loading")}
+        />
+      </>
+    );
+  }
+  const { can } = permissions;
 
   const community = queryState.data;
   return (

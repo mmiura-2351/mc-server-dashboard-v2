@@ -110,6 +110,7 @@ export const ja: Record<TranslationKey, string> = {
 
   "common.cancel": "キャンセル",
   "common.close": "閉じる",
+  "common.retry": "再試行",
   "common.details": "詳細",
   "common.toastRepeated": "{count} 回発生",
   "common.toastMore": "他 {count} 件",
@@ -2498,6 +2499,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.worker.loadError": "Workerの設定を読み込めませんでした。",
 
   "permissions.denied": "この操作を行う権限がありません。",
+  "permissions.loadError": "権限を読み込めませんでした。",
   "permissions.deniedNamed": "不足している権限: {permission}",
   "permissions.ceiling":
     "自分が持っていない権限は付与できません: {permissions}",
