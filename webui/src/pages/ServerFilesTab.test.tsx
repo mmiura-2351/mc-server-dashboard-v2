@@ -6819,7 +6819,7 @@ describe.each(["context", "stop"])(
 );
 
 describe("ServerFilesTab navigation history", () => {
-  it("goes back to root and then forward to the previous directory", async () => {
+  it("goes back to root and then forward to the previous directory, keeping the focus on each (#6199)", async () => {
     mockApi.get.mockImplementation((path: string) => {
       if (path.includes("path=world") && path.includes("list=")) {
         return Promise.resolve(listing([{ name: "level.dat", kind: "file" }]));
@@ -6835,14 +6835,23 @@ describe("ServerFilesTab navigation history", () => {
     fireEvent.click(await screen.findByText(/world/));
     await screen.findByText(/level\.dat/);
 
-    fireEvent.click(screen.getByRole("button", { name: t("files.nav.back") }));
+    // Each button disables itself at its end of the history. The browser
+    // takes the focus off a natively disabled control, so each stays enabled
+    // and aria-disabled while it holds the focus.
+    const backBtn = screen.getByRole("button", { name: t("files.nav.back") });
+    act(() => backBtn.focus());
+    fireEvent.click(backBtn);
     await screen.findByText(/world/);
+    expect(backBtn).toHaveFocus();
+    expect(backBtn).toHaveAttribute("aria-disabled", "true");
+    expect(backBtn).toBeEnabled();
 
     const fwdBtn = screen.getByRole("button", {
       name: t("files.nav.forward"),
     });
     expect(fwdBtn).not.toBeDisabled();
 
+    act(() => fwdBtn.focus());
     fireEvent.click(fwdBtn);
     await waitFor(() =>
       expect(mockApi.get).toHaveBeenCalledWith(
@@ -6850,6 +6859,10 @@ describe("ServerFilesTab navigation history", () => {
         { signal: expect.any(AbortSignal) },
       ),
     );
+    await screen.findByText(/level\.dat/);
+    expect(fwdBtn).toHaveFocus();
+    expect(fwdBtn).toHaveAttribute("aria-disabled", "true");
+    expect(fwdBtn).toBeEnabled();
   });
 });
 
