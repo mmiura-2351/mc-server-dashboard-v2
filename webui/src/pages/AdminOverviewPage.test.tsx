@@ -1,7 +1,8 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearAccessToken } from "../auth/tokenStore.ts";
-import { t } from "../i18n/index.ts";
+import { setLanguage, t } from "../i18n/index.ts";
+import { apiEnumValues } from "../test/apiEnum.ts";
 import { renderApp } from "../test/render.tsx";
 
 function jsonResponse(body: unknown): Response {
@@ -92,7 +93,11 @@ const CAPACITY = {
 
 // Wire the fetch mock for a signed-in user with the given admin flag. Any URL
 // not matched here gets a token response, the bootstrap refresh among them.
-function signedInAs(user: typeof ADMIN, capacity: unknown = CAPACITY) {
+function signedInAs(
+  user: typeof ADMIN,
+  capacity: unknown = CAPACITY,
+  workers: unknown = WORKERS,
+) {
   fetchMock.mockImplementation((input: RequestInfo | URL) => {
     const url = typeof input === "string" ? input : input.toString();
     if (url === "/api/users/me") return Promise.resolve(jsonResponse(user));
@@ -100,7 +105,7 @@ function signedInAs(user: typeof ADMIN, capacity: unknown = CAPACITY) {
       return Promise.resolve(jsonResponse([{ id: "c1", name: "Alpha" }]));
     if (url.endsWith("/me/permissions"))
       return Promise.resolve(jsonResponse({ permissions: [], grants: [] }));
-    if (url === "/api/workers") return Promise.resolve(jsonResponse(WORKERS));
+    if (url === "/api/workers") return Promise.resolve(jsonResponse(workers));
     if (url === "/api/backups/statistics")
       return Promise.resolve(jsonResponse(BACKUP_STATS));
     if (url === "/api/versions/jar-pool/stats")
@@ -242,6 +247,36 @@ describe("admin overview stats", () => {
     expect(rowOf("worker-a").getByText("2 / 8")).toBeInTheDocument();
     expect(rowOf("worker-b").getByText("1 / ∞")).toBeInTheDocument();
     expect(rowOf("worker-b").queryByText("1 / 0")).not.toBeInTheDocument();
+  });
+
+  it("names each status the API defines in Japanese in the fleet, and an unknown one as sent", async () => {
+    const known = apiEnumValues("fleet/domain/entities.py", "WorkerStatus");
+    signedInAs(ADMIN, CAPACITY, {
+      workers: [...known, "retired"].map((status) => ({
+        ...WORKERS.workers[0],
+        id: `worker-${status}`,
+        status,
+      })),
+    });
+    setLanguage("ja");
+    try {
+      renderApp({ path: "/admin" });
+
+      await screen.findByText("worker-retired");
+      const pillOf = (status: string) =>
+        screen
+          .getByText(`worker-${status}`)
+          .closest("tr")
+          ?.querySelector(".pill")?.textContent;
+      for (const status of known) {
+        expect(pillOf(status)).toMatch(
+          /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u,
+        );
+      }
+      expect(pillOf("retired")).toBe("retired");
+    } finally {
+      setLanguage("en");
+    }
   });
 
   it.each([
