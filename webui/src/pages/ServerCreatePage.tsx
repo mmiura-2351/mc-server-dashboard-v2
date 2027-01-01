@@ -33,6 +33,7 @@ import {
   serverImportErrorPresentation,
   surfaceFieldValidationError,
 } from "./serverCreateErrorPresentation.ts";
+import { PLUGIN_UNSUPPORTED_TYPES, pluginTabLabelKey } from "./serverType.ts";
 import { watchBody } from "./unanswered.ts";
 import { handleTabKeyDown, panelId, tabId, useTabHash } from "./urlState.ts";
 import { useCreateOutcome } from "./useCreateOutcome.ts";
@@ -924,7 +925,9 @@ function PortFeedback({ id, state }: { id: string; state: PortState }) {
 
 // What the Import ZIP tab says of each source: a lead under the source choice,
 // at most three facts listed under it, and the hint under the file picker. The
-// rest sits under the field it concerns (WEBUI_SPEC.md 6.3).
+// rest sits under the field it concerns (WEBUI_SPEC.md 6.3). An archive from
+// elsewhere's last fact, on its jars, follows the type picked
+// (`jarsListedText`).
 const IMPORT_TEXT: Record<
   ImportSource,
   { lead: TranslationKey; facts: TranslationKey[]; fileHint: TranslationKey }
@@ -942,11 +945,28 @@ const IMPORT_TEXT: Record<
     facts: [
       "serverCreate.import.worldFolder",
       "serverCreate.import.filesCarryOver",
-      "serverCreate.import.pluginsListed",
     ],
     fileHint: "serverCreate.import.fileHintElsewhere",
   },
 };
+
+// Where an archive from elsewhere's jars are listed: the content tab the server
+// page shows for the type picked, either tab while the type is left to detect,
+// and nothing for a type whose page has no such tab.
+function jarsListedText(type: CatalogType | null): string | undefined {
+  if (type === null) {
+    return t("serverCreate.import.pluginsListedEither", {
+      mods: t("serverDetail.tab.mods"),
+      plugins: t("serverDetail.tab.plugins"),
+    });
+  }
+  if (PLUGIN_UNSUPPORTED_TYPES.has(type)) {
+    return undefined;
+  }
+  return t("serverCreate.import.pluginsListed", {
+    tab: t(pluginTabLabelKey(type)),
+  });
+}
 
 function ImportForm({ communityId }: { communityId: string }) {
   const { openServer, openCreated, fieldError } = useCreateOutcome(communityId);
@@ -959,6 +979,8 @@ function ImportForm({ communityId }: { communityId: string }) {
   const [submitting, setSubmitting] = useState(false);
   const [nameError, setNameError] = useState<string | undefined>();
   const nameOk = nameFits(name);
+  const jarsListed =
+    source === "elsewhere" ? jarsListedText(choice.type) : undefined;
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -1049,6 +1071,7 @@ function ImportForm({ communityId }: { communityId: string }) {
         {IMPORT_TEXT[source].facts.map((fact) => (
           <li key={fact}>{t(fact)}</li>
         ))}
+        {jarsListed !== undefined && <li>{jarsListed}</li>}
       </ul>
       {source === "elsewhere" && (
         <>
