@@ -281,6 +281,9 @@ export const en = {
   "dashboard.state.crashed": "crashed",
   "dashboard.state.unknown": "unknown",
   "dashboard.actionFailed": "Could not complete that action. Please try again.",
+  // A start, stop or restart no answer came back for: the API runs it to its end.
+  "dashboard.lifecycle.noAnswer":
+    "No answer came back, so the action may still be running: a start, stop or restart can take many minutes. Check the server's state before you try again.",
   // A lifecycle race (WEBUI_SPEC.md 7.4).
   "dashboard.stateChanged": "State changed — refreshed.",
   // 409 reasons of a failed start: specific, actionable causes rather than the
