@@ -43,6 +43,27 @@ describe("dictionaries", () => {
     expect(ja["serverDetail.forceStop.dialogBody.kill"]).toContain("30秒");
   });
 
+  // A server delete keeps the latest backup and the last world packed as a
+  // final archive in storage, with no row any route reads them by
+  // (STORAGE.md Section 2.1). The confirm says so, for members and admins alike.
+  it("the server delete dialog says what stays in storage, and who can reach it", () => {
+    for (const [dictionary, kept, reach] of [
+      [
+        en,
+        /latest backup and a final archive of its world stay in storage/,
+        /only a platform administrator can reach them/,
+      ],
+      [
+        ja,
+        /最新のバックアップとワールドの最終アーカイブはストレージに残り/,
+        /プラットフォーム管理者しかアクセスできません/,
+      ],
+    ] as const) {
+      expect(dictionary["serverDetail.delete.dialogBody"]).toMatch(kept);
+      expect(dictionary["serverDetail.delete.dialogBody"]).toMatch(reach);
+    }
+  });
+
   // The steps of a refused JAR clean-up let the API's clean-ups delete every
   // file the database does not list, so the message says so before the first
   // step.
