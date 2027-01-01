@@ -1782,7 +1782,7 @@ login, so the threshold is lower and the window wider.
 |---|---|---|
 | `auth.registration.open` | `true` | Master switch for self-registration. `false` returns `403` from the unauthenticated `POST /users`; a platform admin can still provision accounts via `POST /admin/users`, which is exempt from this switch and the per-IP cap below. **First-user bootstrap exception:** on a fresh database with no users yet, the *first* `POST /users` registration is allowed regardless of this flag and is auto-granted platform admin — the only way to create the bootstrap admin without a config flip. The flag is enforced normally for every registration once any user exists. |
 | `auth.registration.ip_limit_enabled` | `true` | Whether the per-IP registration cap is enforced. |
-| `auth.registration.ip_threshold` | `5` | Registration attempts per source IP within the window before further attempts get `429`. An attempt that then fails validation or finds its name or email taken counts too; a `429` does not. Must be at least 1. |
+| `auth.registration.ip_threshold` | `5` | Registration attempts per source IP within the window before further attempts get `429`. An attempt counts once its body passes the request schema (every field present and within its length cap), even when the password policy, a name or email rule, or a taken name or email then refuses it. A body the schema refuses (`422` before the count) and a `429` do not count. Must be at least 1. |
 | `auth.registration.ip_window_seconds` | `3600` | Sliding window for the per-IP registration count. Must be positive. |
 
 The cap counts by source IP, so legitimate registrants sharing one egress IP (a
@@ -1790,8 +1790,8 @@ NAT or corporate gateway) draw from the same window: once `ip_threshold` attempt
 from that IP are counted within the window, the next is `429`'d even when each is
 genuine. Only attempts that pass the gate count toward the window; a throttled
 (`429`) attempt is **not** recorded, so a stream of rejected retries does not
-re-arm the window. The block lifts once the `ip_threshold`-th counted attempt
-ages out of the window — `ip_window_seconds` after it, not after the last `429`.
+re-arm the window. The block lifts once the oldest counted attempt in the window
+ages out of it — `ip_window_seconds` after that attempt, not after the last `429`.
 Raise `ip_threshold` or widen who is trusted (Section 7.3) where a deployment
 expects shared egress.
 
