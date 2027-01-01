@@ -1,0 +1,48 @@
+{
+  "$comment": [
+    "The Java majors the platform may run a server of a Minecraft version on,",
+    "most-preferred first. The SINGLE SOURCE OF TRUTH for a table the Worker (Go)",
+    "and the API (Python) must agree on: the Worker selects a server's runtime",
+    "image by it, and the API refuses a plugin jar that none of the majors would",
+    "load. Each side holds its own table and a test asserting it equals this one:",
+    "  - api:    api/tests/servers/test_java_runtime.py",
+    "  - worker: worker/internal/adapters/javaruntime/javaruntime_test.go",
+    "",
+    "brackets covers each Minecraft version up to newest_minecraft_version",
+    "(inclusive) that the bracket before it does not; newer_java_majors covers",
+    "every version newer than the last bracket.",
+    "",
+    "vectors are Minecraft versions in the spellings catalogs list, pre-releases",
+    "and release candidates included, with the majors each maps to, or null for",
+    "a string that is not a Minecraft version. Both sides assert their mapping",
+    "against them. See docs/app/ARCHITECTURE.md Section 7.3."
+  ],
+  "brackets": [
+    {"newest_minecraft_version": "1.7.9", "java_majors": [7]},
+    {"newest_minecraft_version": "1.16.5", "java_majors": [8, 11]},
+    {"newest_minecraft_version": "1.17.1", "java_majors": [16]},
+    {"newest_minecraft_version": "1.20.4", "java_majors": [17]},
+    {"newest_minecraft_version": "1.21.11", "java_majors": [21]}
+  ],
+  "newer_java_majors": [25],
+  "vectors": [
+    {"minecraft_version": "1.7.2", "java_majors": [7]},
+    {"minecraft_version": "1.7.10", "java_majors": [8, 11]},
+    {"minecraft_version": "1.16.5", "java_majors": [8, 11]},
+    {"minecraft_version": "1.17", "java_majors": [16]},
+    {"minecraft_version": "1.18", "java_majors": [17]},
+    {"minecraft_version": "1.20.4", "java_majors": [17]},
+    {"minecraft_version": "1.20.5", "java_majors": [21]},
+    {"minecraft_version": "1.21.11", "java_majors": [21]},
+    {"minecraft_version": "26.0", "java_majors": [25]},
+    {"minecraft_version": "1.13-pre7", "java_majors": [8, 11]},
+    {"minecraft_version": "1.21.9-rc1", "java_majors": [21]},
+    {"minecraft_version": "26.3-rc-3", "java_majors": [25]},
+    {"minecraft_version": "26.4-pre-3", "java_majors": [25]},
+    {"minecraft_version": "1.7.10_pre4", "java_majors": [8, 11]},
+    {"minecraft_version": "not-a-version", "java_majors": null},
+    {"minecraft_version": "1.13-foo7", "java_majors": null},
+    {"minecraft_version": "1.20-pre", "java_majors": null},
+    {"minecraft_version": "1.20.1-forge-47.1.0", "java_majors": null}
+  ]
+}

@@ -21,6 +21,9 @@ from mc_server_dashboard_api.servers.application.catalog_deps import (
 from mc_server_dashboard_api.servers.application.plugin_cache import (
     ingest_into_cache,
 )
+from mc_server_dashboard_api.servers.application.plugin_java import (
+    refuse_newer_java,
+)
 from mc_server_dashboard_api.servers.application.plugin_manifest import (
     parse_manifest_at_ingest,
 )
@@ -466,6 +469,12 @@ class InstallFromCatalog:
         manifest = await run_archive_validation(
             parse_manifest_at_ingest, content, loader=loader
         )
+        await run_archive_validation(
+            refuse_newer_java,
+            content,
+            server_type=server.server_type,
+            mc_version=server.mc_version,
+        )
 
         # Modrinth's per-environment support is more accurate than the jar
         # manifest's hint, so it wins here. Paper plugins are always server-side.
@@ -857,6 +866,12 @@ class UpdatePlugin:
         # InstallFromCatalog.
         manifest = await run_archive_validation(
             parse_manifest_at_ingest, content, loader=loader
+        )
+        await run_archive_validation(
+            refuse_newer_java,
+            content,
+            server_type=server.server_type,
+            mc_version=server.mc_version,
         )
 
         catalog_dependencies = await capture_catalog_dependencies(self.catalog, version)

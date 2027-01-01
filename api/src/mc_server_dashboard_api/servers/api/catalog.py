@@ -27,12 +27,18 @@ from mc_server_dashboard_api.dependencies import (
 )
 from mc_server_dashboard_api.http_body_limit import RequestBodyLimitRoute
 from mc_server_dashboard_api.http_problem import ProblemException, problem
-from mc_server_dashboard_api.servers.api.plugins import PluginResponse
+from mc_server_dashboard_api.servers.api.plugins import (
+    PluginResponse,
+    java_incompatible,
+)
 from mc_server_dashboard_api.servers.api.server_assigned import server_assigned
 from mc_server_dashboard_api.servers.application.catalog import (
     GetCatalogProject,
     InstallFromCatalog,
     SearchCatalog,
+)
+from mc_server_dashboard_api.servers.application.plugin_java import (
+    PluginJavaIncompatibleError,
 )
 from mc_server_dashboard_api.servers.domain.catalog_provider import (
     MAX_PROJECT_ID_CHARS,
@@ -334,6 +340,9 @@ async def install_from_catalog(
 
     A ``project_id`` over 64 characters is a 422 before Modrinth is asked.
 
+    On a Paper server, a jar that needs a newer Java than the server may run on is
+    422 ``plugin_java_incompatible``, as on the upload.
+
     The steps an interrupted backup restore or plugin change left are finished first.
     When they cannot be, the answer is 503 ``seed_failed``, or 503
     ``bedrock_port_range_exhausted`` when a restored Geyser finds no free Bedrock port.
@@ -364,6 +373,8 @@ async def install_from_catalog(
         raise _unprocessable(exc.reason) from exc
     except FileTooLargeError as exc:
         raise _too_large() from exc
+    except PluginJavaIncompatibleError as exc:
+        raise java_incompatible(exc) from exc
     except PluginAlreadyExistsError as exc:
         raise _conflict("plugin_already_exists") from exc
     except FileAlreadyExistsError as exc:
