@@ -387,8 +387,8 @@ stop leg, not for this one. The list is
 fail-safe: a DB error on the API side yields an empty list rather than misclassifying
 a live server as deleted.
 The post-final-snapshot scratch GC also sweeps the `.hydrate-` leftovers first, for the
-same reason, but it must never leave a half-removed scratch dir listed. The API sends a
-final snapshot again when it did not get the answer, and that snapshot would publish
+same reason, but it must never leave a half-removed scratch dir listed. The API can send
+the final snapshot again when it did not get the answer, and that snapshot would publish
 whatever the removal left over the whole world in the store. So the GC first renames the
 dir to `.sweeping-<id>-<nonce>` in the scratch root and fsyncs the root, and only then
 deletes it. Interrupted before the rename, it leaves the whole dir listed, and a repeated
