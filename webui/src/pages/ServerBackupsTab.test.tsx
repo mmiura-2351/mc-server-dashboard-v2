@@ -893,8 +893,9 @@ describe("ServerBackupsTab restore (at-rest-only two-step)", () => {
         screen.getByRole("button", { name: t("backups.restoreDialog.stop") }),
       );
 
+      // A text query reads the message's line breaks as spaces.
       expect(
-        await screen.findByText(`survival: ${t(key)}`),
+        await screen.findByText(`survival: ${t(key).replaceAll("\n", " ")}`),
       ).toBeInTheDocument();
     },
   );

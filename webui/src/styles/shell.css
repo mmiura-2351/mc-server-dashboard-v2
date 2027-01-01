@@ -960,6 +960,7 @@ body.col-resizing {
 .toast-message {
   flex: 1;
   overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 .toast-detail {
   display: block;
