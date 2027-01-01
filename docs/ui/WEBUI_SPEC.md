@@ -2077,7 +2077,11 @@ MC Dashboard`).
   and the operation code. A row's time is a button that opens the row's details:
   both values as text, each with a button that applies it as the filter, beside
   the other filters applied. Focus then goes to that filter's input. An entry of
-  the system has no actor to filter by (#5889).
+  the system has no actor to filter by (#5889). An entry with no actor names
+  the system, except an `auth:` one: a failed sign-in, a refresh or a sign-out,
+  whose user the API does not record
+  ([`AUTH_API.md`](../app/AUTH_API.md) Section 6), names an unknown user
+  (#6044).
 - **General**: rename (a name over 100 characters shows an inline error and
   holds Save, #4521); delete (typed confirm; admin/owner only). A delete
   refused with 409 `community_has_servers` shows "delete this community's

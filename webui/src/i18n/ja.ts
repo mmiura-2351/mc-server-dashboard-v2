@@ -1597,6 +1597,7 @@ export const ja: Record<TranslationKey, string> = {
   "communitySettings.audit.colOutcome": "結果",
   "communitySettings.audit.colTarget": "対象",
   "communitySettings.audit.systemActor": "（システム）",
+  "communitySettings.audit.unknownActor": "（不明なユーザー）",
   "communitySettings.audit.details": "{time}の詳細",
   "communitySettings.audit.operationCode": "操作コード",
   "communitySettings.audit.filterByActor": "この実行者で絞り込む",

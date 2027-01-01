@@ -346,13 +346,17 @@ function AuditRow({
           .filter((part) => part !== null)
           .join(": ")
       : (targetIdPart ?? rawTarget);
-  // The actor's resolved username if available, else the raw id, else the
-  // system-actor label.
+  // The actor's resolved username if available, else the raw id. A row with
+  // no actor is told apart by its operation: an `auth:` one is a failed
+  // sign-in, a refresh or a sign-out, whose user the API does not record; any
+  // other was written by the system, such as a scheduled run.
   const actor =
     entry.actor_username ??
     entry.actor_id ??
-    t("communitySettings.audit.systemActor");
-  // The actor's raw id stays discoverable on hover; the system actor has none.
+    (entry.operation.startsWith("auth:")
+      ? t("communitySettings.audit.unknownActor")
+      : t("communitySettings.audit.systemActor"));
+  // The actor's raw id stays discoverable on hover; a row with no actor has none.
   const actorTitle = entry.actor_id ?? actor;
   // The community's resolved name if available, else the raw id.
   const community = entry.community_name ?? entry.community_id;
