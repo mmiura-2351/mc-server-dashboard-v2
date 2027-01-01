@@ -634,6 +634,8 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.exportTooLarge":
     "サーバーをエクスポートできませんでした: ファイル、クライアント専用 Mod、export_metadata.json の合計がインポートの上限 8 GiB を超え、何もエクスポートしていません。ファイルのコピーは、「ファイル」タブからフォルダーをダウンロードして残せます。",
   "serverDetail.deleted": "サーバーを削除しました。",
+  "serverDetail.deleteStorageUnavailable":
+    "サーバーを削除できませんでした: ストレージからサーバーのファイルを読み取れませんでした。しばらくしてから再試行してください。解決しない場合はファイルが破損している可能性があります。「バックアップ」タブでバックアップを復元してから削除してください。",
   "serverDetail.error.notStopped":
     "この変更を行う前にサーバーを停止してください。",
   "serverDetail.error.unsettled": "この操作にはサーバーの停止が必要です。",
