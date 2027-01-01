@@ -4507,6 +4507,7 @@ describe("ServerFilesTab drag-and-drop upload", () => {
     renderPage();
     await openFiles();
     await screen.findByText(t("files.runningNotice"));
+    await screen.findByText(t("files.empty"));
 
     const tree = document.querySelector(".file-tree") as HTMLElement;
     fireEvent.dragEnter(tree, { dataTransfer: dataTransfer([]) });
