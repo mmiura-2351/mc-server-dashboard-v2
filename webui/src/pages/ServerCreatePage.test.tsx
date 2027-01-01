@@ -1299,7 +1299,7 @@ describe("import tab", () => {
 
   // The jars of an archive from elsewhere are listed in the tab its server's
   // page has: Mods on a mod loader, Plugins on Paper, and either while the
-  // type is left to detect (#6090).
+  // type is left to detect.
   it("names the tab the server lists the archive's jars in (#6090)", async () => {
     renderPage();
     fireEvent.click(await screen.findByText(t("serverCreate.tab.import")));
