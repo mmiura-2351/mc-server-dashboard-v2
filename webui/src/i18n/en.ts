@@ -834,7 +834,7 @@ export const en = {
   "serverDetail.danger.exportButton": "Export ZIP",
   "serverDetail.danger.deleteTitle": "Delete server",
   "serverDetail.danger.deleteDesc":
-    "Permanently removes the server, its data and backups.",
+    "Permanently removes the server. Its latest backup and a final archive of its world stay in storage, where only a platform administrator can reach them.",
   "serverDetail.danger.deleteButton": "Delete…",
   // Delete held while a Worker is assigned. The 409 server_assigned toasts
   // common.serverAssigned.
@@ -847,7 +847,7 @@ export const en = {
   "serverDetail.danger.deleteNotAtRest": "Deleting needs the server stopped.",
   "serverDetail.delete.dialogTitle": "Delete server",
   "serverDetail.delete.dialogBody":
-    "This permanently deletes the server, its data and backups. This cannot be undone. Type the server name to confirm.",
+    "This permanently deletes the server. This cannot be undone. Its latest backup and a final archive of its world stay in storage, where only a platform administrator can reach them. Type the server name to confirm.",
   "serverDetail.delete.confirm": "Delete server",
   "serverDetail.delete.prompt": "Type the server name to enable deletion",
   // Outcomes (toasts). 409/422 reasons surfaced specifically; otherwise generic.
@@ -979,6 +979,10 @@ export const en = {
   "backups.col.creator": "By",
   "backups.unknownSize": "unknown",
   "backups.unknownCreator": "—",
+  "backups.source.manual": "Manual",
+  "backups.source.scheduled": "Scheduled",
+  "backups.source.event": "Event",
+  "backups.source.uploaded": "Uploaded",
   // Condition badge (API `health`: healthy / quarantined / unreadable /
   // unknown). Plain language — no internal jargon. A healthy backup shows
   // nothing, keeping the row quiet.
@@ -1016,7 +1020,7 @@ export const en = {
   "backups.retention.hint":
     "Applies only to scheduled backups — manual, uploaded, and event backups are never auto-deleted.",
   "backups.retention.tieredHint":
-    "Keeps the newest scheduled backup of each of the most recent days, weeks and months that have one, up to the numbers you set, and deletes the others. A period with no backup does not count.",
+    "Keeps the newest scheduled backup of each of the most recent days, weeks and months (UTC) that have one, up to the numbers you set, and deletes the others. A period with no backup does not count.",
   // Under the hint of every mode that prunes, here and in the schedule dialog.
   // It names both labels as the backups table shows them.
   "backups.retention.damagedAndUnknownHint":

@@ -468,7 +468,7 @@ export function ServerBackupsTab({
                 <tr key={backup.id}>
                   <td>{formatDateTime(backup.created_at)}</td>
                   <td>
-                    <span className="badge">{backup.source}</span>
+                    <span className="badge">{sourceLabel(backup.source)}</span>
                   </td>
                   <td>
                     <HealthBadge health={backup.health} />
@@ -568,6 +568,22 @@ export function ServerBackupsTab({
       />
     </section>
   );
+}
+
+// The backup `source` values the backend records (the BackupSource enum in api
+// servers/domain/backup.py), mapped to their label keys.
+const SOURCE_LABEL_KEY: Record<string, TranslationKey> = {
+  manual: "backups.source.manual",
+  scheduled: "backups.source.scheduled",
+  event: "backups.source.event",
+  uploaded: "backups.source.uploaded",
+};
+
+// A backup's origin in the active locale; a source not mapped here is shown as
+// the API sent it.
+function sourceLabel(source: string): string {
+  const key = SOURCE_LABEL_KEY[source];
+  return key === undefined ? source : t(key);
 }
 
 // Condition badge driven by the API `health` field. A healthy backup renders
