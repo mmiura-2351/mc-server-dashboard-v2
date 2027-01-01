@@ -221,7 +221,7 @@ export function AdminUsersPage() {
           <PageTitle page={t("page.adminUsers")} />
           <h1>{t("page.adminUsers")}</h1>
           <div className="sub">
-            {total} {t("admin.users.count")}
+            {total} {t("admin.users.count", { count: total })}
           </div>
         </div>
         <button

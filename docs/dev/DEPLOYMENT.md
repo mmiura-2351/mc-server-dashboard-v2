@@ -3296,7 +3296,7 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 >
 > `scripts/deploy_preflight.sh` reads the db volume name out of the rendered
 > compose config, so until the copy is done it looks for `mcsd_db-data`, finds
-> nothing, and reports "no db-data volume yet (fresh deployment)" — its
+> nothing, and takes it for a fresh deployment without a word — its
 > PostgreSQL-major guard is inert for that window, which is one more reason not
 > to put the copy off.
 >
@@ -3896,7 +3896,10 @@ a create would answer 422, is dropped, and the import logs a `WARNING` naming
 the key: a `memory_limit_mb` over `memory_limit.max_mb`, a
 `snapshot_interval_seconds` under `snapshot.min_interval_seconds`, and any
 `backup_interval_hours`, `memory_limit_mb`, `cpu_millis` or
-`snapshot_interval_seconds` of a bad shape or out of range. A dropped
+`snapshot_interval_seconds` of a bad shape or out of range. A
+`server.properties` key the platform manages (`server-port`, `enable-rcon`,
+`rcon.port`, `rcon.password` and the four resource-pack keys) is dropped from
+`config` the same way, with the same `WARNING`. A dropped
 `memory_limit_mb`, or one the source never had, becomes the deployment default
 (`memory_limit.default_mb`, CONFIGURATION.md Section 5.9; with no default it
 stays unset, and the server runs under `memory_limit.max_mb` when that is set
@@ -4228,9 +4231,13 @@ The cert and key are bind-mounted read-only into the relay container at
 `/etc/mcsd/` by `compose.yaml`.
 
 If you have a publicly-issued tunnel certificate (signed by a public CA), set
-`tunnel.tls.advertised_ca_file = "system"` in `relay.toml` (or
-`MCD_RELAY_TUNNEL_TLS_ADVERTISED_CA_FILE=system` in the environment) so the
-relay advertises an empty CA bundle and Workers fall back to their system roots.
+`MCD_RELAY_TUNNEL_TLS_ADVERTISED_CA_FILE=system` on the `relay` service, under
+`environment:` in a `compose.override.yaml` as for
+[the scheduled-run drain](#an-api-stop-during-a-scheduled-backup), so the relay
+advertises an empty CA bundle and Workers fall back to their system roots.
+`compose.yaml` mounts no `relay.toml` (where the key is
+`tunnel.tls.advertised_ca_file`) and forwards only the `MCD_RELAY_*` names it
+lists, so a line in `.env` alone does not reach the relay.
 
 ### Enabling the relay profile
 
@@ -4252,7 +4259,8 @@ relay advertises an empty CA bundle and Workers fall back to their system roots.
    | `RELAY_CONTROL_BIND_IP` | leave unset (loopback) for the in-compose worker; the same reachable address for a worker on another host |
    | `MCD_RELAY_TLS_DIR` | host path to `tunnel-cert.pem` / `tunnel-key.pem` |
 
-   The last two go together. `25665` is the Worker dial-back, not
+   `RELAY_CONTROL_BIND_IP` and `MCD_RELAY_TUNNEL_PUBLIC_ENDPOINT` go together.
+   `25665` is the Worker dial-back, not
    a player port, so `compose.yaml` publishes it on `127.0.0.1` by default: the
    in-compose worker reaches the relay over the `mcsd` network as `relay:25665`
    and never touches the host port, and the loopback bind is what keeps the
@@ -4399,9 +4407,10 @@ their defaults and `api/src/mc_server_dashboard_api/config.py` for constraints
 | Host firewall (worker) | game-port range open | nothing inbound on the Worker |
 
 When the relay is enabled, set `MCD_WORKER_GAME_BIND_IP=127.0.0.1` in `.env`
-so game ports bind only on loopback — the Worker dials its own loopback game
-port into the tunnel, and no inbound game-port range is needed on the worker
-host. The relay takes all inbound player traffic on port 25565; on a single host
+so game ports bind only on loopback — under compose the Worker dials each
+server's container by name over the `mcsd-servers` network, not a published
+port, and no inbound game-port range is needed on the worker host. The relay
+takes all inbound player traffic on port 25565; on a single host
 the allocator keeps new servers off that port automatically (see
 [Single-host port collision](#single-host-port-collision)).
 
@@ -4419,7 +4428,7 @@ relay control surface is active.
 | 19132-19231 | UDP | inbound | Bedrock player connections (`ports.bedrock_range_start..end` default window) — only when the Bedrock gate is on |
 | 50051 | TCP | internal (`mcsd` and `mcsd-tunnel` only — not `mcsd-servers`) | gRPC control plane (not published) |
 | 9090 | TCP | internal (`mcsd` and `mcsd-tunnel` only — not `mcsd-servers`) | API Prometheus exposition (not published; off unless `MCD_API_METRICS__ENABLED=true` — see Section 8) |
-| 9090 | TCP | relay-local (loopback) | Relay Prometheus exposition + `/healthz` (off unless `MCD_RELAY_METRICS_ENABLED=true`; binds `127.0.0.1` by default, RELAY.md Section 13). Same port number as the API's, above: distinct containers under compose, but a collision if both run natively on this host |
+| 9090 | TCP | relay-local (loopback) | Relay Prometheus exposition + `/healthz` (off unless `MCD_RELAY_METRICS_ENABLED=true` reaches the relay, which `compose.yaml` does not forward from `.env`; binds `127.0.0.1` by default, RELAY.md Section 13). Same port number as the API's, above: distinct containers under compose, but a collision if both run natively on this host |
 
 ### Bedrock (Geyser)
 

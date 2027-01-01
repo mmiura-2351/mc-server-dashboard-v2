@@ -2308,7 +2308,7 @@ backend support; the tab body also self-guards with an "unsupported" notice).
 - Installed list (`GET …/plugins`): a table of name (with an "update available"
   badge when a newer catalog version exists, from `GET …/plugins/updates`),
   version, source badge (`modrinth` / `local`), status pill
-  (enabled / disabled), size, and — for mod loaders only — a **Side** column
+  (enabled / disabled), size, and — for mod loaders only — a **Runs on** column
   (`both` / `server` / `client`), editable with `plugin:manage`
   (`POST …/plugins/{id}/side`). A side picked there is sent by an **Apply**
   button, which the row shows while the pick differs from the saved side: an
@@ -2344,10 +2344,10 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   line. An enabled plugin's dependency that only disabled plugins provide reads
   as installed but disabled (#4744). One that only plugins with side `client`
   provide reads as missing, unless the plugin that needs it is `client` too
-  (#5456); its **Side** control puts the jar on the server. **Resolve** (`POST …/plugins/resolve` →
+  (#5456); its **Runs on** control puts the jar on the server. **Resolve** (`POST …/plugins/resolve` →
   `…/resolve/apply`) plans and then auto-imports the missing Modrinth
   dependencies; its dialog names, apart, each disabled plugin to enable, each `client`
-  plugin to set to `server` or `both`, and each plugin to update or replace
+  plugin to set to **Both**, and each plugin to update or replace
   because its version is outside a required range.
   The checklist makes no catalog request, so it knows a catalog dependency's
   slug only when a plugin on the server stored it at install, and a catalog
@@ -3119,6 +3119,9 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   raised in, and so does an error already shown in a form, until the next
   submit. The page's `lang` attribute names the active language,
   and a toast's message the one it was raised in (#5876).
+  An English count gives its noun the form the count takes, "1 file" and
+  "2 files", never "file(s)": a `{count:file|files}` token picks it by the
+  language's plural rules, and Japanese writes its one form (#6092).
   Dark theme via CSS custom properties (a light theme later is a
   token swap, not a rewrite).
 

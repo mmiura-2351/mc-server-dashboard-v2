@@ -223,7 +223,9 @@ export function CommunityGroupsTab({
                 </span>
                 <span className="sub group-members">
                   {group.players.length}{" "}
-                  {t("communitySettings.groups.memberCount")}
+                  {t("communitySettings.groups.memberCount", {
+                    count: group.players.length,
+                  })}
                 </span>
                 <button
                   type="button"

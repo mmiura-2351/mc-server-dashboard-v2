@@ -455,7 +455,8 @@ function GroupRow({
         {kindLabel(group.kind)}
       </span>
       <span className="sub group-members">
-        {group.players.length} {t("players.memberCount")}
+        {group.players.length}{" "}
+        {t("players.memberCount", { count: group.players.length })}
       </span>
       {action}
     </li>
