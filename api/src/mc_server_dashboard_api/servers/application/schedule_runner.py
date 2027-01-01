@@ -64,11 +64,12 @@ Missed runs: a non-``backup`` occurrence executes only while it is at most
 :data:`LATE_RUN_GRACE` past its due instant at the tick that starts its run. A staler
 one is recorded as SKIPPED and advances: a stop that was due hours ago must not stop
 tonight's players. An occurrence that came due after the previous tick began is never
-stale: no outage delayed it. Nor is one that came due while an earlier run of its own
-server was in flight, however late that run ends; nor one that waited for a slot of the
-cap below. One that came due after that run ended is judged as any other. A ``backup``
-has no cut-off: however late, it fires once, and advancing past the present coalesces
-every missed occurrence into that one catch-up.
+stale: no outage delayed it. Nor is one that waited for a slot of the cap below. One
+that came due while an earlier run of its own server was in flight is judged as if it
+came due when that run ended, so the wait for that run never makes it stale, but a delay
+after it can. One that came due after that run ended is judged as any other. A
+``backup`` has no cut-off: however late, it fires once, and advancing past the present
+coalesces every missed occurrence into that one catch-up.
 
 Concurrency: a tick does not wait for the runs it starts. It hands each server's due
 schedules, then its due backup retries, to a task of that server's own, and returns. A
@@ -738,7 +739,8 @@ class RunScheduleTick:
         default_factory=dict, repr=False
     )
     # Per server, its last task that ended: when the tick that started it began, and
-    # when it ended. What came due in between waited for it, so is not stale.
+    # when it ended. What came due in between waited for it, so is judged as if it came
+    # due when the task ended.
     _last_lane: dict[ServerId, tuple[dt.datetime, dt.datetime]] = field(
         default_factory=dict, repr=False
     )
@@ -1601,17 +1603,19 @@ class RunScheduleTick:
         """Whether the due occurrence is too old to still execute (non-backup).
 
         An occurrence that came due after ``prev_tick_at`` had no earlier tick to run
-        in: no outage delayed it, so it is never stale. Nor is one that came due within
-        ``waited``, while its server's last task was in flight: it waited for that task.
+        in: no outage delayed it, so it is never stale. One that came due within
+        ``waited``, while its server's last task was in flight, waited for that task:
+        it is judged as if it came due when that task ended.
         """
 
-        if schedule.next_run_at is None:
+        due = schedule.next_run_at
+        if due is None:
             return False
-        if now - schedule.next_run_at <= LATE_RUN_GRACE:
+        if waited is not None and waited[0] < due <= waited[1]:
+            due = waited[1]
+        if now - due <= LATE_RUN_GRACE:
             return False
-        if waited is not None and waited[0] < schedule.next_run_at <= waited[1]:
-            return False
-        if prev_tick_at is not None and schedule.next_run_at > prev_tick_at:
+        if prev_tick_at is not None and due > prev_tick_at:
             return False
         return True
 
