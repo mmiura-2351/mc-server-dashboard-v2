@@ -133,17 +133,14 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	// container orphan sweep inside buildInstanceManager is what establishes that premise,
 	// and its failure is deliberately non-fatal — so the premise can simply be false here.
 	//
-	// What that costs when it is: a sweep that failed at an EARLIER boot leaves an orphan
-	// running with <scratch>/<id> bind-mounted, and nothing re-adopts containers, so this
-	// Worker's instance map does not know it exists. A HydrateTrigger for that id then
-	// proceeds and renames the live tree aside — to .hydrate-<id>-superseded-* when the
-	// .displaced-<id> slot is occupied, and to .displaced-<id> otherwise,
-	// from where a later successful snapshot's sweep renames it to .sweeping-<id>-*. The
-	// orphan's mount follows the inode, so it keeps writing into the renamed tree. A boot
-	// whose sweep fails again would delete a LIVE world, and the server's open descriptors
-	// would go on writing into unlinked inodes, losing everything after that too.
+	// A sweep that failed at an EARLIER boot can leave an orphan running with
+	// <scratch>/<id> bind-mounted, and nothing re-adopts containers, so this Worker's
+	// instance map does not know it exists. A HydrateTrigger for that id does not rename
+	// that live tree aside while the orphan runs: handleHydrate asks the driver first and
+	// refuses the hydrate UNAVAILABLE while the driver lists one of the server's
+	// containers as live, or cannot list them.
 	//
-	// Skipping costs a delay instead: the trees wait for a boot whose sweep succeeds. The
+	// Skipping costs a delay: the trees wait for a boot whose sweep succeeds. The
 	// leak is recoverable, the deletion is not, which is the same direction every
 	// uncertainty in the sweep path already resolves to (sweepDisplaced, putBackSweptTree).
 	if quiesced {

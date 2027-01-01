@@ -338,16 +338,12 @@ func TestBootReclaimsWaitForTheContainerOrphanSweep(t *testing.T) {
 // deliberately non-fatal (buildInstanceManager logs it: a docker socket flap must not stop
 // the Worker from serving), so the premise can simply be false here.
 //
-// The path that makes it dangerous rather than untidy: a sweep that failed at an EARLIER
-// boot leaves an orphan running with <scratch>/<id> bind-mounted, and the Worker does not
-// know about it (nothing re-adopts containers, so its instance map is empty). A
-// HydrateTrigger for that id therefore proceeds and renames the live tree aside — to
-// .hydrate-<id>-superseded-* when the .displaced-<id> slot is occupied, and
-// to .displaced-<id> otherwise, from where a later successful snapshot's sweep renames it
-// to .sweeping-<id>-*. The orphan's mount follows the inode, so it keeps writing into the
-// renamed tree. A boot whose sweep fails again would then delete a LIVE world, and the
-// server's open descriptors would keep writing into unlinked inodes, losing everything
-// after that too.
+// A sweep that failed at an EARLIER boot can leave an orphan running with <scratch>/<id>
+// bind-mounted, and the Worker does not know about it (nothing re-adopts containers, so
+// its instance map is empty). A HydrateTrigger for that id does not rename that live tree
+// aside while the orphan runs: it is refused UNAVAILABLE while the driver lists one of
+// the server's containers as live, or cannot list them
+// (TestHydrateRefusedUnavailableWhileAnUntrackedContainerMayRun).
 //
 // Skipping costs a delay: the trees wait for a boot whose sweep succeeds, and that is
 // strictly better than deleting a live world, because the leak is recoverable and the

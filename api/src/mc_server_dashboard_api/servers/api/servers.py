@@ -862,7 +862,9 @@ async def import_server(
     or out of range, such as a memory limit over this deployment's
     ``memory_limit.max_mb`` -- is dropped instead, with a ``WARNING`` naming the key,
     and this deployment's default applies. So is a ``backup_retention`` with a count
-    over 10,000, which leaves no policy.
+    over 10,000, which leaves no policy. A ``server.properties`` key the platform
+    manages, which a create refuses with 422 ``platform_managed_key``, is dropped from
+    ``config`` with the same ``WARNING``.
 
     **The source's schedules.** Each of the metadata's ``schedules`` becomes one of the
     new server's, created **disabled**, so the copy runs nothing on the source's

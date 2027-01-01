@@ -1902,16 +1902,16 @@ the three runs again, so the Worker also removes every `.hydrate-*` tree at boot
 same pass position as the `.sweeping-*` reclaim above: after the container orphan sweep,
 before the held-server scan.
 
-Both boot passes are **gated on that sweep having succeeded**, and the reason is a tree
-that is not garbage at all. A sweep that failed at an earlier boot leaves an orphan
-container running with `<scratch>/<id>` bind-mounted, and nothing re-adopts containers, so
-the Worker does not know it exists: a hydrate for that id then parks the *live* tree aside
-— at `.hydrate-<id>-superseded-*` when the `.displaced-<id>` slot is occupied, otherwise at
-`.displaced-<id>` and from there to `.sweeping-<id>-*` at the next successful snapshot's
-sweep — while the orphan's mount follows the inode and keeps writing into it. Deleting that
-at the next boot would destroy a live world, and the server's open descriptors would go on
-writing into unlinked inodes. So a boot whose sweep failed logs a `WARN` and defers both
-reclaims; the trees wait for a boot whose sweep succeeds. The sweep itself stays
+Both boot passes are **gated on that sweep having succeeded**. They delete world-sized
+trees outright, on the premise that no container is still writing into one, and only that
+sweep establishes it. So a boot whose sweep failed logs a `WARN` and defers both reclaims;
+the trees wait for a boot whose sweep succeeds. A sweep that failed at an earlier boot can
+leave an orphan container running with `<scratch>/<id>` bind-mounted, and nothing
+re-adopts containers, so the Worker tracks no instance of it. A hydrate for that id does
+not park that live tree aside while the orphan runs: it first asks the container driver,
+which lists the server's containers by their server-id label, and the hydrate is refused
+`UNAVAILABLE` while one of them stays listed as live or the daemon cannot list them
+(ARCHITECTURE.md Section 5.2). The sweep itself stays
 **non-fatal** on purpose — a transient Docker socket failure must not stop the Worker from
 serving every other server — which is exactly why the reclaims check it rather than assume
 it. The same signal gates one more boot step, for the same reason applied to reading rather
@@ -3198,11 +3198,11 @@ Section 5.
 **The SeaweedFS answer.** Its shape was read from the SeaweedFS source at tag
 4.55: `DiskStatus` in `volume_server.pb.go`, written by the volume server's
 `statusHandler` with `encoding/json`. Tag 4.56 has the same code, and so does
-4.57, the version `compose.yaml` pins (read 2026-12-22: the same `DiskStatus`
-fields and `statusHandler`). Two live answers had that shape: 4.41 on the
-canonical host, and 4.55 run on its own outside compose (2026-12-08). A full
-disk has not been probed. Every field is `omitempty`, and the volume server
-drops a failed statfs silently:
+4.57 (read 2026-12-22: the same `DiskStatus` fields and `statusHandler`) and
+4.59, the version `compose.yaml` pins (read 2027-01-01: the same). Two live
+answers had that shape: 4.41 on the canonical host, and 4.55 run on its own
+outside compose (2026-12-08). A full disk has not been probed. Every field is
+`omitempty`, and the volume server drops a failed statfs silently:
 
 - A full disk has `Bavail` 0, so `free` is missing. The probe reads that as 0
   free, not as a failure.

@@ -865,7 +865,7 @@ clients via `GET /api/meta` so the create wizard can pre-fill and cap the value.
 
 | Key | Default | Secret | Meaning |
 |---|---|---|---|
-| `log.level` | `info` | | Log verbosity. |
+| `log.level` | `info` | | Log verbosity: `debug`, `info`, `warning` or `error`. Any other value, `warn` included, stops the API at startup. |
 | `log.format` | `json` | | Structured-log format; `json` keeps logs machine-parseable (REQUIREMENTS.md NFR-OBS-1). `text` prints `LEVEL logger message` followed by the same structured fields and correlation ID as `key=value`. |
 
 Both formats also carry uvicorn's own server and access lines and Python's
@@ -1624,7 +1624,7 @@ per-device `major:minor` and rate that only the operator could configure.
 
 | Key | Default | Secret | Meaning |
 |---|---|---|---|
-| `log.level` | `info` | | Log verbosity. |
+| `log.level` | `info` | | Log verbosity: `debug`, `info`, `warn` or `error`. Any other value, `warning` included, stops the Worker at startup. |
 | `log.format` | `json` | | Structured-log format (REQUIREMENTS.md NFR-OBS-1). |
 | `worker.metrics_interval_seconds` | `15` | | Cadence at which the Worker samples each running server and emits a `Metrics` event (REQUIREMENTS.md FR-MON-3). `0` keeps the built-in default. |
 
@@ -1782,7 +1782,7 @@ login, so the threshold is lower and the window wider.
 |---|---|---|
 | `auth.registration.open` | `true` | Master switch for self-registration. `false` returns `403` from the unauthenticated `POST /users`; a platform admin can still provision accounts via `POST /admin/users`, which is exempt from this switch and the per-IP cap below. **First-user bootstrap exception:** on a fresh database with no users yet, the *first* `POST /users` registration is allowed regardless of this flag and is auto-granted platform admin — the only way to create the bootstrap admin without a config flip. The flag is enforced normally for every registration once any user exists. |
 | `auth.registration.ip_limit_enabled` | `true` | Whether the per-IP registration cap is enforced. |
-| `auth.registration.ip_threshold` | `5` | Accepted registrations per source IP within the window before further attempts get `429`. Must be at least 1. |
+| `auth.registration.ip_threshold` | `5` | Registration attempts per source IP within the window before further attempts get `429`. An attempt that then fails validation or finds its name or email taken counts too; a `429` does not. Must be at least 1. |
 | `auth.registration.ip_window_seconds` | `3600` | Sliding window for the per-IP registration count. Must be positive. |
 
 The cap counts by source IP, so legitimate registrants sharing one egress IP (a

@@ -3,10 +3,10 @@
 Server CREATE only validates that the version exists (cheap, no download); START ensures
 the JAR is in the pool. Given a ``(server_type, version)`` the use case resolves the
 :class:`JarSource` via the catalog, downloads the bytes, verifies them against the
-source's published digest (SHA-1 for vanilla and Forge, SHA-256 for Paper; Fabric
-publishes none), and stores them content-addressed — returning an :class:`EnsuredJar`
-carrying the pool content key (SHA-256) and the source fingerprint used for update
-detection.
+source's published digest (SHA-1 for vanilla and Forge, SHA-256 for Paper and
+NeoForge; Fabric publishes none), and stores them content-addressed — returning an
+:class:`EnsuredJar` carrying the pool content key (SHA-256) and the source fingerprint
+used for update detection.
 
 On each start the catalog is resolved to obtain the latest build's fingerprint. With the
 ``known_key`` JAR still pooled, the download is skipped when ``known_key`` equals the
@@ -58,7 +58,8 @@ class EnsuredJar:
 def source_fingerprint(source: JarSource) -> str:
     """Derive a comparable fingerprint from a resolved :class:`JarSource`.
 
-    For sources that publish a digest (vanilla SHA-1, Paper SHA-256, Forge SHA-1):
+    For sources that publish a digest (vanilla SHA-1, Paper SHA-256, Forge SHA-1,
+    NeoForge SHA-256):
     ``"{algorithm}:{hash}"``.  For sources without a digest (Fabric):
     ``"url:{download_url}"`` — the URL embeds the loader/installer versions, so a
     version bump produces a different fingerprint.
