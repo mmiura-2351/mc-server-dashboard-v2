@@ -187,6 +187,7 @@ from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
 from mc_server_dashboard_api.servers.domain.plugin import (
     MAX_PLUGIN_FILENAME_BYTES,
     PluginId,
+    PluginSide,
     PluginSource,
     ServerPlugin,
     content_dir_for_server_type,
@@ -1195,7 +1196,8 @@ async def _reconcile_plugins(
     1. **Orphans** -- DB rows whose ``rel_path`` file no longer exists on disk. Deleted,
        unless client-only.
     2. **Ghosts** -- ``.jar`` files on disk with no matching DB row. Ingested
-       with manifest parsing.
+       with manifest parsing, on a side that keeps the jar in the working set
+       (:func:`_restored_side`).
     3. **Shifted** -- DB rows where the file exists but its checksum changed. Updated
        with new checksums and re-parsed manifest metadata. The row keeps its source and
        project. One that recorded its jar's SHA-512 takes the version that a plugin of
@@ -1204,17 +1206,19 @@ async def _reconcile_plugins(
        tell whether its jar changed, and keeps its version. A jar the plugin cache
        cannot store leaves its row as it was, less the ``sha256`` that named the old
        jar. A later restore stores the jar it finds: as a shift, or, for the jar the
-       row's checksum names, as a row with no blob.
-    4. **Client-only** -- a row the steps above leave ``side == "client"`` holds no
-       working-set file, as :class:`SetPluginSide` leaves it: its jar is removed after
-       the commit, so the server does not load it. It is removed only when the plugin
-       cache holds the row's blob, from which a later side change to server puts the
-       file back. With no cache store (the ``fs`` backends), or a blob the cache does
-       not hold or cannot serve, the jar is the only copy and stays. Such a row matches
-       its jar with or without the ``.disabled`` suffix, so a backup that holds the jar
-       under its other name does not add a second row. A row whose jar step 3 finds is
-       no longer client-only takes the jar's name, and its enabled state from that name,
-       whichever name matched it.
+       row's checksum names, as a row with no blob. Its side is taken as a ghost's,
+       unless the row was client-only.
+    4. **Client-only** -- a row that was client-only before the restore, and that the
+       steps above leave so, holds no working-set file, as :class:`SetPluginSide`
+       leaves it: its jar is removed after the commit, so the server does not load it.
+       It is removed only when the plugin cache holds the row's blob, from which a
+       later side change to server puts the file back. With no cache store (the
+       ``fs`` backends), or a blob the cache does not hold or cannot serve, the jar is
+       the only copy and stays. Such a row matches its jar with or without the
+       ``.disabled`` suffix, so a backup that holds the jar under its other name does
+       not add a second row. A row whose jar step 3 finds is no longer client-only
+       takes the jar's name, and its enabled state from that name, whichever name
+       matched it.
     5. **Bedrock port** -- the server's ``bedrock_port`` follows the rows the steps
        above leave, through the code an install, an import and an uninstall use: a
        Geyser among them allocates a port from ``bedrock_port_range`` when the server
@@ -1294,7 +1298,6 @@ async def _reconcile_plugins(
         matched = set(jar_of.values())
 
         changed = False
-        ghosts: list[ServerPlugin] = []
 
         # 1. Drop orphans: DB rows whose file is gone.  Client-only plugins (side ==
         #    "client") are excluded: they have no working-set file, so they cannot be
@@ -1325,7 +1328,7 @@ async def _reconcile_plugins(
                 # statement would fail with a PendingRollbackError naming an innocent
                 # jar.
                 async with uow.savepoint():
-                    ghost = await _ingest_ghost(
+                    await _ingest_ghost(
                         uow=uow,
                         cache=cache,
                         clock=clock,
@@ -1341,8 +1344,6 @@ async def _reconcile_plugins(
                     "plugin reconcile: failed to ingest %s; skipping", jar_path
                 )
                 continue
-            ghosts.append(ghost)
-            jar_of[jar_path] = jar_path
             changed = True
 
         # 3. Update shifted records: file exists but checksum changed.
@@ -1423,7 +1424,7 @@ async def _reconcile_plugins(
                 plugin.provided_versions = manifest.provided_versions
                 plugin.dependencies = manifest.dependencies
                 plugin.mc_versions = manifest.mc_versions
-                plugin.side = manifest.side
+                plugin.side = _restored_side(manifest.side, was_client=was_client)
                 plugin.mod_sides = manifest.mod_sides
                 plugin.manifest_parser = manifest.parser
             except Exception:  # noqa: BLE001
@@ -1442,7 +1443,7 @@ async def _reconcile_plugins(
         # 4. Client-only rows whose jar the restore put in the working set.
         client_rows = [
             (plugin, jar_of[plugin.rel_path])
-            for plugin in (*db_plugins, *ghosts)
+            for plugin in db_plugins
             if plugin.side == "client" and plugin.rel_path in jar_of
         ]
 
@@ -1540,7 +1541,7 @@ async def _ingest_ghost(
     content_dir: str,
     jar_path: str,
     jar_bytes: bytes,
-) -> ServerPlugin:
+) -> None:
     """Create a new plugin row for a ghost file on disk.
 
     The user did not type the file's name, so it gets the catalog's treatment: each
@@ -1623,12 +1624,28 @@ async def _ingest_ghost(
         provided_versions=manifest.provided_versions,
         dependencies=manifest.dependencies,
         mc_versions=manifest.mc_versions,
-        side=manifest.side,
+        side=_restored_side(manifest.side, was_client=False),
         mod_sides=manifest.mod_sides,
         manifest_parser=manifest.parser,
     )
     await uow.plugins.add(plugin)
-    return plugin
+
+
+def _restored_side(declared: PluginSide, *, was_client: bool) -> PluginSide:
+    """The side of a row whose jar the restored content directory holds.
+
+    The side the jar's manifest declares, except that a manifest alone never makes a
+    row client-only, which would take the jar out of the working set: only a row that
+    was client-only before the restore stays so, and a jar that declares itself for
+    clients only is otherwise kept for ``both``. The server the files come from had
+    the jar in its content directory, and Fabric Loader, which does not load such a
+    jar, still does not start a server whose mod depends on it while the jar is
+    absent.
+    """
+
+    if declared == "client" and not was_client:
+        return "both"
+    return declared
 
 
 @dataclass(frozen=True)

@@ -344,28 +344,39 @@ def _fabric_jar(mod_id: str, environment: str | None = None) -> bytes:
 
 
 @pytest.mark.parametrize(
-    ("rel_path", "server_path"),
+    ("rel_path", "row_path", "server_path"),
     [
-        ("mods/client.jar", "mods/client.jar"),
+        ("mods/client.jar", "mods/client.jar", "mods/client.jar"),
         # The disabled name, in the mixed case a hand-made backup may carry.
-        ("mods/Client.Jar.Disabled", "mods/Client.Jar.disabled"),
+        ("mods/Client.Jar.Disabled", "mods/Client.Jar", "mods/Client.Jar.disabled"),
     ],
 )
-async def test_restore_takes_a_client_only_ghost_out_of_the_working_set(
-    rel_path: str, server_path: str
+async def test_restore_takes_a_client_only_rows_jar_out_of_the_working_set(
+    rel_path: str, row_path: str, server_path: str
 ) -> None:
-    # A client-only row holds no working-set file, as SetPluginSide leaves it:
-    # the server must not load the jar. Its bytes stay in the
-    # cache, so a later side change to server puts the file back. A jar whose
-    # blob the cache does not hold is the only copy, so it stays. A later
-    # restore of the same backup, which finds the row already there, takes the
-    # jar out once the cache holds it.
+    # A client-only row holds no working-set file, as SetPluginSide leaves it, while
+    # a backup taken before the side change holds its jar: the server must not load
+    # the jar. Its bytes stay in the cache, so a later side change to server puts the
+    # file back. A jar whose blob the cache does not hold is the only copy, so it
+    # stays. A later restore of the same backup takes the jar out once the cache
+    # holds it.
     server = _server()
     repo, backups, backup, archive = _seed_restore_fixture(server)
     plugins = FakePluginRepository()
     jar_bytes = _fabric_jar("clientmod", environment="client")
+    seeded = _plugin(
+        server_id=server.id,
+        rel_path=row_path,
+        filename=row_path.removeprefix("mods/"),
+        checksum_sha512=hashlib.sha512(jar_bytes).hexdigest(),
+        sha256=hashlib.sha256(jar_bytes).hexdigest(),
+    )
+    seeded.side = "client"
+    seeded.enabled = row_path == rel_path
+    plugins.seed(seeded)
     file_store = FakeFileStore()
     cache = FakePluginCacheStore()
+    cache.blobs[hashlib.sha256(jar_bytes).hexdigest()] = jar_bytes
     uow = FakeUnitOfWork(servers=repo, backups=backups, plugins=plugins)
 
     def mods() -> dict[str, bytes]:
@@ -378,7 +389,7 @@ async def test_restore_takes_a_client_only_ghost_out_of_the_working_set(
             community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id
         )
         [row] = await plugins.list_for_server(server.id)
-        assert row.side == "client"
+        assert (row.id, row.side) == (seeded.id, "client")
         return row
 
     await restore()

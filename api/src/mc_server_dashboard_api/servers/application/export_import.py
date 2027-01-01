@@ -1574,10 +1574,10 @@ class ImportServer:
         which is returned, since the port's allocation writes the whole row back.
 
         A jar that cannot be read, a Bedrock port that cannot be allocated, a lost lock,
-        a row a delete removed, and a store outage while a client-only jar is removed
-        are each :class:`WorkingSetSeedFailedError`, as for an export's plugin rows
-        (:func:`add_plugin_rows`), and the server's creation stays unfinished. With no
-        Bedrock port free, it is :class:`CreationWithoutBedrockPortError`.
+        and a row a delete removed are each :class:`WorkingSetSeedFailedError`, as for
+        an export's plugin rows (:func:`add_plugin_rows`), and the server's creation
+        stays unfinished. With no Bedrock port free, it is
+        :class:`CreationWithoutBedrockPortError`.
         """
 
         uow = self.create_server.uow
@@ -1603,7 +1603,6 @@ class ImportServer:
             PortRangeExhaustedError,
             LifecycleLockLostError,
             ServerNotFoundError,
-            ServerFileStorageUnavailableError,
         ) as exc:
             _logger.warning(
                 "reconciling the plugin rows failed (%s); server row committed but "
