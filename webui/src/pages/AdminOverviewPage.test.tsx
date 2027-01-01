@@ -99,7 +99,7 @@ function signedInAs(user: typeof ADMIN, capacity: unknown = CAPACITY) {
     if (url === "/api/communities")
       return Promise.resolve(jsonResponse([{ id: "c1", name: "Alpha" }]));
     if (url.endsWith("/me/permissions"))
-      return Promise.resolve(jsonResponse({}));
+      return Promise.resolve(jsonResponse({ permissions: [], grants: [] }));
     if (url === "/api/workers") return Promise.resolve(jsonResponse(WORKERS));
     if (url === "/api/backups/statistics")
       return Promise.resolve(jsonResponse(BACKUP_STATS));
@@ -305,7 +305,7 @@ describe("admin overview stats", () => {
       if (url === "/api/communities")
         return Promise.resolve(jsonResponse([{ id: "c1", name: "Alpha" }]));
       if (url.endsWith("/me/permissions"))
-        return Promise.resolve(jsonResponse({}));
+        return Promise.resolve(jsonResponse({ permissions: [], grants: [] }));
       if (url === "/api/workers")
         return Promise.resolve(
           new Response("nope", {

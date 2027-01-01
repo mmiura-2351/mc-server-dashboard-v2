@@ -248,6 +248,8 @@ export const en = {
     "You do not have permission to view this community's servers.",
   "dashboard.empty": "No servers yet.",
   "dashboard.emptyHint": "Create your first server to get started.",
+  "dashboard.emptyHintNoCreate":
+    "Servers appear here once someone with permission to create them adds one.",
   "dashboard.createServer": "Create server",
   "dashboard.noWorker": "no host assigned",
   "dashboard.start": "Start",

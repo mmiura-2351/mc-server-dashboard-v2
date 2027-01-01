@@ -311,6 +311,23 @@ describe("DashboardPage empty state", () => {
     });
     expect(cta).toHaveAttribute("href", `/communities/${CID}/servers/new`);
   });
+
+  it("offers no create to a member without server:create (#5999)", async () => {
+    mockCan = (code) => code !== "server:create";
+    mockApi.get.mockResolvedValue([]);
+    renderPage();
+
+    expect(await screen.findByText(t("dashboard.empty"))).toBeInTheDocument();
+    expect(
+      screen.getByText(t("dashboard.emptyHintNoCreate")),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(t("dashboard.emptyHint")),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: t("dashboard.createServer") }),
+    ).not.toBeInTheDocument();
+  });
 });
 
 describe("DashboardPage community-not-found (#784)", () => {

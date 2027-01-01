@@ -86,7 +86,7 @@ function signedIn(
       if (url === "/api/communities")
         return Promise.resolve(jsonResponse([{ id: "c1", name: "Alpha" }]));
       if (url.endsWith("/me/permissions"))
-        return Promise.resolve(jsonResponse({}));
+        return Promise.resolve(jsonResponse({ permissions: [], grants: [] }));
       if (url === "/api/workers" && methodOf(init) === "GET")
         return Promise.resolve(jsonResponse(workers));
       if (url === "/api/version")
@@ -436,7 +436,7 @@ describe("admin workers page", () => {
       if (url === "/api/communities")
         return Promise.resolve(jsonResponse([{ id: "c1", name: "Alpha" }]));
       if (url.endsWith("/me/permissions"))
-        return Promise.resolve(jsonResponse({}));
+        return Promise.resolve(jsonResponse({ permissions: [], grants: [] }));
       if (url === "/api/workers")
         return Promise.resolve(
           new Response("nope", {

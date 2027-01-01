@@ -78,7 +78,7 @@ function signedIn(overrides: MockOverrides = {}) {
       if (url === "/api/communities")
         return Promise.resolve(jsonResponse([{ id: "c1", name: "Alpha" }]));
       if (url.endsWith("/me/permissions"))
-        return Promise.resolve(jsonResponse({}));
+        return Promise.resolve(jsonResponse({ permissions: [], grants: [] }));
 
       if (url === "/api/versions" && method === "GET") {
         return Promise.resolve(

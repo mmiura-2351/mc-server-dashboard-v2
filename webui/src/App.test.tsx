@@ -55,7 +55,7 @@ function signedInWith(communities: Array<{ id: string; name: string }>) {
       return Promise.resolve(jsonResponse(communities));
     }
     if (url.endsWith("/me/permissions")) {
-      return Promise.resolve(jsonResponse({}));
+      return Promise.resolve(jsonResponse({ permissions: [], grants: [] }));
     }
     if (url.endsWith("/servers")) {
       return Promise.resolve(jsonResponse([]));
@@ -160,7 +160,7 @@ describe("Landing communities error state", () => {
         return Promise.resolve(jsonResponse([{ id: "alpha", name: "Alpha" }]));
       }
       if (url.endsWith("/me/permissions")) {
-        return Promise.resolve(jsonResponse({}));
+        return Promise.resolve(jsonResponse({ permissions: [], grants: [] }));
       }
       if (url.endsWith("/servers")) {
         return Promise.resolve(jsonResponse([]));
@@ -272,7 +272,7 @@ describe("App route guards", () => {
         return Promise.resolve(jsonResponse([{ id: "demo", name: "Demo" }]));
       }
       if (url.endsWith("/me/permissions")) {
-        return Promise.resolve(jsonResponse({}));
+        return Promise.resolve(jsonResponse({ permissions: [], grants: [] }));
       }
       return Promise.resolve(tokenResponse());
     });
