@@ -266,6 +266,13 @@ describe("lifecycleErrorMessage", () => {
     );
   });
 
+  // The message names a running server by the word its state pill shows.
+  it("names a running server in the ja already-running message as its pill does", () => {
+    expect(ja["dashboard.lifecycle.startAlreadyRunning"]).toContain(
+      ja["dashboard.state.running"],
+    );
+  });
+
   // Only start leaves a pending intent a retry collides with; stop and restart
   // keep the state-changed treatment for invalid_transition.
   it.each(["stop", "restart"] as const)(
