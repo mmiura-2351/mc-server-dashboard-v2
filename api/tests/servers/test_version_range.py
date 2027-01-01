@@ -30,6 +30,8 @@ class TestAnyAndFallback:
     def test_never_raises_on_weird_input(self) -> None:
         assert version_satisfies("", "~", "fabric") is True
         assert version_satisfies("1", "^", "fabric") is True
+        # Maven items nested past the recursion limit.
+        assert version_satisfies("0ga" * 700 + "1", "[0,)", "forge") is True
 
 
 class TestSemver:
@@ -218,8 +220,8 @@ _MAVEN_QUALIFIERS_AFTER_A_DOT = [
     "RC",
 ]
 
-# Forge and NeoForge order versions with maven-artifact. Each list holds the
-# cases of maven-artifact 3.9.6's ComparableVersionTest, then pairs compared by
+# Forge and NeoForge order versions with maven-artifact. Each list holds pairs
+# from maven-artifact 3.9.6's ComparableVersionTest, then pairs compared by
 # running maven-artifact 3.9.6.
 _MAVEN_ORDERED = [
     *itertools.combinations(_MAVEN_QUALIFIER_ORDER, 2),
@@ -251,7 +253,10 @@ _MAVEN_ORDERED = [
     ("6.1.0", "6.1H.5-beta"),
     ("20190126.230843", "1234567890.12345"),
     ("1234567890.12345", "123456789012345.1H.5-beta"),
+    ("20190126.230843", "123456789012345.1H.5-beta"),
     ("123456789012345.1H.5-beta", "12345678901234567890.1H.5-beta"),
+    ("1234567890.12345", "12345678901234567890.1H.5-beta"),
+    ("20190126.230843", "12345678901234567890.1H.5-beta"),
     ("1-0.alpha", "1"),
     ("1-0.beta", "1"),
     ("1-0.alpha", "1-0.beta"),

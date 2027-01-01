@@ -48,14 +48,14 @@ bound written with a pre-release as that version.
 
 The Maven dialect orders versions as maven-artifact's ``ComparableVersion``
 does, which Forge and NeoForge check their ranges with. It is ported from
-maven-artifact 3.9.6, whose code is the same from 3.8.8 to 3.9.16; 3.8.5
-differs where a qualifier follows a ``.``. Case is ignored. The known qualifiers
-rank ``alpha`` < ``beta`` < ``milestone`` < ``rc`` (``cr``) < ``snapshot`` < the
-release (``ga``, ``final``, ``release``) < ``sp``, and any other qualifier ranks
-above them all, in lexical order: ``1.0-beta`` < ``1.0`` < ``1.0a``, and
-``0.5.1`` < ``0.5.1.f``. A number ranks above any qualifier in its place:
-``2.0.1`` < ``2.0.1-xyz`` < ``2.0.1-123``. ``+`` is a letter here, not semver
-build metadata.
+maven-artifact 3.9.6, whose code is the same from 3.8.7 to 3.9.16; 3.8.5 and
+3.8.6 differ where a qualifier follows a ``.``. Case is ignored. The known
+qualifiers rank ``alpha`` < ``beta`` < ``milestone`` < ``rc`` (``cr``) <
+``snapshot`` < the release (``ga``, ``final``, ``release``) < ``sp``, and any
+other qualifier ranks above them all, in lexical order: ``1.0-beta`` < ``1.0``
+< ``1.0a``, and ``0.5.1`` < ``0.5.1.f``. A number ranks above any qualifier in
+its place: ``2.0.1`` < ``2.0.1-xyz`` < ``2.0.1-123``. ``+`` is a letter here,
+not semver build metadata.
 """
 
 from __future__ import annotations
@@ -89,9 +89,9 @@ def version_satisfies(version: str, range_spec: str, loader: str) -> bool:
 
     ``loader`` is the depending plugin's loader (``fabric``/``quilt`` -> semver
     predicates, ``forge``/``neoforge`` -> Maven intervals). An empty/any range,
-    any range that cannot be parsed in the loader's dialect, or one longer than
-    ``MAX_RANGE_CHARS`` returns ``True`` (the documented tolerant fallback).
-    Never raises.
+    any range that cannot be parsed in the loader's dialect, one longer than
+    ``MAX_RANGE_CHARS``, or a Maven compare that nests past the recursion limit
+    returns ``True`` (the documented tolerant fallback). Never raises.
     """
 
     if len(range_spec) > MAX_RANGE_CHARS:
@@ -105,8 +105,9 @@ def version_satisfies(version: str, range_spec: str, loader: str) -> bool:
         if loader in _MAVEN_LOADERS:
             return _maven_satisfies(version.strip(), spec)
         return _semver_satisfies(version.strip(), spec)
-    except (ValueError, IndexError):
-        # Unparseable in the loader's dialect -> treat as "any".
+    except (ValueError, IndexError, RecursionError):
+        # Unparseable in the loader's dialect, or a version whose Maven items nest
+        # deeper than the compare can recurse -> treat as "any".
         return True
 
 
@@ -432,7 +433,8 @@ def _maven_items(version: str) -> tuple[_MavenItem, ...]:
     its list, as if a ``-`` came before it. Each list then drops its trailing
     ``0``s, release qualifiers and empty sublists. Python's ``int`` stands for
     Java's int, long and BigInteger items, which Maven ranks by type before
-    value; that differs only for a run of ten or more zeros.
+    value; that differs only for a run of ten or more digits that are all zeros,
+    which Maven ranks above every shorter number.
     """
 
     version = version.lower()
