@@ -144,6 +144,89 @@ describe("notices and confirmations in parts", () => {
   });
 });
 
+// Every text is one paragraph of at most 240 characters in English and 140 in
+// Japanese, or lines, split at "\n", of at most 200 and 120 each. A toast shows
+// each line on its own line.
+describe("the length of every text", () => {
+  // Messages still over the limit.
+  const over = new Set<TranslationKey>([
+    "backups.error.memberNameRefused",
+    "admin.versions.gcStoreNotOwned",
+    "serverDetail.exportTooManyFiles",
+    "serverDetail.console.error.serverPropertiesUnreadable",
+    "serverDetail.console.error.commandDropped",
+    "serverDetail.error.platformManagedKey",
+    "backups.error.serverPropertiesUnreadable",
+    "plugins.error.inTheWay",
+    "serverDetail.error.propertiesTooLarge",
+    "files.error.fileTooLarge",
+    "serverDetail.exportNoBedrockPort",
+    "serverDetail.exportTooLarge",
+    "serverDetail.exportSeedFailed",
+    "backups.error.workingSetTooLarge",
+  ]);
+
+  const longest = (
+    dictionary: Record<TranslationKey, string>,
+    prefix: string,
+  ) =>
+    (Object.keys(dictionary) as TranslationKey[])
+      .filter((key) => key.startsWith(prefix))
+      .map((key) => dictionary[key])
+      .sort((a, b) => Array.from(b).length - Array.from(a).length)[0];
+
+  // A text as the page shows it at its longest. A content noun, a key the
+  // platform manages in server.properties, a host's short id, a loader, a final
+  // save's reason and a schedule's action take the longest of their values. The
+  // pack's loaders and host, which the client cuts at 100 characters, take a
+  // realistic value: all four loader ids, and a 29-character host. Any other
+  // placeholder counts as it stands.
+  const filled = (
+    dictionary: Record<TranslationKey, string>,
+    key: TranslationKey,
+  ) =>
+    dictionary[key]
+      .replaceAll("{nouns}", longest(dictionary, "plugins.contentNoun.plural."))
+      .replaceAll(
+        "{noun}",
+        longest(dictionary, "plugins.contentNoun.singular."),
+      )
+      .replaceAll(
+        "{Noun}",
+        longest(dictionary, "plugins.contentNoun.singularCap."),
+      )
+      .replaceAll("{key}", "require-resource-pack")
+      .replaceAll("{worker}", "9d4adc8c")
+      .replaceAll("{loader}", "fabric-loader")
+      .replaceAll(
+        "{reason}",
+        longest(dictionary, "serverDetail.snapshotFailed.reason."),
+      )
+      .replaceAll("{action}", longest(dictionary, "schedules.notice.action."))
+      .replaceAll("{loaders}", "fabric-loader, forge, neoforge, quilt-loader")
+      .replaceAll("{host}", "objects.githubusercontent.com");
+
+  it("keeps a paragraph within 240 characters or each line within 200, 140 or 120 in Japanese", () => {
+    const tooLong: string[] = [];
+    for (const key of Object.keys(en) as TranslationKey[]) {
+      if (over.has(key)) {
+        continue;
+      }
+      for (const [language, dictionary, paragraph, line] of [
+        ["en", en, 240, 200],
+        ["ja", ja, 140, 120],
+      ] as const) {
+        const lines = filled(dictionary, key).split("\n");
+        const max = lines.length === 1 ? paragraph : line;
+        if (lines.some((text) => Array.from(text).length > max)) {
+          tooLong.push(`${language} ${key}`);
+        }
+      }
+    }
+    expect(tooLong).toEqual([]);
+  });
+});
+
 describe("t() interpolation", () => {
   beforeEach(() => {
     localStorage.clear();

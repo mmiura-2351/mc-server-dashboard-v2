@@ -136,9 +136,9 @@ function server(overrides: Record<string, unknown> = {}) {
 }
 
 // A lifecycle toast's text: the message, named for the server it is about, as
-// on the dashboard.
+// on the dashboard. A text query reads the message's line breaks as spaces.
 function aboutServer(name: string, message: string): string {
-  return `${name}: ${message}`;
+  return `${name}: ${message.replaceAll("\n", " ")}`;
 }
 
 // Route api.get by path: the Settings tab's resource-pack assignment is its own
