@@ -100,7 +100,9 @@ function trim(entries: LogEntry[]): LogEntry[] {
 /**
  * An external store for the log buffer, for {@link useSyncExternalStore}.
  * Appending a line sets no React state in the parent, so only components that
- * call {@link useLogs} re-render on log changes, not every tab.
+ * call {@link useLogs} re-render on log changes, not every tab. Appends are
+ * published once per animation frame, in the order they were made, so a burst
+ * of frames builds one buffer and renders once rather than once per line.
  */
 export interface LogStore {
   subscribe: (listener: () => void) => () => void;
@@ -113,11 +115,31 @@ export interface LogStore {
 
 function createLogStore(): LogStore {
   let entries: LogEntry[] = [];
+  // The entries appended since the last publish.
+  let pending: LogEntry[] = [];
+  let frame: number | null = null;
   let nextId = 0;
   const listeners = new Set<() => void>();
 
   function notify() {
     for (const fn of listeners) fn();
+  }
+
+  function publish() {
+    frame = null;
+    entries = trim([...entries, ...pending]);
+    pending = [];
+    notify();
+  }
+
+  function append(entry: LogEntry) {
+    pending.push(entry);
+    // A hidden tab runs no animation frame, so the queue keeps only what the
+    // buffer can hold, dropping the oldest at twice that rather than per line.
+    if (pending.length >= 2 * LOG_BUFFER_MAX) {
+      pending = pending.slice(-LOG_BUFFER_MAX);
+    }
+    frame ??= requestAnimationFrame(publish);
   }
 
   return {
@@ -131,34 +153,28 @@ function createLogStore(): LogStore {
       return entries;
     },
     appendLine(line: string, stream: "stdout" | "stderr") {
-      entries = trim([
-        ...entries,
-        {
-          id: nextId++,
-          kind: "line" as const,
-          line,
-          stripped: stripMinecraftCodes(line),
-          stream,
-        },
-      ]);
-      notify();
+      append({
+        id: nextId++,
+        kind: "line",
+        line,
+        stripped: stripMinecraftCodes(line),
+        stream,
+      });
     },
     appendGap() {
-      entries = trim([...entries, { id: nextId++, kind: "gap" as const }]);
-      notify();
+      append({ id: nextId++, kind: "gap" });
     },
     appendLocal(items: LocalEcho[]) {
-      entries = trim([
-        ...entries,
-        ...items.map((e) => ({
-          id: nextId++,
-          ...e,
-          stripped: stripMinecraftCodes(e.line),
-        })),
-      ]);
-      notify();
+      for (const e of items) {
+        append({ id: nextId++, ...e, stripped: stripMinecraftCodes(e.line) });
+      }
     },
     clear() {
+      if (frame !== null) {
+        cancelAnimationFrame(frame);
+        frame = null;
+      }
+      pending = [];
       entries = [];
       notify();
     },

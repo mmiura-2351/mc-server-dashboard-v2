@@ -51,7 +51,11 @@ What the launch paths do with the owed files:
 
 The mark is what tells a file a group change made stale from one no group ever
 managed. A server with no mark keeps its ``ops.json`` / ``whitelist.json``
-exactly as the game and the operator left them.
+exactly as the game and the operator left them. A change that removes a server's
+last group of a kind and writes the empty list at rest clears that mark, and so
+does a Files write of the file at rest while no group of the kind is attached
+(:func:`clear_marks_of_unmanaged_files`): a file saved after either is the one the
+next start launches. While a group of the kind is attached, only a launch clears it.
 
 A backup restore records the mark too, for each kind that has a group attached
 when it runs, since it republishes the backup's files. It writes no file, so the
@@ -75,7 +79,9 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 
 from mc_server_dashboard_api.servers.domain.control_plane import FileEdit
 from mc_server_dashboard_api.servers.domain.errors import (
@@ -492,8 +498,11 @@ async def _sync_server_file(
     group of ``kind``, ordered by uuid. A file whose bytes already equal it is not
     rewritten.
 
-    A successful write leaves the mark standing: a launch is the one place that
-    clears it, and a start writes nothing when it finds the file already current.
+    While a group of ``kind`` is still attached, a successful write leaves the mark
+    standing: a launch clears it, and a start writes nothing when it finds the file
+    already current. Once none is, the file holds the empty list it is owed and no
+    group manages it any more, so the write clears the mark
+    (:func:`clear_marks_of_unmanaged_files`).
 
     The per-server lifecycle lock is held across the at-rest check and the Storage
     write, so a concurrent ``StartServer`` cannot flip desired=running between
@@ -518,18 +527,57 @@ async def _sync_server_file(
             )
         except ServerFileNotFoundError:
             current = None
-        if current == content:
-            return
-        # The at-rest write relies on the lifecycle lock.
-        await lock.ensure_held()
-        # ops.json or whitelist.json: a fixed root name the member-name rule admits, so
-        # this write does not ask it.
-        await file_store.write_file(
-            community_id=community_id,
-            server_id=server_id,
-            rel_path=kind.target_file,
-            content=content,
-        )
+        if current != content:
+            # The at-rest write relies on the lifecycle lock.
+            await lock.ensure_held()
+            # ops.json or whitelist.json: a fixed root name the member-name rule
+            # admits, so this write does not ask it.
+            await file_store.write_file(
+                community_id=community_id,
+                server_id=server_id,
+                rel_path=kind.target_file,
+                content=content,
+            )
+        if not groups:
+            await clear_marks_of_unmanaged_files(uow, server_id, [kind.target_file])
+
+
+async def clear_marks_of_unmanaged_files(
+    uow: UnitOfWork, server_id: ServerId, written: Iterable[str]
+) -> None:
+    """Clear the marks of the player files just written at rest that no group manages.
+
+    ``written`` holds the paths an at-rest write has just landed, with the caller
+    still holding the server's lifecycle lock: the group sync's write of the empty
+    list once a kind's last group is gone, and a Files save, upload, rollback or
+    rename onto the file. A root ``ops.json`` / ``whitelist.json`` among them, whose
+    kind has no group attached, now holds what the next start is to launch, so the
+    regeneration it was owed is dropped. One with a group attached keeps its mark:
+    the next start regenerates it.
+
+    The marks are read BEFORE the groups and cleared only while they carry the token
+    read, as :func:`render_pending_group_files` does, so an attach committed meanwhile
+    keeps its own.
+    """
+
+    paths = {str(PurePosixPath(path)) for path in written}
+    kinds = {kind for kind in GroupKind if kind.target_file in paths}
+    if not kinds:
+        return
+    async with uow:
+        marks = [
+            mark
+            for mark in await uow.groups.list_sync_pending(server_id)
+            if mark.kind in kinds
+        ]
+        unmanaged = [
+            mark
+            for mark in marks
+            if not await uow.groups.list_groups_for_server_kind(server_id, mark.kind)
+        ]
+        if unmanaged:
+            await uow.groups.clear_sync_pending(server_id, unmanaged)
+            await uow.commit()
 
 
 async def render_pending_group_files(

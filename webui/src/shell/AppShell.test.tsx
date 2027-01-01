@@ -270,6 +270,23 @@ describe("AppShell community switcher", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("shows no no-communities hint while the list is loading", async () => {
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/communities") {
+        return new Promise<Response>(() => {});
+      }
+      return Promise.resolve(tokenResponse());
+    });
+
+    renderAt("/");
+
+    expect(await screen.findByText(t("nav.community"))).toBeInTheDocument();
+    expect(
+      screen.queryByText(t("shell.noCommunities")),
+    ).not.toBeInTheDocument();
+  });
+
   it("wraps the account link label so it can collapse at narrow widths", async () => {
     signedInWith([ALPHA, BETA]);
 
@@ -334,6 +351,9 @@ describe("AppShell community switcher", () => {
       name: t("shell.communitiesRetry"),
     });
     expect(retries.length).toBeGreaterThanOrEqual(1);
+    expect(
+      screen.queryByText(t("shell.noCommunities")),
+    ).not.toBeInTheDocument();
   });
 
   it("keeps the working switcher when a background refetch fails", async () => {
