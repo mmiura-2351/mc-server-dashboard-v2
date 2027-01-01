@@ -801,16 +801,33 @@ def _parse_forge_like(raw: str) -> ParsedManifest | None:
 
 
 def _parse_paper(raw: str) -> ParsedManifest | None:
-    data = _parse_plugin_yaml(raw)
-    name = data.get("name")
-    if not isinstance(name, str) or not name:
-        return None
+    """A ``paper-plugin.yml``, whose dependencies Paper reads from
+    ``dependencies.server`` alone: ``depend`` and ``softdepend`` are not read in it."""
 
+    data = _parse_plugin_yaml(raw, levels=_PAPER_MAPPING_LEVELS)
+    return _plugin_manifest(data, _paper_server_dependencies(data))
+
+
+def _parse_bukkit(raw: str) -> ParsedManifest | None:
+    """A ``plugin.yml``, whose dependencies are its ``depend`` and ``softdepend``."""
+
+    data = _parse_plugin_yaml(raw, levels=0)
     dependencies: list[dict[str, object]] = []
     for dep_name in _str_list(data.get("depend")):
         dependencies.append(_dep(dep_name, "", required=True))
     for dep_name in _str_list(data.get("softdepend")):
         dependencies.append(_dep(dep_name, "", required=False))
+    return _plugin_manifest(data, dependencies)
+
+
+def _plugin_manifest(
+    data: dict[str, object], dependencies: list[dict[str, object]]
+) -> ParsedManifest | None:
+    """The manifest of a Bukkit or Paper plugin descriptor read into ``data``."""
+
+    name = data.get("name")
+    if not isinstance(name, str) or not name:
+        return None
 
     api_version = data.get("api-version")
     mc_versions = [api_version] if isinstance(api_version, str) and api_version else []
@@ -824,32 +841,81 @@ def _parse_paper(raw: str) -> ParsedManifest | None:
     )
 
 
+# The ``required`` values Paper reads as false: Configurate's ``BooleanSerializer``
+# takes ``false``, ``f``, ``no``, ``n`` and ``0`` in any case, and SnakeYAML reads
+# ``off`` as false before it.
+_PAPER_FALSE = frozenset({"false", "f", "no", "n", "0", "off"})
+
+
+def _paper_server_dependencies(data: dict[str, object]) -> list[dict[str, object]]:
+    """The entries under ``dependencies.server`` of a ``paper-plugin.yml``, in order.
+
+    Paper's default plugin loading checks only an entry's ``required`` for a missing
+    dependency, and it is true when not given (``DependencyConfiguration``). An entry
+    that is not a block mapping is not read.
+    ``dependencies.bootstrap`` is not read: Paper checks it only for a plugin with a
+    ``bootstrapper``, and only the plugins that have one meet it.
+    """
+
+    dependencies = data.get("dependencies")
+    server = dependencies.get("server") if isinstance(dependencies, dict) else None
+    if not isinstance(server, dict):
+        return []
+    return [
+        _dep(_unquote(dep_name), "", required=_paper_required(entry.get("required")))
+        for dep_name, entry in server.items()
+        if isinstance(entry, dict)
+    ]
+
+
+def _paper_required(value: object) -> bool:
+    return not (isinstance(value, str) and value.lower() in _PAPER_FALSE)
+
+
 _PARSERS = {
     _FABRIC_MANIFEST: _parse_fabric,
     _QUILT_MANIFEST: _parse_quilt,
     _FORGE_MANIFEST: _parse_forge_like,
     _NEOFORGE_MANIFEST: _parse_forge_like,
     _PAPER_MANIFEST: _parse_paper,
-    _BUKKIT_MANIFEST: _parse_paper,
+    _BUKKIT_MANIFEST: _parse_bukkit,
 }
 
 
-# A Bukkit/Paper plugin.yml is flat YAML, and only a few scalar and list fields of
-# it are needed, so a small parser takes the place of a YAML dependency.
+# Only a few fields of a Bukkit/Paper plugin descriptor are needed: scalars, lists and,
+# in a paper-plugin.yml, the mappings under ``dependencies``. So a small parser takes
+# the place of a YAML dependency.
+
+# How many levels of block mappings below the top level a paper-plugin.yml is read to:
+# its ``dependencies``, the ``server`` in it and each entry there. No field read lies
+# deeper, and the bound keeps a deeply nested descriptor from recursing past Python's
+# limit. A plugin.yml is read flat.
+_PAPER_MAPPING_LEVELS = 3
 
 
-def _parse_plugin_yaml(raw: str) -> dict[str, object]:
-    """Extract top-level scalar and list values from a flat ``plugin.yml``.
+def _parse_plugin_yaml(raw: str, *, levels: int) -> dict[str, object]:
+    """Extract the values of a ``plugin.yml`` or ``paper-plugin.yml``.
 
-    Handles ``key: value`` scalars, ``key: [a, b]`` inline lists, and
-    ``key:`` followed by ``  - item`` block lists -- the shapes Bukkit/Paper
+    Handles ``key: value`` scalars, ``key: [a, b]`` inline lists, ``key:``
+    followed by ``  - item`` block lists, and ``key:`` followed by a block mapping
+    on the deeper lines below it, ``levels`` deep -- the shapes Bukkit/Paper
     descriptors use for the fields we read. Unquoted trailing ``# ...`` comments
-    are stripped from scalar and list values. Nested mappings and other YAML
-    features are ignored.
+    are stripped from scalar and list values. Any other value, a flow mapping such
+    as ``{a: b}`` included, is kept as its text, and other YAML features are
+    ignored.
+    """
+
+    return _yaml_mapping(raw.splitlines(), indent=0, levels=levels)
+
+
+def _yaml_mapping(lines: list[str], *, indent: int, levels: int) -> dict[str, object]:
+    """The block mapping whose keys are the lines of ``lines`` at ``indent``.
+
+    A deeper line belongs to the value of the key above it. The mappings nested in
+    this one are read ``levels`` deep.
     """
 
     result: dict[str, object] = {}
-    lines = raw.splitlines()
     i = 0
     while i < len(lines):
         line = lines[i]
@@ -857,12 +923,12 @@ def _parse_plugin_yaml(raw: str) -> dict[str, object]:
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
-        # Only top-level keys (no leading indentation).
-        if line[:1].isspace():
+        # Only this mapping's own keys.
+        if _yaml_indent(line) != indent:
             continue
         if ":" not in line:
             continue
-        key, _, rest = line.partition(":")
+        key, _, rest = stripped.partition(":")
         key = key.strip()
         rest = _strip_inline_comment(rest.strip())
         if rest:
@@ -888,7 +954,24 @@ def _parse_plugin_yaml(raw: str) -> dict[str, object]:
                 break
         if items:
             result[key] = items
+            continue
+        # Block mapping: the deeper lines below the key.
+        if levels and i < len(lines) and _yaml_indent(lines[i]) > indent:
+            start = i
+            while i < len(lines) and (
+                _yaml_indent(lines[i]) > indent
+                or not lines[i].strip()
+                or lines[i].strip().startswith("#")
+            ):
+                i += 1
+            result[key] = _yaml_mapping(
+                lines[start:i], indent=_yaml_indent(lines[start]), levels=levels - 1
+            )
     return result
+
+
+def _yaml_indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
 
 
 def _parse_inline_list(rest: str) -> list[str]:
