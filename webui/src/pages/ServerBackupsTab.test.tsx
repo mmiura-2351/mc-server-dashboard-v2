@@ -215,7 +215,7 @@ describe("ServerBackupsTab stats + table", () => {
 
     // "1.5 GiB" appears for both the total-size stat and the single row.
     expect((await screen.findAllByText("1.5 GiB")).length).toBe(2);
-    expect(screen.getByText("manual")).toBeInTheDocument();
+    expect(screen.getByText(t("backups.source.manual"))).toBeInTheDocument();
     // The creator cell carries the full value as a hover title.
     expect(screen.getByText("miura").closest("td")).toHaveAttribute(
       "title",
@@ -373,7 +373,7 @@ describe("ServerBackupsTab condition badge (#745)", () => {
     routeGet({ backups: [backup({ health: "healthy" })] });
     await openBackups();
 
-    await screen.findByText("manual");
+    await screen.findByText(t("backups.source.manual"));
     expect(
       screen.queryByText(t("backups.health.quarantined")),
     ).not.toBeInTheDocument();
@@ -1357,7 +1357,7 @@ describe("ServerBackupsTab permission gating", () => {
     routeGet();
     await openBackups();
 
-    await screen.findByText("manual");
+    await screen.findByText(t("backups.source.manual"));
     expect(
       screen.queryByRole("button", { name: t("backups.create") }),
     ).not.toBeInTheDocument();
@@ -1371,7 +1371,9 @@ describe("ServerBackupsTab permission gating", () => {
     routeGet();
     await openBackups();
 
-    const row = (await screen.findByText("manual")).closest("tr");
+    const row = (await screen.findByText(t("backups.source.manual"))).closest(
+      "tr",
+    );
     expect(row).not.toBeNull();
     const cell = within(row as HTMLElement);
     expect(
@@ -1567,7 +1569,9 @@ describe("ServerBackupsTab query error surfacing (#2554)", () => {
     });
     await openBackups();
 
-    expect(await screen.findByText("manual")).toBeInTheDocument();
+    expect(
+      await screen.findByText(t("backups.source.manual")),
+    ).toBeInTheDocument();
     expect(
       screen.getByText(t("backups.error.storageUnavailable")),
     ).toBeInTheDocument();

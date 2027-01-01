@@ -701,6 +701,10 @@ export const ja: Record<TranslationKey, string> = {
   "backups.col.creator": "作成者",
   "backups.unknownSize": "不明",
   "backups.unknownCreator": "—",
+  "backups.source.manual": "手動",
+  "backups.source.scheduled": "定期",
+  "backups.source.event": "イベント",
+  "backups.source.uploaded": "アップロード",
   "backups.health.quarantined": "破損",
   "backups.health.quarantinedTitle":
     "このバックアップのデータは破損していることが判明しています。復元するとワールドが壊れる可能性があります。",
