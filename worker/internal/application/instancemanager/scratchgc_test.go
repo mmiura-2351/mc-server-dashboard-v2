@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/adapters/regionfsck"
+	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/execution"
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/scratchformat"
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/session"
 )
@@ -140,6 +141,51 @@ func TestStoppedSnapshotAbsentWorkingDirRefusedWithoutTransfer(t *testing.T) {
 	}
 }
 
+// interruptScratchRemoval publishes a stop's final snapshot of s1's working set and
+// stops the scratch removal that follows it part-way, as a Worker death does: the
+// removal deletes world/ from the tree it is handed and nothing more. The set holds
+// content besides world/, so what is left still reads as a working set wherever it is.
+func interruptScratchRemoval(t *testing.T, m *Manager) {
+	t.Helper()
+	dir := filepath.Join(m.scratchDir, s1)
+	seedHydrateShapedTree(t, dir, 7)
+	if err := os.WriteFile(filepath.Join(dir, "server.properties"), []byte("motd=x\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	restore := removeScratchTree
+	removeScratchTree = func(tree string) error { return os.RemoveAll(filepath.Join(tree, "world")) }
+	t.Cleanup(func() { removeScratchTree = restore })
+	if res := m.Handle(context.Background(), finalSnapshotCmd()); !res.Success {
+		t.Fatalf("final snapshot = %+v, want success", res)
+	}
+}
+
+// A Worker that dies part-way through removing a stopped server's scratch comes back,
+// and the API, which never got the final snapshot's answer, sends it again. What the
+// removal left is part of a world the store already holds whole, so the repeat must not
+// pack it: an upload of it would replace that world. It is refused as a repeat after a
+// finished removal is.
+func TestRepeatedFinalSnapshotAfterAnInterruptedScratchRemovalIsRefused(t *testing.T) {
+	tr := &fakeTransfer{}
+	m := newManager(t, &fakeDriver{}, nil).WithTransfer(tr)
+	interruptScratchRemoval(t, m)
+
+	restarted := New(map[string]execution.ExecutionDriver{"container": &fakeDriver{}}, m.scratchDir,
+		regionfsck.Checker{}, nil).WithGenerationKey(testGenerationKey).WithTransfer(tr)
+	closeWithTest(t, restarted)
+	res := restarted.Handle(context.Background(), finalSnapshotCmd())
+
+	if res.Success || res.ErrorCode != session.CommandErrorServerNotFound ||
+		!strings.Contains(res.ErrorMessage, "working dir absent") {
+		t.Fatalf("repeated final snapshot after an interrupted scratch removal = %+v, "+
+			"want the working_set_absent refusal", res)
+	}
+	if n := packCount(tr); n != 1 {
+		t.Fatalf("packs = %d, want 1: the repeat packed what the interrupted removal left, "+
+			"and publishing it would replace the whole world in the store", n)
+	}
+}
+
 // A FAILED stopped-id snapshot must RETAIN the scratch: the working set was not
 // captured, so GC-ing it would lose the world.
 func TestStoppedSnapshotFailureRetainsScratch(t *testing.T) {
@@ -233,27 +279,27 @@ func TestStoppedIDGCSweepsHydrateLeftoversBeforeTheScratchDirGoes(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	// The removal seam IS the instant after which no per-id pass is ever offered this id
+	// The rename seam IS the instant after which no per-id pass is ever offered this id
 	// again, so it is where the leftover has to be gone already. The reclaim path pins
 	// the same ordering on the log record its own removal emits; this one emits none on
 	// its success path, so the seam stands in for that record.
-	removed := false
-	restore := removeScratchTree
-	removeScratchTree = func(path string) error {
-		removed = true
+	renamed := false
+	restore := renameScratchTree
+	renameScratchTree = func(from, to string) error {
+		renamed = true
 		if _, err := os.Stat(leftover); !os.IsNotExist(err) {
-			t.Errorf("the s1 hydrate leftover was still there when the scratch dir was removed "+
+			t.Errorf("the s1 hydrate leftover was still there when the scratch dir was renamed away "+
 				"(stat err = %v): an interruption in that window strands a world-sized tree no "+
 				"per-id pass can reach again (issue #3167)", err)
 		}
-		return restore(path)
+		return restore(from, to)
 	}
-	t.Cleanup(func() { removeScratchTree = restore })
+	t.Cleanup(func() { renameScratchTree = restore })
 
 	m.removeScratch(s1)
 
-	if !removed {
-		t.Fatal("removeScratch did not remove the scratch dir through the seam this test " +
+	if !renamed {
+		t.Fatal("removeScratch did not rename the scratch dir away through the seam this test " +
 			"observes the order through; the ordering is no longer pinned")
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
@@ -1058,6 +1104,18 @@ func TestBootReclaimsInterruptedDisplacedSweeps(t *testing.T) {
 			t.Fatalf("boot reclaim removed %s, which is not an interrupted displaced sweep: %v", filepath.Base(p), err)
 		}
 	}
+}
+
+// What an interrupted removal of a stopped server's scratch leaves is deleted at the
+// next Worker boot. Nothing else reclaims it: the id is no longer listed as held, so no
+// per-id pass is offered it again.
+func TestBootReclaimsAnInterruptedScratchRemoval(t *testing.T) {
+	m := newManager(t, &fakeDriver{}, nil).WithTransfer(&fakeTransfer{})
+	interruptScratchRemoval(t, m)
+
+	ReclaimInterruptedDisplacedSweeps(m.scratchDir)
+
+	assertScratchRoot(t, m)
 }
 
 // A .hydrate-<id>-* tree left by an interrupted hydrate — or by a GC path killed
