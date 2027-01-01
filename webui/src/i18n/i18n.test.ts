@@ -45,8 +45,12 @@ describe("dictionaries", () => {
 
   // A server delete keeps the latest backup and the last world packed as a
   // final archive in storage, with no row any route reads them by
-  // (STORAGE.md Section 2.1). The confirm says so, for members and admins alike.
-  it("the server delete dialog says what stays in storage, and who can reach it", () => {
+  // (STORAGE.md Section 2.1). The confirm says so, for members and admins
+  // alike, and so does the line beside the Delete button.
+  it.each([
+    "serverDetail.delete.dialogBody",
+    "serverDetail.danger.deleteDesc",
+  ] as const)("%s says what stays in storage, and who can reach it", (key) => {
     for (const [dictionary, kept, reach] of [
       [
         en,
@@ -59,8 +63,8 @@ describe("dictionaries", () => {
         /プラットフォーム管理者しかアクセスできません/,
       ],
     ] as const) {
-      expect(dictionary["serverDetail.delete.dialogBody"]).toMatch(kept);
-      expect(dictionary["serverDetail.delete.dialogBody"]).toMatch(reach);
+      expect(dictionary[key]).toMatch(kept);
+      expect(dictionary[key]).toMatch(reach);
     }
   });
 
