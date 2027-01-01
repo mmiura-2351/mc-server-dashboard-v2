@@ -34,15 +34,18 @@ def java_majors_for(mc_version: str) -> tuple[int, ...]:
     Raises :class:`ValueError` for a string that is not a Minecraft version.
     """
 
-    version = _parse(mc_version)
+    version = parse_minecraft_version(mc_version)
     for newest, majors in _BRACKETS:
         if version <= newest:
             return majors
     return _NEWER_MAJORS
 
 
-def _parse(mc_version: str) -> tuple[int, int, int]:
-    """Up to three dot-separated numbers, a missing one read as 0."""
+def parse_minecraft_version(mc_version: str) -> tuple[int, int, int]:
+    """Up to three dot-separated numbers, a missing one read as 0.
+
+    Raises :class:`ValueError` for a string that is not a Minecraft version.
+    """
 
     parts = _PRE_RELEASE.sub("", mc_version.strip()).split(".")
     numbers = [0, 0, 0]

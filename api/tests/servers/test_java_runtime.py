@@ -21,7 +21,7 @@ def test_the_table_and_the_parser_are_the_contract_s() -> None:
 
     assert [
         (
-            java_runtime._parse(bracket["newest_minecraft_version"]),
+            java_runtime.parse_minecraft_version(bracket["newest_minecraft_version"]),
             tuple(bracket["java_majors"]),
         )
         for bracket in contract["brackets"]

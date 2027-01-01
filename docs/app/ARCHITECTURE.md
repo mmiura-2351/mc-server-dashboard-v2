@@ -397,8 +397,8 @@ protection is enforced on the Worker side as well as in the `Storage` adapter
   image (`driver.container.images`). The API does not know which image or
   `java` a server runs. It holds the same version-to-Java table, pinned with the
   Worker's to `proto/contract/java_runtime.json`, and refuses a Paper plugin jar
-  whose descriptor names a class compiled for a newer Java than every major the
-  table lists for the server's version
+  when the descriptor Paper reads for the server's version names a class compiled
+  for a newer Java than every major the table lists for that version
   ([`../ui/WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 2.7).
 
 **Alternatives considered.**

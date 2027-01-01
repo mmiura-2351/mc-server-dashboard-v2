@@ -2291,7 +2291,7 @@ export const ja: Record<TranslationKey, string> = {
   "plugins.error.checksumMismatch":
     "ダウンロードの整合性チェックに失敗しました。もう一度お試しください。",
   "plugins.error.javaIncompatible":
-    "この{noun}には Java {required} が必要ですが、このサーバーの Minecraft バージョンで動く Java は {server} までです。Java {server} 以前向けにビルドされた{noun}のバージョンを選んでください。",
+    "この{noun}には Java {required} が必要ですが、このサーバーの Minecraft バージョンで動く Java は {server} までです。より古い Java 向けにビルドされた{noun}のバージョンを選んでください。",
   "plugins.error.unsupportedServerType":
     "このサーバータイプは{nouns}に対応していません。",
   "plugins.error.invalidSide": "このサーバータイプには無効なサイドです。",
