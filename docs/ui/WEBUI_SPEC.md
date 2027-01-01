@@ -2623,7 +2623,14 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   field the API requires has `required` or
   `aria-required`. A field whose `<label>` also wraps its error has an
   `aria-label`, or the error would become part of the field's name. The shared
-  piece is `FieldError.tsx`.
+  piece is `FieldError.tsx`. In the role, grant and schedule dialogs, an error
+  about a field shows with it: the role's name error under the name, the
+  grant's errors under the member and server pickers. A refused submit there
+  scrolls the dialog's body, only as far as it takes, to show the error with
+  the first field it describes, top edge included, wherever the user had
+  scrolled to; the error alone when the two do not fit. Only the body scrolls,
+  by its own scroll position, as the toast stack does (`Modal.tsx`,
+  `revealAlert`).
 - **Outcome of a read.** The Browse Modrinth dialog, the wizard's
   modpack search, the Dependencies panel, the dependency plan and the audit log
   each have a `role="status"` line that stays mounted from the loading text to

@@ -16,6 +16,7 @@ import { getLanguage, type Language, t } from "../i18n/index.ts";
 import { isFocusVisible } from "./focusVisible.ts";
 import { isComposing } from "./isComposing.ts";
 import { setToastZone, topmostDialog } from "./Modal.tsx";
+import { scrollWithin } from "./scrollWithin.ts";
 
 // Self-built toast primitive (WEBUI_SPEC.md Section 7.4 / 7.6 — no UI kit).
 // API errors and success notices surface here; variants tint the left edge.
@@ -323,23 +324,6 @@ function relatedIsOutside(
   );
 }
 
-// Scrolls the stack alone, and only as far as it takes to show `node`. Chromium
-// makes the target of `scrollIntoView` the place the next Tab goes on from, so
-// that would move the user from where they were to the toast.
-function scrollStackTo(node: HTMLElement) {
-  const stack = node.parentElement;
-  if (stack === null) {
-    return;
-  }
-  const toast = node.getBoundingClientRect();
-  const view = stack.getBoundingClientRect();
-  if (toast.top < view.top) {
-    stack.scrollTop += toast.top - view.top;
-  } else if (toast.bottom > view.bottom) {
-    stack.scrollTop += toast.bottom - view.bottom;
-  }
-}
-
 // One toast. A timed toast counts down only while not `paused`, and resumes
 // with the time left. The role alone makes it a live region: an explicit
 // aria-live on top double-announces in VoiceOver.
@@ -381,8 +365,9 @@ function ToastItem({
   // biome-ignore lint/correctness/useExhaustiveDependencies: `toast.raisedAt` marks a raise; re-run on each one, and only then.
   useEffect(() => {
     const node = ref.current;
-    if (node !== null && !keyboardFocusIn(node.parentElement)) {
-      scrollStackTo(node);
+    const stack = node?.parentElement ?? null;
+    if (node !== null && stack !== null && !keyboardFocusIn(stack)) {
+      scrollWithin(stack, node);
     }
   }, [toast.raisedAt]);
 

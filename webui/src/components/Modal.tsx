@@ -1,6 +1,7 @@
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
 import { t } from "../i18n/index.ts";
 import { isComposing } from "./isComposing.ts";
+import { scrollWithin } from "./scrollWithin.ts";
 
 // Self-built modal primitive (WEBUI_SPEC.md Section 7.4 / 7.6 — no UI kit). The
 // backdrop is a sibling button behind the dialog so clicking it closes the
@@ -138,10 +139,24 @@ interface ModalProps {
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
+  /** A value that changes at least each time the dialog refuses a submit.
+   *  After each change the body scrolls, only as far as it takes, to show the
+   *  first alert in it, if any, together with the first field it describes
+   *  that fits beside it, so an error raised out of view comes into view with
+   *  its field wherever the user had scrolled to. */
+  revealAlert?: unknown;
 }
 
-export function Modal({ open, title, onClose, children, footer }: ModalProps) {
+export function Modal({
+  open,
+  title,
+  onClose,
+  children,
+  footer,
+  revealAlert,
+}: ModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   // Hold the latest onClose so the once-per-open effect's keydown handler never
   // goes stale, without re-running the effect (and stealing focus back into the
   // dialog) on every render — callers pass a fresh onClose each render.
@@ -323,6 +338,33 @@ export function Modal({ open, title, onClose, children, footer }: ModalProps) {
     };
   }, [open]);
 
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    const alert = body?.querySelector<HTMLElement>('[role="alert"]');
+    if (revealAlert === undefined || !body || !alert) {
+      return;
+    }
+    // The fields the alert is about name it in aria-describedby. The first
+    // whose span with the alert fits in the body shows with it, so the field
+    // keeps its top edge in view; with none, the alert shows alone.
+    const shown = alert.getBoundingClientRect();
+    const field = Array.from(
+      body.querySelectorAll<HTMLElement>("[aria-describedby]"),
+    ).find((el) => {
+      if (
+        !el.getAttribute("aria-describedby")?.split(/\s+/).includes(alert.id)
+      ) {
+        return false;
+      }
+      const rect = el.getBoundingClientRect();
+      return (
+        Math.max(rect.bottom, shown.bottom) - Math.min(rect.top, shown.top) <=
+        body.clientHeight
+      );
+    });
+    scrollWithin(body, ...(field === undefined ? [alert] : [field, alert]));
+  }, [revealAlert]);
+
   if (!open) {
     return null;
   }
@@ -345,7 +387,9 @@ export function Modal({ open, title, onClose, children, footer }: ModalProps) {
         tabIndex={-1}
       >
         <h2>{title}</h2>
-        <div className="modal-body">{children}</div>
+        <div ref={bodyRef} className="modal-body">
+          {children}
+        </div>
         {footer !== undefined && <div className="modal-foot">{footer}</div>}
       </div>
     </div>

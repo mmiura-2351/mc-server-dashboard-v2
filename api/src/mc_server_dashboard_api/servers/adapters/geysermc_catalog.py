@@ -16,6 +16,7 @@ bounded redirects, download size cap).
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any, BinaryIO
 from urllib.parse import urlparse
 
@@ -76,6 +77,12 @@ _FLOODGATE_DESCRIPTION = (
 )
 _FLOODGATE_AUTHOR = "GeyserMC"
 
+# The words of the names Floodgate goes by: its title, the name of the Spigot build
+# GeyserMC serves (``Floodgate-Spigot``), and its publisher's, which the synthetic
+# id joins to the title.
+_NAME_WORDS = ("floodgate", "spigot", "geysermc")
+_QUERY_WORD = re.compile(r"[^\W_]+")
+
 
 class GeyserMcCatalog(CatalogProvider):
     """GeyserMC download-API implementation of :class:`CatalogProvider`.
@@ -112,11 +119,14 @@ class GeyserMcCatalog(CatalogProvider):
         offset: int = 0,
     ) -> CatalogSearchResponse:
         # Floodgate-Spigot is Paper-only and lives on a single page; surface it for a
-        # blank browse or a query that is a substring of its synthetic id.
+        # blank browse or a query whose every word is part of a word of its names.
         if (
             offset != 0
             or loader != _PAPER_LOADER
-            or (query and query.lower() not in _SYNTHETIC_PROJECT_ID)
+            or not all(
+                any(word in name for name in _NAME_WORDS)
+                for word in _QUERY_WORD.findall(query.lower())
+            )
         ):
             return CatalogSearchResponse(
                 hits=[], total_hits=0, offset=offset, limit=limit
@@ -270,7 +280,10 @@ class GeyserMcCatalog(CatalogProvider):
         The Spigot download's ``sha256`` is the integrity hash the install path
         verifies; the ``version_id`` combines the released version and monotonic
         build number so a stale selection (a newer build landed mid-install) is
-        detected as a missing version rather than silently installed.
+        detected as a missing version rather than silently installed. One version
+        spans many builds, so the ``version_number`` label names the build too, in
+        the form GeyserMC gives its builds on Modrinth (``2.2.5-b143``): the
+        installed version and an update to a later build then read differently.
         """
 
         version = str(build.get("version", ""))
@@ -297,7 +310,7 @@ class GeyserMcCatalog(CatalogProvider):
         )
         return CatalogVersion(
             version_id=f"{version}-{build_no}",
-            version_number=version,
+            version_number=f"{version}-b{build_no}",
             name=f"Floodgate {version} (build {build_no})",
             game_versions=[],
             loaders=[_PAPER_LOADER],
