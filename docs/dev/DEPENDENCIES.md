@@ -286,8 +286,9 @@ version and compatible lock output has been demonstrated. Recognizing native
 The resolver cutoff here complements the npm and Python merge-time resolved
 package checks in Section 3.
 
-**Pins no ecosystem watches:** the `docker` ecosystems read `Dockerfile`s and
-`docker-compose` reads `compose.yaml`, so an image pinned anywhere else is
+**Pins no ecosystem watches:** the `docker` ecosystems read the `Dockerfile`s
+in `/api`, `/worker` and `/relay`, and `docker-compose` reads `compose.yaml`,
+so an image pinned anywhere else is
 invisible to Dependabot and is bumped by hand:
 
 - **PostgreSQL** — `services.postgres.image` in `.github/workflows/api.yml`,
@@ -311,6 +312,12 @@ from each other, and names every stale file and line. It is offline, so it
 reads the comment and never resolves the digest: a comment updated without its
 digest passes it, which is why the procedures below re-pin both in one change.
 A new CI pin site joins the guard's `SITES` table together with the list above.
+
+**The e2e stub images are bumped by hand too.** `worker/test/e2e/stub/Dockerfile`
+pins an Alpine digest, and `worker/test/e2e/stub-geyser/Dockerfile` pins
+`golang:1.27.0` and the same Alpine digest. Their directories sit below
+`/worker`, and no `docker` entry names them. They follow no `compose.yaml`
+image, so the guard does not read them either.
 
 **Two sources resolve the digest; the tags API is a cross-check.**
 `docker buildx imagetools inspect <image>:<tag>` and a registry manifest `HEAD`

@@ -846,6 +846,7 @@ export const ja: Record<TranslationKey, string> = {
   "schedules.col.enabled": "有効",
   "schedules.col.lastRun": "前回の実行",
   "schedules.col.nextRun": "次回の実行",
+  "schedules.timesIn": "時刻は {zone} で表示しています。",
   "schedules.action.command": "コマンド送信",
   "schedules.action.start": "起動",
   "schedules.action.stop": "停止",

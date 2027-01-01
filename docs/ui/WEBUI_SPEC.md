@@ -2157,7 +2157,8 @@ MC Dashboard`).
   **Clear hold**, which sends `POST …/clear-torn-working-set` and says so in a
   toast, or that the clear failed (#3204). The dialog
   subscribes to no live stream (the community stream is membership-scoped): it
-  refetches after each stop, delete or clear, and the counts on the page with it. The
+  refetches its list after each stop, delete or clear, and after a delete the
+  counts on the page too. The
   cleanup procedure and what a deletion leaves in storage are in SECURITY.md
   Section 7.
 - **Workers**: table (id, version, status incl. draining, drivers,
@@ -2195,6 +2196,15 @@ numbers): the UI for the general scheduler.
 - Table: name, action, human-readable cadence ("Every N min/h" or the cron
   expression), timezone, enabled toggle, last-run and next-run timestamps
   (`next_run_at` is null — shown as "—" — while disabled).
+- Times: every time on the tab is in the schedule's own zone, the one its
+  cadence is in, and not the viewer's: the last and next run, the run
+  history's started and finished, and the dialog's next-runs preview, which
+  uses the zone chosen in the dialog. Each time shows the zone's short name
+  in the viewer's locale, kept on one line: an abbreviation such as `EST` or
+  `EDT` where the locale has one, and the UTC offset such as `GMT-5` where it
+  has none. So the two passes of the hour that a DST change repeats read
+  apart. The table's timezone column names the zone of its row's times; the
+  run history and the preview each say "Times are in <zone>." above theirs.
 - Create/edit dialog: name; action select (create only — the action is
   immutable; the edit dialog disables it and points at delete + recreate);
   cadence = interval (minutes/hours) XOR cron expression; IANA timezone select

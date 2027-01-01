@@ -1164,6 +1164,7 @@ export const en = {
   "schedules.col.enabled": "Enabled",
   "schedules.col.lastRun": "Last run",
   "schedules.col.nextRun": "Next run",
+  "schedules.timesIn": "Times are in {zone}.",
   "schedules.action.command": "Send command",
   "schedules.action.start": "Start",
   "schedules.action.stop": "Stop",
