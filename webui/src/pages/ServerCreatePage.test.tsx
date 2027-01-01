@@ -1771,7 +1771,7 @@ describe("modpack tab (#4987)", () => {
   });
 
   // Modrinth names a version's loaders by its own ids. A loader the UI knows
-  // shows by its name, and any other id as it came (#5979).
+  // shows by its name, and any other id as it came.
   it("names each version's loaders", async () => {
     mockApi.get.mockImplementation((path: string) =>
       path === `/api/communities/${CID}/modpacks/projects/AANobbMI`
@@ -1960,8 +1960,7 @@ describe("modpack tab (#4987)", () => {
     },
   );
 
-  // A loader the UI knows shows by its name, and any other id as it came
-  // (#5979).
+  // A loader the UI knows shows by its name, and any other id as it came.
   it("names the loaders of a pack no server type runs", async () => {
     mockPostFormWithProgress.mockRejectedValue(
       new ApiError(422, {
