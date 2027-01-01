@@ -2836,7 +2836,8 @@ hydrates and archives pass over it and still show everything else in its parent
 folder, and the next write of the file removes it. Snapshots and restores write
 under a fresh prefix and need none. SeaweedFS does not document this behaviour.
 It was read in the 4.57 source and measured on 4.57, and a `live-s3` test fails
-when the workaround stops working, or when SeaweedFS no longer needs it.
+when the workaround stops working, or when SeaweedFS no longer removes a file
+stored at a queued folder's path.
 
 **Supported SeaweedFS version.** The one `compose.yaml` pins for the
 `seaweedfs` service. The `live-s3` job runs the same image, so it is the only
