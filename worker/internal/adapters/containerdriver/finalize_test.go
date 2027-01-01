@@ -1,6 +1,7 @@
 package containerdriver
 
 import (
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -16,6 +17,7 @@ func newFinalizeInstance() *instance {
 		events:  make(chan execution.StatusEvent, 8),
 		exited:  make(chan struct{}),
 		logPump: execution.NewLogPump("s1", 8),
+		logger:  slog.New(slog.DiscardHandler),
 	}
 }
 
