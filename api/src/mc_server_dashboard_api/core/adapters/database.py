@@ -118,6 +118,11 @@ def create_engine(
     kwargs: dict[str, object] = {
         "pool_pre_ping": True,
         "poolclass": _DriverTimeoutPool,
+        # SQLAlchemy then renders a failed statement's error without the values
+        # bound to it, which include password and token hashes. Any log of the
+        # error, a traceback included, would otherwise carry them
+        # (REQUIREMENTS.md NFR-OBS-1).
+        "hide_parameters": True,
     }
     if pool_size is not None:
         kwargs["pool_size"] = pool_size
