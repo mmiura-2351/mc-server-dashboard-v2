@@ -3109,7 +3109,9 @@ checkout a hotfix deploy leaves ("Deploying a release" above).
 > volume swap is irreversible, so it runs when *you* have chosen to.
 >
 > Artifacts (dump, volume archive, restore log) land in a timestamped directory
-> next to the repo, or in `$MCSD_PG_UPGRADE_DIR` if you set one. **They are yours
+> next to the repo, or in `$MCSD_PG_UPGRADE_DIR` if you set one. The script sets
+> that directory to mode `0700`, one you named included, because the artifacts
+> hold password hashes and session data. **They are yours
 > to delete** — the script never removes them, because until you have verified
 > the new cluster they are the only copies of the PostgreSQL 17 data. If a run
 > fails after the volume has been released, it prints the exact commands to put
@@ -3367,7 +3369,10 @@ block writes into a new directory of its own there, `RUN`, named for the UTC
 time it started, and stops if that directory exists already. So a run that
 stops part way leaves its files apart from every other run's, and the restores
 below, which read one run's directory, never take its dump with another run's
-archives. `STORE` names the storage volume: `mcsd_seaweedfs-data` for the
+archives. `RUN` is created mode `0700`, so no other local account can read the
+dump, which holds password hashes and session data, or the scratch archive,
+which holds `.generation-key`.
+`STORE` names the storage volume: `mcsd_seaweedfs-data` for the
 default object backend, or `mcsd_api-storage` for the `fs` backend. `SCRATCH`
 is your `MCSD_SCRATCH_DIR`, and `KEEP` lists the scratch directories to keep
 (below). The steps are chained with `&&`, so the first one that fails stops the
@@ -3382,7 +3387,7 @@ STORE=mcsd_seaweedfs-data   # or mcsd_api-storage
 SCRATCH=/opt/mcsd/scratch   # MCSD_SCRATCH_DIR
 KEEP=""                     # directories to keep
 RUN=$BACKUP_DIR/$(date -u +%Y%m%dT%H%M%SZ)
-mkdir -p "$BACKUP_DIR" && mkdir "$RUN" &&
+mkdir -p "$BACKUP_DIR" && mkdir -m 0700 "$RUN" &&
   docker compose stop api seaweedfs &&
   docker compose exec -T db \
     pg_dump -U mcsd -d mcsd \
