@@ -182,4 +182,5 @@ def test_a_route_of_another_community_does_not_find_the_server(
     other = world.client.request(method, f"{world.a}/servers/{world.server}{route}")
 
     assert own.status_code == 200, own.text
-    assert (other.status_code, other.json()["reason"]) == (404, "not_found")
+    assert other.status_code == 404
+    assert other.json()["reason"] == "not_found"
