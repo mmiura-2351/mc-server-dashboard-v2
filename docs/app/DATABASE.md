@@ -983,6 +983,18 @@ exactly as the game and the operator left them, including changes made in-game
 (`/op`, `/whitelist add`). Detaching or deleting a server's last group of a kind
 records a row too, and its regeneration is the empty list.
 
+When the write at the time of that change lands, because the server is at rest
+and released, the file then holds the empty list it was owed and no group
+manages it any more, so the write clears the row (#6095). It clears it too when
+it finds the file already empty and writes nothing. The write reads the row before the server's groups
+and clears it only while it still carries the token it read, so an attach
+committed in between keeps its row. A file saved after that, in the Files tab or
+any other way, is the one the next start launches. When the server could not be
+written at the time of the change, or the write failed, the row stands, and the
+next start writes the empty list over whatever the file holds by then. While a
+group of the kind is still attached, the write leaves the row, so the next start
+regenerates the file over an edit saved before it.
+
 A backup restore records a row too (#4822), for each kind that has a group
 attached when it runs, right before it publishes, so an API killed after the
 publish still owes the files (#5811). The restore republishes the backup's `ops.json` /
@@ -994,7 +1006,8 @@ a member removed since or a player added in-game, is not in the file it
 launches. A kind with no group attached gets no row from the restore and keeps
 the backup's file, unless a row an earlier change left still stands. That
 includes a kind whose last group was detached or deleted after the backup was
-taken, once a launch has cleared the row the detach or delete left.
+taken, once the detach or delete has written the file at rest, or a launch has
+cleared the row it left.
 
 #### `server_group_sync_pending`
 
@@ -1004,7 +1017,7 @@ One row per server and kind whose file is owed a regeneration.
 |---|---|---|
 | `server_id` | uuid FK → `server.id` | `ON DELETE CASCADE` |
 | `kind` | text | `op` / `whitelist` (CHECK enum) |
-| `token` | uuid | replaced every time the row is recorded again; a launch clears the row only while it still holds the token it read |
+| `token` | uuid | replaced every time the row is recorded again; a launch, or the write made at rest once a kind's last group is removed, clears the row only while it still holds the token it read |
 
 Primary key: composite `(server_id, kind)`.
 

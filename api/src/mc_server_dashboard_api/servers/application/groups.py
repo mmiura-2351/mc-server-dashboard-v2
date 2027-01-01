@@ -51,7 +51,10 @@ What the launch paths do with the owed files:
 
 The mark is what tells a file a group change made stale from one no group ever
 managed. A server with no mark keeps its ``ops.json`` / ``whitelist.json``
-exactly as the game and the operator left them.
+exactly as the game and the operator left them. A change that removes a server's
+last group of a kind and writes the empty list at rest clears that mark
+(:func:`_sync_server_file`), so a file saved after it is kept too. While a group of
+the kind is attached, only a launch clears it.
 
 A backup restore records the mark too, for each kind that has a group attached
 when it runs, since it republishes the backup's files. It writes no file, so the
