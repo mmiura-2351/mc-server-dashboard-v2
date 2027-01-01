@@ -1312,8 +1312,9 @@ def _load(registry: InMemoryWorkerRegistry, worker_uuid: uuid.UUID) -> tuple[int
 
 
 async def test_place_reserves_the_pinned_worker_over_the_automatic_choice() -> None:
-    # Automatic placement takes the least-loaded Worker, here the idle one; the
-    # pin takes the busier one, and reserves it as automatic placement would.
+    # Automatic placement takes the least-loaded Worker, here the idle one, which is
+    # also the preferred one; the pin takes the busier one, and reserves it as
+    # automatic placement would.
     pinned = uuid.uuid4()
     idle = uuid.uuid4()
     registry = InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT)
@@ -1327,6 +1328,7 @@ async def test_place_reserves_the_pinned_worker_over_the_automatic_choice() -> N
         memory_limit_mb=1024,
         committed_by_worker={},
         pinned_worker_id=WorkerId(pinned),
+        preferred_worker_id=WorkerId(idle),
     )
 
     assert chosen == WorkerId(pinned)

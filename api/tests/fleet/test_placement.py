@@ -207,3 +207,24 @@ def test_worker_id_breaks_a_cpu_tie() -> None:
         required_driver=DriverKind.CONTAINER,
     )
     assert result == WorkerId("worker-a")
+
+
+@pytest.mark.parametrize(
+    ("preferred_load", "expected"),
+    [(3, "worker-b"), (4, "worker-a")],
+    ids=["can-host", "full"],
+)
+def test_the_preferred_worker_is_chosen_only_when_it_can_host(
+    preferred_load: int, expected: str
+) -> None:
+    # The idle worker-a would win the ranking. The preference takes the busier
+    # worker-b while it has a free slot, and the ranking decides once it is full.
+    result = place(
+        [
+            _candidate("worker-a", load=0),
+            _candidate("worker-b", capacity=4, load=preferred_load),
+        ],
+        required_driver=DriverKind.CONTAINER,
+        preferred=WorkerId("worker-b"),
+    )
+    assert result == WorkerId(expected)
