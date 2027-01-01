@@ -547,9 +547,12 @@ func TestUnknownHostDropped(t *testing.T) {
 	}
 
 	// The relay drops silently: the player's next read should hit EOF, not data.
+	// The read deadline is under the relay's 5 s pre-route deadline, so a closed
+	// connection here is the drop, not the relay timing out.
 	_ = player.SetReadDeadline(time.Now().Add(2 * time.Second))
-	if n, err := player.Read(make([]byte, 1)); err == nil && n > 0 {
-		t.Errorf("unknown host should be dropped without a response, got %d bytes", n)
+	n, err := player.Read(make([]byte, 1))
+	if n > 0 || err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("read = (%d bytes, %v); want the connection closed with no response", n, err)
 	}
 }
 
