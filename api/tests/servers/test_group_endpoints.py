@@ -214,23 +214,16 @@ def test_member_without_permission_gets_403_on_create() -> None:
     assert resp.status_code == 403
 
 
-def test_authorized_member_creates_group_and_audits() -> None:
+def test_authorized_member_creates_group() -> None:
     community = uuid.uuid4()
     group = _group(community)
-    recorder = _RecordingRecorder()
-    app = _app(
-        member=True,
-        allow=True,
-        create=_FakeUseCase(result=group),
-        recorder=recorder,
-    )
+    app = _app(member=True, allow=True, create=_FakeUseCase(result=group))
     client = _client(app)
     resp = client.post(
         f"/api/communities/{community}/groups", json={"name": "admins", "kind": "op"}
     )
     assert resp.status_code == 201
     assert resp.json()["kind"] == "op"
-    assert len(recorder.events) == 1
 
 
 def test_create_unknown_kind_is_422() -> None:

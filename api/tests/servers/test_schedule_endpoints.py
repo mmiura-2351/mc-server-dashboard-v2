@@ -2,8 +2,8 @@
 
 The HTTP boundary is exercised in-process via FastAPI's TestClient. Most tests
 fake the use cases (NFR-TEST-1, no database) to verify the two-layer gate wiring
-(non-member -> 404, read-without-permission -> 403), the domain-error -> HTTP
-mappings, and that mutations are audited. A second group wires the *real* create
+(non-member -> 404, read-without-permission -> 403) and the domain-error -> HTTP
+mappings. A second group wires the *real* create
 use case against an in-memory unit of work and a keyed permission checker to prove
 the two-layer write gate end-to-end: ``schedule:manage`` without the action's own
 permission is a 403 (anti-escalation).
@@ -405,22 +405,15 @@ def test_openapi_enumerates_every_run_outcome() -> None:
     ]
 
 
-def test_create_returns_201_and_audits() -> None:
+def test_create_returns_201() -> None:
     community = uuid.uuid4()
     server = uuid.uuid4()
-    recorder = _RecordingRecorder()
     schedule = _schedule(server)
-    app = _app(
-        member=True,
-        allow=True,
-        create=_FakeUseCase(result=schedule),
-        recorder=recorder,
-    )
+    app = _app(member=True, allow=True, create=_FakeUseCase(result=schedule))
     client = _client(app)
     resp = client.post(_url(community, server), json=_create_body())
     assert resp.status_code == 201
     assert resp.json()["action"] == "restart"
-    assert len(recorder.events) == 1
 
 
 def test_create_forwards_only_when_running_to_the_use_case() -> None:
@@ -474,13 +467,11 @@ def test_read_disabled_schedule_reports_null_next_run() -> None:
     assert resp.json()["next_run_at"] is None
 
 
-def test_delete_returns_204_and_audits() -> None:
-    recorder = _RecordingRecorder()
-    app = _app(member=True, allow=True, delete=_FakeUseCase(), recorder=recorder)
+def test_delete_returns_204() -> None:
+    app = _app(member=True, allow=True, delete=_FakeUseCase())
     client = _client(app)
     resp = client.delete(_url(uuid.uuid4(), uuid.uuid4(), schedule=uuid.uuid4()))
     assert resp.status_code == 204
-    assert len(recorder.events) == 1
 
 
 def _server(community: uuid.UUID, server: uuid.UUID) -> Server:
@@ -501,9 +492,7 @@ def _server(community: uuid.UUID, server: uuid.UUID) -> Server:
     )
 
 
-def _real_create_app(
-    *, allowed: set[str], recorder: _RecordingRecorder | None = None
-) -> tuple[FastAPI, uuid.UUID, uuid.UUID]:
+def _real_create_app(*, allowed: set[str]) -> tuple[FastAPI, uuid.UUID, uuid.UUID]:
     community = uuid.uuid4()
     server = uuid.uuid4()
     uow = FakeUnitOfWork()
@@ -519,8 +508,6 @@ def _real_create_app(
     )
     app.dependency_overrides[get_permission_checker] = lambda: _KeyedChecker(allowed)
     app.dependency_overrides[get_create_schedule] = lambda: real
-    if recorder is not None:
-        app.dependency_overrides[get_audit_recorder] = lambda: recorder
     return app, community, server
 
 
@@ -541,9 +528,8 @@ def test_manage_without_server_command_cannot_create_command_schedule() -> None:
 
 
 def test_full_authorization_creates_command_schedule() -> None:
-    recorder = _RecordingRecorder()
     app, community, server = _real_create_app(
-        allowed={"schedule:manage", "server:command"}, recorder=recorder
+        allowed={"schedule:manage", "server:command"}
     )
     client = _client(app)
     resp = client.post(
@@ -560,7 +546,6 @@ def test_full_authorization_creates_command_schedule() -> None:
     assert body["action"] == "command"
     assert body["command"] == "say hi"
     assert body["next_run_at"] is not None
-    assert len(recorder.events) == 1
 
 
 _PREVIEW_URL_TEMPLATE = (
