@@ -4133,14 +4133,14 @@ and its catalog origin found by its SHA-512 among the rows of this deployment,
 or `unknown` when none matches. A Geyser among them gets a Bedrock port; with
 none free the import is `503 bedrock_port_range_exhausted`, and the server stays
 `creation_incomplete`. A
-client-only mod's jar is removed from the working set when the plugin cache
-holds a copy, as a side change to client removes it. Each jar is read whole,
+jar whose manifest says it is for clients only stays in the working set, and
+its row says `both`: the server the folder comes from had it there, and Fabric
+does not start a server whose mod needs it without it. Each jar is read whole,
 so one over 512 MiB, the plugin upload's cap, is refused
 (`413 file_too_large`) before the server is created. A jar that cannot be read
 once the files are written is `503 seed_failed`, and the server stays
 `creation_incomplete`: it cannot start or be exported, so delete it and import
-the archive again. So is a store outage while a client-only mod's jar is
-removed, after the rows are written, which may leave that jar in place.
+the archive again.
 
 #### What is detected
 
