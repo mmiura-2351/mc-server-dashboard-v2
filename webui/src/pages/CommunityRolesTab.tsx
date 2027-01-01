@@ -236,6 +236,8 @@ function RoleEditor({
   );
   const [error, setError] = useState<FormError<"name"> | null>(null);
   const errorId = useId();
+  // A name error shows under the name; any other under the permissions.
+  const nameError = error?.fields.includes("name") ? error : null;
 
   const save = useMutation({
     mutationFn: (body: {
@@ -395,6 +397,7 @@ function RoleEditor({
           : "communitySettings.roles.editDialogTitle",
       )}
       onClose={onClose}
+      revealAlert={error}
       footer={
         <>
           <button type="button" className="btn ghost" onClick={onClose}>
@@ -415,12 +418,16 @@ function RoleEditor({
         {t("communitySettings.roles.nameLabel")}
         <input
           type="text"
+          aria-label={t("communitySettings.roles.nameLabel")}
           aria-required
-          {...fieldErrorProps(error?.fields.includes("name") && errorId)}
+          {...fieldErrorProps(nameError !== null && errorId)}
           value={name}
           placeholder={t("communitySettings.roles.namePlaceholder")}
           onChange={(e) => setName(e.target.value)}
         />
+        {nameError !== null && (
+          <FieldError id={errorId}>{nameError.message}</FieldError>
+        )}
       </label>
 
       <div className="roles-matrix">
@@ -460,7 +467,9 @@ function RoleEditor({
         })}
       </div>
 
-      {error !== null && <FieldError id={errorId}>{error.message}</FieldError>}
+      {error !== null && nameError === null && (
+        <FieldError id={errorId}>{error.message}</FieldError>
+      )}
     </Modal>
   );
 }

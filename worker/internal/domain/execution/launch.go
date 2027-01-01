@@ -242,13 +242,18 @@ func forgeInstallArgs(spec InstanceSpec, jarPath string) []string {
 }
 
 // forgeLaunchArgs builds the Forge args-file launch:
-// `[heap] @user_jvm_args.txt @<argsfile> nogui`. The user JVM args file is
+// `@user_jvm_args.txt [heap] @<argsfile> nogui`. The user JVM args file is
 // included only when present so a working set without it still launches.
+// The heap follows the user file because the JVM takes the last of a repeated
+// heap flag, so a heap size the file sets gives way to the one derived from
+// the memory limit. It stays before the args file, whose main class ends the
+// JVM options.
 func forgeLaunchArgs(spec InstanceSpec, jvmArgsPath, argsPath string) []string {
-	args := heapArgs(spec)
+	var args []string
 	if jvmArgsPath != "" {
 		args = append(args, "@"+jvmArgsPath)
 	}
+	args = append(args, heapArgs(spec)...)
 	return append(args, "@"+argsPath, "nogui")
 }
 
