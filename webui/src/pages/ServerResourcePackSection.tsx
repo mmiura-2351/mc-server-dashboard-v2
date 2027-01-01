@@ -19,7 +19,6 @@ import { useToast } from "../components/Toast.tsx";
 import { humanizeBytes } from "../format.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import { supportsResourcePackOptions } from "../mcVersion.ts";
-import type { Can } from "../permissions/useCan.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { serverKey } from "./serverKey.ts";
 import {
@@ -92,11 +91,12 @@ function useRefreshIfGone(communityId: string, serverId: string) {
 export function ServerResourcePackSection({
   server,
   communityId,
-  can,
+  canUpdate,
 }: {
   server: ServerResponse;
   communityId: string;
-  can: Can;
+  /** Whether a loaded permission set allows `server:update`. */
+  canUpdate: boolean;
 }) {
   const serverId = server.id;
   const { showToast } = useToast();
@@ -112,7 +112,6 @@ export function ServerResourcePackSection({
   const closeRemove = (opened: ResourcePackAssignmentResponse) =>
     setRemoving((open) => (open === opened ? null : open));
 
-  const canUpdate = can("server:update", { serverId });
   const supportsRequirePrompt = supportsResourcePackOptions(server.mc_version);
   // A change needs the server at rest and released: a stop holds its Worker
   // until the final snapshot settles (409 server_assigned).

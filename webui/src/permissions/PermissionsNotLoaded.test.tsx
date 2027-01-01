@@ -6,9 +6,9 @@ import { meta } from "../test/meta.ts";
 import { installMockWebSocket } from "../test/mockWebSocket.ts";
 import { renderApp } from "../test/render.tsx";
 
-// The pages whose text claims a denial, each with a sign that the page itself
-// is mounted and has sent its own read, and the denial itself. The wizard reads
-// nothing of its own, so its heading is the sign.
+// The pages and tabs whose text claims a denial, each with a sign that the page
+// itself is mounted and has sent its own read, and the denial itself. The wizard
+// reads nothing of its own, so its heading is the sign.
 const SERVER = "/api/communities/alpha/servers/s1";
 const COMMUNITY = "/api/communities/alpha";
 const sent = (url: string) => () => requested(url);
@@ -86,12 +86,37 @@ const PAGES: Array<[string, string, () => boolean, string]> = [
   ],
 ];
 
-// What each page says while a read it needs is in flight.
+// What each page or tab says while the permission set is in flight.
 function loadingOf(path: string): string {
-  if (path.includes("/servers/new")) return t("auth.loading");
-  if (path.includes("/servers/")) return t("serverDetail.loading");
-  return t("communitySettings.loading");
+  if (path.includes("/settings")) return t("communitySettings.loading");
+  return t("auth.loading");
 }
+
+const SURVIVAL = {
+  id: "s1",
+  community_id: "alpha",
+  name: "survival",
+  server_type: "paper",
+  mc_edition: "java",
+  mc_version: "1.21.6",
+  game_port: 25565,
+  desired_state: "stopped",
+  observed_state: "stopped",
+  observed_at: null,
+  assigned_worker_id: null,
+  crash_reason: null,
+  crash_detail: null,
+  crash_not_restarted: false,
+  final_snapshot_refusal: null,
+  final_snapshot_failure: null,
+  final_snapshot_failed_worker_id: null,
+  working_set_condition: null,
+  config: {},
+  slug: "survival",
+  join_hostname: null,
+  bedrock_address: null,
+  bedrock_port: null,
+};
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -99,6 +124,8 @@ function jsonResponse(body: unknown, status = 200): Response {
     headers: { "content-type": "application/json" },
   });
 }
+
+const UNAVAILABLE = { type: "about:blank", title: "Unavailable", status: 503 };
 
 const fetchMock = vi.fn();
 let restoreWs: () => void;
@@ -122,34 +149,9 @@ function serve(permissions: () => Promise<Response>) {
     if (url === "/api/communities/alpha/me/permissions") return permissions();
     if (url === COMMUNITY)
       return Promise.resolve(jsonResponse({ id: "alpha", name: "Alpha" }));
-    if (url === SERVER)
-      return Promise.resolve(
-        jsonResponse({
-          id: "s1",
-          community_id: "alpha",
-          name: "survival",
-          server_type: "paper",
-          mc_edition: "java",
-          mc_version: "1.21.6",
-          game_port: 25565,
-          desired_state: "stopped",
-          observed_state: "stopped",
-          observed_at: null,
-          assigned_worker_id: null,
-          crash_reason: null,
-          crash_detail: null,
-          crash_not_restarted: false,
-          final_snapshot_refusal: null,
-          final_snapshot_failure: null,
-          final_snapshot_failed_worker_id: null,
-          working_set_condition: null,
-          config: {},
-          slug: "survival",
-          join_hostname: null,
-          bedrock_address: null,
-          bedrock_port: null,
-        }),
-      );
+    if (url === `${COMMUNITY}/servers`)
+      return Promise.resolve(jsonResponse([SURVIVAL]));
+    if (url === SERVER) return Promise.resolve(jsonResponse(SURVIVAL));
     if (url === "/api/meta") return Promise.resolve(jsonResponse(meta()));
     // The bootstrap session probe.
     return Promise.resolve(jsonResponse({ access_token: "fresh" }));
@@ -198,14 +200,7 @@ describe.each(PAGES)("%s", (_name, path, mounted, denial) => {
   });
 
   it("shows a load error, not the denial, when the permission read fails", async () => {
-    serve(() =>
-      Promise.resolve(
-        jsonResponse(
-          { type: "about:blank", title: "Unavailable", status: 503 },
-          503,
-        ),
-      ),
-    );
+    serve(() => Promise.resolve(jsonResponse(UNAVAILABLE, 503)));
     renderApp({ path });
 
     expect(
@@ -220,4 +215,25 @@ describe.each(PAGES)("%s", (_name, path, mounted, denial) => {
     );
     expect(await screen.findByText(denial)).toBeInTheDocument();
   });
+});
+
+it("keeps the dashboard's server list and the server's Overview when the permission read fails", async () => {
+  serve(() => Promise.resolve(jsonResponse(UNAVAILABLE, 503)));
+  renderApp({ path: "/communities/alpha" });
+
+  // The list, with no lifecycle control until a loaded set allows one.
+  const link = await screen.findByRole("link", { name: "survival" });
+  expect(
+    screen.queryByRole("button", {
+      name: t("dashboard.startServer").replace("{name}", "survival"),
+    }),
+  ).not.toBeInTheDocument();
+  fireEvent.click(link);
+
+  // The server's page, with its Overview.
+  expect(
+    await screen.findByText(t("serverDetail.logTailHeading")),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "survival" })).toBeInTheDocument();
+  expect(screen.getByText(t("serverDetail.metric.idle"))).toBeInTheDocument();
 });

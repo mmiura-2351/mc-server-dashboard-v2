@@ -148,22 +148,6 @@ function Loaded({
       </>
     );
   }
-  // Each tab renders from its own permissions.
-  if (permissions.status !== "loaded") {
-    return (
-      <>
-        <CommunityPageTitle
-          communityId={communityId}
-          page={t("nav.settings")}
-        />
-        <PermissionsNotLoaded
-          permissions={permissions}
-          loading={t("communitySettings.loading")}
-        />
-      </>
-    );
-  }
-  const { can } = permissions;
 
   const community = queryState.data;
   return (
@@ -209,13 +193,22 @@ function Loaded({
         // biome-ignore lint/a11y/noNoninteractiveTabindex: a focusable tabpanel is the APG tabs pattern itself; the rule has no role exception (eslint-jsx-a11y exempts role="tabpanel" by default).
         tabIndex={0}
       >
-        <TabContent
-          tab={tab}
-          communityId={communityId}
-          community={community}
-          can={can}
-          pageMounted={pageMounted}
-        />
+        {/* Each tab is nothing but what the caller's permissions let them read or
+            manage, so it waits for a loaded set. */}
+        {permissions.status === "loaded" ? (
+          <TabContent
+            tab={tab}
+            communityId={communityId}
+            community={community}
+            can={permissions.can}
+            pageMounted={pageMounted}
+          />
+        ) : (
+          <PermissionsNotLoaded
+            permissions={permissions}
+            loading={t("communitySettings.loading")}
+          />
+        )}
       </div>
     </>
   );

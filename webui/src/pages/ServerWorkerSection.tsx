@@ -20,7 +20,6 @@ import { ActionButton } from "../components/ActionControl.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { shortId, workerLoad } from "../format.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
-import type { Can } from "../permissions/useCan.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { serverSettingsErrorPresentation } from "./serverSettingsErrorPresentation.ts";
 import {
@@ -39,14 +38,15 @@ function pinKey(communityId: string, serverId: string) {
 export function ServerWorkerSection({
   server,
   communityId,
-  can,
+  canUpdate,
 }: {
   server: ServerResponse;
   communityId: string;
-  can: Can;
+  /** Whether a loaded permission set allows `server:update`. */
+  canUpdate: boolean;
 }) {
   const isAdmin = useCurrentUser().data?.is_platform_admin === true;
-  if (!isAdmin || !can("server:update", { serverId: server.id })) {
+  if (!isAdmin || !canUpdate) {
     return null;
   }
   return <WorkerPin server={server} communityId={communityId} />;
