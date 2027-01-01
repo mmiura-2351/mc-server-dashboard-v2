@@ -118,6 +118,10 @@ export function CommunityGroupsTab({
   const [createOpen, setCreateOpen] = useState(false);
   const [renaming, setRenaming] = useState<GroupResponse | null>(null);
   const [deleting, setDeleting] = useState<GroupResponse | null>(null);
+  // An answer closes the dialog that sent it, and no other opened since: each
+  // opening sets a copy of its own.
+  const closeDelete = (group: GroupResponse) =>
+    setDeleting((open) => (open === group ? null : open));
   const [expanded, setExpanded] = useState<string | null>(null);
 
   const groups = useQuery({
@@ -159,7 +163,7 @@ export function CommunityGroupsTab({
           group_id: group.id,
         }),
       ),
-    onSuccess: () => {
+    onSuccess: (_data, group) => {
       showToast(t("communitySettings.groups.deleted"), "success");
       invalidateGroups();
       // A deleted group also disappears from each server's attached-group list,
@@ -167,10 +171,10 @@ export function CommunityGroupsTab({
       queryClient.invalidateQueries({
         queryKey: attachmentsKeys.all(communityId),
       });
-      setDeleting(null);
+      closeDelete(group);
     },
-    onError: (error) => {
-      setDeleting(null);
+    onError: (error, group) => {
+      closeDelete(group);
       if (onForbidden(error) || onGone(error)) {
         return;
       }
@@ -244,7 +248,7 @@ export function CommunityGroupsTab({
                     <button
                       type="button"
                       className="btn sm danger"
-                      onClick={() => setDeleting(group)}
+                      onClick={() => setDeleting({ ...group })}
                     >
                       {t("communitySettings.groups.delete")}
                     </button>
@@ -268,9 +272,8 @@ export function CommunityGroupsTab({
         </ul>
       )}
 
-      {canManage && (
+      {canManage && createOpen && (
         <CreateGroupDialog
-          open={createOpen}
           communityId={communityId}
           onClose={() => setCreateOpen(false)}
         />
@@ -832,12 +835,12 @@ function AddPlayerForm({
   );
 }
 
+// Mounted for one opening: its state starts empty, and an answer that comes after
+// it is closed leaves the dialog opened next alone.
 function CreateGroupDialog({
-  open,
   communityId,
   onClose,
 }: {
-  open: boolean;
   communityId: string;
   onClose: () => void;
 }) {
@@ -848,13 +851,6 @@ function CreateGroupDialog({
   const [kind, setKind] = useState("op");
   const [error, setError] = useState<FormError<"name"> | null>(null);
   const errorId = useId();
-
-  const close = () => {
-    setName("");
-    setKind("op");
-    setError(null);
-    onClose();
-  };
 
   const create = useMutation({
     mutationFn: (body: { name: string; kind: string }) =>
@@ -867,11 +863,9 @@ function CreateGroupDialog({
     onSuccess: () => {
       showToast(t("communitySettings.groups.created"), "success");
       queryClient.invalidateQueries({ queryKey: groupsKeys.list(communityId) });
-      close();
     },
     onError: (err) => {
       if (onForbidden(err)) {
-        close();
         return;
       }
       setError(groupNameError(err));
@@ -895,17 +889,28 @@ function CreateGroupDialog({
       return;
     }
     setError(null);
-    create.mutate({ name: trimmed, kind });
+    // Called only while this dialog is open.
+    create.mutate(
+      { name: trimmed, kind },
+      {
+        onSuccess: onClose,
+        onError: (err) => {
+          if (err instanceof ApiError && err.status === 403) {
+            onClose();
+          }
+        },
+      },
+    );
   };
 
   return (
     <Modal
-      open={open}
+      open
       title={t("communitySettings.groups.createDialogTitle")}
-      onClose={close}
+      onClose={onClose}
       footer={
         <>
-          <button type="button" className="btn ghost" onClick={close}>
+          <button type="button" className="btn ghost" onClick={onClose}>
             {t("common.cancel")}
           </button>
           <button
@@ -973,11 +978,9 @@ function RenameGroupDialog({
     onSuccess: () => {
       showToast(t("communitySettings.groups.renamed"), "success");
       queryClient.invalidateQueries({ queryKey: groupsKeys.list(communityId) });
-      onClose();
     },
     onError: (err) => {
       if (onForbidden(err) || onGone(err)) {
-        onClose();
         return;
       }
       setError(groupNameError(err));
@@ -1001,7 +1004,20 @@ function RenameGroupDialog({
       return;
     }
     setError(null);
-    rename.mutate(trimmed);
+    // The callbacks of a `mutate` call do not run once this dialog has closed,
+    // so an answer leaves the one opened since alone.
+    rename.mutate(trimmed, {
+      onSuccess: onClose,
+      onError: (err) => {
+        // A refusal no retry can get past.
+        if (
+          err instanceof ApiError &&
+          (err.status === 403 || err.reason === "not_found")
+        ) {
+          onClose();
+        }
+      },
+    });
   };
 
   return (
