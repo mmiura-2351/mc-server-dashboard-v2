@@ -2355,6 +2355,7 @@ def get_start_server(
         audit=recorder,
         max_memory_limit_mb=get_settings(request).memory_limit.max_mb,
         finish_restore=restore_backup.finish,
+        public_base_url=get_settings(request).server.public_base_url or "",
     )
 
 
@@ -2425,6 +2426,7 @@ def get_restart_server(
         uow=ServersUnitOfWork(session_factory, request.app.state.real_time_events),
         control_plane=control_plane,
         clock=ServersSystemClock(),
+        public_base_url=get_settings(request).server.public_base_url or "",
     )
 
 
