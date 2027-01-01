@@ -105,7 +105,7 @@ func TestLaunchPlanMatchesThePathBasedReference(t *testing.T) {
 		{name: "forge installed with user args", mode: forge, files: []string{"server.jar", forgeArgsRel, userJVMArgs, installed},
 			wantLaunch: []string{"@/data/" + userJVMArgs, "@/data/" + forgeArgsRel, "nogui"}},
 		{name: "forge installed with a memory limit", mode: forge, memory: 4096, files: []string{forgeArgsRel, userJVMArgs, installed},
-			wantLaunch: []string{"-Xms3277M", "-Xmx3277M", "@/data/" + userJVMArgs, "@/data/" + forgeArgsRel, "nogui"}},
+			wantLaunch: []string{"@/data/" + userJVMArgs, "-Xms3277M", "-Xmx3277M", "@/data/" + forgeArgsRel, "nogui"}},
 		{name: "forge installed, a second version without an args file", mode: forge,
 			files:      []string{forgeArgsRel, forgeVersionsRel + "/1.20.1-47.3.0/win_args.txt", installed},
 			wantLaunch: []string{"@/data/" + forgeArgsRel, "nogui"}},
