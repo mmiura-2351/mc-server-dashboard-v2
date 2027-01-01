@@ -163,13 +163,17 @@ No endpoint ends a lockout early. An operator ends one by deleting the name's
 `account_lockout` row (Section 3), keyed on the name folded with PostgreSQL
 `lower()`; this resets its back-off too, and the next correct password logs in.
 On the deployment host, with `psql` as [`DEPLOYMENT.md`](../dev/DEPLOYMENT.md)
-runs it (`mcsd` is the `POSTGRES_USER` and `POSTGRES_DB` of `.env`; write a `'`
-in the name as `''`):
+runs it (`mcsd` is the `POSTGRES_USER` and `POSTGRES_DB` of `.env`), feed the
+statement on standard input through a quoted heredoc, so the shell expands
+nothing in the name, which anyone who registers can choose:
 
 ```sh
-docker compose exec db psql -U mcsd -d mcsd -c \
-  "DELETE FROM account_lockout WHERE username = lower('<username>')"
+docker compose exec -T db psql -U mcsd -d mcsd <<'SQL'
+DELETE FROM account_lockout WHERE username = lower('<username>');
+SQL
 ```
+
+Write a `'` in the name as `''`; no other character needs changing.
 
 A login whose password could not be checked, because the hasher itself failed
 (Section 1), is not an authentication attempt: it leaves no record and no lockout
