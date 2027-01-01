@@ -541,6 +541,42 @@ describe("ServerResourcePackSection — unassign flow", () => {
     ).not.toBeInTheDocument();
     expect(mockApi.delete).not.toHaveBeenCalled();
   });
+
+  it("leaves the remove dialog opened next as it was at a cancelled removal's answer", async () => {
+    routeGet({ assignment: ASSIGNMENT });
+    let answer = () => {};
+    mockApi.delete.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = () => resolve(undefined);
+      }),
+    );
+    await openSettings();
+    const open = async () =>
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: t("serverDetail.resourcePack.remove"),
+        }),
+      );
+    const assignmentReads = () =>
+      mockApi.get.mock.calls.filter(([path]) =>
+        String(path).endsWith("/resource-pack"),
+      ).length;
+    await open();
+    fireEvent.click(removeConfirm());
+    await waitFor(() => expect(mockApi.delete).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    await open();
+    const reads = assignmentReads();
+
+    await act(async () => answer());
+    expect(
+      await screen.findByText(t("serverDetail.resourcePack.unassigned")),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(assignmentReads()).toBeGreaterThan(reads));
+    expect(
+      screen.getByText(t("serverDetail.resourcePack.removeDialog.body")),
+    ).toBeInTheDocument();
+  });
 });
 
 describe("ServerResourcePackSection — unsettled mutation errors", () => {
