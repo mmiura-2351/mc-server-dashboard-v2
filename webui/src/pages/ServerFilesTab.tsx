@@ -3582,7 +3582,12 @@ function ChangeOrigin({ version }: { version: FileVersion }) {
   return (
     <span className="files-history-origin">
       {author !== null && (
-        <span title={version.changed_by ?? undefined}>{author}</span>
+        <span
+          className="files-history-author"
+          title={version.changed_by ?? undefined}
+        >
+          {author}
+        </span>
       )}
       <span className="badge">{operationLabel(version.operation)}</span>
     </span>
