@@ -1579,8 +1579,16 @@ derives the JVM heap from it: `-Xms = -Xmx = limit − max(limit/5, 256 MiB)`,
 reserving headroom for JVM off-heap/native overhead so the heap stays under the
 limit. **An unset limit is `memory_limit.max_mb` when the operator sets one
 (Section 5.9); with no `max_mb`, it leaves the heap at the JVM default and the
-container unlimited.** The limit is also
-a **hard ceiling** the process cannot exceed:
+container unlimited.**
+
+On Forge and NeoForge the server's `user_jvm_args.txt` comes before the derived
+heap flags on the command line, and the JVM takes the last of a repeated flag.
+So when a limit applies, the derived heap replaces any heap size the file sets
+(`-Xms`, `-Xmx` or their `-XX:` forms, such as `-XX:MaxHeapSize`). With no
+limit and no `max_mb`, the file's heap size applies. The file's other flags,
+such as a choice of garbage collector, apply as the file sets them.
+
+The limit is also a **hard ceiling** the process cannot exceed:
 
 | Driver | Memory guarantee | Mechanism |
 |---|---|---|
