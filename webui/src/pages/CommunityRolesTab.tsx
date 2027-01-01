@@ -49,6 +49,10 @@ export function CommunityRolesTab({
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState<RoleResponse | "new" | null>(null);
   const [deleting, setDeleting] = useState<RoleResponse | null>(null);
+  // An answer closes the dialog that sent it, and no other opened since: each
+  // opening sets a copy of its own.
+  const closeDelete = (role: RoleResponse) =>
+    setDeleting((open) => (open === role ? null : open));
 
   // The Members tab's role chips come from the members list, so deleting or
   // renaming a role must refresh both lists.
@@ -79,13 +83,13 @@ export function CommunityRolesTab({
           role_id: role.id,
         }),
       ),
-    onSuccess: () => {
+    onSuccess: (_data, role) => {
       showToast(t("communitySettings.roles.deleted"), "success");
       invalidateRoles();
-      setDeleting(null);
+      closeDelete(role);
     },
-    onError: (error) => {
-      setDeleting(null);
+    onError: (error, role) => {
+      closeDelete(role);
       if (
         onForbidden(error) ||
         onItemGone(error, "communitySettings.roles.gone", [
@@ -155,7 +159,7 @@ export function CommunityRolesTab({
                       <button
                         type="button"
                         className="btn sm danger"
-                        onClick={() => setDeleting(role)}
+                        onClick={() => setDeleting({ ...role })}
                       >
                         {t("communitySettings.roles.delete")}
                       </button>
@@ -267,13 +271,9 @@ function RoleEditor({
       });
       // The caller may hold the role.
       void refetchCapabilities(queryClient, communityId);
-      onClose();
     },
     onError: (err) => {
       if (onForbidden(err)) {
-        if (!isPermissionCeiling(err)) {
-          onClose();
-        }
         return;
       }
       // The role being edited is gone, so no Save can succeed.
@@ -284,7 +284,6 @@ function RoleEditor({
           membersKeys.list(communityId),
         ])
       ) {
-        onClose();
         return;
       }
       if (err instanceof ApiError && err.reason === "permissions_changed") {
@@ -359,14 +358,32 @@ function RoleEditor({
       return;
     }
     setError(null);
-    save.mutate({
-      ...(sendName ? { name: trimmed } : {}),
-      ...(sendPermissions ? { permissions: [...selected] } : {}),
-      // The API refuses the edit when the role no longer holds this set.
-      ...(sendPermissions && role !== null
-        ? { expected_permissions: role.permissions }
-        : {}),
-    });
+    // The callbacks of a `mutate` call do not run once this dialog has closed,
+    // so an answer leaves the one opened since alone.
+    save.mutate(
+      {
+        ...(sendName ? { name: trimmed } : {}),
+        ...(sendPermissions ? { permissions: [...selected] } : {}),
+        // The API refuses the edit when the role no longer holds this set.
+        ...(sendPermissions && role !== null
+          ? { expected_permissions: role.permissions }
+          : {}),
+      },
+      {
+        onSuccess: onClose,
+        onError: (err) => {
+          // A refusal no retry can get past. A permission ceiling is not one:
+          // the permissions it names can be taken out.
+          if (
+            err instanceof ApiError &&
+            ((err.status === 403 && !isPermissionCeiling(err)) ||
+              (role !== null && err.reason === "not_found"))
+          ) {
+            onClose();
+          }
+        },
+      },
+    );
   };
 
   return (

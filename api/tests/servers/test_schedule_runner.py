@@ -5951,6 +5951,74 @@ async def test_what_comes_due_after_its_servers_run_ended_can_be_stale(
     assert _rows(env, restart) == [(ScheduleRunOutcome.SKIPPED, "occurrence too stale")]
 
 
+@pytest.mark.parametrize(
+    ("action", "due_in", "outage", "back"),
+    [
+        (ScheduleAction.RESTART, 25, "poll", dt.timedelta(hours=3)),
+        (ScheduleAction.RESTART, 25, "poll", dt.timedelta(minutes=12)),
+        (ScheduleAction.START, 10, "database", dt.timedelta(hours=3)),
+    ],
+)
+async def test_an_outage_after_its_servers_run_can_make_a_wait_stale(
+    action: ScheduleAction, due_in: int, outage: str, back: dt.timedelta
+) -> None:
+    uow = OutageUnitOfWork()
+    store = _HangingArchiveStore("write")
+    env = _env(
+        backup_store=store,
+        uow=uow,
+        control_plane=FakeControlPlane(place_to=_WORKER),
+    )
+    # A restart of a running server, or a start of one at rest.
+    server = (
+        _running_server() if action is ScheduleAction.RESTART else _stopped_server()
+    )
+    backup = _schedule(
+        server,
+        action=ScheduleAction.BACKUP,
+        only_when_running=False,
+        next_run_at=_NOW - dt.timedelta(seconds=10),
+    )
+    waiting = _schedule(
+        server, action=action, next_run_at=_NOW + dt.timedelta(seconds=due_in)
+    )
+    env.uow.servers.seed(server)
+    for schedule in (backup, waiting):
+        env.uow.schedules.seed(schedule)
+    poll = _Fails(env.uow.schedules, "list_due")
+    error = DatabaseOutageError if outage == "database" else RuntimeError
+
+    # Each is the loop's own tick, which does not wait for the runs it starts.
+    await RunScheduleTick.tick(env.runner)
+    await asyncio.wait_for(store.entered.wait(), 5)
+    # The occurrence comes due during the backup. The whole database goes down before
+    # the next tick; or only the poll fails, from just after it.
+    env.clock.set(_NOW + _TICK)
+    if outage == "database":
+        uow.down = True
+        with pytest.raises(error):
+            await RunScheduleTick.tick(env.runner)
+    else:
+        await RunScheduleTick.tick(env.runner)
+        poll.down = True
+    # The backup ends half a minute in, and the polls fail until ``back``.
+    env.clock.set(_NOW + dt.timedelta(seconds=30))
+    store.release.set()
+    await env.runner.wait_for_runs()
+    at = _NOW + 2 * _TICK
+    while at < _NOW + back:
+        env.clock.set(at)
+        with pytest.raises(error):
+            await RunScheduleTick.tick(env.runner)
+        at += _TICK
+    uow.down = poll.down = False
+    env.clock.set(_NOW + back)
+    await RunScheduleTick.tick(env.runner)
+    await env.runner.wait_for_runs()
+
+    assert _rows(env, waiting) == [(ScheduleRunOutcome.SKIPPED, "occurrence too stale")]
+
+
 async def test_long_runs_stay_capped_across_ticks_and_a_command_does_not_wait() -> None:
     from mc_server_dashboard_api.servers.application.schedule_runner import (
         _MAX_CONCURRENT_RUNS,

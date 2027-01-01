@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client.ts";
@@ -101,6 +107,12 @@ async function openEditor(roles: unknown[]) {
       name: t("communitySettings.roles.create"),
     }),
   );
+}
+
+function roleReads() {
+  return mockApi.get.mock.calls.filter(
+    ([path]) => path === `/api/communities/${CID}/roles`,
+  ).length;
 }
 
 describe("CommunityRolesTab", () => {
@@ -324,6 +336,80 @@ describe("CommunityRolesTab", () => {
         `/api/communities/${CID}/roles/r1`,
       );
     });
+  });
+
+  it("leaves the editor opened next, and its name, as they were at a cancelled edit's answer", async () => {
+    routeGet([
+      role({ id: "r1", name: "Moderator" }),
+      role({ id: "r2", name: "Builder" }),
+    ]);
+    let answer = () => {};
+    mockApi.patch.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = () => resolve(role({ name: "Mods" }));
+      }),
+    );
+    renderPage();
+    await openRolesTab();
+    const edits = await screen.findAllByRole("button", {
+      name: t("communitySettings.roles.edit"),
+    });
+    const name = () =>
+      screen.getByLabelText(t("communitySettings.roles.nameLabel"));
+    fireEvent.click(edits[0]);
+    fireEvent.change(name(), { target: { value: "Mods" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("communitySettings.roles.save") }),
+    );
+    await waitFor(() => expect(mockApi.patch).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    fireEvent.click(edits[1]);
+    fireEvent.change(name(), { target: { value: "Builders" } });
+    const reads = roleReads();
+
+    await act(async () => answer());
+    expect(
+      await screen.findByText(t("communitySettings.roles.updated")),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(roleReads()).toBeGreaterThan(reads));
+    expect(name()).toHaveValue("Builders");
+  });
+
+  it("leaves the delete dialog opened next as it was at a cancelled delete's answer", async () => {
+    routeGet([
+      role({ id: "r1", name: "Moderator" }),
+      role({ id: "r2", name: "Builder" }),
+    ]);
+    let answer = () => {};
+    mockApi.delete.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = () => resolve(undefined);
+      }),
+    );
+    renderPage();
+    await openRolesTab();
+    const deletes = await screen.findAllByRole("button", {
+      name: t("communitySettings.roles.delete"),
+    });
+    fireEvent.click(deletes[0]);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("communitySettings.roles.deleteConfirm"),
+      }),
+    );
+    await waitFor(() => expect(mockApi.delete).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    fireEvent.click(deletes[1]);
+    const reads = roleReads();
+
+    await act(async () => answer());
+    expect(
+      await screen.findByText(t("communitySettings.roles.deleted")),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(roleReads()).toBeGreaterThan(reads));
+    expect(
+      screen.getByText(t("communitySettings.roles.deleteDialogBody")),
+    ).toBeInTheDocument();
   });
 
   it("surfaces a delete failure with a toast", async () => {

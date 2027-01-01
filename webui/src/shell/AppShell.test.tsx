@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useEffect } from "react";
 import { useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +6,7 @@ import { clearAccessToken } from "../auth/tokenStore.ts";
 import { initLanguage, t } from "../i18n/index.ts";
 import { ja } from "../i18n/ja.ts";
 import { useActiveCommunity } from "../permissions/ActiveCommunityProvider.tsx";
+import { useCanCode } from "../permissions/useCan.ts";
 import { LANDING_PATH } from "../routes.ts";
 import { renderApp } from "../test/render.tsx";
 
@@ -26,16 +27,19 @@ function tokenResponse(): Response {
 const fetchMock = vi.fn();
 
 // Sign in via the bootstrap session probe and serve the given community list to
-// the shared `GET /api/communities` query the switcher reads. Permission
-// fetches per community are stubbed empty so capability loading does not error.
-function signedInWith(communities: Array<{ id: string; name: string }>) {
+// the shared `GET /api/communities` query the switcher reads. Each community's
+// permission set holds `permissions`, empty by default.
+function signedInWith(
+  communities: Array<{ id: string; name: string }>,
+  permissions: string[] = [],
+) {
   fetchMock.mockImplementation((input: RequestInfo | URL) => {
     const url = typeof input === "string" ? input : input.toString();
     if (url === "/api/communities") {
       return Promise.resolve(jsonResponse(communities));
     }
     if (url.endsWith("/me/permissions")) {
-      return Promise.resolve(jsonResponse({}));
+      return Promise.resolve(jsonResponse({ permissions, grants: [] }));
     }
     if (url.endsWith("/servers")) {
       return Promise.resolve(jsonResponse([]));
@@ -343,7 +347,7 @@ describe("AppShell community switcher", () => {
         return Promise.resolve(jsonResponse([ALPHA, BETA]));
       }
       if (url.endsWith("/me/permissions")) {
-        return Promise.resolve(jsonResponse({}));
+        return Promise.resolve(jsonResponse({ permissions: [], grants: [] }));
       }
       if (url.endsWith("/servers")) {
         return Promise.resolve(jsonResponse([]));
@@ -389,6 +393,46 @@ describe("AppShell community switcher", () => {
     await waitFor(() =>
       expect(screen.getByTestId("url")).toHaveTextContent("/communities/alpha"),
     );
+  });
+});
+
+// Renders a marker once the active community's permission set holds
+// `server:read`, so a test can tell a loaded set from one still loading.
+function ReadProbe() {
+  return useCanCode("server:read") ? <span data-testid="can-read" /> : null;
+}
+
+// The sidebar's Create server link, if any. The empty dashboard's button has
+// the same name, so the query stays inside the sidebar.
+function createServerNavLink(): HTMLElement | null {
+  return within(document.querySelector(".sidebar") as HTMLElement).queryByRole(
+    "link",
+    { name: t("nav.createServer") },
+  );
+}
+
+describe("AppShell Create server link (#5999)", () => {
+  it("shows the link to a member with server:create", async () => {
+    signedInWith([ALPHA], ["server:read", "server:create"]);
+
+    renderAt("/");
+
+    await waitFor(() =>
+      expect(createServerNavLink()).toHaveAttribute(
+        "href",
+        "/communities/alpha/servers/new",
+      ),
+    );
+  });
+
+  it("hides the link from a member without server:create", async () => {
+    signedInWith([ALPHA], ["server:read"]);
+
+    renderApp({ path: "/", extras: <ReadProbe /> });
+
+    await screen.findByTestId("can-read");
+    expect(dashboardLink()).toBeInTheDocument();
+    expect(createServerNavLink()).not.toBeInTheDocument();
   });
 });
 

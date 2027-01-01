@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client.ts";
@@ -124,6 +130,12 @@ async function pickRoles(...names: string[]) {
   );
 }
 
+function memberReads() {
+  return mockApi.get.mock.calls.filter(
+    ([path]) => path === `/api/communities/${CID}/members`,
+  ).length;
+}
+
 function requestCount() {
   return Object.values(mockApi).reduce((n, m) => n + m.mock.calls.length, 0);
 }
@@ -206,6 +218,45 @@ describe("CommunityMembersTab", () => {
         },
       );
     });
+  });
+
+  it("leaves the add dialog opened next, and its name, as they were at a cancelled add's answer", async () => {
+    routeGet({ members: [], roles: [] });
+    let answer = () => {};
+    mockApi.post.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = () => resolve({ membership_id: "m9", user_id: "u9" });
+      }),
+    );
+    renderPage();
+    await awaitMembers();
+    const open = async () =>
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: t("communitySettings.members.add"),
+        }),
+      );
+    const username = () =>
+      screen.getByLabelText(t("communitySettings.members.usernameLabel"));
+    await open();
+    fireEvent.change(username(), { target: { value: "carol" } });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("communitySettings.members.addSubmit"),
+      }),
+    );
+    await waitFor(() => expect(mockApi.post).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    await open();
+    fireEvent.change(username(), { target: { value: "dave" } });
+    const reads = memberReads();
+
+    await act(async () => answer());
+    expect(
+      await screen.findByText(t("communitySettings.members.added")),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(memberReads()).toBeGreaterThan(reads));
+    expect(username()).toHaveValue("dave");
   });
 
   it("surfaces a 422 user_not_found as an inline message", async () => {
@@ -423,6 +474,46 @@ describe("CommunityMembersTab", () => {
         `/api/communities/${CID}/members/u1`,
       );
     });
+  });
+
+  it("leaves the remove dialog opened next as it was at a cancelled removal's answer", async () => {
+    routeGet({
+      members: [
+        member({ username: "alice" }),
+        member({ membership_id: "m2", user_id: "u2", username: "bob" }),
+      ],
+      roles: [],
+    });
+    let answer = () => {};
+    mockApi.delete.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = () => resolve(undefined);
+      }),
+    );
+    renderPage();
+    await awaitMembers();
+    const removes = await screen.findAllByRole("button", {
+      name: t("communitySettings.members.remove"),
+    });
+    fireEvent.click(removes[0]);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("communitySettings.members.removeConfirm"),
+      }),
+    );
+    await waitFor(() => expect(mockApi.delete).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    fireEvent.click(removes[1]);
+    const reads = memberReads();
+
+    await act(async () => answer());
+    expect(
+      await screen.findByText(t("communitySettings.members.removed")),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(memberReads()).toBeGreaterThan(reads));
+    expect(
+      screen.getByText(t("communitySettings.members.removeDialogBody")),
+    ).toBeInTheDocument();
   });
 
   it("shows the community as not found once a user has removed themselves (#5628)", async () => {
