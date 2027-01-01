@@ -3648,7 +3648,7 @@ func (m *Manager) removeScratch(serverID string) {
 //     deletes when its container orphan sweep succeeds
 //     (ReclaimInterruptedDisplacedSweeps). A power loss counts as after the rename
 //     only once the fsync has returned. Before that the rename may roll back, but
-//     nothing has been unlinked yet, so whichever name survives holds the whole tree.
+//     this function has unlinked nothing from the tree under either name.
 //
 // A failed step therefore declines rather than falling back to a removal in place: a
 // temp name or a rename that fails leaves the tree listed, whole; an fsync or a
