@@ -311,11 +311,12 @@ async def _refuse_misread_pack_keys(
     another platform-managed key otherwise than in ``current``.
 
     Java 7 and 8 read some crafted lines otherwise than later Javas do, and
-    the pack keys are not rewritten at start, so a pack line placed or cleared
-    as Java 9 and later read the file could leave a server up to Minecraft
-    1.16 with another pack. The file is read as the files guard reads a write
-    (:func:`refuse_platform_key_change`). :class:`PlatformManagedKeyError`,
-    before the assignment row or the file changes.
+    a start rewrites only the ``resource-pack`` line of a server with a port and
+    a pack, so a pack line placed or cleared as Java 9 and later read the file
+    could leave a server up to Minecraft 1.16 with another pack. The file is
+    read as the files guard reads a write (:func:`refuse_platform_key_change`).
+    :class:`PlatformManagedKeyError`, before the assignment row or the file
+    changes.
     """
 
     await refuse_platform_key_change(

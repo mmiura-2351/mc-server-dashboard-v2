@@ -3385,15 +3385,22 @@ const serverPropertiesFile = "server.properties"
 
 // seededKeys are the server.properties keys a launch takes from its seed:
 // the port the platform assigned the server and the RCON triple
-// the Worker reaches it with. The seed's other line, sync-chunk-writes, is a
+// the Worker reaches it with. The seed's sync-chunk-writes line is a
 // default for a new file and is never applied to an existing one.
 var seededKeys = []string{"server-port", "enable-rcon", "rcon.port", "rcon.password"}
+
+// resourcePackKey is the server.properties key of the URL a server sends its
+// players for its resource pack. The seed of a server with a pack has a line
+// for it, with the URL the API's current public base URL makes, and a launch
+// takes it from the seed only then: a server with no pack keeps its file's.
+const resourcePackKey = "resource-pack"
 
 // applyPropertiesSeed writes the launch's seed into the working set's
 // server.properties and returns the game and RCON ports the seed names. With
 // nothing at the name the seed is written whole, as a newly created server's
-// file. Over a regular file the seed's seededKeys lines replace the file's, and
-// every other line is kept (javaproperties.ReplaceKeys). Anything else at the
+// file. Over a regular file the seed's seededKeys lines, and its resourcePackKey
+// line when it has one, replace the file's, and every other line is kept
+// (javaproperties.ReplaceKeys). Anything else at the
 // name -- a link, a FIFO, a directory or a file over the cap, which the server's
 // own code can plant -- refuses the launch SERVER_PROPERTIES_UNREADABLE and is
 // left as it is. The file is written as an EditFile is, and a write that fails
@@ -3432,7 +3439,11 @@ func (m *Manager) applyPropertiesSeed(ctx context.Context, cmd session.Command, 
 		return 0, 0, fail(cmd.CommandID, session.CommandErrorInternal,
 			fmt.Sprintf("instancemanager: start refused: reading %s to apply its seed: %v", filepath.Join(workingDir, serverPropertiesFile), err))
 	default:
-		content = javaproperties.ReplaceKeys(current, cmd.PropertiesSeed, seededKeys)
+		keys := seededKeys
+		if _, ok := seed[resourcePackKey]; ok {
+			keys = append(slices.Clip(seededKeys), resourcePackKey)
+		}
+		content = javaproperties.ReplaceKeys(current, cmd.PropertiesSeed, keys)
 	}
 
 	if res := m.writeFile(ctx, cmd.CommandID, cmd.ServerID, serverPropertiesFile, content); !res.Success {

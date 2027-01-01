@@ -1115,13 +1115,15 @@ class StartServer(_message.Message):
     """
     server_properties_seed: _builtins.bytes
     """server_properties_seed is the server.properties the API renders for each
-    start from the server's assigned game port and a fresh RCON password. The
-    Worker applies it before the driver starts the process. With nothing at
+    start from the server's assigned game port and a fresh RCON password, and
+    for a server with a resource pack a resource-pack line with the pack's URL.
+    The Worker applies it before the driver starts the process. With nothing at
     server.properties it writes the seed whole. Over a regular file it replaces
-    the file's server-port, enable-rcon, rcon.port and rcon.password lines with
-    the seed's and keeps every other line. Anything else at the name (a link, a
-    FIFO, a directory, a file over the edit cap) refuses the start
-    SERVER_PROPERTIES_UNREADABLE and is left as it is. The launch container is
+    the file's server-port, enable-rcon, rcon.port and rcon.password lines, and
+    its resource-pack lines when the seed has one, with the seed's and keeps
+    every other line. Anything else at the name (a link, a FIFO, a directory, a
+    file over the edit cap) refuses the start SERVER_PROPERTIES_UNREADABLE and
+    is left as it is. The launch container is
     created with the seed's server-port and rcon.port, whatever the file names
     by then. The Worker records it with the start, so a RestartServer that
     carries no seed of its own applies it on its relaunch. Empty means nothing
@@ -1197,9 +1199,9 @@ class RestartServer(_message.Message):
     SERVER_PROPERTIES_SEED_FIELD_NUMBER: _builtins.int
     server_properties_seed: _builtins.bytes
     """server_properties_seed is the server.properties seed the API renders for
-    each restart, as for a start, from the server's assigned game port and a
-    fresh RCON password. The relaunch applies it on
-    StartServer.server_properties_seed's terms instead of the seed recorded
+    each restart, as for a start, from the server's assigned game port, a
+    fresh RCON password and the URL of its resource pack. The relaunch applies
+    it on StartServer.server_properties_seed's terms instead of the seed recorded
     with the start, and the Worker records it in that seed's place, so a later
     restart that carries none applies it. Empty means the relaunch applies the
     seed recorded with the start. It holds the RCON password, so neither side
