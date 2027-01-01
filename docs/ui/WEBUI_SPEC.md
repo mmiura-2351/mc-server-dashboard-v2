@@ -3119,6 +3119,9 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   raised in, and so does an error already shown in a form, until the next
   submit. The page's `lang` attribute names the active language,
   and a toast's message the one it was raised in (#5876).
+  An English count gives its noun the form the count takes, "1 file" and
+  "2 files", never "file(s)": a `{count:file|files}` token picks it by the
+  language's plural rules, and Japanese writes its one form (#6092).
   Dark theme via CSS custom properties (a light theme later is a
   token swap, not a rewrite).
 

@@ -446,7 +446,7 @@ function ModpackSearch({
                 <span className="sub">
                   {t("plugins.search.by")} <bdi>{hit.author}</bdi> ·{" "}
                   {hit.downloads.toLocaleString()}{" "}
-                  {t("plugins.search.downloads")}
+                  {t("plugins.search.downloads", { count: hit.downloads })}
                 </span>
                 <span className="sub">{hit.description}</span>
               </div>
