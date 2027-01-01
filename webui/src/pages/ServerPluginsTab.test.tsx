@@ -2781,7 +2781,7 @@ describe("ServerPluginsTab dependencies toggle active state (#1357)", () => {
     vi.clearAllMocks();
   });
 
-  it("adds active class to Dependencies button when expanded", async () => {
+  it("marks the Dependencies button active and expanded while its panel is open", async () => {
     mockGets({
       plugins: [plugin({ source: "modrinth" })],
       validation: EMPTY_VALIDATION,
@@ -2809,8 +2809,10 @@ describe("ServerPluginsTab dependencies toggle active state (#1357)", () => {
     });
     const depsBtn = screen.getByText("Dependencies", { selector: "button" });
     expect(depsBtn.classList.contains("active")).toBe(false);
+    expect(depsBtn).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(depsBtn);
     expect(depsBtn.classList.contains("active")).toBe(true);
+    expect(depsBtn).toHaveAttribute("aria-expanded", "true");
   });
 });
 

@@ -11,6 +11,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   type RefObject,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -795,6 +796,7 @@ function PluginRow({
   onSetSide: (side: string) => void;
 }) {
   const [depsOpen, setDepsOpen] = useState(false);
+  const depsId = useId();
   // The side picked and not applied yet. An arrow key on the closed select
   // changes its value at every press, so a change alone sends nothing.
   const [sideChoice, setSideChoice] = useState<string | null>(null);
@@ -942,6 +944,8 @@ function PluginRow({
               <button
                 type="button"
                 className={`btn sm ghost${depsOpen ? " active" : ""}`}
+                aria-expanded={depsOpen}
+                aria-controls={depsOpen ? depsId : undefined}
                 onClick={() => setDepsOpen((v) => !v)}
               >
                 {t("plugins.dependencies")}
@@ -955,7 +959,7 @@ function PluginRow({
         )}
       </tr>
       {depsOpen && (
-        <tr>
+        <tr id={depsId}>
           <td colSpan={(showSide ? 6 : 5) + (canManage ? 1 : 0)}>
             <DependenciesView
               communityId={communityId}
