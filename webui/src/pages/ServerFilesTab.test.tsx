@@ -5812,6 +5812,151 @@ describe("ServerFilesTab bulk operations", () => {
       ).toBeInTheDocument(),
     );
   });
+
+  // A bulk action that fails for some items keeps its count, and the first item
+  // that failed shows the toast its single-item action shows.
+  const selectBoth = async (first: string, second: string) => {
+    renderPage();
+    await openFiles();
+    fireEvent.click(await screen.findByRole("checkbox", { name: first }));
+    fireEvent.click(screen.getByRole("checkbox", { name: second }), {
+      ctrlKey: true,
+    });
+  };
+
+  it.each(["en", "ja"] as const)(
+    "names the item whose name a bulk move finds taken (%s)",
+    async (language) => {
+      routeGet({
+        detail: server(),
+        list: listing([
+          { name: "a.txt", kind: "file" },
+          { name: "b.txt", kind: "file" },
+        ]),
+      });
+      mockApi.post.mockImplementation((_url: string, init: { body: string }) =>
+        JSON.parse(init.body).from === "a.txt"
+          ? Promise.reject(new ApiError(409, { reason: "destination_exists" }))
+          : Promise.resolve(undefined),
+      );
+      setLanguage(language);
+      try {
+        await selectBoth("a.txt", "b.txt");
+        fireEvent.click(
+          screen.getByRole("button", { name: t("files.bulk.move") }),
+        );
+        fireEvent.change(
+          screen.getByLabelText(t("files.bulk.move.destLabel")),
+          { target: { value: "archive" } },
+        );
+        fireEvent.click(
+          screen.getByRole("button", { name: t("files.bulk.move.confirm") }),
+        );
+
+        expect(
+          await screen.findByText(
+            t("files.error.moveConflict", { name: "a.txt" }),
+          ),
+        ).toBeInTheDocument();
+        expect(
+          screen.getByText(
+            t("files.bulk.move.partial", { done: 1, total: 2, failed: 1 }),
+          ),
+        ).toBeInTheDocument();
+      } finally {
+        act(() => {
+          setLanguage("en");
+        });
+      }
+    },
+  );
+
+  it.each([
+    [
+      "the Delete key",
+      () => {
+        fireEvent.keyDown(document, { key: "Delete" });
+        fireEvent.click(
+          screen
+            .getAllByRole("button", { name: t("files.delete.confirm") })
+            .at(-1) as HTMLElement,
+        );
+      },
+    ],
+    [
+      "a bulk delete",
+      () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: t("files.bulk.delete") }),
+        );
+        fireEvent.click(
+          screen.getByRole("button", { name: t("files.bulk.delete.confirm") }),
+        );
+      },
+    ],
+  ])("words a platform-managed key the same for %s", async (_door, remove) => {
+    routeGet({
+      detail: server(),
+      list: listing([
+        { name: "a.txt", kind: "file" },
+        { name: "server.properties", kind: "file" },
+      ]),
+    });
+    mockApi.delete.mockImplementation((url: string) =>
+      url.endsWith("server.properties")
+        ? Promise.reject(
+            new ApiError(422, {
+              reason: "platform_managed_key",
+              key: "server-port",
+            }),
+          )
+        : Promise.resolve(undefined),
+    );
+    await selectBoth("server.properties", "a.txt");
+    remove();
+
+    expect(
+      await screen.findByText(
+        t("files.error.platformManagedKey", { key: "server-port" }),
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["one item", ["b.txt"]],
+    ["two items", ["a.txt", "b.txt"]],
+  ])(
+    "shows why a bulk download of %s failed on an item",
+    async (_case, names) => {
+      routeGet({
+        detail: server(),
+        list: listing([
+          { name: "a.txt", kind: "file" },
+          { name: "b.txt", kind: "file" },
+        ]),
+      });
+      const gone = () =>
+        Promise.reject(new ApiError(404, { reason: "not_found" }));
+      mockDownload.downloadFile.mockImplementation(gone);
+      mockDownload.fetchFileBlob.mockImplementation((path: string) =>
+        path.endsWith("b.txt") ? gone() : Promise.resolve(new Blob(["A"])),
+      );
+      renderPage();
+      await openFiles();
+      for (const name of names) {
+        fireEvent.click(await screen.findByRole("checkbox", { name }), {
+          ctrlKey: true,
+        });
+      }
+      fireEvent.click(
+        screen.getByRole("button", { name: t("files.bulk.download") }),
+      );
+
+      expect(
+        await screen.findByText(t("files.error.notFound")),
+      ).toBeInTheDocument();
+    },
+  );
 });
 
 describe("ServerFilesTab drag-and-drop file organization", () => {
