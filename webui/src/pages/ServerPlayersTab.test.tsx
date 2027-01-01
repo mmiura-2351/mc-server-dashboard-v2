@@ -163,20 +163,19 @@ describe("ServerPlayersTab", () => {
       attached: [
         group({ id: "g1", kind: "op", name: "Admins", players: [{}, {}] }),
         group({ id: "g2", kind: "whitelist", name: "Friends", players: [{}] }),
+        group({ id: "g3", kind: "op", name: "Guests", players: [] }),
       ],
     });
     renderTab();
     await openPlayers();
 
     expect(await screen.findByText("Admins")).toBeInTheDocument();
-    expect(screen.getByText(t("players.kind.op"))).toBeInTheDocument();
+    expect(screen.getAllByText(t("players.kind.op"))).toHaveLength(2);
     expect(screen.getByText(t("players.kind.whitelist"))).toBeInTheDocument();
-    expect(
-      screen.getByText(`2 ${t("players.memberCount")}`),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(`1 ${t("players.memberCount")}`),
-    ).toBeInTheDocument();
+    // The count reads as the Groups tab's does.
+    expect(screen.getByText("2 players")).toBeInTheDocument();
+    expect(screen.getByText("1 player")).toBeInTheDocument();
+    expect(screen.getByText("0 players")).toBeInTheDocument();
   });
 
   it("shows the empty state when no groups are attached", async () => {

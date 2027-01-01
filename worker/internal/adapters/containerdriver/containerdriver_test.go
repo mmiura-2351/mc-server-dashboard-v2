@@ -2201,6 +2201,44 @@ func TestCrashEmitsCrashedOnce(t *testing.T) {
 	}
 }
 
+// crashLogMessage is the message of the WARN a crash logs.
+const crashLogMessage = `msg="server crashed"`
+
+// A crash logs one WARN with the server id, the crash reason and the detail the
+// crashed event carries.
+func TestCrashLogsOneWarnWithReasonAndDetail(t *testing.T) {
+	docker := newFakeDocker()
+	docker.inspectInfo = ContainerInfo{ID: "container-1", OOMKilled: true, ExitCode: 137}
+	d := newTestDriver(docker, nil, errors.New("no rcon"))
+	var logged syncBuffer
+	d.logger = slog.New(slog.NewTextHandler(&logged, nil))
+	s := spec()
+	s.MemoryLimitMB = 1024
+
+	inst, err := d.Start(context.Background(), s)
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	docker.exit(137, nil)
+	ev := drainToEvent(t, inst.Events(), execution.StateCrashed)
+	drainClosed(inst.Events())
+
+	var lines []string
+	for line := range strings.SplitSeq(logged.String(), "\n") {
+		if strings.Contains(line, crashLogMessage) {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) != 1 {
+		t.Fatalf("crash log lines = %q, want exactly one", lines)
+	}
+	for _, want := range []string{"level=WARN", "server_id=s1", "reason=out_of_memory", "detail=" + strconv.Quote(ev.Detail)} {
+		if !strings.Contains(lines[0], want) {
+			t.Fatalf("crash log line = %q, want it to carry %s", lines[0], want)
+		}
+	}
+}
+
 // A graceful stop prefers RCON "stop"; when it succeeds the container exits and
 // the instance reaches stopped without a SIGTERM or kill.
 func TestGracefulStopViaRCON(t *testing.T) {
@@ -2523,6 +2561,9 @@ func TestGracefulStopEscalatesToKill(t *testing.T) {
 	if !strings.Contains(logged, "graceful stop escalating") || !strings.Contains(logged, "to=kill") ||
 		!strings.Contains(logged, spec().ServerID) {
 		t.Fatalf("expected a WARN escalation log naming the server id; got %q", logged)
+	}
+	if strings.Contains(logged, crashLogMessage) {
+		t.Fatalf("a requested stop that ends in a kill must not log a crash; got %q", logged)
 	}
 }
 

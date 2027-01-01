@@ -275,7 +275,7 @@ export const ja: Record<TranslationKey, string> = {
   "dashboard.lifecycle.startPending":
     "サーバーをすぐに起動できませんでした: このサーバーで別の操作が進行中です。起動の指示は保留されたままで、システムがそのホストで自動的に起動をやり直します。取りやめる場合は、サーバーを停止してください。",
   "dashboard.lifecycle.startAlreadyRunning":
-    "サーバーはすでに起動中または起動処理中のため、起動する必要はありません。",
+    "サーバーはすでに稼働中または起動中のため、起動する必要はありません。",
   "dashboard.lifecycle.startExpired":
     "まだ起動していません: サーバーホストが他の処理で混み合っていて、時間内に起動を実行できませんでした。起動の指示は保留されたままで、システムがそのホストで自動的に起動をやり直します。取りやめる場合は、サーバーを停止してください。",
   "dashboard.lifecycle.startUnconfirmed":
@@ -342,8 +342,8 @@ export const ja: Record<TranslationKey, string> = {
   "dashboard.filter.stateCount": "状態でフィルター（{count} 件選択中）",
   "dashboard.filter.clear": "クリア",
   "dashboard.filter.bucket.running": "稼働中",
-  "dashboard.filter.bucket.stopped": "停止",
-  "dashboard.filter.bucket.crashed": "異常",
+  "dashboard.filter.bucket.stopped": "停止済み",
+  "dashboard.filter.bucket.crashed": "クラッシュ",
   "dashboard.filter.bucket.other": "その他",
   "dashboard.filter.noMatch": "フィルター条件に一致するサーバーがありません。",
   "dashboard.sort.label": "並べ替え",
@@ -1389,7 +1389,9 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.import.filesCarryOver":
     "フォルダーのファイルは eula.txt も含めて引き継がれます。",
   "serverCreate.import.pluginsListed":
-    "mods/ と plugins/ のJARは「プラグイン」タブに表示されます。",
+    "mods/ と plugins/ のJARは「{tab}」タブに表示されます。",
+  "serverCreate.import.pluginsListedEither":
+    "mods/ と plugins/ のJARは「{mods}」タブか「{plugins}」タブに表示されます。",
   "serverCreate.import.fileHintElsewhere":
     "ファイルは合計 8 GiB まで、エントリはフォルダーを含めて 10,000 個までです。mods/ と plugins/ の各JARは 512 MiB までです。",
   "serverCreate.import.detect": "アーカイブから判別",
@@ -2161,7 +2163,7 @@ export const ja: Record<TranslationKey, string> = {
   "admin.users.error.self_target":
     "この画面では自分自身のアカウントを操作できません。アカウントページから行ってください。",
   "admin.users.error.last_platform_admin":
-    "最後の有効なプラットフォーム管理者は削除できません。",
+    "最後の有効なプラットフォーム管理者に対して、管理者の解除、無効化、削除はできません。",
   "admin.users.error.owns_community":
     "このユーザーはコミュニティを所有しているため削除できません。",
   "admin.users.error.not_found": "そのユーザーはもう存在しません。",

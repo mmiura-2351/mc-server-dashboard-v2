@@ -89,6 +89,11 @@ export function setLanguage(lang: Language): void {
  * order (which Japanese cannot read naturally).
  *
  * Tokens with no matching param are left verbatim. Values are stringified.
+ *
+ * `{token:one|other}` picks a form by the number in `params[token]`: `one`
+ * where the active language's plural rules say "one", `other` for every other
+ * count, so English writes "{count} {count:file|files}". Japanese has one form
+ * and writes the word alone.
  */
 export function t(
   key: TranslationKey,
@@ -98,7 +103,19 @@ export function t(
   if (params === undefined) {
     return template;
   }
-  return template.replace(/\{(\w+)\}/g, (match, token: string) =>
-    token in params ? String(params[token]) : match,
+  return template.replace(
+    /\{(\w+)(?::([^{}|]*)\|([^{}|]*))?\}/g,
+    (match, token: string, one?: string, other?: string) => {
+      if (!(token in params)) {
+        return match;
+      }
+      if (one === undefined || other === undefined) {
+        return String(params[token]);
+      }
+      const form = new Intl.PluralRules(currentLanguage).select(
+        Number(params[token]),
+      );
+      return form === "one" ? one : other;
+    },
   );
 }

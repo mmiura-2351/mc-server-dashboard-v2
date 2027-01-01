@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client.ts";
 import { ToastProvider } from "../components/Toast.tsx";
 import { t } from "../i18n/index.ts";
+import { ja } from "../i18n/ja.ts";
 import { AdminUsersPage } from "./AdminUsersPage.tsx";
 
 // useCurrentUser is mocked so a test controls who "you" is.
@@ -479,6 +480,16 @@ describe("AdminUsersPage", () => {
     expect(
       await screen.findByText(t("admin.users.error.self_target")),
     ).toBeInTheDocument();
+  });
+
+  // The API answers last_platform_admin to a revoke, a deactivation and a
+  // delete alike, so the message names all three.
+  it.each([
+    ["revoke", /管理者の解除/],
+    ["deactivate", /無効化/],
+    ["delete", /削除/],
+  ])("names the %s action in the ja last-admin message", (_action, word) => {
+    expect(ja["admin.users.error.last_platform_admin"]).toMatch(word);
   });
 
   it("keeps a second create dialog open when the cancelled one is answered (#5678)", async () => {

@@ -18,6 +18,7 @@ import { Modal } from "../components/Modal.tsx";
 import { PageTitle } from "../components/PageTitle.tsx";
 import { PasswordInput } from "../components/PasswordInput.tsx";
 import { ResizableTable } from "../components/ResizableColumns.tsx";
+import { revealFocused } from "../components/revealFocused.ts";
 import { useToast } from "../components/Toast.tsx";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import { classifyQueryResult } from "../queryState.ts";
@@ -220,7 +221,7 @@ export function AdminUsersPage() {
           <PageTitle page={t("page.adminUsers")} />
           <h1>{t("page.adminUsers")}</h1>
           <div className="sub">
-            {total} {t("admin.users.count")}
+            {total} {t("admin.users.count", { count: total })}
           </div>
         </div>
         <button
@@ -245,7 +246,11 @@ export function AdminUsersPage() {
       ) : users.length === 0 ? (
         <p className="sub">{t("admin.users.empty")}</p>
       ) : (
-        <div className="card" style={{ padding: 0 }}>
+        <div
+          className="card users-table"
+          style={{ padding: 0 }}
+          ref={revealFocused}
+        >
           <ResizableTable storageKey="mcsd.colw.admin-users" className="data">
             <thead>
               <tr>

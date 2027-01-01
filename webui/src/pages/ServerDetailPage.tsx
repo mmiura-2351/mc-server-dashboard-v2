@@ -83,7 +83,7 @@ import {
   startRefusal,
   statePill,
 } from "./serverState.ts";
-import { isModLoader } from "./serverType.ts";
+import { PLUGIN_UNSUPPORTED_TYPES, pluginTabLabelKey } from "./serverType.ts";
 import { handleTabKeyDown, panelId, tabId, useTabHash } from "./urlState.ts";
 import { serversKey } from "./useCommunityEvents.ts";
 import { useGone } from "./useGone.ts";
@@ -124,16 +124,6 @@ const TAB_LABEL: Record<Tab, TranslationKey> = {
   players: "serverDetail.tab.players",
   settings: "serverDetail.tab.settings",
 };
-
-/** Server types that do not support plugins/mods (no backend support). */
-const PLUGIN_UNSUPPORTED_TYPES = new Set(["vanilla"]);
-
-/** The loader-aware label key for the content tab (Mods vs Plugins). */
-function pluginTabLabelKey(serverType: string): TranslationKey {
-  return isModLoader(serverType)
-    ? "serverDetail.tab.mods"
-    : "serverDetail.tab.plugins";
-}
 
 /** The label key of the tab `name` on a server of the type `serverType`. */
 function tabLabelKey(name: Tab, serverType: string): TranslationKey {

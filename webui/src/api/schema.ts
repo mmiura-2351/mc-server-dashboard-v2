@@ -826,7 +826,9 @@ export interface paths {
          *     or out of range, such as a memory limit over this deployment's
          *     ``memory_limit.max_mb`` -- is dropped instead, with a ``WARNING`` naming the key,
          *     and this deployment's default applies. So is a ``backup_retention`` with a count
-         *     over 10,000, which leaves no policy.
+         *     over 10,000, which leaves no policy. A ``server.properties`` key the platform
+         *     manages, which a create refuses with 422 ``platform_managed_key``, is dropped from
+         *     ``config`` with the same ``WARNING``.
          *
          *     **The source's schedules.** Each of the metadata's ``schedules`` becomes one of the
          *     new server's, created **disabled**, so the copy runs nothing on the source's
@@ -1980,9 +1982,10 @@ export interface paths {
          *     can resurrect it); a directory delete does not (backups cover whole subtrees).
          *
          *     **Platform-managed keys.** Deleting the root ``server.properties`` removes every key
-         *     in it, ``rcon.password`` — which lives nowhere else — included, so a delete that
-         *     would drop a platform-owned key is 422 ``platform_managed_key`` with that key in the
-         *     ``key`` member. A root ``server.properties`` carrying none of those keys still
+         *     in it, so a delete that would change a platform-owned key, such as ``server-port``,
+         *     is 422 ``platform_managed_key`` with that key in the ``key`` member.
+         *     ``rcon.password`` does not count: each start of a server with a port writes it
+         *     afresh. A root ``server.properties`` carrying no other platform-owned key still
          *     deletes.
          *
          *     **A store outage is 503 ``storage_unavailable``**. The delete may have been applied,
@@ -2272,9 +2275,12 @@ export interface paths {
          *
          *     **Platform-managed keys.** Republishing a retained version of the root
          *     ``server.properties`` is a write of those bytes, so a version that differs from the
-         *     file's current content in a platform-owned key — a stale ``server-port`` or
-         *     ``rcon.password`` — is 422 ``platform_managed_key`` with the offending key in the
-         *     ``key`` member. A version differing only in the user's own keys rolls back normally.
+         *     file's current content in a platform-owned key — a stale ``server-port`` — is 422
+         *     ``platform_managed_key`` with the offending key in the ``key`` member. A version
+         *     differing only in the user's own keys rolls back normally. So does one differing in
+         *     ``rcon.password``, which each start of a server with a port writes afresh, unless
+         *     the Java 7, 8 or 11 of an older Minecraft would read the version's password over
+         *     the fresh one.
          *
          *     **Size.** For a server with a port, a version of the root
          *     ``server.properties`` that the server's next start would take past 4 MiB is

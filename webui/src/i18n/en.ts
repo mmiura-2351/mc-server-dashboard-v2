@@ -1226,7 +1226,7 @@ export const en = {
   // deletes, a counting line while the backups list loads, or a generic line
   // when it cannot be read; each gates Create behind the acknowledgement.
   "schedules.dialog.retentionPrune":
-    "This deletes {count} existing scheduled backup(s) now.",
+    "This deletes {count} existing scheduled {count:backup|backups} now.",
   "schedules.dialog.retentionPruneCounting":
     "Counting the existing scheduled backups this may delete now…",
   "schedules.dialog.retentionPruneUnknown":
@@ -1385,7 +1385,7 @@ export const en = {
     "The text is the same, but the bytes differ: only the byte order mark or the character encoding changed.",
   "files.history.diff.identical": "No differences",
   "files.history.diff.noNewline": "No newline at end of file",
-  "files.history.diff.more": "{count} more lines not shown.",
+  "files.history.diff.more": "{count} more {count:line|lines} not shown.",
   "files.rollback.dialogTitle": "Roll back file",
   "files.rollback.dialogBody":
     "This replaces the current file with the selected version. The server must be stopped.",
@@ -1494,17 +1494,17 @@ export const en = {
   "files.bulk.delete": "Delete selected",
   "files.bulk.delete.dialogTitle": "Delete selected items",
   "files.bulk.delete.dialogBody":
-    "This permanently deletes {count} selected item(s). This action cannot be undone.",
+    "This permanently deletes {count} selected {count:item|items}. This action cannot be undone.",
   "files.bulk.delete.confirm": "Delete all",
   "files.bulk.delete.progress": "Deleting {done}/{total}…",
-  "files.bulk.delete.done": "Deleted {done} item(s).",
+  "files.bulk.delete.done": "Deleted {done} {done:item|items}.",
   "files.bulk.delete.partial":
-    "Deleted {done}/{total} item(s). {failed} failed.",
+    "Deleted {done}/{total} {total:item|items}. {failed} failed.",
   "files.bulk.download": "Download selected",
   "files.bulk.download.progress": "Downloading {done}/{total}…",
-  "files.bulk.download.done": "Downloaded {done} file(s).",
+  "files.bulk.download.done": "Downloaded {done} {done:file|files}.",
   "files.bulk.download.partial":
-    "Downloaded {done}/{total} file(s). {failed} failed.",
+    "Downloaded {done}/{total} {total:file|files}. {failed} failed.",
   "files.bulk.download.tooLarge":
     "The selected files total {size} which exceeds the 512 MiB download limit.",
   "files.bulk.download.stopped":
@@ -1520,10 +1520,11 @@ export const en = {
     "Enter / to move to the server's top-level folder.",
   "files.bulk.move.confirm": "Move",
   "files.bulk.move.progress": "Moving {done}/{total}…",
-  "files.bulk.move.done": "Moved {done} item(s).",
-  "files.bulk.move.partial": "Moved {done}/{total} item(s). {failed} failed.",
+  "files.bulk.move.done": "Moved {done} {done:item|items}.",
+  "files.bulk.move.partial":
+    "Moved {done}/{total} {total:item|items}. {failed} failed.",
   "files.bulk.upload.progress": "Uploading {done}/{total}…",
-  "files.bulk.upload.done": "{done} files uploaded.",
+  "files.bulk.upload.done": "{done} {done:file|files} uploaded.",
 
   "files.moved": "Moved.",
   "files.error.moveConflict":
@@ -1574,7 +1575,7 @@ export const en = {
   "players.kind.op": "op",
   "players.kind.whitelist": "whitelist",
   // Member count shown next to each group (the group's player list length).
-  "players.memberCount": "members",
+  "players.memberCount": "{count:player|players}",
   "players.detach": "Remove",
   "players.detached": "Group removed.",
   // Apply picker: community groups not yet applied to this server.
@@ -1776,8 +1777,12 @@ export const en = {
     "A world goes into the server's world/ folder.",
   "serverCreate.import.filesCarryOver":
     "The folder's files carry over, eula.txt included.",
+  // {tab} is the content tab's label on the server page of the type picked:
+  // Mods or Plugins. While the type is left to detect, the list names both.
   "serverCreate.import.pluginsListed":
-    "Jars in mods/ or plugins/ are listed in the Plugins tab.",
+    "Jars in mods/ or plugins/ are listed in the {tab} tab.",
+  "serverCreate.import.pluginsListedEither":
+    "Jars in mods/ or plugins/ are listed in the {mods} or {plugins} tab.",
   // Its jars get plugin rows, each read whole, so each is held to the plugin
   // cap. Folder entries count toward the 10,000.
   "serverCreate.import.fileHintElsewhere":
@@ -1894,7 +1899,7 @@ export const en = {
     "Creating a server from a modpack downloads every file of the pack, which can take several minutes for a large one. The server appears in the server list once it is done.",
   "serverCreate.created": "Server “{name}” created.",
   "serverCreate.modpack.created":
-    "Server created: {mods} mods, {clientOnly} client-only and not installed. The pack asks for {loader} {loaderVersion}.",
+    "Server created: {mods} {mods:mod|mods}, {clientOnly} client-only and not installed. The pack asks for {loader} {loaderVersion}.",
   // No answer came: a lost connection, or a proxy that gave up, such as the
   // tunnel after 125 seconds. The API runs the creation to its end.
   "serverCreate.modpack.error.noAnswer":
@@ -2312,7 +2317,7 @@ export const en = {
   "communitySettings.groups.create": "New group…",
   "communitySettings.groups.kind.op": "op",
   "communitySettings.groups.kind.whitelist": "whitelist",
-  "communitySettings.groups.memberCount": "players",
+  "communitySettings.groups.memberCount": "{count:player|players}",
   "communitySettings.groups.expand": "Manage",
   "communitySettings.groups.collapse": "Close",
   "communitySettings.groups.rename": "Rename…",
@@ -2395,7 +2400,7 @@ export const en = {
   "admin.overview.serversHint": "reported running by workers",
   "admin.overview.backups": "Backups (global)",
   "admin.overview.jarPool": "Server downloads",
-  "admin.overview.jars": "jars",
+  "admin.overview.jars": "{count:jar|jars}",
   // Storage tile: the store's free space from GET /api/storage/capacity.
   "admin.overview.storage": "Storage",
   "admin.overview.storageFreeOf": "free of {total} ({percent}%)",
@@ -2448,14 +2453,15 @@ export const en = {
   "admin.versions.gcDialog.confirm": "Delete unused files",
   // Interpolated with freed bytes + deleted count, e.g.
   // "Freed 412 MiB by deleting 3 unused JARs.".
-  "admin.versions.gcDone": "Freed {bytes} by deleting {count} unused JARs.",
+  "admin.versions.gcDone":
+    "Freed {bytes} by deleting {count} unused {count:JAR|JARs}.",
   "admin.versions.gcError": "Could not free up disk space.",
   // A GC whose response has failed > 0: the JARs it could not delete stay
   // orphans, so the next pass tries them again (jar_gc.py). It says nothing of
   // the rest: a pass that stops after five failures in a row leaves orphans it
   // never reached, counted in neither total.
   "admin.versions.gcDoneWithFailures":
-    "Freed {bytes} by deleting {count} unused JARs. {failed} could not be deleted; the next run tries them again.",
+    "Freed {bytes} by deleting {count} unused {count:JAR|JARs}. {failed} could not be deleted; the next run tries {failed:it|them} again.",
   // 409 store_not_owned. One reason covers four refusals: the API never claimed
   // the store, or its owner marker cannot be read back, names no installation,
   // or names another one. The API's detail shown under this says which. The
@@ -2577,7 +2583,7 @@ export const en = {
   // Shown when servers_stopped > 0, interpolated with the count, e.g.
   // "Worker draining. 3 servers marked — keep this worker connected until each is stopped and unassigned."
   "admin.workers.drainedCount":
-    "Worker draining. {count} servers marked — keep this worker connected until each is stopped and unassigned.",
+    "Worker draining. {count} {count:server|servers} marked — keep this worker connected until each is stopped and unassigned.",
   "admin.workers.drainDialogConvergenceWarning.lead":
     "Shutting this worker down before each of its servers is stopped and unassigned leaves them without a final snapshot, so changes since their last snapshot can be lost.",
   "admin.workers.drainDialogConvergenceWarning.connected":
@@ -2595,7 +2601,7 @@ export const en = {
   "admin.users.loading": "Loading users…",
   "admin.users.loadError": "Could not load users.",
   "admin.users.empty": "No users.",
-  "admin.users.count": "accounts",
+  "admin.users.count": "{count:account|accounts}",
   "admin.users.colUsername": "Username",
   "admin.users.colEmail": "Email",
   "admin.users.colStatus": "Status",
@@ -2741,7 +2747,7 @@ export const en = {
   "plugins.search.placeholder": "Search plugins or mods…",
   "plugins.search.empty": "No results.",
   "plugins.search.count": "Results: {count}",
-  "plugins.search.downloads": "downloads",
+  "plugins.search.downloads": "{count:download|downloads}",
   "plugins.search.by": "by",
   "plugins.search.install": "Install",
   "plugins.search.installing": "Installing…",

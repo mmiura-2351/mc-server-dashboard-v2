@@ -43,6 +43,7 @@ import {
 } from "../components/FieldError.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { ResizableTable } from "../components/ResizableColumns.tsx";
+import { revealFocused } from "../components/revealFocused.ts";
 import { useToast } from "../components/Toast.tsx";
 import { formatDateTime } from "../format.ts";
 import { getLanguage, type TranslationKey, t } from "../i18n/index.ts";
@@ -422,7 +423,7 @@ export function ServerSchedulesTab({
         </div>
       )}
 
-      <div className="card schedules-table">
+      <div className="card schedules-table" ref={revealFocused}>
         <ResizableTable storageKey="mcsd.colw.schedules" className="data">
           <thead>
             <tr>
@@ -461,7 +462,7 @@ export function ServerSchedulesTab({
                       </span>
                     </td>
                     <td>{humanizeCadence(schedule)}</td>
-                    <td>{schedule.timezone}</td>
+                    <td title={schedule.timezone}>{schedule.timezone}</td>
                     <td>
                       <ActionCheckbox
                         checked={schedule.enabled}

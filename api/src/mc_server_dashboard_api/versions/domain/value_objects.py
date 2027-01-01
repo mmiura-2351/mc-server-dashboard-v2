@@ -41,8 +41,8 @@ class HashAlgorithm(enum.Enum):
 
     Mojang's version manifest publishes a SHA-1 for ``server.jar``; the PaperMC API
     publishes a SHA-256 per build download; Forge publishes a SHA-1 beside the
-    installer. The verify step on download hashes
-    the bytes with the matching algorithm and compares the digests.
+    installer, and NeoForge a SHA-256 beside its installer. The verify step on
+    download hashes the bytes with the matching algorithm and compares the digests.
     """
 
     SHA1 = "sha1"
@@ -63,7 +63,7 @@ class JarSource:
 
     ``url`` is the external download URL; ``expected_hash`` is the hex digest the source
     published, with ``hash_algorithm`` naming how to verify it. Vanilla and Forge
-    (SHA-1) and Paper (SHA-256) publish a hash, so the download path
+    (SHA-1) and Paper and NeoForge (SHA-256) publish a hash, so the download path
     verifies before storing content-addressed (FR-VER-2/3). Fabric does not: its
     meta API generates the server launcher JAR on demand and publishes no digest
     for it, so both fields are ``None`` and the download is stored unverified
