@@ -2,10 +2,11 @@
 
 A pure function over candidate snapshots, called by the servers control-plane adapter.
 The filter keeps only candidates that advertise the required
-:class:`DriverKind` and have free capacity; among those it picks the
-least-loaded, breaking ties by lexicographic worker id so the choice is
-deterministic. An empty result is a typed :class:`NoEligibleWorker` value, which
-names the filter that left none, not an exception used for flow control.
+:class:`DriverKind` and have free capacity; among those it picks the preferred
+Worker when the caller names one that passed, and otherwise the least-loaded,
+breaking ties by lexicographic worker id so the choice is deterministic. An
+empty result is a typed :class:`NoEligibleWorker` value, which names the filter
+that left none, not an exception used for flow control.
 
 ``load`` is the count of a Worker's assigned servers whose desired state is
 ``running``, plus its in-flight placement reservations (the registry tracks
@@ -145,14 +146,16 @@ def place(
     required_driver: DriverKind,
     needed: int = 1,
     needed_memory_mb: int | None = None,
+    preferred: WorkerId | None = None,
 ) -> WorkerId | NoEligibleWorker:
     """Choose a Worker for ``needed`` server unit(s) requiring ``required_driver``.
 
     Filters to candidates that offer the driver, have free count capacity, and
-    can fit ``needed_memory_mb`` (the memory gate). Among those, picks the
-    least-loaded by assigned count, then the one carrying the least committed CPU
-    (the soft CPU rank), then the lexicographically smallest worker id so the
-    choice is deterministic. Returns :class:`NoEligibleWorker` when none qualify.
+    can fit ``needed_memory_mb`` (the memory gate). Among those, picks
+    ``preferred`` when it is one of them. Otherwise it picks the least-loaded by
+    assigned count, then the one carrying the least committed CPU (the soft CPU
+    rank), then the lexicographically smallest worker id so the choice is
+    deterministic. Returns :class:`NoEligibleWorker` when none qualify.
     """
 
     eligible = [
@@ -173,6 +176,8 @@ def place(
         ):
             return NoEligibleWorker(PlacementFilter.SERVER_CAP)
         return NoEligibleWorker(PlacementFilter.MEMORY)
+    if preferred is not None and any(c.worker_id == preferred for c in eligible):
+        return preferred
     chosen = min(
         eligible,
         key=lambda c: (c.load, c.committed_cpu_millis, c.worker_id.value),

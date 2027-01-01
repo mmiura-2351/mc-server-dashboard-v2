@@ -287,6 +287,7 @@ class FleetControlPlaneAdapter(ControlPlane):
         memory_limit_mb: int | None,
         committed_by_worker: dict[WorkerId, CommittedResources],
         pinned_worker_id: WorkerId | None = None,
+        preferred_worker_id: WorkerId | None = None,
     ) -> WorkerId | PinnedWorkerState | NoWorkerState:
         # Re-key the commit-based accounting (servers UUID worker ids) by the registry's
         # fleet worker-id string so it lines up with the advertised candidates, then
@@ -325,6 +326,11 @@ class FleetControlPlaneAdapter(ControlPlane):
             candidates,
             required_driver=DriverKind.CONTAINER,
             needed_memory_mb=memory_limit_mb,
+            preferred=(
+                None
+                if preferred_worker_id is None
+                else _fleet_worker(preferred_worker_id)
+            ),
         )
         if isinstance(chosen, FleetWorkerId):
             self._registry.reserve(chosen, str(server_id.value), memory_limit_mb or 0)
