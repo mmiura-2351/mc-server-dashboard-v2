@@ -2418,23 +2418,35 @@ button.file-empty-menu:focus-visible {
   margin: 0;
   padding: 0;
 }
+/* The time and the buttons share the first line. Who made the change and how
+ * take the line under them, where a long username wraps beside the label. */
 .files-history-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 4px 8px;
   padding: 6px 0;
   border-bottom: 1px solid var(--border-subtle);
 }
 .files-history-date {
   font-size: 13px;
 }
+.files-history-row > .files-history-date {
+  margin-right: auto;
+}
 .files-history-origin {
-  flex: 1;
+  order: 1;
+  flex-basis: 100%;
   display: flex;
   align-items: center;
   gap: 6px;
   font-size: 13px;
+}
+.files-history-author {
+  overflow-wrap: anywhere;
+}
+.files-history-origin .badge {
+  flex-shrink: 0;
 }
 /* A change's line diff: each line keeps its `+`/`-` prefix. */
 .file-diff {
