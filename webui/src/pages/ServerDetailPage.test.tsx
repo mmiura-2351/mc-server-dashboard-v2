@@ -10,7 +10,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { useSyncExternalStore } from "react";
+import { Profiler, useSyncExternalStore } from "react";
 import { Route, Routes, useNavigate } from "react-router";
 import {
   afterEach,
@@ -136,9 +136,9 @@ function server(overrides: Record<string, unknown> = {}) {
 }
 
 // A lifecycle toast's text: the message, named for the server it is about, as
-// on the dashboard.
+// on the dashboard. A text query reads the message's line breaks as spaces.
 function aboutServer(name: string, message: string): string {
-  return `${name}: ${message}`;
+  return `${name}: ${message.replaceAll("\n", " ")}`;
 }
 
 // Route api.get by path: the Settings tab's resource-pack assignment is its own
@@ -179,6 +179,9 @@ function LanguageRoutes() {
   );
 }
 
+// The page's commits, which a test reads to count how often it renders.
+let pageCommits = 0;
+
 function renderPage(
   path = `/communities/${CID}/servers/${SID}`,
   queryClient = new QueryClient({
@@ -186,13 +189,20 @@ function renderPage(
   }),
 ) {
   const result = render(
-    <MemoryDataRouter initialEntries={[path]}>
-      <QueryClientProvider client={queryClient}>
-        <ToastProvider>
-          <LanguageRoutes />
-        </ToastProvider>
-      </QueryClientProvider>
-    </MemoryDataRouter>,
+    <Profiler
+      id="page"
+      onRender={() => {
+        pageCommits += 1;
+      }}
+    >
+      <MemoryDataRouter initialEntries={[path]}>
+        <QueryClientProvider client={queryClient}>
+          <ToastProvider>
+            <LanguageRoutes />
+          </ToastProvider>
+        </QueryClientProvider>
+      </MemoryDataRouter>
+    </Profiler>,
   );
   return { ...result, queryClient };
 }
@@ -5053,6 +5063,11 @@ function serverFrame(stream: string, payload: unknown) {
   return JSON.stringify({ stream, ts: "t", payload });
 }
 
+// Resolves on the next animation frame, after the callbacks requested before it.
+function nextFrame(): Promise<void> {
+  return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+}
+
 describe("ServerDetailPage Overview live streams", () => {
   let restoreWs: () => void;
 
@@ -5081,6 +5096,7 @@ describe("ServerDetailPage Overview live streams", () => {
         serverFrame("log", { line: "starting up", stream: "stdout" }),
       );
     });
+    await act(nextFrame);
 
     // CPU 1500 milli-cores → 1.5 cores; players 4; memory 2 MiB.
     expect(screen.getByText("1.5")).toBeInTheDocument();
@@ -5882,10 +5898,33 @@ describe("ServerDetailPage Console tab", () => {
         serverFrame("log", { line: "hello world", stream: "stdout" }),
       );
     });
+    await act(nextFrame);
     expect(screen.getByText("hello world")).toBeInTheDocument();
     expect(
       screen.queryByText(t("serverDetail.logTailEmpty")),
     ).not.toBeInTheDocument();
+  });
+
+  it("renders a burst of log frames once, with every line in order", async () => {
+    await openConsole({ observed_state: "running" });
+    const lines = Array.from({ length: 1000 }, (_, i) => `line ${i}`);
+    pageCommits = 0;
+    // The socket delivers each frame as an event of its own.
+    for (const line of lines) {
+      act(() => {
+        MockWebSocket.last().message(
+          serverFrame("log", { line, stream: "stdout" }),
+        );
+      });
+    }
+    await act(nextFrame);
+    expect(pageCommits).toBe(1);
+    expect(
+      Array.from(
+        document.querySelectorAll(".log-line"),
+        (row) => row.textContent,
+      ),
+    ).toEqual(lines);
   });
 
   it("color-keys each server line by its stream", async () => {
@@ -5898,6 +5937,7 @@ describe("ServerDetailPage Console tab", () => {
         serverFrame("log", { line: "err line", stream: "stderr" }),
       );
     });
+    await act(nextFrame);
     expect(screen.getByText("out line")).toHaveClass("log-line", "stdout");
     expect(screen.getByText("err line")).toHaveClass("log-line", "stderr");
   });
@@ -5907,6 +5947,7 @@ describe("ServerDetailPage Console tab", () => {
     act(() => {
       MockWebSocket.last().message(serverFrame("gap", {}));
     });
+    await act(nextFrame);
     expect(
       screen.getByText(t("serverDetail.missedEvents")),
     ).toBeInTheDocument();
@@ -5922,6 +5963,7 @@ describe("ServerDetailPage Console tab", () => {
         serverFrame("log", { line: "drop this", stream: "stdout" }),
       );
     });
+    await act(nextFrame);
     fireEvent.change(
       screen.getByPlaceholderText(t("serverDetail.console.filter")),
       { target: { value: "keep" } },
@@ -5943,6 +5985,7 @@ describe("ServerDetailPage Console tab", () => {
         serverFrame("log", { line: "unrelated line", stream: "stdout" }),
       );
     });
+    await act(nextFrame);
     fireEvent.change(
       screen.getByPlaceholderText(t("serverDetail.console.filter")),
       { target: { value: "floodgate, geyser" } },
@@ -5958,6 +6001,7 @@ describe("ServerDetailPage Console tab", () => {
         serverFrame("log", { line: "before clear", stream: "stdout" }),
       );
     });
+    await act(nextFrame);
     fireEvent.click(
       screen.getByRole("button", { name: t("serverDetail.console.clear") }),
     );

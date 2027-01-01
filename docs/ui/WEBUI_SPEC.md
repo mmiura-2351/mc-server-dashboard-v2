@@ -2760,6 +2760,18 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   unless keyboard focus is in the stack. Only the stack scrolls, by its own
   scroll position: `scrollIntoView` would make Chromium go on from the toast at
   the next Tab, not from where the user was.
+- **Text length** (#5978). A text of one paragraph is at most 240 characters
+  in English and 140 in Japanese, with each placeholder that has a fixed set
+  of values counted at the longest of them. A message that does not fit is
+  written in lines of at most 200 and 120 characters each, the limit of a
+  notice's parts: the first line says what happened and what still stands,
+  and each later line gives one case or one remedy. A toast starts each line
+  on a line of its own and shows them all at once; nothing of an error goes
+  behind a disclosure. The texts with a tighter limit keep it: the hints
+  under a form, the parts of a notice or a confirmation, and the Import ZIP
+  and Modpack tabs' texts before a submit (200 and 120). Fourteen messages of
+  the server tabs, the exports and the JAR clean-up are still over the limit
+  (#5979).
 - **Lifecycle toasts.** A toast from a start, stop or restart names the
   server it is about, as "alpha: <message>", with the 403 denial among them:
   the dashboard rows can act on several servers at once, and the detail
@@ -2942,8 +2954,8 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   server
   without a final snapshot, and a start then moves it to another host. While a
   save the host already sent is still being stored, that stop answers
-  `409 transition_conflict` instead (#4483), so the message says to stop again
-  once the save finishes rather than promising the release at once. Right
+  `409 transition_conflict` instead (#4483), so the message says to wait for
+  the save first rather than promising the release at once. Right
   after an API restart, while the host has not reconnected to the new API, that
   stop answers `503 worker_not_yet_reconnected` and releases nothing (#3966): the
   host may still come back with the server running. Its message says so, and
@@ -3076,8 +3088,8 @@ backend support; the tab body also self-guards with an "unsupported" notice).
 - **A start refused by the server's pinned Worker** (#4096), a
   `409 pinned_worker_unavailable`, gets one message per `worker_state`
   instead of the state-changed toast: `not_connected`, `draining` or `full`.
-  Each says the server runs only on the host chosen for it, why that host
-  cannot take it, and that the server was not started, and names a platform
+  Each says that the server could not start, that it runs only on the host
+  chosen for it and why that host cannot take it, and names a platform
   administrator, who can change the choice. Members cannot see the fleet, so
   the message names the host's state, not the host. `not_connected` also says
   to start again once the host is back, and `draining` that an administrator
