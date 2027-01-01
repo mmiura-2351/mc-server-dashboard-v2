@@ -90,6 +90,10 @@ export function CommunityMembersTab({
   const { data: me } = useCurrentUser();
   const [addOpen, setAddOpen] = useState(false);
   const [removing, setRemoving] = useState<MemberResponse | null>(null);
+  // An answer closes the dialog that sent it, and no other opened since: each
+  // opening sets a copy of its own.
+  const closeRemove = (member: MemberResponse) =>
+    setRemoving((open) => (open === member ? null : open));
 
   const remove = useMutation({
     mutationFn: (member: MemberResponse) =>
@@ -109,10 +113,10 @@ export function CommunityMembersTab({
             ? ["communities"]
             : membersKeys.list(communityId),
       });
-      setRemoving(null);
+      closeRemove(member);
     },
-    onError: (error) => {
-      setRemoving(null);
+    onError: (error, member) => {
+      closeRemove(member);
       if (
         onForbidden(error) ||
         onItemGone(error, "communitySettings.members.gone", [
@@ -177,16 +181,15 @@ export function CommunityMembersTab({
                 roles={roleList}
                 canManageRoles={canManageRoles && canReadRoles}
                 canRemove={canRemove}
-                onRemove={() => setRemoving(member)}
+                onRemove={() => setRemoving({ ...member })}
               />
             ))}
           </tbody>
         </table>
       )}
 
-      {canAdd && (
+      {canAdd && addOpen && (
         <AddMemberDialog
-          open={addOpen}
           communityId={communityId}
           onClose={() => setAddOpen(false)}
         />
@@ -422,12 +425,12 @@ function addError(error: unknown): FormError<"username"> {
   return { message: t("communitySettings.members.errGeneric"), fields: [] };
 }
 
+// Mounted for one opening: its state starts empty, and an answer that comes after
+// it is closed leaves the dialog opened next alone.
 function AddMemberDialog({
-  open,
   communityId,
   onClose,
 }: {
-  open: boolean;
   communityId: string;
   onClose: () => void;
 }) {
@@ -437,12 +440,6 @@ function AddMemberDialog({
   const [username, setUsername] = useState("");
   const [error, setError] = useState<FormError<"username"> | null>(null);
   const errorId = useId();
-
-  const close = () => {
-    setUsername("");
-    setError(null);
-    onClose();
-  };
 
   const add = useMutation({
     mutationFn: (name: string) =>
@@ -457,11 +454,9 @@ function AddMemberDialog({
       queryClient.invalidateQueries({
         queryKey: membersKeys.list(communityId),
       });
-      close();
     },
     onError: (err) => {
       if (onForbidden(err)) {
-        close();
         return;
       }
       setError(addError(err));
@@ -478,17 +473,25 @@ function AddMemberDialog({
       return;
     }
     setError(null);
-    add.mutate(name);
+    // Called only while this dialog is open.
+    add.mutate(name, {
+      onSuccess: onClose,
+      onError: (err) => {
+        if (err instanceof ApiError && err.status === 403) {
+          onClose();
+        }
+      },
+    });
   };
 
   return (
     <Modal
-      open={open}
+      open
       title={t("communitySettings.members.addDialogTitle")}
-      onClose={close}
+      onClose={onClose}
       footer={
         <>
-          <button type="button" className="btn ghost" onClick={close}>
+          <button type="button" className="btn ghost" onClick={onClose}>
             {t("common.cancel")}
           </button>
           <button

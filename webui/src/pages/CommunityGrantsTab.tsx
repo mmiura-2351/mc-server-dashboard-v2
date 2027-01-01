@@ -74,6 +74,10 @@ export function CommunityGrantsTab({
   const [filterUserId, setFilterUserId] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
   const [revoking, setRevoking] = useState<GrantResponse | null>(null);
+  // An answer closes the dialog that sent it, and no other opened since: each
+  // opening sets a copy of its own.
+  const closeRevoke = (grant: GrantResponse) =>
+    setRevoking((open) => (open === grant ? null : open));
 
   // Members and servers label the grant rows (the grant payload carries only
   // ids) and feed the create-flow pickers. They are read under other gates
@@ -148,15 +152,15 @@ export function CommunityGrantsTab({
           grant_id: grant.id,
         }),
       ),
-    onSuccess: () => {
+    onSuccess: (_data, grant) => {
       showToast(t("communitySettings.grants.revoked"), "success");
       queryClient.invalidateQueries({
         queryKey: ["communities", communityId, "grants"],
       });
-      setRevoking(null);
+      closeRevoke(grant);
     },
-    onError: (error) => {
-      setRevoking(null);
+    onError: (error, grant) => {
+      closeRevoke(grant);
       if (
         onForbidden(error) ||
         onItemGone(error, "communitySettings.grants.gone", [
@@ -260,7 +264,7 @@ export function CommunityGrantsTab({
                     <button
                       type="button"
                       className="btn sm danger"
-                      onClick={() => setRevoking(grant)}
+                      onClick={() => setRevoking({ ...grant })}
                     >
                       {t("communitySettings.grants.revoke")}
                     </button>
@@ -272,9 +276,8 @@ export function CommunityGrantsTab({
         </table>
       )}
 
-      {canManage && (
+      {canManage && createOpen && (
         <CreateGrantDialog
-          open={createOpen}
           communityId={communityId}
           members={membersState.data}
           servers={serversState.data}
@@ -299,14 +302,14 @@ export function CommunityGrantsTab({
   );
 }
 
+// Mounted for one opening: its state starts empty, and an answer that comes after
+// it is closed leaves the dialog opened next alone.
 function CreateGrantDialog({
-  open,
   communityId,
   members,
   servers,
   onClose,
 }: {
-  open: boolean;
   communityId: string;
   members: MemberResponse[];
   servers: ServerResponse[];
@@ -323,14 +326,6 @@ function CreateGrantDialog({
     "member" | "server" | "codes"
   > | null>(null);
   const errorId = useId();
-
-  const close = () => {
-    setUserId("");
-    setServerId("");
-    setCodes(new Set());
-    setError(null);
-    onClose();
-  };
 
   const create = useMutation({
     mutationFn: () =>
@@ -352,13 +347,9 @@ function CreateGrantDialog({
       queryClient.invalidateQueries({
         queryKey: ["communities", communityId, "grants"],
       });
-      close();
     },
     onError: (err) => {
       if (onForbidden(err)) {
-        if (!isPermissionCeiling(err)) {
-          close();
-        }
         return;
       }
       if (
@@ -368,7 +359,6 @@ function CreateGrantDialog({
           ["communities", communityId, "grants"],
         ])
       ) {
-        close();
         return;
       }
       setError({
@@ -406,17 +396,31 @@ function CreateGrantDialog({
       return;
     }
     setError(null);
-    create.mutate();
+    // Called only while this dialog is open.
+    create.mutate(undefined, {
+      onSuccess: onClose,
+      onError: (err) => {
+        // A refusal no retry can get past. A permission ceiling is not one:
+        // the permissions it names can be taken out.
+        if (
+          err instanceof ApiError &&
+          ((err.status === 403 && !isPermissionCeiling(err)) ||
+            err.reason === "not_found")
+        ) {
+          onClose();
+        }
+      },
+    });
   };
 
   return (
     <Modal
-      open={open}
+      open
       title={t("communitySettings.grants.createDialogTitle")}
-      onClose={close}
+      onClose={onClose}
       footer={
         <>
-          <button type="button" className="btn ghost" onClick={close}>
+          <button type="button" className="btn ghost" onClick={onClose}>
             {t("common.cancel")}
           </button>
           <button

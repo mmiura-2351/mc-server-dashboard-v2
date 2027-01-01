@@ -221,7 +221,6 @@ export function ResourcePacksPage() {
       {uploadOpen && (
         <UploadDialog
           onSuccess={() => {
-            setUploadOpen(false);
             showToast(t("resourcePacks.uploaded"), "success");
             refresh();
           }}
@@ -253,6 +252,7 @@ function UploadDialog({
   onSuccess,
   onClose,
 }: {
+  /** The pack was uploaded, whether or not this dialog is still open. */
   onSuccess: () => void;
   onClose: () => void;
 }) {
@@ -306,7 +306,13 @@ function UploadDialog({
                   showToast(t("resourcePacks.error.tooLarge"), "error");
                   return;
                 }
-                upload.mutate({ name: displayName.trim(), f: file });
+                // The callbacks of a `mutate` call do not run once this
+                // dialog has closed, so an answer leaves the one opened since
+                // alone.
+                upload.mutate(
+                  { name: displayName.trim(), f: file },
+                  { onSuccess: onClose },
+                );
               }
             }}
           >

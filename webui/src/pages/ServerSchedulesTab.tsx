@@ -876,7 +876,6 @@ function ScheduleDialog({
 
   const onMutationError = (error: unknown) => {
     if (onForbidden(error)) {
-      onClose();
       return;
     }
     if (!(error instanceof ApiError)) {
@@ -892,7 +891,6 @@ function ScheduleDialog({
           queryClient.invalidateQueries({
             queryKey: schedulesKey(communityId, serverId),
           });
-          onClose();
           return;
         }
         break;
@@ -1039,7 +1037,6 @@ function ScheduleDialog({
         showToast(t("schedules.error.retentionNotSet"), "error");
       }
       onSaved(saved);
-      onClose();
     },
     onError: onMutationError,
   });
@@ -1120,7 +1117,20 @@ function ScheduleDialog({
       );
       return;
     }
-    save.mutate();
+    // The callbacks of a `mutate` call do not run once this dialog has closed,
+    // so an answer leaves the one opened since alone.
+    save.mutate(undefined, {
+      onSuccess: onClose,
+      onError: (error) => {
+        // A refusal no retry can get past.
+        if (
+          error instanceof ApiError &&
+          (error.status === 403 || (editing && error.reason === "not_found"))
+        ) {
+          onClose();
+        }
+      },
+    });
   };
 
   const addWarning = () =>

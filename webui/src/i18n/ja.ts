@@ -219,6 +219,8 @@ export const ja: Record<TranslationKey, string> = {
   "dashboard.noRead": "このコミュニティのサーバーを表示する権限がありません。",
   "dashboard.empty": "まだサーバーがありません。",
   "dashboard.emptyHint": "最初のサーバーを作成して始めましょう。",
+  "dashboard.emptyHintNoCreate":
+    "サーバーを作成できるメンバーが追加すると、ここに表示されます。",
   "dashboard.createServer": "サーバーを作成",
   "dashboard.noWorker": "ホスト未割り当て",
   "dashboard.start": "起動",
@@ -251,6 +253,8 @@ export const ja: Record<TranslationKey, string> = {
   "dashboard.state.unknown": "不明",
   "dashboard.actionFailed":
     "操作を完了できませんでした。もう一度お試しください。",
+  "dashboard.lifecycle.noAnswer":
+    "応答がなかったため、操作はまだ実行中の可能性があります。起動、停止、再起動には長い時間がかかることがあります。もう一度試す前に、サーバーの状態を確認してください。",
   "dashboard.stateChanged": "状態が変化しました — 更新しました。",
   "dashboard.lifecycle.portConflict":
     "起動できませんでした: ポートがすでに使用されています。",

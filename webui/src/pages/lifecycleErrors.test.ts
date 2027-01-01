@@ -288,12 +288,6 @@ describe("lifecycleErrorMessage", () => {
     expect(lifecycleErrorMessage(error)).toBe("dashboard.actionFailed");
   });
 
-  it("falls back to the generic message for a non-ApiError", () => {
-    expect(lifecycleErrorMessage(new Error("boom"))).toBe(
-      "dashboard.actionFailed",
-    );
-  });
-
   it("does not treat a port_conflict reason on a non-409 status as specific", () => {
     const error = new ApiError(503, { reason: "port_conflict" });
     expect(lifecycleErrorMessage(error)).toBe("dashboard.actionFailed");
@@ -632,9 +626,51 @@ describe("lifecycleErrorMessage", () => {
     expect(lifecycleErrorMessage(error)).toBe("dashboard.actionFailed");
   });
 
-  it("falls back to the generic message for a 503 with no reason", () => {
-    const error = new ApiError(503, undefined);
-    expect(lifecycleErrorMessage(error)).toBe("dashboard.actionFailed");
+  // A rejected fetch, a status of 0, or a proxy's own error page, such as the
+  // tunnel's 524: no answer came from the API, which runs the action to its
+  // end. A caller with no verb, the release and the exports, keeps the generic
+  // message.
+  describe("a request no answer came back for", () => {
+    const unanswered = [
+      ["a rejected fetch", new TypeError("Failed to fetch")],
+      ["status 0", new ApiError(0, undefined)],
+      ["a 503 with no reason", new ApiError(503, undefined)],
+      ["a 504", new ApiError(504, undefined)],
+      ["a 524", new ApiError(524, undefined)],
+    ] as const;
+
+    it.each(
+      (["start", "stop", "restart"] as const).flatMap((action) =>
+        unanswered.map(([name, error]) => [action, name, error] as const),
+      ),
+    )(
+      "says a %s that met %s may still be running (#5990)",
+      (action, _name, error) => {
+        expect(lifecycleErrorMessage(error, action)).toBe(
+          "dashboard.lifecycle.noAnswer",
+        );
+      },
+    );
+
+    it.each(unanswered)(
+      "keeps the generic message for %s with no verb",
+      (_name, error) => {
+        expect(lifecycleErrorMessage(error)).toBe("dashboard.actionFailed");
+      },
+    );
+
+    it.each([
+      ["en", /^No answer came back/],
+      ["en", /may still be running/],
+      ["en", /Check the server's state before you try again/],
+      ["ja", /^応答がなかった/],
+      ["ja", /まだ実行中の可能性があります/],
+      ["ja", /もう一度試す前に、サーバーの状態を確認してください/],
+    ] as const)("%s states %s", (locale, claim) => {
+      expect(dictionaries[locale]["dashboard.lifecycle.noAnswer"]).toMatch(
+        claim,
+      );
+    });
   });
 
   // A stop of a held server retried its final snapshot and the Worker refused

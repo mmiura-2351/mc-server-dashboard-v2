@@ -1013,7 +1013,9 @@ version catalog refresh, JAR pool stats/GC, global backup statistics.
 ```
 
 Navigation model: **community is the primary scope** (switcher in the top
-bar, like an org switcher). Admin pages appear only for platform admins.
+bar, like an org switcher). Admin pages appear only for platform admins. The
+community nav lists Create server only for a member with `server:create`
+(7.3, #5999).
 
 Page titles: each page names itself in the browser tab as
 `<page>[ · <tab>][ · <community>] — MC Dashboard`, the most specific part
@@ -1098,7 +1100,9 @@ MC Dashboard`).
     through.
   - Several rows can fail at once, so each action's toast names its server
     (7.4).
-- Empty state → CTA to the create wizard.
+- Empty state → CTA to the create wizard, for a member with `server:create`.
+  A member without it sees no CTA, and a hint that servers appear once someone
+  with permission to create them adds one (#5999).
 - A member without `server:read`, whom the API refuses the list (403), sees
   "You do not have permission to view this community's servers." in its place
   (#5469).
@@ -2981,6 +2985,16 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   connected for, which is compensated too: if Start is offered again, nothing
   was started; otherwise the start waits for the host to reconnect, and a stop
   cancels it. That server reads `unknown`, so Stop is offered.
+- **A start, stop or restart that no answer came back for** (#5990): one that
+  failed in transit (no status, or 0), or that met a 5xx with no `reason`,
+  such as a proxy's own error page: a 504, or the tunnel's 524 after 125
+  seconds. The API runs the action to its end all the same, and a start, a
+  stop or a restart can take longer than the tunnel waits. So the toast says
+  that no answer came back, that the action may still be running, and to
+  check the server's state before trying again, rather than the generic "try
+  again", which could repeat a restart of a server that has just come back.
+  An answer with a `reason` keeps its message above. The release without the
+  snapshot and both Exports keep the generic message.
 - **Two start 503s name the server's files, not the host** (#3317).
   `storage_unavailable` says the storage holding the server's files is
   unavailable: the start's EULA check or `accept_eula` write could not reach

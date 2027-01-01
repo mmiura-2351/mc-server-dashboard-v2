@@ -403,7 +403,10 @@ function Loaded({ communityId }: { communityId: string }) {
   if (servers.length === 0) {
     return (
       <DashboardChrome degraded={degraded}>
-        <EmptyState communityId={communityId} />
+        <EmptyState
+          communityId={communityId}
+          canCreate={can("server:create")}
+        />
       </DashboardChrome>
     );
   }
@@ -461,7 +464,22 @@ function Loaded({ communityId }: { communityId: string }) {
   );
 }
 
-function EmptyState({ communityId }: { communityId: string }) {
+// The create button and its hint are for a member with `server:create` only.
+function EmptyState({
+  communityId,
+  canCreate,
+}: {
+  communityId: string;
+  canCreate: boolean;
+}) {
+  if (!canCreate) {
+    return (
+      <div className="empty">
+        <div className="big">{t("dashboard.empty")}</div>
+        <p className="sub">{t("dashboard.emptyHintNoCreate")}</p>
+      </div>
+    );
+  }
   return (
     <div className="empty">
       <div className="big">{t("dashboard.empty")}</div>
@@ -705,10 +723,11 @@ function useLifecycle(
       // → the shared lifecycle mapping: known non-race 409 reasons get a
       // specific toast, other 409s the "state changed — refresh" treatment
       // (WEBUI_SPEC.md 7.4; the refetch already runs on settle), recognized 503
-      // reasons their own message, the rest a generic toast. The verb goes with
-      // it on both the 409 and the 503 path: for a few reasons what the failure
-      // left pending, or left unconfirmed, depends on it, and so does the
-      // refusal a stop's Worker holds the server for.
+      // reasons their own message, a request no answer came back for one that
+      // says it may still be running, the rest a generic toast. The verb goes
+      // with it on both the 409 and the 503 path: for a few reasons what the
+      // failure left pending, or left unconfirmed, depends on it, and so does
+      // the refusal a stop's Worker holds the server for.
       if (onForbidden(error, { server })) {
         return;
       }

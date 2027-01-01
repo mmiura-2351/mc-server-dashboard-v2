@@ -116,6 +116,7 @@ from tests.servers.fakes import (
     FakeStoreGenerationReader,
     FakeUnitOfWork,
     OutageUnitOfWork,
+    SessionTrackingUnitOfWork,
 )
 
 _NOW = dt.datetime(2026, 7, 11, 12, 0, 30, tzinfo=dt.timezone.utc)
@@ -275,8 +276,9 @@ def _env(
         backup_retry_delay=backup_retry_delay,
         warning_grace=warning_grace,
         # Fires after any successful backup action, isolated so its failure never
-        # fails the run. Its own unit of work over the same rows, as in the app.
-        prune_backups=PruneScheduledBackups(
+        # fails the run. One per prune, each with a unit of work of its own over the
+        # same rows, as in the app.
+        make_prune=lambda: PruneScheduledBackups(
             uow=FakeUnitOfWork(servers=uow.servers, backups=uow.backups),
             backup_store=store,
             audit=audit,
@@ -1680,14 +1682,15 @@ async def test_backups_failing_in_a_database_outage_leave_no_rows() -> None:
 
 
 class _RecordsFail:
-    """Makes every run record raise while ``down`` is set, as a database outage."""
+    """Makes every run record raise while ``down`` is set, as a database outage, or
+    only the records of schedule ``of``."""
 
-    def __init__(self, env: _Env) -> None:
+    def __init__(self, env: _Env, of: Schedule | None = None) -> None:
         self.down = True
         real_add = env.uow.schedule_runs.add
 
         async def add(run: ScheduleRun) -> None:
-            if self.down:
+            if self.down and (of is None or run.schedule_id == of.id):
                 raise RuntimeError("database down")
             await real_add(run)
 
@@ -2170,7 +2173,7 @@ async def test_a_retry_whose_record_fails_runs_once_and_is_recorded_later() -> N
     store = FakeBackupArchiveStore(missing=True)  # the occurrence fails
     env = _env(backup_store=store)
     spy = _SpyPrune(uow=env.uow, backup_store=store, audit=env.audit)
-    env.runner.prune_backups = spy
+    env.runner.make_prune = lambda: spy
     schedule = _backup_schedule(env)
     await _tick_at(env, _NOW)  # arms the retry 30 minutes on
     store._missing = False
@@ -2230,7 +2233,7 @@ async def test_a_retry_record_whose_commit_applied_is_written_and_audited_once()
     store = FakeBackupArchiveStore(missing=True)  # the occurrence fails
     env = _env(backup_store=store)
     spy = _SpyPrune(uow=env.uow, backup_store=store, audit=env.audit)
-    env.runner.prune_backups = spy
+    env.runner.make_prune = lambda: spy
     schedule = _backup_schedule(env)
     await _tick_at(env, _NOW)  # arms the retry 30 minutes on
     store._missing = False
@@ -5125,7 +5128,7 @@ async def test_failed_backup_run_does_not_prune() -> None:
         backup_store=FakeBackupArchiveStore(),
         audit=env.audit,
     )
-    env.runner.prune_backups = spy
+    env.runner.make_prune = lambda: spy
     schedule = _schedule(
         server,
         action=ScheduleAction.BACKUP,
@@ -5683,14 +5686,20 @@ class _FailsOnceThenHangs(_HangingArchiveStore):
 
 @dataclass(frozen=True)
 class _HangingPrune(PruneScheduledBackups):
-    """Waits for ``release`` once called, as a prune whose store stalls."""
+    """Waits for ``release`` once called for server ``held``, as a prune whose store
+    stalls. Prunes any other server as usual."""
 
+    held: ServerId | None = None
     entered: asyncio.Event = field(default_factory=asyncio.Event)
     release: asyncio.Event = field(default_factory=asyncio.Event)
 
     async def __call__(
         self, *, community_id: CommunityId, server_id: ServerId
     ) -> list[Backup]:
+        if server_id != self.held:
+            return await super().__call__(
+                community_id=community_id, server_id=server_id
+            )
         self.entered.set()
         await self.release.wait()
         return []
@@ -5710,15 +5719,20 @@ async def test_other_servers_schedules_start_on_time_while_one_servers_run_is_he
         backup_store=store,
         control_plane=FakeControlPlane(place_to=_WORKER),
     )
+    a = _stopped_server()
+    b1 = _running_server()
+    b2 = _stopped_server()
     # Where A's run is held: in its archive write, in the archive write of the retry
     # of an occurrence that failed, or in the retention prune after its backup.
     hold: _HangingArchiveStore | _HangingPrune = hanging
     if held == "prune":
-        hold = _HangingPrune(uow=env.uow, backup_store=store, audit=env.audit)
-        env.runner.prune_backups = hold
-    a = _stopped_server()
-    b1 = _running_server()
-    b2 = _stopped_server()
+        hold = _HangingPrune(
+            uow=FakeUnitOfWork(servers=env.uow.servers, backups=env.uow.backups),
+            backup_store=store,
+            audit=env.audit,
+            held=a.id,
+        )
+        env.runner.make_prune = lambda: hold
     backup = _schedule(
         a,
         action=ScheduleAction.BACKUP,
@@ -5729,15 +5743,28 @@ async def test_other_servers_schedules_start_on_time_while_one_servers_run_is_he
     # When A's run begins to be held: its occurrence now, or the retry of an
     # occurrence that failed now.
     held_at = _NOW + env.runner.backup_retry_delay if held == "retry" else _NOW
+    # Beside a held prune, other servers' backups that come due once it is held, and
+    # fill the rest of the cap, succeed: their prunes do not wait for A's.
+    then = held_at + dt.timedelta(seconds=30)
+    others = [_stopped_server() for _ in range(3 if held == "prune" else 0)]
+    other_backups = [
+        _schedule(
+            server,
+            action=ScheduleAction.BACKUP,
+            only_when_running=False,
+            next_run_at=then,
+        )
+        for server in others
+    ]
     due = held_at + dt.timedelta(minutes=1)
     command = _schedule(
         b1, action=ScheduleAction.COMMAND, command="say hi", next_run_at=due
     )
     restart = _schedule(b1, action=ScheduleAction.RESTART, next_run_at=due)
     start = _schedule(b2, action=ScheduleAction.START, next_run_at=due)
-    for server in (a, b1, b2):
+    for server in (a, b1, b2, *others):
         env.uow.servers.seed(server)
-    for schedule in (backup, command, restart, start):
+    for schedule in (backup, command, restart, start, *other_backups):
         env.uow.schedules.seed(schedule)
     loop, stopping = _start_loop(env)
     if held == "retry":
@@ -5746,6 +5773,8 @@ async def test_other_servers_schedules_start_on_time_while_one_servers_run_is_he
         clock.set(held_at)
     await asyncio.wait_for(hold.entered.wait(), 5)
     held_rows = _runs(env, backup)
+    clock.set(then)
+    await _until(lambda: all(_runs(env, s) for s in other_backups))
 
     # A's run is held. B's schedules come due a minute into it, and several minutes
     # of it are still to come.
@@ -5922,6 +5951,74 @@ async def test_what_comes_due_after_its_servers_run_ended_can_be_stale(
     assert _rows(env, restart) == [(ScheduleRunOutcome.SKIPPED, "occurrence too stale")]
 
 
+@pytest.mark.parametrize(
+    ("action", "due_in", "outage", "back"),
+    [
+        (ScheduleAction.RESTART, 25, "poll", dt.timedelta(hours=3)),
+        (ScheduleAction.RESTART, 25, "poll", dt.timedelta(minutes=12)),
+        (ScheduleAction.START, 10, "database", dt.timedelta(hours=3)),
+    ],
+)
+async def test_an_outage_after_its_servers_run_can_make_a_wait_stale(
+    action: ScheduleAction, due_in: int, outage: str, back: dt.timedelta
+) -> None:
+    uow = OutageUnitOfWork()
+    store = _HangingArchiveStore("write")
+    env = _env(
+        backup_store=store,
+        uow=uow,
+        control_plane=FakeControlPlane(place_to=_WORKER),
+    )
+    # A restart of a running server, or a start of one at rest.
+    server = (
+        _running_server() if action is ScheduleAction.RESTART else _stopped_server()
+    )
+    backup = _schedule(
+        server,
+        action=ScheduleAction.BACKUP,
+        only_when_running=False,
+        next_run_at=_NOW - dt.timedelta(seconds=10),
+    )
+    waiting = _schedule(
+        server, action=action, next_run_at=_NOW + dt.timedelta(seconds=due_in)
+    )
+    env.uow.servers.seed(server)
+    for schedule in (backup, waiting):
+        env.uow.schedules.seed(schedule)
+    poll = _Fails(env.uow.schedules, "list_due")
+    error = DatabaseOutageError if outage == "database" else RuntimeError
+
+    # Each is the loop's own tick, which does not wait for the runs it starts.
+    await RunScheduleTick.tick(env.runner)
+    await asyncio.wait_for(store.entered.wait(), 5)
+    # The occurrence comes due during the backup. The whole database goes down before
+    # the next tick; or only the poll fails, from just after it.
+    env.clock.set(_NOW + _TICK)
+    if outage == "database":
+        uow.down = True
+        with pytest.raises(error):
+            await RunScheduleTick.tick(env.runner)
+    else:
+        await RunScheduleTick.tick(env.runner)
+        poll.down = True
+    # The backup ends half a minute in, and the polls fail until ``back``.
+    env.clock.set(_NOW + dt.timedelta(seconds=30))
+    store.release.set()
+    await env.runner.wait_for_runs()
+    at = _NOW + 2 * _TICK
+    while at < _NOW + back:
+        env.clock.set(at)
+        with pytest.raises(error):
+            await RunScheduleTick.tick(env.runner)
+        at += _TICK
+    uow.down = poll.down = False
+    env.clock.set(_NOW + back)
+    await RunScheduleTick.tick(env.runner)
+    await env.runner.wait_for_runs()
+
+    assert _rows(env, waiting) == [(ScheduleRunOutcome.SKIPPED, "occurrence too stale")]
+
+
 async def test_long_runs_stay_capped_across_ticks_and_a_command_does_not_wait() -> None:
     from mc_server_dashboard_api.servers.application.schedule_runner import (
         _MAX_CONCURRENT_RUNS,
@@ -5969,3 +6066,128 @@ async def test_long_runs_stay_capped_across_ticks_and_a_command_does_not_wait() 
     assert _runs(env, one_more) == [ScheduleRunOutcome.SUCCESS]
     async with asyncio.timeout(5):
         await drain_schedule_loop(loop, stopping, drain_seconds=_LONG_DRAIN)
+
+
+@pytest.mark.parametrize("held", ["its own", "another server's"])
+async def test_a_tick_recording_an_owed_backup_runs_others_beside_a_held_prune(
+    held: str,
+) -> None:
+    clock = FakeClock(_NOW)
+    store = FakeBackupArchiveStore()
+    env = _env(
+        clock=clock,
+        backup_store=store,
+        control_plane=FakeControlPlane(place_to=_WORKER),
+    )
+    a = _stopped_server()
+    z = _stopped_server()
+    b1 = _running_server()
+    b2 = _stopped_server()
+    # The prune held: A's, whose backup's record is owed, or Z's, whose backup ran
+    # beside A's.
+    hold = _HangingPrune(
+        uow=FakeUnitOfWork(servers=env.uow.servers, backups=env.uow.backups),
+        backup_store=store,
+        audit=env.audit,
+        held=a.id if held == "its own" else z.id,
+    )
+    env.runner.make_prune = lambda: hold
+    owed, beside = (
+        _schedule(
+            server,
+            action=ScheduleAction.BACKUP,
+            cadence=_HOURLY,
+            only_when_running=False,
+            next_run_at=_NOW - dt.timedelta(seconds=10),
+        )
+        for server in (a, z)
+    )
+    due = _NOW + dt.timedelta(minutes=1)
+    restart = _schedule(b1, action=ScheduleAction.RESTART, next_run_at=due)
+    start = _schedule(b2, action=ScheduleAction.START, next_run_at=due)
+    for server in (a, z, b1, b2):
+        env.uow.servers.seed(server)
+    for schedule in (owed, beside, restart, start):
+        env.uow.schedules.seed(schedule)
+    outage = _RecordsFail(env, of=owed)
+    loop, stopping = _start_loop(env)
+    await _until(lambda: owed.id in env.runner._owed and bool(_runs(env, beside)))
+    if held == "another server's":
+        await asyncio.wait_for(hold.entered.wait(), 5)
+
+    # A's backup ran and its record is owed. The database is back as B's schedules
+    # come due: a tick records A's backup, and its prune follows.
+    outage.down = False
+    clock.set(due)
+    await _until(lambda: all(_runs(env, s) for s in (restart, start)))
+
+    assert {s.action: _started_at(env, s) for s in (restart, start)} == {
+        ScheduleAction.RESTART: [due],
+        ScheduleAction.START: [due],
+    }
+    assert _runs(env, owed) == [ScheduleRunOutcome.SUCCESS]
+    assert hold.entered.is_set()
+    hold.release.set()
+    async with asyncio.timeout(5):
+        await drain_schedule_loop(loop, stopping, drain_seconds=_LONG_DRAIN)
+
+
+class _HeldDelete(FakeBackupRepository):
+    """Holds the row delete of backup ``held`` until ``release``: a prune stalled with
+    its unit of work's block open."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.held: BackupId | None = None
+        self.entered = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def delete(self, backup_id: BackupId) -> None:
+        if backup_id == self.held:
+            self.entered.set()
+            await self.release.wait()
+        await super().delete(backup_id)
+
+
+async def test_two_prunes_that_overlap_do_not_share_a_session() -> None:
+    backups = _HeldDelete()
+    store = FakeBackupArchiveStore()
+    env = _env(backup_store=store, uow=FakeUnitOfWork(backups=backups))
+    # A block entered while another of the same unit of work is open fails, as a
+    # second prune on the session of a first would.
+    env.runner.make_prune = lambda: PruneScheduledBackups(
+        uow=SessionTrackingUnitOfWork(servers=env.uow.servers, backups=backups),
+        backup_store=store,
+        audit=env.audit,
+    )
+    a = _stopped_server()
+    b = _stopped_server()
+    old: dict[ServerId, Backup] = {}
+    for server in (a, b):
+        server.backup_retention = {"keep_last": 1}
+        env.uow.servers.seed(server)
+        old[server.id] = _scheduled_backup(env, server, _NOW - dt.timedelta(days=1))
+    backups.held = old[a.id].id
+    # A's backup is due now and B's a tick later, so B's prune runs while A's is held.
+    for server, at in ((a, _NOW - dt.timedelta(seconds=10)), (b, _NOW + _TICK)):
+        env.uow.schedules.seed(
+            _schedule(
+                server,
+                action=ScheduleAction.BACKUP,
+                only_when_running=False,
+                next_run_at=at,
+            )
+        )
+
+    # Each is the loop's own tick, which does not wait for the runs it starts.
+    await RunScheduleTick.tick(env.runner)
+    await asyncio.wait_for(backups.entered.wait(), 5)
+    env.clock.set(_NOW + _TICK)
+    await RunScheduleTick.tick(env.runner)
+    await _until(lambda: old[b.id].id not in backups.by_id)
+
+    assert old[b.id].id not in backups.by_id
+    assert old[a.id].id in backups.by_id
+    backups.release.set()
+    await env.runner.wait_for_runs()
+    assert old[a.id].id not in backups.by_id

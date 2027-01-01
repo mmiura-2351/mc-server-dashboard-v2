@@ -726,10 +726,7 @@ export function ServerPluginsTab({
           serverAtRest={serverAtRest}
           noun={noun}
           plugins={plugins}
-          onDone={() => {
-            setBrowseOpen(false);
-            refresh();
-          }}
+          onInstalled={refresh}
           onUpdate={(plugin, versionId) =>
             updateMutation.mutate({ plugin, versionId })
           }
@@ -746,10 +743,7 @@ export function ServerPluginsTab({
           serverAtRest={serverAtRest}
           noun={noun}
           nameOf={(modId) => nameOfPlugin(plugins, modId)}
-          onApplied={() => {
-            setResolveOpen(false);
-            refresh();
-          }}
+          onApplied={refresh}
           onClose={() => setResolveOpen(false)}
           // An apply that stopped partway keeps the deps it installed: refetch
           // so they show.
@@ -1214,6 +1208,7 @@ function PluginResolveModal({
   serverAtRest: boolean;
   noun: ContentNoun;
   nameOf: (modId: string) => string;
+  /** The apply succeeded, whether or not this dialog is still open. */
   onApplied: () => void;
   onClose: () => void;
   onError: (error: unknown) => void;
@@ -1545,7 +1540,11 @@ function PluginResolveModal({
                 type="button"
                 className="btn primary"
                 disabled={busy || !serverAtRest || imports.length === 0}
-                onClick={() => applyMutation.mutate()}
+                // The callbacks of a `mutate` call do not run once this dialog
+                // has closed, so an answer leaves the one opened since alone.
+                onClick={() =>
+                  applyMutation.mutate(undefined, { onSuccess: onClose })
+                }
               >
                 {t("plugins.resolve.apply")}
               </button>
@@ -1563,7 +1562,7 @@ function ModrinthBrowser({
   serverAtRest,
   noun,
   plugins,
-  onDone,
+  onInstalled,
   onUpdate,
   updating,
   onClose,
@@ -1574,7 +1573,8 @@ function ModrinthBrowser({
   serverAtRest: boolean;
   noun: ContentNoun;
   plugins: PluginResponse[];
-  onDone: () => void;
+  /** An install succeeded, whether or not this browser is still open. */
+  onInstalled: () => void;
   onUpdate: (plugin: PluginResponse, versionId: string) => void;
   updating: boolean;
   onClose: () => void;
@@ -1607,7 +1607,7 @@ function ModrinthBrowser({
         noun={noun}
         plugins={plugins}
         onBack={() => setSelectedProject(null)}
-        onDone={onDone}
+        onInstalled={onInstalled}
         onUpdate={onUpdate}
         updating={updating}
         onClose={onClose}
@@ -1728,7 +1728,7 @@ function ProjectDetailModal({
   noun,
   plugins,
   onBack,
-  onDone,
+  onInstalled,
   onUpdate,
   updating,
   onClose,
@@ -1741,7 +1741,7 @@ function ProjectDetailModal({
   noun: ContentNoun;
   plugins: PluginResponse[];
   onBack: () => void;
-  onDone: () => void;
+  onInstalled: () => void;
   onUpdate: (plugin: PluginResponse, versionId: string) => void;
   updating: boolean;
   onClose: () => void;
@@ -1782,7 +1782,7 @@ function ProjectDetailModal({
       ),
     onSuccess: () => {
       showToast(applyNoun(t("plugins.catalogInstalled"), noun), "success");
-      onDone();
+      onInstalled();
     },
     onError: (error) => {
       if (onForbidden(error)) return;
@@ -1854,11 +1854,15 @@ function ProjectDetailModal({
                         }
                         // The catalog install refuses a second version of an
                         // installed project, so the row's update moves it to
-                        // this one.
+                        // this one. The callbacks of a `mutate` call do not run
+                        // once this view has closed, by Back too, so an answer
+                        // leaves the view opened since alone.
                         onClick={() =>
                           installedPlugin !== undefined
                             ? onUpdate(installedPlugin, version.version_id)
-                            : installMutation.mutate(version.version_id)
+                            : installMutation.mutate(version.version_id, {
+                                onSuccess: onClose,
+                              })
                         }
                       >
                         {installMutation.isPending

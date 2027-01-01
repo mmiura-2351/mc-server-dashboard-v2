@@ -64,11 +64,12 @@ Missed runs: a non-``backup`` occurrence executes only while it is at most
 :data:`LATE_RUN_GRACE` past its due instant at the tick that starts its run. A staler
 one is recorded as SKIPPED and advances: a stop that was due hours ago must not stop
 tonight's players. An occurrence that came due after the previous tick began is never
-stale: no outage delayed it. Nor is one that came due while an earlier run of its own
-server was in flight, however late that run ends; nor one that waited for a slot of the
-cap below. One that came due after that run ended is judged as any other. A ``backup``
-has no cut-off: however late, it fires once, and advancing past the present coalesces
-every missed occurrence into that one catch-up.
+stale: no outage delayed it. Nor is one that waited for a slot of the cap below. One
+that came due while an earlier run of its own server was in flight is judged as if it
+came due when that run ended, so the wait for that run never makes it stale, but a delay
+after it can. One that came due after that run ended is judged as any other. A
+``backup`` has no cut-off: however late, it fires once, and advancing past the present
+coalesces every missed occurrence into that one catch-up.
 
 Concurrency: a tick does not wait for the runs it starts. It hands each server's due
 schedules, then its due backup retries, to a task of that server's own, and returns. A
@@ -76,14 +77,19 @@ server whose task is still running is passed over: its schedules stay due, and t
 first tick after the task ends polls them again. So the runs of one server stay serial,
 and a run that takes minutes holds only its own server's later schedules. At most
 :data:`_MAX_CONCURRENT_RUNS` starts, stops, restarts and backups, a backup retry
-included, run at once across all servers and ticks; a ``command`` takes no slot. Each
-run gets its own :class:`ExecuteScheduleAction` from ``make_execute``, so tasks never
-share a unit of work's session. Within one task, a ``command`` or ``backup`` runs before
-a ``start``, ``stop`` or ``restart``, whichever came due first; each rank keeps the
-poll's ``(next_run_at, id)`` order. Those three return with the server starting or
-stopped, where a command or backup may be skipped. The order holds only within one poll:
-a backup that comes due in a later tick, while the server is still starting, is skipped
-``server transitional``.
+included, run at once across all servers and ticks; a ``command`` takes no slot. A
+successful backup's retention prune runs in its slot, after its record. Each run gets
+its own :class:`ExecuteScheduleAction` from ``make_execute``, and each prune its own
+:class:`PruneScheduledBackups` from ``make_prune``, so tasks never share a unit of
+work's session, and a prune that stalls holds only its own server and slot. The prunes
+of one server run in its task, one at a time. A prune that a policy write starts runs
+outside the runner: the per-server lifecycle lock, which each prune holds while it
+reads, selects and deletes, keeps it apart from the runner's. Within one task, a
+``command`` or ``backup`` runs before a ``start``, ``stop`` or ``restart``, whichever
+came due first; each rank keeps the poll's ``(next_run_at, id)`` order. Those three
+return with the server starting or stopped, where a command or backup may be skipped.
+The order holds only within one poll: a backup that comes due in a later tick, while the
+server is still starting, is skipped ``server transitional``.
 
 Backup retry: a failed ``backup`` occurrence arms one in-memory retry
 :data:`_BACKUP_RETRY_DELAY` later, unless it failed with :class:`BackupCorruptError` or
@@ -102,8 +108,10 @@ with its outcome and times: each later tick records it again before its poll, an
 schedule runs neither the occurrence nor a backup retry while it is owed. The record
 that commits advances the schedule as if it had committed when the run finished. So an
 occurrence that came due meanwhile is polled in the same tick, under the missed-run rule
-above. A skip the runner decides itself, stale or past a deferral's bound, attempted
-nothing, so its record is not owed: the next tick evaluates it again.
+above. The tick does not prune after a backup it records: the server's next task does,
+before its runs, so a prune that stalls does not hold the tick. A skip the runner
+decides itself, stale or past a deferral's bound, attempted nothing, so its record is
+not owed: the next tick evaluates it again.
 
 A restart or crash loses the owed record. An owed occurrence then runs once more, a
 non-``backup`` one only within :data:`LATE_RUN_GRACE`. A replayed ``backup`` is
@@ -646,7 +654,8 @@ class RunScheduleTick:
     """One pass of the scheduler loop.
 
     One instance serves the whole lifespan loop, as it holds state across ticks: the
-    pending backup retries, the deferrals, the owed records and the notified schedules.
+    pending backup retries, the deferrals, the owed records and prunes, and the notified
+    schedules.
     All of it is in memory, so a restart loses it.
     """
 
@@ -669,9 +678,10 @@ class RunScheduleTick:
     # How late a due player warning may still broadcast; the wiring derives it from the
     # loop's tick via effective_warning_grace.
     warning_grace: dt.timedelta = WARNING_GRACE_FLOOR
-    # Retention prune after any successful backup, a regular occurrence or the one-shot
-    # retry. Optional so callers without retention wiring are unaffected.
-    prune_backups: PruneScheduledBackups | None = None
+    # Builds the retention prune after any successful backup, a regular occurrence or
+    # the one-shot retry: one per prune, so prunes never share a unit of work's
+    # session. Optional so callers without retention wiring are unaffected.
+    make_prune: Callable[[], PruneScheduledBackups] | None = None
     # Per-schedule pending backup retry: its armed instant, and the run id of its skip
     # past a deferral's bound once that skip is decided, until a deferral starts over,
     # else None.
@@ -716,10 +726,12 @@ class RunScheduleTick:
     # Serializes every use of ``uow``, by the tick and by the server tasks, as a unit of
     # work holds one session at a time.
     _bookkeeping_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
-    # Serializes the retention prunes, as ``prune_backups`` holds one unit of work of
-    # its own. Apart from the bookkeeping lock: a prune that stalls holds up the next
-    # prune, and so the server that one is for, but no other server's runs.
-    _prune_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
+    # Per server, the retention prune that a backup's record made by the tick owes: the
+    # schedule that ran it and the server's community. The server's next task runs it
+    # first, so the tick never waits for a prune.
+    _owed_prunes: dict[ServerId, tuple[Schedule, CommunityId]] = field(
+        default_factory=dict, repr=False
+    )
     # Per server, the task running what a tick found due for it, and when that tick
     # began. A tick starts none for a server that has one: its schedules stay due, and
     # a later tick polls them again.
@@ -727,7 +739,8 @@ class RunScheduleTick:
         default_factory=dict, repr=False
     )
     # Per server, its last task that ended: when the tick that started it began, and
-    # when it ended. What came due in between waited for it, so is not stale.
+    # when it ended. What came due in between waited for it, so is judged as if it came
+    # due when the task ended.
     _last_lane: dict[ServerId, tuple[dt.datetime, dt.datetime]] = field(
         default_factory=dict, repr=False
     )
@@ -806,13 +819,14 @@ class RunScheduleTick:
         for group in by_server.values():
             group.sort(key=lambda schedule: schedule.action in lifecycle)
 
-        for server_id in [*by_server, *(s for s in retries if s not in by_server)]:
+        for server_id in dict.fromkeys([*by_server, *retries, *self._owed_prunes]):
             if server_id in self._lanes:
-                # Its earlier runs are still in flight. What is due stays due, for the
-                # first tick after they end.
+                # Its earlier runs are still in flight. What is due stays due, and a
+                # prune stays owed, for the first tick after they end.
                 continue
             lane = asyncio.create_task(
                 self._run_lane(
+                    self._owed_prunes.pop(server_id, None),
                     by_server[server_id],
                     retries[server_id],
                     now,
@@ -839,18 +853,23 @@ class RunScheduleTick:
 
     async def _run_lane(
         self,
+        owed_prune: tuple[Schedule, CommunityId] | None,
         schedules: list[Schedule],
         retries: list[ScheduleId],
         now: dt.datetime,
         prev_tick_at: dt.datetime | None,
         waited: tuple[dt.datetime, dt.datetime] | None,
     ) -> None:
-        """Run one server's due schedules, then its due backup retries, in order.
+        """Run one server's owed prune, then its due schedules, then its due backup
+        retries, in order.
 
-        A start, stop, restart, backup or retry waits for a slot of the cap on long
-        runs; a command does not.
+        A prune, start, stop, restart, backup or retry waits for a slot of the cap on
+        long runs; a command does not.
         """
 
+        if owed_prune is not None:
+            async with self._long_runs:
+                await self._prune(*owed_prune)
         for schedule in schedules:
             try:
                 if schedule.action is ScheduleAction.COMMAND:
@@ -1023,11 +1042,12 @@ class RunScheduleTick:
         if all(run.id != skip_id for run in runs):
             self._backup_retry[schedule_id] = retry
 
-    async def _settle(self, ran: _Ran) -> bool:
+    async def _settle(self, ran: _Ran, *, owe_prune: bool = False) -> bool:
         """Record and advance an occurrence that ran, then arm its retry and prune.
 
-        A backup retry is only recorded and pruned after. Returns :meth:`_record`'s
-        answer. A record that raises propagates, with nothing else done.
+        A backup retry is only recorded and pruned after. With ``owe_prune``, the prune
+        is left to the server's next task. Returns :meth:`_record`'s answer. A record
+        that raises propagates, with nothing else done.
         """
 
         schedule = ran.schedule
@@ -1043,7 +1063,12 @@ class RunScheduleTick:
             )
         if recorded and not ran.retry and schedule.action is ScheduleAction.BACKUP:
             self._reschedule_retry(schedule.id, ran.result, ran.finished_at)
-        await self._prune_after_backup(schedule, ran.result)
+        community_id = self._prune_due(schedule, ran.result)
+        if community_id is not None:
+            if owe_prune:
+                self._owed_prunes[schedule.server_id] = (schedule, community_id)
+            else:
+                await self._prune(schedule, community_id)
         return recorded
 
     def _owe(self, ran: _Ran) -> None:
@@ -1070,12 +1095,13 @@ class RunScheduleTick:
         owed, logged at WARNING at most once per :data:`_OWED_WARNING_INTERVAL` since
         ``warned_at``, and at DEBUG on the ticks between: a record that keeps failing
         while the poll works holds the schedule until a restart, so it must stay
-        visible.
+        visible. The prune a recorded backup owes is left to its server's next task:
+        the tick does not wait for it.
         """
 
         schedule = ran.schedule
         try:
-            recorded = await self._settle(ran)
+            recorded = await self._settle(ran, owe_prune=True)
         except Exception:  # noqa: BLE001 - owed until a later tick records it
             now = self.clock.now()
             if now - warned_at < _OWED_WARNING_INTERVAL:
@@ -1277,33 +1303,39 @@ class RunScheduleTick:
         self._retry_unclaimed.pop(schedule_id, None)
         self._deferred.pop(schedule_id, None)
 
-    async def _prune_after_backup(
+    def _prune_due(
         self, schedule: Schedule, result: ActionResult
-    ) -> None:
-        """Prune per the retention policy after a successful backup run.
+    ) -> CommunityId | None:
+        """The community of the server to prune after ``result``, or ``None`` when no
+        prune follows: only a successful backup run prunes."""
+
+        if (
+            self.make_prune is None
+            or schedule.action is not ScheduleAction.BACKUP
+            or result.outcome is not ScheduleRunOutcome.SUCCESS
+        ):
+            return None
+        return result.community_id
+
+    async def _prune(self, schedule: Schedule, community_id: CommunityId) -> None:
+        """Prune per the retention policy after a successful backup run of
+        ``schedule``, with a prune of its own from ``make_prune``.
 
         A prune error is logged and swallowed, so it cannot turn the successful backup
         run into a failure, and nothing is notified. What was pruned is logged and
         audited inside :class:`PruneScheduledBackups`.
         """
 
-        if (
-            self.prune_backups is None
-            or schedule.action is not ScheduleAction.BACKUP
-            or result.outcome is not ScheduleRunOutcome.SUCCESS
-            or result.community_id is None
-        ):
-            return
-        async with self._prune_lock:
-            try:
-                await self.prune_backups(
-                    community_id=result.community_id, server_id=schedule.server_id
-                )
-            except Exception:  # noqa: BLE001 - prune must not fail the backup run
-                _LOG.exception(
-                    "retention prune after schedule %s failed; continuing",
-                    schedule.id.value,
-                )
+        assert self.make_prune is not None  # _prune_due guarantees it
+        try:
+            await self.make_prune()(
+                community_id=community_id, server_id=schedule.server_id
+            )
+        except Exception:  # noqa: BLE001 - prune must not fail the backup run
+            _LOG.exception(
+                "retention prune after schedule %s failed; continuing",
+                schedule.id.value,
+            )
 
     async def send_warnings(self) -> None:
         """Broadcast due player warnings for still-upcoming stop/restart runs.
@@ -1571,17 +1603,19 @@ class RunScheduleTick:
         """Whether the due occurrence is too old to still execute (non-backup).
 
         An occurrence that came due after ``prev_tick_at`` had no earlier tick to run
-        in: no outage delayed it, so it is never stale. Nor is one that came due within
-        ``waited``, while its server's last task was in flight: it waited for that task.
+        in: no outage delayed it, so it is never stale. One that came due within
+        ``waited``, while its server's last task was in flight, waited for that task:
+        it is judged as if it came due when that task ended.
         """
 
-        if schedule.next_run_at is None:
+        due = schedule.next_run_at
+        if due is None:
             return False
-        if now - schedule.next_run_at <= LATE_RUN_GRACE:
+        if waited is not None and waited[0] < due <= waited[1]:
+            due = waited[1]
+        if now - due <= LATE_RUN_GRACE:
             return False
-        if waited is not None and waited[0] < schedule.next_run_at <= waited[1]:
-            return False
-        if prev_tick_at is not None and schedule.next_run_at > prev_tick_at:
+        if prev_tick_at is not None and due > prev_tick_at:
             return False
         return True
 
