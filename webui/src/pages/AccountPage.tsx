@@ -16,7 +16,7 @@ import { PageTitle } from "../components/PageTitle.tsx";
 import { PasswordInput } from "../components/PasswordInput.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { type TranslationKey, t } from "../i18n/index.ts";
-import { classifyQueryResult } from "../queryState.ts";
+import { classifyQueryResult, type QueryResultState } from "../queryState.ts";
 
 type UserResponse = components["schemas"]["UserResponse"];
 type CommunityResponse = components["schemas"]["CommunityResponse"];
@@ -119,10 +119,7 @@ export function AccountPage() {
   return (
     <Loaded
       user={userState.data}
-      communities={
-        communitiesState.kind === "data" ? communitiesState.data : []
-      }
-      communitiesError={communitiesState.kind === "error"}
+      communities={communitiesState}
       showToast={showToast}
     />
   );
@@ -130,17 +127,11 @@ export function AccountPage() {
 
 interface LoadedProps {
   user: UserResponse;
-  communities: CommunityResponse[];
-  communitiesError: boolean;
+  communities: QueryResultState<CommunityResponse[]>;
   showToast: (message: string, variant: "success" | "error") => void;
 }
 
-function Loaded({
-  user,
-  communities,
-  communitiesError,
-  showToast,
-}: LoadedProps) {
+function Loaded({ user, communities, showToast }: LoadedProps) {
   const { logout } = useSession();
   const queryClient = useQueryClient();
   // The page goes when the session ends, so this is never taken back.
@@ -177,10 +168,7 @@ function Loaded({
         }}
       />
       <PasswordSection username={user.username} showToast={showToast} />
-      <MembershipsSection
-        communities={communities}
-        isError={communitiesError}
-      />
+      <MembershipsSection communities={communities} />
       <DangerZone user={user} showToast={showToast} onDeleted={logout} />
     </div>
   );
@@ -449,17 +437,17 @@ function PasswordSection({
 
 function MembershipsSection({
   communities,
-  isError,
 }: {
-  communities: CommunityResponse[];
-  isError: boolean;
+  communities: QueryResultState<CommunityResponse[]>;
 }) {
   return (
     <div className="card">
       <h2>{t("account.memberships.heading")}</h2>
-      {isError ? (
+      {communities.kind === "pending" ? (
+        <p className="sub">{t("account.loading")}</p>
+      ) : communities.kind === "error" ? (
         <p className="field-error">{t("account.memberships.loadError")}</p>
-      ) : communities.length === 0 ? (
+      ) : communities.data.length === 0 ? (
         <p className="sub">{t("account.memberships.none")}</p>
       ) : (
         <table className="data">
@@ -469,7 +457,7 @@ function MembershipsSection({
             </tr>
           </thead>
           <tbody>
-            {communities.map((community) => (
+            {communities.data.map((community) => (
               <tr key={community.id}>
                 <td>{community.name}</td>
               </tr>
