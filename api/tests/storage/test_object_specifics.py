@@ -170,6 +170,8 @@ async def test_pointer_object_names_the_live_snapshot_prefix() -> None:
         pytest.param(b"not json", id="not-json"),
         # ``json.loads`` raises RecursionError here.
         pytest.param(b"[" * 200000 + b"]" * 200000, id="nested-past-the-parser"),
+        pytest.param(b"[]", id="not-an-object"),
+        pytest.param(b'{"snapshot": null}', id="snapshot-not-a-string"),
     ],
 )
 async def test_a_pointer_that_does_not_parse_raises_value_error(body: bytes) -> None:
