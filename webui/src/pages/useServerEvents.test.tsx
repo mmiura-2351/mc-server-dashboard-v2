@@ -37,6 +37,13 @@ function Probe() {
   return null;
 }
 
+// The store publishes what was appended on the next animation frame.
+function nextFrame() {
+  act(() => {
+    vi.advanceTimersToNextFrame();
+  });
+}
+
 function setup() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -86,6 +93,7 @@ describe("useServerEvents", () => {
         frame("log", { line: "b", stream: "stderr" }),
       );
     });
+    nextFrame();
     expect(logs).toEqual([
       {
         id: expect.any(Number),
@@ -112,6 +120,7 @@ describe("useServerEvents", () => {
         frame("log", { line: "§aGreen §cRed", stream: "stdout" }),
       );
     });
+    nextFrame();
     expect(logs).toEqual([
       {
         id: expect.any(Number),
@@ -128,6 +137,7 @@ describe("useServerEvents", () => {
     act(() => {
       MockWebSocket.last().message(frame("gap", {}));
     });
+    nextFrame();
     expect(logs).toEqual([{ id: expect.any(Number), kind: "gap" }]);
   });
 
@@ -136,6 +146,7 @@ describe("useServerEvents", () => {
     act(() => {
       MockWebSocket.last().open();
     });
+    nextFrame();
     expect(logs).toEqual([]);
   });
 
@@ -152,6 +163,7 @@ describe("useServerEvents", () => {
       vi.advanceTimersByTime(30000);
       MockWebSocket.last().open();
     });
+    nextFrame();
     expect(logs).toEqual([]);
   });
 
@@ -173,6 +185,7 @@ describe("useServerEvents", () => {
         frame("log", { line: "after", stream: "stdout" }),
       );
     });
+    nextFrame();
     expect(logs).toEqual([
       {
         id: expect.any(Number),
@@ -210,6 +223,7 @@ describe("useServerEvents", () => {
       vi.advanceTimersByTime(30000);
       MockWebSocket.last().open();
     });
+    nextFrame();
     expect(logs).toEqual([{ id: expect.any(Number), kind: "gap" }]);
   });
 
@@ -224,6 +238,7 @@ describe("useServerEvents", () => {
     act(() => {
       MockWebSocket.last().open();
     });
+    nextFrame();
     expect(logs).toEqual([]);
   });
 
@@ -907,6 +922,7 @@ describe("useServerEvents", () => {
       observed_state: "running",
     });
     // The lines logged meanwhile are lost.
+    nextFrame();
     expect(logs).toEqual([{ id: expect.any(Number), kind: "gap" }]);
   });
 
@@ -918,6 +934,7 @@ describe("useServerEvents", () => {
         { kind: "output", line: "done" },
       ]);
     });
+    nextFrame();
     expect(logs).toEqual([
       {
         id: expect.any(Number),
