@@ -14,7 +14,6 @@ import functools
 import logging
 import uuid
 from collections.abc import Callable
-from typing import Any
 
 import httpx2
 import pytest
@@ -116,6 +115,8 @@ _VERSION = {
 }
 _PROJECT = {"id": "proj-1", "slug": "p", "title": "P", "team": "t"}
 
+_Network = Callable[[httpx2.Request], httpx2.Response]
+
 
 class _Member(MembershipVisibility):
     async def is_member(self, *, user_id: UserId, community_id: CommunityId) -> bool:
@@ -135,7 +136,7 @@ def _unreachable(request: httpx2.Request) -> httpx2.Response:
     )
 
 
-def _modrinth(download: Callable[[httpx2.Request], httpx2.Response]) -> Any:
+def _modrinth(download: _Network) -> _Network:
     """Modrinth answers the install's lookups; ``download`` answers the jar."""
 
     def handler(request: httpx2.Request) -> httpx2.Response:
@@ -173,13 +174,13 @@ def _signed_then_refused(request: httpx2.Request) -> httpx2.Response:
     )
 
 
-def _server(server_type: ServerType, mc_version: str) -> Server:
+def _server(server_type: ServerType) -> Server:
     return Server(
         id=ServerId(uuid.uuid4()),
         community_id=ServersCommunityId(uuid.uuid4()),
         name=ServerName("survival"),
         mc_edition="java",
-        mc_version=mc_version,
+        mc_version="1.21.1",
         server_type=server_type,
         config={},
         desired_state=DesiredState.STOPPED,
@@ -198,7 +199,7 @@ def _version_list() -> CompositeCatalog:
     )
 
 
-def _start(app: FastAPI, server: Server, uow: FakeUnitOfWork) -> None:
+def _start(app: FastAPI, uow: FakeUnitOfWork) -> None:
     ensure_jar = EnsureJar(
         catalog=_version_list(), fetcher=HttpxJarFetcher(), pool=FakeJarPool()
     )
@@ -213,7 +214,7 @@ def _start(app: FastAPI, server: Server, uow: FakeUnitOfWork) -> None:
     app.dependency_overrides[get_start_server] = lambda: use_case
 
 
-def _create(app: FastAPI, server: Server, uow: FakeUnitOfWork) -> None:
+def _create(app: FastAPI, uow: FakeUnitOfWork) -> None:
     use_case = CreateServer(
         uow=uow,
         clock=FakeClock(_NOW),
@@ -224,12 +225,12 @@ def _create(app: FastAPI, server: Server, uow: FakeUnitOfWork) -> None:
     app.dependency_overrides[get_create_server] = lambda: use_case
 
 
-def _search(app: FastAPI, server: Server, uow: FakeUnitOfWork) -> None:
+def _search(app: FastAPI, uow: FakeUnitOfWork) -> None:
     use_case = SearchCatalog(uow=uow, catalog=ModrinthCatalog())
     app.dependency_overrides[get_search_catalog] = lambda: use_case
 
 
-def _install(app: FastAPI, server: Server, uow: FakeUnitOfWork) -> None:
+def _install(app: FastAPI, uow: FakeUnitOfWork) -> None:
     use_case = InstallFromCatalog(
         uow=uow,
         catalog=ModrinthCatalog(),
@@ -336,9 +337,9 @@ def test_a_failed_upstream_logs_one_warning_with_its_cause(
     shared_app: FastAPI,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    wire: Callable[[FastAPI, Server, FakeUnitOfWork], None],
+    wire: Callable[[FastAPI, FakeUnitOfWork], None],
     server_type: ServerType,
-    network: Callable[[httpx2.Request], httpx2.Response],
+    network: _Network,
     method: str,
     suffix: str | None,
     body: dict[str, object] | None,
@@ -356,13 +357,13 @@ def test_a_failed_upstream_logs_one_warning_with_its_cause(
         return ["93.184.216.34"]
 
     monkeypatch.setattr(ssrf_guard, "_async_resolve_host", _public)
-    server = _server(server_type, "1.21.1")
+    server = _server(server_type)
     uow = FakeUnitOfWork()
     uow.servers.seed(server)
     shared_app.dependency_overrides[get_current_user] = lambda: make_user()
     shared_app.dependency_overrides[get_membership_visibility] = lambda: _Member()
     shared_app.dependency_overrides[get_permission_checker] = lambda: _Allow()
-    wire(shared_app, server, uow)
+    wire(shared_app, uow)
     path = f"/api/communities/{server.community_id.value}/servers"
     if suffix is not None:
         path += f"/{server.id.value}{suffix}"
