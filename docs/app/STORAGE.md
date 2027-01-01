@@ -249,7 +249,7 @@ Notes:
 ### 2.1 Post-delete retention
 
 Deleting a server cascades its DB rows (the server row, its backup rows) but does
-**not** wipe its Storage. To bound the disk cost while never destroying the latest
+**not** wipe its Storage. To bound the disk cost while keeping the latest stored
 state, `DeleteServer` retains **exactly two** artifacts under the server directory,
 **neither of which has a DB row** (they are operator-level artifacts):
 
@@ -271,12 +271,24 @@ state, `DeleteServer` retains **exactly two** artifacts under the server directo
    and the `current` pointer) is removed and the generation marker is advanced
    (Section 2, generation marker). Packing is
    **fail-closed**: if it fails, the working set is left intact and the delete fails,
-   so a deletion never silently loses the latest state. A server that never published
+   so a deletion never silently loses the latest stored state. A server that never published
    a snapshot has no `final.tar.gz`, but its generation marker is still advanced, so
    a first upload racing the delete is refused at commit like any other (issue
    #3439). The pack deliberately **bypasses the `.mca`
    integrity gate** (the gate applied to `create_backup_from_current`): a corrupt
    server must still be deletable, so torn regions are packed as-is.
+
+**A delete after a failed final save loses the newest changes** (issue #6248).
+A stop released after its final snapshot failed or could not be confirmed
+records `final_snapshot_failure` ([`DATABASE.md`](DATABASE.md) Section 7), and
+the server's newest world may then exist only in the scratch of the Worker that
+held it. The delete does not read that field: it packs the stored world into
+`final.tar.gz`, and after the delete commits, that Worker removes its scratch
+(`ReclaimDeletedServer`, [`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5, or at
+its next registration, Section 4.1). So the changes made since the last
+published snapshot are lost. While the field is set, the server's notice and
+its delete dialog say so ([`../ui/WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Sections
+6.4 and 6.9).
 
 Everything else for the server is removed; after the prune the server directory
 holds only `backups/<newest-id>.tar.gz` (if any), `final.tar.gz` (if published),

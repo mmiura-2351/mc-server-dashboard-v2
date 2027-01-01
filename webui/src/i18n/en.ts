@@ -656,6 +656,9 @@ export const en = {
     "Host {worker} still holds the latest files.",
   "serverDetail.snapshotFailed.body.otherHost":
     "Changes since the last snapshot are lost if the server starts on another host.",
+  // The delete packs the stored world and then has the host remove its copy.
+  "serverDetail.snapshotFailed.body.delete":
+    "Deleting the server also loses the changes since the last snapshot.",
   "serverDetail.snapshotFailed.body.clears":
     "This notice clears once the server runs again or a snapshot of it succeeds.",
   // What becomes of the changes since the last snapshot when the server starts
@@ -848,6 +851,11 @@ export const en = {
   "serverDetail.delete.dialogTitle": "Delete server",
   "serverDetail.delete.dialogBody":
     "This permanently deletes the server. This cannot be undone. Its latest backup and a final archive of its world stay in storage, where only a platform administrator can reach them. Type the server name to confirm.",
+  // Above the body while the server's last stop was released without a
+  // confirmed final save: the archive holds the stored world, and the delete
+  // has the host remove the newer copy it holds.
+  "serverDetail.delete.dialogUnsaved":
+    "The final save could not be confirmed, so deleting the server loses the changes since the last snapshot.",
   "serverDetail.delete.confirm": "Delete server",
   "serverDetail.delete.prompt": "Type the server name to enable deletion",
   // Outcomes (toasts). 409/422 reasons surfaced specifically; otherwise generic.

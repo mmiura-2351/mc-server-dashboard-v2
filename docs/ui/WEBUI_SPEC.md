@@ -1458,9 +1458,10 @@ MC Dashboard`).
   the latest files, and what loses the changes since the last snapshot: a start
   on another Worker, or a start on that same Worker after an edit or restore of
   the files, or while a player-group change made since the server last started
-  is still owed (#4311). The start writes that change to the store first and
-  the Worker then hydrates over the files it holds; the notice does not say
-  why. It also says that a Worker
+  is still owed (#4311), or a delete of the server (#6248,
+  [`STORAGE.md`](../app/STORAGE.md) Section 2.1). The start writes that change
+  to the store first and the Worker then hydrates over the files it holds; the
+  notice does not say why. It also says that a Worker
   that finds those files damaged keeps them instead and does not start the
   server until a platform administrator has recovered the world (#3204). It
   does not hold Start. There
@@ -2017,7 +2018,9 @@ MC Dashboard`).
   (6.4): "stop the server" while it is not at rest, the release reason while a
   Worker is still assigned.
 - Danger zone: delete server (typed confirm; held until the server is at rest
-  with no Worker assigned, 6.4), export ZIP (needs the server at rest, and held with the release
+  with no Worker assigned, 6.4; while `final_snapshot_failure` is set, the
+  dialog says the delete loses the changes since the last snapshot, #6248),
+  export ZIP (needs the server at rest, and held with the release
   reason while a Worker is still assigned, 6.4). The export's description says
   the ZIP holds the server's schedules only for a user who can view them
   (`schedule:read`, #4988).
