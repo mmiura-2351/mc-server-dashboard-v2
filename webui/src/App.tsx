@@ -21,6 +21,7 @@ import { NoCommunityPage } from "./pages/NoCommunityPage.tsx";
 import { NotFoundPage } from "./pages/NotFoundPage.tsx";
 import { RegisterPage } from "./pages/RegisterPage.tsx";
 import { useActiveCommunity } from "./permissions/ActiveCommunityProvider.tsx";
+import { classifyQueryResult } from "./queryState.ts";
 import {
   dashboardPath,
   expiredLoginPath,
@@ -172,14 +173,29 @@ function RequireAnon({ children }: { children: ReactNode }) {
 // The platform-admin area (`/admin/*`) is gated on `is_platform_admin` from the
 // shared current-user query (WEBUI_SPEC.md Section 3), as a layout route
 // wrapping `<Outlet/>`. While the user loads we hold on the session loading
-// state; non-admins (and a failed load) get a clean denied notice rather than a
-// redirect — the server still enforces the truth (FR-AUTHZ-6).
+// state, and a failed load says so with a retry; a non-admin gets a clean denied
+// notice rather than a redirect — the server still enforces the truth
+// (FR-AUTHZ-6).
 function RequireAdmin() {
-  const { data, isPending } = useCurrentUser();
-  if (isPending) {
+  const { data, isError, refetch } = useCurrentUser();
+  const user = classifyQueryResult({ data, isError });
+  if (user.kind === "pending") {
     return <SessionLoading />;
   }
-  if (data?.is_platform_admin !== true) {
+  if (user.kind === "error") {
+    return (
+      <>
+        <PageTitle />
+        <p className="field-error" role="alert">
+          {t("account.loadError")}{" "}
+          <button type="button" className="btn" onClick={() => void refetch()}>
+            {t("shell.communitiesRetry")}
+          </button>
+        </p>
+      </>
+    );
+  }
+  if (!user.data.is_platform_admin) {
     return (
       <div className="page-head" role="alert">
         <PageTitle page={t("admin.denied.title")} />

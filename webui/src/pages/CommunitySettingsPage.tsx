@@ -6,7 +6,8 @@ import { apiPath } from "../api/path.ts";
 import { CommunityPageTitle, PageTitle } from "../components/PageTitle.tsx";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import { useActiveCommunity } from "../permissions/ActiveCommunityProvider.tsx";
-import { type Can, useCan } from "../permissions/useCan.ts";
+import { PermissionsNotLoaded } from "../permissions/PermissionsNotLoaded.tsx";
+import { type Permissions, usePermissions } from "../permissions/useCan.ts";
 import { classifyQueryResult } from "../queryState.ts";
 import { dashboardPath } from "../routes.ts";
 import { CommunityAuditTab } from "./CommunityAuditTab.tsx";
@@ -82,7 +83,7 @@ function Loaded({
   communityId: string;
   pageMounted: RefObject<boolean>;
 }) {
-  const can = useCan();
+  const permissions = usePermissions();
   const { communities, communitiesError } = useActiveCommunity();
   // Active tab lives in the URL hash so Back walks the tab history; #members is
   // the default and keeps a clean URL.
@@ -196,7 +197,7 @@ function Loaded({
           tab={tab}
           communityId={communityId}
           community={community}
-          can={can}
+          permissions={permissions}
           pageMounted={pageMounted}
         />
       </div>
@@ -208,15 +209,36 @@ function TabContent({
   tab,
   communityId,
   community,
-  can,
+  permissions,
   pageMounted,
 }: {
   tab: Tab;
   communityId: string;
   community: { id: string; name: string };
-  can: Can;
+  permissions: Permissions;
   pageMounted: RefObject<boolean>;
 }) {
+  // General shows the community whatever the permission set, and holds its
+  // controls until a loaded set allows them. Every other tab is nothing but what
+  // the set lets the caller read or manage, so it waits for a loaded set.
+  if (tab === "general") {
+    return (
+      <CommunityGeneralTab
+        community={community}
+        permissions={permissions}
+        pageMounted={pageMounted}
+      />
+    );
+  }
+  if (permissions.status !== "loaded") {
+    return (
+      <PermissionsNotLoaded
+        permissions={permissions}
+        loading={t("communitySettings.loading")}
+      />
+    );
+  }
+  const { can } = permissions;
   switch (tab) {
     case "members":
       return can("member:read") ? (
@@ -244,13 +266,5 @@ function TabContent({
       );
     case "audit":
       return <CommunityAuditTab communityId={communityId} can={can} />;
-    case "general":
-      return (
-        <CommunityGeneralTab
-          community={community}
-          can={can}
-          pageMounted={pageMounted}
-        />
-      );
   }
 }

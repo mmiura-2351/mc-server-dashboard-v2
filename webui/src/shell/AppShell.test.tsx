@@ -6,7 +6,7 @@ import { clearAccessToken } from "../auth/tokenStore.ts";
 import { initLanguage, t } from "../i18n/index.ts";
 import { ja } from "../i18n/ja.ts";
 import { useActiveCommunity } from "../permissions/ActiveCommunityProvider.tsx";
-import { useCanCode } from "../permissions/useCan.ts";
+import { usePermissions } from "../permissions/useCan.ts";
 import { LANDING_PATH } from "../routes.ts";
 import { renderApp } from "../test/render.tsx";
 
@@ -399,7 +399,10 @@ describe("AppShell community switcher", () => {
 // Renders a marker once the active community's permission set holds
 // `server:read`, so a test can tell a loaded set from one still loading.
 function ReadProbe() {
-  return useCanCode("server:read") ? <span data-testid="can-read" /> : null;
+  const permissions = usePermissions();
+  return permissions.status === "loaded" && permissions.can("server:read") ? (
+    <span data-testid="can-read" />
+  ) : null;
 }
 
 // The sidebar's Create server link, if any. The empty dashboard's button has
@@ -433,6 +436,46 @@ describe("AppShell Create server link (#5999)", () => {
     await screen.findByTestId("can-read");
     expect(dashboardLink()).toBeInTheDocument();
     expect(createServerNavLink()).not.toBeInTheDocument();
+  });
+
+  it("offers create, with no no-create hint, once a retry of a failed read succeeds", async () => {
+    signedInWith([ALPHA], ["server:read", "server:create"]);
+    const answer = fetchMock.getMockImplementation();
+    let permissionsDown = true;
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      if (permissionsDown && String(input).endsWith("/me/permissions")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ type: "about:blank", title: "Down", status: 503 }),
+            { status: 503, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }
+      return answer?.(input);
+    });
+
+    renderAt("/");
+
+    // The dashboard of Alpha, which has no servers.
+    expect(
+      await screen.findByText(t("permissions.loadError")),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(t("dashboard.emptyHintNoCreate")),
+    ).not.toBeInTheDocument();
+    expect(createServerNavLink()).not.toBeInTheDocument();
+
+    permissionsDown = false;
+    fireEvent.click(
+      screen.getByRole("button", { name: t("shell.communitiesRetry") }),
+    );
+
+    await waitFor(() => expect(createServerNavLink()).toBeInTheDocument());
+    const main = document.querySelector("main") as HTMLElement;
+    expect(
+      within(main).getByRole("link", { name: t("dashboard.createServer") }),
+    ).toHaveAttribute("href", "/communities/alpha/servers/new");
+    expect(screen.getByText(t("dashboard.emptyHint"))).toBeInTheDocument();
   });
 });
 
