@@ -358,8 +358,9 @@ body.col-resizing {
   user-select: none;
 }
 /* With `table-layout: fixed` a narrowed column would otherwise clip its text
- * mid-glyph, so ellipsize the cells whose `title` holds the full value. Cells
- * without one keep wrapping. */
+ * mid-glyph, so ellipsize the cells that carry a `title`, which holds the
+ * cell's whole text, the full id behind it, or both. Cells without one keep
+ * wrapping. */
 .audit table.data td[title],
 .backups table.data td[title],
 .schedules-table table.data td[title],
@@ -1194,8 +1195,11 @@ button.link:focus-visible {
 .pill.settling {
   font-size: 11px;
 }
+/* Each label stays on one line. Tabs that do not fit wrap to another row, so
+   the strip does not widen the page. */
 .tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   border-bottom: 1px solid var(--border-subtle);
   margin-bottom: 16px;
@@ -1208,6 +1212,7 @@ button.link:focus-visible {
   padding: 8px 12px;
   font-size: 13px;
   cursor: pointer;
+  white-space: nowrap;
 }
 .tab.active {
   color: var(--text);
@@ -2577,6 +2582,7 @@ button.file-empty-menu:focus-visible {
 .audit table.data td {
   padding: 6px 8px;
   border-bottom: 1px solid var(--border-subtle);
+  overflow-wrap: break-word;
 }
 .audit-details-toggle {
   padding: 0;
