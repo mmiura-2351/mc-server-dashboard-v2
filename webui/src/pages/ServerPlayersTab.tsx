@@ -377,38 +377,40 @@ function SessionsView({
           {t(hasPrev ? "sessions.noMore" : "sessions.empty")}
         </p>
       ) : (
-        <table className="sessions-table">
-          <thead>
-            <tr>
-              <th>{t("sessions.col.source")}</th>
-              <th>{t("sessions.col.hostname")}</th>
-              <th>{t("sessions.col.playerIp")}</th>
-              <th>{t("sessions.col.username")}</th>
-              <th>{t("sessions.col.start")}</th>
-              <th>{t("sessions.col.end")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {sessions.map((s) => (
-              <tr key={s.id}>
-                <td>{sourceCell(s.source)}</td>
-                <td>{s.hostname ?? t("sessions.valueUnknown")}</td>
-                <td>{s.player_ip ?? t("sessions.valueUnknown")}</td>
-                <td>{s.username ?? t("sessions.valueUnknown")}</td>
-                <td>
-                  {s.started_at !== null
-                    ? formatDateTime(s.started_at)
-                    : t("sessions.valueUnknown")}
-                </td>
-                <td>
-                  {s.ended_at !== null
-                    ? formatDateTime(s.ended_at)
-                    : t("sessions.active")}
-                </td>
+        <div className="sessions-scroll">
+          <table className="sessions-table">
+            <thead>
+              <tr>
+                <th>{t("sessions.col.source")}</th>
+                <th>{t("sessions.col.hostname")}</th>
+                <th>{t("sessions.col.playerIp")}</th>
+                <th>{t("sessions.col.username")}</th>
+                <th>{t("sessions.col.start")}</th>
+                <th>{t("sessions.col.end")}</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {sessions.map((s) => (
+                <tr key={s.id}>
+                  <td>{sourceCell(s.source)}</td>
+                  <td>{s.hostname ?? t("sessions.valueUnknown")}</td>
+                  <td>{s.player_ip ?? t("sessions.valueUnknown")}</td>
+                  <td>{s.username ?? t("sessions.valueUnknown")}</td>
+                  <td>
+                    {s.started_at !== null
+                      ? formatDateTime(s.started_at)
+                      : t("sessions.valueUnknown")}
+                  </td>
+                  <td>
+                    {s.ended_at !== null
+                      ? formatDateTime(s.ended_at)
+                      : t("sessions.active")}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       {/* Outside the states above, so that no page is a dead end. */}
       {(hasPrev || hasNext) && (
