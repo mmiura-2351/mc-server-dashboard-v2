@@ -215,7 +215,9 @@ describe.each(PAGES)("%s", (_name, path, mounted, denial) => {
 
     // A retry that gets a set without the permission shows the denial.
     serve(() => Promise.resolve(jsonResponse({ permissions: [], grants: [] })));
-    fireEvent.click(screen.getByRole("button", { name: t("common.retry") }));
+    fireEvent.click(
+      screen.getByRole("button", { name: t("shell.communitiesRetry") }),
+    );
     expect(await screen.findByText(denial)).toBeInTheDocument();
   });
 });

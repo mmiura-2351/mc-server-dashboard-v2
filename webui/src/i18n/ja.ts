@@ -110,7 +110,6 @@ export const ja: Record<TranslationKey, string> = {
 
   "common.cancel": "キャンセル",
   "common.close": "閉じる",
-  "common.retry": "再試行",
   "common.details": "詳細",
   "common.toastRepeated": "{count} 回発生",
   "common.toastMore": "他 {count} 件",

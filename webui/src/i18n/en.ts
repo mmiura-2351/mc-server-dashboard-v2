@@ -112,7 +112,6 @@ export const en = {
   // UX primitives (WEBUI_SPEC.md Section 7.4)
   "common.cancel": "Cancel",
   "common.close": "Close",
-  "common.retry": "Retry",
   // The disclosure that holds the rest of a notice: closed at first.
   "common.details": "Details",
   "common.toastRepeated": "Raised {count} times",

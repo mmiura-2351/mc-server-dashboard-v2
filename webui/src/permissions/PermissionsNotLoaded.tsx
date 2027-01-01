@@ -20,7 +20,7 @@ export function PermissionsNotLoaded({
     <p className="field-error" role="alert">
       {t("permissions.loadError")}{" "}
       <button type="button" className="btn" onClick={permissions.retry}>
-        {t("common.retry")}
+        {t("shell.communitiesRetry")}
       </button>
     </p>
   );

@@ -189,7 +189,7 @@ function RequireAdmin() {
         <p className="field-error" role="alert">
           {t("account.loadError")}{" "}
           <button type="button" className="btn" onClick={() => void refetch()}>
-            {t("common.retry")}
+            {t("shell.communitiesRetry")}
           </button>
         </p>
       </>

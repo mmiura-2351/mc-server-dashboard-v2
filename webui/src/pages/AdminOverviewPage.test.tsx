@@ -174,7 +174,9 @@ describe("admin gating", () => {
     expect(screen.queryByText(t("admin.denied.title"))).not.toBeInTheDocument();
 
     userDown = false;
-    fireEvent.click(screen.getByRole("button", { name: t("common.retry") }));
+    fireEvent.click(
+      screen.getByRole("button", { name: t("shell.communitiesRetry") }),
+    );
 
     expect(
       await screen.findByRole("heading", { name: t("page.adminOverview") }),

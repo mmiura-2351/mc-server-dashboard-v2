@@ -466,7 +466,9 @@ describe("AppShell Create server link (#5999)", () => {
     expect(createServerNavLink()).not.toBeInTheDocument();
 
     permissionsDown = false;
-    fireEvent.click(screen.getByRole("button", { name: t("common.retry") }));
+    fireEvent.click(
+      screen.getByRole("button", { name: t("shell.communitiesRetry") }),
+    );
 
     await waitFor(() => expect(createServerNavLink()).toBeInTheDocument());
     const main = document.querySelector("main") as HTMLElement;
