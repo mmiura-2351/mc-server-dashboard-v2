@@ -12,6 +12,7 @@ import (
 	"encoding/pem"
 	"log/slog"
 	"math/big"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -24,7 +25,8 @@ import (
 
 // writeSelfSignedCertKey writes a fresh self-signed cert/key PEM pair into dir
 // and returns their paths. The pair is a valid tls.LoadX509KeyPair input so the
-// mTLS client-cert branch under test loads real material, not a stub.
+// mTLS client-cert branch under test loads real material, not a stub. The
+// certificate names 127.0.0.1, so a loopback TLS server can present it.
 func writeSelfSignedCertKey(t *testing.T, dir string) (certPath, keyPath string) {
 	t.Helper()
 
@@ -35,6 +37,7 @@ func writeSelfSignedCertKey(t *testing.T, dir string) (certPath, keyPath string)
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(1),
 		Subject:      pkix.Name{CommonName: "test"},
+		IPAddresses:  []net.IP{net.IPv4(127, 0, 0, 1)},
 		NotBefore:    time.Now().Add(-time.Hour),
 		NotAfter:     time.Now().Add(time.Hour),
 	}
@@ -206,8 +209,10 @@ func TestBuildTransferClient(t *testing.T) {
 }
 
 // TestDialGate pins the worker control-plane dial's CA-file/insecure gate
-// (CONFIGURATION.md Section 6.1). grpc.NewClient is lazy, so no error
-// means the credentials branch was selected without a live dial.
+// (CONFIGURATION.md Section 6.1): the insecure dial's warning and the CA read
+// error. grpc.NewClient does not connect, so a dial without an error shows only
+// that the client was built, not which credentials it uses;
+// TestDialVerifiesTheAPIAgainstTheCAFile checks the credentials with a handshake.
 func TestDialGate(t *testing.T) {
 	dir := t.TempDir()
 	caPath, _ := writeSelfSignedCertKey(t, dir)
@@ -245,6 +250,68 @@ func TestDialGate(t *testing.T) {
 			t.Fatal("dial() error = nil, want a CA read error")
 		}
 	})
+}
+
+// TestDialVerifiesTheAPIAgainstTheCAFile pins that a dial with a CA file speaks
+// TLS to the API and trusts only a server that CA vouches for. A TLS 1.3 server
+// finishes its handshake only once the client has accepted its certificate.
+func TestDialVerifiesTheAPIAgainstTheCAFile(t *testing.T) {
+	dir := t.TempDir()
+	apiCert, apiKey := writeSelfSignedCertKey(t, dir)
+	otherCA, _ := writeSelfSignedCertKey(t, mkdir(t, dir, "other"))
+	serverCert, err := tls.LoadX509KeyPair(apiCert, apiKey)
+	if err != nil {
+		t.Fatalf("load the API's cert/key: %v", err)
+	}
+
+	tests := []struct {
+		name          string
+		caFile        string
+		wantHandshake bool
+	}{
+		{name: "the API's CA", caFile: apiCert, wantHandshake: true},
+		{name: "another CA", caFile: otherCA, wantHandshake: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = ln.Close() }()
+			handshake := make(chan error, 1)
+			go func() {
+				c, err := ln.Accept()
+				if err != nil {
+					handshake <- err
+					return
+				}
+				defer func() { _ = c.Close() }()
+				_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+				handshake <- tls.Server(c, &tls.Config{
+					Certificates: []tls.Certificate{serverCert},
+					MinVersion:   tls.VersionTLS13,
+					NextProtos:   []string{"h2"},
+				}).Handshake()
+			}()
+
+			connect, err := dial(config.APIConfig{GRPCEndpoint: ln.Addr().String(), TLS: config.TLSConfig{CAFile: tc.caFile}},
+				newLogger(config.LogConfig{}))
+			if err != nil {
+				t.Fatalf("dial() error = %v, want nil", err)
+			}
+			conn, err := connect()
+			if err != nil {
+				t.Fatalf("connect() error = %v, want nil", err)
+			}
+			defer func() { _ = conn.Close() }()
+			conn.Connect()
+
+			if err := <-handshake; (err == nil) != tc.wantHandshake {
+				t.Fatalf("server handshake error = %v, want success %v", err, tc.wantHandshake)
+			}
+		})
+	}
 }
 
 // mkdir makes a subdirectory under parent and returns its path, so a second
