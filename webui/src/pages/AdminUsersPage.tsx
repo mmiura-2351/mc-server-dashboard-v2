@@ -245,7 +245,7 @@ export function AdminUsersPage() {
       ) : users.length === 0 ? (
         <p className="sub">{t("admin.users.empty")}</p>
       ) : (
-        <div className="card" style={{ padding: 0 }}>
+        <div className="card users-table" style={{ padding: 0 }}>
           <ResizableTable storageKey="mcsd.colw.admin-users" className="data">
             <thead>
               <tr>

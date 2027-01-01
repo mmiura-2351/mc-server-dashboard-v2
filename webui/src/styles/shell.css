@@ -346,6 +346,11 @@ table.data thead th {
 .col-resize-handle:hover::after {
   background: var(--accent-dim);
 }
+/* The last handle stays inside the table, so that a card which scrolls its table
+ * does not scroll for the handle alone. */
+table.data thead th:last-child .col-resize-handle {
+  right: 0;
+}
 /* While a drag is active the body carries .col-resizing so the resize cursor
  * holds even as the pointer leaves the handle. */
 body.col-resizing {
@@ -357,6 +362,7 @@ body.col-resizing {
  * without one keep wrapping. */
 .audit table.data td[title],
 .backups table.data td[title],
+.schedules-table table.data td[title],
 .admin-communities table.data td.mono {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -599,6 +605,9 @@ body.col-resizing {
   padding: 8px 12px;
   border-bottom: 1px solid var(--border-subtle);
   vertical-align: middle;
+  /* A word longer than its column, such as a long server name, breaks rather
+   * than run into the next column. */
+  overflow-wrap: break-word;
 }
 .dashboard-table table.data td.num {
   font-variant-numeric: tabular-nums;
@@ -611,12 +620,13 @@ body.col-resizing {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* A long relay address would overflow into the next column under table-layout:
- * fixed. The cell constrains its box; the inner copyable button truncates with
- * ellipsis — the full value is still available via title and the
- * copy-to-clipboard click. */
+/* A button is as wide as its text even as a block, so a long join address would
+ * run into the next column. The button is at most the cell's width, and a
+ * longer address is cut with an ellipsis: the button's title holds the full
+ * value, and a click copies it. */
 .dashboard-table table.data td .copyable {
   display: block;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1602,11 +1612,16 @@ button.link:focus-visible {
   font-size: 12px;
   color: var(--red);
 }
+/* ResizableTable renders table-layout: fixed, with equal auto columns. The
+ * buttons' column is sized to hold them, and the table is never narrower than
+ * its columns need: in a narrow window it scrolls inside its card. */
 .backups-table {
   padding: 0;
+  overflow-x: auto;
 }
 .backups-table table.data {
   width: 100%;
+  min-width: 820px;
   border-collapse: collapse;
   font-size: 13px;
 }
@@ -1624,8 +1639,15 @@ button.link:focus-visible {
 .backups-table table.data td.num {
   font: var(--font-mono);
 }
+/* Columns: 1 created / 2 origin / 3 condition / 4 size / 5 by / 6 actions. A
+ * user drag writes an inline width on the <col>, which wins over this. */
+.backups-table table.data col:nth-child(6) {
+  width: 256px;
+}
 .backups-table .row-actions {
   display: flex;
+  /* Wrap instead of overflowing the cell if the user drags it narrow. */
+  flex-wrap: wrap;
   gap: 6px;
   justify-content: flex-end;
 }
@@ -1637,11 +1659,15 @@ button.link:focus-visible {
   gap: 10px;
   margin-bottom: 14px;
 }
+/* In a narrow window the table keeps the width its columns need and scrolls
+ * inside its card. */
 .schedules-table {
   padding: 0;
+  overflow-x: auto;
 }
 .schedules-table table.data {
   width: 100%;
+  min-width: 960px;
   border-collapse: collapse;
   font-size: 13px;
 }
@@ -1655,6 +1681,9 @@ button.link:focus-visible {
 .schedules-table table.data td {
   padding: 8px 12px;
   border-bottom: 1px solid var(--border-subtle);
+  /* A word longer than its column, such as a long schedule name, breaks rather
+   * than run into the next column. */
+  overflow-wrap: break-word;
 }
 /* Default column widths. ResizableTable renders table-layout: fixed with equal
  * auto columns; the actions column's three buttons (~230px) would then overflow
@@ -2475,6 +2504,11 @@ button.file-empty-menu:focus-visible {
 .players .card + .card {
   margin-top: 12px;
 }
+/* A player's IPv6 address does not break, so in a narrow window the sessions
+ * table scrolls inside its card. */
+.sessions-scroll {
+  overflow-x: auto;
+}
 .players .group-list {
   list-style: none;
   margin: 0;
@@ -2734,9 +2768,16 @@ button.file-empty-menu:focus-visible {
   color: var(--text-dim);
 }
 
-/* Admin users table (WEBUI_SPEC.md 6.12). */
+/* Admin users table (WEBUI_SPEC.md 6.12). ResizableTable renders table-layout:
+ * fixed, with equal auto columns. The buttons' column is sized to hold them, and
+ * the table is never narrower than its columns need: in a narrow window it
+ * scrolls inside its card. */
+.admin-users .users-table {
+  overflow-x: auto;
+}
 .admin-users table.data {
   width: 100%;
+  min-width: 900px;
   border-collapse: collapse;
   font-size: 13px;
 }
@@ -2750,6 +2791,9 @@ button.file-empty-menu:focus-visible {
 .admin-users table.data td {
   padding: 8px 12px;
   border-bottom: 1px solid var(--border-subtle);
+  /* A word longer than its column, such as a long username, breaks rather than
+   * run into the next column. */
+  overflow-wrap: break-word;
 }
 .admin-users table.data td.dim {
   color: var(--text-dim);
@@ -2766,8 +2810,15 @@ button.file-empty-menu:focus-visible {
 .admin-users table.data td.num {
   font-variant-numeric: tabular-nums;
 }
+/* Columns: 1 username / 2 email / 3 status / 4 admin / 5 created / 6 actions. A
+ * user drag writes an inline width on the <col>, which wins over this. */
+.admin-users table.data col:nth-child(6) {
+  width: 290px;
+}
 .admin-users .row-actions {
   display: flex;
+  /* Wrap instead of overflowing the cell if the user drags it narrow. */
+  flex-wrap: wrap;
   gap: 6px;
   justify-content: flex-end;
 }

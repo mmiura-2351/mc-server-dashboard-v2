@@ -461,7 +461,7 @@ export function ServerSchedulesTab({
                       </span>
                     </td>
                     <td>{humanizeCadence(schedule)}</td>
-                    <td>{schedule.timezone}</td>
+                    <td title={schedule.timezone}>{schedule.timezone}</td>
                     <td>
                       <ActionCheckbox
                         checked={schedule.enabled}

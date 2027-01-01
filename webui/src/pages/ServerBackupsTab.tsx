@@ -477,7 +477,15 @@ export function ServerBackupsTab({
                       ? humanizeBytes(backup.size_bytes)
                       : t("backups.unknownSize")}
                   </td>
-                  <td title={backup.created_by ?? undefined}>
+                  {/* A narrow column cuts a long name, so the title holds the
+                      name in full as well as the creator's id. */}
+                  <td
+                    title={
+                      backup.created_by_username != null
+                        ? `${backup.created_by_username}\n${backup.created_by}`
+                        : (backup.created_by ?? undefined)
+                    }
+                  >
                     {backup.created_by_username ??
                       (backup.created_by !== null
                         ? shortId(backup.created_by)
