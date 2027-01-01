@@ -155,6 +155,22 @@ class WorkingSetView(abc.ABC):
         """
 
     @abc.abstractmethod
+    async def pruned(self) -> bool:
+        """Whether a delete has pruned the server's working set.
+
+        The lease holds the pinned snapshot against a publish, a restore and the
+        sweep, but not against :meth:`Storage.prune_to_final_snapshot`, which removes
+        it file by file. Each file it removed reads as the miss of a file deleted on
+        its own, so a walk cannot tell from its reads that it lost the rest. A
+        prune that finds the ``current`` pointer advances the generation, then
+        removes the pointer, and only then any file. So asked after a walk's last
+        read: no pointer under a generation above 0 is the prune, which may have
+        removed files the walk missed, and a pointer still there means it removed
+        none. A server that was never published, with no pointer at generation 0,
+        is not pruned.
+        """
+
+    @abc.abstractmethod
     async def __aenter__(self) -> WorkingSetView: ...
 
     @abc.abstractmethod
