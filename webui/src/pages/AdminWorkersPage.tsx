@@ -11,6 +11,7 @@ import {
   humanizeBytes,
   statusPill,
   workerLoad,
+  workerStatusLabel,
 } from "../format.ts";
 import { t } from "../i18n/index.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
@@ -188,7 +189,7 @@ function Loaded({
                   </td>
                   <td>
                     <span className={`pill ${statusPill(w.status)}`}>
-                      {w.status}
+                      {workerStatusLabel(w.status, t)}
                     </span>
                     {w.drained && w.status !== "draining" && (
                       <>

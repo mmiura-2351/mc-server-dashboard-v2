@@ -320,8 +320,11 @@ describe("admin versions JAR pool", () => {
           }),
         );
 
+        // A text query reads the message's line breaks as spaces.
         const alert = (
-          await screen.findByText(t("admin.versions.gcStoreNotOwned"))
+          await screen.findByText(
+            t("admin.versions.gcStoreNotOwned").replaceAll("\n", " "),
+          )
         ).closest<HTMLElement>('[role="alert"]');
         if (alert === null) throw new Error("no alert toast");
         expect(
@@ -355,8 +358,9 @@ describe("admin versions JAR pool", () => {
             name: t("admin.versions.gcDialog.confirm"),
           }),
         );
+        // A text query reads the message's line breaks as spaces.
         const message = await screen.findByText(
-          t("admin.versions.gcStoreNotOwned"),
+          t("admin.versions.gcStoreNotOwned").replaceAll("\n", " "),
         );
 
         act(() => setLanguage(switchedTo));

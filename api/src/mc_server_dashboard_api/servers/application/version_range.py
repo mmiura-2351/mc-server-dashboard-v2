@@ -133,9 +133,10 @@ def _components(version: str) -> tuple[object, ...]:
 
 
 def compare_versions(a: str, b: str) -> int:
-    """Three-way compare two version strings (-1/0/1), for newest-wins selection.
+    """Three-way compare two version strings (-1/0/1), for highest-wins selection.
 
-    The auto-resolver picks the newest compatible Modrinth version with it.
+    The auto-resolver picks the compatible Modrinth version with the highest
+    label with it. Labels that differ only in ``+build`` metadata compare equal.
     """
 
     return _compare(a, b)

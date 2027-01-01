@@ -614,9 +614,9 @@ export const en = {
   "serverDetail.console.error.failedStopOrphan":
     "Command not sent: the server's previous stop did not finish, so its process may still be running. The system is shutting it down automatically.",
   "serverDetail.console.error.commandDropped":
-    "The server closed its console connection (RCON) without answering, so it is unknown whether the command ran (the server may have run it and then crashed). Check the console output and the server's state before retrying. Long commands can be dropped on some networks: if it did not run, shorten it.",
+    "The server closed its console connection (RCON) without answering, so it is unknown whether the command ran. Check the console output and the server's state before retrying. If it did not run, shorten it: some networks drop long commands.",
   "serverDetail.console.error.serverPropertiesUnreadable":
-    "Command not sent: the server's server.properties is not a regular file (for example, a symbolic link) or is larger than 4 MiB, so its console connection (RCON) cannot be opened. Stop the server and restore a regular server.properties, for example by restoring a backup taken before it was replaced.",
+    "Command not sent: server.properties is not a regular file (a symbolic link, say) or is over 4 MiB, so the console connection (RCON) cannot open. Stop the server and restore a regular one, for example with a backup from before it changed.",
   "serverDetail.console.error.commandExpired":
     "Command not run: the server host was busy with other work and did not get to it in time. Send it again.",
   "serverDetail.console.error.rconFailed":
@@ -863,7 +863,7 @@ export const en = {
   "serverDetail.exportSeedFailed":
     "Could not export the server: an earlier backup restore or plugin change was interrupted, and finishing it failed, so nothing was exported. Try again shortly. If it keeps failing, ask a platform administrator to check the storage.",
   "serverDetail.exportNoBedrockPort":
-    "Could not export the server: an interrupted backup restore brought Geyser back, and no Bedrock port is free for it, so nothing was exported. Remove Geyser from a server that does not need it, or ask a platform administrator to add Bedrock ports.",
+    "Could not export the server: an interrupted backup restore brought Geyser back and no Bedrock port is free. Nothing was exported. Remove Geyser from a server that does not need it, or ask a platform administrator to add Bedrock ports.",
   // 409 export_metadata_too_large from either Export's grant mint: the
   // archive's descriptor would pass the 2 MiB an import reads, so the export is
   // refused rather than written for its own import to refuse. No retry clears
@@ -881,7 +881,7 @@ export const en = {
   // both of a backup's conditions: this reason says neither. A folder download
   // from the Files tab has no cap.
   "serverDetail.exportTooManyFiles":
-    "Could not export the server: its files and client-only mods number more than the 9,999 an import takes, so nothing was exported. To keep a copy of its files, download its folders from the Files tab, or a backup from the Backups tab if its files take 8 GiB or less and number, with its folders, 1,000,000 or fewer.",
+    "Could not export the server: its files and client-only mods number more than the 9,999 an import takes, so nothing was exported.\nTo keep a copy of its files, download its folders from the Files tab. If they take 8 GiB or less and number, with the folders, 1,000,000 or fewer, a backup from the Backups tab works too.",
   "serverDetail.exportTooLarge":
     "Could not export the server: its files, its client-only mods and the export's export_metadata.json total more than the 8 GiB an import takes, so nothing was exported. To keep a copy of its files, download its folders from the Files tab.",
   "serverDetail.deleted": "Server deleted.",
@@ -936,14 +936,14 @@ export const en = {
   // A settings save, or a resource pack's assign or removal, whose
   // server.properties would pass the 4 MiB the server reads at start.
   "serverDetail.error.propertiesTooLarge":
-    "This change would make server.properties larger than 4 MiB, the most the server reads at start, as written or once its next start writes its port and RCON settings to it. Nothing was changed. Shorten server.properties in the Files tab, then try again.",
+    "This change would take server.properties past the 4 MiB the server reads at start, at once or when its next start writes its port and RCON settings to it. Nothing was changed. Shorten server.properties in the Files tab, then try again.",
   // A settings save, or a resource pack's assign or removal, after which a
   // Java the server may run on would read a platform-managed key otherwise.
   // A create or a settings save with an override the platform manages.
   "common.managedOverride":
     "“{key}” is managed by the platform and cannot be set as an override. Nothing was changed. Remove that override, then try again.",
   "serverDetail.error.platformManagedKey":
-    "server.properties has a line that some Java versions read differently: with this change, they would not read a setting the platform manages, such as the port, RCON or the resource pack, as the platform wrote it. Nothing was changed. Fix server.properties in the Files tab, then try again.",
+    "Some Java versions read a line of server.properties differently: with this change, they would misread a setting the platform manages (the port, RCON or resource pack). Nothing was changed. Fix the file in the Files tab, then try again.",
   "serverDetail.error.generic": "Something went wrong. Please try again.",
   "serverDetail.eulaDialog.title": "Accept Minecraft EULA?",
   "serverDetail.eulaDialog.body":
@@ -1108,7 +1108,7 @@ export const en = {
     "The server must be stopped for this operation.",
   "backups.error.serverBusy": "Another operation is in progress. Please wait.",
   "backups.error.serverPropertiesUnreadable":
-    "Backup not taken: the server's server.properties is not a regular file (for example, a symbolic link) or is larger than 4 MiB, so the running world could not be paused for the backup. A stopped server can be backed up; restore a regular server.properties before starting it again.",
+    "Backup not taken: server.properties is not a regular file (for example, a symbolic link) or is over 4 MiB, so the running world could not be paused. A stopped server can be backed up; restore a regular file before starting it again.",
   // 409 command_expired: the host never took the backup, so retry.
   "backups.error.commandExpired":
     "Backup not taken: the server host was busy with other work and did not get to it in time. Try again.",
@@ -1125,7 +1125,7 @@ export const en = {
   // only while the server is stopped, and the stop's failed final snapshot
   // leaves the folder out of the stored files the tab then shows.
   "backups.error.memberNameRefused":
-    "Backup not taken: the server's files have a folder nested deeper than 128 folders or a path longer than 847 bytes, which the server host cannot save. The whole backup failed, so nothing was saved. The server made that folder while it ran, and while it is there, the host's other saves of these files fail too: its automatic saves, and the save when the server stops. The Files tab cannot remove that folder: it deletes only while the server is stopped, and a stopped server's files in the tab do not include it.",
+    "Backup not taken, and nothing was saved: the server's files have a folder nested deeper than 128 folders or a path longer than 847 bytes, which the server host cannot save.\nThe server made that folder while it ran. While it is there, the host's automatic saves of these files and the save when the server stops fail too.\nThe Files tab cannot remove that folder: it deletes only while the server is stopped, and a stopped server's files in the tab do not include it.",
   "backups.error.generic": "Something went wrong. Please try again.",
   // The request ended with no answer from the API, which runs it to its end.
   "backups.error.saveNoAnswer":
@@ -1412,7 +1412,7 @@ export const en = {
     "Nothing was uploaded: this folder's contents have not loaded, so files in it could be replaced. Try again once they show.",
   "files.error.notFound": "File or directory not found.",
   "files.error.fileTooLarge":
-    "The file exceeds the maximum allowed size (512 MiB for uploads, 4 MiB for edits). Whether edited, uploaded, renamed or rolled back, server.properties must also stay within 4 MiB once the server's next start writes its port and RCON settings to it.",
+    "The file is over the size limit (512 MiB for uploads, 4 MiB for edits). Edited, uploaded, renamed or rolled back, server.properties must also stay within 4 MiB once the server's next start writes its port and RCON settings to it.",
   "files.error.archiveTooLarge":
     "The archive is too large to extract. It may hold at most 10,000 entries, folders included, and unpack to at most 512 MiB. Nothing was extracted.",
   "files.error.invalidPath": "The file path is invalid.",
@@ -1776,8 +1776,12 @@ export const en = {
     "A world goes into the server's world/ folder.",
   "serverCreate.import.filesCarryOver":
     "The folder's files carry over, eula.txt included.",
+  // {tab} is the content tab's label on the server page of the type picked:
+  // Mods or Plugins. While the type is left to detect, the list names both.
   "serverCreate.import.pluginsListed":
-    "Jars in mods/ or plugins/ are listed in the Plugins tab.",
+    "Jars in mods/ or plugins/ are listed in the {tab} tab.",
+  "serverCreate.import.pluginsListedEither":
+    "Jars in mods/ or plugins/ are listed in the {mods} or {plugins} tab.",
   // Its jars get plugin rows, each read whole, so each is held to the plugin
   // cap. Folder entries count toward the 10,000.
   "serverCreate.import.fileHintElsewhere":
@@ -2032,6 +2036,9 @@ export const en = {
   "communitySettings.audit.colOperation": "Operation",
   "communitySettings.audit.colOutcome": "Outcome",
   "communitySettings.audit.colTarget": "Target",
+  "communitySettings.audit.outcome.success": "Success",
+  "communitySettings.audit.outcome.denied": "Denied",
+  "communitySettings.audit.outcome.error": "Error",
   "communitySettings.audit.systemActor": "(system)",
   "communitySettings.audit.unknownActor": "(unknown user)",
   "communitySettings.audit.details": "{time}, details",
@@ -2460,7 +2467,7 @@ export const en = {
   // preconditions (this database should own the store, and no other uses it)
   // and what the claim then lets the GCs delete.
   "admin.versions.gcStoreNotOwned":
-    "Nothing was deleted: the API could not confirm that the storage belongs to this dashboard's database. If this dashboard's database should own the storage and no other dashboard uses it, stop every API that uses it, delete mcsd-owner.json from it if there is one, and start this API again. If it still refuses, run python -m mc_server_dashboard_api.store_claim_cli and restart the API. After that, the API's clean-ups delete every file in the storage that this database does not list.",
+    "Nothing was deleted: the API could not confirm that the storage belongs to this dashboard's database.\nThe steps below let the API's clean-ups delete every file in the storage that this database does not list. Take them only if this database should own the storage and no other dashboard uses it.\nStop every API that uses the storage, delete mcsd-owner.json from it if there is one, and start this API again.\nIf it still refuses, run python -m mc_server_dashboard_api.store_claim_cli and restart the API.",
   // Communities (WEBUI_SPEC.md 6.12).
   "admin.communities.subtitle":
     "All communities on the platform. Provisioning is admin-only; self-service creation is not supported.",
@@ -2766,7 +2773,7 @@ export const en = {
   // anything at a jar's name, so only a file where the content folder should be
   // has a remedy there.
   "plugins.error.inTheWay":
-    "Something in the server's files is in the way of the {noun}'s file: a file, folder or link at the name the file takes, or a file where the {nouns} folder should be. If it is a file where the {nouns} folder should be, move or delete it in the Files tab, then try again.",
+    "Something is in the way of the {noun}'s file: a file, folder or link at the name the file takes, or a file where the {nouns} folder should be. If it is a file where the folder should be, move or delete it in the Files tab, then try again.",
   "plugins.error.invalidFilename":
     "This file name cannot be used for a {noun}. Rename the file so its name has no control characters, / or \\, and is not too long, then upload it again.",
   "plugins.error.catalogInvalidFilename":

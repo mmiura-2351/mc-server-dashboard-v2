@@ -441,9 +441,9 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.console.error.failedStopOrphan":
     "サーバーの前回の停止が完了しておらず、プロセスがまだ動作している可能性があるため、コマンドは送信されませんでした。システムが自動的に停止処理を進めています。",
   "serverDetail.console.error.commandDropped":
-    "サーバーが応答せずにコンソール接続（RCON）を切断したため、コマンドが実行されたかどうかは不明です（実行後にサーバーがクラッシュした可能性もあります）。再試行する前に、コンソールの出力とサーバーの状態を確認してください。長いコマンドはネットワークによって破棄されることがあります。実行されていなかった場合は、コマンドを短くしてください。",
+    "サーバーが応答せずにコンソール接続（RCON）を切断したため、コマンドが実行されたか不明です。再試行の前に、コンソールの出力とサーバーの状態を確認してください。実行されていなければ短くしてください。長いコマンドを破棄するネットワークがあります。",
   "serverDetail.console.error.serverPropertiesUnreadable":
-    "コマンドは送信されませんでした: server.properties が通常のファイルではない（シンボリックリンクなど）か、4 MiB を超えているため、コンソール接続（RCON）を開けません。サーバーを停止し、置き換えられる前に取得したバックアップを復元するなどして通常の server.properties に戻してください。",
+    "コマンドは送信されませんでした: server.properties が通常のファイルではない（シンボリックリンクなど）か 4 MiB を超え、コンソール接続（RCON）を開けません。サーバーを停止し、置き換え前のバックアップを復元するなどして通常のファイルに戻してください。",
   "serverDetail.console.error.commandExpired":
     "コマンドは実行されませんでした: サーバーホストが他の処理で混み合っていて、時間内に実行できませんでした。もう一度送信してください。",
   "serverDetail.console.error.rconFailed":
@@ -622,17 +622,17 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.exportStorageUnavailable":
     "エクスポートを準備できませんでした: サーバーのファイルを保管しているストレージを現在利用できません。しばらくしてから再試行してください。解決しない場合は、プラットフォーム管理者にストレージの確認を依頼してください。",
   "serverDetail.exportSeedFailed":
-    "サーバーをエクスポートできませんでした: 以前のバックアップの復元、またはプラグインやModの変更が途中で中断しており、その続きを完了できなかったため、何もエクスポートしていません。しばらくしてから再試行してください。解決しない場合は、プラットフォーム管理者にストレージの確認を依頼してください。",
+    "サーバーをエクスポートできませんでした: 中断していたバックアップの復元か、プラグインや Mod の変更を完了できず、何もエクスポートしていません。しばらくしてから再試行し、続く場合はプラットフォーム管理者にストレージの確認を依頼してください。",
   "serverDetail.exportNoBedrockPort":
-    "サーバーをエクスポートできませんでした: 中断したバックアップの復元で Geyser が戻りましたが、空いている Bedrock ポートがないため、何もエクスポートしていません。不要なサーバーから Geyser を削除するか、プラットフォーム管理者に Bedrock ポートの追加を依頼してください。",
+    "サーバーをエクスポートできませんでした: 中断した復元で Geyser が戻り、空いている Bedrock ポートがないため、何もエクスポートしていません。不要なサーバーから Geyser を削除するか、プラットフォーム管理者に Bedrock ポートの追加を依頼してください。",
   "serverDetail.exportMetadataTooLarge":
     "サーバーをエクスポートできませんでした: プラグインやMod、またはスケジュールの情報が大きすぎてインポートで読み込めないため、何もエクスポートしていません。プラグイン、Mod、スケジュールのいずれかをいくつか削除してから、もう一度エクスポートしてください。",
   "serverDetail.exportTooManySchedules":
     "サーバーをエクスポートできませんでした: スケジュールの数がインポートで扱える 1,000 個を超えているため、何もエクスポートしていません。スケジュールをいくつか削除してから、もう一度エクスポートしてください。",
   "serverDetail.exportTooManyFiles":
-    "サーバーをエクスポートできませんでした: ファイルとクライアント専用 Mod の合計数がインポートで扱える 9,999 個を超えているため、何もエクスポートしていません。ファイルのコピーを残すには、ファイルタブからフォルダをダウンロードしてください。ファイルの合計が 8 GiB 以下で、ファイルとフォルダの数が 1,000,000 以下なら、バックアップタブからバックアップをダウンロードすることもできます。",
+    "サーバーをエクスポートできませんでした: ファイルとクライアント専用 Mod の合計数がインポートで扱える 9,999 個を超えているため、何もエクスポートしていません。\nファイルのコピーは、「ファイル」タブからフォルダーをダウンロードして残せます。合計 8 GiB 以下で、ファイルとフォルダーが 1,000,000 個以下なら、「バックアップ」タブのバックアップでも残せます。",
   "serverDetail.exportTooLarge":
-    "サーバーをエクスポートできませんでした: ファイル、クライアント専用 Mod、エクスポートの export_metadata.json の合計が、インポートで扱える 8 GiB を超えているため、何もエクスポートしていません。ファイルのコピーを残すには、ファイルタブからフォルダをダウンロードしてください。",
+    "サーバーをエクスポートできませんでした: ファイル、クライアント専用 Mod、export_metadata.json の合計がインポートの上限 8 GiB を超え、何もエクスポートしていません。ファイルのコピーは、「ファイル」タブからフォルダーをダウンロードして残せます。",
   "serverDetail.deleted": "サーバーを削除しました。",
   "serverDetail.error.notStopped":
     "この変更を行う前にサーバーを停止してください。",
@@ -663,11 +663,11 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.error.configTooLarge":
     "設定の上書きが大きすぎます。全体で64KiB以内に収まるよう、値を短くするか削除してください。",
   "serverDetail.error.propertiesTooLarge":
-    "この変更を適用すると、server.properties がサーバーの起動時に読める上限の 4 MiB を超えます（書き込んだ時点、または次回の起動時にポートと RCON の設定が書き込まれた時点で）。変更は行われていません。ファイルタブで server.properties を短くしてから、もう一度お試しください。",
+    "この変更を適用すると、server.properties がすぐに、または次回の起動でポートと RCON の設定が書き込まれたときに、起動時に読める 4 MiB を超えます。変更は行われていません。「ファイル」タブで短くしてから、もう一度お試しください。",
   "common.managedOverride":
     "「{key}」はプラットフォームが管理しているため、上書きには設定できません。変更は行われていません。その上書きを削除してから、もう一度お試しください。",
   "serverDetail.error.platformManagedKey":
-    "server.properties に、Java のバージョンによって読み方が異なる行があります。この変更を適用すると、一部の Java では、プラットフォームが管理する設定（ポート、RCON、リソースパックなど）がプラットフォームの書き込んだとおりに読まれなくなります。変更は行われていません。ファイルタブで server.properties を修正してから、もう一度お試しください。",
+    "server.properties に、Java のバージョンで読み方が異なる行があり、変更後は一部の Java がプラットフォームの管理する設定（ポート、RCON、リソースパック）を誤って読みます。変更は行われていません。「ファイル」タブで修正してから、もう一度お試しください。",
   "serverDetail.error.configNullValue":
     "値が null になっている上書きがあります。実際の値を入力するか、その行を削除してください。",
   "serverDetail.error.configInvalidShape":
@@ -805,15 +805,15 @@ export const ja: Record<TranslationKey, string> = {
   "backups.error.serverBusy":
     "別の操作が進行中です。完了するまでお待ちください。",
   "backups.error.serverPropertiesUnreadable":
-    "バックアップを取得できませんでした: server.properties が通常のファイルではない（シンボリックリンクなど）か、4 MiB を超えているため、稼働中のワールドの保存を一時停止できません。停止中のサーバーはバックアップできます。再度起動する前に、通常の server.properties に戻してください。",
+    "バックアップを取得できませんでした: server.properties が通常のファイルではない（シンボリックリンクなど）か 4 MiB を超え、稼働中のワールドの保存を一時停止できません。サーバーの停止中は取得できます。再度起動する前に、通常のファイルに戻してください。",
   "backups.error.commandExpired":
     "バックアップを取得できませんでした: サーバーホストが他の処理で混み合っていて、時間内に実行できませんでした。もう一度お試しください。",
   "backups.error.tooLarge":
     "ファイルサイズが8 GiBのアップロード上限を超えています。",
   "backups.error.workingSetTooLarge":
-    "バックアップを取得できませんでした: サーバーのファイルからバックアップアーカイブを作ると、8 GiB の上限か、ファイルとフォルダ合わせて 1,000,000 個の上限を超えます。何も保存されていません。サーバーからファイルを削除または移動してから、バックアップを取得してください。",
+    "バックアップを取得できませんでした: アーカイブが 8 GiB の上限か、ファイルとフォルダー合わせて 1,000,000 個の上限を超えます。何も保存されていません。サーバーからファイルを削除または移動してから、取得してください。",
   "backups.error.memberNameRefused":
-    "バックアップを取得できませんでした: サーバーのファイルに、128 階層より深いフォルダーか、847 バイトを超えるパスが含まれています。サーバーホストはこのようなファイルを保存できません。バックアップ全体が失敗し、何も保存されていません。このフォルダーはサーバーが稼働中に作成したもので、このフォルダーがある間は、サーバーホストによるこれらのファイルのほかの保存（自動保存と、サーバー停止時の保存）も失敗します。「ファイル」タブではこのフォルダーを削除できません。削除はサーバーの停止中にしかできませんが、停止したサーバーのファイルとしてタブに表示される中には、このフォルダーは含まれません。",
+    "バックアップを取得できず、何も保存されていません: サーバーのファイルに、128 階層より深いフォルダーか 847 バイトを超えるパスがあり、サーバーホストは保存できません。\nこのフォルダーはサーバーが稼働中に作成したもので、このフォルダーがある間は、ホストによるこれらのファイルの自動保存とサーバー停止時の保存も失敗します。\n「ファイル」タブではこのフォルダーを削除できません。削除はサーバーの停止中にしかできず、停止したサーバーのファイルにこのフォルダーは含まれないためです。",
   "backups.error.generic": "問題が発生しました。もう一度お試しください。",
   "backups.error.saveNoAnswer":
     "応答がなかったため、バックアップはまだ保存中の可能性があります。大きなバックアップでは数分かかることがあります。もう一度試す前に、ページを再読み込みして一覧を確認してください。",
@@ -1081,7 +1081,7 @@ export const ja: Record<TranslationKey, string> = {
     "アップロードしませんでした。このフォルダの内容がまだ読み込まれていないため、既存のファイルを置き換えるおそれがあります。内容が表示されてから、もう一度お試しください。",
   "files.error.notFound": "ファイルまたはディレクトリが見つかりません。",
   "files.error.fileTooLarge":
-    "ファイルサイズが上限を超えています（アップロード: 512 MiB、編集: 4 MiB）。server.properties は、編集・アップロード・名前の変更・ロールバックのいずれでも、次回の起動時にポートと RCON の設定が書き込まれた後も 4 MiB 以内に収まる必要があります。",
+    "ファイルサイズが上限を超えています（アップロード: 512 MiB、編集: 4 MiB）。server.properties は、編集・アップロード・名前の変更・ロールバックのどれでも、次回の起動でポートと RCON の設定が書き込まれた後も 4 MiB 以内にしてください。",
   "files.error.archiveTooLarge":
     "アーカイブが大きすぎるため展開できません。エントリ数はフォルダーを含めて 10,000 以下、展開後の合計サイズは 512 MiB 以下である必要があります。何も展開されていません。",
   "files.error.invalidPath": "ファイルパスが無効です。",
@@ -1389,7 +1389,9 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.import.filesCarryOver":
     "フォルダーのファイルは eula.txt も含めて引き継がれます。",
   "serverCreate.import.pluginsListed":
-    "mods/ と plugins/ のJARは「プラグイン」タブに表示されます。",
+    "mods/ と plugins/ のJARは「{tab}」タブに表示されます。",
+  "serverCreate.import.pluginsListedEither":
+    "mods/ と plugins/ のJARは「{mods}」タブか「{plugins}」タブに表示されます。",
   "serverCreate.import.fileHintElsewhere":
     "ファイルは合計 8 GiB まで、エントリはフォルダーを含めて 10,000 個までです。mods/ と plugins/ の各JARは 512 MiB までです。",
   "serverCreate.import.detect": "アーカイブから判別",
@@ -1596,6 +1598,9 @@ export const ja: Record<TranslationKey, string> = {
   "communitySettings.audit.colOperation": "操作",
   "communitySettings.audit.colOutcome": "結果",
   "communitySettings.audit.colTarget": "対象",
+  "communitySettings.audit.outcome.success": "成功",
+  "communitySettings.audit.outcome.denied": "拒否",
+  "communitySettings.audit.outcome.error": "エラー",
   "communitySettings.audit.systemActor": "（システム）",
   "communitySettings.audit.unknownActor": "（不明なユーザー）",
   "communitySettings.audit.details": "{time}の詳細",
@@ -2006,7 +2011,7 @@ export const ja: Record<TranslationKey, string> = {
   "admin.versions.gcDoneWithFailures":
     "未使用のJAR {count} 個を削除し、{bytes} を解放しました。{failed} 個は削除できなかったため、次回の実行で再試行します。",
   "admin.versions.gcStoreNotOwned":
-    "何も削除されていません。ストレージがこのダッシュボードのデータベースのものであることを、API が確認できませんでした。このダッシュボードのデータベースがこのストレージを所有すべきもので、他のダッシュボードが使っていない場合は、ストレージを使うすべての API を停止し、ストレージに mcsd-owner.json があれば削除してから、この API を起動し直してください。それでも拒否される場合は、python -m mc_server_dashboard_api.store_claim_cli を実行してから API を再起動してください。その後は、このデータベースに記録されていないストレージ内のファイルが、API のクリーンアップですべて削除されます。",
+    "何も削除されていません。ストレージがこのダッシュボードのデータベースのものであることを、API が確認できませんでした。\n次の手順のあとは、このデータベースに記録されていないストレージ内のファイルが、API のクリーンアップですべて削除されます。このデータベースが所有すべきストレージで、他のダッシュボードが使っていない場合にだけ行ってください。\nストレージを使うすべての API を停止し、ストレージに mcsd-owner.json があれば削除してから、この API を起動し直してください。\nそれでも拒否される場合は、python -m mc_server_dashboard_api.store_claim_cli を実行してから API を再起動してください。",
   "admin.communities.subtitle":
     "プラットフォーム上のすべてのコミュニティ。プロビジョニングは管理者専用で、セルフサービスでの作成には対応していません。",
   "admin.communities.loading": "コミュニティを読み込んでいます…",
@@ -2272,7 +2277,7 @@ export const ja: Record<TranslationKey, string> = {
   "plugins.error.invalidPath":
     "無効なファイルです。{nouns}としてアップロードできるのは .jar ファイルのみです。",
   "plugins.error.inTheWay":
-    "サーバーのファイルの中に、{noun}のファイルの妨げになっているものがあります。{noun}のファイルが置かれる名前にあるファイル・フォルダ・リンクか、{nouns}用フォルダがあるべき場所にあるファイルです。{nouns}用フォルダがあるべき場所にあるファイルの場合は、ファイルタブで移動または削除してから、もう一度お試しください。",
+    "{noun}のファイルの妨げになっているものがあります。同じ名前のファイル・フォルダー・リンクか、{nouns}用フォルダーがあるべき場所にあるファイルです。後者の場合は、「ファイル」タブで移動または削除してから、もう一度お試しください。",
   "plugins.error.invalidFilename":
     "このファイル名は{noun}に使用できません。制御文字や / \\ を含まず、長すぎない名前に変更して、再度アップロードしてください。",
   "plugins.error.catalogInvalidFilename":
