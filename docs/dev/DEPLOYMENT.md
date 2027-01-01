@@ -1444,10 +1444,15 @@ promoting an additional admin:
 
 ```sh
 curl -X PUT http://localhost:8000/api/admin/users/<user-id>/platform-admin \
-  -H 'Authorization: Bearer <admin-access-token>' \
+  -H @- \
   -H 'Content-Type: application/json' \
-  -d '{"grant": true}'
+  -d '{"grant": true}' <<'EOF'
+Authorization: Bearer <admin-access-token>
+EOF
 ```
+
+`-H @-` reads the `Authorization` header from standard input (curl 7.55.0 or
+later), so the token stays off the command line too.
 
 ### Accepting the Minecraft EULA on first run
 

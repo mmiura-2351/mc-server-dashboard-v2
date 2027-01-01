@@ -647,7 +647,7 @@ help:
 	@echo "Usage: make <target>"
 	@echo ""
 	@echo "Development:"
-	@echo "  check          Full gate: lint + test + build (CI / pre-push)"
+	@echo "  check          Full gate: lint + test + build (pre-push; CI runs most of it)"
 	@echo "  lint           Lint + typecheck all modules"
 	@echo "  format         Auto-format all modules"
 	@echo "  test           Run all test suites"
