@@ -38,7 +38,9 @@ vi.mock("../permissions/ActiveCommunityProvider.tsx", () => ({
     communities: [{ id: CID, name: "Sakura" }],
   }),
 }));
-vi.mock("../permissions/useCan.ts", () => ({ useCan: () => mockCan }));
+vi.mock("../permissions/useCan.ts", () => ({
+  usePermissions: () => ({ status: "loaded", can: mockCan }),
+}));
 
 function serverResponse() {
   return {
