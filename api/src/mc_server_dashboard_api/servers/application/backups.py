@@ -1298,7 +1298,6 @@ async def _reconcile_plugins(
         matched = set(jar_of.values())
 
         changed = False
-        ghosts: list[ServerPlugin] = []
 
         # 1. Drop orphans: DB rows whose file is gone.  Client-only plugins (side ==
         #    "client") are excluded: they have no working-set file, so they cannot be
@@ -1329,7 +1328,7 @@ async def _reconcile_plugins(
                 # statement would fail with a PendingRollbackError naming an innocent
                 # jar.
                 async with uow.savepoint():
-                    ghost = await _ingest_ghost(
+                    await _ingest_ghost(
                         uow=uow,
                         cache=cache,
                         clock=clock,
@@ -1345,8 +1344,6 @@ async def _reconcile_plugins(
                     "plugin reconcile: failed to ingest %s; skipping", jar_path
                 )
                 continue
-            ghosts.append(ghost)
-            jar_of[jar_path] = jar_path
             changed = True
 
         # 3. Update shifted records: file exists but checksum changed.
@@ -1446,7 +1443,7 @@ async def _reconcile_plugins(
         # 4. Client-only rows whose jar the restore put in the working set.
         client_rows = [
             (plugin, jar_of[plugin.rel_path])
-            for plugin in (*db_plugins, *ghosts)
+            for plugin in db_plugins
             if plugin.side == "client" and plugin.rel_path in jar_of
         ]
 
@@ -1544,7 +1541,7 @@ async def _ingest_ghost(
     content_dir: str,
     jar_path: str,
     jar_bytes: bytes,
-) -> ServerPlugin:
+) -> None:
     """Create a new plugin row for a ghost file on disk.
 
     The user did not type the file's name, so it gets the catalog's treatment: each
@@ -1632,7 +1629,6 @@ async def _ingest_ghost(
         manifest_parser=manifest.parser,
     )
     await uow.plugins.add(plugin)
-    return plugin
 
 
 def _restored_side(declared: PluginSide, *, was_client: bool) -> PluginSide:
