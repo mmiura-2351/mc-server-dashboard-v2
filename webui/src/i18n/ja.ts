@@ -475,6 +475,8 @@ export const ja: Record<TranslationKey, string> = {
     "最新のファイルはホスト {worker} に残っています。",
   "serverDetail.snapshotFailed.body.otherHost":
     "サーバーが別のホストで起動すると、前回のスナップショット以降の変更は失われます。",
+  "serverDetail.snapshotFailed.body.delete":
+    "サーバーを削除した場合も、前回のスナップショット以降の変更は失われます。",
   "serverDetail.snapshotFailed.body.clears":
     "この表示は、サーバーが再び稼働するか、スナップショットが成功すると消えます。",
   "serverDetail.unsavedChanges.sameHost":
@@ -616,6 +618,8 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.delete.dialogTitle": "サーバーを削除",
   "serverDetail.delete.dialogBody":
     "サーバーを完全に削除します。この操作は元に戻せません。最新のバックアップとワールドの最終アーカイブはストレージに残り、プラットフォーム管理者しかアクセスできません。確認のためサーバー名を入力してください。",
+  "serverDetail.delete.dialogUnsaved":
+    "最終スナップショットの保存を確認できなかったため、削除すると前回のスナップショット以降の変更は失われます。",
   "serverDetail.delete.confirm": "サーバーを削除",
   "serverDetail.delete.prompt": "削除を有効にするにはサーバー名を入力",
   "serverDetail.exportStarted": "エクスポートのダウンロードを開始しました。",

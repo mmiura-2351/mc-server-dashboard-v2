@@ -26,6 +26,8 @@ const PASSWORD_FORM_ID = "confirm-dialog-password-form";
 interface ConfirmDialogProps {
   open: boolean;
   title: string;
+  // A paragraph above the body, for a loss that only the current state brings.
+  warning?: string;
   body: string;
   confirmPhrase: string;
   confirmLabel: string;
@@ -39,6 +41,7 @@ interface ConfirmDialogProps {
 export function ConfirmDialog({
   open,
   title,
+  warning,
   body,
   confirmPhrase,
   confirmLabel,
@@ -108,6 +111,7 @@ export function ConfirmDialog({
         </>
       }
     >
+      {warning !== undefined && <p>{warning}</p>}
       <p>{body}</p>
       <label className="field">
         {promptLabel}

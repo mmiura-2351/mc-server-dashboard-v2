@@ -739,6 +739,7 @@ function Header({
                 <ul className="notice-items">
                   <li>{t("serverDetail.snapshotFailed.body.otherHost")}</li>
                   <li>{t("serverDetail.unsavedChanges.sameHost")}</li>
+                  <li>{t("serverDetail.snapshotFailed.body.delete")}</li>
                 </ul>
                 <NoticeDetails
                   items={[
@@ -2526,6 +2527,11 @@ function Settings({
       <ConfirmDialog
         open={confirmOpen}
         title={t("serverDetail.delete.dialogTitle")}
+        warning={
+          server.final_snapshot_failure
+            ? t("serverDetail.delete.dialogUnsaved")
+            : undefined
+        }
         body={t("serverDetail.delete.dialogBody")}
         confirmPhrase={server.name}
         confirmLabel={t("serverDetail.delete.confirm")}
