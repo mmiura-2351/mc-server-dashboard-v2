@@ -1329,6 +1329,7 @@ async def _reconcile_plugins(
                         uow=uow,
                         cache=cache,
                         clock=clock,
+                        community_id=community_id,
                         server=server,
                         server_id=server_id,
                         content_dir=content_dir,
@@ -1393,15 +1394,16 @@ async def _reconcile_plugins(
                 continue
             # Content changed: update checksums and re-parse manifest.
             # A row that records its jar's SHA-512 names that jar's version, so other
-            # bytes take the version a plugin of the row's project records for them, or
-            # none. A row that records no SHA-512 cannot tell whether its jar changed,
-            # and keeps its version.
+            # bytes take the version a plugin of the row's project, in this community,
+            # records for them, or none. A row that records no SHA-512 cannot tell
+            # whether its jar changed, and keeps its version.
             if plugin.checksum_sha512 is not None:
                 found = (
                     None
                     if plugin.source_project_id is None
                     else await uow.plugins.find_catalog_version_by_sha512(
                         new_checksum,
+                        community_id=community_id,
                         source=plugin.source,
                         project_id=plugin.source_project_id,
                     )
@@ -1532,6 +1534,7 @@ async def _ingest_ghost(
     uow: UnitOfWork,
     cache: PluginCacheStore | None,
     clock: Clock | None,
+    community_id: CommunityId,
     server: Server,
     server_id: ServerId,
     content_dir: str,
@@ -1575,9 +1578,14 @@ async def _ingest_ghost(
     # Recover provenance by checksum: a restored filesystem carries jars, not the DB
     # rows that recorded their origin, so a catalog-installed jar re-ingested here would
     # otherwise be asserted LOCAL and drop out of update checking. Match its checksum
-    # against any catalog install elsewhere to restore source / source_project_id; on a
-    # miss, mark it UNKNOWN rather than silently claiming a manual upload.
-    recovered = await uow.plugins.find_catalog_provenance_by_sha512(checksum)
+    # against the catalog installs on this community's servers to restore source /
+    # source_project_id; on a miss, mark it UNKNOWN rather than silently claiming a
+    # manual upload. Another community's rows are not read: they would let that
+    # community choose the project this jar updates from, and show this one what that
+    # one installed.
+    recovered = await uow.plugins.find_catalog_provenance_by_sha512(
+        checksum, community_id=community_id
+    )
     if recovered is not None:
         source, source_project_id, source_version_id, version_number = recovered
     else:

@@ -477,8 +477,8 @@ async def test_delete_removes_plugin(engine: AsyncEngine) -> None:
 async def test_find_catalog_provenance_by_sha512_matches_catalog_install(
     engine: AsyncEngine,
 ) -> None:
-    # A catalog install's checksum recovers its catalog provenance across servers, for
-    # the re-ingestion of a jar whose row is gone.
+    # A catalog install's checksum recovers its catalog provenance across the
+    # community's servers, for the re-ingestion of a jar whose row is gone.
     server_id = await _seed_server(engine)
     factory = create_session_factory(engine)
     catalog = dc_replace(
@@ -495,7 +495,11 @@ async def test_find_catalog_provenance_by_sha512_matches_catalog_install(
         await uow.commit()
 
     async with ServersUnitOfWork(factory) as uow:
-        found = await uow.plugins.find_catalog_provenance_by_sha512("cafebabe")
+        server = await uow.servers.get_by_id(server_id)
+        assert server is not None
+        found = await uow.plugins.find_catalog_provenance_by_sha512(
+            "cafebabe", community_id=server.community_id
+        )
     assert found == (PluginSource.MODRINTH, "P7dR8mSH", "v1a2b3c4", "2.0.0")
 
 
@@ -516,8 +520,14 @@ async def test_find_catalog_provenance_by_sha512_ignores_local_and_misses(
         await uow.commit()
 
     async with ServersUnitOfWork(factory) as uow:
-        by_local = await uow.plugins.find_catalog_provenance_by_sha512("feedface")
-        by_miss = await uow.plugins.find_catalog_provenance_by_sha512("nomatch")
+        server = await uow.servers.get_by_id(server_id)
+        assert server is not None
+        by_local = await uow.plugins.find_catalog_provenance_by_sha512(
+            "feedface", community_id=server.community_id
+        )
+        by_miss = await uow.plugins.find_catalog_provenance_by_sha512(
+            "nomatch", community_id=server.community_id
+        )
     assert by_local is None
     assert by_miss is None
 

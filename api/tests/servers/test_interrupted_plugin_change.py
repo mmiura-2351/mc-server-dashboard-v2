@@ -40,7 +40,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     PluginAlreadyExistsError,
     PluginNotFoundError,
 )
-from mc_server_dashboard_api.servers.domain.value_objects import ServerId, WorkerId
+from mc_server_dashboard_api.servers.domain.value_objects import WorkerId
 from tests.servers.fakes import (
     FakeBackupArchiveStore,
     FakeCatalogProvider,
@@ -324,10 +324,13 @@ _BACKUP, _BACKUP_PATH = b"backup-jar", "mods/fabric-api-0.91.0.jar"
 
 async def test_an_update_on_an_unfinished_restore_finds_the_restored_plugins() -> None:
     world = _Restored("update", path=_BACKUP_PATH, jar=_BACKUP)
-    # Another server's row still knows the backup's jar as the project's.
+    # Another server of the community has a row that still knows the backup's jar as
+    # the project's.
+    other = _server()
+    world.uow.servers.seed(other)
     world.uow.plugins.seed(
         _plugin(
-            server_id=ServerId.new(),
+            server_id=other.id,
             source_version_id="ver-0",
             checksum_sha512=hashlib.sha512(_BACKUP).hexdigest(),
         )
