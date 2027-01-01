@@ -493,6 +493,42 @@ export function ServerFilesTab({
     goForward();
   }, [hasDraft, goForward]);
 
+  // Where the focus goes once the viewer's own close or Delete has closed it:
+  // to its file's row, the control that opened the file, or to the listing's
+  // first row when the file has none. The viewer, and the confirm it opened,
+  // leave with the focus, which drops to the page body, and from there the next
+  // Tab leaves the page. A deleted file's row stays until the listing is read
+  // again, and an emptied folder's message comes with that read, so the focus
+  // waits for them. A focus the user has placed meanwhile stays.
+  const focusAfterViewerRef = useRef<{
+    row: HTMLElement | null;
+    deleted: boolean;
+  } | null>(null);
+  const focusAfterViewer = (deleted: boolean) => {
+    focusAfterViewerRef.current = {
+      row: document.querySelector<HTMLElement>(
+        ".file-list .file-row.active button.file-name",
+      ),
+      deleted,
+    };
+  };
+  useLayoutEffect(() => {
+    const target = focusAfterViewerRef.current;
+    if (target === null || openFile !== null) return;
+    if (document.activeElement !== document.body) {
+      focusAfterViewerRef.current = null;
+      return;
+    }
+    const row = target.row?.isConnected ? target.row : null;
+    if (row !== null && target.deleted) return;
+    // The first row's name, or an empty folder's message.
+    const next =
+      row ?? document.querySelector<HTMLElement>(".file-list button");
+    if (next === null) return;
+    focusAfterViewerRef.current = null;
+    next.focus();
+  });
+
   // Close the open file. Behind a draft, Discard closes it in the folder the
   // tab shows then, not the one it showed when asked: a step-up out of a folder
   // a change emptied moves the tab while the prompt is open.
@@ -530,6 +566,7 @@ export function ServerFilesTab({
   const cancelDiscard = useCallback(() => {
     setDiscardConfirmOpen(false);
     pendingActionRef.current = null;
+    focusAfterViewerRef.current = null;
   }, []);
 
   // A navigation that unmounts the tab, to another tab of the server or another
@@ -1348,12 +1385,15 @@ export function ServerFilesTab({
     },
   });
 
-  // The menu's delete, and the viewer's of the open file. A file the listing
-  // leaves out, a `.dir` file found by a search say, has no row to delete it
-  // from.
-  const [deleting, setDeleting] = useState<{ path: string } | null>(null);
+  // The menu's delete, and the viewer's of the open file (`viewer`). A file the
+  // listing leaves out, a `.dir` file found by a search say, has no row to
+  // delete it from.
+  const [deleting, setDeleting] = useState<{
+    path: string;
+    viewer?: boolean;
+  } | null>(null);
   const remove = useMutation({
-    mutationFn: ({ path }: { path: string }) =>
+    mutationFn: ({ path }: { path: string; viewer?: boolean }) =>
       api.delete(
         `${filesBase(communityId, serverId)}?path=${encodeURIComponent(path)}` as never,
       ),
@@ -1361,6 +1401,7 @@ export function ServerFilesTab({
       showToast(t("files.deleted"), "success");
       setDeleting(closed(dialog));
       refetchList();
+      if (dialog.viewer) focusAfterViewer(true);
       onTaken([dialog.path]);
     },
     onError: (error, dialog) => {
@@ -1694,7 +1735,7 @@ export function ServerFilesTab({
         setBulkMoving={setBulkMoving}
       />
       <div className="file-nav">
-        <button
+        <ActionButton
           type="button"
           className="btn sm ghost"
           disabled={!canGoBack}
@@ -1702,8 +1743,8 @@ export function ServerFilesTab({
           aria-label={t("files.nav.back")}
         >
           &larr;
-        </button>
-        <button
+        </ActionButton>
+        <ActionButton
           type="button"
           className="btn sm ghost"
           disabled={!canGoForward}
@@ -1711,7 +1752,7 @@ export function ServerFilesTab({
           aria-label={t("files.nav.forward")}
         >
           &rarr;
-        </button>
+        </ActionButton>
         <Crumbs
           dir={dir}
           serverName={server.name}
@@ -1841,8 +1882,11 @@ export function ServerFilesTab({
                   (e) => joinPath(dir, e.name) === openFile,
                 )?.size
               }
-              onClose={guardedClose}
-              onDelete={() => setDeleting({ path: openFile })}
+              onClose={() => {
+                focusAfterViewer(false);
+                guardedClose();
+              }}
+              onDelete={() => setDeleting({ path: openFile, viewer: true })}
               onError={onError}
               onChangeError={onChangeError}
               onDraftChange={setHasDraft}

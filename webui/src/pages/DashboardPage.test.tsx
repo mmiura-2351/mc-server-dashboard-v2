@@ -2163,6 +2163,35 @@ describe("DashboardPage filter and sort (#1123)", () => {
     expect(trigger).not.toHaveTextContent("2");
   });
 
+  it("keeps the focus on Clear, which its use disables (#6199)", async () => {
+    mockApi.get.mockResolvedValue([
+      server({ id: "s1", name: "survival", observed_state: "running" }),
+    ]);
+    renderPage();
+
+    await screen.findByText("survival");
+    fireEvent.click(
+      screen.getByRole("button", { name: t("dashboard.filter.state") }),
+    );
+    const running = screen.getByRole("checkbox", {
+      name: t("dashboard.filter.bucket.running"),
+    });
+    fireEvent.click(running);
+    const clear = screen.getByRole("button", {
+      name: t("dashboard.filter.clear"),
+    });
+    expect(clear).not.toBeDisabled();
+
+    act(() => clear.focus());
+    fireEvent.click(clear);
+
+    await waitFor(() => expect(running).not.toBeChecked());
+    // The browser takes the focus off a natively disabled control.
+    expect(clear).toHaveFocus();
+    expect(clear).toHaveAttribute("aria-disabled", "true");
+    expect(clear).toBeEnabled();
+  });
+
   it("folds the selected-bucket count into the trigger's accessible name (#2668)", async () => {
     mockApi.get.mockResolvedValue([
       server({ id: "s1", name: "survival", observed_state: "running" }),

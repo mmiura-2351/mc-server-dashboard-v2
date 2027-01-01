@@ -111,6 +111,11 @@ next to the Java `join_hostname` badge (see `../ui/WEBUI_SPEC.md`).
   still boots and answers RakNet against an older server, but a real Bedrock
   client's join needs the two protocol versions to line up — either update
   the server or install ViaVersion on it to bridge the gap.
+  On Paper, a Geyser build compiled for a newer Java than the server may run on
+  is refused at install and update, as any such plugin is
+  ([`../ui/WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 2.7): the plugin class
+  of Geyser 2.10.1-b1184 needs Java 21, which no Paper server up to 1.20.4 runs
+  on.
 - **Detection trusts jar-declared identity.** Geyser detection keys on the
   jar's declared manifest id — `Geyser-Spigot` (Paper `plugin.yml` `name`),
   `geyser-fabric` (Fabric `fabric.mod.json` `id`), or `geyser_neoforge`

@@ -608,14 +608,14 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.danger.exportButton": "ZIPをエクスポート",
   "serverDetail.danger.deleteTitle": "サーバーを削除",
   "serverDetail.danger.deleteDesc":
-    "サーバー、そのデータおよびバックアップを完全に削除します。",
+    "サーバーを完全に削除します。最新のバックアップとワールドの最終アーカイブはストレージに残り、プラットフォーム管理者しかアクセスできません。",
   "serverDetail.danger.deleteButton": "削除…",
   "serverDetail.danger.deleteAwaitsRelease":
     "削除する前にサーバーを停止し、サーバーが切り離されるまでお待ちください。",
   "serverDetail.danger.deleteNotAtRest": "削除にはサーバーの停止が必要です。",
   "serverDetail.delete.dialogTitle": "サーバーを削除",
   "serverDetail.delete.dialogBody":
-    "サーバー、そのデータおよびバックアップを完全に削除します。この操作は元に戻せません。確認のためサーバー名を入力してください。",
+    "サーバーを完全に削除します。この操作は元に戻せません。最新のバックアップとワールドの最終アーカイブはストレージに残り、プラットフォーム管理者しかアクセスできません。確認のためサーバー名を入力してください。",
   "serverDetail.delete.confirm": "サーバーを削除",
   "serverDetail.delete.prompt": "削除を有効にするにはサーバー名を入力",
   "serverDetail.exportStarted": "エクスポートのダウンロードを開始しました。",
@@ -734,7 +734,7 @@ export const ja: Record<TranslationKey, string> = {
   "backups.retention.hint":
     "定期バックアップにのみ適用されます。手動・アップロード・イベントのバックアップが自動削除されることはありません。",
   "backups.retention.tieredHint":
-    "定期バックアップがある日・週・月を新しい順に設定した数まで数え、それぞれ最新の1件を保持します。それ以外の定期バックアップは削除されます。バックアップがない日・週・月は数えません。",
+    "定期バックアップがある日・週・月（UTC基準）を新しい順に設定した数まで数え、それぞれ最新の1件を保持します。それ以外の定期バックアップは削除されます。バックアップがない日・週・月は数えません。",
   "backups.retention.damagedAndUnknownHint":
     "「破損」のバックアップは、代わりになるバックアップがほかにないときだけ保持されます。サイズが「不明」のバックアップは、ほかのバックアップの枠を取らず、自動では削除されません（手動では削除できます）。",
   "backups.retention.save": "保持設定を保存",
@@ -2297,6 +2297,8 @@ export const ja: Record<TranslationKey, string> = {
     "Modrinth でプロジェクトまたはバージョンが見つかりませんでした。",
   "plugins.error.checksumMismatch":
     "ダウンロードの整合性チェックに失敗しました。もう一度お試しください。",
+  "plugins.error.javaIncompatible":
+    "この{noun}には Java {required} が必要ですが、このサーバーの Minecraft バージョンで動く Java は {server} までです。より古い Java 向けにビルドされた{noun}のバージョンを選んでください。",
   "plugins.error.unsupportedServerType":
     "このサーバータイプは{nouns}に対応していません。",
   "plugins.error.invalidSide": "このサーバータイプには無効なサイドです。",
