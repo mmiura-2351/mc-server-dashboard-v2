@@ -14,7 +14,8 @@ const API_URL = process.env.MCD_E2E_API_URL ?? "http://127.0.0.1:8000";
 // the window, from 768 px, the narrowest width the UI supports (WEBUI_SPEC.md
 // Section 8), in English and Japanese. The browser answers each table's read
 // with long values: a 20-character name, a long join address, a long time zone
-// and an IPv6 address.
+// and an IPv6 address. In the cards that scroll their table, the control Tab
+// reaches shows whole.
 
 const NAME = "minecraft_builder_20";
 const EMAIL = "minecraft.builder.twenty@mail.example.org";
@@ -109,6 +110,46 @@ async function check(page: Page, name: string, table: string) {
         `${name} ${width}px page`,
       )
       .toBeLessThanOrEqual(width);
+  }
+}
+
+// Tab from the first control in the card, scrolled to its start, to the last:
+// every control the focus reaches is whole inside the card's visible box.
+async function checkFocus(page: Page, name: string, card: string) {
+  const controls = page.locator(
+    `${card} :is(button:not(:disabled), input:not(:disabled), a[href])`,
+  );
+  const count = await controls.count();
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.locator(card).evaluate((box) => {
+      box.scrollLeft = 0;
+    });
+    // In from the keyboard, as a user tabbing through the page arrives.
+    await controls.first().focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    const cut: string[] = [];
+    let reached = 0;
+    for (let i = 0; i <= count; i++) {
+      const found = await page.locator(card).evaluate((box) => {
+        const control = document.activeElement;
+        if (control === null || !box.contains(control)) return null;
+        const b = box.getBoundingClientRect();
+        const left = b.left + box.clientLeft;
+        const right = left + box.clientWidth;
+        const r = control.getBoundingClientRect();
+        if (r.left >= left - 1 && r.right <= right + 1) return "";
+        const shown = Math.min(r.right, right) - Math.max(r.left, left);
+        return `${(control.textContent ?? "").trim() || control.tagName}: ${Math.max(0, Math.round(shown))} of ${Math.round(r.width)} px`;
+      });
+      if (found === null) break;
+      reached += 1;
+      if (found !== "") cut.push(found);
+      await page.keyboard.press("Tab");
+    }
+    expect.soft(reached, `${name} ${width}px controls reached`).toBe(count);
+    expect.soft(cut, `${name} ${width}px focus`).toEqual([]);
   }
 }
 
@@ -244,12 +285,15 @@ for (const lang of ["en", "ja"] as const) {
       await check(page, "Dashboard", ".dashboard-table table");
       await page.goto(`${detail}#backups`);
       await check(page, "Backups", ".backups-table table");
+      await checkFocus(page, "Backups", ".backups-table");
       await page.goto(`${detail}#schedules`);
       await check(page, "Schedules", ".schedules-table table");
+      await checkFocus(page, "Schedules", ".schedules-table");
       await page.goto(`${detail}#players`);
       await check(page, "Players", "table.sessions-table");
       await page.goto("/admin/users");
       await check(page, "Admin Users", ".admin-users table");
+      await checkFocus(page, "Admin Users", ".admin-users .users-table");
     });
   });
 }
