@@ -138,6 +138,9 @@ from mc_server_dashboard_api.servers.application.groups import (
     render_pending_group_files,
 )
 from mc_server_dashboard_api.servers.application.nothing_held import NothingHeld
+from mc_server_dashboard_api.servers.application.platform_properties import (
+    assigned_resource_pack,
+)
 from mc_server_dashboard_api.servers.application.start_intent_lock import (
     StartIntentLock,
 )
@@ -223,7 +226,7 @@ from mc_server_dashboard_api.servers.domain.memory_limit import (
 from mc_server_dashboard_api.servers.domain.server_properties import (
     eula_accepted,
     new_rcon_password,
-    new_server_properties,
+    start_properties_seed,
 )
 from mc_server_dashboard_api.servers.domain.store_generation import (
     StoreGenerationReader,
@@ -794,6 +797,8 @@ class StartServer:
     # The RCON password of the server.properties seed each start carries
     # (``_launch``).
     token_generator: Callable[[], str] = field(default=new_rcon_password)
+    # The ``server.public_base_url`` the seed's resource-pack URL is built on.
+    public_base_url: str = ""
     # Where a start that adopts a live instance records it (``_record_running``).
     # Production wires the real recorder; the default only serves the call sites
     # (unit tests) that assert no audit row.
@@ -1720,6 +1725,12 @@ class StartServer:
                     server_id=server_id,
                     generation=recorded_generation,
                 )
+        # The URL of the server's pack, for the seed below. The assignment cannot
+        # change meanwhile: an assign or an unassign needs the server at rest and
+        # released.
+        pack = await assigned_resource_pack(
+            self.uow, server_id=server_id, public_base_url=self.public_base_url
+        )
         # Re-read the intent right before the start goes out. A stop takes no exclusion
         # against a launch, so one can commit while this launch hydrates (which can
         # take minutes) or reads the store generation. The Worker answers that stop
@@ -1812,14 +1823,17 @@ class StartServer:
         )
         # Unset -> 0, so the Worker driver applies its default CPU weight.
         cpu_millis = cpu_allocation_from_config(server.config) or 0
-        # The server.properties seed, from the row's assigned game port and a fresh
-        # RCON password. The Worker applies it before the launch: whole when the
-        # working set has none, and as its port and RCON lines over an existing file,
-        # so the server binds the row's port and the password rotates. A row with no
-        # assigned port has nothing to seed.
+        # The server.properties seed, from the row's assigned game port, a fresh
+        # RCON password and the URL of the server's pack. The Worker applies it
+        # before the launch: whole when the working set has none, and as its port,
+        # RCON and resource-pack lines over an existing file, so the server binds the
+        # row's port, the password rotates and the pack URL follows the current
+        # public base URL. A row with no assigned port has nothing to seed.
         seed = (
-            new_server_properties(
-                game_port=current.game_port, rcon_password=self.token_generator()
+            start_properties_seed(
+                game_port=current.game_port,
+                rcon_password=self.token_generator(),
+                resource_pack_url=None if pack is None else pack.url,
             )
             if current.game_port is not None
             else b""
@@ -4283,6 +4297,8 @@ class RestartServer:
     clock: Clock
     # The RCON password of the server.properties seed each restart carries.
     token_generator: Callable[[], str] = field(default=new_rcon_password)
+    # The ``server.public_base_url`` the seed's resource-pack URL is built on.
+    public_base_url: str = ""
 
     async def __call__(
         self, *, community_id: CommunityId, server_id: ServerId
@@ -4316,12 +4332,17 @@ class RestartServer:
             await self.uow.commit()
 
         # A fresh seed, as a start's (``StartServer._launch``), so the restart
-        # rotates the RCON password too. The Worker applies it instead of the one its
-        # start carried. A row with no assigned port has nothing to seed, and the
-        # relaunch applies the start's.
+        # rotates the RCON password and writes the current pack URL too. The Worker
+        # applies it instead of the one its start carried. A row with no assigned
+        # port has nothing to seed, and the relaunch applies the start's.
+        pack = await assigned_resource_pack(
+            self.uow, server_id=server_id, public_base_url=self.public_base_url
+        )
         seed = (
-            new_server_properties(
-                game_port=server.game_port, rcon_password=self.token_generator()
+            start_properties_seed(
+                game_port=server.game_port,
+                rcon_password=self.token_generator(),
+                resource_pack_url=None if pack is None else pack.url,
             )
             if server.game_port is not None
             else b""

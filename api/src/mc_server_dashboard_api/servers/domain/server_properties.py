@@ -113,7 +113,9 @@ def new_rcon_password() -> str:
 #   ``rcon.password`` lives ONLY in this file, so the file is its sole source of
 #   truth.
 # - The resource-pack keys are written from the assignment row by
-#   :func:`set_resource_pack_properties` / :func:`clear_resource_pack_properties`.
+#   :func:`set_resource_pack_properties` / :func:`clear_resource_pack_properties`,
+#   and each start of a server with a port writes ``resource-pack`` again, from the
+#   current public base URL (:func:`start_properties_seed`).
 PLATFORM_MANAGED_KEYS: frozenset[str] = frozenset(
     {
         SERVER_PORT_KEY,
@@ -755,16 +757,37 @@ def new_server_properties(*, game_port: int, rcon_password: str) -> bytes:
     writes a shutdown save takes minutes. That key is a default, not a
     platform-managed one: it is not in :data:`PLATFORM_MANAGED_KEYS`, so the
     user's own value replaces it and no platform write touches it again. This is
-    the seed for a server that has no file yet, and each start's and restart's
-    seed: over a file that exists the worker applies only the port
-    and RCON lines, so such a file is never given the key, and an imported or
-    restored server keeps what its file says.
+    the seed for a server that has no file yet, and the core of each start's and
+    restart's seed (:func:`start_properties_seed`): over a file that exists the
+    worker applies only the port and RCON lines, and a resource-pack line, so such
+    a file is never given the key, and an imported or restored server keeps what
+    its file says.
     """
 
     content = set_rcon_properties(
         set_server_port(b"", game_port), password=rcon_password
     )
     return with_new_server_defaults(content)
+
+
+def start_properties_seed(
+    *, game_port: int, rcon_password: str, resource_pack_url: str | None
+) -> bytes:
+    """Return the ``server.properties`` seed a start or a restart carries.
+
+    :func:`new_server_properties`, after a ``resource-pack`` line when the server
+    has a pack (*resource_pack_url*). The Worker writes that line over the file's,
+    so a server sends the URL the current ``server.public_base_url`` makes, not
+    the one its file was given when the pack was assigned. The line comes first, so
+    Java 7, 8 and 11 still hold the password line in the first bytes of their line
+    buffer after the seed (:data:`_RCON_PASSWORD_ALPHABET`). Past the password
+    line's length they can hold the URL.
+    """
+
+    seed = new_server_properties(game_port=game_port, rcon_password=rcon_password)
+    if resource_pack_url is None:
+        return seed
+    return _set_property(b"", _RESOURCE_PACK_KEY, resource_pack_url) + seed
 
 
 def with_new_server_defaults(content: bytes) -> bytes:
@@ -1131,10 +1154,20 @@ def _older_java_changes(
     }
 
 
-# The keys whose lines a start's seed replaces: the Worker's seededKeys.
+# The keys whose lines every start's seed replaces: the Worker's seededKeys.
 _SEEDED_KEYS = frozenset(
     {SERVER_PORT_KEY, _ENABLE_RCON_KEY, _RCON_PORT_KEY, _RCON_PASSWORD_KEY}
 )
+
+
+def _replaced_keys(seed: bytes) -> AbstractSet[str]:
+    """The keys whose lines a start with *seed* replaces: :data:`_SEEDED_KEYS`,
+    and ``resource-pack`` when *seed* has a line for it, as the Worker decides."""
+
+    if any(prop.key == _RESOURCE_PACK_KEY for prop in _parse(seed)):
+        return _SEEDED_KEYS | {_RESOURCE_PACK_KEY}
+    return _SEEDED_KEYS
+
 
 # A property that is lone backslashes only, the last of them at the end of the
 # file: its logical line is empty.
@@ -1144,20 +1177,22 @@ _EMPTY_LOGICAL_LINE = re.compile(rb"(?:[ \t\f]*+\\(?:\r\n?+|\n))*+(?:[ \t\f]*+\\
 def _seeded_start(content: bytes, props: Iterable[_Property], seed: bytes) -> bytes:
     """Return *content* as a start with *seed* writes it, before the launch.
 
-    A port of the Worker's ``javaproperties.ReplaceKeys``: :data:`_SEEDED_KEYS`'
-    properties dropped as :func:`_parse` reads them (*props*, read once), every
-    other line kept, and *seed* before and after them. A last line left ending
-    in a backslash is closed with an empty line, or with "=" where its logical
-    line is empty. *seed* is the seed's lines of those keys only, each ending in a
-    newline, as the Worker takes them from the seed: not the whole
-    :func:`new_server_properties`, whose ``sync-chunk-writes`` line it leaves out.
+    A port of the Worker's ``javaproperties.ReplaceKeys``: the properties of the
+    keys *seed* replaces (:func:`_replaced_keys`) dropped as :func:`_parse` reads
+    them (*props*, read once), every other line kept, and *seed* before and after
+    them. A last line left ending in a backslash is closed with an empty line, or
+    with "=" where its logical line is empty. *seed* is the seed's lines of those
+    keys only, each ending in a newline, as the Worker takes them from the seed:
+    not the whole :func:`start_properties_seed`, whose ``sync-chunk-writes`` line
+    it leaves out.
     """
 
+    replaced = _replaced_keys(seed)
     out = bytearray(seed)
     kept = 0
     empty_tail = False
     for prop in props:
-        if prop.key in _SEEDED_KEYS:
+        if prop.key in replaced:
             out += content[kept : prop.start]
             kept = prop.end
             empty_tail = False
@@ -1254,8 +1289,10 @@ def changed_platform_managed_keys(
     it throws, it is the properties read before the throw that count: a server up to
     Minecraft 1.13.2 starts with them. They are compared on the file as a start with a
     seed leaves it (:func:`_seeded_start`), which is the file each start of a server
-    with an assigned port (*seeded*) launches on, and without *seeded* on the file as
-    written as well: such a server starts on that until a port is assigned to it. A
+    with an assigned port (*seeded*) launches on but for the ``resource-pack`` line the
+    seed of a server with a pack carries, which the modelled seed leaves out, and
+    without *seeded* on the file as written as well: such a server starts on that
+    until a port is assigned to it. A
     change that leaves such a Java reading a key as :func:`_parse` reads it, or as it
     read it before the write, is not reported: a write that repairs a file it throws on
     is never refused, nor a faithful edit of a file it already reads otherwise.
@@ -1299,7 +1336,8 @@ def changed_platform_managed_keys(
         return []
     seed = None
     if _OLDER_JAVA_DIFFERS.search(current) or _OLDER_JAVA_DIFFERS.search(incoming):
-        # The seed a start renders, with a fresh password for its port as well:
+        # The seed a start renders, less the resource-pack line of a server with a
+        # pack, with a fresh password for its port as well:
         # values no line of the file can name, so none can pass for the seed's.
         # Java 7, 8 and 11 complete an escape cut off at the end of a line from
         # the password line left in their line buffer, where no character of a
@@ -1509,8 +1547,9 @@ def platform_properties_fit(
 
     The keys can grow a file: a line the file lacks is appended, and a value is
     rewritten at its own width. The start's seed grows it again: it writes its
-    port and RCON lines, with a fresh 43-character password, both before and
-    after the file's other lines (:func:`_size_after_start_seed`). So a file
+    port and RCON lines, with a fresh 43-character password, and a server with a
+    pack's resource-pack line, both before and after the file's other lines
+    (:func:`_size_after_start_seed`). So a file
     near 4 MiB can pass the
     keys and leave a server that cannot start. A restore and an import ask
     this with the values they will apply, before anything is published, and
@@ -1547,12 +1586,18 @@ def _size_after_start_seed(content: bytes, *, game_port: int | None) -> int:
     """The size ``content`` has once a start of a server on ``game_port`` has
     applied its seed to it.
 
-    Each start sends :func:`new_server_properties` with a fresh password, and
+    Each start sends :func:`start_properties_seed` with a fresh password, and
     the Worker writes it over the file as ``javaproperties.ReplaceKeys`` does
-    (:func:`_seeded_start`): the seed's lines for :data:`_SEEDED_KEYS`, the file
+    (:func:`_seeded_start`): the seed's lines for the keys it replaces, the file
     without any logical line that sets one of those keys, however spelled or
     repeated, and the seed's lines again. A server with no game port is sent no
     seed.
+
+    The seed of a server with a pack has a ``resource-pack`` line, whose URL is
+    not known here. The file's own last ``resource-pack`` value stands in for
+    it: the two differ only once the public base URL has changed since the file
+    was written. A file with no ``resource-pack`` line is measured as a server
+    with no pack's, whose seed has none.
     """
 
     if game_port is None:
@@ -1561,7 +1606,21 @@ def _size_after_start_seed(content: bytes, *, game_port: int | None) -> int:
     lines = b"".join(
         seed[prop.start : prop.end] for prop in _parse(seed) if prop.key in _SEEDED_KEYS
     )
-    return len(_seeded_start(content, _properties(content), lines))
+    # Measured in the one read of the file: with an empty resource-pack line, which
+    # drops the file's as a seed with one does, then corrected to the stand-in's
+    # length.
+    placeholder = _set_property(b"", _RESOURCE_PACK_KEY, "")
+    packs: list[str] = []
+
+    def props() -> Iterator[_Property]:
+        for prop in _properties(content):
+            if prop.key == _RESOURCE_PACK_KEY:
+                packs[:] = [prop.value]
+            yield prop
+
+    size = len(_seeded_start(content, props(), placeholder + lines))
+    stand_in = _set_property(b"", _RESOURCE_PACK_KEY, packs[0]) if packs else b""
+    return size + 2 * (len(stand_in) - len(placeholder))
 
 
 def clear_resource_pack_properties(content: bytes) -> bytes:
