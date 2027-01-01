@@ -145,6 +145,9 @@ case "$1 $2" in
 				# back has to be argument-wise too -- a whitespace-delimited read
 				# of "$*" would cut a name with a space in it in half.
 				for arg in "$@"; do name="$arg"; done
+				# The container's tar writes the archive under the image's umask
+				# (0022), not the script's.
+				umask 022
 				stage="$(mktemp -d)"
 				echo "17" > "$stage/PG_VERSION"
 				case "${MOCK_TAR_MODE:-ok}" in
@@ -508,7 +511,13 @@ done
 {
 	base="$(make_fixture)"
 	head_before="$(git -C "$base/repo" rev-parse HEAD)"
+	# As on a real run, the artifact directory does not exist yet, and the umask
+	# is the stock 022 that leaves new files readable by every local account.
+	rmdir "$base/out"
+	saved_umask="$(umask)"
+	umask 022
 	run_upgrade "$base" MOCK_PG_VERSION=17
+	umask "$saved_umask"
 	if [ "$exit_code" -eq 0 ]; then
 		ok "happy path: exits 0"
 	else
@@ -606,6 +615,16 @@ done
 		*"$base/out"*) ok "happy path: the report names the artifact directory" ;;
 		*) fail_test "happy path: the report hides the artifacts -- $output" ;;
 	esac
+	# The dump and the archive hold password hashes and session data. The
+	# directory's mode is what keeps the archive from other accounts, since the
+	# container writes it 0644.
+	artifact_modes="$(stat -c '%a %n' "$base/out" "$base/out/pg17-dumpall.sql" 2>&1)"
+	if [ "$artifact_modes" = "700 $base/out
+600 $base/out/pg17-dumpall.sql" ]; then
+		ok "happy path: the artifact directory is 0700 and the dump 0600"
+	else
+		fail_test "happy path: other accounts can read the artifacts -- $artifact_modes"
+	fi
 
 	# psql exits 0 after a statement that errored unless this is set, so without
 	# it a failed COPY leaves a half-restored database reported as a success.
@@ -1227,7 +1246,19 @@ ADVANCEEOF
 	old_rev="$(git -C "$base/repo" rev-parse HEAD~1)"
 
 	# The restore fails, so the sentinel survives to be read.
+	saved_umask="$(umask)"
+	umask 022
 	run_upgrade "$base" MOCK_PG_VERSION=17 MOCK_RESTORE_FAILS=1
+	umask "$saved_umask"
+
+	# It holds paths only, and a re-run from another account reads it to print
+	# the way back, so it keeps the operator's umask.
+	sentinel_mode="$(stat -c %a "$base/repo/.pg-upgrade-incomplete" 2>&1)"
+	if [ "$sentinel_mode" = "644" ]; then
+		ok "sentinel: written under the operator's umask"
+	else
+		fail_test "sentinel: mode '$sentinel_mode' under umask 022, not 644"
+	fi
 
 	recorded_target_major="$(sed -n 's/^target_major\t//p' "$base/repo/.pg-upgrade-incomplete")"
 	if [ "$recorded_target_major" = "18" ]; then

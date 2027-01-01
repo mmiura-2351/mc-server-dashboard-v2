@@ -63,7 +63,7 @@ vi.mock("../permissions/ActiveCommunityProvider.tsx", () => ({
   }),
 }));
 vi.mock("../permissions/useCan.ts", () => ({
-  useCanCode: () => mockCanCreate,
+  usePermissions: () => ({ status: "loaded", can: () => mockCanCreate }),
 }));
 
 // Route api.get by path so the wizard's parallel catalog/version/port reads each

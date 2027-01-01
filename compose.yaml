@@ -875,13 +875,19 @@ services:
     # configured in the Cloudflare Zero Trust dashboard; only the token is
     # needed locally.
     profiles: ["tunnel"]
-    # `:-` (empty default), NOT `:?`: compose interpolates a service's command
+    # The token goes in TUNNEL_TOKEN, which cloudflared reads in place of
+    # `--token`, and never on the command line: every local user of the host
+    # can read a process's command line (`ps`), but not the environment of
+    # another user's process.
+    #
+    # `:-` (empty default), NOT `:?`: compose interpolates a service's env
     # even when its profile is inactive, so a `:?` here would break plain
     # `docker compose config` / `up` when the tunnel profile is off (same reason
     # as the relay credential). The blank-token fail-fast for this service is
-    # cloudflared itself, which refuses an empty token at startup. Only runs
-    # under the `tunnel` profile.
-    #
+    # cloudflared itself, which exits at startup when TUNNEL_TOKEN is empty.
+    # Only runs under the `tunnel` profile.
+    environment:
+      TUNNEL_TOKEN: "${CLOUDFLARE_TUNNEL_TOKEN:-}"
     # `--metrics 127.0.0.1:20241` binds cloudflared's metrics/diagnostics
     # listener to container-loopback. Left unset it binds 0.0.0.0:20241 and
     # answers `/metrics`, `/debug/pprof/` and `/diag/*` unauthenticated to every
@@ -890,7 +896,7 @@ services:
     # [subcommand options]`), so it must precede `run`. Nothing scrapes or
     # health-checks this port. This is the control that does not depend on
     # topology; network segmentation is the other one.
-    command: tunnel --metrics 127.0.0.1:20241 run --token ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    command: tunnel --metrics 127.0.0.1:20241 run
     # Alone with the api on `tunnel`, at the fixed address the api trusts for
     # X-Forwarded-For (the networks block at the bottom). NOT on `default` as
     # well: a container on both can resolve `api` to the api's `mcsd` address

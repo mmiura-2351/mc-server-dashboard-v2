@@ -2033,6 +2033,7 @@ export const en = {
   "communitySettings.audit.colOutcome": "Outcome",
   "communitySettings.audit.colTarget": "Target",
   "communitySettings.audit.systemActor": "(system)",
+  "communitySettings.audit.unknownActor": "(unknown user)",
   "communitySettings.audit.details": "{time}, details",
   "communitySettings.audit.operationCode": "Operation code",
   "communitySettings.audit.filterByActor": "Filter by this actor",
@@ -3000,6 +3001,7 @@ export const en = {
 
   // Permission / authorization feedback (WEBUI_SPEC.md 7.3 / 7.4)
   "permissions.denied": "You do not have permission to do that.",
+  "permissions.loadError": "Could not load your permissions.",
   // Interpolated with the missing permission code, e.g. "You lack: server:start".
   "permissions.deniedNamed": "You lack: {permission}",
   // Interpolated with the codes the change would give and the caller lacks.

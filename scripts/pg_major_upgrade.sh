@@ -378,8 +378,14 @@ if [ "$running_major" -ne "$pg_cluster_major" ]; then
 	die "the running 'db' container is PostgreSQL ${running_major}, but volume '${pg_volume_name}' holds a PostgreSQL ${pg_cluster_major} cluster. The dump must be taken by the major that wrote the cluster -- PostgreSQL ${running_major} ships no ${pg_cluster_major} binary. Bring the db up from the revision that deploys ${pg_cluster_major}${old_revision:+ (${old_revision})} and re-run."
 fi
 
+# The dump, the volume archive and the restore log are copies of the database,
+# password hashes and session data included, so no other local account may read
+# them. The dump and the restore log are written under umask 077. The archive is
+# written by root in a container whose umask is 022, so it is root's and 0644
+# whatever the umask here, and the directory's mode is what keeps it private.
+# `install -d -m` sets that mode on an existing directory too.
 out_dir="${MCSD_PG_UPGRADE_DIR:-${repo_root%/*}/mcsd-pg-upgrade-$(date -u +%Y%m%dT%H%M%SZ)}"
-mkdir -p "$out_dir" || die "could not create the artifact directory '${out_dir}'."
+install -d -m 0700 "$out_dir" || die "could not create the artifact directory '${out_dir}' with mode 0700."
 out_dir="$(cd "$out_dir" && pwd)"
 # The sentinel below records this path as a key<TAB>value field, and the
 # recovery block interpolates it into the commands it prints for the operator to
@@ -401,7 +407,7 @@ pg_docker docker compose stop api worker relay cloudflared || die "could not sto
 backup="$out_dir/pg${pg_cluster_major}-dumpall.sql"
 say "dumping the PostgreSQL ${pg_cluster_major} cluster to ${backup} ..."
 dump_status=0
-pg_docker docker compose exec -T db pg_dumpall -U "$pg_db_user" > "$backup" || dump_status=$?
+(umask 077 && pg_docker docker compose exec -T db pg_dumpall -U "$pg_db_user" > "$backup") || dump_status=$?
 if [ "$dump_status" -ne 0 ]; then
 	die "pg_dumpall exited ${dump_status}. NOTHING has been changed -- volume '${pg_volume_name}' still holds the PostgreSQL ${pg_cluster_major} cluster and 'docker compose up -d' brings the stack back. The partial output is at ${backup}."
 fi
@@ -569,7 +575,7 @@ say "restoring the dump into the new cluster (ON_ERROR_STOP=1 -- any unexpected 
 restore_status=0
 grep -v -x -F -e "$role_stmt" -e "$quoted_role_stmt" -- "$backup" |
 	pg_docker docker compose exec -T db psql -v ON_ERROR_STOP=1 -U "$pg_db_user" -d postgres 2>&1 |
-	tee "$restore_log" || restore_status=$?
+	(umask 077 && tee "$restore_log") || restore_status=$?
 if [ "$restore_status" -ne 0 ]; then
 	die_recoverable "the restore failed (exit ${restore_status}); see ${restore_log} for the statement that errored. The database is now PARTIALLY restored -- do not bring the stack up on it."
 fi

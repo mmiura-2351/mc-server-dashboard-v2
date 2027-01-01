@@ -2077,7 +2077,11 @@ MC Dashboard`).
   and the operation code. A row's time is a button that opens the row's details:
   both values as text, each with a button that applies it as the filter, beside
   the other filters applied. Focus then goes to that filter's input. An entry of
-  the system has no actor to filter by (#5889).
+  the system has no actor to filter by (#5889). An entry with no actor names
+  the system, except an `auth:` one: a failed sign-in, a refresh or a sign-out,
+  whose user the API does not record
+  ([`AUTH_API.md`](../app/AUTH_API.md) Section 6), names an unknown user
+  (#6044).
 - **General**: rename (a name over 100 characters shows an inline error and
   holds Save, #4521); delete (typed confirm; admin/owner only). A delete
   refused with 409 `community_has_servers` shows "delete this community's
@@ -2556,6 +2560,21 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   as any member's. So a control that needs `worker:manage`, the Settings
   tab's Worker card (6.9), renders from the `is_platform_admin` flag of
   `GET /users/me` instead.
+- Only a loaded set denies (#5997). What the set decides waits for it: while
+  it loads, its place shows a loading line, and after a failed read "Could not
+  load your permissions." with a Retry that reads it again. That place is the
+  whole create wizard; the Files, Backups, Schedules, Plugins and Players tabs
+  of the server page; the Members, Roles, Grants, Groups and Audit log tabs of
+  the community settings; and the create hint of an empty dashboard. Each is
+  nothing but what the set lets the caller do or see. Everything else renders
+  as it would with any set: the dashboard's server list, the server page's
+  header, Overview, Console and Settings, and the community settings' General
+  tab. Their controls, the sidebar's Create server link included, stay hidden,
+  or held, until a loaded set allows them. A failed refetch keeps the set already
+  loaded. The admin area treats the `is_platform_admin` flag the same way:
+  after a failed `GET /users/me` it says "Could not load your account." with a
+  Retry, and only a loaded user who is not an admin is told the area is for
+  platform administrators.
 - Every denied action is still handled at response time (403 toast "you lack
   server:start", named from the `permission` extension member — see 7.4; 404
   treated as nonexistence per the no-existence-signal posture). UI never invents

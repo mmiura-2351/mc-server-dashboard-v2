@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import http
 import logging
+import re
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any
@@ -115,6 +116,28 @@ INSUFFICIENT_STORAGE_REASON = "insufficient_storage"
 _OUTAGE_WARNING_INTERVAL_SECONDS = 30.0
 _OUTAGE_CAUSES_REMEMBERED = 16
 _outage_warnings: dict[tuple[str, str], float] = {}
+
+# The reasons a route answers when it could not get a version list, a server JAR
+# or a Modrinth answer or file: the source failed or did not answer, the API
+# refused the source's URL or bytes, or the store the JAR is pooled in failed.
+# The answer names only the reason, so :func:`problem_exception_handler` logs
+# the cause the route raised it from.
+_CAUSE_LOGGED_REASONS = frozenset(
+    {
+        "catalog_unavailable",
+        "catalog_upstream_failed",
+        "checksum_mismatch",
+        "jar_unavailable",
+    }
+)
+
+# A query string in an error message: a signed download URL carries its
+# signature there.
+_QUERY = re.compile(r"\?[^\s'\"]*")
+
+# A cause's message can carry text of any length from the request or the
+# source, such as a create's version, so the line keeps this many characters.
+_CAUSE_MAX_CHARS = 500
 
 
 def _title_for(status_code: int) -> str:
@@ -209,13 +232,37 @@ def problem_response(
 
 
 async def problem_exception_handler(
-    _request: Request, exc: ProblemException
+    request: Request, exc: ProblemException
 ) -> JSONResponse:
+    if exc.reason in _CAUSE_LOGGED_REASONS and exc.__cause__ is not None:
+        _log_cause(request, exc, exc.__cause__)
     return problem_response(
         exc.status_code,
         exc.reason,
         extensions=exc.extensions,
         headers=exc.headers,
+    )
+
+
+def _log_cause(request: Request, exc: ProblemException, cause: BaseException) -> None:
+    """Log at WARNING the cause of an answer that names only its reason.
+
+    The path names the server, where the route has one. The cause is the first
+    line of the error's message, with any query string cut, and the type of the
+    error the chain began with: a timeout's message is empty.
+    """
+
+    root = cause
+    while root.__cause__ is not None:
+        root = root.__cause__
+    message = _QUERY.sub("", str(cause).partition("\n")[0])[:_CAUSE_MAX_CHARS]
+    _logger.warning(
+        "%s %s answered %d %s, caused by %s",
+        request.method,
+        request.url.path,
+        exc.status_code,
+        exc.reason,
+        f"{message} ({type(root).__name__})" if message else type(root).__name__,
     )
 
 

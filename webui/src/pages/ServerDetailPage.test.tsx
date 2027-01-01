@@ -84,7 +84,9 @@ vi.mock("../permissions/ActiveCommunityProvider.tsx", () => ({
     communities: [{ id: CID, name: "Sakura" }],
   }),
 }));
-vi.mock("../permissions/useCan.ts", () => ({ useCan: () => mockCan }));
+vi.mock("../permissions/useCan.ts", () => ({
+  usePermissions: () => ({ status: "loaded", can: mockCan }),
+}));
 
 // Spy on navigate while keeping the real one working: a tab switch drives the
 // URL hash, so the navigate must update the location.
