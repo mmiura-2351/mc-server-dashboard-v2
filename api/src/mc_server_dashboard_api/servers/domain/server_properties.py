@@ -70,9 +70,11 @@ RCON_PORT = 25575
 # persisted in the DB. Its characters are the URL-safe ones less the hexadecimal
 # digits and "u" and "U": Java 7, 8 and 11 complete a \uXXXX escape
 # cut off at the end of a line from what their line buffer holds past it, which
-# after a start's seed is this password, so with none of those characters every
-# such escape throws, and what they read of the platform's keys does not depend
-# on the password. 43 characters drawn from these 40 hold about 229 bits.
+# after a start's seed is this password as far as its line reaches, so with none
+# of those characters every such escape there throws, and what they read of the
+# platform's keys does not depend on the password. Past the password line the
+# buffer can hold the seed's resource-pack URL (start_properties_seed).
+# 43 characters drawn from these 40 hold about 229 bits.
 _RCON_PASSWORD_LENGTH = 43
 _RCON_PASSWORD_ALPHABET = "".join(
     sorted(
@@ -781,7 +783,9 @@ def start_properties_seed(
     the one its file was given when the pack was assigned. The line comes first, so
     Java 7, 8 and 11 still hold the password line in the first bytes of their line
     buffer after the seed (:data:`_RCON_PASSWORD_ALPHABET`). Past the password
-    line's length they can hold the URL.
+    line's length they can hold the URL, whose hexadecimal digits can complete an
+    escape cut off there, which :func:`changed_platform_managed_keys` does not
+    model.
     """
 
     seed = new_server_properties(game_port=game_port, rcon_password=rcon_password)
@@ -1595,9 +1599,12 @@ def _size_after_start_seed(content: bytes, *, game_port: int | None) -> int:
 
     The seed of a server with a pack has a ``resource-pack`` line, whose URL is
     not known here. The file's own last ``resource-pack`` value stands in for
-    it: the two differ only once the public base URL has changed since the file
-    was written. A file with no ``resource-pack`` line is measured as a server
-    with no pack's, whose seed has none.
+    it. For a server with a pack the two differ only once the public base URL
+    has changed since the file was written. A server with no pack whose file
+    holds an empty ``resource-pack`` line, which the server writes at its first
+    start, is measured with that line twice where the start keeps it once. A
+    file with no ``resource-pack`` line is measured as a server with no pack's,
+    whose seed has none.
     """
 
     if game_port is None:
