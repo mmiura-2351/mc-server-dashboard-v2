@@ -466,4 +466,14 @@ describe("statesForBucket", () => {
       }
     }
   });
+
+  // The state filter and the row pills name a state with the same word.
+  it.each(
+    STATE_BUCKETS.filter((bucket) => statesForBucket(bucket).length === 1),
+  )("labels the ja %s bucket with its state's pill label", (bucket) => {
+    const [state] = statesForBucket(bucket);
+    expect(ja[`dashboard.filter.bucket.${bucket}`]).toBe(
+      ja[statePill(state).labelKey],
+    );
+  });
 });
