@@ -11,9 +11,10 @@ recreated as a copy of a template that is migrated once per test process
 
 ``CREATE DATABASE`` / ``DROP DATABASE`` cannot run inside a transaction, so we
 talk to the cluster's ``postgres`` maintenance database over a raw ``asyncpg``
-connection (which autocommits each statement). These helpers are driven from the
-synchronous pytest session hooks, where no event loop is running, so they wrap
-the asyncpg coroutines in ``asyncio.run``.
+connection (which autocommits each statement). The create and drop helpers are
+driven from the synchronous pytest session hooks and the template fixture, where no
+event loop is running, so they wrap the asyncpg coroutines in ``asyncio.run``. The
+per-test reset runs in the test's own loop.
 
 Every database made here is created with ``synchronous_commit`` off, a copy of the
 template included: a copy does not take its template's database-level settings. A COMMIT
