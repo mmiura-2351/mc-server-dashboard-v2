@@ -22,8 +22,16 @@ import pytest
 from mc_server_dashboard_api.storage.adapters import fs
 
 
-def _recursive_add_plain(tar: tarfile.TarFile, directory: Path, child: Path) -> None:
-    """``_add_plain`` with ``tarfile.add``'s own recursive walk."""
+def _recursive_add_plain(
+    tar: tarfile.TarFile,
+    directory: Path,
+    child: Path,
+    on_member: Callable[[str], None] | None = None,
+) -> None:
+    """``_add_plain`` with ``tarfile.add``'s own recursive walk.
+
+    The walk is ``tarfile``'s, so ``on_member`` is not called.
+    """
 
     def _plain(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
         if info.islnk():
