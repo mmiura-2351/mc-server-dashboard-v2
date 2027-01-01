@@ -70,6 +70,26 @@ _BUILD: dict[str, Any] = {
 }
 
 
+_SPIGOT_SHA256_143 = "139e2cf7fbe5cc58f2533c1fc560395cbf1b7cd304667c6b19537e1486c628f1"
+
+# A trimmed real response for a later build of the same version.
+_BUILD_143: dict[str, Any] = {
+    "project_id": "floodgate",
+    "project_name": "Floodgate",
+    "version": "2.2.5",
+    "build": 143,
+    "time": "2026-12-16T15:09:22.369Z",
+    "channel": "default",
+    "promoted": False,
+    "changes": [],
+    "downloads": {
+        "bungee": {"name": "floodgate-bungee.jar", "sha256": "aa"},
+        "spigot": {"name": "floodgate-spigot.jar", "sha256": _SPIGOT_SHA256_143},
+        "velocity": {"name": "floodgate-velocity.jar", "sha256": "cc"},
+    },
+}
+
+
 def _catalog_with_build(build: dict[str, Any]) -> GeyserMcCatalog:
     catalog = GeyserMcCatalog()
 
@@ -101,7 +121,19 @@ def test_handles_url_only_geysermc_host() -> None:
 
 @pytest.mark.parametrize(
     "query",
-    ["", "flood", "floodgate", "FLOOD", "gate", "geysermc-floodgate", "geysermc"],
+    [
+        "",
+        "flood",
+        "floodgate",
+        "FLOOD",
+        "gate",
+        "geysermc-floodgate",
+        "geysermc",
+        # The name the Plugins tab's Bedrock hint gives, as typed and split.
+        "Floodgate-Spigot",
+        "floodgate spigot",
+        "geyser floodgate",
+    ],
 )
 async def test_search_surfaces_floodgate_for_paper(query: str) -> None:
     catalog = GeyserMcCatalog()
@@ -159,7 +191,7 @@ async def test_list_versions_parses_latest_spigot_build() -> None:
     assert len(versions) == 1
     version = versions[0]
     assert version.version_id == "2.2.5-138"
-    assert version.version_number == "2.2.5"
+    assert version.version_number == "2.2.5-b138"
     assert version.loaders == ["paper"]
     assert len(version.files) == 1
     file = version.files[0]
@@ -170,6 +202,22 @@ async def test_list_versions_parses_latest_spigot_build() -> None:
     assert file.url == (
         "https://download.geysermc.org/v2/projects/floodgate"
         "/versions/2.2.5/builds/138/downloads/spigot"
+    )
+
+
+async def test_update_to_a_later_build_reads_other_than_the_installed_one() -> None:
+    """Builds 138 and 143 are both 2.2.5. The install stores the label of the build
+    it installs and the update check offers the later build's, and the Plugins tab
+    shows both labels as they are, so they must differ."""
+    [installed] = await _catalog_with_build(_BUILD).list_versions(
+        "geysermc-floodgate", loader="paper"
+    )
+    [update] = await _catalog_with_build(_BUILD_143).list_versions(
+        "geysermc-floodgate", loader="paper"
+    )
+    assert (installed.version_number, update.version_number) == (
+        "2.2.5-b138",
+        "2.2.5-b143",
     )
 
 
