@@ -2214,6 +2214,12 @@ function Settings({
     },
     onError: (error) => {
       setConfirmOpen(false);
+      // Its own text: the delete packs the world first, and a file of it that
+      // cannot be read refuses every retry.
+      if (error instanceof ApiError && error.reason === "storage_unavailable") {
+        showToast(t("serverDetail.deleteStorageUnavailable"), "error");
+        return;
+      }
       onError(error);
     },
   });

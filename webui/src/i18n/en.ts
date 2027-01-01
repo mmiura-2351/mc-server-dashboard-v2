@@ -885,6 +885,11 @@ export const en = {
   "serverDetail.exportTooLarge":
     "Could not export the server: its files, its client-only mods and the export's export_metadata.json total more than the 8 GiB an import takes, so nothing was exported. To keep a copy of its files, download its folders from the Files tab.",
   "serverDetail.deleted": "Server deleted.",
+  // 503 storage_unavailable on the danger-zone delete: it packs the world
+  // first and is refused while the store cannot read a file of it. A retry
+  // clears an outage; a damaged file stays until a backup replaces the world.
+  "serverDetail.deleteStorageUnavailable":
+    "Could not delete the server: storage could not read its files. Try again shortly. If it keeps failing, one of them may be damaged: restore a backup on the Backups tab, then delete the server.",
   "serverDetail.error.notStopped": "Stop the server before making this change.",
   // The at-rest precondition (409 server_unsettled). Shared by the danger-zone
   // and actions-bar surfaces via the lifecycle mapping, so it names no single

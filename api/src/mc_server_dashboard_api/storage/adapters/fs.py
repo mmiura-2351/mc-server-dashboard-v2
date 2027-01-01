@@ -2656,8 +2656,26 @@ class FsStorage(Storage):
         )
         os.close(fd)
         tmp = Path(tmp_name)
+        member: str | None = None
+
+        def _packing(name: str) -> None:
+            nonlocal member
+            member = name
+
         try:
-            _write_tar_gz(current, tmp)
+            try:
+                _write_tar_gz(current, tmp, on_member=_packing)
+            except Exception as exc:
+                # The delete refuses until the pack succeeds, and a file it cannot
+                # read keeps refusing it: the log names the file.
+                _LOG.warning(
+                    "packing the final snapshot of a server being deleted stopped "
+                    "at %r: %s; its working set is kept",
+                    member,
+                    exc,
+                    extra={"server_id": str(server_id.value)},
+                )
+                raise
             # Make final.tar.gz durable BEFORE the ``current`` unlink below destroys
             # the only re-packable source: fsync the tar's data blocks (the tmp file)
             # before the rename, then fsync server_root after it. Without this, a power
@@ -4990,7 +5008,12 @@ def _ingest_member_filter(member: tarfile.TarInfo, dest: str) -> tarfile.TarInfo
     return _plain_member_filter(plain, dest)
 
 
-def _add_plain(tar: tarfile.TarFile, directory: Path, child: Path) -> None:
+def _add_plain(
+    tar: tarfile.TarFile,
+    directory: Path,
+    child: Path,
+    on_member: Callable[[str], None] | None = None,
+) -> None:
     """Add ``child`` of ``directory`` to ``tar`` as plain files and directories.
 
     The emit-side half of :func:`_plain_member_filter`, for a store
@@ -5005,6 +5028,8 @@ def _add_plain(tar: tarfile.TarFile, directory: Path, child: Path) -> None:
     walk adds what that recursion would add, in its order: a directory
     before its entries, those sorted by name, entering each directory the filter
     keeps.
+
+    ``on_member`` is called with each entry's name before the entry is read.
     """
 
     # Whether the filter kept the entry just added as a directory, to enter.
@@ -5022,6 +5047,8 @@ def _add_plain(tar: tarfile.TarFile, directory: Path, child: Path) -> None:
     pending = [child.name]
     while pending:
         arcname = pending.pop()
+        if on_member is not None:
+            on_member(arcname)
         tar.add(directory / arcname, arcname=arcname, recursive=False, filter=_plain)
         if entered:
             entered = False
@@ -5034,16 +5061,18 @@ def _write_tar_gz(
     archive: Path,
     max_bytes: int | None = None,
     max_entries: int | None = None,
+    on_member: Callable[[str], None] | None = None,
 ) -> None:
     """Write a self-contained gzip-compressed tar of ``directory`` to ``archive``.
 
     With ``max_bytes``, a tar longer than that is :class:`ArchiveTooLargeError`,
     and with ``max_entries``, one of more members than that (:class:`_CappedTarGz`).
+    ``on_member`` is called with each member's name before the member is read.
     """
 
     with _CappedTarGz(archive, max_bytes, max_entries) as tar:
         for child in sorted(directory.iterdir(), key=lambda p: p.name):
-            _add_plain(tar, directory, child)
+            _add_plain(tar, directory, child, on_member)
 
 
 class _CappedTarGz:
