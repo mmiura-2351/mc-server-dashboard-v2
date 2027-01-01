@@ -1892,8 +1892,8 @@ MC Dashboard`).
   backups (the table's source badge distinguishes the rows); manual /
   uploaded / event backups are never auto-deleted. The tiered hint says
   instead that each count keeps the newest scheduled backup of the most recent
-  days, weeks or months that hold one, and that one without a backup does not
-  count. A backup marked Damaged (`quarantined`) ranks behind the rest:
+  days, weeks or months (UTC) that hold one, and that one without a backup
+  does not count. A backup marked Damaged (`quarantined`) ranks behind the rest:
   keep-last-N keeps it only when the backups ranked ahead of it are too few to
   reach the number to keep, and tiered only when its day, week or month has no
   backup ranked ahead of it. One whose size is unknown, Damaged or not, ranks
