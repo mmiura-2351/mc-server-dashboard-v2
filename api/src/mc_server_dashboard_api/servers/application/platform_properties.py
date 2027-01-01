@@ -134,10 +134,21 @@ async def assigned_resource_pack(
     """
 
     async with uow:
-        assignment = await uow.resource_packs.get_assignment_by_server(server_id)
-        if assignment is None:
-            return None
-        pack = await uow.resource_packs.get_by_id(assignment.resource_pack_id)
+        return await read_assigned_resource_pack(
+            uow, server_id=server_id, public_base_url=public_base_url
+        )
+
+
+async def read_assigned_resource_pack(
+    uow: UnitOfWork, *, server_id: ServerId, public_base_url: str
+) -> ResourcePackProperties | None:
+    """:func:`assigned_resource_pack`, read in *uow*, which the caller has
+    entered."""
+
+    assignment = await uow.resource_packs.get_assignment_by_server(server_id)
+    if assignment is None:
+        return None
+    pack = await uow.resource_packs.get_by_id(assignment.resource_pack_id)
     if pack is None:
         return None
     return ResourcePackProperties(

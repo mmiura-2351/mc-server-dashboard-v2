@@ -1,6 +1,7 @@
 package instancemanager
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -14,15 +15,20 @@ import (
 )
 
 // The seed a start or a restart carries is the server.properties the API renders
-// from the server's assigned game port and a fresh RCON password. These tests pin
-// how the Worker applies it at every launch, a restart's relaunch included: whole
-// when nothing is at the name, as its four port and RCON lines over a regular
-// file, and never over anything else.
+// from the server's assigned game port, a fresh RCON password and the URL of the
+// server's resource pack. These tests pin how the Worker applies it at every
+// launch, a restart's relaunch included: whole when nothing is at the name, as
+// its four port and RCON lines and its resource-pack line over a regular file,
+// and never over anything else.
 
 const testSeed = "server-port=30001\nenable-rcon=true\nrcon.port=30002\nrcon.password=secret\n"
 
 // restartSeed is a later seed for the same server, with another password.
 const restartSeed = "server-port=30001\nenable-rcon=true\nrcon.port=30002\nrcon.password=rotated\n"
+
+// packSeed is the seed of a server with a resource pack: its URL under the
+// public base URL the API runs with now, then the four lines.
+const packSeed = "resource-pack=https://mc.example.com/p.zip\n" + testSeed
 
 // propertiesProbeDriver records what is at server.properties in the working dir
 // each time an instance is started.
@@ -134,7 +140,9 @@ func TestLaunchWritesTheSeedWhenServerPropertiesIsAbsent(t *testing.T) {
 
 func TestLaunchAppliesTheSeedToWhatIsAtServerProperties(t *testing.T) {
 	tests := []struct {
-		name  string
+		name string
+		// seed is the start's seed; empty is testSeed.
+		seed  string
 		plant func(t *testing.T, path string)
 		// seen is what the driver's start finds at the name; empty when the
 		// start is refused before the driver.
@@ -154,6 +162,20 @@ func TestLaunchAppliesTheSeedToWhatIsAtServerProperties(t *testing.T) {
 			},
 			seen:  []string{testSeed + "motd=mine\n" + testSeed},
 			after: testSeed + "motd=mine\n" + testSeed,
+		},
+		{
+			// A file a pack was assigned in under another public base URL: the
+			// seed's resource-pack line replaces the file's, and the pack's
+			// other lines stay.
+			name: "resource-pack line",
+			seed: packSeed,
+			plant: func(t *testing.T, path string) {
+				if err := os.WriteFile(path, []byte("resource-pack=http://api:8000/p.zip\nresource-pack-sha1=abc\n"), 0o640); err != nil {
+					t.Fatal(err)
+				}
+			},
+			seen:  []string{packSeed + "resource-pack-sha1=abc\n" + packSeed},
+			after: packSeed + "resource-pack-sha1=abc\n" + packSeed,
 		},
 		{
 			// What the server's own code can put at the name. The
@@ -177,7 +199,7 @@ func TestLaunchAppliesTheSeedToWhatIsAtServerProperties(t *testing.T) {
 			tt.plant(t, filepath.Join(dir, "server.properties"))
 
 			start := startCmd()
-			start.PropertiesSeed = []byte(testSeed)
+			start.PropertiesSeed = []byte(cmp.Or(tt.seed, testSeed))
 			res := m.Handle(context.Background(), start)
 			if res.Success != (tt.wantCode == 0) || res.ErrorCode != tt.wantCode {
 				t.Fatalf("start = %+v, want error code %v", res, tt.wantCode)

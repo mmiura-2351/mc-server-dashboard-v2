@@ -171,6 +171,45 @@ func TestBuildLaunchPlanForgeLaunch(t *testing.T) {
 	}
 }
 
+// With a memory limit, the Forge and NeoForge args-file launch puts the derived
+// heap after user_jvm_args.txt and before the args file, whose main class ends
+// the JVM options. The JVM takes the last of a repeated heap flag, so a heap
+// size in the user file gives way to the derived one. At a 4096 MiB limit the
+// heap is 3277 MiB.
+func TestBuildLaunchPlanLoaderHeapFollowsUserJVMArgs(t *testing.T) {
+	cases := []struct {
+		name    string
+		mode    LaunchMode
+		argsRel string
+	}{
+		{"forge", LaunchModeForgeArgsfile, "libraries/net/minecraftforge/forge/1.20.1-47.2.0/unix_args.txt"},
+		{"neoforge", LaunchModeNeoForgeArgsfile, "libraries/net/neoforged/neoforge/21.1.268/unix_args.txt"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeFile(t, filepath.Join(dir, ForgeInstalledMarker))
+			writeFile(t, filepath.Join(dir, tc.argsRel))
+			writeFile(t, filepath.Join(dir, "user_jvm_args.txt"))
+			spec := InstanceSpec{ServerID: "s1", WorkingDir: dir, JarRelpath: "server.jar", LaunchMode: tc.mode, MemoryLimitMB: 4096}
+
+			plan, err := BuildLaunchPlan(spec, hostPaths(dir))
+			if err != nil {
+				t.Fatalf("BuildLaunchPlan: %v", err)
+			}
+			want := []string{
+				"@" + filepath.Join(dir, "user_jvm_args.txt"),
+				"-Xms3277M", "-Xmx3277M",
+				"@" + filepath.Join(dir, filepath.FromSlash(tc.argsRel)),
+				"nogui",
+			}
+			if plan.NeedsInstall || !equalArgs(plan.LaunchArgs, want) {
+				t.Fatalf("plan = %+v, want LaunchArgs %v", plan, want)
+			}
+		})
+	}
+}
+
 // Forge launch omits the user JVM args file when it is absent.
 func TestBuildLaunchPlanForgeLaunchNoUserArgs(t *testing.T) {
 	dir := t.TempDir()

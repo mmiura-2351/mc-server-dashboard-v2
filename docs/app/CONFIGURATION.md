@@ -291,7 +291,7 @@ marks keys with no default.
 | `server.host` | `0.0.0.0` | | Bind address for both listeners the API process hosts: the HTTP API (REST + data-plane endpoint) and the control-plane gRPC server. IPv4 or IPv6 literal. See the bind note below for the compose/container topology. |
 | `server.http_port` | `8000` | | Port for the HTTP API. Must be 0..65535; `0` binds an OS-assigned ephemeral port. See the bind note below for the compose/container topology. |
 | `server.grpc_port` | `50051` | | Port the control-plane gRPC server listens on for Worker-initiated streams (REQUIREMENTS.md Section 5.1). Must be 0..65535; `0` binds an OS-assigned ephemeral port. |
-| `server.public_base_url` | *required for hydrate/snapshot* | | Externally reachable base URL of the API's data-plane HTTP endpoint, handed to Workers for hydrate/snapshot transfer (REQUIREMENTS.md Section 5.2, STORAGE.md Section 8). Optional in code so a process that never dispatches a transfer need not set it; a lifecycle command that needs it fails fast when it is unset. Must be an origin, `http(s)://host[:port]`; a trailing slash is dropped. |
+| `server.public_base_url` | *required for hydrate/snapshot* | | Externally reachable base URL of the API's data-plane HTTP endpoint, handed to Workers for hydrate/snapshot transfer (REQUIREMENTS.md Section 5.2, STORAGE.md Section 8). Optional in code so a process that never dispatches a transfer need not set it; a lifecycle command that needs it fails fast when it is unset. Must be an origin, `http(s)://host[:port]`; a trailing slash is dropped. It is also the base of each resource pack's download URL, the one Minecraft clients fetch the pack from: the URL a server's Resource pack card shows, the one an assign writes into the server's `server.properties` (`resource-pack`), and the one each start and restart of a server with an assigned port writes there again. So after a change, a server sends its players the new URL from its next start or restart; a server with no assigned port keeps the URL its pack was assigned under. Unset, that URL is a relative path. |
 | `server.data_plane_base_url` | `server.public_base_url` | | Base URL handed to Workers for hydrate/snapshot transfers instead of `server.public_base_url`. Defaults to `server.public_base_url`, so a split deployment with no edge proxy needs no separate setting. Set this on a deployment whose public URL routes through a body-size-capped edge (e.g. Cloudflare Tunnel, ~100 MB, see `DEPLOYMENT.md` Section 8) to an internal address instead, so a co-located Worker's working-set upload bypasses the edge rather than hairpinning through it and 413ing. A **cross-host** Worker must always set it explicitly — neither the compose-internal pin nor the public URL is right there (`DEPLOYMENT.md` Section 8). Because that omission otherwise only surfaces at transfer time, the API logs a startup `WARN` when this is unset while `server.public_base_url` is set; setting it explicitly — including to the same value as `server.public_base_url` — records the intent and silences the warning. Must be an origin, like `server.public_base_url`. |
 | `control.enabled` | `true` | | Whether the API hosts the control-plane gRPC server in this process (REQUIREMENTS.md Section 5.1). When `true`, `control.worker_credential` is required (fail-fast). |
 | `control.worker_credential` | *required when enabled* | secret | Shared credential a Worker must present (`authorization: Bearer <credential>` metadata) to authenticate its stream (REQUIREMENTS.md NFR-SEC-1); the API-side counterpart of the Worker's `api.credential` (Section 6.1). Printable ASCII characters only: gRPC metadata carries no other. |
@@ -1579,8 +1579,16 @@ derives the JVM heap from it: `-Xms = -Xmx = limit − max(limit/5, 256 MiB)`,
 reserving headroom for JVM off-heap/native overhead so the heap stays under the
 limit. **An unset limit is `memory_limit.max_mb` when the operator sets one
 (Section 5.9); with no `max_mb`, it leaves the heap at the JVM default and the
-container unlimited.** The limit is also
-a **hard ceiling** the process cannot exceed:
+container unlimited.**
+
+On Forge and NeoForge the server's `user_jvm_args.txt` comes before the derived
+heap flags on the command line, and the JVM takes the last of a repeated flag.
+So when a limit applies, the derived heap replaces any heap size the file sets
+(`-Xms`, `-Xmx` or their `-XX:` forms, such as `-XX:MaxHeapSize`). With no
+limit and no `max_mb`, the file's heap size applies. The file's other flags,
+such as a choice of garbage collector, apply as the file sets them.
+
+The limit is also a **hard ceiling** the process cannot exceed:
 
 | Driver | Memory guarantee | Mechanism |
 |---|---|---|
