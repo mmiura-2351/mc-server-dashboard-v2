@@ -3074,14 +3074,18 @@ async def _forget_removed_folder(client: S3Client, key: str) -> None:
     """Keep SeaweedFS from deleting the file about to be stored at the new ``key``.
 
     Its EmptyFolderCleaner removes a folder whose last key is gone, in the background
-    and by its path alone, minutes later. It queues a folder a second time when it
-    removes a folder below it. A file stored at that path in between is deleted as if it
-    were the empty folder, with nothing reported. Only the creation of a folder takes
-    the path out of the queue, so an empty one is made there and removed before the file
-    is stored. That creation counts only where no folder stands, and the emptied one can
-    still be there, so it is removed first.
+    and by its path alone, minutes later. It mostly queues a folder a second time when
+    it removes a folder below it, from a second delivery of its own delete event. That
+    is a race: the delivery is lost when it arrives before the folder is taken off the
+    queue, and under load 4% to 12.5% of the removed folders were not queued again. A
+    file stored at a queued path in between is deleted as if it were the empty folder,
+    with nothing reported. Only the creation of a folder takes the path out of the
+    queue, so an empty one is made there and removed before the file is stored, which
+    keeps the file whether or not the folder was queued again. That creation counts only
+    where no folder stands, and the emptied one can still be there, so it is removed
+    first.
 
-    Undocumented behaviour, read in the source of SeaweedFS 4.57 and measured on it.
+    Undocumented behaviour, read in the source of SeaweedFS 4.59 and measured on it.
     ``test_a_file_at_a_removed_folders_path_is_kept`` checks it on the live store. Any
     other S3 store takes the three requests for an empty object that comes and goes. A
     snapshot's and a restore's keys are under a prefix of their own, never used before,
