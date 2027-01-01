@@ -401,6 +401,55 @@ describe("resource packs library", () => {
     act(() => resetUploadProgress());
   });
 
+  it("leaves the upload dialog opened next, and its name, as they were at a cancelled upload's answer", async () => {
+    resetUploadProgress();
+    signedIn();
+    const routed = fetchMock.getMockImplementation();
+    let answer = () => {};
+    fetchMock.mockImplementation(
+      (input: RequestInfo | URL, init?: RequestInit) =>
+        String(input) === "/api/resource-packs" && init?.method === "POST"
+          ? new Promise<Response>((resolve) => {
+              answer = () => resolve(jsonResponse({}, 201));
+            })
+          : routed?.(input, init),
+    );
+    renderApp({ path: "/resource-packs" });
+    const open = async () =>
+      fireEvent.click(
+        await screen.findByRole("button", { name: t("resourcePacks.upload") }),
+      );
+    const listReads = () =>
+      calls.filter((c) => c.method === "GET" && c.url === "/api/resource-packs")
+        .length;
+    await open();
+    fireEvent.change(await screen.findByRole("textbox"), {
+      target: { value: "First" },
+    });
+    fireEvent.change(screen.getByLabelText(t("common.chooseFile")), {
+      target: { files: [new File(["content"], "first.zip")] },
+    });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("resourcePacks.uploadDialog.submit"),
+      }),
+    );
+    await screen.findByRole("progressbar");
+    fireEvent.keyDown(document, { key: "Escape" });
+    await open();
+    fireEvent.change(await screen.findByRole("textbox"), {
+      target: { value: "Second" },
+    });
+    const reads = listReads();
+
+    await act(async () => answer());
+    expect(
+      await screen.findByText(t("resourcePacks.uploaded")),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(listReads()).toBeGreaterThan(reads));
+    expect(screen.getByRole("textbox")).toHaveValue("Second");
+  });
+
   it("shows an error toast when upload fails", async () => {
     signedIn({ uploadError: true });
 

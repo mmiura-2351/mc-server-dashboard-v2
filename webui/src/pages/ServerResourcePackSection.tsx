@@ -105,7 +105,12 @@ export function ServerResourcePackSection({
   const queryClient = useQueryClient();
 
   const [assignOpen, setAssignOpen] = useState(false);
-  const [removeOpen, setRemoveOpen] = useState(false);
+  // The assignment pending removal. An answer closes the dialog that sent it,
+  // and no other opened since: each opening sets a copy of its own.
+  const [removing, setRemoving] =
+    useState<ResourcePackAssignmentResponse | null>(null);
+  const closeRemove = (opened: ResourcePackAssignmentResponse) =>
+    setRemoving((open) => (open === opened ? null : open));
 
   const canUpdate = can("server:update", { serverId });
   const supportsRequirePrompt = supportsResourcePackOptions(server.mc_version);
@@ -146,20 +151,20 @@ export function ServerResourcePackSection({
   };
 
   const unassign = useMutation({
-    mutationFn: () =>
+    mutationFn: (_opened: ResourcePackAssignmentResponse) =>
       api.delete(
         apiPath(
           "/api/communities/{community_id}/servers/{server_id}/resource-pack",
           { community_id: communityId, server_id: serverId },
         ),
       ),
-    onSuccess: () => {
+    onSuccess: (_data, opened) => {
       showToast(t("serverDetail.resourcePack.unassigned"), "success");
-      setRemoveOpen(false);
+      closeRemove(opened);
       refresh();
     },
-    onError: (error) => {
-      setRemoveOpen(false);
+    onError: (error, opened) => {
+      closeRemove(opened);
       if (onForbidden(error)) {
         return;
       }
@@ -214,7 +219,7 @@ export function ServerResourcePackSection({
           holdReason={holdReason}
           supportsRequirePrompt={supportsRequirePrompt}
           onChange={() => setAssignOpen(true)}
-          onRemove={() => setRemoveOpen(true)}
+          onRemove={() => setRemoving({ ...assignment })}
         />
       )}
       {assignOpen && (
@@ -226,7 +231,6 @@ export function ServerResourcePackSection({
           initialPrompt={assignment?.resource_pack_prompt ?? undefined}
           supportsRequirePrompt={supportsRequirePrompt}
           onSuccess={() => {
-            setAssignOpen(false);
             showToast(t("serverDetail.resourcePack.assigned"), "success");
             refresh();
           }}
@@ -234,15 +238,15 @@ export function ServerResourcePackSection({
         />
       )}
       <Modal
-        open={removeOpen}
+        open={removing !== null}
         title={t("serverDetail.resourcePack.removeDialog.title")}
-        onClose={() => setRemoveOpen(false)}
+        onClose={() => setRemoving(null)}
         footer={
           <>
             <button
               type="button"
               className="btn ghost"
-              onClick={() => setRemoveOpen(false)}
+              onClick={() => setRemoving(null)}
             >
               {t("common.cancel")}
             </button>
@@ -250,7 +254,11 @@ export function ServerResourcePackSection({
               type="button"
               className="btn danger"
               disabled={unassign.isPending}
-              onClick={() => unassign.mutate()}
+              onClick={() => {
+                if (removing !== null) {
+                  unassign.mutate(removing);
+                }
+              }}
             >
               {t("serverDetail.resourcePack.removeDialog.confirm")}
             </button>
@@ -416,6 +424,7 @@ function AssignDialog({
   initialRequire?: boolean;
   initialPrompt?: string;
   supportsRequirePrompt: boolean;
+  /** The pack was assigned, whether or not this dialog is still open. */
   onSuccess: () => void;
   onClose: () => void;
 }) {
@@ -452,7 +461,6 @@ function AssignDialog({
     onSuccess,
     onError: (error) => {
       if (onForbidden(error)) {
-        onClose();
         return;
       }
       if (error instanceof ApiError && error.reason === "seed_failed") {
@@ -492,7 +500,18 @@ function AssignDialog({
             type="button"
             className="btn primary"
             disabled={!selectable || assign.isPending}
-            onClick={() => assign.mutate()}
+            // The callbacks of a `mutate` call do not run once this dialog has
+            // closed, so an answer leaves the one opened since alone.
+            onClick={() =>
+              assign.mutate(undefined, {
+                onSuccess: onClose,
+                onError: (error) => {
+                  if (error instanceof ApiError && error.status === 403) {
+                    onClose();
+                  }
+                },
+              })
+            }
           >
             {t("serverDetail.resourcePack.assignDialog.submit")}
           </button>

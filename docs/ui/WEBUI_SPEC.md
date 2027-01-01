@@ -2981,6 +2981,16 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   connected for, which is compensated too: if Start is offered again, nothing
   was started; otherwise the start waits for the host to reconnect, and a stop
   cancels it. That server reads `unknown`, so Stop is offered.
+- **A start, stop or restart that no answer came back for** (#5990): one that
+  failed in transit (no status, or 0), or that met a 5xx with no `reason`,
+  such as a proxy's own error page: a 504, or the tunnel's 524 after 125
+  seconds. The API runs the action to its end all the same, and a start, a
+  stop or a restart can take longer than the tunnel waits. So the toast says
+  that no answer came back, that the action may still be running, and to
+  check the server's state before trying again, rather than the generic "try
+  again", which could repeat a restart of a server that has just come back.
+  An answer with a `reason` keeps its message above. The release without the
+  snapshot and both Exports keep the generic message.
 - **Two start 503s name the server's files, not the host** (#3317).
   `storage_unavailable` says the storage holding the server's files is
   unavailable: the start's EULA check or `accept_eula` write could not reach
