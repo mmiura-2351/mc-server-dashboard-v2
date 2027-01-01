@@ -44,6 +44,24 @@ export function statusPill(status: string): string {
   return "crashed";
 }
 
+// The words of a worker's status: the Overview's Workers tile counts the
+// statuses under the same ones.
+const WORKER_STATUS_KEY: Record<string, TranslationKey> = {
+  online: "admin.overview.workersOnline",
+  draining: "admin.overview.workersDraining",
+  offline: "admin.overview.workersOffline",
+};
+
+// A worker's status in the active locale; a status not mapped here is shown as
+// the API sent it.
+export function workerStatusLabel(
+  status: string,
+  tr: (key: TranslationKey) => string,
+): string {
+  const key = WORKER_STATUS_KEY[status];
+  return key === undefined ? status : tr(key);
+}
+
 // A Worker's load as "assigned / max". max_servers 0 means the Worker sets no
 // cap (CONFIGURATION.md worker.max_servers), shown as ∞ rather than "/ 0".
 export function workerLoad(assigned: number, maxServers: number): string {

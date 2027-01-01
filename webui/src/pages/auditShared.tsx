@@ -147,6 +147,21 @@ export function targetTypeLabel(targetType: string): string {
   return key === undefined ? targetType : t(key);
 }
 
+// The audit `outcome` values the backend records (the Outcome enum in api
+// audit/domain/events.py), mapped to their label keys.
+const OUTCOME_LABEL_KEY: Record<string, TranslationKey> = {
+  success: "communitySettings.audit.outcome.success",
+  denied: "communitySettings.audit.outcome.denied",
+  error: "communitySettings.audit.outcome.error",
+};
+
+// Human-readable label for an audit `outcome`; an unmapped value falls back to
+// the raw value, like operationLabel.
+function outcomeLabel(outcome: string): string {
+  const key = OUTCOME_LABEL_KEY[outcome];
+  return key === undefined ? outcome : t(key);
+}
+
 // One page; the API caps a single query at 200 and defaults to 50 (audit.py).
 export const PAGE_SIZE = 50;
 
@@ -384,7 +399,7 @@ function AuditRow({
         ) : null}
         <td title={actorTitle}>{actor}</td>
         <td title={entry.operation}>{operationLabel(entry.operation)}</td>
-        <td>{entry.outcome}</td>
+        <td>{outcomeLabel(entry.outcome)}</td>
         <td title={rawTarget === "" ? undefined : rawTarget}>{targetText}</td>
       </tr>
       {open && (

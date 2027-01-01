@@ -1,7 +1,8 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearAccessToken } from "../auth/tokenStore.ts";
-import { t } from "../i18n/index.ts";
+import { setLanguage, t } from "../i18n/index.ts";
+import { apiEnumValues } from "../test/apiEnum.ts";
 import { renderApp } from "../test/render.tsx";
 
 function jsonResponse(body: unknown): Response {
@@ -123,8 +124,12 @@ describe("admin workers page", () => {
 
     expect(await screen.findByText("worker-a")).toBeInTheDocument();
     expect(screen.getByText("worker-b")).toBeInTheDocument();
-    expect(screen.getByText("online")).toBeInTheDocument();
-    expect(screen.getByText("draining")).toBeInTheDocument();
+    expect(
+      screen.getByText(t("admin.overview.workersOnline")),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(t("admin.overview.workersDraining")),
+    ).toBeInTheDocument();
 
     expect(screen.getByText("process")).toBeInTheDocument();
 
@@ -144,6 +149,36 @@ describe("admin workers page", () => {
     expect(rowOf("worker-a").getByText("2 / 8")).toBeInTheDocument();
     expect(rowOf("worker-b").getByText("1 / ∞")).toBeInTheDocument();
     expect(rowOf("worker-b").queryByText("1 / 0")).not.toBeInTheDocument();
+  });
+
+  it("names each status the API defines in Japanese, and an unknown one as sent", async () => {
+    const known = apiEnumValues("fleet/domain/entities.py", "WorkerStatus");
+    signedIn(undefined, {
+      workers: [...known, "retired"].map((status) => ({
+        ...WORKERS.workers[0],
+        id: `worker-${status}`,
+        status,
+      })),
+    });
+    setLanguage("ja");
+    try {
+      renderApp({ path: "/admin/workers" });
+
+      await screen.findByText("worker-retired");
+      const pillOf = (status: string) =>
+        screen
+          .getByText(`worker-${status}`)
+          .closest("tr")
+          ?.querySelector(".pill")?.textContent;
+      for (const status of known) {
+        expect(pillOf(status)).toMatch(
+          /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u,
+        );
+      }
+      expect(pillOf("retired")).toBe("retired");
+    } finally {
+      setLanguage("en");
+    }
   });
 
   it("shows the API's version and marks only a Worker on another release tag", async () => {
@@ -367,7 +402,9 @@ describe("admin workers page", () => {
     const row = within(
       (await screen.findByText("worker-b")).closest("tr") as HTMLElement,
     );
-    expect(row.getByText("offline")).toBeInTheDocument();
+    expect(
+      row.getByText(t("admin.overview.workersOffline")),
+    ).toBeInTheDocument();
     fireEvent.click(
       row.getByRole("button", { name: t("admin.workers.undrain") }),
     );
