@@ -292,13 +292,16 @@ async def test_prune_never_removes_a_live_prunes_spool(
     real_write_tar_gz = fs_module._write_tar_gz
 
     def gated_write_tar_gz(
-        directory: Path, archive: Path, max_bytes: int | None = None
+        directory: Path,
+        archive: Path,
+        max_bytes: int | None = None,
+        on_member: Callable[[str], None] | None = None,
     ) -> None:
         spool_present.append(archive.exists())
         entered.set()
         release.wait(timeout=10)
         spool_present.append(archive.exists())
-        real_write_tar_gz(directory, archive, max_bytes)
+        real_write_tar_gz(directory, archive, max_bytes, on_member=on_member)
 
     monkeypatch.setattr(fs_module, "_write_tar_gz", gated_write_tar_gz)
 

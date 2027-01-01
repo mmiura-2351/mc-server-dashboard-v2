@@ -17,7 +17,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import { backupStatsKey, backupsKey } from "../api/backupQueryKeys.ts";
 import { ApiError, api } from "../api/client.ts";
@@ -45,7 +45,6 @@ import { Modal } from "../components/Modal.tsx";
 import { ResizableTable } from "../components/ResizableColumns.tsx";
 import { revealFocused } from "../components/revealFocused.ts";
 import { useToast } from "../components/Toast.tsx";
-import { formatDateTime } from "../format.ts";
 import { getLanguage, type TranslationKey, t } from "../i18n/index.ts";
 import type { PermissionCode } from "../permissions/catalog.ts";
 import type { Can } from "../permissions/useCan.ts";
@@ -475,12 +474,18 @@ export function ServerSchedulesTab({
                     </td>
                     <td>
                       {schedule.last_run_at !== null
-                        ? formatDateTime(schedule.last_run_at)
+                        ? formatInTimezone(
+                            schedule.last_run_at,
+                            schedule.timezone,
+                          )
                         : t("schedules.none")}
                     </td>
                     <td>
                       {schedule.next_run_at !== null
-                        ? formatDateTime(schedule.next_run_at)
+                        ? formatInTimezone(
+                            schedule.next_run_at,
+                            schedule.timezone,
+                          )
                         : t("schedules.none")}
                     </td>
                     <td className="row-actions">
@@ -1652,6 +1657,7 @@ function RunHistoryDialog({
         pending={query.isPending}
         runs={query.data}
         errored={query.isError}
+        timezone={schedule.timezone}
       />
     </Modal>
   );
@@ -1661,10 +1667,13 @@ function RunHistoryBody({
   pending,
   runs,
   errored,
+  timezone,
 }: {
   pending: boolean;
   runs: ScheduleRunResponse[] | undefined;
   errored: boolean;
+  /** The schedule's IANA timezone, for formatting the run times. */
+  timezone: string;
 }) {
   if (pending) {
     return <p className="sub">{t("schedules.runs.loading")}</p>;
@@ -1680,39 +1689,42 @@ function RunHistoryBody({
     return <p className="sub">{t("schedules.runs.empty")}</p>;
   }
   return (
-    <table className="data schedules-runs">
-      <thead>
-        <tr>
-          <th>{t("schedules.runs.col.outcome")}</th>
-          <th>{t("schedules.runs.col.detail")}</th>
-          <th>{t("schedules.runs.col.started")}</th>
-          <th>{t("schedules.runs.col.finished")}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {runs.map((run) => {
-          const label = OUTCOME_LABEL[run.outcome];
-          return (
-            <tr key={run.id}>
-              <td>
-                <span className={`badge run-${run.outcome}`}>
-                  {label !== undefined ? t(label) : run.outcome}
-                </span>
-              </td>
-              <td>
-                {/* The host did not confirm the result: say what that means
+    <>
+      <p className="sub">{t("schedules.timesIn", { zone: timezone })}</p>
+      <table className="data schedules-runs">
+        <thead>
+          <tr>
+            <th>{t("schedules.runs.col.outcome")}</th>
+            <th>{t("schedules.runs.col.detail")}</th>
+            <th>{t("schedules.runs.col.started")}</th>
+            <th>{t("schedules.runs.col.finished")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {runs.map((run) => {
+            const label = OUTCOME_LABEL[run.outcome];
+            return (
+              <tr key={run.id}>
+                <td>
+                  <span className={`badge run-${run.outcome}`}>
+                    {label !== undefined ? t(label) : run.outcome}
+                  </span>
+                </td>
+                <td>
+                  {/* The host did not confirm the result: say what that means
                     rather than echo the bare category. */}
-                {run.outcome === "unknown"
-                  ? t("schedules.runs.unknownDetail")
-                  : (run.detail ?? t("schedules.none"))}
-              </td>
-              <td>{formatDateTime(run.started_at)}</td>
-              <td>{formatDateTime(run.finished_at)}</td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
+                  {run.outcome === "unknown"
+                    ? t("schedules.runs.unknownDetail")
+                    : (run.detail ?? t("schedules.none"))}
+                </td>
+                <td>{formatInTimezone(run.started_at, timezone)}</td>
+                <td>{formatInTimezone(run.finished_at, timezone)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </>
   );
 }
 
@@ -1727,14 +1739,44 @@ function intervalToForm(seconds: number): {
   return { value: String(seconds / 60), unit: "minutes" };
 }
 
-/** Format an ISO datetime in the given IANA timezone (the schedule's zone). */
-function formatInTimezone(iso: string, tz: string): string {
+/**
+ * Format an ISO datetime in the given IANA timezone (the schedule's zone),
+ * with the zone's short name in the viewer's locale ("EST", "EDT", "GMT+9"),
+ * so the two passes of an hour a DST change repeats read apart. The name is
+ * kept on one line, as a browser may break "GMT-5" after its minus sign.
+ */
+function formatInTimezone(iso: string, tz: string): ReactNode {
+  const options: Intl.DateTimeFormatOptions = {
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "numeric",
+    second: "numeric",
+    timeZoneName: "short",
+  };
+  let format: Intl.DateTimeFormat;
   try {
-    return new Date(iso).toLocaleString(undefined, { timeZone: tz });
+    format = new Intl.DateTimeFormat(undefined, { ...options, timeZone: tz });
   } catch {
     // Invalid zone (shouldn't happen, but fall back to browser-local).
-    return new Date(iso).toLocaleString();
+    format = new Intl.DateTimeFormat(undefined, options);
   }
+  const date = new Date(iso);
+  // format() is the text toLocaleString gives; formatToParts only finds the
+  // name in it, as its parts keep a narrow no-break space before AM/PM.
+  const text = format.format(date);
+  const zone =
+    format.formatToParts(date).find((part) => part.type === "timeZoneName")
+      ?.value ?? "";
+  const at = text.lastIndexOf(zone);
+  return (
+    <>
+      {text.slice(0, at)}
+      <span className="zone-name">{zone}</span>
+      {text.slice(at + zone.length)}
+    </>
+  );
 }
 
 type PreviewError = FormError<"cadence" | "timezone">;
@@ -1856,6 +1898,7 @@ function NextRunsPreview({
       )}
       {runs !== null && !loading && error === null && (
         <>
+          <p className="sub">{t("schedules.timesIn", { zone: timezone })}</p>
           <ul className="schedule-preview-list">
             {runs.map((run) => (
               <li key={run}>{formatInTimezone(run, timezone)}</li>

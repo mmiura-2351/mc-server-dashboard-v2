@@ -222,7 +222,7 @@ view-distance=10</textarea>
           <div class="row">
             <div>
               <strong>Delete server</strong>
-              <div class="desc">Permanently removes the server, its data and backups.</div>
+              <div class="desc">Permanently removes the server. Its latest backup and a final archive of its world stay in storage, where only a platform administrator can reach them.</div>
             </div>
             <button class="btn danger" onclick="openModal('delete-modal')">Delete…</button>
           </div>
@@ -255,7 +255,7 @@ view-distance=10</textarea>
 <div class="modal-backdrop" id="delete-modal">
   <div class="card modal">
     <h2 style="color:var(--red)">Delete server</h2>
-    <p style="font-size:13px;color:var(--text-dim)">This permanently deletes <strong>survival</strong>, its world data and all 4 backups. This cannot be undone.</p>
+    <p style="font-size:13px;color:var(--text-dim)">This permanently deletes <strong>survival</strong>. This cannot be undone. Its latest backup and a final archive of its world stay in storage, where only a platform administrator can reach them.</p>
     <div class="field">
       <label>Type the server name to confirm</label>
       <input type="text" placeholder="survival">

@@ -232,7 +232,8 @@ same commit. To cut a release:
    the annotated tag's message (`--notes-from-tag`).
 
    No manual step in the GitHub UI is needed. If validation fails, delete the
-   bad tag (`git push origin :refs/tags/vX.Y.Z`) and push a corrected one.
+   bad tag on the remote and locally (`git push origin :refs/tags/vX.Y.Z`, then
+   `git tag -d vX.Y.Z`) and push a corrected one.
 
 5. Check the rc on dev (Section 4.4). A failure is fixed on `main`, and the
    fix is cut as the next rc, `-rc.(N+1)`, from step 1.

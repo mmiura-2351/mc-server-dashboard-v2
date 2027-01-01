@@ -1779,6 +1779,11 @@ button.link:focus-visible {
   color: var(--text-faint);
   margin: 6px 0 0;
 }
+/* A schedule time's zone name (ServerSchedulesTab.tsx), which a browser may
+ * otherwise break after the minus of "GMT-5". */
+.zone-name {
+  white-space: nowrap;
+}
 /* Next-runs preview (also inside the Modal). */
 .schedule-preview {
   margin-top: 4px;

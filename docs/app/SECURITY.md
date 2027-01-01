@@ -159,6 +159,40 @@ Section 7.2); the algorithm is:
 A successful authentication clears the active lockout and resets the back-off for
 that account.
 
+No endpoint ends a lockout early. An operator ends one by deleting the
+account's `account_lockout` row (Section 3), which resets its back-off too.
+Whoever registers an account chooses its name, so the statements below never
+carry the name: they reach the row through the account's id. On the deployment
+host, with `psql` as [`DEPLOYMENT.md`](../dev/DEPLOYMENT.md) runs it (`mcsd` is
+the `POSTGRES_USER` and `POSTGRES_DB` of `.env`), list the locked accounts:
+
+```sh
+docker compose exec -T db psql -U mcsd -d mcsd <<'SQL'
+SELECT u.id, u.username, u.email, l.locked_until
+FROM account_lockout l JOIN "user" u ON lower(u.username) = l.username
+WHERE l.locked_until > now();
+SQL
+```
+
+Then delete the row of the account to unlock, with its `id` in place of
+`<user-id>`. `DELETE 0` means that account has no row:
+
+```sh
+docker compose exec -T db psql -U mcsd -d mcsd <<'SQL'
+DELETE FROM account_lockout
+WHERE username = (SELECT lower(username) FROM "user" WHERE id = '<user-id>');
+SQL
+```
+
+The failures that locked the account still count for `username_window_seconds`,
+so until they age out, every further failure locks it again at once, a wrong
+password included. A correct password logs in unless the source IP is throttled
+(step 3; its `401` carries the full `ip_window_seconds` as `Retry-After`): the
+throttle refuses the password, and that refusal is such a failure. So a
+throttled user must wait until no try has come from that IP for
+`ip_window_seconds` (300 s by default); delete the row again if a try relocked
+the account, and the next correct password logs in.
+
 A login whose password could not be checked, because the hasher itself failed
 (Section 1), is not an authentication attempt: it leaves no record and no lockout
 of its own, and answers `503 password_verification_unavailable` without the
@@ -1399,7 +1433,7 @@ left to clean up: an abandoned one, an abuse case, an owner who left.
    |---|---|---|---|
    | `GET /admin/communities/{cid}/servers` | `ListServers` | per server: `id`, `name`, `desired_state`, `observed_state`, `worker_assigned`, `final_snapshot_refusal`, `working_set_torn_worker_id` | none (a read) |
    | `POST /admin/communities/{cid}/servers/{sid}/stop` | `StopServer`, graceful | the same seven fields | `server:admin_stop`: `success`, or `denied` / `error` on a refused or failed stop |
-   | `DELETE /admin/communities/{cid}/servers/{sid}` | `DeleteServer` | `204` | `server:admin_delete`: `success`, `denied` on a delete refused as not at rest or still assigned, or `error` on a delete that failed after its prune began ([`DATABASE.md`](DATABASE.md) Section 9) |
+   | `DELETE /admin/communities/{cid}/servers/{sid}` | `DeleteServer` | `204` | `server:admin_delete`: `success`, `denied` on a delete refused as not at rest or still assigned, or `error` on a delete that failed after its prune began, which leaves it incomplete, or that the store failed before then, which removed nothing ([`DATABASE.md`](DATABASE.md) Section 9) |
    | `POST /admin/communities/{cid}/servers/{sid}/clear-torn-working-set` | `ClearTornWorkingSet` | `204`, idempotent | `server:admin_clear_torn_working_set`: `success` |
 
    They run the member routes' use cases and give the member routes' answers.
