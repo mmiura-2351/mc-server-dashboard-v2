@@ -139,10 +139,10 @@ interface ModalProps {
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
-  /** A value that changes each time the dialog refuses a submit. After each
-   *  change the body scrolls, only as far as it takes, to show the first alert
-   *  in it, so an error raised out of view comes into view wherever the user
-   *  had scrolled to. */
+  /** A value that changes at least each time the dialog refuses a submit.
+   *  After each change the body scrolls, only as far as it takes, to show the
+   *  first alert in it, if any, so an error raised out of view comes into view
+   *  wherever the user had scrolled to. */
   revealAlert?: unknown;
 }
 
