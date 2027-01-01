@@ -27,6 +27,9 @@ from mc_server_dashboard_api.servers.application.catalog import (
     capture_catalog_dependencies,
     side_from_modrinth,
 )
+from mc_server_dashboard_api.servers.application.plugin_java import (
+    PluginJavaIncompatibleError,
+)
 from mc_server_dashboard_api.servers.application.plugin_manifest import ParsedManifest
 from mc_server_dashboard_api.servers.application.plugin_validation import (
     validate_plugin_set,
@@ -3111,6 +3114,49 @@ async def test_install_from_catalog_geyser_by_manifest_name_allocates_port() -> 
         version_id="ver-1",
     )
     assert uow.servers.by_id[server.id].bedrock_port == 19132
+
+
+async def test_install_from_catalog_refuses_a_jar_newer_than_the_server_s_java() -> (
+    None
+):
+    # Geyser 2.10.1-b1184's plugin.yml names a class of class-file major 65, Java 21;
+    # the platform runs Paper 1.20.4 on Java 17.
+    import io
+    import zipfile
+
+    main = "org.geysermc.geyser.platform.spigot.GeyserSpigotPlugin"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("plugin.yml", f"name: Geyser-Spigot\nmain: {main}\n")
+        zf.writestr(
+            main.replace(".", "/") + ".class",
+            b"\xca\xfe\xba\xbe\x00\x00\x00\x41" + bytes(64),
+        )
+    uow = FakeUnitOfWork()
+    server = _server(server_type=ServerType.PAPER, mc_version="1.20.4")
+    uow.servers.seed(server)
+    fs = FakeFileStore()
+    uc = _geyser_install_uc(
+        uow,
+        project_id="wKkoqHrH",
+        slug="geyser",
+        file_content=buf.getvalue(),
+        bedrock_port_range=PortRange(start=19132, end=19141),
+        file_store=fs,
+    )
+
+    with pytest.raises(PluginJavaIncompatibleError) as refused:
+        await uc(
+            community_id=_COMMUNITY,
+            server_id=server.id,
+            project_id="wKkoqHrH",
+            version_id="ver-1",
+        )
+
+    assert (refused.value.required_java, refused.value.server_java) == (21, 17)
+    assert uow.plugins.by_id == {}
+    assert fs.files == {}
+    assert uow.servers.by_id[server.id].bedrock_port is None
 
 
 async def test_install_from_catalog_geyser_without_gate_leaves_port_unset() -> None:

@@ -31,6 +31,9 @@ from mc_server_dashboard_api.servers.application.plugin_cache import (
     holds_blob,
     ingest_into_cache,
 )
+from mc_server_dashboard_api.servers.application.plugin_java import (
+    refuse_newer_java,
+)
 from mc_server_dashboard_api.servers.application.plugin_manifest import (
     parse_manifest_at_ingest,
 )
@@ -891,6 +894,12 @@ class InstallPlugin:
         loader = modrinth_loader_for_server_type(server.server_type)
         manifest = await run_archive_validation(
             parse_manifest_at_ingest, content, loader=loader
+        )
+        await run_archive_validation(
+            refuse_newer_java,
+            content,
+            server_type=server.server_type,
+            mc_version=server.mc_version,
         )
 
         async with self.lifecycle_lock.hold(server_id) as lock:

@@ -834,7 +834,7 @@ export const en = {
   "serverDetail.danger.exportButton": "Export ZIP",
   "serverDetail.danger.deleteTitle": "Delete server",
   "serverDetail.danger.deleteDesc":
-    "Permanently removes the server, its data and backups.",
+    "Permanently removes the server. Its latest backup and a final archive of its world stay in storage, where only a platform administrator can reach them.",
   "serverDetail.danger.deleteButton": "Delete…",
   // Delete held while a Worker is assigned. The 409 server_assigned toasts
   // common.serverAssigned.
@@ -847,7 +847,7 @@ export const en = {
   "serverDetail.danger.deleteNotAtRest": "Deleting needs the server stopped.",
   "serverDetail.delete.dialogTitle": "Delete server",
   "serverDetail.delete.dialogBody":
-    "This permanently deletes the server, its data and backups. This cannot be undone. Type the server name to confirm.",
+    "This permanently deletes the server. This cannot be undone. Its latest backup and a final archive of its world stay in storage, where only a platform administrator can reach them. Type the server name to confirm.",
   "serverDetail.delete.confirm": "Delete server",
   "serverDetail.delete.prompt": "Type the server name to enable deletion",
   // Outcomes (toasts). 409/422 reasons surfaced specifically; otherwise generic.
@@ -2797,6 +2797,8 @@ export const en = {
   "plugins.error.catalogNotFound": "Project or version not found on Modrinth.",
   "plugins.error.checksumMismatch":
     "Download integrity check failed. Please try again.",
+  "plugins.error.javaIncompatible":
+    "This {noun} needs Java {required}, but this server's Minecraft version runs on Java {server} at most. Choose a version of the {noun} built for an older Java.",
   "plugins.error.unsupportedServerType":
     "This server type does not support {nouns}.",
   "plugins.error.invalidSide": "Invalid side for this server type.",
