@@ -342,6 +342,7 @@ class ControlPlane(abc.ABC):
         memory_limit_mb: int | None,
         committed_by_worker: dict[WorkerId, CommittedResources],
         pinned_worker_id: WorkerId | None = None,
+        preferred_worker_id: WorkerId | None = None,
     ) -> WorkerId | PinnedWorkerState | NoWorkerState:
         """Choose an eligible Worker, or say why there is none.
 
@@ -369,6 +370,9 @@ class ControlPlane(abc.ABC):
         :class:`PinnedWorkerState` says why it cannot take the server; nothing
         is reserved then either. A :class:`NoWorkerState` is never returned for a
         pinned server.
+
+        ``preferred_worker_id`` is chosen when it is among the Workers that can
+        take the server, the pin allowing; otherwise placement is as without it.
         """
 
     @abc.abstractmethod

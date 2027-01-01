@@ -888,7 +888,12 @@ class StartServer:
             # known to be on the Worker, not with the recorded key: a start records
             # that before its hydrate, which may fail or be skipped.
             delivered_key = server.config.get(JAR_DELIVERED_CONFIG_FIELD)
-            worker_id = await self._place(server)
+            worker_id = await self._place(
+                server,
+                preferred_worker_id=await self._failed_save_worker(
+                    community_id, server
+                ),
+            )
             server.desired_state = DesiredState.RUNNING
             server.assigned_worker_id = worker_id
             config = {**server.config, JAR_KEY_CONFIG_FIELD: provisioned.key}
@@ -1235,6 +1240,9 @@ class StartServer:
                 community_id=community_id,
                 server_id=server_id,
             )
+            # Unlike ``__call__``, no preference for the Worker a failed final
+            # snapshot names: this path always hydrates, so on that Worker it would
+            # hydrate over the newer working set.
             worker_id = await self._place(server)
             server.assigned_worker_id = worker_id
             config = {**server.config, JAR_KEY_CONFIG_FIELD: provisioned.key}
@@ -2048,14 +2056,43 @@ class StartServer:
             return None
         return stamp.generation
 
-    async def _place(self, server: Server) -> WorkerId:
+    async def _failed_save_worker(
+        self, community_id: CommunityId, server: Server
+    ) -> WorkerId | None:
+        """The Worker a start should prefer for the newer working set it holds.
+
+        A stop released without its final snapshot left a working set newer than the
+        store's on the Worker its record names. Returns that Worker when a start there
+        would skip the hydrate and run that working set, by the test the skip-hydrate
+        decision uses. Once a store write since, such as a file edit at rest or the
+        owed player-group files a start writes before it places, has moved the store
+        past that working set, a start there would hydrate over it, so this returns
+        ``None`` and the ranking places the server.
+        """
+
+        failure = server.final_snapshot_failure
+        if failure is None:
+            return None
+        store = await self.store_generation.current_stamp(
+            community_id=community_id, server_id=server.id
+        )
+        if not self.control_plane.holds_fresh_working_set(
+            worker_id=failure.worker_id, server_id=server.id, store=store
+        ):
+            return None
+        return failure.worker_id
+
+    async def _place(
+        self, server: Server, *, preferred_worker_id: WorkerId | None = None
+    ) -> WorkerId:
         """Place ``server`` with commit-based resource awareness.
 
         Passes the declared resources of the servers already running on each Worker,
         with this server's own memory request, so placement can avoid grossly
         oversubscribing a host's advertised memory.
 
-        A pinned server is placed only on its Worker. Raises
+        A pinned server is placed only on its Worker. An unpinned server is placed
+        on ``preferred_worker_id`` when that Worker can take it. Raises
         :class:`NoEligibleWorkerError` when no Worker can take an unpinned
         server, and :class:`PinnedWorkerUnavailableError` when the pinned one
         cannot; neither reserves anything.
@@ -2071,6 +2108,7 @@ class StartServer:
             ),
             committed_by_worker=committed,
             pinned_worker_id=server.pinned_worker_id,
+            preferred_worker_id=preferred_worker_id,
         )
         if isinstance(placed, NoWorkerState):
             raise NoEligibleWorkerError(str(server.id.value), worker_state=placed)
