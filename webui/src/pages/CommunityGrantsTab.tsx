@@ -472,6 +472,12 @@ function CreateGrantDialog({
           ))}
         </select>
       </label>
+      {/* Between the pickers and the permissions, the fields it is about. */}
+      {error !== null && (
+        <FieldError id={errorId} as="p">
+          {error.message}
+        </FieldError>
+      )}
       <fieldset className="field grants-codes">
         <legend>{t("communitySettings.grants.permissionsLabel")}</legend>
         {GRANTABLE_CODES.map((code) => (
@@ -486,7 +492,6 @@ function CreateGrantDialog({
           </label>
         ))}
       </fieldset>
-      {error !== null && <FieldError id={errorId}>{error.message}</FieldError>}
     </Modal>
   );
 }

@@ -141,8 +141,9 @@ interface ModalProps {
   footer?: ReactNode;
   /** A value that changes at least each time the dialog refuses a submit.
    *  After each change the body scrolls, only as far as it takes, to show the
-   *  first alert in it, if any, so an error raised out of view comes into view
-   *  wherever the user had scrolled to. */
+   *  first alert in it, if any, together with the first field it describes
+   *  that fits beside it, so an error raised out of view comes into view with
+   *  its field wherever the user had scrolled to. */
   revealAlert?: unknown;
 }
 
@@ -340,9 +341,28 @@ export function Modal({
   useLayoutEffect(() => {
     const body = bodyRef.current;
     const alert = body?.querySelector<HTMLElement>('[role="alert"]');
-    if (revealAlert !== undefined && body && alert) {
-      scrollWithin(body, alert);
+    if (revealAlert === undefined || !body || !alert) {
+      return;
     }
+    // The fields the alert is about name it in aria-describedby. The first
+    // whose span with the alert fits in the body shows with it, so the field
+    // keeps its top edge in view; with none, the alert shows alone.
+    const shown = alert.getBoundingClientRect();
+    const field = Array.from(
+      body.querySelectorAll<HTMLElement>("[aria-describedby]"),
+    ).find((el) => {
+      if (
+        !el.getAttribute("aria-describedby")?.split(/\s+/).includes(alert.id)
+      ) {
+        return false;
+      }
+      const rect = el.getBoundingClientRect();
+      return (
+        Math.max(rect.bottom, shown.bottom) - Math.min(rect.top, shown.top) <=
+        body.clientHeight
+      );
+    });
+    scrollWithin(body, ...(field === undefined ? [alert] : [field, alert]));
   }, [revealAlert]);
 
   if (!open) {
