@@ -979,6 +979,10 @@ export const en = {
   "backups.col.creator": "By",
   "backups.unknownSize": "unknown",
   "backups.unknownCreator": "—",
+  "backups.source.manual": "Manual",
+  "backups.source.scheduled": "Scheduled",
+  "backups.source.event": "Event",
+  "backups.source.uploaded": "Uploaded",
   // Condition badge (API `health`: healthy / quarantined / unreadable /
   // unknown). Plain language — no internal jargon. A healthy backup shows
   // nothing, keeping the row quiet.
@@ -1016,7 +1020,7 @@ export const en = {
   "backups.retention.hint":
     "Applies only to scheduled backups — manual, uploaded, and event backups are never auto-deleted.",
   "backups.retention.tieredHint":
-    "Keeps the newest scheduled backup of each of the most recent days, weeks and months that have one, up to the numbers you set, and deletes the others. A period with no backup does not count.",
+    "Keeps the newest scheduled backup of each of the most recent days, weeks and months (UTC) that have one, up to the numbers you set, and deletes the others. A period with no backup does not count.",
   // Under the hint of every mode that prunes, here and in the schedule dialog.
   // It names both labels as the backups table shows them.
   "backups.retention.damagedAndUnknownHint":
@@ -1160,6 +1164,7 @@ export const en = {
   "schedules.col.enabled": "Enabled",
   "schedules.col.lastRun": "Last run",
   "schedules.col.nextRun": "Next run",
+  "schedules.timesIn": "Times are in {zone}.",
   "schedules.action.command": "Send command",
   "schedules.action.start": "Start",
   "schedules.action.stop": "Stop",

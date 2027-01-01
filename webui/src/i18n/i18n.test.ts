@@ -34,6 +34,14 @@ describe("dictionaries", () => {
     }
   });
 
+  // Tiered retention buckets each backup by its UTC date, while the backups
+  // table below the hint shows local times.
+  it("the tiered retention hint says its periods are in UTC", () => {
+    for (const dictionary of [en, ja]) {
+      expect(dictionary["backups.retention.tieredHint"]).toContain("UTC");
+    }
+  });
+
   // A forced stop asks the server to shut down and kills it only after the
   // Worker's idle window (containerdriver.go `defaultStopTimeout`).
   it("the force-stop dialog names the 30 seconds before the kill", () => {

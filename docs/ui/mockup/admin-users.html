@@ -50,9 +50,9 @@ document.addEventListener("DOMContentLoaded", () => {
       <td class="num">${u.created_at}</td>
       <td class="row-actions">
         ${u.id === "u-1" ? "" : `
-          <button class="btn sm" onclick="mockToast('${u.is_platform_admin ? "Revoke" : "Grant"} platform admin (PUT /users/${u.id}/platform-admin)')">${u.is_platform_admin ? "Revoke admin" : "Make admin"}</button>
-          <button class="btn sm" onclick="mockToast('POST /users/${u.id}/${u.active ? "deactivate" : "reactivate"}')">${u.active ? "Deactivate" : "Reactivate"}</button>
-          <button class="btn sm danger" onclick="mockToast('Typed-confirm, then DELETE /users/${u.id}', 'err')">Delete</button>`}
+          <button class="btn sm" onclick="mockToast('${u.is_platform_admin ? "Revoke" : "Grant"} platform admin (PUT /admin/users/${u.id}/platform-admin)')">${u.is_platform_admin ? "Revoke admin" : "Make admin"}</button>
+          <button class="btn sm" onclick="mockToast('POST /admin/users/${u.id}/${u.active ? "deactivate" : "reactivate"}')">${u.active ? "Deactivate" : "Reactivate"}</button>
+          <button class="btn sm danger" onclick="mockToast('Typed-confirm, then DELETE /admin/users/${u.id}', 'err')">Delete</button>`}
       </td>
     </tr>`).join("");
 });
