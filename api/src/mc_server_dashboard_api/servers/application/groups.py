@@ -78,7 +78,9 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 
 from mc_server_dashboard_api.servers.domain.control_plane import FileEdit
 from mc_server_dashboard_api.servers.domain.errors import (
@@ -496,13 +498,10 @@ async def _sync_server_file(
     rewritten.
 
     While a group of ``kind`` is still attached, a successful write leaves the mark
-    standing: a launch is the one place that clears it, and a start writes nothing
-    when it finds the file already current. Once none is, the file holds the empty
-    list it is owed and no group manages it any more, so the write clears the mark,
-    and a file saved after it is the one the next start launches. The mark is read
-    BEFORE the groups and cleared only while it carries the token read, as
-    :func:`render_pending_group_files` does, so an attach committed meanwhile keeps
-    its own.
+    standing: a launch clears it, and a start writes nothing when it finds the file
+    already current. Once none is, the file holds the empty list it is owed and no
+    group manages it any more, so the write clears the mark
+    (:func:`clear_marks_of_unmanaged_files`).
 
     The per-server lifecycle lock is held across the at-rest check and the Storage
     write, so a concurrent ``StartServer`` cannot flip desired=running between
@@ -515,11 +514,6 @@ async def _sync_server_file(
             if server is None or server.community_id != community_id:
                 return
             quiescent = server.is_quiescent()
-            marks = [
-                mark
-                for mark in await uow.groups.list_sync_pending(server_id)
-                if mark.kind is kind
-            ]
             groups = await uow.groups.list_groups_for_server_kind(server_id, kind)
         if not quiescent:
             return
@@ -543,10 +537,46 @@ async def _sync_server_file(
                 rel_path=kind.target_file,
                 content=content,
             )
-        if not groups and marks:
-            async with uow:
-                await uow.groups.clear_sync_pending(server_id, marks)
-                await uow.commit()
+        if not groups:
+            await clear_marks_of_unmanaged_files(uow, server_id, [kind.target_file])
+
+
+async def clear_marks_of_unmanaged_files(
+    uow: UnitOfWork, server_id: ServerId, written: Iterable[str]
+) -> None:
+    """Clear the marks of the player files just written at rest that no group manages.
+
+    ``written`` holds the paths an at-rest write has just landed, with the caller
+    still holding the server's lifecycle lock: the group sync's write of the empty
+    list once a kind's last group is gone, and a Files save, upload, rollback or
+    rename onto the file. A root ``ops.json`` / ``whitelist.json`` among them, whose
+    kind has no group attached, now holds what the next start is to launch, so the
+    regeneration it was owed is dropped. One with a group attached keeps its mark:
+    the next start regenerates it.
+
+    The marks are read BEFORE the groups and cleared only while they carry the token
+    read, as :func:`render_pending_group_files` does, so an attach committed meanwhile
+    keeps its own.
+    """
+
+    paths = {str(PurePosixPath(path)) for path in written}
+    kinds = {kind for kind in GroupKind if kind.target_file in paths}
+    if not kinds:
+        return
+    async with uow:
+        marks = [
+            mark
+            for mark in await uow.groups.list_sync_pending(server_id)
+            if mark.kind in kinds
+        ]
+        unmanaged = [
+            mark
+            for mark in marks
+            if not await uow.groups.list_groups_for_server_kind(server_id, mark.kind)
+        ]
+        if unmanaged:
+            await uow.groups.clear_sync_pending(server_id, unmanaged)
+            await uow.commit()
 
 
 async def render_pending_group_files(

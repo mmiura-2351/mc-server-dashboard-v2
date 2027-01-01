@@ -362,13 +362,16 @@ async def test_start_after_an_at_rest_edit_writes_nothing_more(world: _World) ->
 
 # 24 fsyncs on the fs backend, at 10 s each plus 30 s.
 @pytest.mark.timeout(24 * 10 + 30)
+@pytest.mark.parametrize("state", ["stopped", "running"])
 @pytest.mark.parametrize("by", ["detach_group", "delete_group"])
-async def test_a_file_saved_after_the_last_group_was_removed_at_rest_is_launched(
-    world: _World, by: str
+async def test_a_file_saved_after_the_last_group_was_removed_is_launched(
+    world: _World, by: str, state: str
 ) -> None:
-    # The removal wrote the empty list at rest, so nothing is owed any more. The file
-    # the operator then saves is the one the next start launches.
+    # Made at rest, the removal wrote the empty list; made while the server ran, it
+    # could not, and left it owed. Either way the file the operator saves once the
+    # server is at rest is the one the next start launches.
     group_id = await _attached_op_group(world, uuid.uuid4())
+    await _set_state(world.engine, world.server_id, state)
     if by == "detach_group":
         await DetachGroup(uow=world.uow(), file_store=world.files)(
             community_id=world.community_id,
@@ -380,6 +383,7 @@ async def test_a_file_saved_after_the_last_group_was_removed_at_rest_is_launched
             community_id=world.community_id,
             group_id=group_id,
         )
+    await _set_state(world.engine, world.server_id, "stopped")
     saved = [
         {
             "uuid": str(uuid.uuid4()),
