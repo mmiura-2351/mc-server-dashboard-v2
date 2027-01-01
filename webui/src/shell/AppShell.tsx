@@ -191,7 +191,7 @@ function StorageBanner() {
 }
 
 export function AppShell() {
-  const { communityId } = useActiveCommunity();
+  const { communityId, communities } = useActiveCommunity();
   // Hidden until a loaded set allows it: while the set loads, and after a failed
   // read, until a read succeeds.
   const permissions = usePermissions();
@@ -210,13 +210,15 @@ export function AppShell() {
         </Link>
         <nav className="nav-group">
           <div className="nav-label">{t("nav.community")}</div>
-          {communityId === null ? (
-            <div className="nav-hint">{t("shell.noCommunities")}</div>
-          ) : (
-            communityNav(communityId, canCreate).map((item) => (
-              <NavItem key={item.to} {...item} />
-            ))
-          )}
+          {/* Nothing until the list loads: the top bar's switcher shows the
+              loading line, or the load error with a Retry. */}
+          {communityId !== null
+            ? communityNav(communityId, canCreate).map((item) => (
+                <NavItem key={item.to} {...item} />
+              ))
+            : communities !== undefined && (
+                <div className="nav-hint">{t("shell.noCommunities")}</div>
+              )}
         </nav>
         <nav className="nav-group">
           <div className="nav-label">{t("nav.sharedResources")}</div>

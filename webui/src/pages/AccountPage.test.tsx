@@ -118,6 +118,24 @@ describe("AccountPage profile", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("shows loading, not the empty state, while memberships load", async () => {
+    mockApi.get.mockImplementation((path: string) => {
+      if (path === "/api/users/me") return Promise.resolve(me);
+      if (path === "/api/communities") return new Promise(() => {});
+      return Promise.reject(new Error(`unexpected GET ${path}`));
+    });
+    renderPage();
+    await waitForLoaded();
+
+    const card = screen
+      .getByRole("heading", { name: t("account.memberships.heading") })
+      .closest(".card") as HTMLElement;
+    expect(within(card).getByText(t("account.loading"))).toBeInTheDocument();
+    expect(
+      screen.queryByText(t("account.memberships.none")),
+    ).not.toBeInTheDocument();
+  });
+
   it("saves profile edits and shows a success toast", async () => {
     mockApi.patch.mockResolvedValue({ ...me, username: "miura2" });
     renderPage();
