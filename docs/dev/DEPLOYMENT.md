@@ -1902,9 +1902,10 @@ To enable:
    ```
 
    This starts or recreates only the services whose configuration changed.
-   Leave out `--build`: it would rebuild the images, which then report
-   `0.0.0-dev` (Section 4), and recreate the worker on its rebuilt image,
-   which bounces every running server.
+   Leave out `--build`: on a stack that `make deploy` or `make update` built,
+   it would rebuild the images without their version, so they report
+   `0.0.0-dev` (Section 4), and recreate the worker on its new image, which
+   bounces every running server.
 
 The browser now reaches the UI over HTTPS at the public hostname, the `Secure`
 cookie is stored, and silent refresh works.
