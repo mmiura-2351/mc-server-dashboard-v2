@@ -14,6 +14,7 @@ import { Link, useParams } from "react-router";
 import { ApiError, api } from "../api/client.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
+import { ActionButton } from "../components/ActionControl.tsx";
 import { isComposing } from "../components/isComposing.ts";
 import { MenuButton } from "../components/MenuButton.tsx";
 import { Modal } from "../components/Modal.tsx";
@@ -608,14 +609,14 @@ function DashboardFilterBar({
               </label>
             );
           })}
-          <button
+          <ActionButton
             type="button"
             className="btn sm ghost filter-state-clear"
             disabled={activeBuckets.size === 0}
             onClick={clearBuckets}
           >
             {t("dashboard.filter.clear")}
-          </button>
+          </ActionButton>
         </fieldset>
       </Popover>
       {/* In card view, show an explicit sort control; table view uses column headers. */}
