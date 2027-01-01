@@ -888,6 +888,16 @@ export function ServerFilesTab({
     },
   });
 
+  // A failed move of the item `name`: a destination that already holds the
+  // name is worded with the item's name.
+  const onMoveError = (error: unknown, name: string) => {
+    if (isNameTaken(error)) {
+      showToast(t("files.error.moveConflict", { name }), "error");
+      return;
+    }
+    onChangeError(error);
+  };
+
   const moveFiles = async (paths: string[], destDir: string) => {
     let movedAny = false;
     // Moved, or may have been: the open file closes if among them.
@@ -909,17 +919,9 @@ export function ServerFilesTab({
         movedAny = true;
         taken.push(from);
       } catch (error) {
-        if (
-          error instanceof ApiError &&
-          error.status === 409 &&
-          error.reason === "destination_exists"
-        ) {
-          showToast(t("files.error.moveConflict", { name }), "error");
-        } else {
-          onChangeError(error);
-          if (fileChangeErrorPresentation(error) !== undefined) {
-            taken.push(from);
-          }
+        onMoveError(error, name);
+        if (fileChangeErrorPresentation(error) !== undefined) {
+          taken.push(from);
         }
       }
     }
@@ -1668,6 +1670,7 @@ export function ServerFilesTab({
         onTaken={onTaken}
         onError={onError}
         onChangeError={onChangeError}
+        onMoveError={onMoveError}
         selected={selected}
         dir={dir}
         entries={listing.data?.entries ?? []}
@@ -3878,6 +3881,7 @@ function Toolbar({
   onTaken,
   onError,
   onChangeError,
+  onMoveError,
   selected,
   dir,
   entries,
@@ -3908,6 +3912,8 @@ function Toolbar({
   onError: (error: unknown) => void;
   /** A failed bulk delete or move: it may have landed. */
   onChangeError: (error: unknown) => void;
+  /** A move of the item `name` the API refused. */
+  onMoveError: (error: unknown, name: string) => void;
   selected: Set<string>;
   dir: string;
   entries: DirEntry[];
@@ -3937,6 +3943,8 @@ function Toolbar({
     let done = 0;
     let failed = 0;
     let mayHaveLanded: unknown;
+    // The first refusal: it shows the toast the Delete key shows.
+    let refused: unknown;
     // Deleted, or may have been: the open file closes if among them.
     const taken: string[] = [];
     for (const path of paths) {
@@ -3953,6 +3961,8 @@ function Toolbar({
         if (fileChangeErrorPresentation(error) !== undefined) {
           mayHaveLanded ??= error;
           taken.push(path);
+        } else {
+          refused ??= error;
         }
       }
     }
@@ -3968,6 +3978,7 @@ function Toolbar({
     }
     // Once, however many failed that way.
     if (mayHaveLanded !== undefined) onChangeError(mayHaveLanded);
+    if (refused !== undefined) onError(refused);
     onClearSelection();
     onChanged();
     onTaken(taken);
@@ -4037,11 +4048,8 @@ function Toolbar({
             }),
             "error",
           );
-        } else if (!onForbiddenCheck(error)) {
-          showToast(
-            t("files.bulk.download.partial", { done: 0, total: 1, failed: 1 }),
-            "error",
-          );
+        } else {
+          onError(error);
         }
       }
       setBulkBusy(false);
@@ -4064,6 +4072,8 @@ function Toolbar({
     const files: Record<string, Uint8Array> = {};
     let done = 0;
     let failed = 0;
+    // The first refusal: it shows the toast a row's Download shows.
+    let refused: unknown;
     // The pre-check above prices directories at 0, so cap the bytes actually
     // buffered, or folders each under the per-fetch cap could together exhaust
     // the browser's memory. Each fetch may read only what remains of the cap,
@@ -4102,6 +4112,7 @@ function Toolbar({
         }
         failed += 1;
         if (onForbiddenCheck(error)) break;
+        refused ??= error;
       }
     }
 
@@ -4135,6 +4146,7 @@ function Toolbar({
         "error",
       );
     }
+    if (refused !== undefined) onError(refused);
   };
 
   const bulkMove = async (selection: string[], dest: string) => {
@@ -4151,6 +4163,8 @@ function Toolbar({
     let done = 0;
     let failed = 0;
     let mayHaveLanded: unknown;
+    // The first refusal: it shows the toast a drag move shows.
+    let refused: { error: unknown; name: string } | undefined;
     // Moved, or may have been: the open file closes if among them.
     const taken: string[] = [];
     for (const path of paths) {
@@ -4171,6 +4185,8 @@ function Toolbar({
         if (fileChangeErrorPresentation(error) !== undefined) {
           mayHaveLanded ??= error;
           taken.push(path);
+        } else {
+          refused ??= { error, name: path.split("/").at(-1) ?? path };
         }
       }
     }
@@ -4182,6 +4198,7 @@ function Toolbar({
       showToast(t("files.bulk.move.partial", { done, total, failed }), "error");
     }
     if (mayHaveLanded !== undefined) onChangeError(mayHaveLanded);
+    if (refused !== undefined) onMoveError(refused.error, refused.name);
     onClearSelection();
     onChanged();
     onTaken(taken);
