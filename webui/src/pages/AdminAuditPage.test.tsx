@@ -7,7 +7,9 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearAccessToken } from "../auth/tokenStore.ts";
-import { t } from "../i18n/index.ts";
+import { en } from "../i18n/en.ts";
+import { setLanguage, t } from "../i18n/index.ts";
+import { ja } from "../i18n/ja.ts";
 import { renderApp } from "../test/render.tsx";
 
 const COMMUNITY = { id: "11111111-1111-1111-1111-111111111111", name: "Alpha" };
@@ -197,6 +199,59 @@ describe("AdminAuditPage", () => {
     const communityCells = screen.getAllByText(COMMUNITY.id);
     expect(communityCells.length).toBeGreaterThan(0);
   });
+
+  // The API stores no actor for a failed sign-in, a refresh or a sign-out, nor
+  // for what the system does on its own, such as a scheduled run.
+  it.each([
+    ["en", en],
+    ["ja", ja],
+  ] as const)(
+    "credits an actor-less sign-in to an unknown user and a scheduled run to the system in %s (#6044)",
+    async (language, dictionary) => {
+      signedInAs(ADMIN, [
+        record({
+          id: "a1",
+          operation: "auth:login",
+          outcome: "denied",
+          actor_id: null,
+          community_id: null,
+          target_type: null,
+          target_id: null,
+        }),
+        record({
+          id: "a2",
+          operation: "schedule:run",
+          actor_id: null,
+          target_type: "schedule",
+          target_id: "sc1",
+        }),
+      ]);
+      setLanguage(language);
+      try {
+        renderApp({ path: "/admin/audit" });
+
+        const row = async (operation: keyof typeof en) => {
+          const cell = await screen.findByText(dictionary[operation]);
+          const tr = cell.closest("tr");
+          if (tr === null) throw new Error(`no row for ${operation}`);
+          return within(tr);
+        };
+        const signIn = await row("communitySettings.audit.op.auth:login");
+        expect(
+          signIn.getByText(dictionary["communitySettings.audit.unknownActor"]),
+        ).toBeInTheDocument();
+        expect(
+          signIn.queryByText(dictionary["communitySettings.audit.systemActor"]),
+        ).not.toBeInTheDocument();
+        const run = await row("communitySettings.audit.op.schedule:run");
+        expect(
+          run.getByText(dictionary["communitySettings.audit.systemActor"]),
+        ).toBeInTheDocument();
+      } finally {
+        setLanguage("en");
+      }
+    },
+  );
 
   it("warns that the community picker is truncated when more communities exist than one page", async () => {
     // The picker requests one page (limit=100); report a larger total so the
