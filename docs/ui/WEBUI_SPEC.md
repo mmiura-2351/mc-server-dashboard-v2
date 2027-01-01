@@ -1149,7 +1149,11 @@ MC Dashboard`).
    server folder holding `server.properties` and a world holding `level.dat`,
    at the ZIP's top or in its one top-level folder. Its list says a world goes
    under `world/`, the folder's files carry over, `eula.txt` included, and the
-   jars of `mods/` or `plugins/` are listed in the Plugins tab. A hint under
+   jars of `mods/` or `plugins/` are listed in the content tab the server page
+   shows for the type picked (6.14): Mods for Fabric, Forge and NeoForge,
+   Plugins for Paper. While the type is left to detect, that item names both
+   tabs; for vanilla, whose page has neither, the list leaves it out (#6090).
+   A hint under
    the type and version pickers says the type is detected from the folder's
    files (Forge, Fabric, Paper or vanilla) and the version from the world's
    `level.dat`, and to choose there when either is not detected or should be
