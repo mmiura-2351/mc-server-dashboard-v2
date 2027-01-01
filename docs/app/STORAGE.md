@@ -2822,12 +2822,16 @@ that a publish completes well within it.
 
 **A file at a removed folder's path (issue #5822).** SeaweedFS removes an
 emptied folder in the background, a few minutes after its last key is deleted
-(its `EmptyFolderCleaner`). Removing a folder queues the folder above it a
-second time, so a file stored at that folder's path between the two passes was
-deleted as if it were the empty folder. The API had answered success, and
+(its `EmptyFolderCleaner`). Removing a folder mostly queues the folder above it
+a second time, from a second delivery of the cleaner's own delete event, so a
+file stored at that folder's path between the two passes was deleted as if it
+were the empty folder. The second queueing is a race: that delivery is lost when
+it arrives before the folder is taken off the queue, and under load 4% to 12.5%
+of the removed folders were not queued again. The API had answered success, and
 nothing was logged there. Only the creation of a folder takes a path out of the
 queue. So before `write_file`, `rename_file` or `rename_dir` stores a file at a
-path that holds none, the adapter deletes, puts and deletes an empty `<key>/`.
+path that holds none, the adapter deletes, puts and deletes an empty `<key>/`,
+which keeps the file whether or not the folder was queued again.
 The first delete matters: while the emptied folder still stands, the put does
 not count as a creation. That is three small requests for each new file, an
 extract's members included; overwriting a file costs none. An outage or a kill
@@ -2835,7 +2839,7 @@ between the put and the last delete leaves the empty `<key>/`: listings,
 hydrates and archives pass over it and still show everything else in its parent
 folder, and the next write of the file removes it. Snapshots and restores write
 under a fresh prefix and need none. SeaweedFS does not document this behaviour.
-It was read in the 4.57 source and measured on 4.57, and a `live-s3` test fails
+It was read in the 4.59 source and measured on 4.59, and a `live-s3` test fails
 when the workaround stops working, or when SeaweedFS no longer removes a file
 stored at a queued folder's path.
 

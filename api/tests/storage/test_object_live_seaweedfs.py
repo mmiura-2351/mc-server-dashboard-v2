@@ -569,12 +569,12 @@ async def test_a_file_at_a_removed_folders_path_is_kept() -> None:
         )
         await storage.rename_dir(community, server, RelPath("moved"), RelPath("to"))
         # The control: a file stored without the workaround where a folder was emptied
-        # after those writes. Emptying a folder queues it every time. The second look is
-        # not certain: it comes from a second delivery of the store's own event, lost
-        # when it arrives before the folder is removed. The store takes queued folders
-        # oldest first, so it removes this file no sooner than its second look at
-        # ``late``, ``renamed`` and ``to``. The emptied folder goes first: a file stored
-        # over it would be kept as the folder's marker.
+        # after those writes. Emptying a folder the store has not yet counted queues it
+        # every time. The second look is not certain: it comes from a second delivery of
+        # the store's own event, lost when it arrives before the folder is removed. The
+        # store takes queued folders oldest first, so it removes this file no sooner
+        # than its second look at ``late``, ``renamed`` and ``to``. The emptied folder
+        # goes first: a file stored over it would be kept as the folder's marker.
         await storage.delete_dir(community, server, RelPath("raw"))
         await client.delete_object(root + "raw/")
         await client.put_object(root + "raw", b"new")
