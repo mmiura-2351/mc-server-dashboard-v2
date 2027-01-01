@@ -1211,14 +1211,19 @@ MC Dashboard`).
    each in a `<bdi>`. Picking one lists its versions
    (`GET …/modpacks/projects/{id}`) with their loaders and Minecraft versions;
    a version none of whose loaders is `fabric` or `forge`, the loaders a pack
-   can make a server of, is listed and cannot be picked. Upload: the file
+   can make a server of, is listed and cannot be picked. The tab names a
+   loader as the user knows it, here and in its toasts: Fabric, Forge,
+   NeoForge or Quilt, for Modrinth's id or the pack index's (`fabric` or
+   `fabric-loader`, `quilt` or `quilt-loader`). An id it does not know shows
+   as it came (#5979). Upload: the file
    picker, taking `.mrpack`, and the upload progress bar. Either way the form
    asks for a name, a memory limit as on step 2, and the EULA; the type and
    version are the pack's. Create posts `…/servers/modpack/catalog` with the
    project and version, or `…/servers/modpack` with the file, and a note says
    a large pack takes minutes while it runs. On success the wizard opens the
    server, with a toast of the number of mods, how many of them are
-   client-only and not installed, and the loader version the pack asked for.
+   client-only and not installed, and the loader and loader version the pack
+   asked for.
    The toast leaves the loader build to the list: filled with 120 mods, 15 of
    them client-only, and Fabric's loader 0.16.14, it stays within 100
    characters, the most a toast that closes by itself has time for (Section
@@ -1850,7 +1855,7 @@ MC Dashboard`).
   to try again (#4547). A create answering 409 `member_name_refused` (the
   running server's files hold a folder nested deeper than 128 levels or a path
   longer than 847 bytes, which the Worker's snapshot refused, #3342) wrote
-  nothing; its message names both bounds, says that the whole backup failed,
+  nothing; its message names both bounds, says that nothing was saved,
   that the server made that folder while it ran, and that while it is there
   the host's automatic saves of those files and the save when the server
   stops fail too, so it asks for no retry. It names no remedy, since the
@@ -2170,8 +2175,11 @@ MC Dashboard`).
   (all or one type); JAR pool stats + GC trigger showing reclaimed bytes. A pass that could not
   delete some JARs names their count in an error toast; a `409
   store_not_owned` says nothing was deleted and gives the steps of
-  [`STORAGE.md`](../app/STORAGE.md) Section 4.3 under their preconditions, with
-  the API's `detail` under it (#3887).
+  [`STORAGE.md`](../app/STORAGE.md) Section 4.3, with the API's `detail` under
+  it (#3887). Before the first step it says what they lead to, the API's
+  clean-ups deleting every file in the storage that the database does not
+  list, and that they are only for a storage this database should own and
+  no other dashboard uses (#5979).
 - **Audit**: global log with community filter added. The rows open and filter
   as on the community's Audit tab (6.10).
 
@@ -2769,9 +2777,7 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   on a line of its own and shows them all at once; nothing of an error goes
   behind a disclosure. The texts with a tighter limit keep it: the hints
   under a form, the parts of a notice or a confirmation, and the Import ZIP
-  and Modpack tabs' texts before a submit (200 and 120). Fourteen messages of
-  the server tabs, the exports and the JAR clean-up are still over the limit
-  (#5979).
+  and Modpack tabs' texts before a submit (200 and 120).
 - **Lifecycle toasts.** A toast from a start, stop or restart names the
   server it is about, as "alpha: <message>", with the 403 denial among them:
   the dashboard rows can act on several servers at once, and the detail
@@ -2808,7 +2814,7 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   nested deeper than 128 levels or a path longer than 847 bytes, which the
   host cannot save, and to delete or move that folder in the Files tab while
   the server is stopped (#3976); on a backup of the running server it names
-  the same bounds, says the whole backup failed and nothing was saved, that
+  the same bounds, says no backup was taken and nothing was saved, that
   the server made that folder while it ran, that while it is there the host's
   automatic saves of those files and the save when the server stops fail too,
   and that the Files tab cannot remove it (6.7, #3342);
@@ -3069,7 +3075,7 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   `export_metadata.json`, says nothing was
   exported, and points to what keeps a copy: a folder download from the
   Files tab, which has no cap, and, for too many files only, a backup
-  download from the Backups tab when the files take 8 GiB or less and
+  from the Backups tab when the files take 8 GiB or less and
   number, with the folders, 1,000,000 or fewer: a backup is held to both,
   and the reason says neither. A `409 export_too_many_schedules` (#4988)
   gets one too: it names the 1,000 schedules an import re-creates, says
