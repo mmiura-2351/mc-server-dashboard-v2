@@ -1246,7 +1246,19 @@ ADVANCEEOF
 	old_rev="$(git -C "$base/repo" rev-parse HEAD~1)"
 
 	# The restore fails, so the sentinel survives to be read.
+	saved_umask="$(umask)"
+	umask 022
 	run_upgrade "$base" MOCK_PG_VERSION=17 MOCK_RESTORE_FAILS=1
+	umask "$saved_umask"
+
+	# It holds paths only, and a re-run from another account reads it to print
+	# the way back, so it keeps the operator's umask.
+	sentinel_mode="$(stat -c %a "$base/repo/.pg-upgrade-incomplete" 2>&1)"
+	if [ "$sentinel_mode" = "644" ]; then
+		ok "sentinel: written under the operator's umask"
+	else
+		fail_test "sentinel: mode '$sentinel_mode' under umask 022, not 644"
+	fi
 
 	recorded_target_major="$(sed -n 's/^target_major\t//p' "$base/repo/.pg-upgrade-incomplete")"
 	if [ "$recorded_target_major" = "18" ]; then
