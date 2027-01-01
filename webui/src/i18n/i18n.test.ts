@@ -43,6 +43,32 @@ describe("dictionaries", () => {
     expect(ja["serverDetail.forceStop.dialogBody.kill"]).toContain("30秒");
   });
 
+  // The steps of a refused JAR clean-up let the API's clean-ups delete every
+  // file the database does not list, so the message says so before the first
+  // step.
+  it("the store-not-owned message says what the clean-ups delete before its steps", () => {
+    for (const [dictionary, deletes, firstStep] of [
+      [
+        en,
+        /the API's clean-ups delete every file in the storage that this database does not list/,
+        /stop every API that uses/i,
+      ],
+      [
+        ja,
+        /記録されていないストレージ内のファイルが、API のクリーンアップですべて削除されます/,
+        /ストレージを使うすべての API を停止/,
+      ],
+    ] as const) {
+      const text = dictionary["admin.versions.gcStoreNotOwned"];
+      const at = (claim: RegExp) => {
+        const index = text.search(claim);
+        expect(index, String(claim)).toBeGreaterThanOrEqual(0);
+        return index;
+      };
+      expect(at(deletes)).toBeLessThan(at(firstStep));
+    }
+  });
+
   // The Import ZIP and Modpack tabs' texts: what a tab shows before the user
   // submits stays within about two lines of the form at 768 px, and the
   // messages it shows after a submit within 240 and 140 characters.
@@ -148,24 +174,6 @@ describe("notices and confirmations in parts", () => {
 // Japanese, or lines, split at "\n", of at most 200 and 120 each. A toast shows
 // each line on its own line.
 describe("the length of every text", () => {
-  // Messages still over the limit.
-  const over = new Set<TranslationKey>([
-    "backups.error.memberNameRefused",
-    "admin.versions.gcStoreNotOwned",
-    "serverDetail.exportTooManyFiles",
-    "serverDetail.console.error.serverPropertiesUnreadable",
-    "serverDetail.console.error.commandDropped",
-    "serverDetail.error.platformManagedKey",
-    "backups.error.serverPropertiesUnreadable",
-    "plugins.error.inTheWay",
-    "serverDetail.error.propertiesTooLarge",
-    "files.error.fileTooLarge",
-    "serverDetail.exportNoBedrockPort",
-    "serverDetail.exportTooLarge",
-    "serverDetail.exportSeedFailed",
-    "backups.error.workingSetTooLarge",
-  ]);
-
   const longest = (
     dictionary: Record<TranslationKey, string>,
     prefix: string,
@@ -179,7 +187,7 @@ describe("the length of every text", () => {
   // platform manages in server.properties, a host's short id, a loader, a final
   // save's reason and a schedule's action take the longest of their values. The
   // pack's loaders and host, which the client cuts at 100 characters, take a
-  // realistic value: all four loader ids, and a 29-character host. Any other
+  // realistic value: all four loader names, and a 29-character host. Any other
   // placeholder counts as it stands.
   const filled = (
     dictionary: Record<TranslationKey, string>,
@@ -197,21 +205,18 @@ describe("the length of every text", () => {
       )
       .replaceAll("{key}", "require-resource-pack")
       .replaceAll("{worker}", "9d4adc8c")
-      .replaceAll("{loader}", "fabric-loader")
+      .replaceAll("{loader}", "NeoForge")
       .replaceAll(
         "{reason}",
         longest(dictionary, "serverDetail.snapshotFailed.reason."),
       )
       .replaceAll("{action}", longest(dictionary, "schedules.notice.action."))
-      .replaceAll("{loaders}", "fabric-loader, forge, neoforge, quilt-loader")
+      .replaceAll("{loaders}", "Fabric, Forge, NeoForge, Quilt")
       .replaceAll("{host}", "objects.githubusercontent.com");
 
   it("keeps a paragraph within 240 characters or each line within 200, 140 or 120 in Japanese", () => {
     const tooLong: string[] = [];
     for (const key of Object.keys(en) as TranslationKey[]) {
-      if (over.has(key)) {
-        continue;
-      }
       for (const [language, dictionary, paragraph, line] of [
         ["en", en, 240, 200],
         ["ja", ja, 140, 120],

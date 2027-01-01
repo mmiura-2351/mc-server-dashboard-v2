@@ -20,6 +20,7 @@ import {
   refusesConfigLoneSurrogate,
 } from "../api/validationErrors.ts";
 import type { TranslationKey } from "../i18n/index.ts";
+import { loaderName } from "./modpackLoader.ts";
 import { gotNoAnswer, refusedByProxy } from "./unanswered.ts";
 
 export interface CreateErrorPresentation {
@@ -333,7 +334,7 @@ export function serverModpackErrorPresentation(
       : {
           target: "toast",
           key: "serverCreate.modpack.error.unsupported_modpack_loader",
-          params: { loaders: quoted(named.join(", ")) },
+          params: { loaders: quoted(named.map(loaderName).join(", ")) },
         };
   }
   if (reason === "modpack_host_not_allowed") {

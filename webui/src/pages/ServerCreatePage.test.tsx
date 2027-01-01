@@ -1770,6 +1770,36 @@ describe("modpack tab (#4987)", () => {
     expect(screen.getByRole("radio", { name: /V1-number/ })).toBeEnabled();
   });
 
+  // Modrinth names a version's loaders by its own ids. A loader the UI knows
+  // shows by its name, and any other id as it came (#5979).
+  it("names each version's loaders", async () => {
+    mockApi.get.mockImplementation((path: string) =>
+      path === `/api/communities/${CID}/modpacks/projects/AANobbMI`
+        ? Promise.resolve({
+            project: { ...PROJECT, body: "", game_versions: [], loaders: [] },
+            versions: [
+              version("V4", [
+                "fabric",
+                "forge",
+                "neoforge",
+                "quilt",
+                "example-loader",
+              ]),
+            ],
+          })
+        : modpackGet(path),
+    );
+    await openProject();
+
+    const radio = await screen.findByRole("radio", { name: /V4-number/ });
+    expect(radio.closest("label")).toHaveTextContent(
+      t("serverCreate.modpack.versionMeta", {
+        loaders: "Fabric, Forge, NeoForge, Quilt, example-loader",
+        versions: "1.21.1",
+      }),
+    );
+  });
+
   // NeoForge is a server type, but no modpack makes a server of it.
   it("says why a NeoForge pack's version cannot be picked", async () => {
     mockApi.get.mockImplementation((path: string) =>
@@ -1855,7 +1885,7 @@ describe("modpack tab (#4987)", () => {
           t("serverCreate.modpack.created", {
             mods: 3,
             clientOnly: 1,
-            loader: "fabric-loader",
+            loader: "Fabric",
             loaderVersion: "0.16.14",
           }),
       ],
@@ -1930,20 +1960,28 @@ describe("modpack tab (#4987)", () => {
     },
   );
 
-  it("names the loader of a pack no server type runs", async () => {
+  // A loader the UI knows shows by its name, and any other id as it came
+  // (#5979).
+  it("names the loaders of a pack no server type runs", async () => {
     mockPostFormWithProgress.mockRejectedValue(
       new ApiError(422, {
         reason: "unsupported_modpack_loader",
-        loaders: ["quilt-loader"],
+        loaders: [
+          "fabric-loader",
+          "forge",
+          "neoforge",
+          "quilt-loader",
+          "example-loader",
+        ],
       }),
     );
     await submitUpload();
 
-    const message = await screen.findByText(/quilt-loader/);
+    const message = await screen.findByText(/Quilt/);
     expect(message.closest(".toast")).not.toBeNull();
     expect(message).toHaveTextContent(
       t("serverCreate.modpack.error.unsupported_modpack_loader", {
-        loaders: "quilt-loader",
+        loaders: "Fabric, Forge, NeoForge, Quilt, example-loader",
       }),
     );
   });

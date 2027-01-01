@@ -2594,7 +2594,10 @@ describe("ServerDetailPage export (minted grant, #2353)", () => {
         }),
       );
 
-      expect(await screen.findByText(t(key))).toBeInTheDocument();
+      // A text query reads the message's line breaks as spaces.
+      expect(
+        await screen.findByText(t(key).replaceAll("\n", " ")),
+      ).toBeInTheDocument();
       expect(clicks).toHaveLength(0);
     },
   );

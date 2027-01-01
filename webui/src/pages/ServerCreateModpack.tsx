@@ -21,6 +21,7 @@ import { t } from "../i18n/index.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
 import { MemoryLimitField, useMemoryLimit } from "./CreateMemoryLimitField.tsx";
+import { loaderName } from "./modpackLoader.ts";
 import {
   incompleteServerId,
   serverModpackErrorPresentation,
@@ -166,7 +167,7 @@ export function ModpackForm({ communityId }: { communityId: string }) {
         t("serverCreate.modpack.created", {
           mods: created.modpack.mods,
           clientOnly: created.modpack.client_only,
-          loader: created.modpack.loader,
+          loader: loaderName(created.modpack.loader),
           loaderVersion: created.modpack.loader_version,
         }),
         "success",
@@ -516,7 +517,7 @@ function ModpackVersions({
             {detailState.data.versions.map(
               (version: CatalogVersionResponse) => {
                 const pickable = versionPickable(version);
-                const loaders = version.loaders.join(", ");
+                const loaders = version.loaders.map(loaderName).join(", ");
                 return (
                   <label
                     key={version.version_id}
