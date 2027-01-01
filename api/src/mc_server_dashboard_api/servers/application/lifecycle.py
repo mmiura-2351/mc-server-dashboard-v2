@@ -139,7 +139,7 @@ from mc_server_dashboard_api.servers.application.groups import (
 )
 from mc_server_dashboard_api.servers.application.nothing_held import NothingHeld
 from mc_server_dashboard_api.servers.application.platform_properties import (
-    assigned_resource_pack,
+    read_assigned_resource_pack,
 )
 from mc_server_dashboard_api.servers.application.start_intent_lock import (
     StartIntentLock,
@@ -1725,12 +1725,6 @@ class StartServer:
                     server_id=server_id,
                     generation=recorded_generation,
                 )
-        # The URL of the server's pack, for the seed below. The assignment cannot
-        # change meanwhile: an assign or an unassign needs the server at rest and
-        # released.
-        pack = await assigned_resource_pack(
-            self.uow, server_id=server_id, public_base_url=self.public_base_url
-        )
         # Re-read the intent right before the start goes out. A stop takes no exclusion
         # against a launch, so one can commit while this launch hydrates (which can
         # take minutes) or reads the store generation. The Worker answers that stop
@@ -1779,6 +1773,12 @@ class StartServer:
         async with self.uow:
             await self.uow.servers.lock(server_id)
             current = await self.uow.servers.get_by_id(server_id)
+            # The server's pack, for the seed below. The assignment cannot change
+            # before the start goes out: an assign or an unassign needs the server
+            # at rest and released.
+            pack = await read_assigned_resource_pack(
+                self.uow, server_id=server_id, public_base_url=self.public_base_url
+            )
             if current is not None and self._still_owns(
                 current, worker_id, stop_intent_count
             ):
@@ -4329,15 +4329,16 @@ class RestartServer:
             owed_marks, owed_edits = await render_pending_group_files(
                 self.uow, server_id
             )
+            # The server's pack, for the seed below.
+            pack = await read_assigned_resource_pack(
+                self.uow, server_id=server_id, public_base_url=self.public_base_url
+            )
             await self.uow.commit()
 
         # A fresh seed, as a start's (``StartServer._launch``), so the restart
         # rotates the RCON password and writes the current pack URL too. The Worker
         # applies it instead of the one its start carried. A row with no assigned
         # port has nothing to seed, and the relaunch applies the start's.
-        pack = await assigned_resource_pack(
-            self.uow, server_id=server_id, public_base_url=self.public_base_url
-        )
         seed = (
             start_properties_seed(
                 game_port=server.game_port,
