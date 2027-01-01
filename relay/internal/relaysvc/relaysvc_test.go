@@ -5,11 +5,15 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"sync"
 	"testing"
 	"time"
 
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/connectivity"
+	"google.golang.org/grpc/credentials/insecure"
 
 	"github.com/mmiura-2351/mc-server-dashboard-v2/relay/internal/domain/ingress"
 )
@@ -164,6 +168,8 @@ func (c *fakeConn) Connect() {
 	c.mu.Unlock()
 }
 
+func (c *fakeConn) ResetConnectBackoff() {}
+
 func (c *fakeConn) connects() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -246,6 +252,52 @@ func TestRunReRegistersPromptlyOnReconnect(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+// TestARetryAfterTheAPIReturnsConnectsAtOnce pins that the relay's retry, not
+// gRPC's connect backoff, decides when the connection tries the API again: once
+// the API listens, waitRetry's connection connects at once. gRPC's backoff here is
+// an hour, standing in for the up to 120 s it grows to over a long outage; a
+// connection left to wait it out is still in TRANSIENT_FAILURE when waitRetry ends.
+func TestARetryAfterTheAPIReturnsConnectsAtOnce(t *testing.T) {
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := lis.Addr().String()
+	_ = lis.Close()
+	conn, err := grpc.NewClient(addr,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithConnectParams(grpc.ConnectParams{
+			Backoff: backoff.Config{BaseDelay: time.Hour, Multiplier: 1.6, MaxDelay: time.Hour},
+		}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn.Connect()
+	for state := conn.GetState(); state != connectivity.TransientFailure; state = conn.GetState() {
+		if !conn.WaitForStateChange(ctx, state) {
+			t.Fatalf("connection with the API down = %v, want TRANSIENT_FAILURE", state)
+		}
+	}
+
+	if lis, err = net.Listen("tcp", addr); err != nil {
+		t.Fatal(err)
+	}
+	server := grpc.NewServer()
+	go func() { _ = server.Serve(lis) }()
+	t.Cleanup(server.Stop)
+	svc := New(&fakeRegistrar{}, conn, fakeSessions{}, "", "", discardLogger())
+	if !svc.waitRetry(ctx, 5*time.Second) {
+		t.Fatal("waitRetry() = false, want true")
+	}
+	if state := conn.GetState(); state != connectivity.Ready {
+		t.Errorf("connection after waitRetry once the API listens = %v, want READY", state)
+	}
 }
 
 // TestRegisterOnceRespectsDeadline proves that a black-holed Register call
