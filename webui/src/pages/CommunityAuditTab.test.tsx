@@ -173,12 +173,14 @@ describe("CommunityAuditTab", () => {
     }
   });
 
-  it("carries the full value as a hover title on the long-value cells", async () => {
+  // shell.css cuts the cells with a `title`, whose title holds the cell's whole
+  // text or the full id behind it. The Operation cell has none, so it wraps.
+  it("gives a cut cell its full id as a title, and the Operation cell none", async () => {
     const actor = "22222222-2222-2222-2222-222222222222";
     routeGet({
       records: [
         record({
-          operation: "community.permission_grant_revoke",
+          operation: "user:platform_admin_revoke",
           actor_id: actor,
           target_type: "server",
           target_id: "s1",
@@ -188,12 +190,10 @@ describe("CommunityAuditTab", () => {
     renderPage();
     await openAuditTab();
 
-    // An unmapped operation falls back to its raw code.
-    const op = await screen.findByText("community.permission_grant_revoke");
-    expect(op.closest("td")).toHaveAttribute(
-      "title",
-      "community.permission_grant_revoke",
+    const op = await screen.findByText(
+      t("communitySettings.audit.op.user:platform_admin_revoke"),
     );
+    expect(op.closest("td")).not.toHaveAttribute("title");
     expect(screen.getByText(actor).closest("td")).toHaveAttribute(
       "title",
       actor,
