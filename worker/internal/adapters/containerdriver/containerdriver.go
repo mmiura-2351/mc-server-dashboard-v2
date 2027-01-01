@@ -3917,11 +3917,17 @@ func (i *instance) exitAfterTransportError(id string) (exited bool, info Contain
 // terminal wins: it does all of this under i.mu as one step, and a later call
 // changes nothing and returns false, leaving the rest of the teardown (closing
 // the event stream) to the first caller.
+//
+// A crashed terminal is logged at WARN here, once per instance and before it is
+// emitted. A requested stop ends stopped, so it logs nothing.
 func (i *instance) terminate(state execution.ServerState, detail string, reason execution.CrashReason) bool {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	if i.terminal.Load() != nil {
 		return false
+	}
+	if state == execution.StateCrashed {
+		i.logger.Warn("server crashed", "server_id", i.spec.ServerID, "reason", reason.String(), "detail", detail)
 	}
 	ev := execution.StatusEvent{ServerID: i.spec.ServerID, State: state, Detail: detail, CrashReason: reason}
 	i.terminal.Store(&ev)
