@@ -814,10 +814,13 @@ describe("ServerFilesTab viewer / editor", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows the viewer when a file is selected and closes on close button", async () => {
+  it("shows the viewer when a file is selected, and closes on close button to the file's row (#6198)", async () => {
     routeGet({
       detail: server(),
-      list: listing([{ name: "readme.txt", kind: "file" }]),
+      list: listing([
+        { name: "a.txt", kind: "file" },
+        { name: "readme.txt", kind: "file" },
+      ]),
       content: {
         path: "readme.txt",
         content_base64: encodeUtf8Base64("hello"),
@@ -826,18 +829,67 @@ describe("ServerFilesTab viewer / editor", () => {
     renderPage();
     await openFiles();
 
-    fireEvent.click(await screen.findByText(/readme\.txt/));
+    const row = await screen.findByRole("button", { name: "readme.txt" });
+    act(() => row.focus());
+    fireEvent.click(row);
     await screen.findByLabelText(t("files.editorLabel"));
     expect(document.querySelector(".file-layout.two-pane")).not.toBeNull();
     expect(document.querySelector(".file-viewer")).not.toBeNull();
 
-    fireEvent.click(
-      screen.getByRole("button", { name: t("files.closeViewer") }),
-    );
+    const close = screen.getByRole("button", { name: t("files.closeViewer") });
+    act(() => close.focus());
+    fireEvent.click(close);
     await waitFor(() =>
       expect(document.querySelector(".file-viewer")).toBeNull(),
     );
     expect(document.querySelector(".file-layout.two-pane")).toBeNull();
+    // The close leaves with the viewer. The focus goes back to the row that
+    // opened the file, which is not the listing's first.
+    expect(row).toHaveFocus();
+  });
+
+  it("focuses the listing after the viewer's Delete (#6198)", async () => {
+    let deleted = false;
+    mockApi.get.mockImplementation((url: string) => {
+      if (!url.includes("/files?path=")) return Promise.resolve(server());
+      if (!url.includes("list=")) {
+        return Promise.resolve({
+          path: "a.txt",
+          content_base64: encodeUtf8Base64("a"),
+        });
+      }
+      return Promise.resolve(
+        listing([
+          ...(deleted ? [] : [{ name: "a.txt", kind: "file" as const }]),
+          { name: "b.txt", kind: "file" },
+        ]),
+      );
+    });
+    mockApi.delete.mockImplementation(() => {
+      deleted = true;
+      return Promise.resolve(undefined);
+    });
+    renderPage();
+    await openFiles();
+
+    fireEvent.click(await screen.findByRole("button", { name: "a.txt" }));
+    await screen.findByLabelText(t("files.editorLabel"));
+    const del = within(fileViewer() as HTMLElement).getByRole("button", {
+      name: t("files.delete"),
+    });
+    act(() => del.focus());
+    fireEvent.click(del);
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.delete.confirm") }),
+    );
+
+    // The deleted file's row stays until the listing is read again, and the
+    // focus then goes to the first row the listing has.
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "a.txt" })).toBeNull(),
+    );
+    expect(fileViewer()).toBeNull();
+    expect(screen.getByRole("button", { name: "b.txt" })).toHaveFocus();
   });
 
   it("follows the browser's Back and Forward, and asks first while a draft is held (#1484)", async () => {
