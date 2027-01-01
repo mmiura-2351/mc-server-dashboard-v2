@@ -305,7 +305,7 @@ _INSTALL_BODY = {"project_id": "proj-1", "version_id": "ver-1"}
             "/catalog/install",
             _INSTALL_BODY,
             (502, "catalog_upstream_failed"),
-            ": ReadTimeout",
+            "caused by ReadTimeout",
             id="install, jar download times out",
         ),
         pytest.param(
@@ -378,6 +378,6 @@ def test_a_failed_upstream_logs_one_warning_with_its_cause(
     assert len(warnings) == 1, [r.getMessage() for r in warnings]
     line = warnings[0].getMessage()
     assert f"{method} {path}" in line
-    assert f"answered {answer[0]} {answer[1]}" in line
+    assert f"answered {answer[0]} {answer[1]}, caused by " in line
     assert cause in line
     assert _SECRET not in line

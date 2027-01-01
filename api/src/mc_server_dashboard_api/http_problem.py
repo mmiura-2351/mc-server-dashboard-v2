@@ -117,11 +117,12 @@ _OUTAGE_WARNING_INTERVAL_SECONDS = 30.0
 _OUTAGE_CAUSES_REMEMBERED = 16
 _outage_warnings: dict[tuple[str, str], float] = {}
 
-# The reasons a route answers when a source outside the API failed it: a
-# version list, a server JAR's download, or Modrinth. The answer names only the
-# reason, so :func:`problem_exception_handler` logs the cause the route raised
-# it from.
-_UPSTREAM_FAILURE_REASONS = frozenset(
+# The reasons a route answers when it could not get a version list, a server JAR
+# or a Modrinth answer or file: the source failed or did not answer, the API
+# refused the source's URL or bytes, or the store the JAR is pooled in failed.
+# The answer names only the reason, so :func:`problem_exception_handler` logs
+# the cause the route raised it from.
+_CAUSE_LOGGED_REASONS = frozenset(
     {
         "catalog_unavailable",
         "catalog_upstream_failed",
@@ -130,9 +131,13 @@ _UPSTREAM_FAILURE_REASONS = frozenset(
     }
 )
 
-# A query string in an error message: an upstream's signed download URL carries
-# its signature there.
+# A query string in an error message: a signed download URL carries its
+# signature there.
 _QUERY = re.compile(r"\?[^\s'\"]*")
+
+# A cause's message can carry text of any length from the request or the
+# source, such as a create's version, so the line keeps this many characters.
+_CAUSE_MAX_CHARS = 500
 
 
 def _title_for(status_code: int) -> str:
@@ -229,8 +234,8 @@ def problem_response(
 async def problem_exception_handler(
     request: Request, exc: ProblemException
 ) -> JSONResponse:
-    if exc.reason in _UPSTREAM_FAILURE_REASONS and exc.__cause__ is not None:
-        _log_upstream_failure(request, exc, exc.__cause__)
+    if exc.reason in _CAUSE_LOGGED_REASONS and exc.__cause__ is not None:
+        _log_cause(request, exc, exc.__cause__)
     return problem_response(
         exc.status_code,
         exc.reason,
@@ -239,10 +244,8 @@ async def problem_exception_handler(
     )
 
 
-def _log_upstream_failure(
-    request: Request, exc: ProblemException, cause: BaseException
-) -> None:
-    """Log at WARNING why a source outside the API failed this request.
+def _log_cause(request: Request, exc: ProblemException, cause: BaseException) -> None:
+    """Log at WARNING the cause of an answer that names only its reason.
 
     The path names the server, where the route has one. The cause is the first
     line of the error's message, with any query string cut, and the type of the
@@ -252,9 +255,9 @@ def _log_upstream_failure(
     root = cause
     while root.__cause__ is not None:
         root = root.__cause__
-    message = _QUERY.sub("", str(cause).partition("\n")[0])
+    message = _QUERY.sub("", str(cause).partition("\n")[0])[:_CAUSE_MAX_CHARS]
     _logger.warning(
-        "upstream failed serving %s %s: answered %d %s: %s",
+        "%s %s answered %d %s, caused by %s",
         request.method,
         request.url.path,
         exc.status_code,
