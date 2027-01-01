@@ -1,20 +1,21 @@
 """Refuse a Paper plugin's jar that needs a newer Java than its server may run on.
 
 Paper starts a plugin by the classes its descriptor names: ``main`` in a
-``plugin.yml``; ``main``, ``bootstrapper`` and ``loader`` in a ``paper-plugin.yml``,
-which is read in place of a ``plugin.yml`` beside it. A class file records the Java
-it was compiled for, class-file major N being Java N - 44, and a JVM older than that
-refuses to load it. Paper then logs the error and starts without the plugin. So an
-install refuses a jar whose named classes need a newer Java than every Java the
-platform may run the server's Minecraft version on (:func:`java_majors_for`).
+``plugin.yml``; ``main``, ``bootstrapper`` and ``loader`` in a ``paper-plugin.yml``.
+A class file records the Java it was compiled for, class-file major N being Java
+N - 44, and a JVM older than that refuses to load it. Paper then logs the error and
+starts without the plugin. So an install refuses a jar when the newest Java any of
+these classes needs, in either descriptor, is newer than every Java the platform
+may run the server's Minecraft version on (:func:`java_majors_for`).
 
 A jar that does not read as a zip, names no class, or whose named classes are all
 missing or do not read as class files gives no verdict, and the install goes on, as
 the manifest parser lets such a jar through (``parse_manifest_at_ingest``).
 
-The manifest parser does not import this module, nor ``errors.py`` the error here:
-a change to a module it imports changes ``MANIFEST_PARSER``, which reads every stored
-plugin row again (``manifest_parser_digest.py``), and this verdict is not stored.
+The error is defined here rather than in ``errors.py``, and the manifest parser does
+not import this module: a change to any module it imports changes
+``MANIFEST_PARSER``, which reads every stored plugin row again
+(``manifest_parser_digest.py``), and this verdict is not stored.
 """
 
 from __future__ import annotations
@@ -44,8 +45,8 @@ from mc_server_dashboard_api.servers.domain.errors import (
 from mc_server_dashboard_api.servers.domain.java_runtime import java_majors_for
 from mc_server_dashboard_api.servers.domain.value_objects import ServerType
 
-# Each descriptor Paper reads, in the order it looks for them, with its keys that
-# name a class it loads to start the plugin.
+# Each descriptor Paper reads, with its keys that name a class it loads to start
+# the plugin.
 _CLASS_KEYS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (_PAPER_MANIFEST, ("main", "bootstrapper", "loader")),
     (_BUKKIT_MANIFEST, ("main",)),
@@ -117,13 +118,16 @@ def required_java(jar: bytes | BinaryIO) -> int | None:
 
 
 def _named_classes_java(zf: zipfile.ZipFile) -> int | None:
+    javas: list[int] = []
     for descriptor, keys in _CLASS_KEYS:
         if _entry(zf, descriptor) is None:
             continue
         data = _parse_plugin_yaml(_read_entry_chunked(zf, descriptor), levels=0)
-        javas = [_class_java(zf, data.get(key)) for key in keys]
-        return max((java for java in javas if java is not None), default=None)
-    return None
+        for key in keys:
+            java = _class_java(zf, data.get(key))
+            if java is not None:
+                javas.append(java)
+    return max(javas, default=None)
 
 
 def _class_java(zf: zipfile.ZipFile, class_name: object) -> int | None:
