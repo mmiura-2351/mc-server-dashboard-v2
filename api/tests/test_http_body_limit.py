@@ -74,6 +74,7 @@ from mc_server_dashboard_api.servers.application.plugins import MAX_PLUGIN_BYTES
 from mc_server_dashboard_api.servers.application.resource_packs import (
     MAX_RESOURCE_PACK_BYTES,
 )
+from tests.client_utils import app_lifespan
 from tests.identity.fakes import make_user
 
 _CHUNK = 64 * 1024
@@ -929,7 +930,7 @@ async def test_every_route_has_the_limit_the_inventory_says(
     assert declared > ANONYMOUS_MAX_REQUEST_BODY_BYTES
     limits: dict[tuple[str, str], tuple[int, str, bool] | None] = {}
     worked: list[tuple[str, str, int, int]] = []
-    async with shared_app.router.lifespan_context(shared_app):
+    async with app_lifespan(shared_app):
         for path, operations in shared_app.openapi()["paths"].items():
             for method in operations.keys() & {"post", "put", "patch", "delete"}:
                 result = await _request(
@@ -1048,7 +1049,7 @@ async def test_the_real_app_refuses_an_endless_file_write_within_its_limit(
     )
 
     # The lifespan open: the body limit's credential check reads ``app.state``.
-    async with shared_app.router.lifespan_context(shared_app):
+    async with app_lifespan(shared_app):
         result = await _request(
             shared_app,
             "PUT",
@@ -1093,7 +1094,7 @@ async def test_the_real_app_reads_an_import_declared_at_its_limit(
         f"not a zip\r\n--{boundary}--\r\n"
     ).encode()
 
-    async with shared_app.router.lifespan_context(shared_app):
+    async with app_lifespan(shared_app):
         result = await _request(
             shared_app,
             "POST",

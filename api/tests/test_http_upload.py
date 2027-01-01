@@ -50,6 +50,7 @@ from mc_server_dashboard_api.http_upload import (
     upload_form_openapi,
     uploaded_form,
 )
+from tests.client_utils import app_lifespan
 from tests.test_http_body_limit import _EXPECTED_OVERRIDES
 
 _MIB = 1024 * 1024
@@ -190,7 +191,7 @@ async def test_a_spool_that_fills_the_disk_is_507_on_every_upload_route(
     monkeypatch.setattr(http_upload, "open_spool", _spool_on_a_full_disk)
     body = _form(_file(b"PK" * 64), _text("name", b"srv"))
     answers: dict[tuple[str, str], tuple[int, str, list[str]]] = {}
-    async with shared_app.router.lifespan_context(shared_app):
+    async with app_lifespan(shared_app):
         caplog.set_level(logging.INFO, logger="mc_server_dashboard_api")
         for path, operations in shared_app.openapi()["paths"].items():
             for method, operation in operations.items():

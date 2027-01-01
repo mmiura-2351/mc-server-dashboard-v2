@@ -74,6 +74,7 @@ from mc_server_dashboard_api.servers.domain.resource_pack import (
     ResourcePackId,
 )
 from tests.audit.fakes import RecordingAuditRecorder
+from tests.client_utils import app_lifespan, enter_client
 from tests.identity.fakes import make_user
 from tests.servers.fakes import FakeClock, FakeResourcePackStore, FakeUnitOfWork
 from tests.servers.streamed_upload import multipart_from, traced_peak
@@ -249,18 +250,18 @@ class TestUploadEndpoint:
         uc = _FakeUseCase(result=p)
         recorder = RecordingAuditRecorder()
         app = _app(upload=uc, recorder=recorder)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.post(
-                "/api/resource-packs",
-                data={"display_name": "My Pack"},
-                files={
-                    "file": (
-                        "my-pack.zip",
-                        io.BytesIO(b"PK\x03\x04"),
-                        "application/zip",
-                    )
-                },
-            )
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.post(
+            "/api/resource-packs",
+            data={"display_name": "My Pack"},
+            files={
+                "file": (
+                    "my-pack.zip",
+                    io.BytesIO(b"PK\x03\x04"),
+                    "application/zip",
+                )
+            },
+        )
         assert resp.status_code == 201
         body = resp.json()
         assert body["id"] == str(p.id.value)
@@ -273,29 +274,29 @@ class TestUploadEndpoint:
     def test_upload_non_zip_422(self) -> None:
         uc = _FakeUseCase()
         app = _app(upload=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.post(
-                "/api/resource-packs",
-                data={"display_name": "Bad"},
-                files={"file": ("bad.txt", io.BytesIO(b"data"), "text/plain")},
-            )
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.post(
+            "/api/resource-packs",
+            data={"display_name": "Bad"},
+            files={"file": ("bad.txt", io.BytesIO(b"data"), "text/plain")},
+        )
         assert resp.status_code == 422
 
     def test_upload_too_large_413(self) -> None:
         uc = _FakeUseCase(error=FileTooLargeError("too big"))
         app = _app(upload=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.post(
-                "/api/resource-packs",
-                data={"display_name": "Big"},
-                files={
-                    "file": (
-                        "big.zip",
-                        io.BytesIO(b"PK\x03\x04"),
-                        "application/zip",
-                    )
-                },
-            )
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.post(
+            "/api/resource-packs",
+            data={"display_name": "Big"},
+            files={
+                "file": (
+                    "big.zip",
+                    io.BytesIO(b"PK\x03\x04"),
+                    "application/zip",
+                )
+            },
+        )
         assert resp.status_code == 413
 
     def test_upload_storage_outage_is_503(self) -> None:
@@ -306,18 +307,18 @@ class TestUploadEndpoint:
         uc = _FakeUseCase(error=ResourcePackStorageUnavailableError("down"))
         recorder = RecordingAuditRecorder()
         app = _app(upload=uc, recorder=recorder)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.post(
-                "/api/resource-packs",
-                data={"display_name": "My Pack"},
-                files={
-                    "file": (
-                        "my-pack.zip",
-                        io.BytesIO(b"PK\x03\x04"),
-                        "application/zip",
-                    )
-                },
-            )
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.post(
+            "/api/resource-packs",
+            data={"display_name": "My Pack"},
+            files={
+                "file": (
+                    "my-pack.zip",
+                    io.BytesIO(b"PK\x03\x04"),
+                    "application/zip",
+                )
+            },
+        )
         assert resp.status_code == 503
         assert resp.json()["reason"] == "storage_unavailable"
         assert recorder.events == []
@@ -347,12 +348,12 @@ class TestUploadEndpoint:
     def test_upload_denied_403(self) -> None:
         uc = _FakeUseCase()
         app = _app(upload=uc, require_upload_perm=False)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.post(
-                "/api/resource-packs",
-                data={"display_name": "No Perm"},
-                files={"file": ("pack.zip", io.BytesIO(b"data"), "application/zip")},
-            )
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.post(
+            "/api/resource-packs",
+            data={"display_name": "No Perm"},
+            files={"file": ("pack.zip", io.BytesIO(b"data"), "application/zip")},
+        )
         assert resp.status_code == 403
 
 
@@ -392,12 +393,12 @@ class TestUploadCorruptZip:
         )
         app = cast(FastAPI, _app())
         app.dependency_overrides[get_upload_resource_pack] = lambda: upload
-        with TestClient(app) as client:
-            resp = client.post(
-                "/api/resource-packs",
-                data={"display_name": "My Pack"},
-                files={"file": ("my-pack.zip", pack, "application/zip")},
-            )
+        client = enter_client(TestClient(app))
+        resp = client.post(
+            "/api/resource-packs",
+            data={"display_name": "My Pack"},
+            files={"file": ("my-pack.zip", pack, "application/zip")},
+        )
         assert resp.status_code == 422
         assert resp.json()["reason"] == "invalid_resource_pack"
         assert store.blobs == {}
@@ -443,12 +444,12 @@ def test_a_pack_that_fills_the_temporary_directory_is_507_and_stores_nothing(
     monkeypatch.setattr(tempfile, "TemporaryFile", _on_a_full_disk)
     caplog.set_level(logging.WARNING)
 
-    with TestClient(app, raise_server_exceptions=False) as client:
-        resp = client.post(
-            "/api/resource-packs",
-            data={"display_name": "My Pack"},
-            files={"file": ("my-pack.zip", pack.getvalue(), "application/zip")},
-        )
+    client = enter_client(TestClient(app, raise_server_exceptions=False))
+    resp = client.post(
+        "/api/resource-packs",
+        data={"display_name": "My Pack"},
+        files={"file": ("my-pack.zip", pack.getvalue(), "application/zip")},
+    )
 
     assert resp.status_code == 507
     assert resp.json()["reason"] == "insufficient_storage"
@@ -490,18 +491,18 @@ class TestUploadUnparsablePackMcmeta:
         )
         app = cast(FastAPI, _app())
         app.dependency_overrides[get_upload_resource_pack] = lambda: upload
-        with TestClient(app) as client:
-            resp = client.post(
-                "/api/resource-packs",
-                data={"display_name": "My Pack"},
-                files={
-                    "file": (
-                        "my-pack.zip",
-                        _pack_with_mcmeta(mcmeta),
-                        "application/zip",
-                    )
-                },
-            )
+        client = enter_client(TestClient(app))
+        resp = client.post(
+            "/api/resource-packs",
+            data={"display_name": "My Pack"},
+            files={
+                "file": (
+                    "my-pack.zip",
+                    _pack_with_mcmeta(mcmeta),
+                    "application/zip",
+                )
+            },
+        )
         assert resp.status_code == 422
         assert resp.json()["reason"] == "invalid_resource_pack"
         assert store.blobs == {}
@@ -536,18 +537,18 @@ class TestUploadLongMemberName:
         )
         app = cast(FastAPI, _app())
         app.dependency_overrides[get_upload_resource_pack] = lambda: upload
-        with TestClient(app) as client:
-            resp = client.post(
-                "/api/resource-packs",
-                data={"display_name": "My Pack"},
-                files={
-                    "file": (
-                        "my-pack.zip",
-                        _wrapped_pack_with_a_long_cp437_name(),
-                        "application/zip",
-                    )
-                },
-            )
+        client = enter_client(TestClient(app))
+        resp = client.post(
+            "/api/resource-packs",
+            data={"display_name": "My Pack"},
+            files={
+                "file": (
+                    "my-pack.zip",
+                    _wrapped_pack_with_a_long_cp437_name(),
+                    "application/zip",
+                )
+            },
+        )
         assert resp.status_code == 422
         assert resp.json()["reason"] == "invalid_resource_pack"
         assert store.blobs == {}
@@ -564,14 +565,14 @@ class TestUploadFilename:
     ) -> None:
         uc = _FakeUseCase(result=_pack())
         app = _app(upload=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = post_raw_upload(
-                client,
-                _UPLOAD_URL,
-                filename,
-                fields={"display_name": b"My Pack"},
-                charset=charset,
-            )
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = post_raw_upload(
+            client,
+            _UPLOAD_URL,
+            filename,
+            fields={"display_name": b"My Pack"},
+            charset=charset,
+        )
         assert resp.status_code == 422
         assert resp.json()["reason"] == "invalid_filename"
         assert uc.calls == []
@@ -580,13 +581,13 @@ class TestUploadFilename:
     def test_accepts_a_unicode_filename(self, filename: str) -> None:
         uc = _FakeUseCase(result=_pack(filename=filename))
         app = _app(upload=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = post_raw_upload(
-                client,
-                _UPLOAD_URL,
-                f'"{filename}"'.encode(),
-                fields={"display_name": b"My Pack"},
-            )
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = post_raw_upload(
+            client,
+            _UPLOAD_URL,
+            f'"{filename}"'.encode(),
+            fields={"display_name": b"My Pack"},
+        )
         assert resp.status_code == 201
         assert [call["filename"] for call in uc.calls] == [filename]
 
@@ -602,14 +603,14 @@ class TestUploadDisplayName:
     ) -> None:
         uc = _FakeUseCase(result=_pack())
         app = _app(upload=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = post_raw_upload(
-                client,
-                _UPLOAD_URL,
-                b'"pack.zip"',
-                fields={"display_name": display_name},
-                charset=charset,
-            )
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = post_raw_upload(
+            client,
+            _UPLOAD_URL,
+            b'"pack.zip"',
+            fields={"display_name": display_name},
+            charset=charset,
+        )
         assert resp.status_code == 422
         assert resp.json()["reason"] == "invalid_display_name"
         assert uc.calls == []
@@ -620,13 +621,13 @@ class TestUploadDisplayName:
     ) -> None:
         uc = _FakeUseCase(result=_pack())
         app = _app(upload=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = post_raw_upload(
-                client,
-                _UPLOAD_URL,
-                b'"pack.zip"',
-                fields={"display_name": display_name.encode()},
-            )
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = post_raw_upload(
+            client,
+            _UPLOAD_URL,
+            b'"pack.zip"',
+            fields={"display_name": display_name.encode()},
+        )
         assert resp.status_code == 201
         assert [call["display_name"] for call in uc.calls] == [stored]
 
@@ -655,9 +656,9 @@ class TestLegacyFilename:
             list_=ListResourcePacks(uow=uow),
             download=DownloadResourcePack(uow=uow, store=store),
         )
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            listed = client.get("/api/resource-packs")
-            downloaded = client.get(f"/api/resource-packs/{_PACK_ID.value}/download")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        listed = client.get("/api/resource-packs")
+        downloaded = client.get(f"/api/resource-packs/{_PACK_ID.value}/download")
         assert listed.status_code == 200
         assert [p["filename"] for p in listed.json()["resource_packs"]] == [filename]
         assert downloaded.status_code == 200
@@ -681,10 +682,10 @@ class TestLegacyFilename:
             list_=ListResourcePacks(uow=uow),
             download=DownloadResourcePack(uow=uow, store=store),
         )
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            [listed] = client.get("/api/resource-packs").json()["resource_packs"]
-            # The URL the API hands out, which assign writes to server.properties.
-            resp = client.get(urlsplit(listed["download_url"]).path)
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        [listed] = client.get("/api/resource-packs").json()["resource_packs"]
+        # The URL the API hands out, which assign writes to server.properties.
+        resp = client.get(urlsplit(listed["download_url"]).path)
         assert resp.status_code == 200
         assert resp.content == b"PK\x03\x04"
 
@@ -693,8 +694,8 @@ class TestLegacyFilename:
         # reaches the pack.
         uow, store = _legacy_pack("a/b.zip")
         app = _app(download=DownloadResourcePack(uow=uow, store=store))
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.get(f"/api/public/resource-packs/{_PACK_ID.value}/a/b.zip")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.get(f"/api/public/resource-packs/{_PACK_ID.value}/a/b.zip")
         assert resp.status_code == 200
         assert resp.content == b"PK\x03\x04"
 
@@ -707,8 +708,8 @@ class TestListEndpoint:
         ]
         uc = _FakeUseCase(result=packs)
         app = _app(list_=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.get("/api/resource-packs")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.get("/api/resource-packs")
         assert resp.status_code == 200
         body = resp.json()
         assert len(body["resource_packs"]) == 2
@@ -716,8 +717,8 @@ class TestListEndpoint:
     def test_list_empty_200(self) -> None:
         uc = _FakeUseCase(result=[])
         app = _app(list_=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.get("/api/resource-packs")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.get("/api/resource-packs")
         assert resp.status_code == 200
         assert resp.json()["resource_packs"] == []
 
@@ -727,8 +728,8 @@ class TestDeleteEndpoint:
         uc = _FakeUseCase()
         recorder = RecordingAuditRecorder()
         app = _app(delete=uc, recorder=recorder)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.delete(f"/api/resource-packs/{_PACK_ID.value}")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.delete(f"/api/resource-packs/{_PACK_ID.value}")
         assert resp.status_code == 204
         assert len(recorder.events) == 1
         assert recorder.events[0].operation == ops.RESOURCE_PACK_DELETE
@@ -736,22 +737,22 @@ class TestDeleteEndpoint:
     def test_delete_not_found_404(self) -> None:
         uc = _FakeUseCase(error=ResourcePackNotFoundError("not found"))
         app = _app(delete=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.delete(f"/api/resource-packs/{uuid.uuid4()}")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.delete(f"/api/resource-packs/{uuid.uuid4()}")
         assert resp.status_code == 404
 
     def test_delete_forbidden_403(self) -> None:
         uc = _FakeUseCase(error=PermissionDeniedError("nope"))
         app = _app(delete=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.delete(f"/api/resource-packs/{uuid.uuid4()}")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.delete(f"/api/resource-packs/{uuid.uuid4()}")
         assert resp.status_code == 403
 
     def test_delete_in_use_409(self) -> None:
         uc = _FakeUseCase(error=ResourcePackInUseError("in use"))
         app = _app(delete=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.delete(f"/api/resource-packs/{uuid.uuid4()}")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.delete(f"/api/resource-packs/{uuid.uuid4()}")
         assert resp.status_code == 409
 
     def test_delete_whose_blob_cleanup_hit_a_storage_outage_is_204_then_404(
@@ -775,9 +776,9 @@ class TestDeleteEndpoint:
             recorder=RecordingAuditRecorder(),
             is_admin=True,
         )
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            first = client.delete(f"/api/resource-packs/{p.id.value}")
-            second = client.delete(f"/api/resource-packs/{p.id.value}")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        first = client.delete(f"/api/resource-packs/{p.id.value}")
+        second = client.delete(f"/api/resource-packs/{p.id.value}")
         assert first.status_code == 204
         assert second.status_code == 404
 
@@ -788,8 +789,8 @@ class TestDownloadEndpoint:
         uc = _FakeDownloadUseCase(pack=p, data=b"zipbytes")
         recorder = RecordingAuditRecorder()
         app = _app(download=uc, recorder=recorder)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.get(f"/api/resource-packs/{p.id.value}/download")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.get(f"/api/resource-packs/{p.id.value}/download")
         assert resp.status_code == 200
         assert resp.content == b"zipbytes"
         assert resp.headers["content-type"] == "application/zip"
@@ -804,8 +805,8 @@ class TestDownloadEndpoint:
         p = _pack()
         uc = _FakeDownloadUseCase(pack=p, data=b"zipbytes")
         app = _app(download=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.get(f"/api/resource-packs/{p.id.value}/download")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.get(f"/api/resource-packs/{p.id.value}/download")
         assert resp.status_code == 200
         assert resp.headers["cache-control"] == "no-store"
 
@@ -816,8 +817,8 @@ class TestDownloadEndpoint:
         chunks = [b"first-chunk", b"second-chunk", b"third"]
         uc = _FakeDownloadUseCase(pack=p, chunks=chunks)
         app = _app(download=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.get(f"/api/resource-packs/{p.id.value}/download")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.get(f"/api/resource-packs/{p.id.value}/download")
         assert resp.status_code == 200
         assert resp.content == b"".join(chunks)
         assert int(resp.headers["content-length"]) == len(resp.content)
@@ -831,9 +832,9 @@ class TestDownloadEndpoint:
         p = _pack()
         uc = _FakeDownloadUseCase(pack=p, chunks=[b"first-chunk"], declared=1024)
         app = _app(download=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            with pytest.raises(ShortResponseBodyError):
-                client.get(f"/api/resource-packs/{p.id.value}/download")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        with pytest.raises(ShortResponseBodyError):
+            client.get(f"/api/resource-packs/{p.id.value}/download")
 
     def test_download_aborts_when_the_blob_disappears_mid_stream(self) -> None:
         # The other half of the same race: the read fails once the stream is open and
@@ -848,15 +849,15 @@ class TestDownloadEndpoint:
             stream_error=ResourcePackNotFoundError("gone"),
         )
         app = _app(download=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            with pytest.raises(ResourcePackNotFoundError):
-                client.get(f"/api/resource-packs/{p.id.value}/download")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        with pytest.raises(ResourcePackNotFoundError):
+            client.get(f"/api/resource-packs/{p.id.value}/download")
 
     def test_download_not_found_404(self) -> None:
         uc = _FakeDownloadUseCase(error=ResourcePackNotFoundError("nope"))
         app = _app(download=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.get(f"/api/resource-packs/{uuid.uuid4()}/download")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.get(f"/api/resource-packs/{uuid.uuid4()}/download")
         assert resp.status_code == 404
 
     def test_download_of_a_row_whose_blob_is_missing_404(self) -> None:
@@ -866,8 +867,8 @@ class TestDownloadEndpoint:
         p = _pack()
         recorder = RecordingAuditRecorder()
         app = _app(download=_orphaned_row_download(p), recorder=recorder)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.get(f"/api/resource-packs/{p.id.value}/download")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.get(f"/api/resource-packs/{p.id.value}/download")
         assert resp.status_code == 404
         assert recorder.events == []
 
@@ -883,8 +884,8 @@ class TestDownloadEndpoint:
             pack=p, open_error=ResourcePackNotFoundError("gone"), declared=1024
         )
         app = _app(download=uc, recorder=recorder)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.get(f"/api/resource-packs/{p.id.value}/download")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.get(f"/api/resource-packs/{p.id.value}/download")
         assert resp.status_code == 404
         # Nothing describes a representation...
         assert resp.headers["content-type"] != "application/zip"
@@ -900,8 +901,8 @@ class TestDownloadEndpoint:
             pack=p, open_error=ResourcePackStorageUnavailableError("down")
         )
         app = _app(download=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.get(f"/api/resource-packs/{p.id.value}/download")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.get(f"/api/resource-packs/{p.id.value}/download")
         assert resp.status_code == 503
         assert resp.json()["reason"] == "storage_unavailable"
 
@@ -910,8 +911,8 @@ class TestDownloadEndpoint:
         # or a 500 depending on which call met it.
         uc = _FakeDownloadUseCase(error=ResourcePackStorageUnavailableError("down"))
         app = _app(download=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.get(f"/api/resource-packs/{uuid.uuid4()}/download")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.get(f"/api/resource-packs/{uuid.uuid4()}/download")
         assert resp.status_code == 503
         assert resp.json()["reason"] == "storage_unavailable"
 
@@ -935,9 +936,9 @@ class TestDownloadHeadProbe:
         p = _pack()
         uc = _FakeDownloadUseCase(pack=p, data=b"zipbytes")
         app = _app(download=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            served = client.get(f"/api/resource-packs/{p.id.value}/download")
-            probed = client.head(f"/api/resource-packs/{p.id.value}/download")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        served = client.get(f"/api/resource-packs/{p.id.value}/download")
+        probed = client.head(f"/api/resource-packs/{p.id.value}/download")
         assert probed.status_code == served.status_code == 200
         assert probed.content == b""
         for name in self._HEADERS_PRESENT:
@@ -958,8 +959,8 @@ class TestDownloadHeadProbe:
             pack=p, open_error=ResourcePackNotFoundError("gone"), declared=1024
         )
         app = _app(download=uc, recorder=recorder)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.head(f"/api/resource-packs/{p.id.value}/download")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.head(f"/api/resource-packs/{p.id.value}/download")
         assert resp.status_code == 200
         assert int(resp.headers["content-length"]) == 1024
         assert recorder.events == []
@@ -977,10 +978,14 @@ class TestDownloadHeadProbe:
     ) -> None:
         # The probe is gated and error-mapped exactly like the download it probes.
         p = _pack()
-        with TestClient(_app(download=_FakeDownloadUseCase(pack=p, error=error))) as c:  # type: ignore[arg-type]
-            probed = c.head(f"/api/resource-packs/{p.id.value}/download")
-        with TestClient(_app(download=_FakeDownloadUseCase(pack=p, error=error))) as c:  # type: ignore[arg-type]
-            served = c.get(f"/api/resource-packs/{p.id.value}/download")
+        c = enter_client(
+            TestClient(_app(download=_FakeDownloadUseCase(pack=p, error=error)))  # type: ignore[arg-type]
+        )
+        probed = c.head(f"/api/resource-packs/{p.id.value}/download")
+        c = enter_client(
+            TestClient(_app(download=_FakeDownloadUseCase(pack=p, error=error)))  # type: ignore[arg-type]
+        )
+        served = c.get(f"/api/resource-packs/{p.id.value}/download")
         assert probed.status_code == served.status_code == expected
 
 
@@ -989,8 +994,8 @@ class TestPublicDownloadEndpoint:
         p = _pack(filename="my-pack.zip")
         uc = _FakeDownloadUseCase(pack=p, data=b"publiczip")
         app = _app(download=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.get(f"/api/public/resource-packs/{p.id.value}/my-pack.zip")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.get(f"/api/public/resource-packs/{p.id.value}/my-pack.zip")
         assert resp.status_code == 200
         assert resp.content == b"publiczip"
         assert resp.headers["content-type"] == "application/zip"
@@ -1002,8 +1007,8 @@ class TestPublicDownloadEndpoint:
         chunks = [b"pack-head", b"pack-tail"]
         uc = _FakeDownloadUseCase(pack=p, chunks=chunks)
         app = _app(download=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.get(f"/api/public/resource-packs/{p.id.value}/my-pack.zip")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.get(f"/api/public/resource-packs/{p.id.value}/my-pack.zip")
         assert resp.status_code == 200
         assert resp.content == b"".join(chunks)
         assert int(resp.headers["content-length"]) == len(resp.content)
@@ -1017,8 +1022,8 @@ class TestPublicDownloadEndpoint:
         p = _pack(filename="my-pack.zip")
         uc = _FakeDownloadUseCase(pack=p, data=b"publiczip")
         app = _app(download=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.get(f"/api/public/resource-packs/{p.id.value}/my-pack.zip")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.get(f"/api/public/resource-packs/{p.id.value}/my-pack.zip")
         assert resp.status_code == 200
         assert resp.headers["cache-control"] == "public, max-age=3600, immutable"
 
@@ -1029,9 +1034,9 @@ class TestPublicDownloadEndpoint:
         p = _pack(filename="my-pack.zip")
         uc = _FakeDownloadUseCase(pack=p, chunks=[b"pack-head"], declared=1024)
         app = _app(download=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            with pytest.raises(ShortResponseBodyError):
-                client.get(f"/api/public/resource-packs/{p.id.value}/my-pack.zip")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        with pytest.raises(ShortResponseBodyError):
+            client.get(f"/api/public/resource-packs/{p.id.value}/my-pack.zip")
 
     def test_public_download_wrong_filename_touches_no_store(self) -> None:
         # This route is unauthenticated, so an unknown caller can hammer it with
@@ -1044,15 +1049,15 @@ class TestPublicDownloadEndpoint:
         uow = FakeUnitOfWork()
         uow.resource_packs.packs[p.id] = p
         app = _app(download=DownloadResourcePack(uow=uow, store=store))
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.get(f"/api/public/resource-packs/{p.id.value}/wrong-name.zip")
-            unknown = client.get(
-                f"/api/public/resource-packs/{uuid.uuid4()}/wrong-name.zip"
-            )
-            wrong_filename_calls = list(store.calls)
-            # The seed is reachable under its own filename, so the 404s above are the
-            # wrong filename's doing and not an unstored pack.
-            stored = client.get(f"/api/public/resource-packs/{p.id.value}/my-pack.zip")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.get(f"/api/public/resource-packs/{p.id.value}/wrong-name.zip")
+        unknown = client.get(
+            f"/api/public/resource-packs/{uuid.uuid4()}/wrong-name.zip"
+        )
+        wrong_filename_calls = list(store.calls)
+        # The seed is reachable under its own filename, so the 404s above are the
+        # wrong filename's doing and not an unstored pack.
+        stored = client.get(f"/api/public/resource-packs/{p.id.value}/my-pack.zip")
         assert resp.status_code == 404
         assert wrong_filename_calls == []
         assert resp.json() == unknown.json()
@@ -1076,8 +1081,8 @@ class TestPublicDownloadEndpoint:
         # nothing and costs no storage request.
         uow, store = _legacy_pack("my-pack.zip")
         app = _app(download=DownloadResourcePack(uow=uow, store=store))
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.get(f"/api/public/resource-packs/{_PACK_ID.value}/{path}")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.get(f"/api/public/resource-packs/{_PACK_ID.value}/{path}")
         assert resp.status_code == 404
         assert resp.headers["cache-control"] == "no-store"
         assert store.calls == []
@@ -1085,8 +1090,8 @@ class TestPublicDownloadEndpoint:
     def test_public_download_not_found_404(self) -> None:
         uc = _FakeDownloadUseCase(error=ResourcePackNotFoundError("nope"))
         app = _app(download=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.get(f"/api/public/resource-packs/{uuid.uuid4()}/any.zip")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.get(f"/api/public/resource-packs/{uuid.uuid4()}/any.zip")
         assert resp.status_code == 404
 
     def test_public_download_404_declares_no_store(self) -> None:
@@ -1095,8 +1100,8 @@ class TestPublicDownloadEndpoint:
         # creation, so a URL whose pack was deleted never becomes a 200 again.
         uc = _FakeDownloadUseCase(error=ResourcePackNotFoundError("nope"))
         app = _app(download=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.get(f"/api/public/resource-packs/{uuid.uuid4()}/any.zip")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.get(f"/api/public/resource-packs/{uuid.uuid4()}/any.zip")
         assert resp.status_code == 404
         assert resp.headers["cache-control"] == "no-store"
 
@@ -1105,8 +1110,8 @@ class TestPublicDownloadEndpoint:
         # 404, not 500.
         p = _pack(filename="my-pack.zip")
         app = _app(download=_orphaned_row_download(p))
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.get(f"/api/public/resource-packs/{p.id.value}/my-pack.zip")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.get(f"/api/public/resource-packs/{p.id.value}/my-pack.zip")
         assert resp.status_code == 404
 
     def test_public_download_of_a_blob_deleted_before_the_first_read_is_404(
@@ -1119,8 +1124,8 @@ class TestPublicDownloadEndpoint:
             pack=p, open_error=ResourcePackNotFoundError("gone"), declared=1024
         )
         app = _app(download=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.get(f"/api/public/resource-packs/{p.id.value}/my-pack.zip")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.get(f"/api/public/resource-packs/{p.id.value}/my-pack.zip")
         assert resp.status_code == 404
         assert resp.headers["content-type"] != "application/zip"
         assert "content-disposition" not in resp.headers
@@ -1133,16 +1138,16 @@ class TestPublicDownloadEndpoint:
             pack=p, open_error=ResourcePackStorageUnavailableError("down")
         )
         app = _app(download=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.get(f"/api/public/resource-packs/{p.id.value}/my-pack.zip")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.get(f"/api/public/resource-packs/{p.id.value}/my-pack.zip")
         assert resp.status_code == 503
         assert resp.json()["reason"] == "storage_unavailable"
 
     def test_public_download_storage_outage_at_the_size_probe_is_503(self) -> None:
         uc = _FakeDownloadUseCase(error=ResourcePackStorageUnavailableError("down"))
         app = _app(download=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.get(f"/api/public/resource-packs/{uuid.uuid4()}/any.zip")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.get(f"/api/public/resource-packs/{uuid.uuid4()}/any.zip")
         assert resp.status_code == 503
         assert resp.json()["reason"] == "storage_unavailable"
 
@@ -1151,8 +1156,8 @@ class TestPublicDownloadEndpoint:
         # 503 would outlast a brief outage for every joining player.
         uc = _FakeDownloadUseCase(error=ResourcePackStorageUnavailableError("down"))
         app = _app(download=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.get(f"/api/public/resource-packs/{uuid.uuid4()}/any.zip")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.get(f"/api/public/resource-packs/{uuid.uuid4()}/any.zip")
         assert resp.status_code == 503
         assert resp.headers["cache-control"] == "no-store"
 
@@ -1207,8 +1212,8 @@ class TestProblemBodyNamesNoKey:
         self, url: str, blob: bool, abort_read: bool, status: int
     ) -> None:
         app = _app(download=_object_store_download(blob=blob, abort_read=abort_read))
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.get(url)
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.get(url)
         assert resp.status_code == status
         assert set(resp.json()) == _PROBLEM_MEMBERS
         assert "forged" not in resp.text
@@ -1226,8 +1231,8 @@ class TestProblemBodyNamesNoKey:
     def test_an_unhandled_download_error(self, url: str) -> None:
         key = f"resource-packs/{_PACK_ID.value}/{_LEGACY_NAME}"
         app = _app(download=_FakeDownloadUseCase(error=RuntimeError(key)))
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.get(url)
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.get(url)
         assert resp.status_code == 500
         assert set(resp.json()) == _PROBLEM_MEMBERS
         assert "forged" not in resp.text
@@ -1236,12 +1241,12 @@ class TestProblemBodyNamesNoKey:
         key = f"resource-packs/{_PACK_ID.value}/forged-pack.zip"
         uc = _FakeUseCase(error=ResourcePackStorageUnavailableError(key))
         app = _app(upload=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.post(
-                "/api/resource-packs",
-                data={"display_name": "My Pack"},
-                files={"file": ("forged-pack.zip", b"PK\x03\x04", "application/zip")},
-            )
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.post(
+            "/api/resource-packs",
+            data={"display_name": "My Pack"},
+            files={"file": ("forged-pack.zip", b"PK\x03\x04", "application/zip")},
+        )
         assert resp.status_code == 503
         assert set(resp.json()) == _PROBLEM_MEMBERS
         assert "forged" not in resp.text
@@ -1267,9 +1272,9 @@ class TestPublicDownloadHeadProbe:
         p = _pack(filename="my-pack.zip")
         url = f"/api/public/resource-packs/{p.id.value}/my-pack.zip"
         app = _app(download=_FakeDownloadUseCase(pack=p, data=b"publiczip"))
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            served = client.get(url)
-            probed = client.head(url)
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        served = client.get(url)
+        probed = client.head(url)
         assert probed.status_code == served.status_code == 200
         assert probed.content == b""
         for name in self._HEADERS_PRESENT:
@@ -1289,8 +1294,8 @@ class TestPublicDownloadHeadProbe:
             pack=p, open_error=ResourcePackNotFoundError("gone"), declared=1024
         )
         app = _app(download=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.head(f"/api/public/resource-packs/{p.id.value}/my-pack.zip")
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.head(f"/api/public/resource-packs/{p.id.value}/my-pack.zip")
         assert resp.status_code == 200
         assert resp.content == b""
         assert int(resp.headers["content-length"]) == 1024
@@ -1299,10 +1304,10 @@ class TestPublicDownloadHeadProbe:
         # The probe must not be cached differently from the download it probes.
         uc = _FakeDownloadUseCase(error=ResourcePackNotFoundError("nope"))
         app = _app(download=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            url = f"/api/public/resource-packs/{uuid.uuid4()}/any.zip"
-            served = client.get(url)
-            probed = client.head(url)
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        url = f"/api/public/resource-packs/{uuid.uuid4()}/any.zip"
+        served = client.get(url)
+        probed = client.head(url)
         assert probed.status_code == served.status_code == 404
         assert probed.headers["cache-control"] == served.headers["cache-control"]
         assert probed.headers["cache-control"] == "no-store"
@@ -1311,10 +1316,10 @@ class TestPublicDownloadHeadProbe:
         # The probe must not be cached differently from the download it probes.
         uc = _FakeDownloadUseCase(error=ResourcePackStorageUnavailableError("down"))
         app = _app(download=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            url = f"/api/public/resource-packs/{uuid.uuid4()}/any.zip"
-            served = client.get(url)
-            probed = client.head(url)
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        url = f"/api/public/resource-packs/{uuid.uuid4()}/any.zip"
+        served = client.get(url)
+        probed = client.head(url)
         assert probed.status_code == served.status_code == 503
         assert probed.headers["cache-control"] == served.headers["cache-control"]
         assert probed.headers["cache-control"] == "no-store"
@@ -1333,10 +1338,14 @@ class TestPublicDownloadHeadProbe:
         # The probe is error-mapped exactly like the download it probes.
         p = _pack(filename="my-pack.zip")
         url = f"/api/public/resource-packs/{p.id.value}/my-pack.zip"
-        with TestClient(_app(download=_FakeDownloadUseCase(pack=p, error=error))) as c:  # type: ignore[arg-type]
-            probed = c.head(url)
-        with TestClient(_app(download=_FakeDownloadUseCase(pack=p, error=error))) as c:  # type: ignore[arg-type]
-            served = c.get(url)
+        c = enter_client(
+            TestClient(_app(download=_FakeDownloadUseCase(pack=p, error=error)))  # type: ignore[arg-type]
+        )
+        probed = c.head(url)
+        c = enter_client(
+            TestClient(_app(download=_FakeDownloadUseCase(pack=p, error=error)))  # type: ignore[arg-type]
+        )
+        served = c.get(url)
         assert probed.status_code == served.status_code == expected
 
 
@@ -1419,14 +1428,14 @@ class TestAssignEndpoint:
         uc = _FakeUseCase(result=result)
         recorder = RecordingAuditRecorder()
         app = _assignment_app(assign=uc, recorder=recorder)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.post(
-                _ASSIGN_PATH,
-                json={
-                    "resource_pack_id": str(p.id.value),
-                    "require_resource_pack": False,
-                },
-            )
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.post(
+            _ASSIGN_PATH,
+            json={
+                "resource_pack_id": str(p.id.value),
+                "require_resource_pack": False,
+            },
+        )
         assert resp.status_code == 200
         body = resp.json()
         assert body["resource_pack"]["id"] == str(p.id.value)
@@ -1437,41 +1446,41 @@ class TestAssignEndpoint:
     def test_assign_server_not_found_404(self) -> None:
         uc = _FakeUseCase(error=ServerNotFoundError("nope"))
         app = _assignment_app(assign=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.post(
-                _ASSIGN_PATH,
-                json={"resource_pack_id": str(uuid.uuid4())},
-            )
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.post(
+            _ASSIGN_PATH,
+            json={"resource_pack_id": str(uuid.uuid4())},
+        )
         assert resp.status_code == 404
 
     def test_assign_pack_not_found_404(self) -> None:
         uc = _FakeUseCase(error=ResourcePackNotFoundError("nope"))
         app = _assignment_app(assign=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.post(
-                _ASSIGN_PATH,
-                json={"resource_pack_id": str(uuid.uuid4())},
-            )
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.post(
+            _ASSIGN_PATH,
+            json={"resource_pack_id": str(uuid.uuid4())},
+        )
         assert resp.status_code == 404
 
     def test_assign_unsettled_409(self) -> None:
         uc = _FakeUseCase(error=ServerFilesUnsettledError("nope"))
         app = _assignment_app(assign=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.post(
-                _ASSIGN_PATH,
-                json={"resource_pack_id": str(uuid.uuid4())},
-            )
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.post(
+            _ASSIGN_PATH,
+            json={"resource_pack_id": str(uuid.uuid4())},
+        )
         assert resp.status_code == 409
 
     def test_assign_busy_409(self) -> None:
         uc = _FakeUseCase(error=ServerBusyError("nope"))
         app = _assignment_app(assign=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.post(
-                _ASSIGN_PATH,
-                json={"resource_pack_id": str(uuid.uuid4())},
-            )
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.post(
+            _ASSIGN_PATH,
+            json={"resource_pack_id": str(uuid.uuid4())},
+        )
         assert resp.status_code == 409
 
     def test_assign_properties_write_failure_is_503(self) -> None:
@@ -1480,11 +1489,11 @@ class TestAssignEndpoint:
         uc = _FakeUseCase(error=WorkingSetSeedFailedError("nope"))
         recorder = RecordingAuditRecorder()
         app = _assignment_app(assign=uc, recorder=recorder)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.post(
-                _ASSIGN_PATH,
-                json={"resource_pack_id": str(uuid.uuid4())},
-            )
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.post(
+            _ASSIGN_PATH,
+            json={"resource_pack_id": str(uuid.uuid4())},
+        )
         assert resp.status_code == 503
         assert resp.json()["reason"] == "seed_failed"
         assert [(e.operation, e.outcome) for e in recorder.events] == [
@@ -1497,11 +1506,11 @@ class TestAssignEndpoint:
         uc = _FakeUseCase(error=ServerFileStorageUnavailableError("nope"))
         recorder = RecordingAuditRecorder()
         app = _assignment_app(assign=uc, recorder=recorder)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.post(
-                _ASSIGN_PATH,
-                json={"resource_pack_id": str(uuid.uuid4())},
-            )
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.post(
+            _ASSIGN_PATH,
+            json={"resource_pack_id": str(uuid.uuid4())},
+        )
         assert resp.status_code == 503
         assert resp.json()["reason"] == "storage_unavailable"
         assert recorder.events == []
@@ -1515,8 +1524,8 @@ class TestUnassignEndpoint:
         uc = _FakeUseCase(error=ServerFileStorageUnavailableError("nope"))
         recorder = RecordingAuditRecorder()
         app = _assignment_app(unassign=uc, recorder=recorder)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.delete(_ASSIGN_PATH)
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.delete(_ASSIGN_PATH)
         assert resp.status_code == 503
         assert resp.json()["reason"] == "storage_unavailable"
         assert recorder.events == []
@@ -1525,8 +1534,8 @@ class TestUnassignEndpoint:
         uc = _FakeUseCase()
         recorder = RecordingAuditRecorder()
         app = _assignment_app(unassign=uc, recorder=recorder)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.delete(_ASSIGN_PATH)
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.delete(_ASSIGN_PATH)
         assert resp.status_code == 204
         assert len(recorder.events) == 1
         assert recorder.events[0].operation == ops.RESOURCE_PACK_UNASSIGN
@@ -1534,15 +1543,15 @@ class TestUnassignEndpoint:
     def test_unassign_not_found_404(self) -> None:
         uc = _FakeUseCase(error=ResourcePackNotFoundError("nope"))
         app = _assignment_app(unassign=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.delete(_ASSIGN_PATH)
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.delete(_ASSIGN_PATH)
         assert resp.status_code == 404
 
     def test_unassign_unsettled_409(self) -> None:
         uc = _FakeUseCase(error=ServerFilesUnsettledError("nope"))
         app = _assignment_app(unassign=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.delete(_ASSIGN_PATH)
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.delete(_ASSIGN_PATH)
         assert resp.status_code == 409
 
 
@@ -1574,13 +1583,11 @@ def test_a_server_that_is_not_quiescent_is_409_and_denied(
         app = _assignment_app(assign=uc, recorder=recorder)
     else:
         app = _assignment_app(unassign=uc, recorder=recorder)
-    with TestClient(app) as client:  # type: ignore[arg-type]
-        if route == "assign":
-            resp = client.post(
-                _ASSIGN_PATH, json={"resource_pack_id": str(uuid.uuid4())}
-            )
-        else:
-            resp = client.delete(_ASSIGN_PATH)
+    client = enter_client(TestClient(app))  # type: ignore[arg-type]
+    if route == "assign":
+        resp = client.post(_ASSIGN_PATH, json={"resource_pack_id": str(uuid.uuid4())})
+    else:
+        resp = client.delete(_ASSIGN_PATH)
     assert resp.status_code == 409
     assert resp.json()["reason"] == reason
     assert [(e.operation, e.outcome, e.target_type) for e in recorder.events] == [
@@ -1599,13 +1606,11 @@ def test_a_server_properties_the_change_takes_past_4_mib_is_413(route: str) -> N
         app = _assignment_app(assign=uc, recorder=recorder)
     else:
         app = _assignment_app(unassign=uc, recorder=recorder)
-    with TestClient(app) as client:  # type: ignore[arg-type]
-        if route == "assign":
-            resp = client.post(
-                _ASSIGN_PATH, json={"resource_pack_id": str(uuid.uuid4())}
-            )
-        else:
-            resp = client.delete(_ASSIGN_PATH)
+    client = enter_client(TestClient(app))  # type: ignore[arg-type]
+    if route == "assign":
+        resp = client.post(_ASSIGN_PATH, json={"resource_pack_id": str(uuid.uuid4())})
+    else:
+        resp = client.delete(_ASSIGN_PATH)
     assert resp.status_code == 413
     assert resp.json()["reason"] == "file_too_large"
     assert recorder.events == []
@@ -1624,13 +1629,11 @@ def test_a_server_properties_java_7_or_8_reads_another_pack_in_is_422(
         app = _assignment_app(assign=uc, recorder=recorder)
     else:
         app = _assignment_app(unassign=uc, recorder=recorder)
-    with TestClient(app) as client:  # type: ignore[arg-type]
-        if route == "assign":
-            resp = client.post(
-                _ASSIGN_PATH, json={"resource_pack_id": str(uuid.uuid4())}
-            )
-        else:
-            resp = client.delete(_ASSIGN_PATH)
+    client = enter_client(TestClient(app))  # type: ignore[arg-type]
+    if route == "assign":
+        resp = client.post(_ASSIGN_PATH, json={"resource_pack_id": str(uuid.uuid4())})
+    else:
+        resp = client.delete(_ASSIGN_PATH)
     assert resp.status_code == 422
     assert resp.json()["reason"] == "platform_managed_key"
     assert resp.json()["key"] == "resource-pack"
@@ -1643,8 +1646,8 @@ class TestGetAssignmentEndpoint:
         result = _assignment_result(pack=p)
         uc = _FakeUseCase(result=result)
         app = _assignment_app(get_assignment=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.get(_ASSIGN_PATH)
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.get(_ASSIGN_PATH)
         assert resp.status_code == 200
         body = resp.json()
         assert body["resource_pack"]["id"] == str(p.id.value)
@@ -1654,16 +1657,16 @@ class TestGetAssignmentEndpoint:
         # resource: 200 with a null body, not 404.
         uc = _FakeUseCase(result=None)
         app = _assignment_app(get_assignment=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.get(_ASSIGN_PATH)
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.get(_ASSIGN_PATH)
         assert resp.status_code == 200
         assert resp.json() is None
 
     def test_get_server_not_found_404(self) -> None:
         uc = _FakeUseCase(error=ServerNotFoundError("nope"))
         app = _assignment_app(get_assignment=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.get(_ASSIGN_PATH)
+        client = enter_client(TestClient(app))  # type: ignore[arg-type]
+        resp = client.get(_ASSIGN_PATH)
         assert resp.status_code == 404
 
 
@@ -1716,7 +1719,7 @@ async def test_an_upload_is_validated_repacked_and_stored_from_its_spool(
         payload, filename="my-pack.zip", fields={"display_name": "My Pack"}
     )
 
-    async with shared_app.router.lifespan_context(shared_app):
+    async with app_lifespan(shared_app):
         result, peak = await traced_peak(
             _request(
                 app,

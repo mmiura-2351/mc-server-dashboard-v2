@@ -87,6 +87,7 @@ from mc_server_dashboard_api.identity.domain.entities import User
 from mc_server_dashboard_api.identity.domain.token_service import VerifiedAccessToken
 from mc_server_dashboard_api.servers.api.files import MAX_WRITE_BODY_BYTES
 from mc_server_dashboard_api.servers.application.files import MAX_UPLOAD_BYTES
+from tests.client_utils import app_lifespan
 from tests.identity.fakes import (
     FakeClock,
     FakeTokenService,
@@ -691,7 +692,7 @@ async def test_a_check_that_yields_is_resolved_once(token: str | None) -> None:
 async def live_app(shared_app: FastAPI) -> AsyncIterator[FastAPI]:
     """The real app with its lifespan open: its dependencies read ``app.state``."""
 
-    async with shared_app.router.lifespan_context(shared_app):
+    async with app_lifespan(shared_app):
         yield shared_app
 
 
